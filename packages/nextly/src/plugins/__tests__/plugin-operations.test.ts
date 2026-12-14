@@ -145,6 +145,7 @@ describe("the list refuses to start, naming the plugin", () => {
     ["a core group not on the list yet", ["migrations", "export"]],
     ["a core group's singular", ["migration", "export"]],
     ["the content group", ["content", "export"]],
+    ["a core command's noun joined by a colon", ["generate", "audit"]],
     [
       "a top-level alias of a command core registers by hand",
       ["sync", "audit"],

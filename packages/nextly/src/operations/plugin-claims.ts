@@ -95,7 +95,9 @@ function standsAlone(words: readonly string[]): boolean {
  * noun the command grammar keeps for core.
  */
 function coreNounCheck(core: readonly unknown[]): (noun: string) => boolean {
-  const nouns = new Set<string>(CORE_COMMAND_WORDS);
+  // Read through the same noun a claim is read by, so a recorded
+  // `generate:types` reserves `generate` as a plugin's `generate audit` names it.
+  const nouns = new Set<string>(CORE_COMMAND_WORDS.map(word => nounOf([word])));
   for (const op of core) {
     if (typeof op !== "object" || op === null) continue;
     for (const { words } of claimedWords(op as OperationDefinition)) {
