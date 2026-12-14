@@ -18,7 +18,6 @@ import {
   type PluginRouteContext,
 } from "@nextlyhq/plugin-sdk";
 
-import { originsFrom, PRODUCTION_ADDRESSES_ENV } from "../canonical";
 import { copyReads, NOT_CONTENT } from "../outputs/plain-copy";
 import { siteWide } from "../permissions";
 import { isRecord, textOf } from "../plain-values";
@@ -505,9 +504,9 @@ export function settingsDocumentRoute(): PluginRoute {
       const single = ctx.self.singles[SEO_SETTINGS_SLUG] ?? SEO_SETTINGS_SLUG;
       const body: SettingsDocumentBody = {
         single,
-        // Read on every request, as the canonical rule and the staging guard
-        // read it, so the screen says what the server serves.
-        serverAddresses: originsFrom(process.env[PRODUCTION_ADDRESSES_ENV]),
+        // Core's for the deploy, as the canonical rule and the staging guard
+        // read them, so the screen says what the server serves.
+        serverAddresses: [...ctx.site.productionAddresses],
         canChange:
           ctx.caller !== null && (await ctx.caller.can("update", single)),
       };

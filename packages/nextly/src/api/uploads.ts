@@ -21,7 +21,7 @@
  * ```
  *
  * It serves ONLY from a local adapter Nextly is configured with, and only
- * below that adapter's `baseUrl`. With S3, Vercel Blob or UploadThing storing
+ * below that adapter's `baseUrl`. With S3, Vercel Blob or another cloud storage storing
  * media, every request here is 404: those files have their own URLs on their
  * own hosts and never pass through this route.
  *
