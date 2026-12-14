@@ -42,6 +42,7 @@ export type FormatAction =
   | "bold"
   | "italic"
   | "link"
+  | "clear"
   | FormatBlockAction
   | "turnInto";
 
@@ -59,28 +60,34 @@ export function isBlockAction(
 }
 
 /**
- * What the bar offers a Text: bold, italic, a link, and "Turn into".
+ * What the bar offers a Text: bold, italic, a link, Clear formatting, and
+ * "Turn into".
  *
  * Configured per block rather than drawn as one fixed row, so a passage that
  * holds more (headings, lists) is offered more by the same bar. "Turn into"
  * keeps its place in the list and is drawn only once a host can turn a block
- * into another.
+ * into another. Clear formatting ends the word formats, so it comes after
+ * them and before the blocks: it takes off the first group and leaves the
+ * second.
  */
 export const TEXT_FORMAT_ACTIONS: readonly FormatAction[] = [
   "bold",
   "italic",
   "link",
+  "clear",
   "turnInto",
 ];
 
 /**
- * What the bar offers a whole passage, as a Rich text holds: a Text's marks
- * and link, then H2, H3, bullets, numbers and quote, then "Turn into".
+ * What the bar offers a whole passage, as a Rich text holds: a Text's marks,
+ * link and Clear formatting, then H2, H3, bullets, numbers and quote, then
+ * "Turn into".
  */
 export const RICH_TEXT_FORMAT_ACTIONS: readonly FormatAction[] = [
   "bold",
   "italic",
   "link",
+  "clear",
   "h2",
   "h3",
   "bullet",
@@ -111,6 +118,11 @@ export interface FormatSession {
    * offered for a whole passage only.
    */
   block?(kind: FormatBlockAction): void;
+  /**
+   * Take every word format off the selected words, keeping links and blocks;
+   * offered where the editor has it.
+   */
+  clearFormatting?(): void;
   selection(): FormatSelection | undefined;
   /** Put the caret back in the passage, where it was. */
   focus(): void;
