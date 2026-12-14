@@ -253,6 +253,7 @@ import {
 import {
   discardDraftProvenance,
   ownRevisionOf,
+  settleAfterCommit,
 } from "../../i18n/provenance/record-provenance";
 import {
   assertSourcesEligible,
@@ -746,6 +747,32 @@ export class SingleMutationService extends BaseService {
   private readonly versionCapture = new VersionCaptureService();
 
   /** The site's languages as they are now: the source may be the language registry. */
+  /**
+   * Settle the translation items of every language a write to every language
+   * publishes, once it commits: a language put live may leave others made from
+   * it behind. A takedown, or a write held as a draft, puts nothing live.
+   */
+  private async settleEveryLanguagePublished(args: {
+    sweep: boolean;
+    status: string | undefined;
+    slug: string;
+    documentId: string;
+    savedBy: RequestActor;
+  }): Promise<void> {
+    if (!args.sweep || args.status !== "published") return;
+    for (const locale of this.localization?.locales.map(l => l.code) ?? []) {
+      await settleAfterCommit({
+        document: {
+          scopeKind: "single",
+          scopeSlug: args.slug,
+          entryId: args.documentId,
+        },
+        locale,
+        changedBy: args.savedBy,
+      });
+    }
+  }
+
   private get localization(): SanitizedLocalizationConfig | undefined {
     return localizationNow(this.localizationSource);
   }
@@ -5828,6 +5855,16 @@ export class SingleMutationService extends BaseService {
               }
             );
           }
+          // Each language a publish of every language puts live may leave
+          // others behind, even where no text moved with it: its translators
+          // hear of it once this commits.
+          await this.settleEveryLanguagePublished({
+            sweep: sweepAllLocales && !holdEdit,
+            status: companionStatus,
+            slug,
+            documentId: String(existingDoc.id),
+            savedBy,
+          });
 
           // Capture a version snapshot atomically with the write when the single
           // opts into versioning. Singles have no many-to-many fields; the

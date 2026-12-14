@@ -11026,6 +11026,22 @@ export class CollectionMutationService extends BaseService {
     for (const [locale, prior] of priorStatuses) {
       if (prior !== args.status) moved.set(locale, prior);
     }
+    // Each language a publish puts live may leave others behind, even where no
+    // text moved with it: its translators hear of it once this commits. A
+    // takedown puts nothing live, so it tells nobody.
+    if (args.status === "published") {
+      for (const locale of moved.keys()) {
+        await settleAfterCommit({
+          document: {
+            scopeKind: "collection",
+            scopeSlug: args.collectionName,
+            entryId: args.entryId,
+          },
+          locale,
+          changedBy: args.savedBy,
+        });
+      }
+    }
     return moved;
   }
 

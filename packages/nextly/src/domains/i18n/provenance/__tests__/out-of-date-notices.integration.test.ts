@@ -793,6 +793,48 @@ describe.each(getConfiguredTestDialects())(
       ]);
     });
 
+    it("tells a draft's translators once a save to every language publishes it", async () => {
+      await boot(dialect);
+      await person(app(), "tara", EDITS);
+      await person(app(), "pat", EDITS);
+      const created = (await app().nextly.create({
+        collection: "articles",
+        locale: "en",
+        data: { title: "About us", body: "We make things.", status: "draft" },
+      })) as unknown as { item: { id: string } };
+      const id = created.item.id;
+      await save(id, "ur", { body: "Hum" }, "tara", "articles");
+      await save(
+        id,
+        "en",
+        { body: "We make better things." },
+        "pat",
+        "articles"
+      );
+      expect(await stored()).toEqual([]);
+
+      // A save to every language that moves its status alone: no text is written with it.
+      await save(id, "*", { status: "published" }, "pat", "articles");
+
+      expect((await onlyItemOf("tara")).title).toBe(title("Urdu"));
+    });
+
+    it("tells a draft Single's translators once a save to every language publishes it", async () => {
+      await boot(dialect);
+      await person(app(), "tara", EDITS);
+      await person(app(), "pat", EDITS);
+      await saveMasthead("en", { tagline: "Hello" }, "pat", "notice");
+      await saveMasthead("ur", { tagline: "Salam" }, "tara", "notice");
+      await saveMasthead("en", { tagline: "Hello there" }, "pat", "notice");
+      expect(await stored()).toEqual([]);
+
+      await saveMasthead("*", { status: "published" }, "pat", "notice");
+
+      expect((await onlyItemOf("tara")).title).toBe(
+        "“Notice” needs Urdu updated after the English change"
+      );
+    });
+
     it("tells a draft Single's translators once every language of it is published at once", async () => {
       await boot(dialect);
       await person(app(), "tara", EDITS);
