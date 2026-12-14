@@ -181,6 +181,13 @@ export interface PluginLimiterDeps {
   store: LimitStore;
   /** The install's current secret; keys are hashed under a value derived from it. */
   secret: string | undefined;
+  /**
+   * What this limiter's use of the secret is called, from which its key hash
+   * is derived: by default the one every plugin's limiter shares. Core's own
+   * limiters name another, so no plugin, whatever its name, can reach their
+   * entries.
+   */
+  keyUse?: string;
   /** Whether the site says it runs one instance. */
   singleInstance: boolean;
   /** Tells whether the calling flow has a transaction open. */
@@ -214,7 +221,7 @@ export function createPluginLimiter(deps: PluginLimiterDeps): PluginLimiter {
   // Derived for this use alone, so a key's hash here matches no other value
   // derived from the install's secret.
   const keyHashKey = createHmac("sha256", deps.secret ?? "")
-    .update("nextly plugin limit keys")
+    .update(deps.keyUse ?? "nextly plugin limit keys")
     .digest();
 
   /** The rule `name` names, refusing one the plugin never declared. */

@@ -145,6 +145,17 @@ describe("the details list's facts", () => {
     expect(factLines({ filters }, when)).toEqual([]);
   });
 
+  it.each([
+    ["cli-browser", "Command line, browser"],
+    ["cli-phone", "Command line, phone code"],
+    ["password", "password"],
+    ["acme:saml", "acme:saml"],
+  ])("names the sign-in method %s as %s", (strategy, shown) => {
+    expect(factLines({ strategy }, when)).toEqual([
+      { key: "strategy", label: "Sign-in method", value: shown },
+    ]);
+  });
+
   it("writes a retention window in days, or forever", () => {
     expect(
       factLines({ activityAfter: 120, authAfter: "forever" }, when).map(
