@@ -45,8 +45,8 @@ export function buildRequest(
     instructions,
     data: dataPart(prepared.data.content),
     // The shape core hands over as JSON Schema, sent as structured output
-    // where the task needs its answer to follow it exactly; a model that
-    // can't take a structured-output request is never sent one otherwise.
+    // only where the task needs its answer to follow it exactly, since not
+    // every model takes a structured-output request.
     ...(task.abilities.structuredOutput ? { shape: task.output } : {}),
   };
 }
