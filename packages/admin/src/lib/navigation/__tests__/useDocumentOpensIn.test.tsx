@@ -64,6 +64,11 @@ const POSTS = {
     { name: "body", type: "blocks" },
   ],
 };
+const CATEGORIES = {
+  name: "categories",
+  labels: { plural: "Categories" },
+  fields: [title, { name: "description", type: "textarea" }],
+};
 
 /** A Homepage Single: a title and a page layout, so the builder comes first. */
 const HOMEPAGE = {
@@ -71,19 +76,19 @@ const HOMEPAGE = {
   label: "Homepage",
   fields: [title, { name: "layout", type: "blocks" }],
 };
-/** Contact details: an email first, so it opens as a form. */
+/** Contact details: no blocks field, so it opens as a form. */
 const CONTACT = {
   slug: "contact",
   label: "Contact details",
   fields: [
     { name: "email", type: "email" },
-    { name: "extras", type: "blocks" },
+    { name: "phone", type: "text" },
   ],
 };
 
 beforeEach(() => {
   state.identity = { kind: "collection", slug: "pages", documentId: "p1" };
-  state.collections = [PAGES, POSTS];
+  state.collections = [PAGES, POSTS, CATEGORIES];
   state.singles = [HOMEPAGE, CONTACT];
 });
 
@@ -97,13 +102,24 @@ describe("useDocumentOpensIn", () => {
     });
   });
 
-  it("says the form for a post, whose main field is an excerpt", () => {
-    // The control for the case above: a document in a collection that opens
-    // as a form, with a blocks field all the same.
+  it("names the builder for a post too, whose blocks field comes after an excerpt", () => {
     state.identity = { kind: "collection", slug: "posts", documentId: "x" };
     expect(read()).toEqual({
-      opensIn: "form",
+      opensIn: "builder",
       list: { label: "Posts", address: "/admin/collections/posts" },
+    });
+  });
+
+  it("says the form for a collection with no blocks field", () => {
+    // The control for the cases above.
+    state.identity = {
+      kind: "collection",
+      slug: "categories",
+      documentId: "x",
+    };
+    expect(read()).toEqual({
+      opensIn: "form",
+      list: { label: "Categories", address: "/admin/collections/categories" },
     });
   });
 
@@ -140,14 +156,14 @@ describe("useDocumentOpensIn on a Single", () => {
     });
   });
 
-  it("says the form for a Single whose first field is not the builder", () => {
+  it("says the form for a Single with no blocks field", () => {
     state.identity = { kind: "single", slug: "contact", documentId: "c1" };
     expect(read()?.opensIn).toBe("form");
   });
 
   it("reads the Single, not a collection that shares its slug", () => {
     // A collection named like the Single opens in the builder; the Single,
-    // whose first field is an email, still says the form.
+    // which has no blocks field, still says the form.
     state.collections = [{ ...PAGES, name: "contact" }];
     state.identity = { kind: "single", slug: "contact", documentId: "c1" };
     expect(read()?.opensIn).toBe("form");
