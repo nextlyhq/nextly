@@ -19,8 +19,7 @@
  * a username and password even where the server would have accepted neither.
  */
 
-import { z } from "zod";
-
+import { emailCheck, z } from "@admin/lib/forms/form-zod";
 import type {
   EmailProviderConfigField,
   EmailProviderDescriptor,
@@ -77,13 +76,15 @@ export interface ProviderFormValues {
 
 /** The provider-independent half. Identical for every provider type. */
 const identitySchema = {
-  name: z.string().min(1, "Provider name is required").max(255),
-  type: z.string().min(1, "Select a provider type"),
-  fromEmail: z.string().email("Please enter a valid email address"),
+  name: z
+    .string()
+    .check(z.minLength(1, "Provider name is required"), z.maxLength(255)),
+  type: z.string().check(z.minLength(1, "Select a provider type")),
+  fromEmail: z.string().check(emailCheck("Please enter a valid email address")),
   // Optional by being allowed to be empty rather than by being absent: the
   // form always holds a string for it, and an `optional()` here would make the
   // schema's own value type disagree with the form's.
-  fromName: z.string().max(255),
+  fromName: z.string().check(z.maxLength(255)),
   isDefault: z.boolean(),
   isActive: z.boolean(),
 };
@@ -107,7 +108,7 @@ function fieldSchema(
    * form refuses a value the operator never chose and cannot see.
    */
   storedValue?: unknown
-): z.ZodTypeAny {
+): z.ZodMiniType {
   const required = field.required === true;
 
   switch (field.kind) {
@@ -130,15 +131,15 @@ function fieldSchema(
         field,
         storedValue
       );
-      return z.preprocess(
-        toNumberOrAbsent,
-        required ? bounded : bounded.optional()
+      return z.pipe(
+        z.transform(toNumberOrAbsent),
+        required ? bounded : z.optional(bounded)
       );
     }
 
     case "boolean":
       // A switch always has a value, so `required` adds nothing to enforce.
-      return z.boolean().optional();
+      return z.optional(z.boolean());
 
     case "select": {
       const values = (field.options ?? []).map(option => option.value);
@@ -146,33 +147,35 @@ function fieldSchema(
       // stored value the control cannot show is left out of the form entirely,
       // and a schema demanding the key would then refuse every unrelated edit
       // on the strength of a value nobody could see.
-      const chosen = z.string().superRefine((value, ctx) => {
-        if (value === "") {
-          if (required) {
+      const chosen = z.string().check(
+        z.superRefine((value, ctx) => {
+          if (value === "") {
+            if (required) {
+              ctx.addIssue({
+                code: "custom",
+                message: `${field.label} is required`,
+              });
+            }
+            return;
+          }
+          // The value already in the database passes whatever the options say.
+          // It is the provider's own stored configuration, and its parser is the
+          // authority on whether it is still acceptable — the descriptor only
+          // describes what a NEW choice may be.
+          if (storedValue === value) return;
+
+          // An empty option list means the provider declared a select without
+          // choices; nothing can be checked against, so any value passes and the
+          // server's parser has the final say.
+          if (values.length > 0 && !values.includes(value)) {
             ctx.addIssue({
-              code: z.ZodIssueCode.custom,
-              message: `${field.label} is required`,
+              code: "custom",
+              message: `Select a valid ${field.label.toLowerCase()}`,
             });
           }
-          return;
-        }
-        // The value already in the database passes whatever the options say.
-        // It is the provider's own stored configuration, and its parser is the
-        // authority on whether it is still acceptable — the descriptor only
-        // describes what a NEW choice may be.
-        if (storedValue === value) return;
-
-        // An empty option list means the provider declared a select without
-        // choices; nothing can be checked against, so any value passes and the
-        // server's parser has the final say.
-        if (values.length > 0 && !values.includes(value)) {
-          ctx.addIssue({
-            code: z.ZodIssueCode.custom,
-            message: `Select a valid ${field.label.toLowerCase()}`,
-          });
-        }
-      });
-      return required ? chosen : chosen.optional();
+        })
+      );
+      return required ? chosen : z.optional(chosen);
     }
 
     case "text":
@@ -183,43 +186,45 @@ function fieldSchema(
       // A union whose members both fail reports its own generic "Invalid
       // input" and throws away the message naming the field, which is the
       // whole value of validating on the client.
-      const bounded = z.string().superRefine((value, ctx) => {
-        // A credential's stored value arrives as the server's eight-character
-        // mask. That is not the credential and need not satisfy its rules: a
-        // four-character PIN would otherwise be unopenable, because the mask
-        // fails the provider's own `maxLength` and the provider could not be
-        // renamed or deactivated without replacing a secret nobody wanted to
-        // change.
-        if (field.secret === true && isMaskedSecret(value)) return;
+      const bounded = z.string().check(
+        z.superRefine((value, ctx) => {
+          // A credential's stored value arrives as the server's eight-character
+          // mask. That is not the credential and need not satisfy its rules: a
+          // four-character PIN would otherwise be unopenable, because the mask
+          // fails the provider's own `maxLength` and the provider could not be
+          // renamed or deactivated without replacing a secret nobody wanted to
+          // change.
+          if (field.secret === true && isMaskedSecret(value)) return;
 
-        if (value === "") {
-          if (required) {
+          if (value === "") {
+            if (required) {
+              ctx.addIssue({
+                code: "custom",
+                message: `${field.label} is required`,
+              });
+            }
+            return;
+          }
+
+          // The value already in the database passes whatever the descriptor
+          // now says. It is the provider's own stored configuration and its
+          // parser is the authority on whether it is still acceptable — the
+          // descriptor only describes what a REPLACEMENT may be. Without this, a
+          // provider upgrade that lowers `maxLength` makes every stored value
+          // longer than the new bound unrenameable and undeactivatable.
+          //
+          // The same exemption the select branch makes for a legacy choice.
+          if (storedValue === value) return;
+
+          if (maxLength !== undefined && value.length > maxLength) {
             ctx.addIssue({
-              code: z.ZodIssueCode.custom,
-              message: `${field.label} is required`,
+              code: "custom",
+              message: `${field.label} must be at most ${maxLength} characters`,
             });
           }
-          return;
-        }
-
-        // The value already in the database passes whatever the descriptor
-        // now says. It is the provider's own stored configuration and its
-        // parser is the authority on whether it is still acceptable — the
-        // descriptor only describes what a REPLACEMENT may be. Without this, a
-        // provider upgrade that lowers `maxLength` makes every stored value
-        // longer than the new bound unrenameable and undeactivatable.
-        //
-        // The same exemption the select branch makes for a legacy choice.
-        if (storedValue === value) return;
-
-        if (maxLength !== undefined && value.length > maxLength) {
-          ctx.addIssue({
-            code: z.ZodIssueCode.custom,
-            message: `${field.label} must be at most ${maxLength} characters`,
-          });
-        }
-      });
-      return required ? bounded : bounded.optional();
+        })
+      );
+      return required ? bounded : z.optional(bounded);
     }
   }
 }
@@ -243,11 +248,11 @@ function toNumberOrAbsent(value: unknown): unknown {
 
 /** Apply the descriptor's numeric bounds, naming the field in each message. */
 function applyNumericBounds(
-  base: z.ZodNumber,
+  base: z.ZodMiniNumber<number>,
   field: EmailProviderConfigField,
   /** What this field currently holds, exempt from bounds it predates. */
   storedValue?: unknown
-): z.ZodTypeAny {
+): z.ZodMiniType {
   const { min, max } = field.constraints ?? {};
   if (min === undefined && max === undefined) return base;
 
@@ -256,22 +261,24 @@ function applyNumericBounds(
   // after it was written, exactly as a stored string and a legacy select
   // choice do. The provider's own parser stays the authority on what is
   // acceptable; the descriptor describes what a REPLACEMENT may be.
-  return base.superRefine((value, ctx) => {
-    if (storedValue === value) return;
+  return base.check(
+    z.superRefine((value, ctx) => {
+      if (storedValue === value) return;
 
-    if (min !== undefined && value < min) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: `${field.label} must be at least ${min}`,
-      });
-    }
-    if (max !== undefined && value > max) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: `${field.label} must be at most ${max}`,
-      });
-    }
-  });
+      if (min !== undefined && value < min) {
+        ctx.addIssue({
+          code: "custom",
+          message: `${field.label} must be at least ${min}`,
+        });
+      }
+      if (max !== undefined && value > max) {
+        ctx.addIssue({
+          code: "custom",
+          message: `${field.label} must be at most ${max}`,
+        });
+      }
+    })
+  );
 }
 
 /**
@@ -322,7 +329,7 @@ function ownProperty(source: Record<string, unknown>, key: string): unknown {
 function assignAtPath(
   tree: Record<string, unknown>,
   path: string[],
-  leaf: z.ZodTypeAny
+  leaf: z.ZodMiniType
 ): void {
   const [head, ...rest] = path;
   const existing = ownProperty(tree, head);
@@ -343,7 +350,7 @@ function assignAtPath(
   // Zod instance itself -- mutating a schema object, and hanging the result
   // somewhere `toObjectSchema` never looks, so the nested field ends up with
   // no schema either way.
-  if (existing instanceof z.ZodType) return;
+  if (existing instanceof z.ZodMiniType) return;
 
   const branch: Record<string, unknown> =
     existing !== undefined && typeof existing === "object" && existing !== null
@@ -354,11 +361,11 @@ function assignAtPath(
 }
 
 /** Turn the nested plain tree of leaf schemas into nested `z.object`s. */
-function toObjectSchema(tree: Record<string, unknown>): z.ZodTypeAny {
-  const shape: Record<string, z.ZodTypeAny> = {};
+function toObjectSchema(tree: Record<string, unknown>): z.ZodMiniType {
+  const shape: Record<string, z.ZodMiniType> = {};
   for (const [key, value] of Object.entries(tree)) {
     shape[key] =
-      value instanceof z.ZodType
+      value instanceof z.ZodMiniType
         ? value
         : toObjectSchema(value as Record<string, unknown>);
   }
@@ -374,7 +381,7 @@ function toObjectSchema(tree: Record<string, unknown>): z.ZodTypeAny {
   //
   // Decided by asking the schema rather than by inspecting its members: if it
   // accepts an empty object, nothing inside it was required.
-  return built.safeParse({}).success ? built.optional() : built;
+  return built.safeParse({}).success ? z.optional(built) : built;
 }
 
 /**
@@ -389,7 +396,7 @@ function toObjectSchema(tree: Record<string, unknown>): z.ZodTypeAny {
 function configurationSchema(
   descriptor: EmailProviderDescriptor | undefined,
   stored?: Record<string, unknown>
-): z.ZodType<Record<string, unknown>, Record<string, unknown>> {
+): z.ZodMiniType<Record<string, unknown>, Record<string, unknown>> {
   // No descriptor means the provider is not registered on this server. The form
   // renders read-only in that state, so validating its configuration would only
   // produce errors about fields nobody can edit.
@@ -426,17 +433,17 @@ function configurationSchema(
     assignAtPath(
       tree,
       path,
-      hasUnrepresentableStoredValue(stored, field) ? leaf.optional() : leaf
+      hasUnrepresentableStoredValue(stored, field) ? z.optional(leaf) : leaf
     );
   }
 
   // The top level is always present -- the form holds a `configuration` object
   // whatever is in it -- so the optionality the helper adds for empty branches
   // is not wanted here.
-  const shape: Record<string, z.ZodTypeAny> = {};
+  const shape: Record<string, z.ZodMiniType> = {};
   for (const [key, value] of Object.entries(tree)) {
     shape[key] =
-      value instanceof z.ZodType
+      value instanceof z.ZodMiniType
         ? value
         : toObjectSchema(value as Record<string, unknown>);
   }
@@ -453,18 +460,17 @@ export function buildProviderSchema(
   descriptor?: EmailProviderDescriptor,
   /** The stored configuration, so a legacy select choice stays valid. */
   stored?: Record<string, unknown>
-): z.ZodObject<{
-  configuration: z.ZodType<
+): z.ZodMiniObject<{
+  configuration: z.ZodMiniType<
     Record<string, unknown>,
-    Record<string, unknown>,
-    z.core.$ZodTypeInternals<Record<string, unknown>, Record<string, unknown>>
+    Record<string, unknown>
   >;
-  name: z.ZodString;
-  type: z.ZodString;
-  fromEmail: z.ZodString;
-  fromName: z.ZodString;
-  isDefault: z.ZodBoolean;
-  isActive: z.ZodBoolean;
+  name: z.ZodMiniString<string>;
+  type: z.ZodMiniString<string>;
+  fromEmail: z.ZodMiniString<string>;
+  fromName: z.ZodMiniString<string>;
+  isDefault: z.ZodMiniBoolean<boolean>;
+  isActive: z.ZodMiniBoolean<boolean>;
 }> {
   return z.object({
     ...identitySchema,
