@@ -128,6 +128,7 @@ import type { DynamicSingleRecord } from "../../schemas/dynamic-singles/types";
 import { readableSlugAllowlist } from "../../services/lib/readable-slug-allowlist";
 import { assertGlobalResourceSlugAvailable } from "../../services/lib/resource-slug-guard";
 import { assertAddressAllowed } from "../../shared/address-rule";
+import { appDatabaseUrl } from "../../shared/lib/database-url";
 import { SKIP_TIMEZONE_FORMAT_HEADER } from "../../shared/lib/date-formatting";
 import { consoleLogger } from "../../shared/types";
 import {
@@ -1949,7 +1950,7 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
           const db = adapter.getDrizzle();
           const databaseName =
             dialect === "mysql"
-              ? extractDatabaseNameFromUrl(process.env.DATABASE_URL)
+              ? extractDatabaseNameFromUrl(appDatabaseUrl(process.env)?.url)
               : undefined;
 
           // A Required or Unique field leaving translation is pushed without its setting first, and

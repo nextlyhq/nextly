@@ -29,6 +29,8 @@ vi.mock("@nextlyhq/ui", async importOriginal => ({
   toast: toasts,
 }));
 
+import { heightClass, variantOf } from "../../shared/button-pair.fixture";
+
 import type { CleanUpColours } from "./colour-cleanup";
 import { colourGroups } from "./colour-groups";
 import { TokensPanel, type TokensPanelProps } from "./tokens-panel";
@@ -453,6 +455,42 @@ describe("removing the chosen colours", () => {
     await waitFor(() => expect(onCleanUp).toHaveBeenCalledTimes(1));
     expect(onCleanUp.mock.calls[0]?.[0]).toEqual(["color.a1", "color.a3"]);
     expect(await screen.findByText("Removed 2 colors.")).toBeTruthy();
+  });
+
+  it("reads Remove colors, disabled, when every chosen colour stays; Cancel matches it", async () => {
+    const onCleanUp = vi.fn<CleanUpColours>();
+    const supplied: SiteTokenSet = {
+      tokens: [colour("color.a1", "Alpha"), colour("color.a2", "Alpha")],
+    };
+    render(<Host supplied={supplied} onCleanUp={onCleanUp} />);
+    fireEvent.click(row("color.a1"), { metaKey: true });
+    fireEvent.click(row("color.a2"), { metaKey: true });
+    fireEvent.click(screen.getByRole("button", { name: "Remove…" }));
+    const confirm = await screen.findByRole("alertdialog");
+    // Nothing to remove: the button says what it does, never "Remove 0".
+    const go = within(confirm).getByRole("button", { name: "Remove colors" });
+    expect((go as HTMLButtonElement).disabled).toBe(true);
+    const cancel = within(confirm).getByRole("button", { name: "Cancel" });
+    expect(variantOf(cancel)).toBe("outline");
+    expect(heightClass(go)).not.toBe("");
+    expect(heightClass(cancel)).toBe(heightClass(go));
+    expect(onCleanUp).not.toHaveBeenCalled();
+  });
+
+  it("draws a new group's Cancel as the outline button at Move's height", async () => {
+    render(<Host />);
+    fireEvent.click(row("color.a1"), { metaKey: true });
+    fireEvent.click(row("color.a2"), { metaKey: true });
+    const menu = await openMenu(
+      screen.getByRole("button", { name: "Move to group ▸" })
+    );
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "New group…" }));
+    await screen.findByRole("textbox", { name: "Group name" });
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    expect(variantOf(cancel)).toBe("outline");
+    const move = screen.getByRole("button", { name: "Move" });
+    expect(heightClass(move)).not.toBe("");
+    expect(heightClass(cancel)).toBe(heightClass(move));
   });
 
   it("is not offered where the host cannot clean up", () => {
