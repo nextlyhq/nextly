@@ -95,6 +95,10 @@ export function revealNode(
   const element = nodeElement(scope, id);
   if (element === null) return false;
   const still = prefersReducedMotion(root);
+  // Marked before the scroll, so the room the sheet keeps around a block
+  // just added (its scroll margin) is kept by this scroll: the toolbar above
+  // it and the edge of the canvas below do not cover it.
+  if (outline) outlineBriefly(element, still);
   element.scrollIntoView({
     block: "nearest",
     inline: "nearest",
@@ -102,6 +106,5 @@ export function revealNode(
     // new place, which a smooth scroll would still be moving towards.
     behavior: instant || still ? "auto" : "smooth",
   });
-  if (outline) outlineBriefly(element, still);
   return true;
 }

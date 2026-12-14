@@ -191,6 +191,23 @@ describe("revealNode, outlining a block just added", () => {
     expect(added?.hasAttribute(JUST_ADDED_ATTRIBUTE)).toBe(true);
   });
 
+  it("marks the block before it scrolls, so the scroll keeps the room the mark gives", () => {
+    // The sheet gives a marked block a scroll margin; a mark set after the
+    // scroll would leave the block flush with the canvas's edge, under the
+    // toolbar drawn above it.
+    motionPreference(false);
+    const { root } = canvasWith(["a"]);
+    const added = root.children[0] as HTMLElement;
+    const markedAtScroll: (string | null)[] = [];
+    added.scrollIntoView = () => {
+      markedAtScroll.push(added.getAttribute(JUST_ADDED_ATTRIBUTE));
+    };
+
+    revealNode(root, "a", { outline: true });
+
+    expect(markedAtScroll).toEqual(["fade"]);
+  });
+
   it("outlines nothing unless asked", () => {
     motionPreference(false);
     const { root } = canvasWith(["a"]);

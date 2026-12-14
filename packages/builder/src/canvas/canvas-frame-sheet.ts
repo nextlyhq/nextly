@@ -367,10 +367,13 @@ ${ROOT} [data-nx-drag-source] { opacity: 0.4; }
    what overflows cannot cut the ring off, and outweighing the page's own
    outline. The ring holds, then fades; for a reader who asked for less
    motion it holds still until it is taken off (\`reveal-node.ts\`). In
-   the editor's selection colour, which the frame hands the marked block. */
+   the editor's selection colour, which the frame hands the marked block.
+   Scrolled to with room around it, the admin's 4rem at any zoom, so the
+   block toolbar above it and the canvas's edge below leave it in sight. */
 ${ROOT} [${JUST_ADDED_ATTRIBUTE}]${OUTWEIGHS_PAGE} {
   outline: 2px solid var(--nx-builder-select, Highlight);
   outline-offset: -2px;
+  scroll-margin-block: calc(4rem / var(--nx-canvas-zoom, 1));
 }
 ${ROOT} [${JUST_ADDED_ATTRIBUTE}="fade"]${OUTWEIGHS_PAGE} {
   animation: nx-just-added ${String(JUST_ADDED_MS / 2)}ms ease-out
