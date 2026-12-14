@@ -310,9 +310,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Whether an unknown child is a named field, for the row key's exclusion. */
-function isNamedField(child: unknown): child is { name: unknown } {
-  return typeof child === "object" && child !== null && "name" in child;
+/**
+ * Whether an unknown child is a named field, by the form's own walk's rule: a
+ * name counts only as a non-empty string, so a wrapper named `""` is a layout
+ * wrapper like one with no name.
+ */
+function isNamedField(child: unknown): child is { name: string } {
+  return (
+    typeof child === "object" &&
+    child !== null &&
+    "name" in child &&
+    typeof child.name === "string" &&
+    child.name.length > 0
+  );
 }
 
 /** An empty value as the version stored it: its own "" or [], else null. */

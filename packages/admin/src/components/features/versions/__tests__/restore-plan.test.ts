@@ -766,6 +766,66 @@ describe("restorePlan, another language's version in this editor", () => {
     });
   });
 
+  it("holds back a repeater whose translated text sits under a row named with an empty string", () => {
+    // An empty name is no name, as the form's own walk reads it: the row
+    // only lays its fields out, and the caption beneath is examined.
+    const emptyRowSlides = {
+      name: "slides",
+      type: "repeater",
+      label: "Slides",
+      fields: [
+        { type: "row", name: "", fields: [{ name: "caption", type: "text" }] },
+      ],
+    };
+    const rows = restorePlan(
+      input({
+        fields: [emptyRowSlides] as unknown as FieldConfig[],
+        snapshot: { slides: [{ id: "a", caption: "Uno" }] },
+        current: { slides: [{ id: "a", caption: "One" }] },
+        translatable: new Set(),
+        versionLocale: "es",
+        editorLocale: "en",
+      })
+    );
+
+    expect(rows.find(row => row.name === "slides")).toMatchObject({
+      chosen: false,
+      disabled: "other-language",
+    });
+  });
+
+  it("offers a repeater whose row key sits in a group named with an empty string", () => {
+    const emptyGroupSteps = {
+      name: "steps",
+      type: "repeater",
+      label: "Steps",
+      fields: [
+        {
+          type: "group",
+          name: "",
+          fields: [
+            { name: "id", type: "text" },
+            { name: "position", type: "number" },
+          ],
+        },
+      ],
+    };
+    const rows = restorePlan(
+      input({
+        fields: [emptyGroupSteps] as unknown as FieldConfig[],
+        snapshot: { steps: [{ id: "a", position: 1 }] },
+        current: { steps: [{ id: "a", position: 2 }] },
+        translatable: new Set(),
+        versionLocale: "es",
+        editorLocale: "en",
+      })
+    );
+
+    expect(rows.find(row => row.name === "steps")).toMatchObject({
+      chosen: true,
+    });
+  });
+
   it("restores a version of the editor's own language in full", () => {
     const rows = restorePlan(
       input({
