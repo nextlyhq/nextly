@@ -830,7 +830,9 @@ On a production site that is not held, `declare` answers `{ held: false }`: send
 it answers `{ held: true, id }` and the send waits in Settings › Environments, until a person
 releases it (your `release` runs) or discards it (your `discard` runs). Declaring the same `ref`
 again holds it once, and a send already held stays held, for a person to release, even once the
-site sends normally. Declaring a kind with no `handle` is refused. `release` sends through
+site sends normally; while your `release` or `discard` runs, declaring it answers
+`{ held: true, id }` too, so mark the issue sent or discarded there. Declaring a kind with no
+`handle` is refused. `release` sends through
 core's email, so the site's email rule applies (the test inbox on staging); it must send, never
 declare the send again. The types are `PluginSiteView`, `PluginBulkSends`,
 `PluginBulkSendDeclaration`, `PluginBulkSendDecision`, `PluginBulkSendHandlers`, `PluginHeldSend`

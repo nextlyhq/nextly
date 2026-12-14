@@ -16,12 +16,13 @@
  * when it was due. The send itself (its message, its recipients) stays with
  * the feature that declared it, which sends it when it is released.
  *
- * A send being released is claimed, not removed: its row stays, marked with
- * when the release began, so declaring it again meanwhile holds nothing new
- * and a second release finds nothing to take. The row goes once the release
- * has sent it, and returns to held where the release failed. A claim older
- * than a release can take (a process that stopped mid-release) lapses, and
- * the send is held again.
+ * A send being released or discarded is claimed, not removed: its row
+ * stays, marked with when the decision began, so declaring it again
+ * meanwhile holds nothing new and sends nothing, and a second decision finds
+ * nothing to take. The row goes once its declarer has sent it or heard it
+ * discarded, and returns to held where a release failed. A claim is renewed
+ * while its declarer works; one not renewed for a whole lease (a process
+ * that stopped part-way) lapses, and the send is held again.
  *
  * @module domains/environments/bulk-sends/store
  * @experimental
@@ -221,29 +222,6 @@ export async function listHeldSends(
     );
 }
 
-/**
- * Take the held send with `id` off the list, on `executor` where given (a
- * transaction's own handle): answered only to the one caller whose delete
- * removed it. Null where no such send is held, another caller took it first,
- * or a release has claimed it.
- *
- * @experimental
- */
-export async function takeHeldSend(
-  meta: HeldSendMeta,
-  id: string,
-  executor?: unknown,
-  now: Date = new Date()
-): Promise<HeldSend | null> {
-  const entry = await meta.getEntry(keyOf(id), executor);
-  if (!entry.present) return null;
-  const stored = storedOfValue(entry.value);
-  if (stored === null || claimedAt(stored, now)) return null;
-  return (await meta.deleteIfEquals(keyOf(id), entry.value, executor))
-    ? sendOfStored(id, stored)
-    : null;
-}
-
 /** A release's claim on a held send: the send, and its row as the claim left it. */
 export interface ReleaseClaim {
   send: HeldSend;
@@ -255,24 +233,26 @@ export interface ReleaseClaim {
 }
 
 /**
- * Claim the held send with `id` for a release beginning at `now`: its row is
- * marked, so declaring it again holds nothing new and no other release can
- * claim it. Answered only to the one caller whose mark landed; null where no
- * such send is held, or another release has it.
+ * Claim the held send with `id` for a release or a discard beginning at
+ * `now`, on `executor` where given (a transaction's own handle): its row is
+ * marked, so declaring it again holds nothing new and sends nothing, and no
+ * other decision can claim it. Answered only to the one caller whose mark
+ * landed; null where no such send is held, or another decision has it.
  *
  * @experimental
  */
 export async function claimHeldSend(
   meta: HeldSendMeta,
   id: string,
-  now: Date
+  now: Date,
+  executor?: unknown
 ): Promise<ReleaseClaim | null> {
-  const entry = await meta.getEntry(keyOf(id));
+  const entry = await meta.getEntry(keyOf(id), executor);
   if (!entry.present) return null;
   const stored = storedOfValue(entry.value);
   if (stored === null || claimedAt(stored, now)) return null;
   const claimed: StoredHeldSend = { ...stored, releasing: now.toISOString() };
-  return (await meta.compareAndSet(keyOf(id), entry.value, claimed))
+  return (await meta.compareAndSet(keyOf(id), entry.value, claimed, executor))
     ? { send: sendOfStored(id, stored), claimed }
     : null;
 }

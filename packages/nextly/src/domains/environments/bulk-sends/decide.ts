@@ -9,8 +9,10 @@
  *   send is claimed first, and stays claimed while it is sent, so two people
  *   releasing it at once, or its declarer declaring it again meanwhile, send
  *   it once; a release that fails returns it to held, and says so.
- * - **Discard** takes it off the list and tells its declarer, with the
- *   activity row in the same transaction. Allowed while held.
+ * - **Discard** claims it, with the activity row in the same transaction,
+ *   tells its declarer, then takes it off the list. The send stays claimed
+ *   while its declarer hears it, so declaring it again meanwhile neither
+ *   sends it nor holds it twice. Allowed while held.
  *
  * Each is recorded in the activity log, naming who did it.
  *
@@ -28,7 +30,6 @@ import {
   claimHeldSend,
   endReleaseClaim,
   keepReleaseClaimed,
-  takeHeldSend,
   type HeldSend,
   type HeldSendMeta,
   type ReleaseClaim,
@@ -65,27 +66,29 @@ function forDeclarer(send: HeldSend): HeldSendForDeclarer {
   });
 }
 
-/** How often a sent send's row is tried for removal before it is left. */
-const SENT_CLEANUP_ATTEMPTS = 3;
+/** How often a decided send's row is tried for removal before it is left. */
+const DECIDED_CLEANUP_ATTEMPTS = 3;
 
 /**
- * End the claim of a send that was sent: its row goes. The send happened, so
- * a row that can't be removed never turns into a failed release, which would
- * invite the person to send it again: the removal is tried again, a moment
- * apart, then logged, and the row is left claimed until its lease lapses.
+ * End the claim of a send that was sent or discarded: its row goes. The
+ * decision is made, so a row that can't be removed never turns into a
+ * failure, which would invite the person to make it again: the removal is
+ * tried again, a moment apart, then logged, and the row is left claimed
+ * until its lease lapses.
  */
-async function endSentClaim(
+async function endDecidedClaim(
   deps: HeldSendDecisionDeps,
-  claim: ReleaseClaim
+  claim: ReleaseClaim,
+  decided: "sent" | "discarded"
 ): Promise<void> {
   for (let attempt = 1; ; attempt += 1) {
     try {
       await endReleaseClaim(deps.meta, claim, true);
       return;
     } catch (error) {
-      if (attempt >= SENT_CLEANUP_ATTEMPTS) {
+      if (attempt >= DECIDED_CLEANUP_ATTEMPTS) {
         deps.logger.warn(
-          "A sent send's row could not be removed: it shows as held again once its claim lapses, and was sent already.",
+          `A ${decided} send's row could not be removed: it shows as held again once its claim lapses, though it was ${decided} already.`,
           {
             heldSend: claim.send.id,
             error: error instanceof Error ? error.message : String(error),
@@ -96,6 +99,23 @@ async function endSentClaim(
       await new Promise(resolve => setTimeout(resolve, 100 * attempt));
     }
   }
+}
+
+/**
+ * Keep `claim` while its declarer works on it, however long that takes; the
+ * answer stops the renewals once it is done.
+ */
+function keepClaimWhileDeclarerWorks(
+  deps: HeldSendDecisionDeps,
+  claim: ReleaseClaim,
+  now: () => Date
+): () => Promise<void> {
+  return keepReleaseClaimed(deps.meta, claim, now, error => {
+    deps.logger.warn("A held send's claim could not be renewed.", {
+      heldSend: claim.send.id,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  });
 }
 
 /**
@@ -131,12 +151,7 @@ export async function releaseHeldSend(
     });
   }
   // Renewed while it sends, however long that takes, so it is sent once.
-  const stopRenewing = keepReleaseClaimed(deps.meta, claim, now, error => {
-    deps.logger.warn("A running release's claim could not be renewed.", {
-      heldSend: id,
-      error: error instanceof Error ? error.message : String(error),
-    });
-  });
+  const stopRenewing = keepClaimWhileDeclarerWorks(deps, claim, now);
   try {
     await kind.release(forDeclarer(send));
   } catch (error) {
@@ -154,7 +169,7 @@ export async function releaseHeldSend(
     });
   }
   await stopRenewing();
-  await endSentClaim(deps, claim);
+  await endDecidedClaim(deps, claim, "sent");
   // The send happened outside the database, so its row is written after it:
   // a row that cannot be written now is logged, never turned into a refusal
   // of a send already made.
@@ -176,7 +191,8 @@ export async function releaseHeldSend(
 /**
  * Discard the held send `id` for `actor`: nothing of it is sent.
  *
- * @throws NextlyError (not found) when it isn't held
+ * @throws NextlyError (not found) when it isn't held, or another decision
+ *   has it
  * @experimental
  */
 export async function discardHeldSend(
@@ -184,19 +200,25 @@ export async function discardHeldSend(
   id: string,
   actor: RequestActor
 ): Promise<HeldSend> {
-  const send = await deps.transaction(async tx => {
-    const taken = await takeHeldSend(deps.meta, id, tx);
-    if (taken === null) throw notHeld(id);
+  const now = deps.now ?? (() => new Date());
+  // Claimed, not removed, with its activity row in one transaction: the row
+  // stays while its declarer hears of it, so a declaration meanwhile finds
+  // it there, and neither sends it nor holds it a second time.
+  const claim = await deps.transaction(async tx => {
+    const claimed = await claimHeldSend(deps.meta, id, now(), tx);
+    if (claimed === null) throw notHeld(id);
     await recordHeldSendOutcome(
-      { outcome: "held-send-discarded", send: taken, actor },
+      { outcome: "held-send-discarded", send: claimed.send, actor },
       tx
     );
-    return taken;
+    return claimed;
   });
-  // Told after it is gone: a declarer that fails to hear it changes nothing
-  // the person decided.
+  const { send } = claim;
+  // Told while it is still claimed: a declarer that fails to hear it changes
+  // nothing the person decided.
   const kind = bulkSendKind(send.owner, send.kind);
   if (kind?.discard !== undefined) {
+    const stopRenewing = keepClaimWhileDeclarerWorks(deps, claim, now);
     try {
       await kind.discard(forDeclarer(send));
     } catch (error) {
@@ -205,7 +227,10 @@ export async function discardHeldSend(
         owner: send.owner,
         error: error instanceof Error ? error.message : String(error),
       });
+    } finally {
+      await stopRenewing();
     }
   }
+  await endDecidedClaim(deps, claim, "discarded");
   return send;
 }

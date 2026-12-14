@@ -51,7 +51,6 @@ import {
   claimHeldSend,
   HELD_SEND_PREFIX,
   listHeldSends,
-  takeHeldSend,
 } from "../bulk-sends/store";
 import { declaredWaiting } from "../bulk-sends/waiting";
 
@@ -338,7 +337,13 @@ describe("releasing and discarding a held send", () => {
     // Within the claim: not listed, and neither claimed again nor discarded.
     expect(await listHeldSends(meta, minutes(1))).toEqual([]);
     expect(await claimHeldSend(meta, held.id, minutes(1))).toBeNull();
-    expect(await takeHeldSend(meta, held.id, undefined, minutes(1))).toBeNull();
+    await expect(
+      discardHeldSend(
+        { ...decideDeps(meta, false), now: () => minutes(1) },
+        held.id,
+        ACTOR
+      )
+    ).rejects.toThrow("That send isn't held any more.");
     // Past it: held again.
     expect(
       (await listHeldSends(meta, minutes(11))).map(send => send.id)
@@ -378,9 +383,13 @@ describe("releasing and discarding a held send", () => {
       // not discardable.
       expect(await listHeldSends(meta, new Date())).toEqual([]);
       expect(await claimHeldSend(meta, held.id, new Date())).toBeNull();
-      expect(
-        await takeHeldSend(meta, held.id, undefined, new Date())
-      ).toBeNull();
+      await expect(
+        discardHeldSend(
+          { ...decideDeps(meta, false), now: () => new Date() },
+          held.id,
+          ACTOR
+        )
+      ).rejects.toThrow("That send isn't held any more.");
 
       finish();
       await releasing;
@@ -435,6 +444,29 @@ describe("releasing and discarding a held send", () => {
       expect.stringContaining("could not be removed"),
       expect.objectContaining({ heldSend: held.id })
     );
+  });
+
+  it("keeps a send claimed while its declarer hears it is discarded, so declaring it meanwhile neither sends it nor holds it twice", async () => {
+    const meta = heldMeta();
+    const declaredMeanwhile: unknown[] = [];
+    undo.push(
+      registerBulkSendKind(OWNER, "newsletter", {
+        ...newsletterKind(),
+        // The plugin's scheduled job declares the issue again while it is
+        // still marking it discarded: on a site that now sends, and off one.
+        discard: async () => {
+          declaredMeanwhile.push(await declareOn(meta, true));
+          declaredMeanwhile.push(await declareOn(meta, false));
+        },
+      })
+    );
+    const held = await declareOn(meta, false);
+    if (!held.held) throw new Error("expected it held");
+
+    await discardHeldSend(decideDeps(meta, false), held.id, ACTOR);
+
+    expect(declaredMeanwhile).toEqual([held, held]);
+    expect(meta.rows.size).toBe(0);
   });
 
   it("puts a send back, held, when its release fails", async () => {
