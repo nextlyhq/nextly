@@ -2,8 +2,8 @@ import { defineConfig } from "vitest/config";
 
 // Unit and contract suites only; the integration lane, which boots Nextly on
 // each dialect, has its own config. The provider contract suites answer from
-// recorded responses through the package's own guarded fetch, so none of them
-// reaches the network.
+// recorded responses through a transport standing in for core's plugin
+// transport, so none of them reaches the network.
 export default defineConfig({
   test: {
     // What each file loaded on its last run, so `--changed` and `related` pick

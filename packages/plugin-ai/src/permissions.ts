@@ -33,7 +33,7 @@ const PERMISSIONS = {
     resource: "ai-settings",
     label: "Manage AI settings",
     description:
-      "Providers, keys, model roles, budgets, the never-send list, instructions and the usage page.",
+      "Providers, model roles, budgets, the never-send list, instructions and the usage page.",
     group: "AI",
     danger: true,
     presets: ["admin"],

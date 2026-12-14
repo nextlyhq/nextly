@@ -1,9 +1,10 @@
 import type { FolderRegister } from "../plugin-builder";
 
 /**
- * Provider keys stored encrypted, shown only by their last four characters.
+ * Provider keys saved in the AI settings, which this version doesn't have:
+ * every key is read from the server's environment.
  *
- * Empty until this folder's work lands; the package's entry already calls it,
- * so adding to it never changes the entry.
+ * Empty until saved keys arrive; the package's entry already calls it, so
+ * adding to it never changes the entry.
  */
 export const registerKeys: FolderRegister = () => {};

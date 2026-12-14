@@ -13,8 +13,14 @@
  * - added to a site that ran without it, with a role made by hand, the
  *   built-in roles get their AI permissions and the hand-made role none.
  *
- * SQLite only, as the package's removal case is: what keeps the grants is
- * core's orphan path, which core tests on every dialect.
+ * The orphaning itself is called here as `nextly migrate` calls it
+ * (`markOrphanedPermissions`), rather than through the CLI: the path from a
+ * migration created after the package's removal to the mark is core's, and
+ * core's `migrate-orphans-permissions.integration.test.ts` runs it through
+ * `migrate:create` and `migrate` for a plugin's permission on every dialect.
+ * What this file adds is the package's own permissions and roles across it.
+ *
+ * SQLite only, as the package's removal case is.
  */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
