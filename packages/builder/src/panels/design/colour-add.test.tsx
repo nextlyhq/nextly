@@ -22,6 +22,8 @@ import {
 import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { heightClass, variantOf } from "../../shared/button-pair.fixture";
+
 import { colourGroups } from "./colour-groups";
 import { TokensPanel } from "./tokens-panel";
 
@@ -160,6 +162,17 @@ describe.each(ENTRY_POINTS)("%s", (_where, button, filed, listedIn) => {
         .map(each => each.textContent)
         .filter(text => text === "Cancel" || text === "Add color")
     ).toEqual(["Cancel", "Add color"]);
+  });
+
+  it("draws Cancel as the outline button at Add color's height", async () => {
+    render(<Host onChange={vi.fn()} />);
+    const form = await open();
+    const cancel = within(form).getByRole("button", { name: "Cancel" });
+    const add = within(form).getByRole("button", { name: "Add color" });
+    expect(variantOf(cancel)).toBe("outline");
+    expect(variantOf(add)).toBe("default");
+    expect(heightClass(add)).not.toBe("");
+    expect(heightClass(cancel)).toBe(heightClass(add));
   });
 
   it("adds nothing until Add color, then the colour, named, where this add files it", async () => {

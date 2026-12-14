@@ -14,8 +14,9 @@
  * - its access is the run path's own check of the caller's permission, as
  *   that person for a CLI sign-in or an agent pass, and on the key's own
  *   grants for an API key, never its maker's;
- * - its approval rules are this door's: the site's AI access level caps an
- *   agent pass, and no caller's critical run goes ahead yet
+ * - its approval rules are this door's: an act kept for a person runs only
+ *   for a person's own sign-in, the site's AI access level caps an agent
+ *   pass, and no caller's critical run goes ahead yet
  *   (`domains/command-door/door-level`). They are asked with the run's own
  *   level, raised by its input and target, before anything is changed;
  * - its Activity log row names the caller's credential, and every call that
@@ -35,6 +36,7 @@ import { toCliError } from "../../cli/errors/from-thrown";
 import type { AIAccessLevel } from "../../domains/ai/ai-contract";
 import {
   doorLevelRefusal,
+  personOnlyRefusal,
   type CommandDoorCredentialKind,
 } from "../../domains/command-door/door-level";
 import { NEXTLY_ERROR_STATUS } from "../../errors/error-codes";
@@ -99,6 +101,7 @@ export interface CommandDoorRunDeps {
 /**
  * The door's approval rules for one call by a `credential` of this kind at
  * the AI access `setting` read for it: a run goes ahead unless
+ * `personOnlyRefusal` refuses it as an act kept for a person, or
  * `doorLevelRefusal` refuses it, asked with the run's own level.
  */
 function commandDoorApprovals(
@@ -107,10 +110,14 @@ function commandDoorApprovals(
 ): ApprovalDecider {
   return Object.freeze({
     decide(question: ApprovalQuestion): Promise<ApprovalAnswer> {
-      const refusal = doorLevelRefusal(credential, setting, {
-        command: question.operation.command,
-        level: question.level,
-      });
+      // An act kept for a person is refused to an agent or a key at every
+      // level, so it is asked first; then the level the setting allows.
+      const refusal =
+        personOnlyRefusal(credential, question.operation) ??
+        doorLevelRefusal(credential, setting, {
+          command: question.operation.command,
+          level: question.level,
+        });
       return Promise.resolve(
         refusal === null
           ? { kind: "run" }

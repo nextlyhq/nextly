@@ -260,6 +260,9 @@ export function BackgroundImageField({
   const Picker = services?.MediaPicker;
   const canUpload = image === undefined && services?.uploadMedia !== undefined;
 
+  // One media control across the row: what is set, then its buttons on a
+  // line of their own (Choose or Replace, Upload, Remove), then the link
+  // field on its own line, so no button ever sits on the field.
   return (
     <div
       id={id}
@@ -312,7 +315,7 @@ export function BackgroundImageField({
           // field, marked, with the reason read beside it.
           aria-invalid={refusedBy(describedBy)}
           aria-describedby={described}
-          placeholder="Or paste an image link"
+          placeholder="Paste a link"
           className="nx-background-image__link"
           onKeyDown={event => {
             const input = event.currentTarget;

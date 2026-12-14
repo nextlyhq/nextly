@@ -22,6 +22,8 @@ import {
 } from "@nextlyhq/ui";
 import * as React from "react";
 
+import { FieldRow } from "../field-row";
+
 import { SegmentedChoice } from "./content-controls";
 import type { ContentServices } from "./content-services";
 import { pickedFormOf, type PickedForm } from "./form-picked";
@@ -109,11 +111,9 @@ export function AfterSendingControl({
     option === "form" ? ownSettingWords(own) : CHOICE_WORDS[option];
   return (
     <div className="nx-form-after" data-content-control="after-sending">
-      <div className="nx-inspector__field nx-inspector__field--stacked">
-        {/* Its own name, not the section's title again right above it. */}
-        <p className="nx-inspector__field-name" id={`${id}-label`}>
-          Then
-        </p>
+      {/* Its own name, not the section's title again right above it; a
+          choice, so beside it as every choice is. */}
+      <FieldRow label="Then" labelId={`${id}-label`}>
         {picked === undefined ? (
           <SegmentedChoice
             id={id}
@@ -143,7 +143,7 @@ export function AfterSendingControl({
             </SelectContent>
           </Select>
         )}
-      </div>
+      </FieldRow>
       {chosen === "message" ? message : null}
       {chosen === "page" ? page : null}
     </div>

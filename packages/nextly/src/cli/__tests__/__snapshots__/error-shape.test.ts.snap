@@ -1590,6 +1590,13 @@ exports[`each code, as a command ends with it > OPERATION_DOOR_REFUSED 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/operation-door-refused  (OPERATION_DOOR_REFUSED)"
 `;
 
+exports[`each code, as a command ends with it > OPERATION_KEPT_FOR_PERSON 1`] = `
+"✗ Only a person signed in with their own sign-in can run \`nextly media orphans\`, never an agent or an API key, whatever the person behind it may do. Nothing was changed.
+  Why:  Some acts are kept for a person: approving or requesting changes in a workflow, publishing without review, making preview links, accepting a translation suggestion and marks in a document's history.
+  Next: Ask the person to do it themselves, in the admin or from their own terminal with no agent running.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-kept-for-person  (OPERATION_KEPT_FOR_PERSON)"
+`;
+
 exports[`each code, as a command ends with it > OPERATION_LIVE_DATABASE_REFUSED 1`] = `
 "✗ \`nextly media orphans\` would work on db.example.com:5432/shop · PostgreSQL, which is not on this machine. Nothing was read or changed.
   Why:  On this machine a command acts as its local owner, on a database on this machine; a live site is reached only through its command door, as the person signed in there, or from its deploy pipeline.

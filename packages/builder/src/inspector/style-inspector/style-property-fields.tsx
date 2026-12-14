@@ -40,6 +40,7 @@ import {
   type StylePolicy,
 } from "../../styles/style-values";
 import { CssHint } from "../css-hint";
+import { SideBySideRow } from "../field-row";
 import { fieldLabel } from "../inspector";
 
 import { APPEAR_PROPERTY, AppearPlay } from "./appear-play";
@@ -363,7 +364,7 @@ function PositionOffsetsRow({
     .sort((a, b) => offsetRank(a, orientation) - offsetRank(b, orientation));
   if (shown.length === 0) return null;
   return (
-    <div className="nx-position__offsets" data-offsets={shown.length}>
+    <SideBySideRow className="nx-position__offsets" data-offsets={shown.length}>
       {shown.map(control => (
         <PropertyField
           key={[state, breakpoint, property.property, ...control.path].join(
@@ -377,7 +378,7 @@ function PositionOffsetsRow({
           surroundings={surroundings}
         />
       ))}
-    </div>
+    </SideBySideRow>
   );
 }
 
