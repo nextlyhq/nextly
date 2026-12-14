@@ -596,10 +596,14 @@ export interface PluginFieldTypeDocumentView extends PluginDocumentView {
   fieldType: string;
   /**
    * @experimental `"mainField"`: open a collection's entries, or a Single, in
-   * this view when its main field is of this view's field type, unless it
-   * says where it opens (`admin.opensIn`). The main field
-   * is the first top-level field, reading into unnamed groups as the form lays
-   * them out, that is not hidden, not the title and not `slug`.
+   * this view, on its main field, unless it says where it opens
+   * (`admin.opensIn`). The main field is its one shown top-level field
+   * (reading into unnamed groups as the form lays them out) of a type such a
+   * view opens first for, wherever that field sits, first, last or in
+   * between; or, where it has several, the one it names
+   * (`admin.mainField`). Boot refuses a collection or Single with several
+   * that names none; one made in the Schema Builder after boot opens in this
+   * view with no field named, which asks the author which one.
    *
    * Allowed only on a view scoped to a field type, and on one such view per
    * field type; boot refuses anything else. The admin still opens the form
