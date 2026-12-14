@@ -27,7 +27,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 `nextly telemetry status|enable|disable|reset` now run through the same path as the commands built from the operation list, keeping their names. Each takes `--json`, writing one document to standard output, and a dry run of a change now prints its plan as the other built commands do. They still work outside any project, with no configuration and no database, and still send no usage data. A command from the list that only reads opens the database read-only and never creates a database that is not there.
