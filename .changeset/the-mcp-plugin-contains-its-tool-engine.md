@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-The MCP plugin now contains its tool engine, which turns the operations marked for agents into MCP tools; it was a separate package that was never published. Nothing changes for sites: the plugin serves the same tools with the same answers, and `@nextlyhq/plugin-sdk` is now an optional peer of it.
+The MCP plugin's source now holds its tool engine, the code that turns the operations marked for agents into MCP tools. It was a separate package that was never published, and its name is gone. Nothing changes for sites: the published plugin serves the same tools with the same answers, and installs the same way.

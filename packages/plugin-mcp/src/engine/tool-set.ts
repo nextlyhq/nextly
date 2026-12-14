@@ -95,7 +95,7 @@ import {
 } from "./schemas";
 
 /** The most elements (array entries and object keys) one call's arguments may hold. */
-const DEFAULT_MAX_INPUT_ELEMENTS = 10_000;
+export const DEFAULT_MAX_INPUT_ELEMENTS = 10_000;
 
 /** One tool as the door serves it, built once. */
 export interface ServedTool {
@@ -892,8 +892,9 @@ export function buildToolSet<Caller>(
 /**
  * {@link buildToolSet} against `table` instead of the adapter's own, for the
  * engine's tests, whose fixture operations have no row there. The engine's
- * entry point doesn't export it, so a door can't serve a tool the reviewed
- * table doesn't name.
+ * entry point doesn't export it, and `__tests__/entry.test.ts` keeps the rest
+ * of the plugin importing the engine only through that entry, so a door can't
+ * serve a tool the reviewed table doesn't name.
  */
 export function toolSetWithTable<Caller>(
   source: OperationSource<Caller>,

@@ -34,11 +34,6 @@
     "@nextlyhq/plugin-sdk": "workspace:*",
     "nextly": "0.0.2-alpha.87"
   },
-  "peerDependenciesMeta": {
-    "@nextlyhq/plugin-sdk": {
-      "optional": true
-    }
-  },
   "devDependencies": {
     "@modelcontextprotocol/client": "2.4.0",
     "@modelcontextprotocol/ext-tasks": "0.2.3",
