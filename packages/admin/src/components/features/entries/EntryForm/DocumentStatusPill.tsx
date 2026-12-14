@@ -10,11 +10,16 @@
  * "Published" beside a Publish button for a translation that lags its default
  * language.
  *
+ * Not drawn while a past version is on screen: the status is the live
+ * document's, and beside a version it would read as that version's. The
+ * version's comparison bar says what it was.
+ *
  * @module components/features/entries/EntryForm/DocumentStatusPill
  */
 
 import type { JSX } from "react";
 
+import { useDocumentHistory } from "@admin/components/features/versions/document-history-context";
 import { cn } from "@admin/lib/utils";
 
 import { WORDS_IN_NARROW_BAR } from "./narrow-bar";
@@ -48,10 +53,12 @@ export function DocumentStatusPill({
   status,
   hasWorkingDraft,
   className,
-}: DocumentStatusPillProps): JSX.Element {
+}: DocumentStatusPillProps): JSX.Element | null {
+  const { viewing } = useDocumentHistory();
   // The one answer the panel's Status section draws too (`savedPillState`),
   // so the pill and the sentence cannot disagree.
   const state = savedPillState(status, hasWorkingDraft);
+  if (viewing !== null) return null;
   return (
     <span
       data-status={state}

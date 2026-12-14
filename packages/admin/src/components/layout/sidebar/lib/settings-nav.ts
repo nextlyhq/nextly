@@ -17,6 +17,7 @@ import {
   Key,
   Languages,
   Mail,
+  Server,
   Settings,
   ShieldAlert,
   Users,
@@ -107,6 +108,15 @@ export const SETTINGS_NAV: readonly SettingsNavGroup[] = [
         // hub's landing route admits: it moves a reader who may not see
         // Messages on to a tab they may see.
         gate: { kind: "anyOf", permissions: EMAIL_HUB_PERMISSIONS },
+      },
+      {
+        id: "environments",
+        label: "Environments",
+        icon: Server,
+        href: ROUTES.SETTINGS_ENVIRONMENTS,
+        // What its route asks to read it, so the link and the page agree;
+        // what a reader may change is decided on the page.
+        gate: { kind: "permission", permission: READ_SETTINGS },
       },
       {
         id: "workflows",

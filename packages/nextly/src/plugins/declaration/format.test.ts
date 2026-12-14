@@ -116,6 +116,7 @@ describe("a declaration in format 1", () => {
       },
     ],
     ["steps before removing it", { beforeRemove: ["Export your redirects."] }],
+    ["the name it is shown by", { displayName: "SEO" }],
   ])("holds %s", (_, fields) => {
     expect(read(fields)).toEqual({
       kind: "declared",
@@ -280,6 +281,11 @@ describe("a declaration in format 1", () => {
       { beforeRemove: [" "] },
       "nextly.beforeRemove.0",
     ],
+    [
+      "an empty name to be shown by",
+      { displayName: " " },
+      "nextly.displayName",
+    ],
     ["a field it does not know", { tier: "official" }, "nextly"],
   ])("refuses %s", (_, fields, path) => {
     const reading = read(fields);
@@ -326,6 +332,7 @@ describe("the declaration's JSON Schema", () => {
         "conflictingFiles",
         "core",
         "databases",
+        "displayName",
         "env",
         "extends",
         "files",

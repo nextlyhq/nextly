@@ -61,10 +61,10 @@ describe("the framework versions a new project declares", () => {
 
       const pkg = JSON.parse(await generatePackageJson("app", sqlite));
 
-      expect(pkg.dependencies.next).toBe("~16.4.2");
+      expect(pkg.dependencies.next).toBe("~16.5.1");
       expect(pkg.dependencies.react).toBe("~19.3.1");
       expect(pkg.dependencies["react-dom"]).toBe("~19.3.1");
-      expect(pkg.devDependencies["eslint-config-next"]).toBe("~16.4.2");
+      expect(pkg.devDependencies["eslint-config-next"]).toBe("~16.5.1");
       expect(frameworkRequests(fetch)).toEqual([]);
     }
   );
@@ -77,7 +77,7 @@ describe("the framework versions a new project declares", () => {
       await generatePackageJson("my-plugin", sqlite, undefined, "plugin")
     );
 
-    expect(pkg.devDependencies.next).toBe("~16.4.2");
+    expect(pkg.devDependencies.next).toBe("~16.5.1");
     expect(pkg.devDependencies.react).toBe("~19.3.1");
     expect(pkg.devDependencies["react-dom"]).toBe("~19.3.1");
     // A plugin's peers say what it works with, which is every supported

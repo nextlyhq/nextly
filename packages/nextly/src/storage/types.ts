@@ -5,7 +5,7 @@
  * Supports cloud storage adapters via plugins.
  *
  * Storage Backends:
- * - AWS S3 / Cloudflare R2 / MinIO (via @nextlyhq/storage-s3)
+ * - AWS S3 and S3-compatible services (via @nextlyhq/storage-s3)
  * - Vercel Blob (via @nextlyhq/storage-vercel-blob)
  */
 
@@ -97,7 +97,7 @@ export interface ProcessedImage {
 
 /**
  * Storage type identifier.
- * - "s3": AWS S3 or S3-compatible services (R2, MinIO, DigitalOcean Spaces)
+ * - "s3": AWS S3 or S3-compatible services (R2, DigitalOcean Spaces, self-hosted servers)
  * - "vercel-blob": Vercel Blob Storage
  * - "local": Local disk storage (default for development)
  * - "uploadthing": Uploadthing cloud storage
