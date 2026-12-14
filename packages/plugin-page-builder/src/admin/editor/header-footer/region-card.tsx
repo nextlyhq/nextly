@@ -146,19 +146,12 @@ export function RegionCard({
           {`You can't change the site ${word}. Ask someone who can edit components.`}
         </p>
       ) : null}
-      {onEdit === undefined &&
-      replace === undefined &&
-      another === undefined ? null : (
-        <div className="nx-pb-region-card__actions">
-          {onEdit === undefined ? null : (
-            <Button type="button" size="sm" onClick={onEdit}>
-              {word === "header" ? "Edit header" : "Edit footer"}
-            </Button>
-          )}
-          {replace}
-          {another}
-        </div>
-      )}
+      <CardActions
+        word={word}
+        onEdit={onEdit}
+        replace={replace}
+        another={another}
+      />
       {facts.single === true ? (
         <ChooseInSets word={word} onShowSets={onShowSets} />
       ) : another !== undefined ? null : (
@@ -169,6 +162,34 @@ export function RegionCard({
         />
       )}
     </section>
+  );
+}
+
+/** The card's actions: Edit, the starter's replacement, another for the page. */
+function CardActions({
+  word,
+  onEdit,
+  replace,
+  another,
+}: {
+  word: "header" | "footer";
+  onEdit: (() => void) | undefined;
+  replace: ReactNode;
+  another: ReactNode;
+}): JSX.Element | null {
+  if (onEdit === undefined && replace === undefined && another === undefined) {
+    return null;
+  }
+  return (
+    <div className="nx-pb-region-card__actions">
+      {onEdit === undefined ? null : (
+        <Button type="button" size="sm" onClick={onEdit}>
+          {word === "header" ? "Edit header" : "Edit footer"}
+        </Button>
+      )}
+      {replace}
+      {another}
+    </div>
   );
 }
 

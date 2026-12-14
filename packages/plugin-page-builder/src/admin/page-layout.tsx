@@ -71,16 +71,16 @@ import {
 } from "./layout-choice-view";
 import { PagePartRows, UseAnotherPart, usePartMenu } from "./page-part-rows";
 import {
+  PART_FIELDS,
+  type PartsWrite,
+  type StoredPageParts,
+} from "./page-parts-view";
+import {
   NOTHING_DRAWN,
   regionsOf,
   type PageLayoutRegions,
   type RegionCardFacts,
 } from "./page-regions";
-import {
-  PART_FIELDS,
-  type PartsWrite,
-  type StoredPageParts,
-} from "./page-parts-view";
 import { useRefreshOnReturn } from "./refresh-on-return";
 
 // The canvas's regions and their cards are drawn in their own module; their
@@ -91,7 +91,6 @@ export {
   type EmptyDefaultArea,
   type PageLayoutRegions,
   type RegionCardFacts,
-  type RegionSource,
 } from "./page-regions";
 
 /** The page's stored Layout reference, as the pages collection names it. */
@@ -364,7 +363,7 @@ function useWatchedParts<T extends FieldValues>(
  * components its parts name. One read, shared by its rows, the canvas and
  * the selected header's card, which ask it with the same values.
  */
-export function usePageChoices(
+function usePageChoices(
   stored: StoredPageParts | undefined
 ): ReturnType<typeof useLayoutChoices> {
   const header = layoutRelationId(stored?.header);

@@ -104,7 +104,10 @@ async function makeDefault(page: Page, id: string): Promise<void> {
   );
 }
 
-async function pageNamed(api: APIRequestContext, name: string): Promise<string> {
+async function pageNamed(
+  api: APIRequestContext,
+  name: string
+): Promise<string> {
   return idOf(
     await api.post(`${API}/collections/pages/entries`, {
       data: {

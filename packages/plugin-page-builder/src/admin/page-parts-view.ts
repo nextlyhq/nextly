@@ -65,7 +65,7 @@ export function partValue(id: string): string {
 }
 
 /** The component a row's value names, or null for the default or None. */
-export function componentOfValue(value: string): string | null {
+function componentOfValue(value: string): string | null {
   return value.startsWith("component:")
     ? value.slice("component:".length)
     : null;
@@ -147,7 +147,7 @@ function setPartsOf(
 }
 
 /** The site, as the per-part rule asks about it. */
-export function partsSiteOf(choices: LayoutChoicesResponse): PartsSite {
+function partsSiteOf(choices: LayoutChoicesResponse): PartsSite {
   const { meta } = choices;
   const facts = meta.partComponents ?? {};
   const defaults = sitePartDefaults(

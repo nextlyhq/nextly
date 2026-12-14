@@ -135,13 +135,15 @@ function emptyDefaultAreasOf(
     return [];
   }
   const parts = drawnParts(stored, choices);
+  // The parts the site chose itself, None or a component, read or not: the
+  // default set no longer draws those.
+  const own: Readonly<Record<RegionArea, unknown>> = {
+    header: siteParts?.noDefaultHeader === true || siteParts?.defaultHeader,
+    footer: siteParts?.noDefaultFooter === true || siteParts?.defaultFooter,
+  };
   const ownDefault = (area: RegionArea): boolean =>
     sitePartsUnreadable?.[area] === true ||
-    (area === "header"
-      ? siteParts?.noDefaultHeader === true ||
-        (siteParts?.defaultHeader ?? null) !== null
-      : siteParts?.noDefaultFooter === true ||
-        (siteParts?.defaultFooter ?? null) !== null);
+    (own[area] !== undefined && own[area] !== null && own[area] !== false);
   return PAGE_PARTS.filter(
     area =>
       parts[area].choice.kind === "default" &&
