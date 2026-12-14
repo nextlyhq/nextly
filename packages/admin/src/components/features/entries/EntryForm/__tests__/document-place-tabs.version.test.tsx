@@ -425,13 +425,6 @@ describe("the place tabs on a past version of a document", () => {
 
     const words = changesCountText({ changed: 1, total: 1, incomplete: false });
     const seo = screen.getByRole("tab", { name: /^SEO/ });
-    // eslint-disable-next-line no-console
-    console.log(
-      "DEBUG strip:",
-      screen.getByRole("tablist").outerHTML.slice(0, 500)
-    );
-    // eslint-disable-next-line no-console
-    console.log("DEBUG seo props:", JSON.stringify(drawn.seo ?? {}));
     await waitFor(() => expect(seo).toHaveAccessibleName(`SEO 1, ${words}`));
     expect(pillOf(seo)).toHaveTextContent("1");
   });
