@@ -782,6 +782,15 @@ async function readRowsChunk(
   );
 }
 
+/**
+ * A host's component source as the rows a part's availability read returns:
+ * one per id it supplies a definition for. Its own lifetime rules apply, so a
+ * bounded read's lifetime is not handed to it.
+ */
+function hostComponentRows(source: ComponentSource): LayoutRowReader {
+  return async ids => [...(await source(ids)).keys()].map(id => ({ id }));
+}
+
 /** The rows a batched read returned, keyed by id, with the block field taken. */
 function definitionsById(
   items: readonly Record<string, unknown>[],
@@ -842,19 +851,27 @@ export async function layoutRegions(args: {
     ),
     // The components a page or the site names for its header or footer, so
     // one that is not there to draw at this posture falls back as the rule
-    // says. Read through the same collection the regions are drawn from.
-    readComponents: regionRowReader(
-      config,
-      {
-        collection: config.componentCollection ?? COMPONENT_TAG_COLLECTION,
-        keyName: "nextly-part-components",
-        select: { id: true },
-      },
-      readerFor(config),
-      budget,
-      locale,
-      drafts
-    ),
+    // says. Asked of the same source the regions are drawn from: a host's own
+    // `resolveComponents`, which owns its posture and tags and is never
+    // bypassed for the collection, or else the collection, reading ids only.
+    readComponents:
+      config.resolveComponents === undefined
+        ? regionRowReader(
+            config,
+            {
+              collection:
+                config.componentCollection ?? COMPONENT_TAG_COLLECTION,
+              keyName: "nextly-part-components",
+              select: { id: true },
+            },
+            readerFor(config),
+            budget,
+            locale,
+            drafts
+          )
+        : hostComponentRows(
+            componentSource(config, readerFor(config), budget, locale, drafts)
+          ),
     budget,
     cacheScope: config.cacheScope,
   });

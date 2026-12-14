@@ -834,6 +834,29 @@ describe("a page that chooses its header and its footer separately", () => {
     for (const tag of nextlySingleTags(SETTINGS)) expect(tags).toContain(tag);
   });
 
+  it("asks a host's own component source whether a part's component is there, and reads no collection", async () => {
+    const custom = new Map<string, BlockDocument>([
+      [
+        "host-header",
+        definition([heading("hh", "Host header")]) as BlockDocument,
+      ],
+    ]);
+    const resolveComponents = vi.fn(
+      async (ids: readonly string[]) =>
+        new Map([...custom].filter(([id]) => ids.includes(id)))
+    );
+    const { html, calls } = await render(
+      { page: { content: PAGE_BODY, header: "host-header" } },
+      { extra: { resolveComponents } }
+    );
+    expect(headerOf(html)).toContain("Host header");
+    expect(resolveComponents).toHaveBeenCalledWith(
+      expect.arrayContaining(["host-header"])
+    );
+    // A host supplying the source owns the reads: none of the collection's.
+    expect(calls.filter(call => call.collection === "components")).toEqual([]);
+  });
+
   it("reads nothing about the default for a page that chose both parts, and carries no settings tag", async () => {
     const { html, tags, readDefault } = await render({
       page: {
