@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-Dependencies move to their newest minor and patch releases, among them Radix UI, TanStack Virtual, Tailwind CSS 4.3.5, `@hookform/resolvers` 7, `pg` 8.23, the MCP SDK 2.5 and clack. `@nextlyhq/admin` no longer installs `@tanstack/react-table` or `tailwind-variants`, which it never used, and a plugin made with `create-nextly-app` starts on Vitest 5.1.
+Dependencies move to their newest minor and patch releases, among them TanStack Virtual, Tailwind CSS 4.3.5, `@hookform/resolvers` 7, `pg` 8.23, liquidjs 10.31, the MCP SDK 2.5 and clack. `@nextlyhq/admin` no longer installs `@tanstack/react-table` or `tailwind-variants`, which it never used, and a plugin made with `create-nextly-app` starts on Vitest 5.1.
