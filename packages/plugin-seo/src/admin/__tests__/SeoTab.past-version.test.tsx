@@ -71,7 +71,7 @@ afterEach(() => {
 const context = { userId: "u1", collection: "posts", entryId: "e1" } as never;
 const entry = { id: "e1", seo: { metaTitle: "Live title" } };
 
-function pastVersionTab(over: { loading?: boolean } = {}) {
+function pastVersionTab(over: { loading?: boolean; failed?: boolean } = {}) {
   const setBadge = vi.fn();
   render(
     <SeoTab
@@ -82,6 +82,7 @@ function pastVersionTab(over: { loading?: boolean } = {}) {
       pastVersion={{
         values: { seo: { metaTitle: "Old title" } },
         loading: over.loading ?? false,
+        failed: over.failed ?? false,
       }}
       documentLock={{ readOnly: true, actionsDisabled: true }}
     />
@@ -111,6 +112,12 @@ describe("the SEO tab on a past version", () => {
     expect(seen.panel?.status).toBe("loading");
   });
 
+  it("says the version could not be read, rather than showing it as empty", () => {
+    pastVersionTab({ failed: true });
+
+    expect(seen.panel?.status).toBe("failed");
+  });
+
   it("shows a version stored before the group existed as empty, not the live entry's", () => {
     render(
       <SeoTab
@@ -124,7 +131,11 @@ describe("the SEO tab on a past version", () => {
         }}
         setBadge={vi.fn()}
         setLeftOut={() => {}}
-        pastVersion={{ values: { title: "Old title" }, loading: false }}
+        pastVersion={{
+          values: { title: "Old title" },
+          loading: false,
+          failed: false,
+        }}
         documentLock={{ readOnly: true, actionsDisabled: true }}
       />
     );

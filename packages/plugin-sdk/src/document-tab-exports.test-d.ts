@@ -95,16 +95,18 @@ expectTypeOf<PastTabAt<{ single: string }>["documentLock"]>().toEqualTypeOf<
 >();
 
 // The past version's values arrive read only, with whether they are
-// still being read.
+// still being read and whether that read failed.
 expectTypeOf<
   PastTabAt<{ collection: string; entryId: string | null }>["pastVersion"]
 >().toEqualTypeOf<{
   values: Readonly<Record<string, unknown>>;
   loading: boolean;
+  failed: boolean;
 }>();
 expectTypeOf<PastTabAt<{ single: string }>["pastVersion"]>().toEqualTypeOf<{
   values: Readonly<Record<string, unknown>>;
   loading: boolean;
+  failed: boolean;
 }>();
 
 // A tab tells the arms apart by `"pastVersion" in props`, which narrows the
@@ -119,6 +121,7 @@ if ("pastVersion" in props) {
     Readonly<Record<string, unknown>>
   >();
   expectTypeOf(props.pastVersion.loading).toEqualTypeOf<boolean>();
+  expectTypeOf(props.pastVersion.failed).toEqualTypeOf<boolean>();
 } else {
   expectTypeOf(props).toEqualTypeOf<
     Extract<DocumentTabProps, { control: unknown }>

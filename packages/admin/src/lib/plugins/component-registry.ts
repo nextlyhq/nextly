@@ -360,14 +360,16 @@ export type DocumentTabProps = (
     | {
         /**
          * The past version on screen, read only: what the document held in it
-         * (`values`), and whether its read is still on its way (`loading`).
-         * While it loads, `values` is empty and says nothing about what the
-         * version held, so a tab shows that it is loading rather than reading
-         * the empty values as a version that stored none.
+         * (`values`), whether its read is still on its way (`loading`), and
+         * whether that read failed (`failed`). While it loads, or once it has
+         * failed, `values` is empty and says nothing about what the version
+         * held, so a tab says so rather than reading the empty values as a
+         * version that stored none.
          */
         pastVersion: {
           values: Readonly<Record<string, unknown>>;
           loading: boolean;
+          failed: boolean;
         };
         /**
          * The lock held for as long as the past version is on screen, both

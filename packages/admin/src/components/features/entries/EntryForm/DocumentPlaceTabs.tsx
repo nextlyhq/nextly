@@ -362,6 +362,9 @@ export function DocumentPlaceTabs({
     viewing !== null &&
     viewing.snapshot === undefined &&
     viewing.error === null;
+  // Whether that read failed: its values are empty then too, and a tab must
+  // not show them as what the version held.
+  const versionFailed = viewing !== null && viewing.error !== null;
   const pastVersionFrame = usePastVersionFrame(
     versionValues,
     viewing?.locale ?? null
@@ -373,6 +376,7 @@ export function DocumentPlaceTabs({
             pastVersion: {
               values: versionValues ?? {},
               loading: versionLoading,
+              failed: versionFailed,
             },
             documentLock: { readOnly: true, actionsDisabled: true },
           } satisfies Omit<PastVersionDocumentTab, keyof PlaceTabProps>)
@@ -387,6 +391,7 @@ export function DocumentPlaceTabs({
       actionsDisabled,
       versionValues,
       versionLoading,
+      versionFailed,
     ]
   );
   return (

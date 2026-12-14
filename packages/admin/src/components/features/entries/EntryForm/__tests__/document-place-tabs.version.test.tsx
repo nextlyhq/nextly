@@ -461,6 +461,7 @@ describe("the place tabs on a past version of a document", () => {
     expect(drawn.seo?.pastVersion).toEqual({
       values: { title: "Old title", seo: "Old seo", body: "Old body" },
       loading: false,
+      failed: false,
     });
     expect(drawn.seo?.documentLock).toEqual({
       readOnly: true,
@@ -494,7 +495,30 @@ describe("the place tabs on a past version of a document", () => {
     };
     renderEditor();
 
-    expect(drawn.seo?.pastVersion).toMatchObject({ loading: true });
+    expect(drawn.seo?.pastVersion).toMatchObject({
+      loading: true,
+      failed: false,
+    });
+  });
+
+  it("tells a tab when the version could not be read", () => {
+    deliverTabs();
+    meta.changes = readChanges();
+    viewed.current = {
+      ...versionOnScreen(),
+      snapshot: undefined,
+      isLoading: false,
+      error: new Error("the version read failed"),
+    };
+    renderEditor();
+
+    // Its values are empty because the read failed, not because the version
+    // held none: the tab is told so, and that it is not still loading.
+    expect(drawn.seo?.pastVersion).toMatchObject({
+      values: {},
+      loading: false,
+      failed: true,
+    });
   });
 
   it("shows no count while the comparison has not been read", () => {

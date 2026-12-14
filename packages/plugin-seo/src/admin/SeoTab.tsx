@@ -319,7 +319,12 @@ function PastVersionSeoTab({
       // While the version is still being read its values are empty, which
       // says nothing about what it held: the panel waits, as it waits for
       // the page's levels.
-      status={pastVersion.loading ? "loading" : status}
+      // A version whose read failed holds nothing the panel can show: it
+      // says so, as it does when the page's levels cannot be read, rather
+      // than showing empty values as the version's SEO.
+      status={
+        pastVersion.failed ? "failed" : pastVersion.loading ? "loading" : status
+      }
       answers={answers}
       problems={problems}
       values={values}
