@@ -19,7 +19,7 @@ import {
 
 import { gotoAdmin } from "./support/admin";
 import { signInAsLimitedUser, type LimitedUser } from "./support/limited-user";
-import { fileAccount, test } from "./support/test";
+import { fileAccount, includingHidden, test } from "./support/test";
 
 const PLACED = "/plugins/placement-fixture";
 const UNPLACED = "/plugins/placement-fixture-unplaced";
@@ -160,7 +160,10 @@ test("never shows the start-up warning in the admin", async ({ page }) => {
   for (const address of ["", "/settings", "/plugins", `${UNPLACED}/hub`]) {
     await gotoAdmin(page, address);
     await expect(page.locator("aside[data-shell-answers]")).toBeVisible();
-    await expect(page.getByText(NO_PLACE_WARNING)).toHaveCount(0);
+    // Never rendered at all, hidden copies of a kept page included.
+    await expect(includingHidden(page).getByText(NO_PLACE_WARNING)).toHaveCount(
+      0
+    );
   }
 });
 
