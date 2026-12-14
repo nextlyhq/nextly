@@ -498,7 +498,13 @@ describeEachDialect("a copy between two sites", dialect => {
     for (const post of posts) {
       await createPost(target, post.values as Row);
     }
-    const applied = contentSettingsToApply(settings.tables, { dialect });
+    const applied = contentSettingsToApply(settings.tables, {
+      dialect,
+      // The secrets the target's plugins declare, as the target runs them.
+      secretSettings: Object.fromEntries(
+        PLUGINS.map(plugin => [plugin.name, plugin.capabilities?.secrets ?? []])
+      ),
+    });
     const map = copyReferenceMap(
       [{ source: record, target: { ...targetRecord, id: stored.id } }],
       { source: SOURCE_ORIGIN, target: TARGET_ORIGIN }

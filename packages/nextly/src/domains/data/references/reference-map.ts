@@ -153,6 +153,22 @@ export function movesAddress(map: ReferenceMap, url: string): boolean {
 }
 
 /**
+ * Whether `map` moves `url` as a file's address: by its exact address, or,
+ * on a site the map moves, as a path naming a media item by its route or a
+ * file the map moves by its path. Any other address on a moved site names a
+ * page, so a link holding it is left as written.
+ */
+export function movesFileAddress(map: ReferenceMap, url: string): boolean {
+  if (movesAddress(map, url)) return true;
+  const moved = onMovedOrigin(map, url);
+  if (moved === undefined) return false;
+  return (
+    mediaIdOfRouteAddress(moved.path) !== undefined ||
+    movesAddress(map, moved.path)
+  );
+}
+
+/**
  * The id that replaces `id` when nothing says which collection it is in:
  * the one every collection the map moves it in agrees on, or `undefined` to
  * keep it when none does, or when two disagree.

@@ -51,7 +51,7 @@ import type {
 import {
   mappedReference,
   MEDIA_COLLECTION,
-  movesAddress,
+  movesFileAddress,
   type ContentReference,
   type ReferenceMap,
 } from "./reference-map";
@@ -93,9 +93,9 @@ interface Walk {
   plugins: PluginReferenceShapes;
   answer: Answer;
   /**
-   * Whether the map moves this exact address, which makes a rich-text link
-   * holding it a file's link though no route says so. A listing has no map,
-   * so it says no.
+   * Whether the map moves this address as a file's (`movesFileAddress`),
+   * which makes a rich-text link holding it a file's link though no route on
+   * this site says so. A listing has no map, so it says no.
    */
   movesAddress: (url: string) => boolean;
   overlay: boolean;
@@ -297,7 +297,7 @@ function visitAddress(url: string, fieldPath: string, walk: Walk): string {
 /**
  * Every `src` in a rich-text tree, at any depth (image and gallery nodes),
  * and every link `url` that names a media item by its route or that the map
- * moves by its exact address; any other link names a page, not a file.
+ * moves as a file's address; any other link names a page, not a file.
  */
 function isFileLink(url: string, walk: Walk): boolean {
   return mediaIdOfCopySource({ url }) !== undefined || walk.movesAddress(url);
@@ -971,7 +971,7 @@ export function rewriteContentReferences(
     walkOf(
       context,
       reference => mappedReference(map, reference),
-      url => movesAddress(map, url)
+      url => movesFileAddress(map, url)
     )
   );
 }

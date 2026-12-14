@@ -226,6 +226,49 @@ describe("what a copy's content needs of the target's schema", () => {
     ).toEqual([]);
   });
 
+  it("names a field holding one value on one side and a list on the other", () => {
+    const posts = (repeatable: boolean, hasMany: boolean) =>
+      schema({
+        collections: [
+          entity("posts", [
+            { name: "cards", type: "component", component: "card", repeatable },
+            { name: "tags", type: "relationship", relationTo: "tags", hasMany },
+          ]),
+        ],
+        fieldGroups: [entity("card", [TITLE])],
+      });
+    const copy = posts(true, false);
+    expect(
+      schemaGaps({ copy, target: posts(false, true), carried: POSTS_ONLY })
+    ).toEqual([
+      {
+        kind: "collection",
+        slug: "posts",
+        field: "cards",
+        cardinality: { copy: "many", target: "one" },
+      },
+      {
+        kind: "collection",
+        slug: "posts",
+        field: "tags",
+        cardinality: { copy: "one", target: "many" },
+      },
+    ]);
+    expect(() =>
+      assertSchemaFits({
+        copy,
+        target: posts(false, false),
+        carried: POSTS_ONLY,
+      })
+    ).toThrow(
+      /the field "cards" of the collection "posts", which holds one value here and many in the copy/
+    );
+    // The control: the same shapes on both sides fit.
+    expect(
+      schemaGaps({ copy, target: posts(true, false), carried: POSTS_ONLY })
+    ).toEqual([]);
+  });
+
   it("refuses an archive that carries content its own schema doesn't describe", () => {
     let refusal: unknown;
     try {

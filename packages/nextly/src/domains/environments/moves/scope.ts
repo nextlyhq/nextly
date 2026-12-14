@@ -34,6 +34,7 @@
  */
 
 import { getCoreSchema } from "../../../schemas/core-schema";
+import { PLUGIN_SETTINGS_TABLE } from "../../../schemas/plugin-settings/table-name";
 import { settingsPartTables } from "../../data/archive/site/settings-part";
 import type { OutgoingProfile } from "../../data/secrets/labels";
 import {
@@ -41,9 +42,40 @@ import {
   type OutgoingFilterOptions,
   type OutgoingRow,
 } from "../../data/secrets/outgoing-filter";
+import { topLevelKeyHoldsSecret } from "../../plugins/secret-paths";
 
 /** Rows by table, keyed by column name, as an archive's settings part holds them. */
 export type SettingsTables = Readonly<Record<string, readonly OutgoingRow[]>>;
+
+/** What a site applying a copy's content settings reads them by. */
+export interface ContentSettingsOptions
+  extends Omit<OutgoingFilterOptions, "profile"> {
+  /**
+   * Each plugin this site runs, by name, with the settings paths it declares
+   * secret here (`capabilities.secrets`). A setting this site holds secret
+   * stays as this site has it, whatever the archive says of it: a file from
+   * an older release of the plugin, or one edited by hand, may mark it plain.
+   * Required, so a caller cannot leave this site's secrets unguarded by
+   * leaving it out.
+   */
+  readonly secretSettings: Readonly<Record<string, readonly string[]>>;
+}
+
+/**
+ * Whether this site holds a plugin's settings row secret: by the paths its
+ * plugin declares here, read by the rule its settings are stored by.
+ */
+function heldSecretHere(
+  row: Readonly<Record<string, unknown>>,
+  secretSettings: ContentSettingsOptions["secretSettings"]
+): boolean {
+  const { owner, key } = row;
+  if (typeof owner !== "string" || typeof key !== "string") return true;
+  return (
+    Object.hasOwn(secretSettings, owner) &&
+    topLevelKeyHoldsSecret(key, secretSettings[owner])
+  );
+}
 
 /**
  * The profile a copy between sites writes its archive with, and an import
@@ -80,8 +112,9 @@ function columnsOf(
  *
  * What is left out stays as the site has it: a table outside the settings
  * part (an email provider, a webhook, the site's own markers), a setting of
- * this site alone, a secret, a person's value, a column the site's table
- * lacks. Settings carry no people, so the answer is the same whether the copy
+ * this site alone, a secret (one the file marks, and a plugin's setting this
+ * site's own plugin declares secret), a person's value, a column the site's
+ * table lacks. Settings carry no people, so the answer is the same whether the copy
  * includes them or not. Values come back as the archive holds them, JSON, for
  * the import to convert for its database as it does every value it writes.
  *
@@ -89,10 +122,11 @@ function columnsOf(
  */
 export function contentSettingsToApply(
   tables: SettingsTables,
-  options: Omit<OutgoingFilterOptions, "profile">
+  options: ContentSettingsOptions
 ): Record<string, Record<string, unknown>[]> {
+  const { secretSettings, ...filterOptions } = options;
   const filter = createOutgoingFilter({
-    ...options,
+    ...filterOptions,
     profile: copyProfile(false),
   });
   const snapshot = getCoreSchema(options.dialect, {
@@ -111,7 +145,16 @@ export function contentSettingsToApply(
         Object.entries(row).filter(([column]) => known.has(column))
       );
       const passed = filter.row(table, own);
-      return passed === null ? [] : [passed];
+      if (passed === null) return [];
+      // A plugin's setting this site holds secret is never written over,
+      // whatever the incoming row's own mark says.
+      if (
+        table === PLUGIN_SETTINGS_TABLE &&
+        heldSecretHere(passed, secretSettings)
+      ) {
+        return [];
+      }
+      return [passed];
     });
     if (kept.length > 0) out[table] = kept;
   }

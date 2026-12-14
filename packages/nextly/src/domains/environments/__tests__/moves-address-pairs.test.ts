@@ -191,6 +191,43 @@ describe("the addresses a copy moves", () => {
     });
   });
 
+  it("moves a rich-text link to a file on the source's site, a route asked with a version among them, and leaves a link to a page there", () => {
+    const map = copyReferenceMap(
+      [
+        {
+          source: { id: PROD_ID, url: "/uploads/menu.pdf" },
+          target: { id: STAGING_ID, url: "https://cdn.example/menu.pdf" },
+        },
+      ],
+      ORIGINS
+    );
+    const links = (urls: string[]) => ({
+      body: {
+        root: {
+          type: "root",
+          children: urls.map(url => ({ type: "link", url, children: [] })),
+        },
+      },
+    });
+    expect(
+      rewriteContentReferences(
+        [richText({ name: "body" })],
+        links([
+          `https://harborcafe.com/api/media/${PROD_ID}/raw?v=3f2a`,
+          "https://harborcafe.com/uploads/menu.pdf",
+          "https://harborcafe.com/menu",
+        ]),
+        map
+      )
+    ).toEqual(
+      links([
+        `https://staging.harborcafe.com/api/media/${STAGING_ID}/raw?v=3f2a`,
+        "https://cdn.example/menu.pdf",
+        "https://harborcafe.com/menu",
+      ])
+    );
+  });
+
   it("pairs only what the records hold when neither site's address is known", () => {
     const pairs = addressesOf(
       [

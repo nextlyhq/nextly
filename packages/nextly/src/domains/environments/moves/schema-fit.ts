@@ -14,7 +14,8 @@
  * the archive, and the field groups their fields use. A field the target has
  * and the copy lacks is not a gap: the copy simply has no value for it. A
  * field both have under another type is one, since its values would not fit,
- * and so is a field of field groups whose target takes fewer groups than the
+ * as is one holding a single value on one side and a list on the other, and
+ * so is a field of field groups whose target takes fewer groups than the
  * copy's, since the target drops an instance of a group its field does not
  * take.
  *
@@ -63,7 +64,19 @@ export interface SchemaGap {
    * and the target's does not, whose instances the target would drop.
    */
   readonly fieldGroups?: readonly string[];
+  /**
+   * For a field both have holding one value on one side and many on the
+   * other (`hasMany`, a repeatable field group): each side's. A value of one
+   * shape cannot be written as the other.
+   */
+  readonly cardinality?: {
+    readonly copy: Cardinality;
+    readonly target: Cardinality;
+  };
 }
+
+/** Whether a field holds one value or a list of them. */
+export type Cardinality = "one" | "many";
 
 /** The collections and Singles a copy carries content for. */
 export interface CarriedEntities {
@@ -97,6 +110,8 @@ interface FieldShape {
   readonly fields: readonly unknown[];
   /** The field groups a field-group field holds instances of. */
   readonly fieldGroups: readonly string[];
+  /** Whether it holds a list: `hasMany`, or a repeatable field group. */
+  readonly cardinality: Cardinality;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -120,6 +135,8 @@ function shapeOf(value: unknown): FieldShape | undefined {
     type: ofFieldGroups ? STORAGE_FORMAT.fieldType : value.type,
     fields: Array.isArray(value.fields) ? value.fields : [],
     fieldGroups: ofFieldGroups ? fieldGroupSlugList(value) : [],
+    cardinality:
+      value.hasMany === true || value.repeatable === true ? "many" : "one",
   };
 }
 
@@ -173,6 +190,14 @@ function compareFields(
         ...where,
         field: path,
         types: { copy: field.type, target: own.type },
+      });
+      continue;
+    }
+    if (own.cardinality !== field.cardinality) {
+      into.gaps.push({
+        ...where,
+        field: path,
+        cardinality: { copy: field.cardinality, target: own.cardinality },
       });
       continue;
     }
@@ -268,6 +293,10 @@ function describeGap(gap: SchemaGap): string {
   const field = `the field ${JSON.stringify(gap.field)} of ${owner}`;
   if (gap.types !== undefined) {
     return `${field}, a ${gap.types.target} here and a ${gap.types.copy} in the copy`;
+  }
+  if (gap.cardinality !== undefined) {
+    const { copy, target } = gap.cardinality;
+    return `${field}, which holds ${target} value${target === "many" ? "s" : ""} here and ${copy} in the copy`;
   }
   if (gap.fieldGroups !== undefined) {
     const names = gap.fieldGroups.map(slug => JSON.stringify(slug)).join(", ");

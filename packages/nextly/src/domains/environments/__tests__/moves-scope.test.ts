@@ -243,12 +243,43 @@ describe.each(DIALECTS)(
             },
           ],
         },
-        { dialect }
+        { dialect, secretSettings: {} }
       );
       expect(applied).toEqual({
         site_settings: [MOVES.site_settings],
         nextly_languages: [MOVES.nextly_languages],
         email_templates: [MOVES.email_templates],
+      });
+    });
+
+    it("never write over a plugin's setting this site holds secret, whatever the file marks it", () => {
+      const setting = (owner: string, key: string) => ({
+        owner,
+        key,
+        value: JSON.stringify(`${owner}:${key}`),
+        is_secret: false,
+        updated_at: NOW,
+      });
+      const applied = contentSettingsToApply(
+        {
+          nextly_plugin_settings: [
+            setting("@acme/payments", "apiKey"),
+            setting("@acme/payments", "connection"),
+            setting("@acme/payments", "theme"),
+            setting("@acme/vault", "anything"),
+          ],
+        },
+        {
+          dialect,
+          secretSettings: {
+            // A key, a path inside a key, and every key at once.
+            "@acme/payments": ["apiKey", "connection.token"],
+            "@acme/vault": ["*.token"],
+          },
+        }
+      );
+      expect(applied).toEqual({
+        nextly_plugin_settings: [setting("@acme/payments", "theme")],
       });
     });
 
@@ -275,7 +306,7 @@ describe.each(DIALECTS)(
             media: [MOVES.media],
             site_settings: [MOVES.site_settings],
           },
-          { dialect }
+          { dialect, secretSettings: {} }
         )
       ).toEqual({ site_settings: [MOVES.site_settings] });
     });
