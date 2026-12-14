@@ -1499,17 +1499,23 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
     const app = await boot(dialect);
     const dir = await folder();
     const lines: string[] = [];
-    // A pass takes one step, so each step's progress is read and shown.
+    // A pass takes one step, so each step's progress is read and shown. The first step outlasts
+    // several reads made while it runs, which find the run taken up but not yet moved: a line
+    // the person has already read is not written again.
     const clock = testClock("2026-12-03T10:00:00.000Z");
 
     const run = await runDataRunLocally(
       {
         db: app.adapter,
-        kinds: kindsWith(() => clock.advance(1_000)),
+        kinds: kindsWith(async context => {
+          clock.advance(1_000);
+          if (context.step === 0) await sleep(50);
+        }),
         write: line => lines.push(line),
         now: clock.now,
         marginMs: 0,
         passMs: 1_500,
+        pollMs: 5,
       },
       { kind: FIXTURE_KIND, input: input(dir), startedBy: "user-1" }
     );
