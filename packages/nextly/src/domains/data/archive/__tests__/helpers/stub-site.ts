@@ -184,7 +184,7 @@ export function stubRedactionSchema(
   return Promise.resolve({ fields, componentFields: new Map() });
 }
 
-/** A media record, by property name, its tags as SQLite stores them (JSON text). */
+/** A media record, by property name, its tags the list every dialect's column answers. */
 function mediaRow(
   id: string,
   filename: string,
@@ -208,7 +208,7 @@ function mediaRow(
     focalY: null,
     altText: "The logo",
     caption: null,
-    tags: '["brand"]',
+    tags: ["brand"],
     folderId: "f1",
     uploadedBy: "u1",
     uploadedAt: new Date(T0),
