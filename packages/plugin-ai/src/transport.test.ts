@@ -45,7 +45,9 @@ const REQUEST: AIProviderRunRequest = {
 function providerOf(plugin: PluginDefinition): AIProvider {
   const factory = plugin.contributes?.services?.ai;
   if (factory === undefined) throw new Error("the plugin offers no ai service");
-  return factory() as AIProvider;
+  // The factory reads nothing from the context it is given, so an empty one
+  // stands in for the one core passes.
+  return factory({} as PluginContext) as AIProvider;
 }
 
 /** A plugin context holding only the transport, as core hands it over. */

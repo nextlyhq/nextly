@@ -88,6 +88,8 @@ describe('the config\'s ai: "off" on a start with @nextlyhq/plugin-ai (sqlite)',
     const locked = counted(ai(options));
     const adapter = createSqliteAdapter({ url });
     await adapter.connect();
+    const second = createSqliteAdapter({ url });
+    await second.connect();
     try {
       const nextly = await getNextly({
         config: defineConfig({ ai: "off", plugins: [locked.plugin] }),
@@ -103,11 +105,12 @@ describe('the config\'s ai: "off" on a start with @nextlyhq/plugin-ai (sqlite)',
       await shutdownNextly();
 
       // The control: the same plugin, counted the same way, starts without
-      // the setting, and its `init` runs.
+      // the setting, and its `init` runs. The shutdown above disconnected the
+      // first adapter, so this start is given one of its own.
       const open = counted(ai(options));
       const started = await getNextly({
         config: defineConfig({ plugins: [open.plugin] }),
-        adapter,
+        adapter: second,
       });
       expect(open.ran).toEqual({ init: 1 });
       expect(await started.ai.status({ overrideAccess: true })).toMatchObject({
@@ -117,6 +120,7 @@ describe('the config\'s ai: "off" on a start with @nextlyhq/plugin-ai (sqlite)',
       guard.restore();
       await shutdownNextly();
       await adapter.disconnect();
+      await second.disconnect();
       await server.close();
     }
   }, 180_000);

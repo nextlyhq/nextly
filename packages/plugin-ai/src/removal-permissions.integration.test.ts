@@ -162,8 +162,17 @@ describe("the AI permissions when the package is added, removed and added again 
       try {
         const before = await start(url, []);
         try {
+          // A role needs a permission of its own; any one the site has will do.
+          const some = (
+            await before.nextly.permissions.find({ ...trusted, limit: 1 })
+          ).items[0];
+          if (some === undefined) throw new Error("the site has no permission");
           await before.nextly.roles.create({
-            data: { name: "Reviewer", slug: "reviewer", permissionIds: [] },
+            data: {
+              name: "Reviewer",
+              slug: "reviewer",
+              permissionIds: [String(some.id)],
+            },
           });
           // The fixture is what it claims: a site with no AI permissions yet,
           // and a role of its own.

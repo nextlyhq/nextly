@@ -11,11 +11,11 @@ import { aiPlugin } from "../plugin";
 
 import type { FetchFunction } from "./catalog";
 
-/** A plugin context holding only a transport, as core hands it over. */
-function started(plugin: PluginDefinition): Promise<void> | undefined {
+/** The plugin's start, given a context holding only a transport, as core hands it over. */
+async function started(plugin: PluginDefinition): Promise<void> {
   const fetch: FetchFunction = () =>
     Promise.reject(new Error("no request is sent at a start"));
-  return plugin.init?.({ fetch } as unknown as PluginContext);
+  await plugin.init?.({ fetch } as unknown as PluginContext);
 }
 
 /** The plugin with one OpenAI-compatible provider at `baseURL`. */
@@ -34,7 +34,7 @@ describe("a provider's address at the plugin's start", () => {
     vi.stubEnv("NODE_ENV", "production");
     const plugin = withProviderAt("https://localhost:11434/v1");
 
-    const refusal = await Promise.resolve(started(plugin)).then(
+    const refusal = await started(plugin).then(
       () => undefined,
       (error: unknown) => error
     );
