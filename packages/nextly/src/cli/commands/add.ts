@@ -664,16 +664,32 @@ async function readToCheck(
 }
 
 /**
- * The site with the Nextly the project has installed: the one the plugin will
- * run on, which a command run from elsewhere (another install, `--cwd`) need
- * not be. The running Nextly stands in only where the project has none.
+ * The site as the project the plugin goes into has it: the Nextly it has
+ * installed, which a command run from elsewhere (another install, `--cwd`)
+ * need not be, the running one standing in only where the project has none;
+ * and its database only where the environment files were read from that
+ * project. Files read from another folder name another project's database,
+ * so it is left unchecked, and the plan says so.
  */
-async function withProjectNextly(
+async function projectSite(
   site: PluginSiteFacts,
-  cwd: string
+  cwd: string,
+  notes: string[]
 ): Promise<PluginSiteFacts> {
   const installed = await siteNextlyVersion(cwd);
-  return installed === undefined ? site : { ...site, nextlyVersion: installed };
+  const environment = environmentFolder();
+  const elsewhere =
+    environment !== undefined && resolve(environment) !== resolve(cwd);
+  if (elsewhere && site.database !== undefined) {
+    notes.push(
+      `The environment files were read from ${environment}, not from ${resolve(cwd)}, so the database was not checked.`
+    );
+  }
+  return {
+    ...site,
+    ...(installed === undefined ? {} : { nextlyVersion: installed }),
+    ...(elsewhere ? { database: undefined } : {}),
+  };
 }
 
 /** The plan, and what the run needs of it to go on. */
@@ -695,11 +711,12 @@ async function planAdd(
   const registry = sources.registry ?? pluginRegistry({ cwd });
   const target = targetOf(given, cwd);
   const notes: string[] = [];
-  const site = await withProjectNextly(
+  const site = await projectSite(
     sources.site === undefined
       ? await siteFactsOf(cwd, options)
       : await sources.site(),
-    cwd
+    cwd,
+    notes
   );
   const added = site.plugins[target.kind === "package" ? target.name : ""];
   const read = await readToCheck(target, added, cwd, options, registry);

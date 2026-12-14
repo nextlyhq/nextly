@@ -717,6 +717,27 @@ export default defineConfig({ plugins });
     });
   });
 
+  describe("the database the fit is checked against", () => {
+    it("is left unchecked, and the plan says so, when the environment files are another folder's", async () => {
+      install.environment = join(project, "elsewhere");
+      const { plan } = await run("@acme/postgres-only", {
+        plan: true,
+        json: true,
+      });
+      expect(plan.fit).toMatchObject({ fits: true, database: null });
+      expect(plan.notes.join("\n")).toMatch(
+        /environment files were read from .*elsewhere.*database was not checked/
+      );
+    });
+
+    it("is checked when the environment files are the project's own", async () => {
+      install.environment = project;
+      await expect(run("@acme/postgres-only")).rejects.toMatchObject({
+        code: "PLUGIN_DOES_NOT_FIT",
+      });
+    });
+  });
+
   describe("refusals before anything is read or installed", () => {
     it("refuses --site, reading nothing", async () => {
       await expect(run("seo", { site: "production" })).rejects.toMatchObject({
