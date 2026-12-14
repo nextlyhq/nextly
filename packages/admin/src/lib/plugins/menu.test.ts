@@ -7,6 +7,54 @@ import { menuItemsMatching, resolveVisibleMenuItems } from "./menu";
 const allow = () => true;
 
 describe("resolveVisibleMenuItems", () => {
+  /**
+   * A link to one of the plugin's own pages is listed only for a reader the
+   * page's own permission lets in, whatever the item itself asks: a menu
+   * never offers a page that would refuse the reader. An item asking nothing
+   * is the case that separates the two rules.
+   */
+  it("hides an item, or a child, linking to a page of its plugin the reader may not open", () => {
+    const plugins = [
+      {
+        name: "tools",
+        collections: [],
+        pages: [
+          {
+            path: "secret",
+            component: "x#Secret",
+            requiredPermission: "read-secret",
+          },
+          { path: "open", component: "x#Open" },
+        ],
+        menu: [
+          { label: "Secret", to: "/admin/plugins/tools/secret?tab=1" },
+          {
+            label: "Parent",
+            to: "/admin/plugins/tools/open",
+            children: [
+              { label: "Secret child", to: "/admin/plugins/tools/secret" },
+              { label: "Open child", to: "/admin/plugins/tools/open#top" },
+            ],
+          },
+        ],
+      },
+    ] satisfies PluginMetadata[];
+
+    const lacking = resolveVisibleMenuItems(plugins, () => false);
+    expect(lacking.map(i => i.label)).toEqual(["Parent"]);
+    expect(lacking[0].children?.map(c => c.label)).toEqual(["Open child"]);
+
+    const holding = resolveVisibleMenuItems(
+      plugins,
+      permission => permission === "read-secret"
+    );
+    expect(holding.map(i => i.label)).toEqual(["Secret", "Parent"]);
+    expect(holding[1].children?.map(c => c.label)).toEqual([
+      "Secret child",
+      "Open child",
+    ]);
+  });
+
   it("flattens menus from all plugins and sorts by order (default 100)", () => {
     const plugins = [
       {

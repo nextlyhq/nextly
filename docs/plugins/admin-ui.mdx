@@ -1746,7 +1746,11 @@ linking to it; a page no item links to takes its own `section`, and without one,
 plugin's `placement`.
 
 A place never grants access. Who sees an item, and who may open its page, is decided by
-its `requiredPermission` and the page's own, wherever it is placed.
+its `requiredPermission` and the page's own, wherever it is placed. An item linking to one of
+your pages is listed only for a reader that page lets in, even when the item names no
+`requiredPermission` of its own. Your plugin's own item in the main menu is shown only to a
+reader it opens something for: your main page, a collection its panel lists, or an item of
+its panel.
 
 **`landing`** marks your main page: where the plugin's **Open** goes, and where a standalone
 plugin's own item goes. **`settingsPage`** marks your settings page, where **Settings** goes.

@@ -1,3 +1,4 @@
+import { pluginPageOpensFor } from "@admin/lib/plugins/plugin-page-access";
 import { pluginPlace } from "@admin/lib/plugins/plugin-place";
 import { pluginSlug } from "@admin/lib/plugins/plugin-slug";
 import type { PluginMenuItemMeta, PluginMetadata } from "@admin/types/branding";
@@ -55,10 +56,32 @@ export function resolveVisibleMenuItems(
   if (!plugins || plugins.length === 0) return [];
   const all = plugins.flatMap(plugin => {
     const items = plugin.menu ?? [];
-    if (panel === undefined) return items;
-    return items.filter(item => pluginMenuPanel(plugin, item) === panel);
+    const placed =
+      panel === undefined
+        ? items
+        : items.filter(item => pluginMenuPanel(plugin, item) === panel);
+    return linksThatOpen(plugin, placed, can);
   });
   return filterAndSort(all, can);
+}
+
+/**
+ * The items, and their children, whose link opens for the reader as far as it
+ * names one of the plugin's own pages (`pluginPageOpensFor`): a menu shows a
+ * plugin's page only to people the page's own permission lets in, whatever
+ * the item itself asks, and a place grants nothing.
+ */
+function linksThatOpen(
+  plugin: PluginMetadata,
+  items: readonly PluginMenuItemMeta[],
+  can: (permission: string) => boolean
+): PluginMenuItemMeta[] {
+  return items.flatMap(item => {
+    if (!pluginPageOpensFor(plugin, item.to, can)) return [];
+    return item.children
+      ? [{ ...item, children: linksThatOpen(plugin, item.children, can) }]
+      : [item];
+  });
 }
 
 /**

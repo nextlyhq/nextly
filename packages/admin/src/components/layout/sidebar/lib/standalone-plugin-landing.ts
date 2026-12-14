@@ -8,8 +8,8 @@
 import { ROUTES, buildRoute } from "@admin/constants/routes";
 import { capabilitiesAllow } from "@admin/hooks/useCurrentUserPermissions";
 import { resolveVisibleMenuItems } from "@admin/lib/plugins/menu";
+import { pluginPageOpensFor } from "@admin/lib/plugins/plugin-page-access";
 import { pluginPlace } from "@admin/lib/plugins/plugin-place";
-import { pluginPagePath } from "@admin/lib/plugins/plugin-route-registry";
 import { pluginSlug } from "@admin/lib/plugins/plugin-slug";
 import { resolveRoute } from "@admin/lib/routing";
 import type { PluginMenuItemMeta, PluginMetadata } from "@admin/types/branding";
@@ -36,20 +36,34 @@ const COLLECTIONS_PREFIX = "/admin/collections/";
 
 /**
  * The address a standalone plugin's rail item opens: the first of the plugin's
- * destinations the reader may open (`pluginLanding`), over the menu items its
- * own panel lists, by the same `resolveVisibleMenuItems` the panel draws them
- * with; else `#`, which opens the panel rather than navigating.
+ * destinations the reader may open (`standalonePluginDestination`); else `#`,
+ * which opens the panel rather than navigating.
  */
 export function standalonePluginLanding(
   plugin: PluginMetadata,
   reader: StandaloneLandingReader
 ): string {
+  return standalonePluginDestination(plugin, reader) ?? "#";
+}
+
+/**
+ * The first of a standalone plugin's destinations the reader may open
+ * (`pluginLanding`), over the collections and menu items its own panel lists,
+ * by the same `resolveVisibleMenuItems` the panel draws them with; else
+ * `undefined`: the entry opens nothing for the reader. Whether the rail shows
+ * the entry at all is read from this (`standalonePluginsVisibleTo`), so it
+ * never shows an entry that opens an empty panel.
+ */
+export function standalonePluginDestination(
+  plugin: PluginMetadata,
+  reader: StandaloneLandingReader
+): string | undefined {
   const panelItems = resolveVisibleMenuItems(
     [plugin],
     reader.can,
     standaloneEntryId(pluginSlug(plugin.name))
   );
-  return pluginLanding(withPanelCollections(plugin), reader, panelItems) ?? "#";
+  return pluginLanding(withPanelCollections(plugin), reader, panelItems);
 }
 
 /**
@@ -119,13 +133,8 @@ export function landingOpensFor(
     );
   }
 
-  // Matched as the route registry matches a page: its full address, built by
-  // the same function it registers the page under.
-  const slug = pluginSlug(plugin.name);
-  const page = plugin.pages?.find(p => pluginPagePath(slug, p.path) === path);
-  if (page === undefined) return true;
-  // Guarded only when it names one, as `RootLayout` guards a route.
-  return !page.requiredPermission || reader.can(page.requiredPermission);
+  // One of the plugin's pages, by the rule every link to one follows.
+  return pluginPageOpensFor(plugin, path, reader.can);
 }
 
 /**

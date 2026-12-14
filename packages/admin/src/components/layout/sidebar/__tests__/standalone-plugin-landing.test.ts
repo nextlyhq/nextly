@@ -261,6 +261,19 @@ describe("standalonePluginLanding", () => {
     ).toBe("#");
   });
 
+  it("skips a first menu item whose page refuses the reader, though the item asks nothing", () => {
+    const refusedFirst = plugin({
+      collections: [],
+      menu: [
+        { label: "Admin", to: "/admin/plugins/forms/settings", order: 10 },
+        { label: "Reports", to: "/admin/plugins/forms/reports", order: 20 },
+      ],
+    });
+    expect(standalonePluginLanding(refusedFirst, reader([]))).toBe(
+      "/admin/plugins/forms/reports"
+    );
+  });
+
   it("opens the panel when there is nothing to go to", () => {
     expect(
       standalonePluginLanding(

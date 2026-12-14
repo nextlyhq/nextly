@@ -103,6 +103,29 @@ describe("usePluginPageRegistration", () => {
     spy.mockRestore();
   });
 
+  /**
+   * A page's place decides the rail entry lit while it is open, so moving the
+   * page, by its own section or its plugin's placement, must re-resolve the
+   * open route as a new page would. A signature without the place stays the
+   * same and leaves the old entry lit.
+   */
+  it("re-emits when a page's place changes, though its address does not", () => {
+    const spy = vi.spyOn(window, "dispatchEvent");
+    const placed = (placement: string): PluginMetadata => ({
+      ...pluginWithPage(),
+      placement,
+    });
+    const { rerender } = renderWith([placed("settings")]);
+    expect(locationChangeCount(spy)).toBe(1);
+
+    rerender({ plugins: [placed("settings")] });
+    expect(locationChangeCount(spy)).toBe(1);
+
+    rerender({ plugins: [placed("standalone")] });
+    expect(locationChangeCount(spy)).toBe(2);
+    spy.mockRestore();
+  });
+
   it("does not re-emit when admin-meta changes but the plugin routes are identical", () => {
     const spy = vi.spyOn(window, "dispatchEvent");
     const { rerender } = renderWith([pluginWithPage()]);

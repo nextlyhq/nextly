@@ -60,11 +60,17 @@ and names its main and settings pages.
   one item, keyed by its `to`. An override naming `plugins` draws no menu
   link. There is still no admin screen for moving or hiding plugin items.
 - A place never grants access: each page's own permission decides who sees
-  it. A plugin made only of pages is now shown in the main menu to whoever may
-  open one of its items, not only to people who can view Settings, and the
-  Settings, Collections and Singles entries show for someone whose only way
-  into them is a plugin item placed there. The command palette still lists
-  every plugin item the reader may open, including those placed nowhere.
+  it. A menu item linking to one of the plugin's pages is listed only for a
+  reader that page lets in, even when the item asks no permission of its own.
+  A plugin's own item in the main menu shows to whoever it opens something
+  for (its main page, a collection its panel lists, or an item of its panel),
+  not only to people who can view Settings, and no longer shows where it
+  would open an empty panel. The Settings, Collections and Singles entries
+  show for someone whose only way into them is a plugin item placed there.
+  The command palette still lists every plugin item the reader may open,
+  including those placed nowhere.
+- A plugin made by `create-nextly-app`'s plugin start names its place: its
+  own item in the main menu.
 - Breaking, for code that names them: `AdminPlacement.PLUGINS` is removed and
   `AdminPlacement.NONE` added, and an item's or page's `section` no longer
   takes `"plugins"`, `"media"` or `"dashboard"`. The Media and Builders panels

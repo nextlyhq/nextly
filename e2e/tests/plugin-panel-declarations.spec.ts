@@ -210,5 +210,6 @@ test("opens the fixture's older pages beside its own panel, as there is no Plugi
   const panel = page.getByTestId("sub-sidebar");
   await expect(panel.getByRole("group", { name: "Library" })).toBeVisible();
   await expect(panel.getByText("Plugins", { exact: true })).toHaveCount(0);
-  expect(batches).toHaveLength(1);
+  // The panel can be drawn before its numbers are asked for, so wait for it.
+  await expect.poll(() => batches.length).toBe(1);
 });

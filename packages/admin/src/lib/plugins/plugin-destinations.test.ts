@@ -255,6 +255,30 @@ describe("pluginSettingsDestination", () => {
       expect(pluginSettingsDestination(withSlot, reader([]))).toBeUndefined();
     });
 
+    /**
+     * A page of the plugin's own at `settings` is matched before core's
+     * settings route, so it is what that address opens, and its permission,
+     * not the settings component's, decides who is sent there.
+     */
+    it("judges the address by the plugin's own page at it, which answers before core's settings route", () => {
+      const shadowed: PluginMetadata = {
+        ...withSlot,
+        pages: [
+          {
+            path: "settings",
+            component: "@acme/analytics/admin#OwnSettings",
+            requiredPermission: "configure-analytics",
+          },
+        ],
+      };
+      expect(
+        pluginSettingsDestination(shadowed, reader(["manage-analytics"]))
+      ).toBeUndefined();
+      expect(
+        pluginSettingsDestination(shadowed, reader(["configure-analytics"]))
+      ).toBe("/admin/plugins/acme-analytics/settings");
+    });
+
     it("falls back to it from a marked page the reader may not open", () => {
       const marked: PluginMetadata = {
         ...withSlot,

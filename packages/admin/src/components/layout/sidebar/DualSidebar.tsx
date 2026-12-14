@@ -238,24 +238,6 @@ export function DualSidebar({
     [branding?.plugins]
   );
 
-  const visibleStandalonePlugins = useMemo(
-    () =>
-      standalonePluginsVisibleTo(
-        standalonePlugins,
-        capabilities,
-        hasPermission
-      ),
-    [standalonePlugins, capabilities, hasPermission]
-  );
-
-  const visibleStandaloneIds = useMemo(
-    () =>
-      new Set<string>(
-        visibleStandalonePlugins.map(p => standaloneEntryId(pluginSlug(p.name)))
-      ),
-    [visibleStandalonePlugins]
-  );
-
   // Standalone plugins take their place in the rail by the anchor they declare.
   // The placement rule lives in `lib/` with the other rail decisions; what stays
   // here is the icon resolution, which needs this module's icon registry. EVERY
@@ -287,6 +269,33 @@ export function DualSidebar({
     useCollections(NAV_COLLECTIONS_PARAMS);
 
   const { isLoading: isSinglesLoading } = useSingles(NAV_SINGLES_PARAMS);
+
+  // What a standalone plugin's entry needs to know of the reader: the
+  // collections its panel lists, the answer about them, and the slugs that
+  // gate its items and pages. One reader for the entry's visibility, its
+  // address and its panel, so the three agree.
+  const standaloneReader = useMemo(
+    () => ({
+      collections: collectionsData?.items ?? [],
+      capabilities,
+      can: hasPermission,
+    }),
+    [collectionsData?.items, capabilities, hasPermission]
+  );
+
+  // A plugin's own entry shows where it opens something for the reader.
+  const visibleStandalonePlugins = useMemo(
+    () => standalonePluginsVisibleTo(standalonePlugins, standaloneReader),
+    [standalonePlugins, standaloneReader]
+  );
+
+  const visibleStandaloneIds = useMemo(
+    () =>
+      new Set<string>(
+        visibleStandalonePlugins.map(p => standaloneEntryId(pluginSlug(p.name)))
+      ),
+    [visibleStandalonePlugins]
+  );
 
   const pluginMetadata = branding?.plugins;
 
@@ -528,11 +537,7 @@ export function DualSidebar({
       item,
       visibleStandalonePlugins,
       // The panel's own inputs, so a rail item opens what its panel lists.
-      {
-        collections: collectionsData?.items ?? [],
-        capabilities,
-        can: hasPermission,
-      },
+      standaloneReader,
       settingsHref,
       capabilities.canManageSettings
     );

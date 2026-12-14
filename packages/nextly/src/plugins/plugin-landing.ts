@@ -151,15 +151,15 @@ export function resolvedPagePlace(
   const linking = linkingItemPlaces(plugin, page, hostOverride);
   const placed = linking.find(place => place.place !== "none");
   if (placed !== undefined) return placed;
-  const own = firstNamed([
+  // A page linked only from items put nowhere by choice is nowhere by choice:
+  // a linking item's place comes ahead of the page's and the plugin's, so an
+  // item the site or the plugin puts nowhere takes its page with it.
+  if (linking.length > 0) return NONE_BY_CHOICE;
+  return firstNamed([
     page.section,
     hostOverride?.placement,
     plugin.admin?.placement,
   ]);
-  // A page linked only from items put nowhere by choice is nowhere by choice.
-  return own.named || !linking.some(place => place.named)
-    ? own
-    : NONE_BY_CHOICE;
 }
 
 /** No place, named: an item or page put nowhere on purpose. */
@@ -553,6 +553,8 @@ function unplacedCollections(
   const linked = new Set(
     (plugin.contributes?.admin?.menu ?? [])
       .filter(item => resolvedItemPlace(plugin, item, hostOverride).named)
+      // A child item is drawn in its parent's place, so its link counts too.
+      .flatMap(item => [item, ...(item.children ?? [])])
       .flatMap(item => {
         const [path = ""] = item.to.split(/[?#]/, 1);
         const named = path.startsWith(COLLECTIONS_PREFIX)

@@ -511,6 +511,33 @@ describe("resolvedPagePlace", () => {
       resolvedPagePlace(placesPlugin(), { path: "overview" }, undefined)
     ).toEqual({ place: "none", named: false });
   });
+
+  /**
+   * A linking item's place comes ahead of the plugin's, a deliberate none
+   * included: a page whose every linking item is put nowhere, by the site or
+   * by the plugin, is nowhere, rather than falling back to the plugin's
+   * placement and keeping it an entry in the main menu.
+   */
+  it("is nowhere by choice when every item linking to it is, though its plugin is placed", () => {
+    const plugin = placesPlugin({
+      placement: "standalone",
+      menu: [{ label: "Overview", to: OVERVIEW }],
+    });
+    expect(
+      resolvedPagePlace(
+        plugin,
+        { path: "overview" },
+        { items: { [OVERVIEW]: { placement: "none" } } }
+      )
+    ).toEqual({ place: "none", named: true });
+    const byThePlugin = placesPlugin({
+      placement: "standalone",
+      menu: [{ label: "Overview", to: OVERVIEW, section: "none" }],
+    });
+    expect(
+      resolvedPagePlace(byThePlugin, { path: "overview" }, undefined)
+    ).toEqual({ place: "none", named: true });
+  });
 });
 
 describe("pluginPlaceWarnings", () => {
@@ -627,6 +654,32 @@ describe("pluginPlaceWarnings", () => {
     expect(pluginPlaceWarnings([nowhere], undefined, "development")).toEqual(
       []
     );
+  });
+
+  it("does not warn about a collection a placed item's child links to", () => {
+    const viaChild = placesPlugin({
+      menu: [
+        {
+          label: "Overview",
+          to: OVERVIEW,
+          section: "settings",
+          children: [
+            { label: "Notes", to: "/admin/collections/notes?view=all" },
+          ],
+        },
+      ],
+    });
+    const kinds = pluginPlaceWarnings([viaChild], undefined, "development").map(
+      w => w.kind
+    );
+    expect(kinds).not.toContain("plugin-collection-no-place");
+    // The control: with the child gone, the collection is warned about.
+    const noChild = placesPlugin({
+      menu: [{ label: "Overview", to: OVERVIEW, section: "settings" }],
+    });
+    expect(
+      pluginPlaceWarnings([noChild], undefined, "development").map(w => w.kind)
+    ).toContain("plugin-collection-no-place");
   });
 
   it("is silent outside development", () => {
