@@ -19,9 +19,7 @@ import { Link } from "@admin/components/ui/link";
 import { ROUTES } from "@admin/constants/routes";
 import { useContentMenuGroups } from "@admin/hooks/queries/useContentMenu";
 import {
-  lastListOfHref,
-  useChangeMyPreferences,
-  useDrawnPreferences,
+  useKeepLastListOf,
   useMyPreferences,
 } from "@admin/hooks/queries/useMyPreferences";
 import { useWaitingScope } from "@admin/hooks/queries/useWaitingForMe";
@@ -102,19 +100,15 @@ function usePanelArrangement() {
  * stops or delays the link, and only a change is sent.
  */
 function useKeepLastList(): (event: MouseEvent<HTMLElement>) => void {
-  const change = useChangeMyPreferences();
-  const drawn = useDrawnPreferences();
+  const keepLastListOf = useKeepLastListOf();
   return useCallback(
     (event: MouseEvent<HTMLElement>) => {
       const target = event.target;
       if (!(target instanceof Element)) return;
       const href = target.closest("a[href]")?.getAttribute("href");
-      if (!href) return;
-      const lastList = lastListOfHref(href);
-      if (lastList === null || drawn()?.contentLastList === lastList) return;
-      change({ contentLastList: lastList });
+      if (href) keepLastListOf(href);
     },
-    [change, drawn]
+    [keepLastListOf]
   );
 }
 

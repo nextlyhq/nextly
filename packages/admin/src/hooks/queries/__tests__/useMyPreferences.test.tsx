@@ -19,7 +19,15 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import {
   confirmLabels,
@@ -36,7 +44,6 @@ vi.mock("@admin/lib/api/protectedApi", () => ({ protectedApi: api }));
 import {
   applyPreferencesChange,
   DEFAULT_PREFERENCES,
-  lastListOfHref,
   MY_PREFERENCES_PATH,
   type MyPreferences,
   preferencesAnsweredOnDevice,
@@ -44,6 +51,7 @@ import {
   useDrawnPreferences,
   useMyPreferences,
 } from "../useMyPreferences";
+import { lastListOfHref } from "../my-preferences-sending";
 
 /** What the server answers the read with. */
 const SERVER: MyPreferences = {
@@ -106,8 +114,24 @@ async function settle() {
   });
 }
 
+// What sends a change is loaded with the first change; loaded here once, so
+// each test's change is sent within the tick its settle waits for, as on a
+// page that has made a change before.
+beforeAll(async () => {
+  await import("../my-preferences-sending");
+});
+
+// A change is sent a tick after it is drawn: what a test changed last is sent
+// within that test, not into the next one's mocks.
+afterEach(async () => {
+  await settle();
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
+  // Answers a test queued and never used are not left for the next one.
+  api.get.mockReset();
+  api.patch.mockReset();
   localStorage.clear();
   sessionStorage.clear();
   resetDeviceMemoryForTests();
@@ -226,6 +250,7 @@ describe("a change", () => {
       result.current.change({ editorPanel: "folded" });
       result.current.change({ editorPanel: "open" });
     });
+    await settle();
     // Fails against sending both at once: the second would reach the server
     // while the first is on its way, and could be kept before it.
     expect(api.patch).toHaveBeenCalledTimes(1);
@@ -288,6 +313,7 @@ describe("a change", () => {
       result.current.change({ editorPanel: "folded" });
       result.current.change({ editorPanel: "open" });
     });
+    await settle();
     expect(api.patch).toHaveBeenCalledTimes(1);
     forgetPerson();
 
@@ -353,6 +379,9 @@ describe("a change", () => {
     act(() => {
       result.current.change({ editorPanel: "folded" });
     });
+    // Sent before the sign-out, so it is its answer that arrives after.
+    await settle();
+    expect(api.patch).toHaveBeenCalledTimes(1);
     const drawnAtSignOut = result.current.drawn();
     forgetPerson();
 
@@ -548,6 +577,7 @@ describe("another person confirmed with no sign-out between", () => {
       result.current.change({ editorPanel: "folded" });
       result.current.change({ editorPanel: "open" });
     });
+    await settle();
     expect(api.patch).toHaveBeenCalledTimes(1);
 
     confirmLabels(labelsFor("user-b"));
@@ -684,6 +714,7 @@ describe("a change made while the first read is on its way", () => {
       ...device,
       contentLastList: "single:home",
     });
+    await settle();
     expect(api.patch.mock.calls).toStrictEqual([
       ["/me/preferences", { contentLastList: "single:home" }],
     ]);

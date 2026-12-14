@@ -337,6 +337,17 @@ describe("the Content panel keeping the person's last list", () => {
    * document prevented the click's default action; the document then prevents
    * it itself, so jsdom does not try to navigate.
    */
+  /**
+   * Let what a click hands on run: the link is read once what sends changes
+   * has loaded, after the click.
+   */
+  async function afterClicks(): Promise<void> {
+    await act(async () => {
+      await import("@admin/hooks/queries/my-preferences-sending");
+      await new Promise(done => setTimeout(done, 0));
+    });
+  }
+
   function clickLink(name: string, prevented: boolean[]): void {
     const record = (event: Event) => {
       prevented.push(event.defaultPrevented);
@@ -362,6 +373,7 @@ describe("the Content panel keeping the person's last list", () => {
     const prevented: boolean[] = [];
     clickLink("Posts", prevented);
     clickLink("Posts", prevented);
+    await afterClicks();
 
     expect(api.patch).toHaveBeenCalledTimes(1);
     expect(api.patch).toHaveBeenCalledWith(MY_PREFERENCES_PATH, {
@@ -382,9 +394,11 @@ describe("the Content panel keeping the person's last list", () => {
 
     const prevented: boolean[] = [];
     clickLink("Posts", prevented);
+    await afterClicks();
     expect(api.patch).not.toHaveBeenCalled();
 
     clickLink("Homepage", prevented);
+    await afterClicks();
     expect(api.patch).toHaveBeenCalledTimes(1);
     expect(api.patch).toHaveBeenCalledWith(MY_PREFERENCES_PATH, {
       contentLastList: "single:homepage",

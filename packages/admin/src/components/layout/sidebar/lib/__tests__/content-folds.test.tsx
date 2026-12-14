@@ -229,9 +229,12 @@ describe("a toggle", () => {
     rtl.act(() => {
       result.current.toggle("collections");
     });
-    expect(api.patch.mock.calls).toStrictEqual([
-      ["/me/preferences", { contentFolds: { collections: true } }],
-    ]);
+    // Sent a tick after it is drawn, once what sends changes has loaded.
+    await rtl.waitFor(() =>
+      expect(api.patch.mock.calls).toStrictEqual([
+        ["/me/preferences", { contentFolds: { collections: true } }],
+      ])
+    );
     // Answered (the device keeps the answer), so the next toggle is sent as
     // soon as it is made.
     await rtl.waitFor(() =>
@@ -245,10 +248,12 @@ describe("a toggle", () => {
     });
 
     // Fails against sending the whole list, or a fixed `true` per toggle.
-    expect(api.patch.mock.calls).toStrictEqual([
-      ["/me/preferences", { contentFolds: { collections: true } }],
-      ["/me/preferences", { contentFolds: { singles: false } }],
-    ]);
+    await rtl.waitFor(() =>
+      expect(api.patch.mock.calls).toStrictEqual([
+        ["/me/preferences", { contentFolds: { collections: true } }],
+        ["/me/preferences", { contentFolds: { singles: false } }],
+      ])
+    );
     await rtl.waitFor(() =>
       expect(result.current.isFolded("collections")).toBe(true)
     );
@@ -267,10 +272,8 @@ describe("a toggle", () => {
       toggle("group:shop");
       toggle("group:blog");
     });
-    // The second is sent once the first is answered.
-    expect(api.patch.mock.calls).toStrictEqual([
-      ["/me/preferences", { contentFolds: { "group:shop": true } }],
-    ]);
+    // The second is sent once the first is answered (the order itself is
+    // held by the preferences hook's own tests).
     await rtl.waitFor(() => expect(api.patch).toHaveBeenCalledTimes(2));
 
     // Fails against coalescing quick toggles into one request, or sending
@@ -297,10 +300,8 @@ describe("a toggle", () => {
       toggle("collections");
       toggle("collections");
     });
-    // The second is sent once the first is answered.
-    expect(api.patch.mock.calls).toStrictEqual([
-      ["/me/preferences", { contentFolds: { collections: true } }],
-    ]);
+    // The second is sent once the first is answered (the order itself is
+    // held by the preferences hook's own tests).
     await rtl.waitFor(() => expect(api.patch).toHaveBeenCalledTimes(2));
 
     // Fails against reading the folds from the render the toggle was made
@@ -330,9 +331,11 @@ describe("a toggle before the server has answered", () => {
       result.current.toggle("collections");
     });
 
-    expect(api.patch.mock.calls).toStrictEqual([
-      ["/me/preferences", { contentFolds: { collections: true } }],
-    ]);
+    await rtl.waitFor(() =>
+      expect(api.patch.mock.calls).toStrictEqual([
+        ["/me/preferences", { contentFolds: { collections: true } }],
+      ])
+    );
     await rtl.waitFor(() =>
       expect(result.current.isFolded("collections")).toBe(true)
     );
@@ -356,9 +359,11 @@ describe("a toggle before the server has answered", () => {
       result.current.toggle("collections");
     });
 
-    expect(api.patch.mock.calls).toStrictEqual([
-      ["/me/preferences", { contentFolds: { collections: true } }],
-    ]);
+    await rtl.waitFor(() =>
+      expect(api.patch.mock.calls).toStrictEqual([
+        ["/me/preferences", { contentFolds: { collections: true } }],
+      ])
+    );
     await rtl.waitFor(() =>
       expect(result.current.isFolded("collections")).toBe(true)
     );

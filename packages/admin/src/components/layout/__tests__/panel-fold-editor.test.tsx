@@ -329,7 +329,8 @@ describe("the bar's toggle on an editor", () => {
     );
 
     act(() => toggleButton().click());
-    expect(api.patch).toHaveBeenCalledTimes(1);
+    // Sent a tick after it is drawn, once what sends changes has loaded.
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1));
     expect(api.patch).toHaveBeenLastCalledWith(MY_PREFERENCES_PATH, {
       editorPanel: "folded",
     });
@@ -348,7 +349,7 @@ describe("the bar's toggle on an editor", () => {
     expect(released()).toBe("true");
 
     act(() => toggleButton().click());
-    expect(api.patch).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(2));
     expect(api.patch).toHaveBeenLastCalledWith(MY_PREFERENCES_PATH, {
       editorPanel: "open",
     });
@@ -376,9 +377,11 @@ describe("the bar's toggle on an editor", () => {
       toggleButton().click();
     });
     // The second press is sent once the first is answered.
-    expect(api.patch.mock.calls).toStrictEqual([
-      [MY_PREFERENCES_PATH, { editorPanel: "folded" }],
-    ]);
+    await waitFor(() =>
+      expect(api.patch.mock.calls).toStrictEqual([
+        [MY_PREFERENCES_PATH, { editorPanel: "folded" }],
+      ])
+    );
 
     await act(async () => {
       folded.resolve({ item: preferences("folded") });

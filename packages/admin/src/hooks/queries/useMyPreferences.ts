@@ -14,6 +14,10 @@
  * refused or failed change is left as drawn, without a message or a retry,
  * until another change is kept or the page is left.
  *
+ * Sending a change, and reading which list a link opens, are loaded with the
+ * first change rather than with the admin's shell: the change is drawn at once
+ * either way, and the request follows in order.
+ *
  * The frame the admin draws before the server answers (the menu and the
  * outline of a screen) draws from the last answer the server gave on this
  * device, kept with the admin's other interface preferences: written only
@@ -29,7 +33,6 @@ import {
 } from "@tanstack/react-query";
 import { useCallback } from "react";
 
-import { ROUTES } from "@admin/constants/routes";
 import { protectedApi } from "@admin/lib/api/protectedApi";
 import {
   deviceMemorySession,
@@ -37,10 +40,12 @@ import {
   recallHeldPreference,
 } from "@admin/lib/device-memory/device-memory";
 
+import type * as Sending from "./my-preferences-sending";
+
 /** The path the preferences are read at, and named in the startup request. */
 export const MY_PREFERENCES_PATH = "/me/preferences";
 
-const MY_PREFERENCES_KEY = ["me", "preferences"] as const;
+export const MY_PREFERENCES_KEY = ["me", "preferences"] as const;
 
 /** Where the device keeps the server's last answer, for the frame. */
 const ANSWERED_ON_DEVICE_KEY = "nextly:admin:preferences-answered";
@@ -121,38 +126,16 @@ export function preferencesAnsweredOnDevice(): MyPreferences | undefined {
 }
 
 /** Keep the server's answer on this device, for the next frame drawn. */
-function keepAnswer(answer: MyPreferences): void {
+export function keepAnswer(answer: MyPreferences): void {
   keepHeldPreference(ANSWERED_ON_DEVICE_KEY, JSON.stringify(answer));
 }
 
 /** How many changes this page has sent, so only the latest's answer is drawn. */
 let sent = 0;
 
-/**
- * Each page's change on its way, settled either way, by its query cache: a
- * change is sent once the one before it has been answered, so the server
- * keeps them in the order the person made them, whatever order requests would
- * otherwise arrive in. None while nothing is on its way, so a change is sent
- * at once.
- */
-const writing = new WeakMap<QueryClient, Promise<void>>();
-
-/** Send `write` after the page's change on its way, or at once. */
-function inOrder<T>(
-  queryClient: QueryClient,
-  write: () => Promise<T>
-): Promise<T> {
-  const before = writing.get(queryClient);
-  const sending = before === undefined ? write() : before.then(write);
-  const settled = sending.then(
-    () => undefined,
-    () => undefined
-  );
-  writing.set(queryClient, settled);
-  void settled.then(() => {
-    if (writing.get(queryClient) === settled) writing.delete(queryClient);
-  });
-  return sending;
+/** The number of the latest change this page has sent. */
+export function latestChange(): number {
+  return sent;
 }
 
 /**
@@ -160,7 +143,7 @@ function inOrder<T>(
  * this person's: one arriving after they signed out is about someone who has
  * left, and is neither drawn nor kept.
  */
-function stillTheirs(session: number): boolean {
+export function stillTheirs(session: number): boolean {
   return session === deviceMemorySession();
 }
 
@@ -173,8 +156,25 @@ function stillTheirs(session: number): boolean {
 const answeredIn = new WeakMap<QueryClient, number>();
 
 /** Whether the page has drawn an answer of the server's for this person. */
-function hasDrawnAnAnswer(queryClient: QueryClient): boolean {
+export function hasDrawnAnAnswer(queryClient: QueryClient): boolean {
   return answeredIn.get(queryClient) === deviceMemorySession();
+}
+
+/** Note that the page drew an answer of the server's in `session`. */
+export function noteAnswerDrawn(queryClient: QueryClient, session: number) {
+  answeredIn.set(queryClient, session);
+}
+
+/**
+ * What sends changes and reads links, loaded once, with the first change:
+ * one promise, so every change waits on the same load and is handed on in
+ * the order it was made.
+ */
+let sending: Promise<typeof Sending> | undefined;
+
+function loadSending(): Promise<typeof Sending> {
+  sending ??= import("./my-preferences-sending");
+  return sending;
 }
 
 /**
@@ -234,43 +234,13 @@ function sendChange(queryClient: QueryClient, change: MyPreferencesChange) {
   );
   const mine = ++sent;
   const session = deviceMemorySession();
-  inOrder(queryClient, () =>
-    // Waiting its turn, the change may outlive the person who made it: sent
-    // after they signed out, it would change whoever signed in next.
-    stillTheirs(session)
-      ? protectedApi.patch<{ item: MyPreferences }>(MY_PREFERENCES_PATH, change)
-      : Promise.reject(new Error("The person who made this change left."))
-  )
-    .then(answer => {
-      if (mine !== sent || !stillTheirs(session)) return;
-      keepAnswer(answer.item);
-      queryClient.setQueryData(MY_PREFERENCES_KEY, answer.item);
-      answeredIn.set(queryClient, session);
-    })
-    .catch(() => {
-      // Refused or not sent: the change stays drawn, and is not kept. Nothing
-      // to say to the person, who sees what they chose, and nothing to retry.
-      // Where no answer of the server's is drawn yet (the read was let go for
-      // a change, whose own answer never came or was not the latest), the
-      // preferences are read once more and the change drawn on them, so the
-      // rest are the server's, not defaults or the device's copy.
-      if (hasDrawnAnAnswer(queryClient) || mine !== sent) return;
-      if (!stillTheirs(session)) return;
-      protectedApi
-        .get<MyPreferences>(MY_PREFERENCES_PATH)
-        .then(fresh => {
-          if (mine !== sent || !stillTheirs(session)) return;
-          keepAnswer(fresh);
-          queryClient.setQueryData(
-            MY_PREFERENCES_KEY,
-            applyPreferencesChange(fresh, change)
-          );
-          answeredIn.set(queryClient, session);
-        })
-        .catch(() => {
-          // Not read either: the drawn change stands for the page.
-        });
-    });
+  void loadSending().then(
+    module => module.sendDrawnChange(queryClient, change, mine, session),
+    () => {
+      // Not loaded (the admin was updated, or the network dropped): the
+      // change stays drawn and is not kept, as a refused one.
+    }
+  );
 }
 
 /** Change some of the person's preferences; never waits, never throws. */
@@ -293,39 +263,28 @@ export function useDrawnPreferences(): () => MyPreferences | undefined {
   );
 }
 
-/** A route's path as a pattern matching its `[param]` segments. */
-function routePattern(route: string): RegExp {
-  const escaped = route
-    .split("/")
-    .map(segment =>
-      /^\[[a-z]+\]$/.test(segment)
-        ? "([A-Za-z0-9_-]+)"
-        : segment.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-    )
-    .join("/");
-  return new RegExp(`^${escaped}/?$`);
-}
-
-const COLLECTION_LIST = routePattern(ROUTES.COLLECTION_ENTRIES);
-const SINGLE = routePattern(ROUTES.SINGLE_EDIT);
-const VIEW = routePattern(`${ROUTES.CONTENT}/[view]`);
-
 /**
- * The last list a Content panel link opens, as it is kept: a collection's
- * list, a Single or one of the panel's Views; `null` for any other link.
+ * Keep the list, Single or View the link `href` opens as the person's last
+ * one, unless it is already: what the link opens is read once what sends
+ * changes has loaded, so the click is never stopped or delayed.
  */
-export function lastListOfHref(href: string): string | null {
-  let path: string;
-  try {
-    path = new URL(href, "http://admin.invalid").pathname;
-  } catch {
-    return null;
-  }
-  const collection = COLLECTION_LIST.exec(path);
-  if (collection) return `collection:${collection[1]}`;
-  const single = SINGLE.exec(path);
-  if (single) return `single:${single[1]}`;
-  const view = VIEW.exec(path);
-  if (view) return `view:${view[1]}`;
-  return null;
+export function useKeepLastListOf(): (href: string) => void {
+  const queryClient = useQueryClient();
+  return useCallback(
+    (href: string) => {
+      void loadSending().then(
+        module => {
+          const lastList = module.lastListOfHref(href);
+          const drawn =
+            queryClient.getQueryData<MyPreferences>(MY_PREFERENCES_KEY);
+          if (lastList === null || drawn?.contentLastList === lastList) return;
+          sendChange(queryClient, { contentLastList: lastList });
+        },
+        () => {
+          // Not loaded: the last list is not kept for this click.
+        }
+      );
+    },
+    [queryClient]
+  );
 }
