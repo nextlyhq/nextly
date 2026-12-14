@@ -8,8 +8,12 @@
  * was on its way, so the block left the canvas for a few frames on every
  * change.
  *
+ * The same holds for a header or footer edited in place, which is drawn
+ * from its own document.
+ *
  * Blocks added, removed or moved are drawn at once: the canvas selects and
- * scrolls to a block by its element straight after the edit.
+ * scrolls to a block by its element straight after the edit. So is an edit
+ * that changes no block drawn after a promise, with no render behind it.
  */
 import {
   clearBlocks,
@@ -30,6 +34,8 @@ import * as React from "react";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { Canvas } from "./canvas";
+import { EditedRegionFrame } from "./canvas-regions";
+import { differenceOf } from "./drawn-document";
 
 /** How long the slow block's output takes, as a resolved link or icon does. */
 const SLOW_MS = 30;
@@ -154,5 +160,94 @@ describe("an async block on the canvas", () => {
     expect(drawn(container, "h")?.textContent).toBe("Added");
     await settle();
     expect(drawn(container, "a")?.textContent).toBe("Changed");
+  });
+});
+
+describe("a header edited in place", () => {
+  /** One context for the editor's life, as the canvas hands it. */
+  const context = createStandaloneContext();
+  /** The header as the canvas draws it while it is edited. */
+  function header(document: BlockDocument): React.JSX.Element {
+    return (
+      <EditedRegionFrame
+        area="header"
+        document={document}
+        definitions={undefined}
+        rendered={{ context }}
+        sheet={{}}
+      />
+    );
+  }
+
+  it("keeps an async block drawn, with what it showed, while a setting of it changes", async () => {
+    const { container, rerender } = await act(async () =>
+      render(header({ ...page(slowNode("a", "Before")), kind: "component" }))
+    );
+    await settle();
+    expect(drawn(container, "a")?.textContent).toBe("Before");
+
+    await act(async () => {
+      rerender(header({ ...page(slowNode("a", "After")), kind: "component" }));
+    });
+    // Still drawn, not given way to the mark a region draws while it waits.
+    expect(shown(drawn(container, "a"))).toBe(true);
+    expect(drawn(container, "a")?.textContent).toBe("Before");
+    expect(container.querySelector("[data-nx-region-waiting]")).toBe(null);
+
+    await settle();
+    expect(drawn(container, "a")?.textContent).toBe("After");
+  });
+});
+
+describe("which edits wait for a block's output", () => {
+  const blocks = {
+    get: (type: string) =>
+      [...coreBlocks, slow].find(each => each.name === type) as
+        | AnyBlockDefinition
+        | undefined,
+  };
+  const text = (id: string, words: string): BlockNode => ({
+    id,
+    type: "core/heading",
+    version: 1,
+    props: { text: words, level: "h2" },
+  });
+
+  it("waits for an edit of a block drawn after a promise", () => {
+    const before = [text("h", "Same"), slowNode("a", "Before")];
+    const after = [before[0] as BlockNode, slowNode("a", "After")];
+    expect(differenceOf(before, after, blocks)).toBe("waits");
+  });
+
+  it("draws at once an edit of a block drawn at once, beside one drawn after a promise", () => {
+    const late = slowNode("a", "Same");
+    const before = [text("h", "Old"), late];
+    const after = [text("h", "New"), late];
+    expect(differenceOf(before, after, blocks)).toBe("held");
+  });
+
+  it("waits for an edit inside a container that changes a block drawn after a promise", () => {
+    const box = (child: BlockNode): BlockNode => ({
+      id: "box",
+      type: "core/box",
+      version: 1,
+      props: {},
+      slots: { children: [child] },
+    });
+    expect(
+      differenceOf(
+        [box(slowNode("a", "Before"))],
+        [box(slowNode("a", "After"))],
+        blocks
+      )
+    ).toBe("waits");
+  });
+
+  it("draws at once blocks added, removed or moved", () => {
+    const one = slowNode("a", "One");
+    const two = slowNode("b", "Two");
+    expect(differenceOf([one], [one, two], blocks)).toBe("blocks");
+    expect(differenceOf([one, two], [one], blocks)).toBe("blocks");
+    expect(differenceOf([one, two], [two, one], blocks)).toBe("blocks");
   });
 });

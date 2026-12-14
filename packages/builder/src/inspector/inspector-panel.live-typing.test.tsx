@@ -810,6 +810,20 @@ describe("the Style tab's drags", () => {
     expect(editor().undoDepth).toBe(1);
   });
 
+  it("writes a key's step on a shadow slider at once, as an undo step of its own", () => {
+    withShadowLayer();
+    const thumb: HTMLElement = row("boxShadow").getByRole("slider", {
+      name: "Blur slider",
+    });
+    fireEvent.keyDown(thumb, { key: "ArrowRight" });
+    // No frame waited for: a key is no drag.
+    expect(styleOf("boxShadow")).toContain(" 13px ");
+    expect(editor().undoDepth).toBe(2);
+    fireEvent.keyDown(thumb, { key: "ArrowRight" });
+    expect(styleOf("boxShadow")).toContain(" 14px ");
+    expect(editor().undoDepth).toBe(3);
+  });
+
   it("moves the canvas as the colour picker is moved, and the gesture is one undo step", () => {
     mount();
     openStyle();
