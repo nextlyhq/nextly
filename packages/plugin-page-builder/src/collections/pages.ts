@@ -1,3 +1,4 @@
+import { PAGE_PARTS, type PagePart } from "@nextlyhq/blocks-engine";
 import { NextlyError } from "@nextlyhq/plugin-sdk";
 import {
   checkbox,
@@ -10,9 +11,11 @@ import {
   type PreviewViewportsDeclaration,
 } from "nextly/config";
 
+import { PAGE_PART_NONE_FIELDS } from "../default-layout/part-fields";
 import { blocks } from "../fields/blocksHelper";
 import { PAGE_TITLE_WORDS, pageTitleProblem } from "../pages-write-contract";
 
+import { COMPONENTS_SLUG } from "./components";
 import { LAYOUTS_SLUG } from "./layouts";
 
 /** The slug pages are stored under, before any rename a host applies. */
@@ -20,6 +23,22 @@ export const PAGES_SLUG = "pages";
 
 /** The pages' blocks field, which a page draws. */
 export const PAGES_CONTENT_FIELD = "content";
+
+/** The words each part's fields carry where a field list shows them. */
+const PART_WORDS: Readonly<
+  Record<PagePart, { label: string; none: string; description: string }>
+> = {
+  header: {
+    label: "Header",
+    none: "No header",
+    description: "Leave empty to use the site's header.",
+  },
+  footer: {
+    label: "Footer",
+    none: "No footer",
+    description: "Leave empty to use the site's footer.",
+  },
+};
 
 /**
  * There is no page-level custom CSS field.
@@ -219,6 +238,33 @@ export function pagesCollection(
         defaultValue: false,
         admin: { hidden: true },
       }),
+      // The page's header and its footer, each chosen on its own: a part
+      // that names nothing and is not switched off follows the site's
+      // default for that part, so a page that changes its header keeps
+      // following the site's footer. None wins over a component the same
+      // part also names, as the switch above does for a set. While a page
+      // still names a set (`layout`, `noHeaderFooter`), a part it has not
+      // chosen here keeps drawing what the set draws (`pagePartChoices`).
+      //
+      // Hidden, as the set's fields are: the page builder draws the Header
+      // and Footer rows that write them.
+      ...PAGE_PARTS.flatMap(part => [
+        relationship({
+          name: part,
+          label: PART_WORDS[part].label,
+          relationTo: COMPONENTS_SLUG,
+          admin: {
+            description: PART_WORDS[part].description,
+            hidden: true,
+          },
+        }),
+        checkbox({
+          name: PAGE_PART_NONE_FIELDS[part],
+          label: PART_WORDS[part].none,
+          defaultValue: false,
+          admin: { hidden: true },
+        }),
+      ]),
     ],
     status: true,
     hooks: { beforeValidate: [refuseChangedTitleOutsideRule] },

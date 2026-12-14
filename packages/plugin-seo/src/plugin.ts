@@ -26,6 +26,14 @@ import {
 } from "@nextlyhq/plugin-sdk";
 import { z } from "zod";
 
+// The version and the Nextly ranges come from package.json, so the definition can never drift
+// from what ships: the version is the package's own, and the ranges are its declaration's, which
+// `nextly plugins add` and `nextly plugins search` read before any code runs. One range each,
+// stated once, so the declaration and the definition can't differ.
+import {
+  nextly as PLUGIN_DECLARATION,
+  version as PLUGIN_VERSION,
+} from "../package.json";
 import {
   CATCH_UP_TRANSACTION_BOUNDS,
   forgetCatchUpFingerprint,
@@ -202,15 +210,6 @@ import {
   seoIssuesWidget,
   seoProblemsAttentionItem,
 } from "./widget-card";
-
-// The version and the Nextly ranges come from package.json, so the definition can never drift
-// from what ships: the version is the package's own, and the ranges are its declaration's, which
-// `nextly plugins add` and `nextly plugins search` read before any code runs. One range each,
-// stated once, so the declaration and the definition can't differ.
-import {
-  nextly as PLUGIN_DECLARATION,
-  version as PLUGIN_VERSION,
-} from "../package.json";
 
 export interface SeoPluginOptions {
   /**
