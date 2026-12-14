@@ -4,7 +4,7 @@
  * here first.
  *
  * On a production site that is not held the answer is to send it now, as the
- * feature would have. On any other site, and on a held one, the send is held
+ * feature would have, unless the same send already waits for a person. On any other site, and on a held one, the send is held
  * unsent and listed in Settings › Environments, until a person releases it
  * (the declarer's own release then sends it, its email following the site's
  * email rule) or discards it. Declaring the same send again holds it once.
@@ -21,6 +21,7 @@ import type { SiteEnvironment } from "../environments";
 import { bulkSendKind } from "./registry";
 import {
   HELD_SEND_LIMITS,
+  heldSendIdFor,
   holdSend,
   storedOf,
   type HeldSendMeta,
@@ -98,6 +99,10 @@ export async function declareBulkSend(
       logContext: { owner, kind },
     });
   }
+  // A send already waiting for a person stays theirs to release or discard,
+  // even once the site sends normally: answered held, never sent around them.
+  const waiting = await heldSendIdFor(deps.meta, owner, kind, ref);
+  if (waiting !== null) return Object.freeze({ held: true, id: waiting });
   if (await deps.sendsNow()) return Object.freeze({ held: false });
   const held = await holdSend(
     deps.meta,

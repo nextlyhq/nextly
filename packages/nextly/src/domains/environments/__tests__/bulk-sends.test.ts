@@ -181,6 +181,22 @@ describe("declaring a bulk or scheduled send", () => {
     ]);
   });
 
+  it("stays held on a site that sends now, where the same send already waits for a person", async () => {
+    undo.push(registerBulkSendKind(OWNER, "newsletter", newsletterKind()));
+    const meta = heldMeta();
+    // Held while the site was held, or before it was production.
+    const held = await declareOn(meta, false);
+
+    // Declared again once the site sends normally: still the person's to
+    // release or discard, never sent behind their back.
+    expect(await declareOn(meta, true)).toEqual(held);
+    expect(await listHeldSends(meta)).toHaveLength(1);
+    // Another send is sent now, as before.
+    expect(
+      await declareOn(meta, true, { ...DECEMBER, ref: "issue-2027-01" })
+    ).toEqual({ held: false });
+  });
+
   it("is refused where its kind has no release declared, and where it is malformed", async () => {
     const meta = heldMeta();
     await expect(declareOn(meta, false)).rejects.toThrow(

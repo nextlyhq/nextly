@@ -170,6 +170,22 @@ export async function holdSend(
 }
 
 /**
+ * The id of the send `owner` declared as `kind` and `ref`, where its row is
+ * still there, held or being released; null where none is.
+ *
+ * @experimental
+ */
+export async function heldSendIdFor(
+  meta: HeldSendMeta,
+  owner: string,
+  kind: string,
+  ref: string
+): Promise<string | null> {
+  const id = heldSendId(owner, kind, ref);
+  return (await meta.getEntry(keyOf(id))).present ? id : null;
+}
+
+/**
  * Every held send, oldest first, at `now`: one a release has claimed is left
  * out until its claim lapses. A row this release can't read is left out, and
  * left where it is.

@@ -900,7 +900,9 @@ export interface PluginBulkSends {
    * Ask before a bulk or scheduled send. `{ held: false }`: the site is
    * production and not held, so send it now. `{ held: true, id }`: it is
    * held, and nothing is to be sent; a person's Release later calls the
-   * kind's `release`. Declaring the same `ref` again holds it once.
+   * kind's `release`. Declaring the same `ref` again holds it once, and a
+   * send already held stays held, for a person to release, even once the
+   * site sends normally.
    */
   declare(send: BulkSendDeclaration): Promise<BulkSendDecision>;
 }
