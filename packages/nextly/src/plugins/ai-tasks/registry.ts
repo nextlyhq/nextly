@@ -16,7 +16,9 @@
  */
 import { z } from "zod";
 
+import { runWithAccessMemo } from "../../auth/access/request-memo";
 import type { AuthenticatedScope } from "../../auth/authenticated-scope";
+import { createErrorFromSingleResult } from "../../direct-api/namespaces/helpers";
 import {
   AI_MODEL_ROLES,
   type AIProviderTaskDeclaration,
@@ -24,13 +26,21 @@ import {
   type AITaskRef,
 } from "../../domains/ai/ai-contract";
 import { recordAITasks } from "../../domains/ai/ai-task-list";
+import { withCurrentLanguages } from "../../domains/i18n/configured-locales";
+import type { SingleEntryService } from "../../domains/singles/services/single-entry-service";
+import type { SingleDocument } from "../../domains/singles/types";
 import { detachedSnapshot } from "../../domains/widgets/detached-snapshot";
 import { NextlyError } from "../../errors/nextly-error";
 import type { PluginDefinition } from "../plugin-context";
 import { resolutionError } from "../resolution-error";
-import type { PluginCollectionService } from "../service-opts";
+import {
+  runAsCalled,
+  type PluginCollectionService,
+  type ServiceOpts,
+} from "../service-opts";
 
 import type {
+  AITaskClaims,
   AITaskContentReader,
   AITaskContext,
   AITaskDeclaration,
@@ -365,6 +375,12 @@ export function forgetAITaskRegistry(): void {
 }
 
 /**
+ * Where a run's reads of a Single go: the Singles service, resolved on the
+ * first Single read, as the plugin services resolve it.
+ */
+export type AITaskSinglesSource = () => Pick<SingleEntryService, "get">;
+
+/**
  * The context a task's `toResult` is handed: reads of content made as
  * `person`, and nothing else, frozen so a task can neither add to it nor
  * reach the service behind it. Every read passes the person and asks to be
@@ -376,16 +392,30 @@ export function forgetAITaskRegistry(): void {
  * wherever no request carries the scope (a Direct API run, a job), and a key
  * narrower than its owner would read what it may not.
  *
+ * `claims` are the verified claims the caller's token carried, and `null`
+ * for a caller whose token carried none. Required for the same reason: a
+ * rule may decide on a claim (`user.plan !== "suspended"`), and a context
+ * built without the caller's would be judged as a caller with none, which
+ * such a rule admits. They travel on the person, as the plugin services
+ * read them (`callerFor`), with the person's identity winning over a claim
+ * of the same name, as `buildUserContext` orders them for a REST read.
+ *
+ * `singles` is where a Single read goes. Optional, so a context that reads
+ * no Single needs none; without it a Single read is refused.
+ *
  * @throws NextlyError (`AUTH_REQUIRED`) with no person: a read with no person
  *   would run as the system.
- * @throws NextlyError (`INTERNAL_ERROR`) when the scope isn't stated.
+ * @throws NextlyError (`INTERNAL_ERROR`) when the scope or the claims aren't
+ *   stated.
  */
 export function createAITaskContext(sources: {
   content: PluginCollectionService;
+  singles?: AITaskSinglesSource;
   person: AITaskPerson;
   scope: AuthenticatedScope | null;
+  claims: AITaskClaims;
 }): AITaskContext {
-  const { content, person, scope } = sources;
+  const { content, singles, person, scope, claims } = sources;
   if (person?.id === undefined || person.id === null || person.id === "") {
     throw NextlyError.authRequired({
       logContext: { reason: "ai-task-context-without-person" },
@@ -398,10 +428,21 @@ export function createAITaskContext(sources: {
       logContext: { reason: "ai-task-context-without-scope" },
     });
   }
+  // The same for the claims: guessing none would let a rule that admits a
+  // caller without a claim admit one whose token carried it.
+  if (claims === undefined) {
+    throw NextlyError.internal({
+      logContext: { reason: "ai-task-context-without-claims" },
+    });
+  }
+  // The claims first and the person over them, so a claim named `id` or
+  // `email` can't change who the read is judged as.
+  const user: AITaskPerson =
+    claims === null ? person : { ...claims, ...person };
   const asPerson =
     scope === null
-      ? ({ as: "user", user: person } as const)
-      : ({ as: "user", user: person, authenticatedScope: scope } as const);
+      ? ({ as: "user", user } as const)
+      : ({ as: "user", user, authenticatedScope: scope } as const);
   const reader: AITaskContentReader = Object.freeze({
     listEntries: (collection: string, options?: AITaskListOptions) =>
       content.listEntries(collection, options, asPerson),
@@ -409,8 +450,54 @@ export function createAITaskContext(sources: {
       content.findEntryById(collection, id, asPerson),
     count: (collection: string, options?: AITaskCountOptions) =>
       content.count(collection, options, asPerson),
+    findSingle: (slug: string) => readSingleAs(singles, slug, asPerson),
   });
   return Object.freeze({ content: reader });
+}
+
+/**
+ * The Single `slug`, read as `asPerson` would be judged by the plugin
+ * services: the caller resolved by the one rule they all use (its roles, its
+ * key scope, its claims), and that scope pinned for the read, so the field
+ * rules underneath judge it as the read itself is judged. Checked, never
+ * trusted, and it writes nothing: a Single with no stored document answers
+ * the default one a first read would create, built and not stored.
+ */
+async function readSingleAs(
+  singles: AITaskSinglesSource | undefined,
+  slug: string,
+  asPerson: ServiceOpts
+): Promise<SingleDocument> {
+  if (singles === undefined) {
+    // Kept as a guard over values in hand: the run's reader always has one,
+    // and a context built without it must not read some other way.
+    throw NextlyError.internal({
+      logContext: { reason: "ai-task-context-without-singles", single: slug },
+    });
+  }
+  return runWithAccessMemo(() =>
+    withCurrentLanguages(() =>
+      runAsCalled(asPerson, async resolved => {
+        const result = await singles().get(slug, {
+          user: resolved.user,
+          overrideAccess: resolved.overrideAccess,
+          authenticatedScope: resolved.authenticatedScope,
+          createIfMissing: false,
+          whenAbsent: "default",
+        });
+        if (!result.success) throw createErrorFromSingleResult(result);
+        if (result.data === undefined) {
+          // A read asked for the default document answers one when none is
+          // stored, so a success with no document is a broken promise from
+          // the read below, not a Single that is missing.
+          throw NextlyError.internal({
+            logContext: { reason: "ai-task-single-no-document", single: slug },
+          });
+        }
+        return result.data;
+      })
+    )
+  );
 }
 
 type AITaskListOptions = Parameters<AITaskContentReader["listEntries"]>[1];

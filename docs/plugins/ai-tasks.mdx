@@ -85,5 +85,6 @@ Every run is checked against your task's own shapes:
 - Both shapes may refine or transform asynchronously; Nextly waits for them.
 - A streamed run's input is checked the same way. Its text arrives in pieces, so it isn't checked against your `output` shape.
 - The AI package is handed a frozen copy of this task's declaration and of no other task's, made once at start: its `version`, `instructions`, `reads`, `resultGoesTo`, `cacheable` and `abilities`, with your `input` and `output` shapes as JSON Schema. Parts JSON Schema can't express, such as a date or a transform's result, are left open, and Nextly still checks them with your shapes. Your `toResult` stays with Nextly, which runs it on the checked output.
+- The AI package reads the run's content only through the reader Nextly hands it for that run (`listEntries`, `findEntryById`, `count` and `findSingle`). Each read is judged as the caller's own REST read would be: as the person, by an API key's own access rather than its owner's, and with the claims their sign-in carried. A run is checked with Nextly's own `checkAnswer` against your `output` shape before its result is written or kept, and the reader and the check stop working once the run ends.
 
 Setting `NEXTLY_AI=off` where the site is deployed, or `ai: "off"` in its configuration, keeps your tasks registered but refuses every run.
