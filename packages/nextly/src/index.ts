@@ -1389,6 +1389,18 @@ export type {
   AITaskResultTarget,
   AITaskShape,
 } from "./plugins/ai-tasks/types";
+// @experimental What a plugin declares in `contributes.operations`, and the
+// facts each states: its risk level, its effects and the doors it runs on,
+// with the schema interface its input and output meet. Types only; the
+// plugin SDK defines `defineOperation` over them. See
+// `plugins/plugin-operations`.
+export type { PluginOperationDefinition } from "./plugins/plugin-operations";
+export type {
+  Door,
+  OperationEffects,
+  RiskLevel,
+} from "./operations/definition";
+export type { StandardSchema } from "./operations/standard-schema";
 // The QUEUE side. `nextly.jobs.queue` is the call almost every application
 // makes; everything above it is the machinery that then runs the work, and only
 // an application assembling its own runner needs those.
