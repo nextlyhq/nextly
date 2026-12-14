@@ -11,19 +11,28 @@
 
 import {
   allBlocks,
+  type AnyBlockDefinition,
   type BlockDocument,
   type BlockNode,
 } from "@nextlyhq/blocks-engine";
 import {
   PageRenderer,
   registeredBlocks,
+  type BlockResolver,
   type PageRendererProps,
 } from "@nextlyhq/blocks-react";
 import {
   BlockEnvironmentProvider,
   type BlockEnvironment,
 } from "@nextlyhq/blocks-react/environment";
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import {
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import {
   revealedDefinitions,
@@ -131,54 +140,116 @@ function drawnRenderOf(
 }
 
 /**
- * Whether two documents hold the same blocks, by id, in the same places:
- * only what the blocks hold (their settings, words and styles) differs.
+ * Whether a block's output arrives after a promise: its render is an `async`
+ * function, as a Button's (its link and icon resolved) and an Image's are.
+ * Asked by the function's constructor, which every `async` function shares.
  */
-function sameBlocks(
+function drawsLater(definition: AnyBlockDefinition | undefined): boolean {
+  return definition?.render.constructor.name === "AsyncFunction";
+}
+
+/**
+ * How one page's blocks differ from another's: `"blocks"` where a block was
+ * added, removed or moved; `"waits"` where only what blocks hold changed and
+ * a block whose output arrives after a promise is among those changed;
+ * `"held"` where only what other blocks hold changed, or nothing did.
+ */
+type Difference = "blocks" | "waits" | "held";
+
+/** The larger of two differences: `blocks` over `waits` over `held`. */
+function larger(one: Difference, other: Difference): Difference {
+  if (one === "blocks" || other === "blocks") return "blocks";
+  return one === "waits" || other === "waits" ? "waits" : "held";
+}
+
+/**
+ * How two lists of blocks differ. A block left as it was keeps its object in
+ * the next document, so only the branches an edit changed are walked.
+ */
+function differenceOf(
   before: readonly BlockNode[] | undefined,
-  after: readonly BlockNode[] | undefined
-): boolean {
-  if (before === after) return true;
-  if (before === undefined || after === undefined) return false;
-  if (before.length !== after.length) return false;
-  return before.every((node, index) => {
-    const other = after[index];
-    if (other === undefined || other.id !== node.id) return false;
-    if (other.type !== node.type) return false;
-    const slots = new Set([
-      ...Object.keys(node.slots ?? {}),
-      ...Object.keys(other.slots ?? {}),
-    ]);
-    for (const slot of slots) {
-      if (!sameBlocks(node.slots?.[slot], other.slots?.[slot])) return false;
-    }
-    return true;
-  });
+  after: readonly BlockNode[] | undefined,
+  blocks: BlockResolver
+): Difference {
+  if (before === after) return "held";
+  if (before === undefined || after === undefined) return "blocks";
+  if (before.length !== after.length) return "blocks";
+  let found: Difference = "held";
+  for (const [index, node] of before.entries()) {
+    found = larger(found, nodeDifference(node, after[index], blocks));
+    if (found === "blocks") return found;
+  }
+  return found;
+}
+
+/** How one block differs from the block in its place in the next document. */
+function nodeDifference(
+  node: BlockNode,
+  other: BlockNode | undefined,
+  blocks: BlockResolver
+): Difference {
+  if (other === node) return "held";
+  if (other === undefined || other.id !== node.id) return "blocks";
+  if (other.type !== node.type) return "blocks";
+  const own = drawsLater(blocks.get(other.type)) ? "waits" : "held";
+  return larger(own, slotsDifference(node.slots, other.slots, blocks));
+}
+
+/** How a block's slots differ, slot by slot. */
+function slotsDifference(
+  before: BlockNode["slots"],
+  after: BlockNode["slots"],
+  blocks: BlockResolver
+): Difference {
+  const names = new Set([
+    ...Object.keys(before ?? {}),
+    ...Object.keys(after ?? {}),
+  ]);
+  let found: Difference = "held";
+  for (const name of names) {
+    found = larger(found, differenceOf(before?.[name], after?.[name], blocks));
+    if (found === "blocks") return found;
+  }
+  return found;
 }
 
 /**
  * The document the page is drawn from.
  *
  * A block whose output arrives after a promise (a Button resolving its link
- * or icon, an Image, a list) runs again when what it holds changes, and the
- * renderer's boundary around it would hide what it drew (`display: none`)
- * until the new output arrived: the block left the canvas for a few frames on
- * every change of its settings. So while the page holds the same blocks, the
- * edit is drawn as a deferred value: React draws the page again with it in
- * the background, and keeps what it drew on screen until that render is
- * ready rather than hiding it, which is React's own way of showing the old
- * content while new content loads (`useDeferredValue`). A page with nothing
- * waiting draws the edit at once all the same.
+ * or icon, an Image, a container) runs again when what it holds changes, and
+ * the renderer's boundary around it would hide what it drew
+ * (`display: none`) until the new output arrived: the block left the canvas
+ * for a few frames on every change of its settings. So an edit that changes
+ * such a block, and keeps the page's blocks where they are, is drawn as a
+ * deferred value: React draws the page again with it in the background, and
+ * keeps what it drew on screen until that render is ready rather than hiding
+ * it, which is React's own way of showing the old content while new content
+ * loads (`useDeferredValue`).
  *
- * Blocks added, removed or moved are drawn from the new document at once:
- * the canvas selects, marks and scrolls to a block by its element straight
- * after the edit, so the element has to be there.
+ * Every other edit is drawn at once, with no second render behind it: a
+ * background render starts again on each newer value, so a drag on a slow
+ * machine would be drawn only once the pointer rested; and the canvas
+ * selects, marks and scrolls to a block added or moved by its element
+ * straight after the edit, so the element has to be there.
  */
-function useDrawnDocument(document: BlockDocument): BlockDocument {
-  const deferred = useDeferredValue(document);
-  return deferred === document || sameBlocks(deferred.nodes, document.nodes)
-    ? deferred
-    : document;
+function useDrawnDocument(
+  document: BlockDocument,
+  blocks: BlockResolver
+): BlockDocument {
+  // The document the canvas last drew, noted once a draw is committed.
+  const drawn = useRef(document);
+  const waits =
+    drawn.current !== document &&
+    differenceOf(drawn.current.nodes, document.nodes, blocks) === "waits";
+  // Deferred only while an edit waits, so any other edit costs no second
+  // render: the value given stays `undefined` and React has nothing to defer.
+  const late = useDeferredValue(waits ? document : undefined);
+  const shown = !waits || late === document ? document : drawn.current;
+  useLayoutEffect(() => {
+    drawn.current = shown;
+  });
+  return shown;
 }
 
 /**
@@ -225,7 +296,10 @@ export function useDrawnPage({
 }): { drawn: LayoutParts | undefined; page: React.JSX.Element } {
   const drawn = useLayoutParts(regions, rendered, sheet);
   // Kept on screen while a block's new output is on its way; see there.
-  const document = useDrawnDocument(edited);
+  const document = useDrawnDocument(
+    edited,
+    rendered?.blocks ?? registeredBlocks()
+  );
   // Every conditioned block drawn, whoever the page would show it to, so the
   // author can see and select it; the marks say it isn't shown to everyone.
   // While conditions are applied, `document` is already the page as they

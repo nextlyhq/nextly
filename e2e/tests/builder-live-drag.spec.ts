@@ -329,7 +329,7 @@ test("a shadow's Blur slider moves the button's shadow while it moves, as one un
   const inspector = await openStyleSection(
     page,
     () => canvasBlock(page, BUTTON).first().click(),
-    /^Effects(has changes)?$/
+    /^Effects(\s?has changes)?$/
   );
   await expect(undoButton(page)).toBeDisabled();
   const before = await drawn(page, BUTTON, "box-shadow");

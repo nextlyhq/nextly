@@ -3,7 +3,7 @@
  *
  * 1. A Button stays drawn while its settings change. Its output arrives after
  *    a promise (its link and icon are resolved), and before, every change of
- *    its background or corners hid it (`display: none`) for a few frames
+ *    its background, padding or corners hid it (`display: none`) for a few frames
  *    while the new output was on its way. Every frame of the canvas is read
  *    while the settings change, and none may find the button hidden or of no
  *    size.
@@ -20,7 +20,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
-import { canvasBlock } from "./support/canvas-frame";
+import { canvasBlock, canvasFrame } from "./support/canvas-frame";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 
@@ -121,6 +121,21 @@ function framesMissing(
     });
 }
 
+/** `element`'s box once it has kept its place for half a second. */
+async function steadyBox(
+  element: Locator
+): Promise<{ x: number; y: number; width: number; height: number }> {
+  let last = "";
+  for (let tries = 0; tries < 40; tries += 1) {
+    const box = await element.boundingBox();
+    const now = JSON.stringify(box);
+    if (box !== null && now === last) return box;
+    last = now;
+    await element.page().waitForTimeout(500);
+  }
+  throw new Error("the block never kept its place");
+}
+
 /** Type `value` into a Style tab row's field and write it with Enter. */
 async function enterStyle(
   page: Page,
@@ -136,7 +151,7 @@ async function enterStyle(
   await field.press("Enter");
 }
 
-test("a Button stays on the canvas while its background and corners change", async ({
+test("a Button stays on the canvas while its background, padding and corners change", async ({
   page,
 }) => {
   test.setTimeout(180_000);
@@ -155,7 +170,11 @@ test("a Button stays on the canvas while its background and corners change", asy
   await canvasBlock(page, BUTTON).first().click();
   const inspector = page.getByTestId("inspector");
   await inspector.getByRole("tab", { name: "Style", exact: true }).click();
-  for (const name of [/^Background(has changes)?$/, /^Border(has changes)?$/]) {
+  for (const name of [
+    /^Spacing(\s?has changes)?$/,
+    /^Background(\s?has changes)?$/,
+    /^Border(\s?has changes)?$/,
+  ]) {
     const header = inspector.getByRole("button", { name }).first();
     if ((await header.getAttribute("aria-expanded")) !== "true") {
       await header.click();
@@ -168,6 +187,14 @@ test("a Button stays on the canvas while its background and corners change", asy
   await expect
     .poll(() => drawn(page, BUTTON, "background-color"))
     .toBe("rgb(204, 0, 0)");
+  // Padding, through the side's own field.
+  await inspector.getByRole("button", { name: /^Padding top/ }).click();
+  const padding = page.getByRole("textbox", { name: "Value for Padding top" });
+  await padding.fill("24");
+  await padding.press("Enter");
+  await expect.poll(() => drawn(page, BUTTON, "padding-top")).toBe("24px");
+  await page.keyboard.press("Escape");
+  await expect(padding).toBeHidden();
   for (const radius of ["12", "2", "20"]) {
     await enterStyle(page, "borderRadius", radius);
     await expect
@@ -222,10 +249,14 @@ test("opening a Text and pressing Escape without typing records nothing", async 
   await expect(undoButton(page)).toBeDisabled();
 
   const text = canvasBlock(page, TEXT).first();
-  await text.dblclick({ position: { x: 24, y: 10 } });
-  await expect(text).toHaveAttribute("data-nx-editing", /.+/);
+  // The site's header arrives after the page and moves it down: the Text is
+  // aimed at once it keeps its place.
+  const box = await steadyBox(text);
+  const editing = canvasFrame(page).locator("[data-nx-editing]");
+  await page.mouse.dblclick(box.x + 24, box.y + box.height / 2);
+  await expect(editing).toHaveCount(1);
   await page.keyboard.press("Escape");
-  await expect(text).not.toHaveAttribute("data-nx-editing", /.*/);
+  await expect(editing).toHaveCount(0);
 
   // Nothing written: no step to undo, and the page is still saved.
   await expect(undoButton(page)).toBeDisabled();

@@ -687,7 +687,7 @@ describe("the Style tab's drags", () => {
    * from the left edge and its pointer captured, as a real press captures it.
    */
   function shadowSlider(name: string): HTMLElement {
-    const thumb = row("boxShadow").getByRole("slider", { name });
+    const thumb: HTMLElement = row("boxShadow").getByRole("slider", { name });
     const track =
       thumb.parentElement?.closest<HTMLElement>("[data-orientation]");
     if (track === null || track === undefined) throw new Error("no slider");
