@@ -656,6 +656,47 @@ describe("the row's ⋯", () => {
     fireEvent.click(menuItem("Rename"));
     expect(screen.getByRole("textbox", { name: "Rename Second" })).toBeTruthy();
   });
+
+  it("opens the menu beside its row when no pointer pressed it", () => {
+    // A click with no pointer behind it (the keyboard, assistive
+    // technology) carries the point 0,0, so a menu placed at the click's
+    // point would open in the window's top-left corner, far from its row.
+    register();
+    render(
+      <Host
+        document={page(
+          node("a", "core/heading", { name: "First" }),
+          node("b", "core/heading", { name: "Second" })
+        )}
+      />
+    );
+    const more = action("b", "more");
+    if (more === null) throw new Error("no ⋯");
+    // jsdom lays nothing out, so the button is given a place.
+    more.getBoundingClientRect = () =>
+      ({
+        left: 180,
+        top: 96,
+        right: 196,
+        bottom: 112,
+        width: 16,
+        height: 16,
+        x: 180,
+        y: 96,
+      }) as DOMRect;
+    const opened: { x: number; y: number }[] = [];
+    const listen = (event: MouseEvent): void => {
+      opened.push({ x: event.clientX, y: event.clientY });
+    };
+    document.addEventListener("contextmenu", listen, true);
+    try {
+      act(() => more.click());
+    } finally {
+      document.removeEventListener("contextmenu", listen, true);
+    }
+    expect(opened).toEqual([{ x: 180, y: 112 }]);
+    expect(screen.getByRole("menu", { name: "Layer actions" })).toBeTruthy();
+  });
 });
 
 describe("each action's keystroke in the row menu", () => {

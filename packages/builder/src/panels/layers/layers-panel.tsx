@@ -85,11 +85,8 @@ import {
 } from "@nextlyhq/ui";
 import {
   Braces,
-  Ellipsis,
-  Eye,
   EyeOff,
   Lock,
-  LockOpen,
   SlidersHorizontal,
   SquareDashed,
 } from "lucide-react";
@@ -101,11 +98,7 @@ import type { MoveDirection } from "../../canvas/keyboard-move";
 import { revealNode } from "../../canvas/reveal-node";
 import type { ToolbarActionId } from "../../canvas/toolbar-actions";
 import { EDITOR_WORDS } from "../../glossary/editor-words";
-import {
-  hideOnScreenSize,
-  LAYERS_ROW_WORDS,
-  showOnScreenSize,
-} from "../../glossary/words";
+import { LAYERS_ROW_WORDS } from "../../glossary/words";
 import { HAS_CUSTOM_CSS } from "../../inspector/custom-css";
 import {
   layersLockChangeable,
@@ -116,9 +109,7 @@ import {
 } from "../../inspector/inspector";
 import type { BuilderOp } from "../../op-vocabulary";
 import { BlockIconMark } from "../../shared/block-icon";
-import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import { deviceLabel } from "../../shell/breakpoint-switcher";
-import { keyHint } from "../../shell/key-hint";
 import { MOVE_KEYS, type SharedBlockVerbs } from "../../shell/keyboard-actions";
 import type { EditorState } from "../../store/editor-state";
 import { FieldsOfDocument, useDraftFieldEdit } from "../../store/field-edit";
@@ -138,6 +129,7 @@ import {
   toggleOnDeviceOp,
   type RowKeyAction,
 } from "./layer-row-actions";
+import { RowActions } from "./layer-row-controls";
 import { LayerRowMenu, type RowMenuItem } from "./layer-row-menu";
 import { RowName } from "./layer-row-name";
 import { rowIdOf, RowShortcuts } from "./layer-row-shortcuts";
@@ -433,139 +425,6 @@ function RenameField({
 }
 
 /**
- * A row control's tooltip: what it does, and the keystroke that does the
- * same from the keyboard, spelled for the reader's keyboard; no keystroke
- * until that is known.
- */
-function RowTooltip({
-  words,
-  keys,
-  apple,
-  children,
-}: {
-  words: string;
-  /** The keystroke, in the binding grammar; none for a control without one. */
-  keys?: string;
-  apple: boolean | null;
-  children: React.ReactElement;
-}): React.JSX.Element {
-  const shown =
-    keys === undefined || apple === null ? null : keyHint(keys, apple);
-  return (
-    <ChromeTooltip
-      side="top"
-      className="flex items-center gap-2"
-      content={
-        <>
-          <span>{words}</span>
-          {shown === null ? null : (
-            <kbd className="rounded border border-border px-1 font-mono text-[11px] text-muted-foreground">
-              {shown}
-            </kbd>
-          )}
-        </>
-      }
-    >
-      {children}
-    </ChromeTooltip>
-  );
-}
-
-/** What a press on a row control must not also be: a drag, a selection, a rename. */
-function rowControlHandlers(): Pick<
-  React.ButtonHTMLAttributes<HTMLButtonElement>,
-  "onPointerDown" | "onMouseDown" | "onDoubleClick"
-> {
-  const stop = (event: React.SyntheticEvent): void => event.stopPropagation();
-  return {
-    // Neither a drag nor a selection of the row: the press is the action.
-    // Nor a focus: the row keeps it, so its keystrokes still reach it.
-    onPointerDown: stop,
-    onMouseDown: event => event.preventDefault(),
-    onDoubleClick: stop,
-  };
-}
-
-/**
- * A row's eye or padlock. Pointer-only, so it is out of the Tab order and
- * hidden from assistive technology: the keyboard reaches the same verb by its
- * chord and the row's menu, and the row says hidden and locked in words. Its
- * tooltip says what it does on the live site, and its keystroke.
- */
-function RowAction({
-  id,
-  action,
-  words,
-  pinned,
-  view,
-  children,
-}: {
-  id: string;
-  action: RowKeyAction;
-  words: string;
-  /** Shown at rest, not only on hover, because it states something true. */
-  pinned: boolean;
-  view: RowView;
-  children: React.ReactNode;
-}): React.JSX.Element {
-  return (
-    <RowTooltip words={words} keys={ROW_KEYS[action]} apple={view.apple}>
-      <button
-        type="button"
-        tabIndex={-1}
-        aria-hidden="true"
-        className="nx-layer-row__action"
-        data-action={action}
-        {...(pinned ? { "data-pinned": "" } : {})}
-        {...rowControlHandlers()}
-        onClick={event => {
-          event.stopPropagation();
-          view.onAct(id, action);
-        }}
-      >
-        {children}
-      </button>
-    </RowTooltip>
-  );
-}
-
-/**
- * The row's ⋯: opens the menu a right-click on the row opens, at the
- * button, by sending the same event a right-click sends, so the two can
- * never offer different verbs. Pointer-only, as the eye and the padlock
- * are: the keyboard opens the menu with the platform's menu key.
- */
-function RowMore({ view }: { view: RowView }): React.JSX.Element {
-  return (
-    <RowTooltip words={LAYERS_ROW_WORDS.moreActions} apple={view.apple}>
-      <button
-        type="button"
-        tabIndex={-1}
-        aria-hidden="true"
-        className="nx-layer-row__action"
-        data-action="more"
-        {...rowControlHandlers()}
-        onClick={event => {
-          event.stopPropagation();
-          const button = event.currentTarget;
-          const box = button.getBoundingClientRect();
-          button.dispatchEvent(
-            new MouseEvent("contextmenu", {
-              bubbles: true,
-              cancelable: true,
-              clientX: box.left,
-              clientY: box.bottom,
-            })
-          );
-        }}
-      >
-        <Ellipsis size={14} />
-      </button>
-    </RowTooltip>
-  );
-}
-
-/**
  * A list's region as a row: "Each entry" or "When empty", with how many
  * blocks it holds. It names no block, so it is never dragged or renamed;
  * choosing it selects the list and shows that region on the canvas.
@@ -792,83 +651,6 @@ function RowFacts({
         <Badge icon={<Braces size={12} />} text={HAS_CUSTOM_CSS} tooltip />
       ) : null}
     </>
-  );
-}
-
-/** The row's eye and padlock, at its right edge. */
-function RowActions({
-  node,
-  view,
-}: {
-  node: LayerNode;
-  view: RowView;
-}): React.JSX.Element {
-  return (
-    <span className="nx-layer-row__actions">
-      <RowEye node={node} view={view} />
-      <RowPadlock node={node} view={view} />
-      <RowMore view={view} />
-    </span>
-  );
-}
-
-/**
- * The row's eye. Not on a block a lock holds, which refuses the change, nor
- * on one hidden with the block around it, which is shown again there.
- */
-function RowEye({
-  node,
-  view,
-}: {
-  node: LayerNode;
-  view: RowView;
-}): React.JSX.Element | null {
-  const { deviceName } = view;
-  const offered =
-    deviceName !== undefined &&
-    !node.locked &&
-    node.lockedBy === undefined &&
-    node.hiddenWith === undefined;
-  if (!offered) return null;
-  const hidden = node.hiddenHere === true;
-  return (
-    <RowAction
-      id={node.id}
-      action="toggle-hidden"
-      words={
-        hidden ? showOnScreenSize(deviceName) : hideOnScreenSize(deviceName)
-      }
-      pinned={hidden}
-      view={view}
-    >
-      {hidden ? <EyeOff size={14} /> : <Eye size={14} />}
-    </RowAction>
-  );
-}
-
-/** The row's padlock: the block's own lock; one held from around it is lifted there. */
-function RowPadlock({
-  node,
-  view,
-}: {
-  node: LayerNode;
-  view: RowView;
-}): React.JSX.Element | null {
-  if (node.lockedBy !== undefined) return null;
-  return (
-    <RowAction
-      id={node.id}
-      action="toggle-lock"
-      words={node.locked ? LAYERS_ROW_WORDS.unlock : LAYERS_ROW_WORDS.lock}
-      pinned={node.locked}
-      view={view}
-    >
-      {node.locked ? (
-        <Lock size={14} strokeWidth={2.5} />
-      ) : (
-        <LockOpen size={14} />
-      )}
-    </RowAction>
   );
 }
 
