@@ -372,6 +372,71 @@ describe("what a copy's content needs of the target's schema", () => {
     ).toEqual([]);
   });
 
+  it("reads a many-to-many as a list, at the top and in a field group, and a Schema Builder target as the walker reads it", () => {
+    const manyToMany = {
+      name: "tags",
+      type: "relationship",
+      options: { relationType: "manyToMany", target: "tags" },
+    };
+    const scalar = { name: "tags", type: "relationship", relationTo: "tags" };
+    const posts = (field: unknown) =>
+      schema({
+        collections: [
+          entity("posts", [
+            field,
+            { name: "card", type: "component", component: "card" },
+          ]),
+        ],
+        fieldGroups: [entity("card", [field])],
+      });
+    expect(
+      schemaGaps({
+        copy: posts(manyToMany),
+        target: posts(scalar),
+        carried: POSTS_ONLY,
+      })
+    ).toEqual([
+      {
+        kind: "collection",
+        slug: "posts",
+        field: "tags",
+        cardinality: { copy: "many", target: "one" },
+      },
+      {
+        kind: "field group",
+        slug: "card",
+        field: "tags",
+        cardinality: { copy: "many", target: "one" },
+      },
+    ]);
+    // A Schema Builder relation names its collection in `options.target`.
+    const builderTo = (target: string) => ({
+      name: "tags",
+      type: "relationship",
+      options: { target },
+    });
+    expect(
+      schemaGaps({
+        copy: posts(builderTo("tags")),
+        target: posts(builderTo("authors")),
+        carried: POSTS_ONLY,
+      }).map(gap => gap.collections)
+    ).toEqual([["tags"], ["tags"]]);
+    // An upload naming media points where one naming nothing does.
+    const upload = (named: boolean) => ({
+      name: "tags",
+      type: "upload",
+      ...(named ? { relationTo: "media" } : {}),
+    });
+    expect(
+      schemaGaps({
+        copy: posts(upload(true)),
+        target: posts(upload(false)),
+        carried: POSTS_ONLY,
+      })
+    ).toEqual([]);
+  });
+
   it("refuses an archive that carries content its own schema doesn't describe", () => {
     let refusal: unknown;
     try {

@@ -333,6 +333,46 @@ describe("the addresses a copy moves", () => {
     ).toEqual(odd);
   });
 
+  it("moves a stored address that carries its own query, asked with a fragment", () => {
+    const map = copyReferenceMap(
+      [
+        {
+          source: { url: "https://blob.example/prod/icons.svg?download=1" },
+          target: { url: "https://cdn.example/icons.svg?download=1" },
+        },
+      ],
+      ORIGINS
+    );
+    const stored = {
+      body: {
+        root: {
+          type: "root",
+          children: [
+            {
+              type: "image",
+              src: "https://blob.example/prod/icons.svg?download=1#star",
+            },
+          ],
+        },
+      },
+    };
+    expect(
+      rewriteContentReferences([richText({ name: "body" })], stored, map)
+    ).toEqual({
+      body: {
+        root: {
+          type: "root",
+          children: [
+            {
+              type: "image",
+              src: "https://cdn.example/icons.svg?download=1#star",
+            },
+          ],
+        },
+      },
+    });
+  });
+
   it("pairs only what the records hold when neither site's address is known", () => {
     const pairs = addressesOf(
       [

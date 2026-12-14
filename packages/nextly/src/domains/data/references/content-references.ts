@@ -171,9 +171,10 @@ function withKey(
 /**
  * The collections a relationship or upload field points at: `relationTo`, or
  * the Schema Builder's `options.target`. An upload naming none points at
- * media.
+ * media. Exported so every reader of a field's targets (the schema check a
+ * copy runs among them) reads them by this one policy.
  */
-function linkTargets(declared: FieldConfig): string[] {
+export function linkTargets(declared: FieldConfig): string[] {
   // A many-to-many names its target in `options.target`, which it prefers to
   // any `relationTo` beside it; read as the row-backed field it is, the target
   // is the one in `relationTo`.

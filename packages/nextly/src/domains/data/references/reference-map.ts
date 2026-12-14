@@ -133,17 +133,22 @@ function mappedOnOrigin(
 
 /**
  * The address the map names for `url`: the one it gives `url` itself, else
- * the one it gives the address before `url`'s query or fragment, with that
- * part kept (`/uploads/menu.pdf#page=2` moves as `/uploads/menu.pdf` does);
- * `undefined` when it names neither.
+ * the one it gives the address before `url`'s fragment, else before its
+ * query and fragment, with what follows kept (`/uploads/menu.pdf#page=2`
+ * moves as `/uploads/menu.pdf` does, `/a.svg?download=1#icon` as
+ * `/a.svg?download=1`); `undefined` when it names none of them.
  */
 function namedAddress(map: ReferenceMap, url: string): string | undefined {
   const exact = map.addresses?.get(url);
   if (exact !== undefined) return exact;
-  const at = url.search(/[?#]/);
-  if (at <= 0) return undefined;
-  const base = map.addresses?.get(url.slice(0, at));
-  return base === undefined ? undefined : `${base}${url.slice(at)}`;
+  // A stored address may carry a query of its own (`?download=1`), so the
+  // address before a fragment is asked first, then the one before both.
+  for (const at of [url.indexOf("#"), url.search(/[?#]/)]) {
+    if (at <= 0) continue;
+    const base = map.addresses?.get(url.slice(0, at));
+    if (base !== undefined) return `${base}${url.slice(at)}`;
+  }
+  return undefined;
 }
 
 /**

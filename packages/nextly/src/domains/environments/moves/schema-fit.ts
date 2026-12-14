@@ -29,14 +29,17 @@
 
 import type { z } from "zod";
 
+import type { FieldConfig } from "../../../collections/fields/types";
 import { NextlyError } from "../../../errors/nextly-error";
 import { STORAGE_FORMAT } from "../../../schemas/storage-format";
 import type { ArchiveManifest } from "../../data/archive/schemas/manifest";
 import type { schemaPartSchema } from "../../data/archive/schemas/parts";
+import { linkTargets } from "../../data/references/content-references";
 import {
   fieldGroupSlugList,
   isFieldGroupFieldType,
 } from "../../field-groups/storage/field-group-field-type";
+import { relationHoldsReferenceList } from "../../schema/field-rules";
 import {
   numberFieldStoresFractions,
   relationStorageShape,
@@ -141,13 +144,9 @@ const RELATION_SHAPES: Readonly<Record<RelationShape, string>> = {
   targetList: "relation holding a list of references to several collections",
 };
 
-/** The collections a relation points at, one or several. */
-function relationTargets(value: Record<string, unknown>): string[] {
-  const to = value.relationTo;
-  if (typeof to === "string") return [to];
-  return Array.isArray(to)
-    ? to.filter((each): each is string => typeof each === "string")
-    : [];
+/** Whether a field definition is a relationship or an upload. */
+function isRelation(value: Record<string, unknown>): boolean {
+  return value.type === "relationship" || value.type === "upload";
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -161,8 +160,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * `fieldGroup`, `fieldGroups`, `componentSlug`), and its type under any
  * spelling is the one type.
  */
-function shapeOf(value: unknown): FieldShape | undefined {
+function shapeOf(
+  value: unknown,
+  inFieldGroup: boolean
+): FieldShape | undefined {
   if (!isRecord(value) || typeof value.type !== "string") return undefined;
+  const relation = isRelation(value);
   const ofFieldGroups = isFieldGroupFieldType(value.type);
   return {
     ...(typeof value.name === "string" && value.name !== ""
@@ -171,13 +174,21 @@ function shapeOf(value: unknown): FieldShape | undefined {
     type: ofFieldGroups ? STORAGE_FORMAT.fieldType : value.type,
     fields: Array.isArray(value.fields) ? value.fields : [],
     fieldGroups: ofFieldGroups ? fieldGroupSlugList(value) : [],
-    cardinality:
-      value.hasMany === true || value.repeatable === true ? "many" : "one",
-    // Both answered by the column descriptor, which builds the column from
-    // the same declaration, so this check and the column cannot disagree.
+    // A relation's by the one list rule (a many-to-many among it); any other
+    // field's by `hasMany`, or a repeatable field group.
+    cardinality: (
+      relation
+        ? relationHoldsReferenceList(value)
+        : value.hasMany === true || value.repeatable === true
+    )
+      ? "many"
+      : "one",
+    // Each answered where the column and the walker answer it, from the same
+    // declaration, so this check and the stored values cannot disagree: a
+    // field group's relation is read as the row-backed column it is.
     fractions: value.type === "number" && numberFieldStoresFractions(value),
-    relation: relationStorageShape(value),
-    relationTo: relationTargets(value),
+    relation: relationStorageShape(value, inFieldGroup),
+    relationTo: relation ? linkTargets(value as FieldConfig) : [],
   };
 }
 
@@ -185,14 +196,17 @@ function shapeOf(value: unknown): FieldShape | undefined {
  * Every named field at one level, by name, with a nameless group's fields
  * read at the level that holds it, as the group stores them on its row.
  */
-function namedFields(fields: readonly unknown[]): Map<string, FieldShape> {
+function namedFields(
+  fields: readonly unknown[],
+  inFieldGroup: boolean
+): Map<string, FieldShape> {
   const out = new Map<string, FieldShape>();
   for (const each of fields) {
-    const shape = shapeOf(each);
+    const shape = shapeOf(each, inFieldGroup);
     if (shape === undefined) continue;
     if (shape.name === undefined) {
       if (shape.type === "group") {
-        for (const [name, inner] of namedFields(shape.fields)) {
+        for (const [name, inner] of namedFields(shape.fields, inFieldGroup)) {
           out.set(name, inner);
         }
       }
@@ -260,8 +274,11 @@ function compareFields(
   prefix: string,
   into: Comparison
 ): void {
-  const here = namedFields(target);
-  for (const [name, field] of namedFields(copy)) {
+  // A field group's fields are stored on its own rows, where a relation's
+  // column has a shape of its own (`relationStorageShape`).
+  const inFieldGroup = where.kind === "field group";
+  const here = namedFields(target, inFieldGroup);
+  for (const [name, field] of namedFields(copy, inFieldGroup)) {
     const path = prefix === "" ? name : `${prefix}.${name}`;
     for (const slug of field.fieldGroups) into.fieldGroupsUsed.add(slug);
     const own = here.get(name);
