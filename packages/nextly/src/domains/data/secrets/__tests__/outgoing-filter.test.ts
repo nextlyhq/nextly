@@ -171,7 +171,7 @@ describe("createOutgoingFilter", () => {
   );
 
   it.each([false, 0, "0", "false"])(
-    "lets a plugin setting flagged %j go as a setting",
+    "lets a plugin setting flagged %j go as the label its plugin gives it",
     flag => {
       const row = {
         owner: "forms",
@@ -179,7 +179,15 @@ describe("createOutgoingFilter", () => {
         value: "Hi",
         is_secret: flag,
       };
-      expect(exportFilter.row("nextly_plugin_settings", row)).toEqual(row);
+      // Not secret, so its plugin's label decides; one it labels nothing
+      // would stay home.
+      const labelled = createOutgoingFilter({
+        dialect: "postgresql",
+        profile: { kind: "export", includePersonal: false },
+        pluginSettings: { forms: { title: "settings" } },
+      });
+      expect(labelled.row("nextly_plugin_settings", row)).toEqual(row);
+      expect(exportFilter.row("nextly_plugin_settings", row)).toBeNull();
     }
   );
 

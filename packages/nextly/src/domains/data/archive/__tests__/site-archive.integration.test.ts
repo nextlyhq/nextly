@@ -183,6 +183,15 @@ async function seedPluginRowsAndSettings(t: TestNextly): Promise<void> {
     isSecret: false,
     updatedAt: new Date(),
   });
+  // A key the plugin labels `settings`, beside `greeting`, which it labels
+  // nothing.
+  await t.adapter.insert("nextly_plugin_settings", {
+    owner: ARCHIVE_PLUGIN,
+    key: "siteTitle",
+    value: JSON.stringify("Harbor"),
+    isSecret: false,
+    updatedAt: new Date(),
+  });
   await t.adapter.insert("nextly_plugin_settings", {
     owner: ARCHIVE_PLUGIN,
     key: "token",
@@ -789,13 +798,22 @@ describeEachDialect("a site written as one .nextly file", dialect => {
       expect(read.warnings.unlabelled).toContainEqual(
         expect.objectContaining({ column: "scratch" })
       );
-      // A plugin's setting it did not declare secret moves with content.
+      // The plugin labels its settings keys, and the writer applies those
+      // labels: `siteTitle`, labelled `settings`, moves with content;
+      // `greeting`, which a plugin that labels its keys leaves unlabelled,
+      // stays home and is named among the unlabelled, rather than moving as
+      // every setting not declared secret did before the labels reached the
+      // writer; `token` is still a declared secret.
       const settings = read.json.get("settings/content.json") as {
         tables: Record<string, Array<Record<string, unknown>>>;
       };
       expect(
         settings.tables.nextly_plugin_settings?.map(row => row.key)
-      ).toEqual(["greeting"]);
+      ).toEqual(["siteTitle"]);
+      expect(read.warnings.unlabelled).toContainEqual({
+        table: "nextly_plugin_settings",
+        row: `${ARCHIVE_PLUGIN}: greeting`,
+      });
     }
   });
 

@@ -85,7 +85,7 @@ export const COMMAND_CASES = {
       logContext: { reason: "block-manifest-unreadable", path, detail },
     });
   },
-  MEDIA_STORAGE_UNLISTABLE: () => mediaStorageUnlistable("uploadthing"),
+  MEDIA_STORAGE_UNLISTABLE: () => mediaStorageUnlistable("custom"),
   MEDIA_THUMBNAILS_NOT_REMOVED: () =>
     mediaThumbnailsNotRemoved(1, [
       "Could not remove media/2026/10/0b7f0b0e-thumb_x.png: AccessDenied: Access Denied",
