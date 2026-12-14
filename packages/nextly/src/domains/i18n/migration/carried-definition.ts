@@ -144,16 +144,29 @@ function mysqlIntegerOutOfRange(
 }
 
 /** The type and default a receiving column is created with: what it carries, else the field's own. */
+/**
+ * The collation a column a move creates in a translations table names, or
+ * undefined where it takes its table's: a translated address compares
+ * exactly on MySQL, as the main table's slug does (`SLUG_COLLATION_MYSQL`),
+ * so `café` and `cafe` are two. Read by the statement that creates the
+ * column and by the check of what a move would lose, so the two agree.
+ */
+export function receivingCollationOf(
+  column: string,
+  dialect: SupportedDialect
+): string | undefined {
+  return dialect === "mysql" && column === "slug"
+    ? SLUG_COLLATION_MYSQL
+    : undefined;
+}
+
 export function receivingColumnDefinition(
   column: LocalizedColumnSpec,
   dialect: SupportedDialect
 ): string {
-  // A translated address compares exactly on MySQL, as the main table's
-  // slug does (`SLUG_COLLATION_MYSQL`), so `café` and `cafe` are two.
+  const collation = receivingCollationOf(column.name, dialect);
   const type = `${column.carried?.type ?? ddlType(column, dialect)}${
-    dialect === "mysql" && column.name === "slug"
-      ? ` COLLATE ${SLUG_COLLATION_MYSQL}`
-      : ""
+    collation === undefined ? "" : ` COLLATE ${collation}`
   }`;
   return column.carried?.default === undefined
     ? type

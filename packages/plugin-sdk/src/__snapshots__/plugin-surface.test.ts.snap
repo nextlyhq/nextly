@@ -1195,6 +1195,7 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "sanitizeAdminPath (value)",
   "secret (value)",
   "setting (value)",
+  "slugLettersOf (value)",
   "standardWebhooks (value)",
   "storedValueHash (value)",
   "text (value)",

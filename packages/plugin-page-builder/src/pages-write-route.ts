@@ -37,10 +37,11 @@
 import {
   NextlyError,
   respondMutation,
+  slugLettersOf,
   type PluginRouteContext,
 } from "@nextlyhq/plugin-sdk";
 import { slugWithin } from "@nextlyhq/plugin-sdk/routing";
-import { slugAsStored, slugLettersOf } from "nextly";
+import { slugAsStored } from "nextly";
 import { readPublicSiteSettings, requireNextly } from "nextly/runtime";
 import { z } from "nextly/zod";
 
