@@ -217,12 +217,12 @@ const QUOTE_RENAMES = { 1: { citeUrl: "href" } } as const;
  * recognises, and it follows writing direction rather than assuming
  * left-to-right.
  *
- * **No rule, no italics, no colour.** A vertical rule beside a quotation is the
- * commonest treatment and it is still a treatment: WordPress ships exactly that
- * border in its OPT-IN theme layer rather than its structural one, and italics
- * change how the words read rather than how the block is recognised. The line
- * this stops at is the one that separates a block that renders correctly from a
- * block that has been styled.
+ * **A line, and no italics.** The line beside the quotation is the block's
+ * own style, Line, in the site's accent colour; Plain and Large are the looks
+ * that take it away. The same line is every `<blockquote>`'s default in the
+ * site's text defaults, so a quote in rich text is told apart as this block
+ * is. Italics change how the words read rather than how the block is
+ * recognised, so neither draws them.
  *
  * `em` rather than `rem` for the same reason the typographic defaults use it:
  * the indent stays proportional to the quotation's own type size, so an author
@@ -289,6 +289,20 @@ const QUOTE_PARTS = {
             blockEnd: "0",
             inlineStart: "0",
             inlineEnd: "0",
+          },
+          // And no line or indent of its own. Every `<blockquote>` on a page
+          // takes a quote's line from the site's text defaults, so a quote in
+          // rich text is drawn as this block is; here the figure around it
+          // already draws the block's line, and the quotation drawing a
+          // second would put two lines beside one quote.
+          padding: { inlineStart: "0" },
+          border: {
+            width: {
+              blockStart: "0",
+              blockEnd: "0",
+              inlineStart: "0",
+              inlineEnd: "0",
+            },
           },
         },
       },

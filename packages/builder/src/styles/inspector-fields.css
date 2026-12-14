@@ -55,6 +55,22 @@
   line-height: inherit;
 }
 
+/*
+ * A list's markers and a quote's line, which the editor leaves to whatever
+ * draws the passage: on the canvas the page's own styles, here this sheet,
+ * since the admin's reset takes both away. The full editor draws the same
+ * (`format-bar.css`).
+ */
+.nx-builder-chrome .nx-inspector__rich-text :is(ul, ol) {
+  list-style-type: revert;
+  padding-inline-start: 1.5em;
+}
+
+.nx-builder-chrome .nx-inspector__rich-text blockquote {
+  border-inline-start: 4px solid var(--nx-border);
+  padding-inline-start: 0.75em;
+}
+
 /* "Open the full editor", under the panel's line on where Rich text is edited. */
 .nx-inspector__full-editor {
   align-self: flex-start;

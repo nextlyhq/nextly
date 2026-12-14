@@ -359,6 +359,18 @@ ${ROOT}[data-nx-dragging] [data-nx-node] { cursor: grabbing; }
 ${ROOT}[data-nx-dragging="refused"],
 ${ROOT}[data-nx-dragging="refused"] [data-nx-node] { cursor: no-drop; }
 
+/* A passage being edited is drawn by the shared rich-text editor, which puts
+   a word format on an element whose tag may say another: words bold and
+   italic are one <strong>, words underlined a <span>. Each carries a class
+   naming its format (the editor's inline theme), drawn here as the page
+   draws its <em>, <u> and <s>, so the words look the same while edited as
+   published. Plain class weight: a site's own rule for those tags still
+   decides how they look on both. */
+${ROOT} .nx-rich-text-italic { font-style: italic; }
+${ROOT} .nx-rich-text-underline { text-decoration-line: underline; }
+${ROOT} .nx-rich-text-strikethrough { text-decoration-line: line-through; }
+${ROOT} .nx-rich-text-underline.nx-rich-text-strikethrough { text-decoration-line: underline line-through; }
+
 /* What is being held, dimmed where it sits. */
 ${ROOT} [data-nx-drag-source] { opacity: 0.4; }
 
