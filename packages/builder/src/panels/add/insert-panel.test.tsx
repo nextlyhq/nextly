@@ -2551,10 +2551,10 @@ describe("when the library was cut, or could not be read", () => {
     const [status] = notices();
     expect(status?.textContent).toContain("some components are not offered");
     expect(status?.textContent).toContain("could not be loaded");
-    expect(status?.textContent).not.toContain("patterns");
+    expect(status?.textContent).not.toContain("sections");
   });
 
-  it("names the pattern tier as cut without the sentence about the page", () => {
+  it("names the sections tier as cut without the sentence about the page", () => {
     // A pattern left out is one the author cannot insert and nothing more: it
     // was copied into the page when placed, so no instance of it can be
     // waiting on the library.
@@ -2568,7 +2568,7 @@ describe("when the library was cut, or could not be read", () => {
     openTab("Sections");
 
     const [status] = notices();
-    expect(status?.textContent).toContain("some patterns are not offered");
+    expect(status?.textContent).toContain("some sections are not offered");
     expect(status?.textContent).not.toContain("could not be loaded");
   });
 
@@ -2586,12 +2586,12 @@ describe("when the library was cut, or could not be read", () => {
     expect(notices()[0]?.textContent).toContain(
       "some components are not offered"
     );
-    expect(notices()[0]?.textContent).not.toContain("patterns");
+    expect(notices()[0]?.textContent).not.toContain("sections");
 
     openTab("Sections");
     expect(notices()).toHaveLength(1);
     expect(notices()[0]?.textContent).toContain(
-      "some patterns are not offered"
+      "some sections are not offered"
     );
     expect(notices()[0]?.textContent).not.toContain("components");
   });
@@ -2617,7 +2617,7 @@ describe("when the library was cut, or could not be read", () => {
 
     openTab("Sections");
     const [cut] = notices();
-    expect(cut?.textContent).toContain("some patterns are not offered");
+    expect(cut?.textContent).toContain("some sections are not offered");
   });
 
   it("says when a tier could not be RE-read, apart from one never read, and offers the retry", () => {
@@ -2643,7 +2643,7 @@ describe("when the library was cut, or could not be read", () => {
     expect(retry).toHaveBeenCalledTimes(1);
   });
 
-  it("leaves the page sentence off a stale pattern tier", () => {
+  it("leaves the page sentence off a stale sections tier", () => {
     render(
       <InsertPanel
         editor={editorSpy(documentOf())}
@@ -2653,7 +2653,7 @@ describe("when the library was cut, or could not be read", () => {
     openTab("Sections");
 
     expect(notices()[0]?.textContent).toContain(
-      "patterns could not be reloaded"
+      "sections could not be reloaded"
     );
     expect(notices()[0]?.textContent).not.toContain("draws as it was");
   });
@@ -2842,7 +2842,7 @@ describe("the panel answering an add control", () => {
     expect(placement()?.hasAttribute("data-flash")).toBe(true);
   });
 
-  it("opens the Saved sections tab a press asks for, with its search ready", () => {
+  it("opens the Sections tab a press asks for, with its search ready", () => {
     // "Add a section" on an empty page: the panel goes to the tab
     // that holds saved sections, and its search takes focus.
     registerBlocks(
