@@ -1,0 +1,8 @@
+{
+  "plugins": [
+    { "package": "@nextlyhq/plugin-seo", "shortName": "seo" },
+    { "package": "@nextlyhq/plugin-form-builder", "shortName": "forms" },
+    { "package": "@nextlyhq/plugin-page-builder", "shortName": "page-builder" },
+    { "package": "@nextlyhq/plugin-mcp", "shortName": "mcp" }
+  ]
+}

@@ -223,6 +223,11 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * modules, which the collection and Single mutation services load: the
  * registry gained them, the heavy-file set is unchanged, and no new edge
  * reaches it.
+ * The tail mean's pin came down to 1,641 when it measured 1,606: the releases
+ * repository now loads the release notice's email, with the email job and its
+ * queue, only when it records a notice, so the request and dispatcher paths
+ * that import it load less. The Single dispatcher's delete test went back
+ * under the heavy line at 990 and left the list.
  * Each
  * pin is the higher measurement plus its margin, at
  * most the lower measurement plus it, so it holds on both. A run that

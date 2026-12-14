@@ -2,7 +2,6 @@
 "nextly": patch
 "create-nextly-app": patch
 "@nextlyhq/admin": patch
-"@nextlyhq/mcp": patch
 "@nextlyhq/admin-css": patch
 "@nextlyhq/blocks-engine": patch
 "@nextlyhq/blocks-react": patch

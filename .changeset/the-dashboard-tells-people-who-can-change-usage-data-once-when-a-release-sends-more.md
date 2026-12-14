@@ -27,7 +27,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 The admin dashboard now shows the one-time usage data notice, under the greeting, to people who may change the site's "Share anonymous usage data" switch, when the server says a notice is owed to them. It says what the site now sends and what it never sends, "Review in Settings" opens the switch in Settings › General, and dismissing it (or following the link) keeps it gone for that person until a later release sends more. People who can't change general settings never see it, and the admin doesn't ask for it on their behalf. No notice is owed yet, because sites send nothing yet; it appears from the release that starts sending. Nothing is sent.
