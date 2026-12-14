@@ -187,13 +187,17 @@ test("a Button stays on the canvas while its background, padding and corners cha
   await expect
     .poll(() => drawn(page, BUTTON, "background-color"))
     .toBe("rgb(204, 0, 0)");
-  // Padding, through the side's own field.
-  await inspector.getByRole("button", { name: /^Padding top/ }).click();
-  const padding = page.getByRole("textbox", { name: "Value for Padding top" });
+  // Padding, through its top and bottom row's own number.
+  const topAndBottom = inspector
+    .getByRole("group", { name: "Padding" })
+    .locator(".nx-spacing-row", { hasText: "Top & bottom" });
+  await topAndBottom.getByRole("combobox").click();
+  await page.getByRole("option", { name: /^Custom…/ }).click();
+  const padding = topAndBottom.getByRole("textbox", { name: "Top & bottom" });
   await padding.fill("24");
   await padding.press("Enter");
   await expect.poll(() => drawn(page, BUTTON, "padding-top")).toBe("24px");
-  await page.keyboard.press("Escape");
+  // Enter ends the number, and the row's picker is back.
   await expect(padding).toBeHidden();
   for (const radius of ["12", "2", "20"]) {
     await enterStyle(page, "borderRadius", radius);

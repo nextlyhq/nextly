@@ -194,9 +194,11 @@ describe("a block inside a contentOnly area", () => {
     const padding = document.querySelector(
       '[data-property="padding"]'
     ) as HTMLElement;
-    expect(
-      (padding.querySelector("input") as HTMLInputElement).matches(":disabled")
-    ).toBe(true);
+    // Padding's rows: each picker held.
+    const pickers = padding.querySelectorAll('[role="combobox"]');
+    expect(pickers.length).toBeGreaterThan(0);
+    for (const picker of pickers)
+      expect(picker.matches(":disabled")).toBe(true);
   });
 
   it("holds Lock, with the reason: the area pins the block's own lock", () => {

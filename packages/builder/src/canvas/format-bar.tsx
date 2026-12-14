@@ -1,19 +1,20 @@
 "use client";
 
 /**
- * The text buttons: bold, italic and a link for the words of a passage being
- * edited on the canvas, drawn in the block's own toolbar while the passage is
- * open (`block-toolbar.tsx`), so an author meets one bar while typing rather
- * than a second one fighting the first for room over the words.
+ * The text buttons: bold, italic, a link and Clear formatting for the words
+ * of a passage being edited on the canvas, drawn in the block's own toolbar
+ * while the passage is open (`block-toolbar.tsx`), so an author meets one bar
+ * while typing rather than a second one fighting the first for room over the
+ * words.
  *
  * ## Configured per block
  *
  * It draws the actions the passage it serves was opened with
- * ({@link FormatTarget.actions}): a Text is offered "B", "I", "Link" and
- * "Turn into"; a Rich text adds "H2", "H3", bullets, numbers and quote, each
- * making the caret's block that one and, pressed again, a paragraph. The
- * verbs are the editor's own — the same ⌘B and ⌘I the keys press — so a
- * button and its shortcut cannot disagree.
+ * ({@link FormatTarget.actions}): a Text is offered "B", "I", "Link", Clear
+ * formatting and "Turn into"; a Rich text adds "H2", "H3", bullets, numbers
+ * and quote, each making the caret's block that one and, pressed again, a
+ * paragraph. The verbs are the editor's own — the same ⌘B and ⌘I the keys
+ * press — so a button and its shortcut cannot disagree.
  *
  * ## "Turn into" opens its choices in the bar
  *
@@ -46,6 +47,7 @@ import { isElement } from "./dom-kind";
 import {
   BLOCK_BUTTON_FACES,
   blockIsOn,
+  CLEAR_BUTTON_FACE,
   FORMAT_BAR_WORDS,
   linkTo,
 } from "./format-actions";
@@ -128,11 +130,13 @@ function drawnActions(
   turnInto: TurnIntoAt | undefined
 ): readonly FormatAction[] {
   if (target === null) return [];
-  return target.actions.filter(action =>
-    action === "turnInto"
-      ? turnInto !== undefined
-      : !isBlockAction(action) || target.session.block !== undefined
-  );
+  return target.actions.filter(action => {
+    if (action === "turnInto") return turnInto !== undefined;
+    // Each drawn only where pressing it does something: the editor has the
+    // verb behind it.
+    if (action === "clear") return target.session.clearFormatting !== undefined;
+    return !isBlockAction(action) || target.session.block !== undefined;
+  });
 }
 
 /** The text buttons a passage is offered, and its "Turn into". */
@@ -423,6 +427,22 @@ function LinkButton(props: ButtonProps): React.JSX.Element {
 }
 
 /**
+ * Clear formatting: takes every word format off the selected words. A verb
+ * rather than a state, so it is never said on.
+ */
+function ClearButton(props: ButtonProps): React.JSX.Element {
+  return (
+    <button
+      {...commonOf(props)}
+      aria-label={FORMAT_BAR_WORDS.clear}
+      onClick={() => props.target.session.clearFormatting?.()}
+    >
+      {CLEAR_BUTTON_FACE}
+    </button>
+  );
+}
+
+/**
  * H2, H3, bullets, numbers or quote: makes the caret's block that one, said
  * on while it is; pressed again, back to a paragraph.
  */
@@ -450,6 +470,7 @@ function ActionButton(props: ButtonProps): React.JSX.Element {
     return <MarkButton {...props} mark={action} />;
   }
   if (action === "link") return <LinkButton {...props} />;
+  if (action === "clear") return <ClearButton {...props} />;
   if (isBlockAction(action)) return <BlockButton {...props} block={action} />;
   return (
     <button
