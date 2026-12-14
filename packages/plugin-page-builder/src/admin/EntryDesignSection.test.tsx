@@ -257,10 +257,20 @@ describe("the entry's Design section", () => {
     section();
 
     // The card's heading, so a reader moving by headings reaches the name.
+    const heading = screen.getByRole("heading", {
+      name: "Shown with: Blog post",
+    });
+    // The side panel is narrow: the name wraps, never cut to "Blog…".
+    expect(heading.className).not.toMatch(/\btruncate\b/);
+    expect(heading.className).toMatch(/\bbreak-words\b/);
+    // Edit template leads the row under the name, Preview after it.
+    const row = screen.getByRole("button", { name: "Edit template" })
+      .parentElement as HTMLElement;
     expect(
-      screen.getByRole("heading", { name: "Shown with: Blog post" })
-    ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Preview" })).toBeTruthy();
+      within(row)
+        .getAllByRole("button")
+        .map(button => button.textContent)
+    ).toEqual(["Edit template", "Preview"]);
     // No sentence under the line, and no own design on its face.
     expect(screen.queryByText(/Every post uses it/)).toBeNull();
     expect(screen.queryByText(/It starts as a copy/)).toBeNull();

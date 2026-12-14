@@ -20,8 +20,8 @@
  *
  * What it shows, from the one read every own-design surface shares:
  *
- * - **Uses the template**: "Shown with: <template> · Edit template", which
- *   opens the template in the builder, then "Preview · View page" ("View
+ * - **Uses the template**: "Shown with: <template>", then "Edit template",
+ *   which opens the template in the builder, "· Preview · View page" ("View
  *   page" where the entry has a page of its own), with a ⋯ menu holding the
  *   offer to give the entry its own design (a copy of the published
  *   template, said under the offer) where the author may.
@@ -42,8 +42,8 @@
  *   "Design how each post looks" where the author may create one, which
  *   opens the dialog the first template is made from
  *   (`TemplateCreateDialog`), previewing this entry once made.
- * - **Template not published yet**: the same "Shown with: <template> ·
- *   Edit template" line with a Draft pill, and that the collection's entries
+ * - **Template not published yet**: the same "Shown with: <template>" and
+ *   "Edit template", with a Draft pill, and that the collection's entries
  *   follow it once it is published. The entry is not a page on the site
  *   yet, so there is nothing to preview.
  * - **Shown by the site's own page**: no published template, but the site
@@ -490,50 +490,54 @@ function followEntryPage(
 }
 
 /**
- * The line that names the collection's template and opens it: "Shown with:
- * <template> · Edit template", a Draft pill after the name while it is not
- * published, and `trailing` (the card's ⋯ menu) at its end. The name is a
- * heading, so a reader moving by headings reaches it; it truncates in a
- * narrow panel, and "Edit template" never does.
+ * What names the collection's template and opens it: "Shown with:
+ * <template>" as the card's heading, a Draft pill after the name while it is
+ * not published and `trailing` (the card's ⋯ menu) at its end, then a row
+ * that starts with "Edit template" and goes on with `children` (Preview and
+ * View page, where the card offers them). The name wraps rather than being
+ * cut: the side panel is narrow, and the name is what the line is for.
  */
 function ShownWithLine({
   answer,
   entryId,
   trailing = null,
+  children = null,
 }: {
   answer: EntryDesignsResponse;
   entryId: string;
   trailing?: ReactNode;
+  children?: ReactNode;
 }): JSX.Element | null {
   const openTemplate = useTemplateOpener(answer, entryId);
   const template = answer.meta.template;
   if (template === null) return null;
-  const said = `${WORDS.shownWith} ${template.title}`;
   return (
-    <div className="flex min-w-0 items-center gap-1.5 text-sm">
-      <h4 className="min-w-0 truncate" title={said}>
-        <span className="text-muted-foreground">{WORDS.shownWith}</span>{" "}
-        <span className="font-semibold">{template.title}</span>
-      </h4>
-      {template.status === "published" ? null : (
-        <span className="shrink-0 rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-          {WORDS.draft}
-        </span>
-      )}
-      <span aria-hidden="true" className="text-muted-foreground">
-        ·
-      </span>
-      <Button
-        type="button"
-        variant="link"
-        size="sm"
-        className="h-auto shrink-0 px-0"
-        onClick={() => openTemplate(template.id)}
-      >
-        {WORDS.editTemplate}
-      </Button>
-      {trailing}
-    </div>
+    <>
+      <div className="flex min-w-0 items-start gap-1.5 text-sm">
+        <h4 className="min-w-0 break-words leading-snug">
+          <span className="text-muted-foreground">{WORDS.shownWith}</span>{" "}
+          <span className="font-semibold">{template.title}</span>
+        </h4>
+        {template.status === "published" ? null : (
+          <span className="shrink-0 rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+            {WORDS.draft}
+          </span>
+        )}
+        {trailing}
+      </div>
+      <div className="flex min-w-0 items-center gap-1.5 text-sm">
+        <Button
+          type="button"
+          variant="link"
+          size="sm"
+          className="h-auto shrink-0 px-0"
+          onClick={() => openTemplate(template.id)}
+        >
+          {WORDS.editTemplate}
+        </Button>
+        {children}
+      </div>
+    </>
   );
 }
 
@@ -596,9 +600,10 @@ function GiveOwnDesignMenu({
 }
 
 /**
- * "Preview · View page" under the card's line: the editor's own preview
+ * "· Preview · View page" after Edit template: the editor's own preview
  * where it offers one, and the entry's own page on the site where it has
- * one. Nothing is drawn where neither applies, so no empty row is left.
+ * one, each after its separator, so nothing is left dangling where either
+ * is missing.
  */
 function PreviewAndPage({
   collection,
@@ -611,54 +616,59 @@ function PreviewAndPage({
   /** The entry's own page on the site, or null where it has none. */
   page: string | null;
   singular: string;
-}): JSX.Element | null {
+}): JSX.Element {
   const showPreview = usePreviewOpener();
-  if (showPreview === null && page === null) return null;
+  const dot = (
+    <span aria-hidden="true" className="text-muted-foreground">
+      ·
+    </span>
+  );
   return (
-    <div className="flex min-w-0 items-center gap-1.5 text-sm">
+    <>
       {showPreview === null ? null : (
-        <Button
-          type="button"
-          variant="link"
-          size="sm"
-          className="h-auto shrink-0 px-0"
-          onClick={showPreview}
-        >
-          {WORDS.preview}
-        </Button>
-      )}
-      {showPreview === null || page === null ? null : (
-        <span aria-hidden="true" className="text-muted-foreground">
-          ·
-        </span>
+        <>
+          {dot}
+          <Button
+            type="button"
+            variant="link"
+            size="sm"
+            className="h-auto shrink-0 px-0"
+            onClick={showPreview}
+          >
+            {WORDS.preview}
+          </Button>
+        </>
       )}
       {page === null ? null : (
-        <a
-          href={page}
-          target="_blank"
-          rel="noreferrer"
-          onClick={event => {
-            // A tab opened now, while the press is the browser's to allow;
-            // where it is refused, the link opens its own address instead.
-            const tab = window.open("", "_blank");
-            if (tab === null) return;
-            event.preventDefault();
-            followEntryPage(tab, collection, entryId, singular);
-          }}
-          className="shrink-0 rounded-sm font-medium text-foreground underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          {WORDS.viewPage}
-        </a>
+        <>
+          {dot}
+          <a
+            href={page}
+            target="_blank"
+            rel="noreferrer"
+            onClick={event => {
+              // A tab opened now, while the press is the browser's to allow;
+              // where it is refused, the link opens its own address instead.
+              const tab = window.open("", "_blank");
+              if (tab === null) return;
+              event.preventDefault();
+              followEntryPage(tab, collection, entryId, singular);
+            }}
+            className="shrink-0 rounded-sm font-medium text-foreground underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {WORDS.viewPage}
+          </a>
+        </>
       )}
-    </div>
+    </>
   );
 }
 
 /**
  * The card while the entry follows its collection's template: the
- * {@link ShownWithLine}, then "Preview · View page" ("View page" only where
- * the entry has a page of its own), and the offer of an own design in the
- * line's ⋯ menu where the author may give one. Without an address it says
+ * {@link ShownWithLine}, its row going on with "Preview · View page" ("View
+ * page" only where the entry has a page of its own), and the offer of an own
+ * design in the line's ⋯ menu where the author may give one. Without an address it says
  * under them that no entry is a page yet.
  */
 function UsesTemplate({
@@ -694,13 +704,14 @@ function UsesTemplate({
             />
           ) : null
         }
-      />
-      <PreviewAndPage
-        collection={collection}
-        entryId={entryId}
-        page={noAddress ? null : meta.entryPage}
-        singular={meta.names.singular}
-      />
+      >
+        <PreviewAndPage
+          collection={collection}
+          entryId={entryId}
+          page={noAddress ? null : meta.entryPage}
+          singular={meta.names.singular}
+        />
+      </ShownWithLine>
       {noAddress ? <NoAddressSays answer={answer} /> : null}
     </DesignCard>
   );
