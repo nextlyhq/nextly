@@ -263,7 +263,11 @@ export function copyPluginDefinitions(
  */
 export interface PreSetupPlugin {
   readonly name: string;
-  /** The `CONSENT_RULES` capabilities the manifest declared. */
+  /**
+   * The `CONSENT_RULES` capabilities the manifest declared, and
+   * `capabilities.net.outbound`, which the owner's private hosts are granted
+   * through (`PRIVATE_HOSTS_GRANT`).
+   */
   readonly declares: readonly string[];
   /**
    * The plugin's code as `[path, value]` pairs: each lifecycle function by
@@ -290,9 +294,9 @@ export function recordPreSetupPlugins(
       Object.freeze({
         name: plugin.name,
         declares: Object.freeze(
-          CONSENT_RULES.filter(rule => rule.declares(plugin)).map(
-            rule => rule.capability
-          )
+          [...CONSENT_RULES, PRIVATE_HOSTS_GRANT]
+            .filter(rule => rule.declares(plugin))
+            .map(rule => rule.capability)
         ),
         code: pluginCode(plugin),
       })
@@ -673,15 +677,60 @@ export function namingTestConsentOption(
  */
 export function assertConsentDeclaredBeforeSetup(
   declared: readonly PreSetupPlugin[],
-  transformed: readonly PluginDefinition[]
+  transformed: readonly PluginDefinition[],
+  consent: PluginConsent = NO_PLUGIN_CONSENT
 ): void {
-  for (const rule of CONSENT_RULES) {
+  for (const { grant, holds } of setupGuardedGrants(consent)) {
     for (const plugin of transformed) {
-      if (plugin.enabled === false || !rule.declares(plugin)) continue;
-      const refusal = setupConsentRefusal(rule, plugin, declared);
+      if (plugin.enabled === false || !holds(plugin)) continue;
+      const refusal = setupConsentRefusal(grant, plugin, declared);
       if (refusal !== undefined) throw refusal;
     }
   }
+}
+
+/** What the check against the pre-setup record reads of a grant. */
+type SetupGuardedGrant = Pick<
+  ConsentRule,
+  "capability" | "grants" | "declares"
+>;
+
+/**
+ * The owner's private hosts, as a grant the pre-setup record guards.
+ *
+ * Granted by name, like the listings, so it belongs to the plugin the owner
+ * configured under that name: a transformer that drops that plugin and puts
+ * itself under the name, or replaces its code, must not inherit the hosts.
+ * Recorded as the manifest's `capabilities.net.outbound`, which a plugin must
+ * declare for the hosts to reach it at all.
+ */
+const PRIVATE_HOSTS_GRANT: SetupGuardedGrant = {
+  capability: "capabilities.net.outbound",
+  grants:
+    "ctx.fetch to the loopback and private hosts security.pluginPrivateHosts names for it",
+  declares: plugin => plugin.capabilities?.net?.outbound !== undefined,
+};
+
+/**
+ * Every grant a `setup` transformer is checked against, with which plugins
+ * on the transformed list hold it: each consent listing's capability, and
+ * `capabilities.net.outbound` for a plugin the owner names private hosts
+ * for. One check serves all of them, so a swapped plugin is refused the same
+ * way whichever grant it was after.
+ */
+function setupGuardedGrants(consent: PluginConsent): readonly {
+  grant: SetupGuardedGrant;
+  holds: (plugin: PluginDefinition) => boolean;
+}[] {
+  return [
+    ...CONSENT_RULES.map(rule => ({ grant: rule, holds: rule.declares })),
+    {
+      grant: PRIVATE_HOSTS_GRANT,
+      holds: plugin =>
+        PRIVATE_HOSTS_GRANT.declares(plugin) &&
+        privateHostsFor(consent, plugin.name).length > 0,
+    },
+  ];
 }
 
 /**
@@ -690,7 +739,7 @@ export function assertConsentDeclaredBeforeSetup(
  * under this name, with this code, before setup.
  */
 function setupConsentRefusal(
-  rule: ConsentRule,
+  rule: SetupGuardedGrant,
   plugin: PluginDefinition,
   declared: readonly PreSetupPlugin[]
 ): NextlyError | undefined {

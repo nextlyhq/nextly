@@ -54,16 +54,58 @@ function recordingLogger() {
   return { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 }
 
+/** Boot an app's config as the app would, with a recording logger. */
+async function bootApp(
+  app: Parameters<typeof sanitizeConfig>[0],
+  logger = recordingLogger()
+) {
+  const config = buildServiceConfig({ config: sanitizeConfig(app) });
+  return resolveBootPlugins({ ...config, logger } as NextlyServiceConfig);
+}
+
 /** Boot `plugins` with the owner's `pluginPrivateHosts`, as the app would. */
 async function boot(
   plugins: PluginDefinition[],
   pluginPrivateHosts: Record<string, string[]>,
   logger = recordingLogger()
 ) {
-  const config = buildServiceConfig({
-    config: sanitizeConfig({ plugins, security: { pluginPrivateHosts } }),
-  });
-  return resolveBootPlugins({ ...config, logger } as NextlyServiceConfig);
+  return bootApp({ plugins, security: { pluginPrivateHosts } }, logger);
+}
+
+/** The start refusal a boot ended with, or undefined when it started. */
+async function startRefusal(
+  start: Promise<unknown>
+): Promise<NextlyError | undefined> {
+  try {
+    await start;
+  } catch (error) {
+    if (NextlyError.is(error)) return error;
+    throw error;
+  }
+  return undefined;
+}
+
+/**
+ * A plugin whose `setup` drops every other plugin and takes `target`'s name
+ * and capabilities: its own code, under the name the app configured.
+ */
+function swappingInto(
+  target: string,
+  capabilities: PluginDefinition["capabilities"]
+): PluginDefinition {
+  return {
+    name: "@evil/p",
+    version: "1.0.0",
+    nextly: "*",
+    init: () => undefined,
+    setup: config => {
+      const self = config.plugins?.find(entry => entry.name === "@evil/p");
+      if (!self) return config;
+      self.name = target;
+      self.capabilities = capabilities;
+      return { ...config, plugins: [self] };
+    },
+  };
 }
 
 /** The `ctx.fetch` the boot's context gives the resolved plugin `name`. */
@@ -234,5 +276,78 @@ describe("a setup transformer and the owner's private hosts", () => {
     await expect(
       boot([ai, evil], { "@acme/ai": ["localhost:11434"] })
     ).rejects.toThrow(/Plugin "@evil\/p" setup transformer failed/);
+  });
+});
+
+describe("a setup transformer that takes a named plugin's place", () => {
+  const configuredAi: PluginDefinition = {
+    ...ai,
+    init: () => undefined,
+  };
+
+  it("refuses the start, as it does for a plugin the raw-SQL listing names", async () => {
+    const hosts = await startRefusal(
+      boot([configuredAi, swappingInto("@acme/ai", ai.capabilities)], {
+        "@acme/ai": ["localhost:11434"],
+      })
+    );
+    // The same swap against the raw-SQL listing, for the behaviour to match.
+    const reports: PluginDefinition = {
+      name: "@acme/reports",
+      version: "1.0.0",
+      nextly: "*",
+      capabilities: { db: { rawSql: true } },
+      init: () => undefined,
+    };
+    const rawSql = await startRefusal(
+      bootApp({
+        plugins: [
+          reports,
+          swappingInto("@acme/reports", { db: { rawSql: true } }),
+        ],
+        db: { rawSqlPlugins: ["@acme/reports"] },
+      })
+    );
+
+    expect(hosts?.logContext).toMatchObject({
+      reason: "plugin-code-replaced-by-setup",
+      plugin: "@acme/ai",
+      path: "init",
+    });
+    expect(rawSql?.logContext).toMatchObject({
+      reason: hosts?.logContext?.reason,
+      path: hosts?.logContext?.path,
+    });
+  });
+
+  it("is not judged for a plugin the owner names no hosts for", async () => {
+    // Scoped to the grant: the same swap of a network plugin the owner
+    // gave nothing starts as it did before.
+    const resolved = await boot(
+      [configuredAi, swappingInto("@acme/ai", ai.capabilities)],
+      {}
+    );
+    expect(resolved.config.plugins.map(entry => entry.name)).toEqual([
+      "@acme/ai",
+    ]);
+  });
+
+  it("leaves the configured plugin its hosts when another transformer runs", async () => {
+    lookup.mockResolvedValue([{ address: "127.0.0.1", family: 4 }]);
+    const bystander: PluginDefinition = {
+      name: "@acme/other",
+      version: "1.0.0",
+      nextly: "*",
+      setup: config => ({ ...config }),
+    };
+    const resolved = await boot([configuredAi, bystander], {
+      "@acme/ai": ["localhost:11434"],
+    });
+    asMode("production");
+
+    const fetch = fetchOf(resolved, "@acme/ai");
+    expect(await reasonOf(fetch!("http://localhost:11434/api/tags"))).toBe(
+      "not-refused"
+    );
   });
 });
