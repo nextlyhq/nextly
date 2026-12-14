@@ -26,6 +26,7 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import { resolveContent } from "../../../runtime/routing/resolve-content";
+import { TRUSTS_EVERY_COLLECTION } from "../../../services/collections/trust-grant";
 
 const PAGES = defineCollection({
   slug: "addr_pages",
@@ -83,6 +84,7 @@ describe.each(getConfiguredTestDialects())(
         nextly: t.nextly,
         status: "all",
         overrideAccess: true,
+        trustedCollections: TRUSTS_EVERY_COLLECTION,
       });
       return found === null ? undefined : String(found.id);
     }

@@ -54,7 +54,10 @@ describe.skipIf(!MYSQL_URL)(
   () => {
     let bootstrap: Pool;
     let pool: Pool;
-    let db: ReturnType<typeof drizzle>;
+    // Held as the executor's own parameter type: naming drizzle's generic
+    // makes two structurally identical instantiations collide under the
+    // type check, as the other MySQL pipeline suites note.
+    let db: unknown;
 
     beforeAll(async () => {
       bootstrap = createPool({ uri: MYSQL_URL });
@@ -88,6 +91,9 @@ describe.skipIf(!MYSQL_URL)(
         preCleanupExecutor: new RealPreCleanupExecutor(),
         migrationJournal: noopMigrationJournal,
         notifier: noopNotifier,
+        // No adapter: the apply runs on `db` alone, as the other pipeline
+        // integration suites do.
+        adapter: undefined,
       });
 
     const desired: DesiredSchema = {
