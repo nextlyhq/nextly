@@ -127,7 +127,7 @@ export interface StartOptions {
   /** "＋ Add a block" was pressed; `control` is the button. */
   readonly onStart: (control: HTMLElement) => void;
   /**
-   * "Add a saved section" was pressed. Absent where a saved section cannot
+   * "Add a section" was pressed. Absent where a saved section cannot
    * be added, and so is the button.
    */
   readonly onSavedSection?: () => void;

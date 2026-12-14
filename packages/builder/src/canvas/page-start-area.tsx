@@ -165,7 +165,7 @@ interface StartAreaProps {
    * block" is the primary.
    */
   readonly onStartTyping?: (() => void) | undefined;
-  /** "Add a saved section" was pressed; absent, the button is too. */
+  /** "Add a section" was pressed; absent, the button is too. */
   readonly onSavedSection?: (() => void) | undefined;
   /** Starter pages to begin from; absent or empty, no row is drawn. */
   readonly starters?: readonly StarterPage[] | undefined;

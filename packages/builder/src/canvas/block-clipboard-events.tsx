@@ -35,6 +35,16 @@ import { useCanvasFrame } from "./canvas-frame-context";
 import { isElement } from "./dom-kind";
 
 /**
+ * The clipboard keys, by the block verb each does: what Help lists here, and
+ * what a menu naming a verb's key reads.
+ */
+export const CLIPBOARD_KEYS = {
+  copy: "mod+c",
+  cut: "mod+x",
+  paste: "mod+v",
+} as const;
+
+/**
  * The keys, as Help lists them.
  *
  * Bindings that never fire (`when` is always false): the keys act through
@@ -43,9 +53,9 @@ import { isElement } from "./dom-kind";
  * which reads the editor's bindings, lists what these keys do.
  */
 export const CLIPBOARD_KEY_HELP: readonly ShortcutBinding[] = [
-  ["mod+c", "Copy the selected blocks"],
-  ["mod+x", "Cut the selected blocks"],
-  ["mod+v", "Paste copied blocks"],
+  [CLIPBOARD_KEYS.copy, "Copy the selected blocks"],
+  [CLIPBOARD_KEYS.cut, "Cut the selected blocks"],
+  [CLIPBOARD_KEYS.paste, "Paste copied blocks"],
 ].map(
   ([keys = "", description = ""]): ShortcutBinding => ({
     keys,

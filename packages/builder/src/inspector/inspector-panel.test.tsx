@@ -2277,14 +2277,14 @@ describe("a block inside an area locked to its content", () => {
     openCardMenu("Headline");
     const lock = screen.getByRole("menuitem", { name: /^Lock/ });
     expect(lock.getAttribute("aria-disabled")).toBe("true");
-    expect(lock.textContent).toContain("The area it sits in fixes this.");
+    expect(lock.textContent).toContain("The part it sits in fixes this.");
   });
 
   it("says why, in the words the store's refusal uses, tied to the controls it holds", () => {
     mountHeld();
 
     const reason = screen.getByText(
-      "This area of Hero is locked to its content. Headline's design and settings can't change here."
+      "This part of Hero is locked to its content. Headline's design and settings can't change here."
     );
     const held = screen.getByLabelText("Align").closest("fieldset");
     expect(held?.getAttribute("aria-describedby")).toBe(reason.id);

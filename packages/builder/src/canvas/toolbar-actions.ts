@@ -261,7 +261,7 @@ export interface ComponentVerbsOffer {
 
 /** What an author without the grant to update a saved section is told. */
 const UPDATE_PATTERN_GRANT_REFUSAL =
-  "You do not have permission to update and publish saved sections.";
+  "You do not have permission to update and publish sections.";
 
 /** What an author without the grant to make a component is told. */
 const MAKE_COMPONENT_GRANT_REFUSAL =
@@ -479,7 +479,7 @@ function updatePatternAction(
   if (offer?.mayUpdatePattern === undefined) return [];
   const action: ToolbarAction = {
     id: "update-pattern",
-    label: "Update a saved section",
+    label: "Update a section",
     enabled: true,
     inMenu: true,
   };
@@ -713,7 +713,7 @@ function moveAction(
  * and the drift would be invisible — each reads correctly on its own.
  */
 export const SAVE_PATTERN_GRANT_REFUSAL =
-  "You do not have permission to save to Saved sections.";
+  "You do not have permission to save to Sections.";
 
 function saveAction(
   document: BlockDocument,

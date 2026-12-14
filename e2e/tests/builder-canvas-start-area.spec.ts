@@ -10,9 +10,9 @@
  *   overlap, at Fit and at 100%, its text the same size at both. A card
  *   centred on the screen lands on the footer.
  * - "＋ Add a block" opens the picker by the button and adds at the page's
- *   top level, with the left side open and hidden; "Add a saved section"
- *   opens Add on its Saved sections tab with focus in its search, and a
- *   saved section clicked there lands at the top level.
+ *   top level, with the left side open and hidden; "Add a section"
+ *   opens Add on its Sections tab with focus in its search, and a
+ *   section clicked there lands at the top level.
  * - A Heading dragged from Add onto the start area lands at the top level,
  *   and the area shows as where it drops while it is dragged.
  * - By keyboard alone: Tab to "＋ Add a block", Enter, Enter, and the caret
@@ -125,7 +125,7 @@ function addBlock(page: Page): Locator {
 
 function savedSection(page: Page): Locator {
   return startArea(page).getByRole("button", {
-    name: "Add a saved section",
+    name: "Add a section",
   });
 }
 
@@ -236,7 +236,7 @@ test.describe("the start area of an empty page", () => {
     }
   });
 
-  test("inserts a saved section from its own tab, with the left side open and hidden", async ({
+  test("inserts a section from its own tab, with the left side open and hidden", async ({
     page,
   }) => {
     const t = stamp();
@@ -257,12 +257,13 @@ test.describe("the start area of an empty page", () => {
       await openBuilder(page, id);
       if (hidden) await hideLeft(page);
       await savedSection(page).click();
-      await expect(
-        page.getByRole("tab", { name: "Saved sections" })
-      ).toHaveAttribute("aria-selected", "true");
-      // The Saved sections tab names its search for what it adds.
+      await expect(page.getByRole("tab", { name: "Sections" })).toHaveAttribute(
+        "aria-selected",
+        "true"
+      );
+      // The Sections tab names its search for what it adds.
       const search = page.getByRole("combobox", {
-        name: "Add a saved section",
+        name: "Add a section",
       });
       await expect(search).toBeFocused();
       await search.fill(name);
