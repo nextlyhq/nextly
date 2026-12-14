@@ -7,16 +7,20 @@
  *
  * The block is the first on the page, at the top of the canvas, where its
  * toolbar has no room above it: the place where a bar drawn for the words
- * used to meet the block's own bar and fall over the text.
+ * used to meet the block's own bar and fall over the text. A Text in the site
+ * header, edited in place, is met there too.
  *
  * Driven through the playground's homepage Single, whose `layout` field is a
- * page builder document. Black box like the rest of `e2e/`: no product code
- * is imported.
+ * page builder document, and, for the header, through a header component
+ * made the site's default and a page of its own, seeded through the admin
+ * API; the site's previous default is put back afterwards. Black box like the
+ * rest of `e2e/`: no product code is imported.
  *
  * @module tests/builder-one-toolbar-while-typing.spec
  */
 import { expect, type Locator, type Page } from "@playwright/test";
 
+import { canvasRoot, clickBlock } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { CANVAS_FRAME, canvasFrame, canvasLayer } from "./support/canvas-frame";
 import { LOCK } from "./support/locks";
@@ -24,6 +28,12 @@ import { test } from "./support/test";
 
 const HOMEPAGE = "/admin/api/singles/homepage";
 const OPEN_BUILDER_ACTION = /^Open in builder$/;
+
+const API = "/admin/api";
+const PLUGIN = `${API}/plugins/@nextlyhq/plugin-page-builder`;
+const STAMP = `${Date.now().toString(36)}${Math.round(Math.random() * 1e4)}`;
+/** The header Text's words, unique to this run. */
+const HEADER_WORDS = `Harbor paragraph ${STAMP}`;
 
 interface Box {
   readonly x: number;
@@ -86,6 +96,113 @@ async function seed(page: Page, layout: unknown): Promise<void> {
   });
   expect(stored.ok(), `seeding the homepage layout: ${stored.status()}`).toBe(
     true
+  );
+}
+
+/** The id of the entry a create call answers with, once it succeeded. */
+async function idOf(
+  response: {
+    ok(): boolean;
+    status(): number;
+    text(): Promise<string>;
+    json(): Promise<unknown>;
+  },
+  what: string
+): Promise<string> {
+  expect(
+    response.ok(),
+    `${what}: ${response.status()} ${await response.text()}`
+  ).toBe(true);
+  return ((await response.json()) as { item: { id: string } }).item.id;
+}
+
+/** Make the Layout `id` the site's default. */
+async function makeDefault(page: Page, id: string): Promise<void> {
+  const csrf = (await (await page.request.get(`${API}/auth/csrf`)).json()) as {
+    token: string;
+  };
+  const made = await page.request.post(`${PLUGIN}/layouts/${id}/make-default`, {
+    headers: { "x-csrf-token": csrf.token, origin: new URL(page.url()).origin },
+    data: {},
+  });
+  expect(made.ok(), `make-default: ${made.status()} ${await made.text()}`).toBe(
+    true
+  );
+}
+
+/**
+ * A header holding a Text and a Button, made the site's default, and a page
+ * to open under it. Answers the page's id.
+ */
+async function seedHeader(page: Page): Promise<string> {
+  await gotoAdmin(page, "/");
+  const api = page.request;
+  const choices = (await (
+    await api.get(`${PLUGIN}/layouts/choices`)
+  ).json()) as { meta: { defaultLayout: string | null } };
+  previousDefault = choices.meta.defaultLayout;
+  const header = await idOf(
+    await api.post(`${API}/collections/components/entries`, {
+      data: {
+        title: "one-toolbar-header",
+        slug: `one-toolbar-header-${STAMP}`,
+        area: "header",
+        content: {
+          formatVersion: 1,
+          kind: "component",
+          nodes: [
+            {
+              id: "tagline",
+              type: "core/text",
+              version: 1,
+              props: { text: HEADER_WORDS },
+            },
+            {
+              id: "shop",
+              type: "core/button",
+              version: 1,
+              props: { label: "Shop", href: "/shop" },
+            },
+          ],
+        },
+        status: "published",
+      },
+    }),
+    "creating the header"
+  );
+  const set = await idOf(
+    await api.post(`${API}/collections/layouts/entries`, {
+      data: {
+        title: `One toolbar ${STAMP}`,
+        slug: `one-toolbar-${STAMP}`,
+        areas: [{ area: "header", component: header }],
+        status: "published",
+      },
+    }),
+    "creating the set"
+  );
+  await makeDefault(page, set);
+  return idOf(
+    await api.post(`${API}/collections/pages/entries`, {
+      data: {
+        title: `One toolbar ${STAMP}`,
+        slug: `one-toolbar-page-${STAMP}`,
+        content: {
+          formatVersion: 1,
+          kind: "page",
+          nodes: [
+            {
+              id: "intro",
+              type: "core/heading",
+              version: 1,
+              props: { text: "Welcome aboard", level: "h2" },
+            },
+          ],
+        },
+        status: "published",
+      },
+    }),
+    "creating the page"
   );
 }
 
@@ -209,7 +326,25 @@ async function expectOneToolbarClearOf(
 }
 
 // Shares state with other specs; see support/locks.ts for what each lock guards.
-test.describe.configure({ mode: "serial", lock: [LOCK.homepage] });
+// The header test makes its own header the site's default for a while.
+test.describe.configure({
+  mode: "serial",
+  lock: [LOCK.homepage, LOCK.siteDefaultLayout],
+});
+
+/** The site's default Layout before the header test, put back after it. */
+let previousDefault: string | null | undefined;
+
+test.afterAll(async ({ browser }) => {
+  if (previousDefault == null) return;
+  const page = await browser.newPage();
+  try {
+    await gotoAdmin(page, "/");
+    await makeDefault(page, previousDefault);
+  } finally {
+    await page.close();
+  }
+});
 
 test.describe("one toolbar while typing", () => {
   test("a Text: its toolbar holds B, I, Link and Turn into, never over the words, with the block's actions under ⋯", async ({
@@ -293,5 +428,49 @@ test.describe("one toolbar while typing", () => {
       "Quote",
     ]);
     expect(names.at(-1)).toBe("Block actions");
+  });
+
+  test("a Text in the site header, at the top of the canvas: one toolbar, never over the words", async ({
+    page,
+  }) => {
+    test.setTimeout(150_000);
+    const id = await seedHeader(page);
+    await gotoAdmin(page, `/collections/pages/${id}/builder?field=content`);
+    await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
+      timeout: 30_000,
+    });
+    const header = (await canvasRoot(page)).locator(
+      '[data-nx-region="header"]'
+    );
+    await expect(header).toContainText(HEADER_WORDS, { timeout: 30_000 });
+
+    // In header editing, the Text selected, then entered with Enter.
+    await header.dblclick();
+    await expect(page.locator(".nx-region-bar")).toContainText(
+      "Editing the site header"
+    );
+    await clickBlock(page, "tagline");
+    await expect(
+      page.getByRole("toolbar", { name: "Block actions" })
+    ).toBeVisible();
+    await page.keyboard.press("Enter");
+    // A Text's own element is the one made editable.
+    const text = (await canvasRoot(page)).locator('[data-nx-node="tagline"]');
+    await expect(
+      (await canvasRoot(page)).locator(
+        '[data-nx-node="tagline"][contenteditable="true"]'
+      )
+    ).toBeVisible({ timeout: 60_000 });
+
+    // One word: "paragraph", the second.
+    await page.keyboard.press("Home");
+    for (let i = 0; i < "Harbor ".length; i++) {
+      await page.keyboard.press("ArrowRight");
+    }
+    for (let i = 0; i < "paragraph".length; i++) {
+      await page.keyboard.press("Shift+ArrowRight");
+    }
+    const bar = await expectOneToolbarClearOf(page, text);
+    expect((await buttonNames(bar)).at(-1)).toBe("Block actions");
   });
 });
