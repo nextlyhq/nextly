@@ -153,34 +153,42 @@ describe("a stop with no terminal", () => {
 });
 
 describe("Ctrl+C while the dependencies install", () => {
-  it("records the cancel at that step, then exits with 130", async () => {
-    let interrupted = false;
-    const result = await runChild(
-      ["my-site", "--yes", "--start", "blank", ...HERMETIC],
-      {
-        cwd: work,
-        env: { ...env, FAKE_PM_HANG_MS: "8000" },
-        onOutput: (text, child) => {
-          if (!interrupted && text.includes("Installing dependencies")) {
-            interrupted = true;
-            child.kill("SIGINT");
-          }
-        },
-      }
-    );
-    expect(interrupted).toBe(true);
-    expect(result.code).toBe(130);
-    const failed = result.stderr
-      .split("\n")
-      .find(
-        line =>
-          DEBUG.test(line) &&
-          line.replace(DEBUG, "").startsWith("install_failed")
+  // Node cannot send a child SIGINT on Windows: `child.kill("SIGINT")` there
+  // ends the process at once, as SIGKILL would, so the installer's own Ctrl+C
+  // handler never runs and the process has no exit code to report. This runs
+  // only where a signal reaches that handler.
+  it.skipIf(process.platform === "win32")(
+    "records the cancel at that step, then exits with 130",
+    async () => {
+      let interrupted = false;
+      const result = await runChild(
+        ["my-site", "--yes", "--start", "blank", ...HERMETIC],
+        {
+          cwd: work,
+          env: { ...env, FAKE_PM_HANG_MS: "8000" },
+          onOutput: (text, child) => {
+            if (!interrupted && text.includes("Installing dependencies")) {
+              interrupted = true;
+              child.kill("SIGINT");
+            }
+          },
+        }
       );
-    expect(failed).toContain('"step":"install_dependencies"');
-    expect(failed).toContain('"error_code":"cancelled"');
-    expect(printedEvents(result.stderr)).not.toContain("install_completed");
-  }, 60_000);
+      expect(interrupted).toBe(true);
+      expect(result.code).toBe(130);
+      const failed = result.stderr
+        .split("\n")
+        .find(
+          line =>
+            DEBUG.test(line) &&
+            line.replace(DEBUG, "").startsWith("install_failed")
+        );
+      expect(failed).toContain('"step":"install_dependencies"');
+      expect(failed).toContain('"error_code":"cancelled"');
+      expect(printedEvents(result.stderr)).not.toContain("install_completed");
+    },
+    60_000
+  );
 });
 
 /**
@@ -202,52 +210,57 @@ globalThis.fetch = (url, init) => {
 `;
 
 describe("Ctrl+C while the dependencies install, sending for real", () => {
-  it("the cancel reaches the address before the process exits with 130", async () => {
-    const receiver = await startReceiver();
-    try {
-      let interrupted = false;
-      const { NEXTLY_TELEMETRY_DEBUG: _debug, ...sending } = env;
-      const result = await runChild(
-        ["my-site", "--yes", "--start", "blank", ...HERMETIC],
-        {
-          cwd: work,
-          env: {
-            ...sending,
-            NEXTLY_TELEMETRY_DEBUG: "",
-            NEXTLY_TEST_RECEIVER: receiver.endpoint,
-            FAKE_PM_HANG_MS: "8000",
-          },
-          preload: TO_RECEIVER,
-          onOutput: (text, child) => {
-            if (!interrupted && text.includes("Installing dependencies")) {
-              interrupted = true;
-              child.kill("SIGINT");
-            }
-          },
-        }
-      );
-      const exitedAt = Date.now();
-      expect(interrupted).toBe(true);
-      expect(result.code).toBe(130);
-      expect(result.stderr).not.toMatch(/nextly usage data \(debug/);
-      const failed = receiver
-        .arrivals()
-        .find(({ event }) => event === "install_failed");
-      expect(failed?.at).toBeLessThanOrEqual(exitedAt);
-      expect(
-        receiver.events().find(sent => sent.event === "install_failed")
-          ?.properties
-      ).toMatchObject({
-        step: "install_dependencies",
-        error_code: "cancelled",
-      });
-      expect(receiver.events().map(sent => sent.event)).not.toContain(
-        "install_completed"
-      );
-    } finally {
-      await receiver.close();
-    }
-  }, 60_000);
+  // Not on Windows, for the reason given in the Ctrl+C run above.
+  it.skipIf(process.platform === "win32")(
+    "the cancel reaches the address before the process exits with 130",
+    async () => {
+      const receiver = await startReceiver();
+      try {
+        let interrupted = false;
+        const { NEXTLY_TELEMETRY_DEBUG: _debug, ...sending } = env;
+        const result = await runChild(
+          ["my-site", "--yes", "--start", "blank", ...HERMETIC],
+          {
+            cwd: work,
+            env: {
+              ...sending,
+              NEXTLY_TELEMETRY_DEBUG: "",
+              NEXTLY_TEST_RECEIVER: receiver.endpoint,
+              FAKE_PM_HANG_MS: "8000",
+            },
+            preload: TO_RECEIVER,
+            onOutput: (text, child) => {
+              if (!interrupted && text.includes("Installing dependencies")) {
+                interrupted = true;
+                child.kill("SIGINT");
+              }
+            },
+          }
+        );
+        const exitedAt = Date.now();
+        expect(interrupted).toBe(true);
+        expect(result.code).toBe(130);
+        expect(result.stderr).not.toMatch(/nextly usage data \(debug/);
+        const failed = receiver
+          .arrivals()
+          .find(({ event }) => event === "install_failed");
+        expect(failed?.at).toBeLessThanOrEqual(exitedAt);
+        expect(
+          receiver.events().find(sent => sent.event === "install_failed")
+            ?.properties
+        ).toMatchObject({
+          step: "install_dependencies",
+          error_code: "cancelled",
+        });
+        expect(receiver.events().map(sent => sent.event)).not.toContain(
+          "install_completed"
+        );
+      } finally {
+        await receiver.close();
+      }
+    },
+    60_000
+  );
 });
 
 describe("a receiver that never answers, sending for real", () => {

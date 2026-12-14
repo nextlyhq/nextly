@@ -1,8 +1,9 @@
 /**
  * What the System health card draws, read from its `load` answer: one status
- * line, then nine facts (Nextly, Environment, Database, Connection,
- * Migrations, Storage, Email, Background jobs, Scheduled work), each with its
- * value, a status
+ * line, then its facts (Nextly, Environment, Database, Connection,
+ * Migrations, Storage, Email, Webhooks where the site's config changed their
+ * default, Search off production, Background jobs, Scheduled work), each with
+ * its value, a status
  * chip where it has one, and what to do about a problem; and, for Details, the
  * runtime and the plugins.
  *
@@ -16,9 +17,12 @@
  * machine in production, scheduled work that isn't running (a scheduled
  * release missed), and a held site. **Warnings:** a connection whose encryption could not be
  * read, background jobs that failed in the last 24 hours, scheduled work that
- * is late, and no email provider in production, where the site sends its
- * password resets and invitations. An available update, a slow database, queued jobs and a fact
- * that could not be read are shown and never counted.
+ * is late, no email provider in production, where the site sends its
+ * password resets and invitations, and off production a site whose pages
+ * don't ask search engines to stay away (its Proxy isn't installed). An
+ * available update, a slow database, queued jobs and a fact that could not be
+ * read or is still being checked are shown and never counted, and so is a
+ * safety default the site's config changed ("changed in config").
  *
  * Every fact is read from the answer defensively: the answer reaches the
  * browser as plain JSON, and a fact this admin cannot read says "Couldn't
@@ -28,7 +32,14 @@
 import { adminHref } from "@admin/constants/routes";
 import { formatRelativeTime } from "@admin/lib/dashboard";
 
-import { heldHealthDetail, parseHeldReason } from "../environments/held-words";
+// Where setting up a runner is explained, kept with the scheduled-work
+// actions that link to it too, so they need not import this model for it.
+import { SCHEDULED_WORK_DOCS } from "../background-jobs/scheduled-work-docs";
+import {
+  heldHealthDetail,
+  isHeldEnvironment,
+  parseHeldReason,
+} from "../environments/held-words";
 
 import { isRecord, isText } from "./answer-guards";
 
@@ -41,6 +52,8 @@ export interface HealthAction {
   href: string;
   /** Opens outside the admin, in a new tab: the documentation. */
   external?: true;
+  /** Drawn with an arrow that says it opens outside the admin. */
+  icon?: "external";
 }
 
 /** Which fact a row is. */
@@ -52,6 +65,8 @@ export type HealthFactId =
   | "migrations"
   | "storage"
   | "email"
+  | "webhooks"
+  | "search"
   | "jobs"
   | "scheduledWork";
 
@@ -90,9 +105,17 @@ export const MIGRATIONS_DOCS =
 export const ENCRYPTION_DOCS =
   "https://nextlyhq.com/docs/database/encrypted-connections";
 
-/** Where setting up a runner, and the two levels, are explained. */
-export const SCHEDULED_WORK_DOCS =
-  "https://nextlyhq.com/docs/jobs#when-scheduled-work-stops";
+/** Where adding the site's Proxy is explained. */
+export const PROXY_DOCS =
+  "https://nextlyhq.com/docs/plugins/proxy#wire-the-proxy-once";
+
+/**
+ * What a page of the site was found to tell search engines, read by the card
+ * from the site itself (`use-search-check`): `noindex` (they are asked to
+ * stay away), `indexable` (they aren't), still `checking`, or `unread` where
+ * the page could not be asked.
+ */
+export type SearchCheck = "checking" | "noindex" | "indexable" | "unread";
 
 /** The Environment fact's note when whether the site is held could not be read. */
 export const HELD_UNREAD = "Couldn't check whether the site is held";
@@ -365,17 +388,95 @@ function storageFact(data: Record<string, unknown>, now: number): HealthFact {
   });
 }
 
+/** The defaults a safety default's change is said on. */
+type ChangeableDefault = "email" | "webhooks";
+
+/**
+ * The environment whose defaults the site's config changed, where it changed
+ * `kind`'s: off production only, since production's can't change. Read
+ * defensively; an answer without it changes nothing.
+ */
+function changedIn(
+  data: Record<string, unknown>,
+  kind: ChangeableDefault
+): "local" | "staging" | undefined {
+  const changed = data.changedDefaults;
+  if (!isRecord(changed) || !Array.isArray(changed.changed)) return undefined;
+  const { environment } = changed;
+  return (environment === "local" || environment === "staging") &&
+    changed.changed.includes(kind)
+    ? environment
+    : undefined;
+}
+
+/** What a changed default replaced, in its environment's words. */
+const REPLACED_DEFAULT: Readonly<
+  Record<ChangeableDefault, Readonly<Record<"local" | "staging", string>>>
+> = {
+  email: {
+    staging:
+      "A staging site sends all email, staff email included, to the test inbox unless its config says otherwise.",
+    local:
+      "A local site writes email to the log unless its config says otherwise.",
+  },
+  webhooks: {
+    staging:
+      "A staging site sends a webhook only where it is switched on unless its config says otherwise.",
+    local: "A local site sends no webhooks unless its config says otherwise.",
+  },
+};
+
+/** The chip of a default the site's config changed: said, never counted. */
+const CHANGED_CHIP = { label: "Changed", tone: "info" } as const;
+
+/**
+ * The Webhooks line, drawn only where the site's config changed their
+ * default: sent normally, changed in config, and the default it replaced.
+ */
+function webhooksFact(data: Record<string, unknown>): HealthFact | undefined {
+  const environment = changedIn(data, "webhooks");
+  if (environment === undefined) return undefined;
+  return fact("webhooks", "Webhooks", "Sent normally (changed in config)", {
+    chip: CHANGED_CHIP,
+    detail: REPLACED_DEFAULT.webhooks[environment],
+  });
+}
+
+/**
+ * The chip and the replaced default of an email default the site's config
+ * changed; undefined where it changed none.
+ */
+function changedEmailDefault(
+  data: Record<string, unknown>
+): Pick<HealthFact, "chip" | "detail"> | undefined {
+  const changed = changedIn(data, "email");
+  return changed === undefined
+    ? undefined
+    : { chip: CHANGED_CHIP, detail: REPLACED_DEFAULT.email[changed] };
+}
+
 /**
  * The email line: the provider by its label, or none set up, which is a
  * warning in production; in development, where mail is written to the
- * server's log, it is only said.
+ * server's log, it is only said. Where the site's config changed the email
+ * default, a provider's line says email is sent normally, changed in config,
+ * and the default it replaced; with no provider, the change and the default
+ * it replaced are said beside "Not set up", since nothing is sent yet.
  */
 function emailFact(data: Record<string, unknown>): HealthFact {
   const email = data.email;
   if (!isRecord(email) || !("provider" in email))
     return unread("email", "Email");
   if (isText(email.provider)) {
-    return fact("email", "Email", email.provider, { chip: OK_CHIP });
+    const changed = changedEmailDefault(data);
+    return changed === undefined
+      ? fact("email", "Email", email.provider, { chip: OK_CHIP })
+      : fact(
+          "email",
+          "Email",
+          `${email.provider} · sent normally (changed in config)`,
+          changed
+        );
   }
   if (email.provider !== null) return unread("email", "Email");
   return production(data)
@@ -386,7 +487,70 @@ function emailFact(data: Record<string, unknown>): HealthFact {
       })
     : fact("email", "Email", "Not set up", {
         note: "Written to the server log",
+        ...changedEmailDefault(data),
       });
+}
+
+/**
+ * Whether the answer says search engines are asked to stay away from this
+ * site (off production), so the card asks a page of it whether they are; or
+ * `null` where what they are told could not be read. The one rule both the
+ * Search fact and the page check go by.
+ */
+export function searchKeptOut(data: unknown): boolean | null {
+  const search = isRecord(data) ? data.search : undefined;
+  if (search === null) return null;
+  return (
+    isRecord(search) &&
+    (search.indexing === "noindex" || search.indexing === "noindex-no-sitemap")
+  );
+}
+
+const ADD_PROXY: HealthAction = {
+  label: "Add the Proxy",
+  href: PROXY_DOCS,
+  external: true,
+  icon: "external",
+};
+
+/**
+ * The Search line, drawn off production only: hidden from search engines
+ * where a page of the site asks them to stay away, else a warning that pages
+ * can be indexed because the site's Proxy isn't installed, with how to add
+ * it. Still checking is only said; a page that could not be asked, or a
+ * search answer that could not be read, is couldn't check, never all well.
+ */
+function searchFact(
+  data: Record<string, unknown>,
+  check: SearchCheck | undefined
+): HealthFact | undefined {
+  const keptOut = searchKeptOut(data);
+  if (keptOut === null) return unread("search", "Search");
+  if (!keptOut) return undefined;
+  switch (check) {
+    case "noindex":
+      return fact("search", "Search", "Hidden from search engines", {
+        chip: OK_CHIP,
+      });
+    case "indexable": {
+      const search = isRecord(data.search) ? data.search : {};
+      const site =
+        isHeldEnvironment(search.environment) &&
+        search.environment !== "production"
+          ? `this ${search.environment} site`
+          : "this site";
+      return fact("search", "Search", "Pages can be indexed", {
+        chip: { label: "Warning", tone: "warning" },
+        detail: `The site's Proxy isn't installed, so pages of ${site} don't tell search engines to stay away.`,
+        actions: [ADD_PROXY],
+        warnings: 1,
+      });
+    }
+    case "unread":
+      return unread("search", "Search");
+    default:
+      return fact("search", "Search", "Checking…");
+  }
 }
 
 /**
@@ -467,14 +631,21 @@ function scheduledWorkFact(
   }
 }
 
-/** The card's facts, in their order, from whatever the answer holds. */
+/**
+ * The card's facts, in their order, from whatever the answer holds, and what
+ * a page of the site was found to tell search engines, where the card asked
+ * one (`searchKeptOut`).
+ */
 export function systemHealthFacts(
   data: unknown,
-  now: number = Date.now()
+  now: number = Date.now(),
+  search?: SearchCheck
 ): HealthFact[] {
   const answer = isRecord(data) ? data : {};
   const database = isRecord(answer.database) ? answer.database : {};
   const connection = connectionFact(database);
+  const searched = searchFact(answer, search);
+  const webhooks = webhooksFact(answer);
   return [
     versionFact(answer),
     environmentFact(answer),
@@ -483,6 +654,8 @@ export function systemHealthFacts(
     migrationsFact(answer),
     storageFact(answer, now),
     emailFact(answer),
+    ...(webhooks === undefined ? [] : [webhooks]),
+    ...(searched === undefined ? [] : [searched]),
     jobsFact(answer),
     scheduledWorkFact(answer, now),
   ];

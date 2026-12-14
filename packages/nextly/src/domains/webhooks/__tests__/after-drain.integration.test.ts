@@ -17,6 +17,7 @@ import { getSQLiteDrizzleKit } from "../../../database/drizzle-kit-lazy";
 import { SchemaRegistry } from "../../../database/schema-registry";
 import { users } from "../../../schemas/users/sqlite";
 import type { HeldGate } from "../../environments/held/gate";
+import type { WebhookRuleSource } from "../delivery-policy";
 import {
   nextlyEvents,
   nextlyWebhooks,
@@ -124,8 +125,12 @@ describe("WebhookFastDrainScheduler (real SQLite)", () => {
     };
   }
 
-  // A site that is not held: these drains are about the fast path, and this
-  // suite registers no environment to decide one.
+  // A production site's rule, every delivery sent as addressed, and a site
+  // that is not held: these drains are about the fast path, and this suite
+  // registers no environment to decide either.
+  const PRODUCTION: WebhookRuleSource = {
+    now: async () => ({ environment: "production", route: "normal" }),
+  };
   const NOT_HELD: HeldGate = {
     now: async () => ({ held: false, holdsWaiting: false, knownCopy: false }),
     known: () => ({ held: false, holdsWaiting: false, knownCopy: false }),
@@ -137,6 +142,7 @@ describe("WebhookFastDrainScheduler (real SQLite)", () => {
       now: () => NOW,
       decryptSecret: ct => ct,
       held: NOT_HELD,
+      rule: PRODUCTION,
     };
   }
 

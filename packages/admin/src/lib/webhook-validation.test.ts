@@ -19,6 +19,7 @@ const base: WebhookFormValues = {
   clearExistingHeaders: false,
   enabled: true,
   hasSavedUrl: false,
+  sendFromStaging: null,
 };
 
 /** The edit form of a saved endpoint: its address field starts empty. */
@@ -189,6 +190,38 @@ describe("toUpdateInput", () => {
       }
     );
     expect("headers" in out).toBe(false);
+  });
+});
+
+describe("the staging switch", () => {
+  const staging = { ...endpoint, sendFromStaging: false };
+
+  it("is seeded as the server reads it, and as none where it has none", () => {
+    expect(toFormValues(staging).sendFromStaging).toBe(false);
+    expect(
+      toFormValues({ ...endpoint, sendFromStaging: null }).sendFromStaging
+    ).toBeNull();
+    // An older server says nothing of it: no switch.
+    expect(toFormValues(endpoint).sendFromStaging).toBeNull();
+  });
+
+  it("is sent only when it moved", () => {
+    const seeded = toFormValues(staging);
+    expect(
+      toUpdateInput({ ...seeded, sendFromStaging: true }, { original: staging })
+    ).toEqual({ sendFromStaging: true });
+    expect(
+      toUpdateInput({ ...seeded, name: "Renamed" }, { original: staging })
+    ).toEqual({ name: "Renamed" });
+  });
+
+  it("is never sent from a form that has none", () => {
+    expect(
+      toUpdateInput(
+        { ...edited, sendFromStaging: null },
+        { original: { ...endpoint, sendFromStaging: true } }
+      )
+    ).toEqual({});
   });
 });
 

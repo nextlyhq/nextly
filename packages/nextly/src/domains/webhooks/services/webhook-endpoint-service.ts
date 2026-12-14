@@ -61,7 +61,7 @@ import {
   validateExternalUrl,
 } from "../../../utils/validate-external-url";
 import { lockActivityActor } from "../../audit/activity-actor-lock";
-import { safeValueChanges } from "../../audit/safe-values";
+import { safeValueChanges, type SafeValueInput } from "../../audit/safe-values";
 import { storedInstant } from "../../auth/api-key-expiry-notice";
 import { webhookDisabledAlerts } from "../../notices/webhook-disabled-notice";
 import {
@@ -70,12 +70,18 @@ import {
   storedUrlPrefix,
   webhookUrlPrefix,
 } from "../address";
-import type { DeliverTransport } from "../deliver";
+import { notSentFor, type DeliverTransport } from "../deliver";
 import {
   deliveryFailureAlerts,
   openFailuresOfDelivery,
   webhookHost,
 } from "../delivery-failed-notice";
+import {
+  hasStagingSwitch,
+  stagingSwitchView,
+  type WebhookRule,
+  type WebhookRuleSource,
+} from "../delivery-policy";
 import { toEndpoint, type WebhookEndpointRegistry } from "../endpoint-registry";
 import {
   endQueuedDeliveries,
@@ -164,6 +170,14 @@ export interface WebhookEndpointSummary {
    * endpoint the site never switched off.
    */
   switchedOff: WebhookSwitchedOff | null;
+  /**
+   * @experimental "Send from this staging site": whether this endpoint's
+   * deliveries go out from this site, where its environment switches
+   * webhooks on one by one (staging); off until a person turns it on.
+   * `null` where the site has no such switch: a local site sends no
+   * webhook, a production site every one.
+   */
+  sendFromStaging: boolean | null;
 }
 
 /** @experimental An endpoint marked failing. */
@@ -235,6 +249,12 @@ export interface UpdateWebhookEndpointInput {
   eventTypes?: WebhookEventSubscription[];
   enabled?: boolean;
   headers?: Record<string, string> | null;
+  /**
+   * @experimental "Send from this staging site". Set only on a site whose
+   * environment switches webhooks on one by one; refused elsewhere, so a
+   * production site never sets it.
+   */
+  sendFromStaging?: boolean;
 }
 
 export interface RotateWebhookSecretInput {
@@ -276,6 +296,8 @@ interface WebhookRow {
   switchedOffAt?: unknown;
   switchedOffReason?: unknown;
   switchedOffUntil?: unknown;
+  /** The staging switch; absent on a row just made, which starts off. */
+  sendFromStaging?: unknown;
 }
 
 /**
@@ -409,6 +431,7 @@ function movedFields(
     ["eventTypes", patch.eventTypes, json(row.eventTypes), "json"],
     ["enabled", patch.enabled, row.enabled, "flag"],
     ["headers", patch.headers, json(row.headers), "json"],
+    ["sendFromStaging", patch.sendFromStaging, row.sendFromStaging, "flag"],
   ];
   return sentAndStored
     .filter(
@@ -468,6 +491,9 @@ function updateColumns(
   if (patch.eventTypes !== undefined) changes.event_types = patch.eventTypes;
   if (patch.enabled !== undefined) changes.enabled = patch.enabled;
   if (patch.headers !== undefined) changes.headers = patch.headers;
+  if (patch.sendFromStaging !== undefined) {
+    changes.send_from_staging = patch.sendFromStaging;
+  }
   // Truthiness, not a strict compare: SQLite stores the flag as 0/1.
   if (patch.enabled === true && !row.enabled) {
     changes.failure_count = null;
@@ -485,7 +511,8 @@ function updateColumns(
  * the endpoint read under its lock in this transaction, and whether it
  * switched the endpoint off or on. An update that moved nothing (every field
  * resent as it stands) records nothing. A switch off or on keeps `enabled`
- * before and after, the before read under that same lock.
+ * before and after, and a change of the staging switch keeps
+ * `sendFromStaging`'s, each before read under that same lock.
  */
 async function recordUpdate(
   tx: TransactionContext,
@@ -503,18 +530,11 @@ async function recordUpdate(
       ? ("switched-on" as const)
       : ("switched-off" as const)
     : undefined;
-  const values = switched
-    ? safeValueChanges(
-        { trail: "activity", kind: WEBHOOK_ACTIVITY_COLLECTION },
-        [
-          {
-            field: "enabled",
-            before: LockedBaseline.derive(before, stored => stored.enabled),
-            after: patch.enabled,
-          },
-        ]
-      )
-    : undefined;
+  // Undefined where no switch moved.
+  const values = safeValueChanges(
+    { trail: "activity", kind: WEBHOOK_ACTIVITY_COLLECTION },
+    movedSwitches(before, patch, moved)
+  );
   await recordWebhookChange(tx, {
     action: "update",
     webhookId: id,
@@ -524,6 +544,27 @@ async function recordUpdate(
     ...(values ? { values } : {}),
     actor,
   });
+}
+
+/** An endpoint's on/off switches, whose before and after its rows keep. */
+const ENDPOINT_SWITCHES = ["enabled", "sendFromStaging"] as const;
+
+/**
+ * Each switch an update moved, with its before read under the change's lock
+ * and its after as sent: what the update's row keeps of them.
+ */
+function movedSwitches(
+  before: LockedBaseline<WebhookRow>,
+  patch: UpdateWebhookEndpointInput,
+  moved: readonly string[]
+): SafeValueInput[] {
+  return ENDPOINT_SWITCHES.filter(field => moved.includes(field)).map(
+    field => ({
+      field,
+      before: LockedBaseline.derive(before, stored => stored[field]),
+      after: patch[field],
+    })
+  );
 }
 
 /**
@@ -541,6 +582,15 @@ interface DrizzleWriteExecutor {
 /** The insert a new endpoint's row is written with, in its transaction. */
 interface DrizzleInsertExecutor {
   insert(table: unknown): { values(row: unknown): Promise<unknown> };
+}
+
+/** A row's stored headers as sent with a request, or null for none. */
+function storedHeaders(
+  row: Pick<WebhookRow, "headers">
+): Record<string, string> | null {
+  return row.headers && typeof row.headers === "object"
+    ? (row.headers as Record<string, string>)
+    : null;
 }
 
 /** Replace every stored header value with the redaction placeholder. */
@@ -568,7 +618,14 @@ export class WebhookEndpointService extends BaseService {
      * disabled endpoint would keep receiving deliveries from a cached list,
      * silently and for as long as the process lives.
      */
-    private readonly registry?: Pick<WebhookEndpointRegistry, "invalidate">
+    private readonly registry?: Pick<WebhookEndpointRegistry, "invalidate">,
+    /**
+     * The webhook rule of the site's environment, which says whether the
+     * site has the staging switch at all. Optional so a test that does not
+     * care builds a service with no switch, as a production site has none;
+     * the site's own service always has it.
+     */
+    private readonly webhookRule?: WebhookRuleSource
   ) {
     super(adapter, logger);
     // The loaded dialect's own tables, so only that dialect's files are
@@ -697,13 +754,43 @@ export class WebhookEndpointService extends BaseService {
     rows: WebhookRow[],
     now: Date = new Date()
   ): Promise<WebhookEndpointSummary[]> {
+    const rule = await this.ruleNow();
     const summaries: WebhookEndpointSummary[] = [];
     for (const row of rows) {
       summaries.push(
-        this.withSwitchedOff(row, await this.missedCountOfRow(row), now)
+        this.withSwitchedOff(row, await this.missedCountOfRow(row), rule, now)
       );
     }
     return summaries;
+  }
+
+  /** The site's webhook rule, or undefined for a service built without one. */
+  private ruleNow(): Promise<WebhookRule | undefined> {
+    return this.webhookRule === undefined
+      ? Promise.resolve(undefined)
+      : this.webhookRule.now();
+  }
+
+  /**
+   * Refuse a change of the staging switch where the site has none: only a
+   * site whose environment switches webhooks on one by one may set it, so a
+   * production site never does, and a copy of its database arrives with
+   * every switch off.
+   */
+  private async assertStagingSwitch(id: string): Promise<void> {
+    const rule = await this.ruleNow();
+    if (rule !== undefined && hasStagingSwitch(rule)) return;
+    throw NextlyError.conflict({
+      reason: "state",
+      message:
+        "“Send from this staging site” can be changed only on a staging site.",
+      logContext: {
+        entity: "webhook-endpoint",
+        id,
+        reason: "no-staging-switch",
+        environment: rule?.environment ?? null,
+      },
+    });
   }
 
   /**
@@ -724,9 +811,10 @@ export class WebhookEndpointService extends BaseService {
   private withSwitchedOff(
     row: WebhookRow,
     missedEvents: number | null,
+    rule: WebhookRule | undefined,
     now: Date = new Date()
   ): WebhookEndpointSummary {
-    const summary = this.toSummary(row, now);
+    const summary = this.toSummary(row, rule, now);
     const off = switchOffRecord(row);
     if (off !== null) {
       summary.switchedOff = { ...off, missedEvents: missedEvents ?? 0 };
@@ -760,15 +848,21 @@ export class WebhookEndpointService extends BaseService {
     const before = await this.liveRow(id);
     if (before === null) throw this.notFound(id);
     const counted = await this.missedCountOfRow(before);
+    // Asked before the change too, for the same reason.
+    const rule = await this.ruleNow();
     const result = await change();
     const after = await this.liveRow(id);
     if (after === null) throw this.notFound(id);
-    return { result, endpoint: this.withSwitchedOff(after, counted) };
+    return { result, endpoint: this.withSwitchedOff(after, counted, rule) };
   }
 
-  /** Narrow a stored row to what a caller may see. */
+  /**
+   * Narrow a stored row to what a caller may see, its staging switch shown
+   * as `rule` has one.
+   */
   private toSummary(
     row: WebhookRow,
+    rule: WebhookRule | undefined,
     now: Date = new Date()
   ): WebhookEndpointSummary {
     const secrets = this.liveSecretEntries(row);
@@ -808,6 +902,7 @@ export class WebhookEndpointService extends BaseService {
       ),
       // Filled by `toSummaries`, which reads the missed events.
       switchedOff: null,
+      sendFromStaging: stagingSwitchView(rule, row.sendFromStaging),
     };
   }
 
@@ -824,6 +919,9 @@ export class WebhookEndpointService extends BaseService {
     actor?: RequestActor | null
   ): Promise<CreatedWebhookEndpoint> {
     await this.assertDeliverableUrl(input.url);
+    // Asked before anything is written: an answer that fails after the
+    // write would lose the secret this call hands over once.
+    const rule = await this.ruleNow();
 
     const secret = generateWebhookSecret();
     const now = new Date();
@@ -866,7 +964,8 @@ export class WebhookEndpointService extends BaseService {
     );
     await this.refreshRecordingGate();
 
-    return { endpoint: this.toSummary(row), secret };
+    // A new endpoint starts with its staging switch off.
+    return { endpoint: this.toSummary(row, rule), secret };
   }
 
   /** Every registered endpoint, newest first. */
@@ -990,11 +1089,15 @@ export class WebhookEndpointService extends BaseService {
     patch: UpdateWebhookEndpointInput,
     actor?: RequestActor | null
   ): Promise<WebhookEndpointSummary> {
-    if (patch.url !== undefined) {
-      // Not found before a URL is resolved, as every other read answers it.
+    if (patch.url !== undefined || patch.sendFromStaging !== undefined) {
+      // Not found before anything else is judged, as every other read
+      // answers it.
       if (!(await this.isLive(id))) throw this.notFound(id);
-      await this.assertDeliverableUrl(patch.url);
     }
+    if (patch.sendFromStaging !== undefined) {
+      await this.assertStagingSwitch(id);
+    }
+    if (patch.url !== undefined) await this.assertDeliverableUrl(patch.url);
     const { endpoint } = await this.changeThenRead(id, () =>
       this.writeUpdate(id, patch, actor)
     );
@@ -1456,6 +1559,12 @@ export class WebhookEndpointService extends BaseService {
     const row = rows[0];
     if (!row) throw this.notFound(id);
 
+    // The site's environment decides whether a test goes out, by the check
+    // delivery makes, before anything is opened or signed: a local site
+    // sends none, a staging site only for an endpoint switched on for it.
+    const notSent = await notSentFor(this.adapter, await this.ruleNow(), id);
+    if (notSent !== null) return { delivered: false, latencyMs: 0, notSent };
+
     // The address first: a database moved under another main secret has
     // both it and the signing secrets sealed with the old one, and the address
     // is what the person can say how to fix.
@@ -1473,15 +1582,10 @@ export class WebhookEndpointService extends BaseService {
       });
     }
 
-    const headers =
-      row.headers && typeof row.headers === "object"
-        ? (row.headers as Record<string, string>)
-        : null;
-
     return runEndpointProbe({
       webhookId: id,
       url,
-      headers,
+      headers: storedHeaders(row),
       secrets,
       pingId: options?.pingId ?? crypto.randomUUID(),
       transport: options?.transport,
