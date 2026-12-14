@@ -1,8 +1,8 @@
 /**
  * The config's `ai: "off"` on a start of the package as an app starts: the
- * config written with `defineConfig` and started with `getNextly`. The start
- * stops with the refusal naming the package and the setting, before the
- * package's `setup` or `init` runs and before any request goes out.
+ * config written with `defineConfig` and started with `getNextly`. The site
+ * starts, and the package stays quiet: its `init` never runs, no request goes
+ * out, and AI's status says it is turned off.
  *
  * SQLite only: the setting is read from the config, never from the database,
  * so another dialect adds nothing. The environment's switch is covered on every
@@ -14,7 +14,6 @@ import { join } from "node:path";
 
 import { createSqliteAdapter } from "@nextlyhq/adapter-sqlite";
 import {
-  NextlyError,
   type PluginContext,
   type PluginDefinition,
 } from "@nextlyhq/plugin-sdk";
@@ -28,15 +27,15 @@ import {
   startStubModelServer,
 } from "./test-support/stub-model-server";
 
-/** `plugin` with its `setup` and `init` counted, each still doing its own work. */
+/**
+ * `plugin` with its `init` counted, still doing its own work. Only `init`: a
+ * plugin that provides AI may have no `setup`, so wrapping one in would be
+ * refused at the start for a reason of the wrapper's own.
+ */
 function counted(plugin: PluginDefinition) {
-  const ran = { setup: 0, init: 0 };
+  const ran = { init: 0 };
   const watched: PluginDefinition = {
     ...plugin,
-    setup: config => {
-      ran.setup += 1;
-      return plugin.setup ? plugin.setup(config) : config;
-    },
     init: async (ctx: PluginContext) => {
       ran.init += 1;
       await plugin.init?.(ctx);
@@ -71,41 +70,51 @@ describe('the config\'s ai: "off" on a start with @nextlyhq/plugin-ai (sqlite)',
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it("stops the start, naming the package and the setting, before any of its code runs or calls out", async () => {
+  it("starts the site with the package quiet: none of its code runs and nothing calls out", async () => {
     const server = await startStubModelServer({ alt: "unused" });
     // No address is allowed: any request the package makes is recorded and fails.
     const guard = installNetworkGuard([]);
-    const locked = counted(
-      ai({
-        providers: [
-          { kind: "openai-compatible", id: "stub", baseURL: server.baseURL },
-        ],
-        roles: { fast: { provider: "stub", model: "small" } },
-      })
-    );
+    const options = {
+      providers: [
+        {
+          kind: "openai-compatible" as const,
+          id: "stub",
+          baseURL: server.baseURL,
+        },
+      ],
+      roles: { fast: { provider: "stub", model: "small" } },
+    };
+    const locked = counted(ai(options));
     const adapter = createSqliteAdapter({ url });
     await adapter.connect();
     try {
-      const refused = await getNextly({
+      const nextly = await getNextly({
         config: defineConfig({ ai: "off", plugins: [locked.plugin] }),
         adapter,
-      }).then(
-        () => undefined,
-        (error: unknown) => error
-      );
-      expect(NextlyError.is(refused)).toBe(true);
-      expect(
-        NextlyError.is(refused) ? refused.logContext : undefined
-      ).toMatchObject({
-        reason: "ai-plugin-while-ai-off",
-        plugins: ["@nextlyhq/plugin-ai"],
-        switch: 'ai: "off" in the Nextly config',
       });
-      expect(locked.ran).toEqual({ setup: 0, init: 0 });
+      expect(await nextly.ai.status({ overrideAccess: true })).toMatchObject({
+        configured: false,
+        reason: "turned-off",
+      });
+      expect(locked.ran).toEqual({ init: 0 });
       expect(server.requests).toEqual([]);
       expect(guard.requested).toEqual([]);
+      await shutdownNextly();
+
+      // The control: the same plugin, counted the same way, starts without
+      // the setting, and its `init` runs.
+      const open = counted(ai(options));
+      const started = await getNextly({
+        config: defineConfig({ plugins: [open.plugin] }),
+        adapter,
+      });
+      expect(open.ran).toEqual({ init: 1 });
+      expect(await started.ai.status({ overrideAccess: true })).toMatchObject({
+        configured: true,
+      });
     } finally {
       guard.restore();
+      await shutdownNextly();
       await adapter.disconnect();
       await server.close();
     }

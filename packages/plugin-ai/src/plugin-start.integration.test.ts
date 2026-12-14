@@ -2,7 +2,8 @@
  * The package on a real start, on each configured dialect: a site with and
  * without it, two packages offering AI, providers serving roles through core's
  * own run, the addresses a run reaches, what removing the package keeps, the
- * start AI turned off refuses, and which roles its permissions reach.
+ * package staying quiet while AI is turned off, and which roles its
+ * permissions reach.
  */
 import {
   definePlugin,
@@ -134,15 +135,15 @@ async function holdersOf(site: TestNextly, slug: string): Promise<string[]> {
   return holders;
 }
 
-/** `plugin` with its `setup` and `init` counted, each still doing its own work. */
+/**
+ * `plugin` with its `init` counted, still doing its own work. Only `init`: a
+ * plugin that provides AI may have no `setup`, so wrapping one in would be
+ * refused at the start for a reason of the wrapper's own.
+ */
 function counted(plugin: PluginDefinition) {
-  const ran = { setup: 0, init: 0 };
+  const ran = { init: 0 };
   const watched: PluginDefinition = {
     ...plugin,
-    setup: config => {
-      ran.setup += 1;
-      return plugin.setup ? plugin.setup(config) : config;
-    },
     init: async (ctx: PluginContext) => {
       ran.init += 1;
       await plugin.init?.(ctx);
@@ -422,7 +423,7 @@ describe.each(getConfiguredTestDialects())(
     );
 
     it(
-      "stops the start under NEXTLY_AI=off, naming the package and the switch, before any of its code runs or calls out",
+      "starts the site under NEXTLY_AI=off with the package quiet: none of its code runs and nothing calls out",
       async () => {
         const server = await startStubModelServer({ alt: "unused" });
         // No address is allowed: any request the package makes is recorded and fails.
@@ -430,22 +431,16 @@ describe.each(getConfiguredTestDialects())(
         const locked = counted(ai(oneStubProvider(server.baseURL)));
         try {
           vi.stubEnv("NEXTLY_AI", "off");
-          const refused = await boot(dialect, [locked.plugin]).then(
-            async site => {
-              await site.destroy();
-              return undefined;
-            },
-            (error: unknown) => error
-          );
-          expect(NextlyError.is(refused)).toBe(true);
-          expect(
-            NextlyError.is(refused) ? refused.logContext : undefined
-          ).toMatchObject({
-            reason: "ai-plugin-while-ai-off",
-            plugins: ["@nextlyhq/plugin-ai"],
-            switch: "NEXTLY_AI=off",
-          });
-          expect(locked.ran).toEqual({ setup: 0, init: 0 });
+          const site = await boot(dialect, [locked.plugin]);
+          try {
+            expect(await site.nextly.ai.status(trusted)).toMatchObject({
+              configured: false,
+              reason: "turned-off",
+            });
+          } finally {
+            await site.destroy();
+          }
+          expect(locked.ran).toEqual({ init: 0 });
           expect(server.requests).toEqual([]);
           expect(guard.requested).toEqual([]);
         } finally {
@@ -457,7 +452,7 @@ describe.each(getConfiguredTestDialects())(
         const open = counted(ai(oneStubProvider(server.baseURL)));
         const site = await boot(dialect, [open.plugin]);
         try {
-          expect(open.ran).toEqual({ setup: 1, init: 1 });
+          expect(open.ran).toEqual({ init: 1 });
         } finally {
           await site.destroy();
           await server.close();

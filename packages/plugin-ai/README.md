@@ -75,8 +75,9 @@ tables and rows.
 ## Turning AI off
 
 `NEXTLY_AI=off` where the site is deployed, or `ai: "off"` in the Nextly
-config, turns AI off for the site, and a site that lists this package then
-doesn't start: remove it from `plugins`, or turn AI back on.
+config, turns AI off for the site. The site still starts, and this package
+stays quiet: none of its start-up or request code runs, it makes no request,
+and its settings and tables are kept for when AI is turned back on.
 
 ## Related packages
 

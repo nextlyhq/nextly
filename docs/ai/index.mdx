@@ -101,7 +101,7 @@ If your site has a collection of its own with the slug `ai`, "Use AI" shares tha
 
 ## Turn AI off
 
-Set `NEXTLY_AI=off` where the site is deployed, or `ai: "off"` in your Nextly config. While AI is off, a site whose `plugins` include `@nextlyhq/plugin-ai` doesn't start. The error names the package and the setting. The check comes before any of the package's code runs, so the package makes no request. Remove the package from `plugins`, or turn AI back on. See [Environment variables](/docs/configuration/environment) and [`nextly.config.ts`](/docs/configuration/nextly-config).
+Set `NEXTLY_AI=off` where the site is deployed, or `ai: "off"` in your Nextly config. While AI is off, a site whose `plugins` include `@nextlyhq/plugin-ai` still starts, and the package stays quiet: none of its start-up or request code runs, so it makes no request, and its settings and tables are kept for when you turn AI back on. See [Environment variables](/docs/configuration/environment) and [`nextly.config.ts`](/docs/configuration/nextly-config).
 
 ## Remove the package
 
