@@ -106,12 +106,35 @@ export function DashboardLayout({
 }
 
 /**
- * What the keyboard reaches by Tab, as axe's scrollable-region-focusable
- * counts it: a link, a control that is not disabled, and anything given a
- * tab stop of its own.
+ * What can be a Tab stop, as axe's scrollable-region-focusable counts it: a
+ * link, a control that is not disabled, and anything given a tab stop of its
+ * own. Each match is then asked whether the keyboard really reaches it.
  */
 const TAB_STOPS =
   'a[href], area[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), iframe, summary, [contenteditable=""], [contenteditable="true"], [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Whether the keyboard reaches `element` by Tab: not taken out of the order
+ * by its own tabindex, not disabled (a disabled fieldset's controls
+ * included), not under an inert part of the page, and drawn. A control hidden
+ * by CSS, such as a file input behind its own button, is not; where the
+ * browser can't say what is drawn, it is taken as drawn.
+ */
+function reachedByTab(element: HTMLElement): boolean {
+  if (element.hasAttribute("tabindex") && element.tabIndex < 0) return false;
+  if (element.matches(":disabled")) return false;
+  if (element.closest("[inert]") !== null) return false;
+  return typeof element.checkVisibility === "function"
+    ? element.checkVisibility({ visibilityProperty: true })
+    : true;
+}
+
+/** Whether anything in `region` is reached by Tab. */
+function holdsATabStop(region: HTMLElement): boolean {
+  return Array.from(region.querySelectorAll<HTMLElement>(TAB_STOPS)).some(
+    reachedByTab
+  );
+}
 
 /**
  * Whether the page's main region needs a tab stop of its own: it scrolls, and
@@ -129,7 +152,7 @@ function useMainNeedsTabStop(main: HTMLElement | null): boolean {
     const measure = () => {
       frame = 0;
       const scrolls = main.scrollHeight > main.clientHeight;
-      setNeedsStop(scrolls && main.querySelector(TAB_STOPS) === null);
+      setNeedsStop(scrolls && !holdsATabStop(main));
     };
     const schedule = () => {
       if (frame === 0) frame = requestAnimationFrame(measure);
@@ -154,7 +177,19 @@ function useMainNeedsTabStop(main: HTMLElement | null): boolean {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["disabled", "href", "tabindex", "contenteditable"],
+      // What decides whether a control is reached: hiding it by class or
+      // style, or making a part of the page inert, included.
+      attributeFilter: [
+        "disabled",
+        "href",
+        "tabindex",
+        "contenteditable",
+        "inert",
+        "hidden",
+        "type",
+        "class",
+        "style",
+      ],
     });
     return () => {
       resized?.disconnect();

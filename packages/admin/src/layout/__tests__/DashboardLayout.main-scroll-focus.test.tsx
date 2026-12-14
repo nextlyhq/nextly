@@ -13,7 +13,16 @@
  */
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 // The held banner asks the server; this suite is about the shell around it.
 vi.mock("@admin/components/features/environments/HeldBanner", () => ({
@@ -67,6 +76,21 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+// jsdom draws nothing, so it can't say what CSS hides; a browser answers
+// through `checkVisibility`. Here the `hidden` class is what hides.
+beforeAll(() => {
+  Object.defineProperty(HTMLElement.prototype, "checkVisibility", {
+    configurable: true,
+    value(this: HTMLElement) {
+      return this.closest(".hidden") === null;
+    },
+  });
+});
+
+afterAll(() => {
+  Reflect.deleteProperty(HTMLElement.prototype, "checkVisibility");
+});
+
 const FACTS = (
   <dl>
     <dt>Environment</dt>
@@ -112,6 +136,43 @@ describe("the page's main region, from the keyboard", () => {
     );
     expect(screen.getByRole("main")).toHaveAttribute("tabindex", "-1");
   });
+
+  it.each([
+    [
+      "taken out of the tab order",
+      <button key="b" type="button" tabIndex={-1}>
+        Close
+      </button>,
+    ],
+    [
+      "under an inert part of the page",
+      <div key="d" inert>
+        <button type="button">Close</button>
+      </div>,
+    ],
+    [
+      "in a disabled fieldset",
+      <fieldset key="f" disabled>
+        <input aria-label="Name" />
+      </fieldset>,
+    ],
+    [
+      "hidden by its styles, as a file input behind its own button is",
+      <input key="i" type="file" aria-label="File" className="hidden" />,
+    ],
+  ])(
+    "is still a tab stop while its only control is %s, which the keyboard can't reach",
+    (_why, control) => {
+      scrolls = true;
+      render(
+        <DashboardLayout>
+          {FACTS}
+          {control}
+        </DashboardLayout>
+      );
+      expect(screen.getByRole("main")).toHaveAttribute("tabindex", "0");
+    }
+  );
 
   it("adds no stop while it fits, controls or none", () => {
     render(<DashboardLayout>{FACTS}</DashboardLayout>);
