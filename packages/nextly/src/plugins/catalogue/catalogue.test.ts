@@ -138,6 +138,40 @@ describe("the plugin catalogue", () => {
     ).toEqual([]);
   });
 
+  it("gives Nextly's own plugins the tints of the approved palette, and slate to one with none", () => {
+    // The tint each plugin's tile is drawn in. Accounts is listed under both
+    // names it may ship by, so it is checked as soon as its declaration is
+    // in the catalogue; a plugin not listed here names no tint, and its tile
+    // is slate.
+    const tints: Readonly<Record<string, string>> = {
+      "@nextlyhq/plugin-seo": "blue",
+      "@nextlyhq/plugin-form-builder": "green",
+      "@nextlyhq/plugin-page-builder": "violet",
+      "@nextlyhq/plugin-mcp": "teal",
+      "@nextlyhq/plugin-accounts": "amber",
+      "@nextly-labs/accounts": "amber",
+    };
+    const drawn = PLUGIN_CATALOGUE.map(entry => [
+      entry.package,
+      entry.declaration.kind === "declared"
+        ? entry.declaration.declaration.admin?.tint
+        : undefined,
+    ]);
+    expect(drawn).toEqual(
+      PLUGIN_CATALOGUE.map(entry => [entry.package, tints[entry.package]])
+    );
+    // Not passed by a catalogue that lost its plugins: the four with a
+    // declaration today are checked.
+    expect(
+      drawn.filter(([, tint]) => tint !== undefined).map(([name]) => name)
+    ).toEqual([
+      "@nextlyhq/plugin-seo",
+      "@nextlyhq/plugin-form-builder",
+      "@nextlyhq/plugin-page-builder",
+      "@nextlyhq/plugin-mcp",
+    ]);
+  });
+
   it("gives each plugin its one line", () => {
     for (const entry of PLUGIN_CATALOGUE) {
       expect(entry.description.trim()).not.toBe("");

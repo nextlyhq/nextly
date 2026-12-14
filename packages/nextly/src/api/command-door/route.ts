@@ -376,6 +376,9 @@ async function liveDeps(): Promise<CommandDoorDeps> {
     operations: async () => (await import("./site-actor")).siteOperationList(),
     actorFor: async caller =>
       (await import("./site-actor")).siteActorFor(adapter)(caller),
+    // The run record the jobs runner and the command line share, so a run started here is the
+    // one `nextly jobs` follows.
+    runs: () => getService("dataRuns"),
   };
 }
 

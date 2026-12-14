@@ -295,6 +295,7 @@ import { consoleLogger } from "./shared/types";
 import {
   hexToCssColor,
   getForegroundForBackground,
+  getHoverForBackground,
   isValidHex,
 } from "./utils/color-utils";
 
@@ -2522,6 +2523,7 @@ async function buildAdminMeta(
     if (colors.primary && isValidHex(colors.primary)) {
       resolved.primary = hexToCssColor(colors.primary);
       resolved.primaryForeground = getForegroundForBackground(colors.primary);
+      resolved.primaryHover = getHoverForBackground(colors.primary);
     }
     if (colors.accent && isValidHex(colors.accent)) {
       resolved.accent = hexToCssColor(colors.accent);

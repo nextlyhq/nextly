@@ -86,6 +86,8 @@ import type { RBACAccessControlService } from "../domains/auth/services/rbac-acc
 import { publishCollectionDbOptions } from "../domains/collections/services/collection-id";
 import { toCodeFirstCollectionConfig } from "../domains/collections/services/collection-sync-service";
 import { publishDeclaredCollectionFields } from "../domains/collections/services/declared-collection-fields";
+import type { DataRuns } from "../domains/data/runs/data-runs";
+import type { RunKindRegistry } from "../domains/data/runs/run-kinds";
 import { publishDeclaredEntities } from "../domains/dynamic-collections/services/removed-from-code-writes";
 import { resealQueuedMessagesAtBoot } from "../domains/email/queued-send";
 import type { ResolvedEmailRetentionConfig } from "../domains/email/retention-config";
@@ -815,6 +817,17 @@ export interface ServiceMap {
    * otherwise the selected limit store, its keys stored as keyed hashes.
    */
   coreRateLimitStore: RateLimitStore;
+  /**
+   * The run kinds this site can run: one registry, read by the pass job that
+   * takes a run's steps and by every door that starts or steers a run.
+   */
+  dataRunKinds: RunKindRegistry;
+  /**
+   * The site's long-run record: starting, reading, cancelling and resuming
+   * runs, with the site's own held side effects, so a cancel from any door
+   * releases what the run held back the same way.
+   */
+  dataRuns: DataRuns;
 }
 
 // ============================================================
