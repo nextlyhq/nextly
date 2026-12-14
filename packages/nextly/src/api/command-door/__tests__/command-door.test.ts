@@ -692,8 +692,10 @@ describe("the command door's discovery document", () => {
               examples: [{ summary: "Count", input: {} }],
               level: "read",
               long: true,
+              // A long operation records a run, so it writes: it offers a dry run, and keeps
+              // the fixture's plan.
+              dryRun: true,
               source: { kind: "plugin", name: plugin },
-              plan: undefined,
             }),
           ],
         },
