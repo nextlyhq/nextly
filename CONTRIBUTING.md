@@ -160,7 +160,6 @@ nextly/
 │   ├── adapter-drizzle/     # Drizzle ORM adapter
 │   ├── storage-s3/          # S3-compatible storage
 │   ├── storage-vercel-blob/ # Vercel Blob storage
-│   ├── storage-uploadthing/ # UploadThing storage
 │   ├── plugin-form-builder/ # Form builder plugin
 │   ├── create-nextly-app/   # CLI scaffold
 │   ├── telemetry/           # Telemetry helper

@@ -368,12 +368,14 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
-    describe.each(["s3", "vercel-blob", "uploadthing"] as const)(
+    // `own-keys` stands for a custom storage whose keys carry no name or
+    // extension, where the stored row's type decides how a file is served.
+    describe.each(["s3", "vercel-blob", "own-keys"] as const)(
       "in cloud storage (%s)",
       scheme => {
         it("reads an SVG through, with the same headers as on local disk", async () => {
           const bucket = new Bucket(scheme);
-          storeMediaIn(bucket, scheme);
+          storeMediaIn(bucket, bucket.pluginType);
           const item = await uploadIcon("cloud.svg");
           const raw = await getRaw(item.id);
           expect(raw.status).toBe(200);
@@ -395,7 +397,8 @@ describe.each(getConfiguredTestDialects())(
         });
 
         it("sends any other type to the item's own address on its host", async () => {
-          storeMediaIn(new Bucket(scheme), scheme);
+          const bucket = new Bucket(scheme);
+          storeMediaIn(bucket, bucket.pluginType);
           const { item } = await uploadPng("cloud.png");
           const raw = await getRaw(item.id);
           expect(raw.status).toBe(302);
