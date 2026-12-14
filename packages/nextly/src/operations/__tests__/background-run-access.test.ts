@@ -20,10 +20,18 @@ import type { OperationDefinition } from "../definition";
 import { assembleOperationList } from "../list";
 import type { OperationRunRecord } from "../long/runs";
 import { accessFor } from "../run/access";
-import { LOCAL_AND_DEPLOY_APPROVALS } from "../run/approval";
+import {
+  LOCAL_AND_DEPLOY_APPROVALS,
+  type ApprovalDecider,
+} from "../run/approval";
 import type { RunCaller } from "../run/request";
 
 import { writeOperation } from "./fixtures";
+import {
+  queuedStubRun,
+  STUB_EXPORT,
+  stubExportOperation,
+} from "./long-run-fixtures";
 import { NO_ROWS } from "./run-fixtures";
 
 /** Someone who holds every permission, `manage-background-jobs` included. */
@@ -143,5 +151,44 @@ describe("a plan of an operation that steers runs", () => {
     const ran = await ask("jobs.cancel-in-run");
     expect(ran).toMatchObject({ status: "done", exitCode: 0 });
     expect(record.cancel).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a long operation on a door that keeps no runs", () => {
+  it("fails before its plan is approved, never after; with runs the approval is asked (control)", async () => {
+    const list = await assembleOperationList({ core: [stubExportOperation] });
+    const approval = {
+      decide: vi.fn(() => Promise.resolve({ kind: "run" as const })),
+    } satisfies ApprovalDecider;
+    const ask = (runs?: OperationRunRecord) =>
+      list.run(
+        {
+          operation: STUB_EXPORT,
+          input: { items: 3 },
+          door: "local",
+          caller: MANAGER,
+        },
+        {
+          activity: NO_ROWS,
+          approval,
+          ...(runs === undefined
+            ? {}
+            : { runs: { record: runs, operations: list.operations } }),
+        }
+      );
+
+    const without = await ask();
+    expect(without).toMatchObject({ status: "failed", exitCode: 1 });
+    expect(approval.decide).not.toHaveBeenCalled();
+
+    const run = queuedStubRun();
+    const record = {
+      ...recordOf(),
+      start: vi.fn(() => Promise.resolve(run)),
+    } satisfies OperationRunRecord;
+    const started = await ask(record);
+    expect(started).toMatchObject({ status: "started", exitCode: 0 });
+    expect(approval.decide).toHaveBeenCalledTimes(1);
+    expect(record.start).toHaveBeenCalledTimes(1);
   });
 });

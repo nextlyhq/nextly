@@ -41,6 +41,7 @@ import {
 import { NEXTLY_ERROR_STATUS } from "../../errors/error-codes";
 import { NextlyError } from "../../errors/nextly-error";
 import type { ListedOperation, OperationList } from "../../operations/list";
+import type { OperationRunRecord } from "../../operations/long/runs";
 import type { OperationRunActivity } from "../../operations/run/activity";
 import type {
   ApprovalAnswer,
@@ -95,6 +96,11 @@ export interface CommandDoorRunDeps {
   operations: () => Promise<OperationList>;
   /** Who an admitted caller runs as. */
   actorFor: (caller: CommandDoorCaller) => Promise<CommandDoorActor>;
+  /**
+   * The site's one run record, asked for once a call is admitted: a long operation's run is
+   * recorded on it, and the jobs operations read and steer it.
+   */
+  runs: () => OperationRunRecord;
 }
 
 /**
@@ -256,6 +262,7 @@ export async function runAtCommandDoor(
       approval: commandDoorApprovals(actor.credential, setting),
       activity: actor.activity,
       site: actor.site,
+      runs: { record: deps.runs(), operations: list.operations },
     }
   );
   return answerOf(op, outcome);

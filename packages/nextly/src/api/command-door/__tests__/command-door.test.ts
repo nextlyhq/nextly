@@ -43,11 +43,21 @@ import {
 } from "../../../domains/limits/limit-store";
 import { createMemoryLimitStore } from "../../../domains/limits/memory-limit-store";
 import { readOperation } from "../../../operations/__tests__/fixtures";
-import type { OperationSite } from "../../../operations/definition";
+import {
+  queuedStubRun,
+  STUB_EXPORT,
+  stubExportOperation,
+} from "../../../operations/__tests__/long-run-fixtures";
+import { JOBS_OPERATIONS } from "../../../operations/core/jobs";
+import type {
+  OperationDefinition,
+  OperationSite,
+} from "../../../operations/definition";
 import {
   assembleOperationList,
   type OperationListSources,
 } from "../../../operations/list";
+import type { OperationRunRecord } from "../../../operations/long/runs";
 import type { OperationRunRow } from "../../../operations/run/activity";
 import { rateLimitClient } from "../../../plugins/routes/route-options";
 import type { CommandDoorApiKey } from "../authenticate";
@@ -103,6 +113,10 @@ async function doorAt(
     plugins?: OperationListSources["plugins"];
     /** Whether the site's configuration allows phone sign-in; it does unless said. */
     phoneSignIn?: boolean;
+    /** Core operations listed after the fixture's own. */
+    core?: readonly OperationDefinition[];
+    /** The site's run record; one holding a single queued run unless said. */
+    runs?: OperationRunRecord;
   } = {}
 ): Promise<Door> {
   const credentialStore = memoryCliCredentialStore();
@@ -167,6 +181,7 @@ async function doorAt(
         examples: [{ summary: "Read here", input: {} }],
         doors: ["local"],
       }),
+      ...(options.core ?? []),
     ],
     plugins: options.plugins,
   });
@@ -211,6 +226,7 @@ async function doorAt(
       limits,
       phoneSignInAllowed: () => options.phoneSignIn !== false,
       operations: () => Promise.resolve(operations),
+      runs: () => options.runs ?? runRecord(),
       // Who holds every permission: this suite is about the door, and the
       // run path's own check is held on a database elsewhere.
       actorFor: caller =>
@@ -274,6 +290,19 @@ async function doorAt(
 }
 
 const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
+
+/** A run record holding one queued run, counting what it is asked. */
+function runRecord() {
+  const run = queuedStubRun();
+  return {
+    start: vi.fn(() => Promise.resolve(run)),
+    get: vi.fn(() => Promise.resolve(run)),
+    list: vi.fn(() => Promise.resolve([run])),
+    cancel: vi.fn(() => Promise.resolve(run)),
+    resume: vi.fn(() => Promise.resolve(run)),
+    kindOf: vi.fn(() => Promise.resolve(run.kind)),
+  } satisfies OperationRunRecord;
+}
 
 async function errorOf(response: Response) {
   const body = (await response.json()) as {
@@ -564,6 +593,60 @@ describe("the command door's runs", () => {
     // The door's run path recorded the read.
     expect(door.rows).toHaveLength(1);
     expect(door.rows[0]).toMatchObject({ outcome: "done", level: "read" });
+  });
+
+  it("starts a long operation's run on the site's run record, answered 202 with its job", async () => {
+    const runs = runRecord();
+    const door = await doorAt("full", { core: [stubExportOperation], runs });
+    const response = await door.call("POST", bearer(door.signIn), undefined, {
+      operation: STUB_EXPORT,
+      input: { items: 3 },
+    });
+    expect(response.status).toBe(202);
+    const body = (await response.json()) as {
+      status?: string;
+      job?: { id?: string; operation?: string; state?: string };
+    };
+    expect(body.status).toBe("started");
+    expect(body.job).toMatchObject({
+      id: "run-1",
+      operation: STUB_EXPORT,
+      state: "queued",
+    });
+    // Recorded once, for the jobs runner, under the operation's own ID.
+    expect(runs.start).toHaveBeenCalledTimes(1);
+    expect(runs.start).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: STUB_EXPORT, runsIn: "jobs" })
+    );
+  });
+
+  it("lists and reads background runs through the site door", async () => {
+    const runs = runRecord();
+    const door = await doorAt("full", {
+      core: [stubExportOperation, ...JOBS_OPERATIONS],
+      runs,
+    });
+    const listed = await door.call("POST", bearer(door.signIn), undefined, {
+      operation: "jobs.list",
+      input: {},
+    });
+    expect(listed.status).toBe(200);
+    expect(await listed.json()).toMatchObject({
+      status: "done",
+      result: { items: [expect.objectContaining({ id: "run-1" })] },
+    });
+    const read = await door.call("POST", bearer(door.signIn), undefined, {
+      operation: "jobs.get",
+      input: { id: "run-1" },
+    });
+    expect(read.status).toBe(200);
+    expect(await read.json()).toMatchObject({
+      status: "done",
+      result: { id: "run-1", operation: STUB_EXPORT, state: "queued" },
+    });
+    // Read through the one record the door was handed.
+    expect(runs.list).toHaveBeenCalledTimes(1);
+    expect(runs.get).toHaveBeenCalledWith("run-1");
   });
 
   it("answers an operation without the site door exactly as an unknown ID", async () => {

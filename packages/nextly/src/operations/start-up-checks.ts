@@ -220,7 +220,22 @@ export function mayWrite(
  * The start of the ID every operation that may declare the `background-run` permission has: core's
  * own operations that read and steer background runs, and no other.
  */
-export const BACKGROUND_RUN_OPERATIONS_PREFIX = "jobs.";
+const BACKGROUND_RUN_OPERATIONS_PREFIX = "jobs.";
+
+/**
+ * Whether `op` may be judged on the background run it reads or steers (`background-run`): core's
+ * own `jobs.` operations alone, which read and steer the one run record. The one answer both the
+ * list's check and the run path ask.
+ */
+export function mayFollowBackgroundRuns(
+  op: Pick<OperationDefinition, "id" | "source">
+): boolean {
+  return (
+    op.source?.kind === "core" &&
+    typeof op.id === "string" &&
+    op.id.startsWith(BACKGROUND_RUN_OPERATIONS_PREFIX)
+  );
+}
 
 /** Core, or a plugin with a name: nothing else may register an operation. */
 function isSource(value: unknown): value is OperationSource {
@@ -469,13 +484,7 @@ function ownDataProblems(op: OperationDefinition): string[] {
  * read and steer the one run record, are judged that way.
  */
 function backgroundRunProblems(op: OperationDefinition): string[] {
-  if (
-    op.source?.kind === "core" &&
-    typeof op.id === "string" &&
-    op.id.startsWith(BACKGROUND_RUN_OPERATIONS_PREFIX)
-  ) {
-    return [];
-  }
+  if (mayFollowBackgroundRuns(op)) return [];
   return [
     `it is judged on the background run it reads or steers (background-run), which only core's own ${BACKGROUND_RUN_OPERATIONS_PREFIX}* operations may be`,
   ];

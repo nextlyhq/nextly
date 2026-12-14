@@ -45,8 +45,8 @@ import type { Door, OperationAccess } from "../definition";
 import type { ListedOperation } from "../list";
 import { longOperationOf, type FollowedRuns } from "../long/runs";
 import {
-  BACKGROUND_RUN_OPERATIONS_PREFIX,
   DOORS_WITHOUT_PERMISSION,
+  mayFollowBackgroundRuns,
   mayRunWithoutPermission,
 } from "../start-up-checks";
 
@@ -182,7 +182,11 @@ export async function accessFor(
   }
 }
 
-/** The run ID the input names, or undefined for input that names none (a list of runs). */
+/**
+ * The run ID the input names, or undefined for input that names none (a list of runs). Every
+ * operation judged on a run is one of core's `jobs.` operations, and each names its run `id`
+ * (`positional: ["id"]`); a new one naming it otherwise would be judged as a list.
+ */
 function runIdOf(input: unknown): string | undefined {
   if (typeof input !== "object" || input === null) return undefined;
   const id = (input as Record<string, unknown>).id;
@@ -215,10 +219,7 @@ async function backgroundRunAccess(
   caller: RunCaller,
   subject: AccessSubject
 ): Promise<AccessAnswer> {
-  if (
-    op.source?.kind !== "core" ||
-    !op.id.startsWith(BACKGROUND_RUN_OPERATIONS_PREFIX)
-  ) {
+  if (!mayFollowBackgroundRuns(op)) {
     return refused(operationNotTrusted(op.command, "background-run"));
   }
   if (caller.kind !== "person") {

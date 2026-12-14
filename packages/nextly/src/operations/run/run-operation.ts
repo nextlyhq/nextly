@@ -562,6 +562,12 @@ async function outcomeOf(
   const ready = await checked(op, request, dependencies.runs);
   if ("outcome" in ready) return ready.outcome;
 
+  // A door that keeps no runs can neither start a long operation's run nor read or steer one:
+  // said before a plan is made or approval asked, so an approved request never fails for it later.
+  if (dependencies.runs === undefined && needsRuns(op)) {
+    return ended("failed", { error: noRunsKept(op, request.door) });
+  }
+
   const context = contextFor(request, ready, dependencies);
   if ("outcome" in context) return context.outcome;
 
@@ -711,6 +717,22 @@ async function ranToEnd(
   });
 }
 
+/** Whether `op` needs the door's run record: a long operation, or one judged on a run. */
+function needsRuns(op: RunnableOperation): boolean {
+  return op.long || op.permission.kind === "background-run";
+}
+
+/** The failure of a run that needs runs on a door that keeps none: the site's, not the person's. */
+function noRunsKept(op: RunnableOperation, door: Door): NextlyError {
+  return NextlyError.internal({
+    logContext: {
+      reason: "long-operation-door-keeps-no-runs",
+      operation: op.id,
+      door,
+    },
+  });
+}
+
 /**
  * How a long operation's run ends once its code answered its background run's input: the run
  * recorded on the door's run record, its job handed back at once as `started`. A door that keeps
@@ -725,13 +747,7 @@ async function startedRun(
   const runs = dependencies.runs;
   if (runs === undefined) {
     return ended("failed", {
-      error: NextlyError.internal({
-        logContext: {
-          reason: "long-operation-door-keeps-no-runs",
-          operation: op.id,
-          door: context.door,
-        },
-      }),
+      error: noRunsKept(op, context.door),
       ...withPlan(context.plan),
     });
   }

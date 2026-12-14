@@ -377,7 +377,8 @@ function renderedOutcome(
 /**
  * The background run a run of `operation` leaves the command line to wait for: a long
  * operation's started run unless `--no-wait` was given, and the run `jobs resume` resumed on this
- * machine, which nothing else may be running. None for any other outcome.
+ * machine, which nothing else may be running. None for any other outcome. `jobs resume` is the one
+ * operation whose run follows a run it did not start, so it is named here by its ID.
  */
 function runToFollow(
   operation: Pick<OperationDefinition, "id">,
@@ -421,7 +422,12 @@ async function followHere(
         signal: wait.signal,
         onRun: run => process.stderr.write(`${progressLine(run)}\n`),
       }
-    );
+    ).catch((error: unknown) => {
+      // The run is recorded for the jobs runner whatever stopped this wait, so its ID is printed
+      // with how to check and cancel it before the failure is reported.
+      process.stderr.write(`${detachedLines(job.id).join("\n")}\n`);
+      throw error;
+    });
     if (followed.kind === "detached") {
       process.stderr.write(`${detachedLines(followed.job.id).join("\n")}\n`);
     }
@@ -832,8 +838,13 @@ function outcomeText(
     if (dryRun) {
       return [DRY_RUN_DONE, ...(plan === undefined ? [] : planLines(plan))];
     }
-    if (outcome.job !== undefined && outcome.result === null) {
+    if (
+      outcome.job !== undefined &&
+      outcome.job.state !== "done" &&
+      outcome.result === null
+    ) {
       // Started and not waited for (`--no-wait`): how to follow it, since there is no result yet.
+      // A run that ended with no result is done, and is told as done.
       return startedLines(outcome.job.id);
     }
     return doneLines(operation, outcome.result, style, run);

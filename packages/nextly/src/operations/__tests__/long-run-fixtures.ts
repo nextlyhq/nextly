@@ -9,6 +9,7 @@
  */
 import { z } from "zod";
 
+import type { DataRunView } from "../../domains/data/runs/data-runs";
 import {
   defineRunKind,
   RunKindRegistry,
@@ -120,4 +121,39 @@ export function stubKinds(
   kinds.register(stubRunKind(STUB_EXPORT, onStep));
   kinds.register(stubRunKind(STUB_PURGE, onStep));
   return kinds;
+}
+
+/**
+ * A run of the stub export just queued for the jobs runner, whole, as the run record answers it:
+ * for tests that stand in for the record rather than keep runs in a database.
+ */
+export function queuedStubRun(): DataRunView {
+  const at = new Date("2026-12-01T00:00:00.000Z");
+  return {
+    id: "run-1",
+    kind: STUB_EXPORT,
+    state: "queued",
+    stage: "exporting",
+    counts: { items: { done: 0, total: 3 } },
+    position: { at: 0 },
+    input: { items: 3 },
+    step: 0,
+    planDigest: null,
+    startedBy: "u1",
+    onBehalfOf: null,
+    siteRole: null,
+    backupId: null,
+    runsIn: "jobs",
+    runnerId: null,
+    heldUntil: null,
+    cancelRequestedAt: null,
+    error: null,
+    result: null,
+    queuedAt: at,
+    startedAt: null,
+    endedAt: null,
+    updatedAt: at,
+    noRunner: null,
+    runnerStopped: false,
+  };
 }
