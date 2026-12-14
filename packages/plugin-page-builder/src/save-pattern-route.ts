@@ -259,8 +259,8 @@ export async function savePattern(
     };
     return respondMutation(
       judged.refusal === null
-        ? "Nothing was written: this is the saved section it would save."
-        : "Nothing was written: the site would refuse this saved section.",
+        ? "Nothing was written: this is the section it would save."
+        : "Nothing was written: the site would refuse this section.",
       result
     );
   }
@@ -285,7 +285,7 @@ export async function savePattern(
   // plugin collection facade writes post-commit failures into, because a
   // failure is recorded against every collector that is open — so forwarding
   // the facade's own `warnings` beside it would report each of them twice.
-  return respondMutation("Saved to Saved sections.", writtenRow(written.item), {
+  return respondMutation("Saved to Sections.", writtenRow(written.item), {
     status: 201,
   });
 }
@@ -358,7 +358,7 @@ function writtenRow(item: unknown): { id: string } & Record<string, unknown> {
   }
   throw new NextlyError({
     code: "INTERNAL_ERROR",
-    publicMessage: "The saved section was saved but could not be identified.",
+    publicMessage: "The section was saved but could not be identified.",
     logMessage: "createEntry returned no usable id for a saved pattern",
     logContext: { reason: "save-pattern-no-id" },
   });

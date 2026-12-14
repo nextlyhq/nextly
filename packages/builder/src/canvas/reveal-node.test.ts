@@ -13,11 +13,12 @@
 import { INSTANCE_ATTRIBUTE, NODE_ID_ATTRIBUTE } from "@nextlyhq/blocks-react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { revealNode } from "./reveal-node";
+import { JUST_ADDED_ATTRIBUTE, JUST_ADDED_MS, revealNode } from "./reveal-node";
 
 afterEach(() => {
   document.body.innerHTML = "";
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 /** A root holding the given ids, each with a spy where it would scroll. */
@@ -134,5 +135,85 @@ describe("revealNode", () => {
 
     expect(revealNode(document, "a")).toBe(true);
     expect(scrolls.get("a")).toHaveBeenCalled();
+  });
+});
+
+describe("revealNode, outlining a block just added", () => {
+  it("outlines the block with a ring that fades, and takes it off after a moment", () => {
+    vi.useFakeTimers();
+    motionPreference(false);
+    const { root, scrolls } = canvasWith(["a", "b"]);
+    const added = root.children[1];
+
+    expect(revealNode(root, "b", { outline: true })).toBe(true);
+
+    expect(scrolls.get("b")).toHaveBeenCalledWith(
+      expect.objectContaining({ behavior: "smooth" })
+    );
+    expect(added?.getAttribute(JUST_ADDED_ATTRIBUTE)).toBe("fade");
+    // Only the block revealed.
+    expect(root.children[0]?.hasAttribute(JUST_ADDED_ATTRIBUTE)).toBe(false);
+
+    vi.advanceTimersByTime(JUST_ADDED_MS - 1);
+    expect(added?.hasAttribute(JUST_ADDED_ATTRIBUTE)).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(added?.hasAttribute(JUST_ADDED_ATTRIBUTE)).toBe(false);
+  });
+
+  it("holds the ring still, and jumps, for a reader who asked for less motion", () => {
+    vi.useFakeTimers();
+    motionPreference(true);
+    const { root, scrolls } = canvasWith(["a"]);
+    const added = root.children[0];
+
+    revealNode(root, "a", { outline: true });
+
+    expect(scrolls.get("a")).toHaveBeenCalledWith(
+      expect.objectContaining({ behavior: "auto" })
+    );
+    expect(added?.getAttribute(JUST_ADDED_ATTRIBUTE)).toBe("still");
+    // Still brief: the ring is a moment's mark, whatever the motion.
+    vi.advanceTimersByTime(JUST_ADDED_MS);
+    expect(added?.hasAttribute(JUST_ADDED_ATTRIBUTE)).toBe(false);
+  });
+
+  it("starts the moment again when the same block is revealed before it ends", () => {
+    vi.useFakeTimers();
+    motionPreference(false);
+    const { root } = canvasWith(["a"]);
+    const added = root.children[0];
+
+    revealNode(root, "a", { outline: true });
+    vi.advanceTimersByTime(JUST_ADDED_MS - 100);
+    revealNode(root, "a", { outline: true });
+    vi.advanceTimersByTime(200);
+
+    expect(added?.hasAttribute(JUST_ADDED_ATTRIBUTE)).toBe(true);
+  });
+
+  it("marks the block before it scrolls, so the scroll keeps the room the mark gives", () => {
+    // The sheet gives a marked block a scroll margin; a mark set after the
+    // scroll would leave the block flush with the canvas's edge, under the
+    // toolbar drawn above it.
+    motionPreference(false);
+    const { root } = canvasWith(["a"]);
+    const added = root.children[0] as HTMLElement;
+    const markedAtScroll: (string | null)[] = [];
+    added.scrollIntoView = () => {
+      markedAtScroll.push(added.getAttribute(JUST_ADDED_ATTRIBUTE));
+    };
+
+    revealNode(root, "a", { outline: true });
+
+    expect(markedAtScroll).toEqual(["fade"]);
+  });
+
+  it("outlines nothing unless asked", () => {
+    motionPreference(false);
+    const { root } = canvasWith(["a"]);
+
+    revealNode(root, "a");
+
+    expect(root.children[0]?.hasAttribute(JUST_ADDED_ATTRIBUTE)).toBe(false);
   });
 });

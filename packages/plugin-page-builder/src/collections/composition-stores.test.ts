@@ -81,7 +81,7 @@ describe("the composition stores reach a running site", () => {
     // and into `requiredPermission` would look identical on an installation
     // that renamed nothing, and would send readers to a list that does not
     // exist on one that did. Core resolves both; asserted there.
-    expect(entry("Saved sections")?.collection).toBe(PATTERNS_SLUG);
+    expect(entry("Sections")?.collection).toBe(PATTERNS_SLUG);
     expect(entry("Components")?.collection).toBe(COMPONENTS_SLUG);
     expect(entry("Header & footer")?.collection).toBe(LAYOUTS_SLUG);
 
