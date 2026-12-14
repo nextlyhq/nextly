@@ -193,6 +193,26 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/**
+ * Whether a value is a field definition as the schema registry stores one,
+ * which the schema part holds as stored: an object naming its type, read by
+ * the field readers the rest of the site reads its definitions with.
+ */
+function isFieldDefinition(value: unknown): value is FieldConfig {
+  return isRecord(value) && typeof value.type === "string";
+}
+
+/**
+ * The collections a relationship or upload points at, read by the one
+ * policy every reader of a field's targets shares (`linkTargets`); none for
+ * any other field.
+ */
+function targetsOf(value: Record<string, unknown>): string[] {
+  return isRelation(value) && isFieldDefinition(value)
+    ? linkTargets(value)
+    : [];
+}
+
 /** A field definition as JSON, read for what the translation rules read. */
 function structuredOf(
   value: Record<string, unknown> & { readonly type: string }
@@ -285,7 +305,7 @@ function shapeOf(
     // field group's relation is read as the row-backed column it is.
     fractions: value.type === "number" && numberFieldStoresFractions(value),
     relation: relationStorageShape(value, inFieldGroup),
-    relationTo: relation ? linkTargets(value as FieldConfig) : [],
+    relationTo: targetsOf(value),
   };
 }
 
