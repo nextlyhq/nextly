@@ -252,3 +252,23 @@ describe("a line style menu's rarer styles, under More", () => {
     });
   });
 });
+
+describe("a cursor's words", () => {
+  it.each([
+    ["default", "Arrow"],
+    ["pointer", "Pointing hand"],
+    ["wait", "Busy"],
+    ["progress", "Busy, still usable"],
+    ["alias", "Shortcut"],
+    ["no-drop", "Can't drop here"],
+    ["all-scroll", "Scroll any way"],
+    ["col-resize", "Resize columns"],
+    ["row-resize", "Resize rows"],
+    // Read as they are spelled, the rest say what they draw.
+    ["auto", "Auto"],
+    ["not-allowed", "Not allowed"],
+    ["zoom-in", "Zoom in"],
+  ])("reads %s as %s", (keyword, words) => {
+    expect(keywordLabel("cursor", keyword)).toBe(words);
+  });
+});

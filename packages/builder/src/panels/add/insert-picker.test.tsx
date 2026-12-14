@@ -272,7 +272,7 @@ describe("the in-place picker", () => {
     expect(screen.getAllByRole("row")).toHaveLength(2);
     expect(
       screen.getByRole("button", {
-        name: "Browse all blocks and saved sections →",
+        name: "Browse all blocks and sections →",
       })
     ).toBeTruthy();
   });
@@ -432,7 +432,7 @@ describe("the in-place picker", () => {
     openPicker({ target: between, editor: editorOn(null), onBrowseAll });
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Browse all blocks and saved sections →",
+        name: "Browse all blocks and sections →",
       })
     );
     expect(onBrowseAll).toHaveBeenCalledWith(between);

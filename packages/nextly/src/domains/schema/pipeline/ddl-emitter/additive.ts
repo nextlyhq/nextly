@@ -120,6 +120,7 @@ export function emitAdditiveDdl(
     case "rename_column":
     case "drop_column":
     case "drop_table":
+    case "change_column_collation":
       // The set's members as of today. Unreachable behind the guard
       // above; kept so the switch stays exhaustive over Operation.
       return [];

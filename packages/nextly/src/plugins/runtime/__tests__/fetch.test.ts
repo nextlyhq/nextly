@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { NextlyError } from "../../../errors/nextly-error";
 import { hostMatches, judgeIpv4, judgeIpv6 } from "../address-rules";
@@ -937,5 +937,161 @@ describe("ctx.fetch and ports", () => {
     expect(
       await refusalOf(() => createPluginFetch(d)("https://api.example.com/x"))
     ).toBe("outbound-host-not-declared");
+  });
+});
+
+describe("the time limit a manifest declares", () => {
+  // Fake clocks, so a request that takes minutes is judged in milliseconds.
+  // The resolver is what runs slow here: it is the wait `ctx.fetch` bounds
+  // itself, where the socket's wait is the transport's.
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** A resolver that answers after `ms` of the clock, once per call in turn. */
+  function slowResolver(...delays: number[]): PluginFetchDeps["resolve"] {
+    let call = 0;
+    return () =>
+      new Promise(resolve => {
+        const ms = delays[Math.min(call, delays.length - 1)];
+        call += 1;
+        setTimeout(() => resolve([PUBLIC]), ms);
+      });
+  }
+
+  /** How a call ended, and how far into it, by the fake clock. */
+  async function outcome(
+    call: Promise<Response>,
+    advanceMs: number
+  ): Promise<{ result: string; atMs: number }> {
+    const started = Date.now();
+    let ended: { result: string; atMs: number } | undefined;
+    void call.then(
+      response => {
+        ended = {
+          result: `status ${response.status}`,
+          atMs: Date.now() - started,
+        };
+      },
+      (error: unknown) => {
+        const reason = NextlyError.is(error)
+          ? String((error.logContext as { reason?: string }).reason)
+          : error instanceof Error
+            ? error.name
+            : String(error);
+        ended = { result: reason, atMs: Date.now() - started };
+      }
+    );
+    await vi.advanceTimersByTimeAsync(advanceMs);
+    return ended ?? { result: "pending", atMs: advanceMs };
+  }
+
+  /** The deadline each send was handed, as milliseconds from `startedAt`. */
+  function sentDeadlines(d: PluginFetchDeps, startedAt: number): number[] {
+    return (d.send as ReturnType<typeof vi.fn>).mock.calls.map(
+      call => (call[0] as SendArgs).deadlineAt - startedAt
+    );
+  }
+
+  it("gives a request 30 seconds when the manifest declares no limit", async () => {
+    vi.useFakeTimers();
+    const startedAt = Date.now();
+    const quick = deps({ resolve: slowResolver(29_000) });
+    expect(
+      await outcome(
+        createPluginFetch(quick)("https://api.example.com/x"),
+        40_000
+      )
+    ).toEqual({ result: "status 200", atMs: 29_000 });
+    expect(sentDeadlines(quick, startedAt)).toEqual([30_000]);
+
+    const slow = deps({ resolve: slowResolver(31_000) });
+    expect(
+      await outcome(
+        createPluginFetch(slow)("https://api.example.com/x"),
+        40_000
+      )
+    ).toEqual({ result: "outbound-deadline-exceeded", atMs: 30_000 });
+  });
+
+  it("lets a request run past 30 seconds under a declared 120", async () => {
+    vi.useFakeTimers();
+    const startedAt = Date.now();
+    const d = deps({ resolve: slowResolver(60_000), timeoutSeconds: 120 });
+    expect(
+      await outcome(createPluginFetch(d)("https://api.example.com/x"), 130_000)
+    ).toEqual({ result: "status 200", atMs: 60_000 });
+    // The transport bounds the socket by the same deadline.
+    expect(sentDeadlines(d, startedAt)).toEqual([120_000]);
+  });
+
+  it("still stops a request at the declared limit", async () => {
+    vi.useFakeTimers();
+    const d = deps({ resolve: slowResolver(121_000), timeoutSeconds: 120 });
+    expect(
+      await outcome(createPluginFetch(d)("https://api.example.com/x"), 130_000)
+    ).toEqual({ result: "outbound-deadline-exceeded", atMs: 120_000 });
+  });
+
+  it("lets the caller's own signal cut a declared limit shorter", async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    const d = deps({ resolve: slowResolver(100_000), timeoutSeconds: 120 });
+    const call = createPluginFetch(d)("https://api.example.com/x", {
+      signal: controller.signal,
+    });
+    // Past the 30-second default and short of the declared 120: what ends
+    // the call is the caller's cancellation, not either limit.
+    setTimeout(() => controller.abort(), 45_000);
+    expect(await outcome(call, 130_000)).toEqual({
+      result: "AbortError",
+      atMs: 45_000,
+    });
+  });
+
+  it("spends one declared budget across every redirect hop", async () => {
+    vi.useFakeTimers();
+    const redirectOnce = () => {
+      let sent = 0;
+      return vi.fn(async () => {
+        sent += 1;
+        return sent === 1
+          ? new Response(null, {
+              status: 302,
+              headers: { location: "https://api.example.com/next" },
+            })
+          : new Response("ok", { status: 200 });
+      });
+    };
+
+    // 70 + 40 seconds fits in 120: both hops are sent, and the second is
+    // handed the deadline the first was, not a new one.
+    const startedAt = Date.now();
+    const fits = deps({
+      resolve: slowResolver(70_000, 40_000),
+      send: redirectOnce(),
+      timeoutSeconds: 120,
+    });
+    expect(
+      await outcome(
+        createPluginFetch(fits)("https://api.example.com/x"),
+        130_000
+      )
+    ).toEqual({ result: "status 200", atMs: 110_000 });
+    expect(sentDeadlines(fits, startedAt)).toEqual([120_000, 120_000]);
+
+    // 100 + 30 seconds does not: each hop alone is under 120, so a budget
+    // reset per hop would let it through. It stops at 120 from the start.
+    const over = deps({
+      resolve: slowResolver(100_000, 30_000),
+      send: redirectOnce(),
+      timeoutSeconds: 120,
+    });
+    expect(
+      await outcome(
+        createPluginFetch(over)("https://api.example.com/x"),
+        200_000
+      )
+    ).toEqual({ result: "outbound-deadline-exceeded", atMs: 120_000 });
   });
 });

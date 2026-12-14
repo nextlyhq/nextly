@@ -412,8 +412,7 @@ export interface CollectionAdminOptions {
    * entry, and for an entry opened in a language other than the default.
    *
    * Without it, an entry opens in a view that asks to open first for the
-   * collection's main field (the first top-level field that is not hidden,
-   * not the title and not `slug`), and in the form otherwise.
+   * collection's main field (see `mainField`), and in the form otherwise.
    *
    * A path no view answers, or a field-type view whose field type is not
    * among the collection's top-level fields, stops the boot.
@@ -424,6 +423,25 @@ export interface CollectionAdminOptions {
    * ```
    */
   opensIn?: string;
+
+  /**
+   * @experimental The field the collection's entries open on, by name, where
+   * it has more than one field a document view asks to open first for (two
+   * Page Builder fields, say).
+   *
+   * Such a view opens an entry on its field wherever the field sits among the
+   * top-level fields, an unnamed group's included. With one such field there
+   * is nothing to choose; with several, the collection names one here, and
+   * the boot refuses one that names none, naming its fields, rather than
+   * open whichever comes first. A name that is not one of those fields (shown
+   * and at the top level) stops the boot too.
+   *
+   * @example
+   * ```typescript
+   * admin: { mainField: "body" }
+   * ```
+   */
+  mainField?: string;
 
   /**
    * Icon identifier for the collection.

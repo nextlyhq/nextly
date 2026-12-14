@@ -107,6 +107,7 @@ import {
   createApiKeysNamespace,
   createFilesNamespace,
   createContentEventsNamespace,
+  createTrashNamespace,
   createJobsNamespace,
   createNoticesNamespace,
   createTranslationsNamespace,
@@ -130,6 +131,8 @@ import {
   type ApiKeysNamespace,
   type FilesNamespace,
   type ContentEventsNamespace,
+  type TrashNamespace,
+  type TrashRestoreArgs,
   type JobsNamespace,
   type NoticesNamespace,
   type TranslationsNamespace,
@@ -353,6 +356,8 @@ export class Nextly implements NextlyContext {
   public readonly principals: NextlyPrincipals;
   /** @experimental A collection's private files: the checked download. */
   public readonly files: FilesNamespace;
+  /** @experimental Deleted entries: list, restore, empty. */
+  public readonly trash: TrashNamespace;
 
   /**
    * Create a new Nextly instance.
@@ -457,6 +462,10 @@ export class Nextly implements NextlyContext {
     );
     this.workflows = withLanguagesPinned(
       createWorkflowsNamespace(this),
+      this.defaultConfig
+    );
+    this.trash = withLanguagesPinned(
+      createTrashNamespace(this),
       this.defaultConfig
     );
     this.principals = createNextlyPrincipals();
@@ -1376,6 +1385,13 @@ export const nextly = {
     list: async args =>
       (await requireNextlyOnceStarted()).contentEvents.list(args),
   } satisfies ContentEventsNamespace,
+
+  trash: {
+    list: async args => (await requireNextlyOnceStarted()).trash.list(args),
+    restore: async <A extends TrashRestoreArgs>(args: A) =>
+      (await requireNextlyOnceStarted()).trash.restore(args),
+    empty: async args => (await requireNextlyOnceStarted()).trash.empty(args),
+  } satisfies TrashNamespace,
 
   // Checked against the namespace's own type, so a method added there and
   // not delegated here is a compile error rather than a gap a caller finds.

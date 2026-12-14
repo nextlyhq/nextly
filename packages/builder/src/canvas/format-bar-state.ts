@@ -1,15 +1,16 @@
 /**
- * What the floating format bar shows, and what it acts on: the one passage
- * being edited in the shared rich-text editor, while that passage is one the
- * bar serves.
+ * What the text buttons show, and what they act on: the one passage being
+ * edited in the shared rich-text editor, while that passage is one they
+ * serve. The buttons are drawn in the block's own toolbar while the passage
+ * is open (`block-toolbar.tsx`), so an author meets one bar while typing.
  *
  * ONE store for the admin, because there is one editor: a caret is in one
- * place, so at most one passage has a bar. The surface that opens a passage
- * publishes it here; the bar, drawn over the canvas, reads it. Neither holds
- * the other.
+ * place, so at most one passage is served. The surface that opens a passage
+ * publishes it here; the block toolbar, drawn over the canvas, reads it.
+ * Neither holds the other.
  *
  * Plain state and a subscription, no React, so the rules are asserted without
- * a browser and the bar reads it with `useSyncExternalStore`.
+ * a browser and the toolbar reads it with `useSyncExternalStore`.
  *
  * @module format-bar-state
  */
@@ -19,6 +20,7 @@ import type { BlockDocument } from "@nextlyhq/blocks-engine";
 import type { Rect } from "../geometry";
 
 import { overlaps } from "./canvas-tab-places";
+import type { BarPlacement } from "./toolbar-beneath";
 
 /**
  * A block the bar makes the one the caret is in: a heading, a list or a
@@ -40,6 +42,7 @@ export type FormatAction =
   | "bold"
   | "italic"
   | "link"
+  | "clear"
   | FormatBlockAction
   | "turnInto";
 
@@ -57,28 +60,34 @@ export function isBlockAction(
 }
 
 /**
- * What the bar offers a Text: bold, italic, a link, and "Turn into".
+ * What the bar offers a Text: bold, italic, a link, Clear formatting, and
+ * "Turn into".
  *
  * Configured per block rather than drawn as one fixed row, so a passage that
  * holds more (headings, lists) is offered more by the same bar. "Turn into"
  * keeps its place in the list and is drawn only once a host can turn a block
- * into another.
+ * into another. Clear formatting ends the word formats, so it comes after
+ * them and before the blocks: it takes off the first group and leaves the
+ * second.
  */
 export const TEXT_FORMAT_ACTIONS: readonly FormatAction[] = [
   "bold",
   "italic",
   "link",
+  "clear",
   "turnInto",
 ];
 
 /**
- * What the bar offers a whole passage, as a Rich text holds: a Text's marks
- * and link, then H2, H3, bullets, numbers and quote, then "Turn into".
+ * What the bar offers a whole passage, as a Rich text holds: a Text's marks,
+ * link and Clear formatting, then H2, H3, bullets, numbers and quote, then
+ * "Turn into".
  */
 export const RICH_TEXT_FORMAT_ACTIONS: readonly FormatAction[] = [
   "bold",
   "italic",
   "link",
+  "clear",
   "h2",
   "h3",
   "bullet",
@@ -109,6 +118,11 @@ export interface FormatSession {
    * offered for a whole passage only.
    */
   block?(kind: FormatBlockAction): void;
+  /**
+   * Take every word format off the selected words, keeping links and blocks;
+   * offered where the editor has it.
+   */
+  clearFormatting?(): void;
   selection(): FormatSelection | undefined;
   /** Put the caret back in the passage, where it was. */
   focus(): void;
@@ -116,7 +130,7 @@ export interface FormatSession {
 
 /** The passage the bar serves. */
 export interface FormatTarget {
-  /** The element being edited, which the bar is placed against. */
+  /** The element being edited, which the toolbar keeps clear of. */
   readonly element: HTMLElement;
   readonly session: FormatSession;
   readonly actions: readonly FormatAction[];
@@ -143,9 +157,15 @@ export interface FormatTurnInto {
 export interface FormatBarSnapshot {
   readonly target: FormatTarget | null;
   readonly selection: FormatSelection | null;
-  /** The address field is open, by the Link button or ⌘K. */
+  /**
+   * The address field is open, by the Link button or ⌘K. Only while the
+   * passage's text controls are drawn ({@link FormatBarStore.drawn}).
+   */
   readonly linking: boolean;
-  /** The "Turn into" choices are open, by the Turn into button. */
+  /**
+   * The "Turn into" choices are open, by the Turn into button. Only while
+   * the passage's text controls are drawn.
+   */
   readonly turning: boolean;
   /** A change (a paste) lost what the passage cannot hold. */
   readonly dropped: boolean;
@@ -171,8 +191,17 @@ export interface FormatBarStore {
   /** Stop serving this passage; a later one already served is kept. */
   readonly close: (element: HTMLElement) => void;
   readonly selected: (selection: FormatSelection) => void;
+  /** Open the address field; refused while no text controls are drawn. */
   readonly setLinking: (open: boolean) => void;
+  /** Open the "Turn into" choices; refused as the address field is. */
   readonly setTurning: (open: boolean) => void;
+  /**
+   * Say the text controls for the passage `element` are drawn, answering the
+   * way to say they no longer are. The address field and the choices open
+   * only while some are, so a field asked for where none can be drawn is not
+   * left open to appear later; and they close when the last is taken away.
+   */
+  readonly drawn: (element: HTMLElement) => () => void;
   readonly setDropped: (dropped: boolean) => void;
   readonly requestFocus: () => void;
   /**
@@ -189,6 +218,10 @@ export function createFormatBarStore(): FormatBarStore {
   let snapshot = EMPTY;
   let focusHeld = false;
   const listeners = new Set<() => void>();
+  // How many surfaces draw the text controls, by the passage they draw for.
+  const drawing = new Map<HTMLElement, number>();
+  const shown = (): boolean =>
+    snapshot.target !== null && (drawing.get(snapshot.target.element) ?? 0) > 0;
   const set = (next: Partial<FormatBarSnapshot>): void => {
     snapshot = { ...snapshot, ...next };
     for (const listener of [...listeners]) listener();
@@ -216,11 +249,31 @@ export function createFormatBarStore(): FormatBarStore {
     },
     setLinking: linking => {
       if (snapshot.target === null || snapshot.linking === linking) return;
+      if (linking && !shown()) return;
       set({ linking });
     },
     setTurning: turning => {
       if (snapshot.target === null || snapshot.turning === turning) return;
+      if (turning && !shown()) return;
       set({ turning });
+    },
+    drawn: element => {
+      drawing.set(element, (drawing.get(element) ?? 0) + 1);
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        const left = (drawing.get(element) ?? 1) - 1;
+        if (left > 0) {
+          drawing.set(element, left);
+          return;
+        }
+        drawing.delete(element);
+        const open = snapshot.linking || snapshot.turning;
+        if (snapshot.target?.element === element && open) {
+          set({ linking: false, turning: false });
+        }
+      };
     },
     setDropped: dropped => {
       if (snapshot.target === null || snapshot.dropped === dropped) return;
@@ -241,61 +294,73 @@ export function createFormatBarStore(): FormatBarStore {
 export const formatBar: FormatBarStore = createFormatBarStore();
 
 /**
- * Whether the bar is shown: words are selected, or the address field or the
- * "Turn into" choices are open, or the bar holds the focus.
- */
-export function formatBarShown(state: FormatBarSnapshot): boolean {
-  if (state.target === null) return false;
-  return state.linking || state.turning || state.selection?.collapsed === false;
-}
-
-/**
- * Where the format bar goes, in the overlay's coordinates: the first of these
- * places that is on screen and covers neither the block bar nor the selected
- * words.
+ * Where the block toolbar goes while it holds the text buttons, in the
+ * overlay's coordinates: never over the words being edited, so the bar an
+ * author types under covers neither the line being edited nor the line below
+ * it, on a block's first line included.
  *
- * 1. Just above the words, where an author looks for it.
- * 2. Just below them, where there is no room above or the block bar is there.
- * 3. Just above, then just below, the block bar, for the case where the block
- *    bar sits over or right beside the words and takes both of those.
+ * 1. Where the toolbar goes anyway (`placed`), when that is above the block:
+ *    clear of all of its text.
+ * 2. Just below the block, where that is on screen: the toolbar would
+ *    otherwise sit inside the block, over its first line, or pinned to the
+ *    screen's top over its text. Below the block covers the next block, which
+ *    is not being edited, as a block toolbar flips below its block where
+ *    there is no room above.
+ * 3. Where the toolbar goes anyway, inside or pinned, when that is clear of
+ *    the words: a block taller than the screen.
+ * 4. Just above the words, over the passage's earlier lines, where that is
+ *    on screen: never below them, over the next line.
+ * 5. Pinned to the foot of the screen, where that is clear of the words: a
+ *    block taller than the screen whose first lines are edited at its top.
  *
- * Every place keeps the bar's left edge at the words', held inside the
- * canvas. One of the two below is always clear: below the words is clear of
- * them, and where it meets the block bar, the block bar ends below the words,
- * so below the block bar is clear of both. Below the words stays the answer
- * should none be, as it covers no selected word.
+ * Should none be, the words fill the screen, and the toolbar is pinned to
+ * whichever end of it is farther from where they start, so it stays on
+ * screen. The left edge is the one the toolbar would have anyway.
  *
  * Kept apart from the measuring so the choice is tested without a layout.
  *
- * @param words - the selected words' box
- * @param bar - the format bar's size
- * @param width - the canvas's width, which the bar is kept inside
- * @param blockBar - the block bar's box, where it is drawn
- * @param gap - how far the bar sits from what it steps clear of
+ * @param placed - where the toolbar would go with no text edited
+ * @param block - the selected block's box
+ * @param words - the words being edited: the selection, or the passage
+ * @param bar - the toolbar's size
+ * @param screen - the part of the canvas on screen, top and bottom
+ * @param gap - how far the toolbar sits from what it steps clear of
  */
-export function formatBarPlace(
+export function textToolbarPlace(
+  placed: BarPlacement,
+  block: Rect,
   words: Rect,
   bar: { readonly width: number; readonly height: number },
-  width: number,
-  blockBar: Rect | undefined,
+  screen: { readonly top: number; readonly bottom: number },
   gap: number
-): { readonly x: number; readonly y: number } {
-  const x = Math.max(0, Math.min(words.x, width - bar.width));
-  const below = words.y + words.height + gap;
-  const tops = [
-    words.y - bar.height - gap,
-    below,
-    ...(blockBar === undefined
-      ? []
-      : [blockBar.y - bar.height - gap, blockBar.y + blockBar.height + gap]),
-  ];
-  const clear = tops.find(y => {
-    if (y < 0) return false;
-    const box = { x, y, ...bar };
-    return (
-      !overlaps(box, words) &&
-      (blockBar === undefined || !overlaps(box, blockBar))
-    );
-  });
-  return { x, y: clear ?? below };
+): BarPlacement {
+  const clear = (y: number): boolean =>
+    !overlaps({ x: placed.x, y, ...bar }, words);
+  const onScreen = (y: number): boolean =>
+    y >= screen.top && y + bar.height <= screen.bottom;
+  const below: BarPlacement = {
+    x: placed.x,
+    y: block.y + block.height + gap,
+    side: "below",
+  };
+  if (placed.side === "above" && clear(placed.y)) return placed;
+  if (onScreen(below.y)) return below;
+  if (placed.side !== "below" && clear(placed.y)) return placed;
+  const overWords = words.y - bar.height - gap;
+  if (onScreen(overWords) && clear(overWords)) {
+    return { x: placed.x, y: overWords, side: "inside" };
+  }
+  const foot: BarPlacement = {
+    x: placed.x,
+    y: screen.bottom - bar.height - gap,
+    side: "pinned",
+  };
+  if (clear(foot.y)) return foot;
+  const head: BarPlacement = {
+    x: placed.x,
+    y: screen.top + gap,
+    side: "pinned",
+  };
+  const start = Math.max(words.y, screen.top);
+  return start - screen.top < screen.bottom - start ? foot : head;
 }

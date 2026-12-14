@@ -19,7 +19,7 @@ import {
   resolvedCollectionView,
   type PluginRouteContext,
 } from "@nextlyhq/plugin-sdk";
-import { slugify } from "nextly";
+import { slugify } from "@nextlyhq/plugin-sdk/routing";
 import { requireNextly } from "nextly/runtime";
 import { z } from "nextly/zod";
 
@@ -276,11 +276,12 @@ export function storedPageReadOf(
 /**
  * A slug from the title, with a random suffix so two rows named alike never
  * collide on the unique column; a title `slugify` cannot spell yields the
- * suffix alone.
+ * suffix alone. An identity rather than an address, so it keeps the
+ * Latin-only rule (`letters: "latin"`) it has always had.
  */
 export function derivedSlug(title: string): string {
   const suffix = crypto.randomUUID().slice(0, 8);
-  const derived = slugify(title);
+  const derived = slugify(title, { letters: "latin" });
   return derived === "" ? `component-${suffix}` : `${derived}-${suffix}`;
 }
 

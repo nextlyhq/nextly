@@ -4,6 +4,7 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
+import { z as zodV3 } from "zod/v3";
 
 import { recordedAITasks } from "../../../domains/ai/ai-task-list";
 import { apiKeyScope } from "../../../auth/authenticated-scope";
@@ -226,6 +227,129 @@ describe("a start refuses", () => {
         ])
       )
     ).toBeUndefined();
+  });
+});
+
+/** A shape whose lazy part builds a new schema each time it is read. */
+function rebuiltEachTime(): z.ZodType {
+  return z.object({
+    name: z.string(),
+    child: z.lazy(() => rebuiltEachTime()).optional(),
+  });
+}
+
+describe("a start refuses a task it cannot describe to a provider", () => {
+  it.each([
+    ["a lazy part that rebuilds itself", "input", { input: rebuiltEachTime() }],
+    [
+      "two parts that share one schema id",
+      "output",
+      {
+        output: z.object({
+          a: z.string().meta({ id: "shared" }),
+          b: z.number().meta({ id: "shared" }),
+        }),
+      },
+    ],
+    [
+      "a zod 3 schema",
+      "input",
+      { input: zodV3.object({ image: zodV3.string() }) as never },
+    ],
+  ])(
+    "with %s, naming the plugin, the task and the shape",
+    (_what, shape, over) => {
+      expect(
+        refusalOf(() =>
+          collectAITasks([
+            plugin("@test/media", [task(over as Partial<AITaskDeclaration>)]),
+          ])
+        )
+      ).toEqual({
+        reason: "ai-task-shape-undescribable",
+        plugin: "@test/media",
+        task: "alt-text",
+        shape,
+      });
+    }
+  );
+
+  it("and so never registers it, nor any task of that start", () => {
+    start([plugin("@test/seo", [task({ name: "caption" })])]);
+    expect(() =>
+      start([
+        plugin("@test/seo", [task({ name: "caption" })]),
+        plugin("@test/media", [task({ input: rebuiltEachTime() })]),
+      ])
+    ).toThrow();
+    // The refused start recorded nothing over the last one.
+    expect(registeredAITask("@test/media", "alt-text")).toBeUndefined();
+    expect(recordedAITasks().map(t => `${t.owner}/${t.name}`)).toEqual([
+      "@test/seo/caption",
+    ]);
+  });
+});
+
+describe("a start refuses a task whose declaration is malformed", () => {
+  it.each([
+    ["a version of 0", { version: 0 }, "ai-task-bad-version"],
+    ["a fractional version", { version: 1.5 }, "ai-task-bad-version"],
+    [
+      "a version that is text",
+      { version: "1" as never },
+      "ai-task-bad-version",
+    ],
+    [
+      "no instructions",
+      { instructions: undefined as never },
+      "ai-task-no-instructions",
+    ],
+    ["blank instructions", { instructions: "  " }, "ai-task-no-instructions"],
+    ["reads that are text", { reads: "image" as never }, "ai-task-bad-reads"],
+    ["reads holding a number", { reads: [1] as never }, "ai-task-bad-reads"],
+    [
+      "a result target it can't have",
+      { resultGoesTo: "publish" as never },
+      "ai-task-bad-result-target",
+    ],
+  ])("with %s, naming the plugin and the task", (_what, over, reason) => {
+    expect(
+      refusalOf(() =>
+        collectAITasks([
+          plugin("@test/media", [task(over as Partial<AITaskDeclaration>)]),
+        ])
+      )
+    ).toEqual({ reason, plugin: "@test/media", task: "alt-text" });
+  });
+});
+
+describe("what a start tells a provider of each task", () => {
+  it("is described once, frozen, on the registered task, with its abilities as declared", () => {
+    start([
+      plugin("@test/media", [
+        task({
+          abilities: { imageInput: true },
+          reads: ["image"],
+          cacheable: true,
+        }),
+      ]),
+    ]);
+    const described = registeredAITask(
+      "@test/media",
+      "alt-text"
+    )?.providerDeclaration;
+    expect(described).toMatchObject({
+      version: 1,
+      instructions: "Describe the image in one sentence.",
+      reads: ["image"],
+      resultGoesTo: "suggestion",
+      cacheable: true,
+      abilities: { imageInput: true, structuredOutput: false },
+    });
+    expect(Object.isFrozen(described)).toBe(true);
+    expect(Object.isFrozen(described?.abilities)).toBe(true);
+    expect(Object.isFrozen(described?.reads)).toBe(true);
+    expect(Object.isFrozen(described?.input)).toBe(true);
   });
 });
 

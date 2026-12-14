@@ -25,6 +25,8 @@ const NOTES = {
 };
 
 let mayUpdate = true;
+/** The collection the list is drawn for, as each test sets it. */
+let collection: Record<string, unknown> = NOTES;
 
 vi.mock("@admin/hooks/queries", () => ({
   useEntries: () => ({
@@ -47,7 +49,7 @@ vi.mock("@admin/hooks/queries", () => ({
 }));
 vi.mock("@admin/hooks/queries/useCollections", () => ({
   useEveryNavCollection: () => ({ data: undefined }),
-  useCollection: () => ({ data: NOTES, isLoading: false }),
+  useCollection: () => ({ data: collection, isLoading: false }),
 }));
 vi.mock("@admin/hooks/useCan", () => ({ useCan: () => true }));
 vi.mock("@admin/hooks/useCurrentUserPermissions", async importOriginal => {
@@ -79,6 +81,7 @@ vi.mock("@admin/context/providers/BrandingProvider", async importOriginal => {
               fieldType: "blocks",
               path: "builder",
               component: "@acme/builder#View",
+              opensFirst: "mainField",
             },
           ],
         },
@@ -104,6 +107,7 @@ const table = () =>
 
 beforeEach(() => {
   mayUpdate = true;
+  collection = NOTES;
   vi.mocked(navigateTo).mockClear();
 });
 
@@ -122,6 +126,15 @@ describe("EntryList — where a row opens", () => {
     await user.click(table().getByRole("button", { name: /^Actions for / }));
     await user.click(await screen.findByRole("menuitem", { name: "Edit" }));
     expect(navigateTo).toHaveBeenCalledWith(
+      "/admin/collections/notes/n1/builder?field=sections"
+    );
+  });
+
+  it("links a row to the view that opens first, though the blocks field is the last one and the collection says nothing", () => {
+    collection = { ...NOTES, admin: { useAsTitle: "title" } };
+    renderWithProviders(<EntryList collectionSlug="notes" />);
+    expect(table().getByRole("link", { name: "First note" })).toHaveAttribute(
+      "href",
       "/admin/collections/notes/n1/builder?field=sections"
     );
   });
