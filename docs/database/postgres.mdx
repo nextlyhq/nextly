@@ -207,7 +207,7 @@ Serverless functions open many short-lived connections, so providers put a conne
 | [Supabase](https://supabase.com/docs/guides/database/connecting-to-postgres) | The transaction pooler on port 6543, which Supabase recommends "for serverless and edge functions". | The direct connection, `db.<project-ref>.supabase.co:5432`. It is IPv6 unless the project has the IPv4 add-on; from an IPv4-only network, Supabase points to the session pooler (port 5432 on the pooler host) instead. |
 | Your own [PgBouncer](https://www.pgbouncer.org/config.html) | `pool_mode = transaction`. | The PostgreSQL server itself. |
 
-Point `DATABASE_URL` at the pooled connection for the app, and at the direct connection for `nextly migrate`. The adapter's connect, its queries and its transactions work in transaction mode: a transaction's own settings use `SET LOCAL`, and the adapter names no prepared statements.
+Point `DATABASE_URL` at the pooled connection for the app, and `DATABASE_URL_UNPOOLED` at the direct connection: every `nextly` command, `nextly migrate` among them, connects with it (Supabase's Vercel integration sets the pair as `POSTGRES_URL` and `POSTGRES_URL_NON_POOLING`). The adapter's connect, its queries and its transactions work in transaction mode: a transaction's own settings use `SET LOCAL`, and the adapter names no prepared statements.
 
 ### What the adapter sends at connect
 

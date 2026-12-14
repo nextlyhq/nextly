@@ -53,6 +53,7 @@ expectTypeOf<OptionalKeys<OperationDefinition>>().toEqualTypeOf<
   | "toolNameAliases"
   | "docs"
   | "printsSecret"
+  | "personOnly"
   | "content"
   | "positional"
   | "plan"

@@ -7,10 +7,9 @@
  * `checkPluginPackageDeclaration`, and each difference is named.
  *
  * Only what the definition can say is compared. The databases, companion
- * packages, env vars, files, the live switch, the content a plugin reads and
- * writes, its public addresses and the steps before removing it have no
- * counterpart in a definition, so the declaration is the only place they are
- * said.
+ * packages, env vars, files, the content a plugin reads and writes, its
+ * public addresses and the steps before removing it have no counterpart in a
+ * definition, so the declaration is the only place they are said.
  *
  * @module plugins/declaration/compare
  */
@@ -18,9 +17,15 @@ import { isContentTypeScope } from "../content-type-scope";
 import { pluginCollectionSlugs } from "../plugin-admin-meta";
 import type { PluginDefinition } from "../plugin-context";
 import { manifestSummary } from "../plugin-introspection";
+import { resolvedPagePlace } from "../plugin-landing";
+import { pluginAdminSlug } from "../plugin-slug";
 import { DEFAULT_TIMEOUT_SECONDS } from "../runtime/outbound-timeout";
 
-import type { PluginContentTarget, PluginPackageDeclaration } from "./format";
+import type {
+  PluginContentTarget,
+  PluginPackageAdmin,
+  PluginPackageDeclaration,
+} from "./format";
 
 /** @experimental Which part of a declaration disagrees with the definition. */
 export type PluginDeclarationDifferenceKind =
@@ -35,7 +40,13 @@ export type PluginDeclarationDifferenceKind =
   | "steps"
   | "commands"
   | "agent-tools"
-  | "sends-email";
+  | "sends-email"
+  | "admin-pages"
+  | "main-page"
+  | "settings-page"
+  | "setup-page"
+  | "icon"
+  | "tint";
 
 /** @experimental One way a declaration and a definition disagree, in plain words. */
 export interface PluginDeclarationDifference {
@@ -334,12 +345,185 @@ function compareSendsEmail(
   ];
 }
 
+/** A page's path as both sides compare it: without the slashes it may start with. */
+function pagePath(path: string): string {
+  return path.replace(/^\/+/, "");
+}
+
+/** Where a page appears, in the words a difference names it by. */
+function placeWords(place: string | undefined): string {
+  return place === undefined ? "no place" : `"${place}"`;
+}
+
+/**
+ * The differences in the admin pages the plugin adds and where each appears:
+ * a page only one side has, and a page the two put in different places. The
+ * definition's place is read as the admin draws it (`resolvedPagePlace`),
+ * with no site override, so a page that names no place matches a declared
+ * page that names none.
+ */
+function compareAdminPages(
+  declared: PluginPackageAdmin,
+  definition: PluginDefinition
+): PluginDeclarationDifference[] {
+  const pages = definition.contributes?.admin?.pages ?? [];
+  const defined = new Map<string, string | undefined>();
+  for (const page of pages) {
+    const resolved = resolvedPagePlace(definition, page, undefined);
+    defined.set(
+      pagePath(page.path),
+      resolved.named ? resolved.place : undefined
+    );
+  }
+  const declaredPages = declared.pages ?? [];
+  const differences = compareNames(
+    "admin-pages",
+    "admin page",
+    declaredPages.map(page => page.path),
+    [...defined.keys()]
+  );
+  for (const page of declaredPages) {
+    if (!defined.has(page.path)) continue;
+    const place = defined.get(page.path);
+    if (page.place === place) continue;
+    differences.push({
+      kind: "admin-pages",
+      message: `The declaration puts the admin page "${page.path}" in ${placeWords(page.place)}, and the plugin's definition puts it in ${placeWords(place)}.`,
+    });
+  }
+  return differences;
+}
+
+/**
+ * One of the plugin's own pages or collections as both sides name it: the
+ * declaration by a page's path or `{ collection }`, the definition by the
+ * admin address its `landing` or `settingsPage` gives (a query or hash
+ * dropped). An address naming neither is kept as written, so a difference
+ * quotes it.
+ */
+function destinationWords(
+  value: string | { collection: string } | undefined
+): string | undefined {
+  if (value === undefined) return undefined;
+  return typeof value === "string"
+    ? `the page "${value}"`
+    : `the collection "${value.collection}"`;
+}
+
+/** A definition's admin address as `destinationWords` names it. */
+function definedDestination(
+  definition: PluginDefinition,
+  href: unknown
+): string | undefined {
+  if (href === undefined) return undefined;
+  // A definition written in JavaScript is not held to its types: a value
+  // that is not text is named by its kind.
+  if (typeof href !== "string") return `a ${typeof href}`;
+  const [path = ""] = href.split(/[?#]/, 1);
+  const pagesBase = `/admin/plugins/${pluginAdminSlug(definition.name)}/`;
+  if (path.startsWith(pagesBase)) {
+    return destinationWords(pagePath(path.slice(pagesBase.length)));
+  }
+  const collectionsBase = "/admin/collections/";
+  if (path.startsWith(collectionsBase)) {
+    const [slug = ""] = path.slice(collectionsBase.length).split("/", 1);
+    return destinationWords({ collection: slug });
+  }
+  return `"${href}"`;
+}
+
+/**
+ * Whether the two sides mark the same page (or collection) for one role:
+ * `declaredKey` in the declaration's `admin`, `definedKey` in the definition.
+ */
+function compareMark(
+  kind: PluginDeclarationDifferenceKind,
+  what: string,
+  declaredKey: string,
+  definedKey: string,
+  declared: string | undefined,
+  defined: string | undefined
+): PluginDeclarationDifference[] {
+  if (declared === defined) return [];
+  return [
+    {
+      kind,
+      message: `For the plugin's ${what}, the declaration's admin.${declaredKey} names ${declared ?? "nothing"}, and its definition's ${definedKey} names ${defined ?? "nothing"}.`,
+    },
+  ];
+}
+
+/**
+ * Whether the two sides give the same value for one of the plugin's looks,
+ * its icon or its tint. A definition written in JavaScript is not held to its
+ * types, so a value that is not text reads as none.
+ */
+function compareLook(
+  kind: "icon" | "tint",
+  declared: string | undefined,
+  definedValue: unknown
+): PluginDeclarationDifference[] {
+  const defined = typeof definedValue === "string" ? definedValue : undefined;
+  if (declared === defined) return [];
+  const words = (value: string | undefined) =>
+    value === undefined ? "none" : `"${value}"`;
+  return [
+    {
+      kind,
+      message: `The declaration's admin.${kind} is ${words(declared)}, and the plugin's definition's admin.appearance.${kind} is ${words(defined)}.`,
+    },
+  ];
+}
+
+/**
+ * The differences in where the plugin shows in the admin: its pages and
+ * their places, its main, settings and setup pages, its icon and its tint.
+ */
+function compareAdmin(
+  declaration: PluginPackageDeclaration,
+  definition: PluginDefinition
+): PluginDeclarationDifference[] {
+  const declared = declaration.admin ?? {};
+  const admin = definition.admin;
+  return [
+    ...compareAdminPages(declared, definition),
+    ...compareMark(
+      "main-page",
+      "main page",
+      "main",
+      "admin.landing",
+      destinationWords(declared.main),
+      definedDestination(definition, admin?.landing)
+    ),
+    ...compareMark(
+      "settings-page",
+      "settings page",
+      "settings",
+      "admin.settingsPage",
+      destinationWords(declared.settings),
+      definedDestination(definition, admin?.settingsPage)
+    ),
+    ...compareMark(
+      "setup-page",
+      "setup page",
+      "setup",
+      "admin.setup.page",
+      destinationWords(declared.setup),
+      definedDestination(definition, admin?.setup?.page)
+    ),
+    ...compareLook("icon", declared.icon, admin?.appearance?.icon),
+    ...compareLook("tint", declared.tint, admin?.appearance?.tint),
+  ];
+}
+
 /**
  * @experimental Every way `declaration` disagrees with `definition`, the
  * plugin's own definition: its Nextly range, the plugins it requires or works
  * with, what it may access, its tables, collections and Singles, the content
  * types it extends, its install and uninstall steps, the commands and agent
- * tools it registers, and whether it sends email. Empty when they agree.
+ * tools it registers, whether it sends email, and where it shows in the
+ * admin (its pages and their places, its main, settings and setup pages, its
+ * icon and its tint). Empty when they agree.
  *
  * Names are compared as the plugin declares them, before a site renames
  * anything.
@@ -416,7 +600,8 @@ export function comparePluginPackageDeclaration(
       declaration.agentTools ?? [],
       operations.agentTools
     ),
-    ...compareSendsEmail(declaration, definition)
+    ...compareSendsEmail(declaration, definition),
+    ...compareAdmin(declaration, definition)
   );
 
   return differences;

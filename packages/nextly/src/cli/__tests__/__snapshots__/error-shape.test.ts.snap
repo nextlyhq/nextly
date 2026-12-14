@@ -905,7 +905,7 @@ exports[`each code, as a command ends with it > DATABASE_UNREACHABLE 1`] = `
 
 exports[`each code, as a command ends with it > DATABASE_URL_MISSING 1`] = `
 "✗ \`DATABASE_URL\` is not set, so there is no database to use.
-  Why:  The command reads the database from \`DATABASE_URL\`, in the environment or the project's \`.env\` file.
+  Why:  The command reads the database from \`DATABASE_URL\` (on PostgreSQL, \`POSTGRES_URL\` where that is unset), in the environment or the project's \`.env\` file.
   Next: Set \`DATABASE_URL\` in \`.env\`, for example \`DATABASE_URL=postgres://user:password@localhost:5432/app\`.
   Docs: https://nextlyhq.com/docs/cli/errors/database-url-missing  (DATABASE_URL_MISSING)"
 `;
@@ -1588,6 +1588,13 @@ exports[`each code, as a command ends with it > OPERATION_DOOR_REFUSED 1`] = `
   Why:  It runs only on this machine, or in a deploy pipeline.
   Next: Run \`nextly migrate\` on the machine the database is on.
   Docs: https://nextlyhq.com/docs/cli/errors/operation-door-refused  (OPERATION_DOOR_REFUSED)"
+`;
+
+exports[`each code, as a command ends with it > OPERATION_KEPT_FOR_PERSON 1`] = `
+"✗ Only a person signed in with their own sign-in can run \`nextly media orphans\`, never an agent or an API key, whatever the person behind it may do. Nothing was changed.
+  Why:  Some acts are kept for a person: approving or requesting changes in a workflow, publishing without review, making preview links, accepting a translation suggestion and marks in a document's history.
+  Next: Ask the person to do it themselves, in the admin or from their own terminal with no agent running.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-kept-for-person  (OPERATION_KEPT_FOR_PERSON)"
 `;
 
 exports[`each code, as a command ends with it > OPERATION_LIVE_DATABASE_REFUSED 1`] = `

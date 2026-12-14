@@ -21,7 +21,7 @@ import {
   type UseFormReturn,
 } from "react-hook-form";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { act, render, screen } from "@admin/__tests__/utils";
 
@@ -78,12 +78,17 @@ function renderHarness(): { form: () => UseFormReturn<Values> } {
 }
 
 describe("IconInput focus", () => {
-  it("is focused by setFocus", () => {
+  // `setFocus` focuses on the next task, after the form's pending state
+  // updates, so the focus is awaited rather than read straight after the call.
+  it("is focused by setFocus", async () => {
     const { form } = renderHarness();
-    screen.getByRole("textbox", { name: "Title" }).focus();
+    const title = screen.getByRole("textbox", { name: "Title" });
+    title.focus();
     act(() => form().setFocus("badge"));
-    expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "Badge: Choose an icon" })
+    await vi.waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Badge: Choose an icon" })
+      )
     );
   });
 

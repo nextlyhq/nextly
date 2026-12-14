@@ -370,3 +370,20 @@ export function withChanges(
   }
   return next;
 }
+
+/**
+ * What the new-tab switch stores. Off clears the target rather than storing
+ * `_self`: the same tab is what a link does with none. Unless the block's
+ * own default is a new tab, which a cleared target falls back to: then off
+ * is stored as `_self`, or it would not stay off.
+ */
+export function newTabValue(
+  on: boolean,
+  target: string,
+  props: readonly EditableProp[]
+): string | undefined {
+  if (on) return "_blank";
+  const fallsBackToNewTab =
+    props.find(prop => prop.name === target)?.defaultValue === "_blank";
+  return fallsBackToNewTab ? "_self" : undefined;
+}

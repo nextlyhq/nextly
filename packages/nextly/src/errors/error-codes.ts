@@ -47,6 +47,11 @@ export const NEXTLY_ERROR_STATUS = {
   // for may hold every permission the run needs, and the setting, which the
   // message names, is what an owner changes.
   AI_ACCESS_LEVEL_EXCEEDED: 403,
+  // An agent pass asked for while the site's AI access is Off, or while
+  // `NEXTLY_AI=off` or the config's `ai: "off"` holds it there. Separate from
+  // FORBIDDEN: the person asking may hold every permission, and the switch,
+  // which the message names, is what keeps agents out.
+  AGENT_PASS_AI_ACCESS_OFF: 403,
   NOT_FOUND: 404,
   // A write to a collection or Single removed from code: its registry row
   // says the app's code defines it, and the running configuration no longer

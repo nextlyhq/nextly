@@ -70,6 +70,8 @@ type UiPreset = {
         foreground: string;
         primary: {
           DEFAULT: string;
+          /** The primary button's hover fill. */
+          hover: string;
           foreground: string;
         };
         secondary: {
@@ -218,6 +220,9 @@ const uiPreset: UiPreset = {
         primary: {
           DEFAULT: "var(--nx-primary)",
           foreground: "var(--nx-primary-foreground)",
+          // The primary button's hover, set beside the fill in the theme and
+          // with a brand's fill by the branding stylesheet.
+          hover: "var(--nx-primary-hover)",
           ...tintScale("--nx-primary"),
         },
         secondary: {
