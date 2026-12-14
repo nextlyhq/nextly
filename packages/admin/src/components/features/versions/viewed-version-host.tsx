@@ -716,14 +716,10 @@ function useViewedComparison(
 ): ViewedComparison {
   const shown = viewing.versionNo;
   const named = namedBaselineOf(compare);
-  // A baseline the picker does not ask about (one a link names, say) is asked
-  // on its own; the candidates' answers are already in hand. A read held
-  // off asks for nothing at all.
-  const ownAsk =
-    enabled && named !== null && !CANDIDATE_BASELINES.includes(named);
-  const own = useBaselineDiffFor(viewing, ownAsk ? named : null);
+  const ownAsk = baselineAskedOnItsOwn(named, enabled);
+  const own = useBaselineDiffFor(viewing, ownAsk);
   const answer =
-    named === null ? undefined : ownAsk ? own : offered.answers[named];
+    named === null ? undefined : ownAsk !== null ? own : offered.answers[named];
   const version = chosenVersionOf(compare, shown);
 
   const baseline =
@@ -746,6 +742,20 @@ function useViewedComparison(
   };
 }
 
+/**
+ * The named baseline asked on its own, or none: one the picker does not ask
+ * about (one a link names, say), since the candidates' answers are already
+ * in hand. A read held off asks for nothing at all.
+ */
+function baselineAskedOnItsOwn(
+  named: string | null,
+  enabled: boolean
+): string | null {
+  return enabled && named !== null && !CANDIDATE_BASELINES.includes(named)
+    ? named
+    : null;
+}
+
 /** One baseline's answer for the version on screen; null asks for nothing. */
 function useBaselineDiffFor(viewing: ViewedVersion, baseline: string | null) {
   return useBaselineDiff({
@@ -759,19 +769,15 @@ function useBaselineDiffFor(viewing: ViewedVersion, baseline: string | null) {
  * What the version on screen changed against the one it is compared with,
  * read from the same comparison the comparison page draws.
  */
-/** No fields, one array for every read that has none yet. */
-const NO_FIELDS: readonly string[] = [];
-
 export interface ViewedVersionChanges {
   /** The changes themselves, or null while the comparison has none in hand. */
   changes: VersionChanges | null;
-  state: ChangesState;
   /**
-   * Every field the comparison covers that this reader can read, by its
-   * top-level name, changed or not: the same set `changes.byField` is drawn
-   * from, unchanged fields included and withheld ones left out.
+   * Where reading them stands. The fields the comparison covers readably are
+   * `changes.readable`: the membership its total counts, which any narrower
+   * count partitions.
    */
-  readableFields: readonly string[];
+  state: ChangesState;
 }
 
 /**
@@ -801,10 +807,19 @@ function useViewedChanges(
   const data =
     pair === null ? undefined : diffForPair(diff.data, pair.from, pair.to);
   const changes = useMemo(() => (data ? versionChangesOf(data) : null), [data]);
-  // The fields the comparison covers readably: the changes' own membership,
-  // the one their total counts, so a tab's share partitions the same set.
-  const readableFields = changes?.readable ?? NO_FIELDS;
-  const state = changesStateOf({
+  return { changes, state: viewedChangesState(comparison, diff, changes) };
+}
+
+/**
+ * Where reading the version's changes stands: the comparison's own trouble
+ * first (a refused baseline, a failed answer), then the changes' read.
+ */
+function viewedChangesState(
+  comparison: ViewedComparison,
+  diff: { isError: boolean; refetch: () => unknown },
+  changes: VersionChanges | null
+): ChangesState {
+  return changesStateOf({
     comparedWith: comparison.comparedWith,
     failed: diff.isError || comparison.failed,
     retry: () => {
@@ -816,7 +831,6 @@ function useViewedChanges(
       ? { refusal: comparison.refusal }
       : {}),
   });
-  return { changes, state, readableFields };
 }
 
 /** The top-level names a form lays out, in its order. */

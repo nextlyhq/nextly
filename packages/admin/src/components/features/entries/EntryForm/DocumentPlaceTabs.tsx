@@ -279,7 +279,7 @@ function usePastVersionTabCounts(
   // a change in one belongs to its tab, not to the content.
   const taken = fieldsTakenByTabs(tabs, fieldNames);
   const changes = versionChanges.changes;
-  const readableFields = versionChanges.readableFields;
+  const readableFields = changes.readable;
   return {
     counts: Object.fromEntries(
       tabs.map(tab => [
