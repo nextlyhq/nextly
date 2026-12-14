@@ -544,6 +544,17 @@ export const NO_ICON_WORDS = {
 } as const;
 
 /**
+ * A list's items in the Content tab: what an item with no text shows in its
+ * field (the panel's word only, never stored or published; on the canvas the
+ * block keeps its own placeholder), and what a screen reader hears once an
+ * item is moved, by Move up, Move down or a drag.
+ */
+export const LIST_ITEM_WORDS = {
+  empty: "Empty item",
+  movedTo: (position: number): string => `Moved to position ${position}`,
+} as const;
+
+/**
  * Design's font pickers and weight menus: the sections every font picker
  * lists after "Your site's own font" (`FONT_ROLE_WORDS.ownFont`), and what
  * a weight menu says of a weight the chosen font has no file for.

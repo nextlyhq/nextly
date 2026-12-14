@@ -24,10 +24,11 @@
  *    `WWW-Authenticate: Bearer`. A refused token counts toward the client's
  *    failed-authentication wait.
  * 6. The credential's and the person's calls: 429 with `Retry-After`.
- * 7. Only then the door's own paths: `POST /command`; any other path under
- *    it is 404 and any other verb 405, so an unauthenticated caller learns
- *    nothing of the door's shape. A body declared larger than the door's
- *    limit is 413 before it is read.
+ * 7. Only then the door's own paths: `POST /command`, and
+ *    `GET /command/caller`, which names who the token acts for (`./caller`);
+ *    any other path under it is 404 and any other verb 405, so an
+ *    unauthenticated caller learns nothing of the door's shape. A body
+ *    declared larger than the door's limit is 413 before it is read.
  * 8. The operation the call names runs through the one run path, as the
  *    caller, under the AI access level read in check 1 (`./run`).
  *
@@ -72,6 +73,7 @@ import {
   type CommandDoorAuthenticators,
   type CommandDoorCaller,
 } from "./authenticate";
+import { callerAnswer, isCallerPath } from "./caller";
 import {
   COMMAND_DOOR_LIMITS,
   DISCOVERY_PATH,
@@ -255,6 +257,9 @@ function answerAdmitted(
   level: AIAccessLevel,
   deps: CommandDoorDeps
 ): Promise<Response> {
+  if (isCallerPath(params) && req.method === "GET") {
+    return callerAnswer(caller, deps);
+  }
   if (params.length !== 1) {
     throw NextlyError.notFound({
       logContext: { reason: "command-door-unknown-path" },

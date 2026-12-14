@@ -797,3 +797,43 @@ describe("the command door's protocol version", () => {
     expect(door.rows).toEqual([]);
   });
 });
+
+describe("the command door's caller", () => {
+  it("names who a token acts for: the person, the credential and the agent of a pass", async () => {
+    const door = await doorAt("read-only");
+    const signedIn = await door.call("GET", bearer(door.signIn), [
+      "command",
+      "caller",
+    ]);
+    expect(signedIn.status).toBe(200);
+    expect(signedIn.headers.get("cache-control")).toBe("no-store");
+    expect(await signedIn.json()).toEqual({
+      person: { id: "u1", name: "Uma" },
+      credential: "cli-sign-in",
+      agent: null,
+    });
+    const pass = await door.call("GET", bearer(door.pass), [
+      "command",
+      "caller",
+    ]);
+    expect(await pass.json()).toEqual({
+      person: { id: "u1", name: "Uma" },
+      credential: "agent-pass",
+      agent: "an agent",
+    });
+    // Nothing ran, so nothing was recorded.
+    expect(door.rows).toEqual([]);
+  });
+
+  it("answers no one who presents no token, and is not there while AI access is Off", async () => {
+    const open = await doorAt("full");
+    expect((await open.call("GET", {}, ["command", "caller"])).status).toBe(
+      401
+    );
+    const shut = await doorAt("off");
+    expect(
+      (await shut.call("GET", bearer(shut.signIn), ["command", "caller"]))
+        .status
+    ).toBe(404);
+  });
+});
