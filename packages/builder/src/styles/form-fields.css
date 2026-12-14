@@ -108,8 +108,16 @@
 
 .nx-form-fields__option {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 0.125rem;
+}
+
+/* An option's box with its count under it, taking the row beside Remove. */
+.nx-form-fields__option-text {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 0.125rem;
+  min-width: 0;
 }
 
 /* "+ Add field" and "+ Add option": quiet, in the editor's text colour.

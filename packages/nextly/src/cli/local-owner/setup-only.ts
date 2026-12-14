@@ -102,6 +102,12 @@ export const COMMAND_KINDS: Readonly<Record<string, CommandKind>> = {
   prune: "super-admin",
   "repair-columns": "setup",
   "setup-token": "setup",
+  // A group that only leads to its commands, each of which works on the site's deleted entries
+  // as the person, held to what REST would let them see, restore and empty.
+  trash: "setup",
+  "trash empty": "person",
+  "trash list": "person",
+  "trash restore": "person",
   upgrade: "setup",
   // Makes the first administrator, so it runs before one exists; a group that only leads to it is
   // setup too.

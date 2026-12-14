@@ -50,6 +50,7 @@ import { normalizeDefault } from "./normalize-default";
 import type {
   AddColumnOp,
   AddTableOp,
+  ChangeColumnCollationOp,
   ChangeColumnDefaultOp,
   ChangeColumnNullableOp,
   ChangeColumnTypeOp,
@@ -698,6 +699,8 @@ function columnTypeChange(
     // See ChangeColumnTypeOp.
     nullable: curC.nullable,
     ...(curC.default !== undefined ? { columnDefault: curC.default } : {}),
+    ...(curC.collation ? { collation: curC.collation } : {}),
+    ...(prevC.collation ? { fromCollation: prevC.collation } : {}),
     fromNullable: prevC.nullable,
     ...(prevC.default !== undefined
       ? { fromColumnDefault: prevC.default }
@@ -711,6 +714,35 @@ function columnTypeChange(
 function isJsonColumnType(type: string): boolean {
   const t = type.trim().toLowerCase();
   return t === "json" || t === "jsonb";
+}
+
+/**
+ * The collation change between two states of one column, where there is one.
+ * Only where both sides state a collation: the desired side states one only
+ * for a column that must compare exactly, and a side that states none (a
+ * snapshot written before collations were recorded, or a column the
+ * configuration says nothing about) is no claim to compare.
+ */
+function collationChanged(
+  tableName: string,
+  prevC: ColumnSpec,
+  curC: ColumnSpec
+): ChangeColumnCollationOp[] {
+  if (prevC.collation === undefined || curC.collation === undefined) return [];
+  if (prevC.collation === curC.collation) return [];
+  return [
+    {
+      type: "change_column_collation",
+      tableName,
+      columnName: curC.name,
+      // The column as it stands, only its collation moving: the type,
+      // nullability and default each have their own change, which must stay
+      // where the apply puts it (a NOT NULL after its rows are cleaned up).
+      column: { ...prevC, name: curC.name, collation: curC.collation },
+      fromCollation: prevC.collation,
+      toCollation: curC.collation,
+    },
+  ];
 }
 
 function diffColumns(
@@ -729,6 +761,7 @@ function diffColumns(
   const typeChanges: ChangeColumnTypeOp[] = [];
   const nullableChanges: ChangeColumnNullableOp[] = [];
   const defaultChanges: ChangeColumnDefaultOp[] = [];
+  const collationChanges: ChangeColumnCollationOp[] = [];
 
   const allColumnNames = [
     ...new Set([...prevByName.keys(), ...curByName.keys()]),
@@ -832,12 +865,18 @@ function diffColumns(
           toDefault: curC.default,
         });
       }
+
+      collationChanges.push(...collationChanged(tableName, prevC, curC));
     }
   }
 
+  // A collation change first among a column's changes: it restates the
+  // column as it stands, so a type change after it (which carries the
+  // collation) is not undone by it.
   return [
     ...drops,
     ...adds,
+    ...collationChanges,
     ...typeChanges,
     ...nullableChanges,
     ...defaultChanges,

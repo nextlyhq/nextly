@@ -369,8 +369,18 @@ describe("creating a page", () => {
   });
 
   it("makes a slug as core's slugify does, bounded, with a word for a title of no letters", () => {
-    expect(pageSlugOfTitle("Café & Restaurant!")).toBe("cafe-restaurant");
+    expect(pageSlugOfTitle("Café & Restaurant!")).toBe("café-restaurant");
+    expect(pageSlugOfTitle("ہمارے بارے میں")).toBe("ہمارے-بارے-میں");
+    expect(pageSlugOfTitle("关于我们")).toBe("关于我们");
+    expect(pageSlugOfTitle("Why <h1> matters")).toBe("why-h1-matters");
     expect(pageSlugOfTitle("!!!")).toBe("page");
+    expect(pageSlugOfTitle("🚀🎉")).toBe("page");
+    // Cut at a whole character: never a letter apart from its marks.
+    // Three code units and nine bytes a character: a cut by code units
+    // splits one, and core's 512-byte bound is the tighter here (56 of them).
+    const hindi = pageSlugOfTitle("क्ष".repeat(100));
+    expect(hindi).toBe("क्ष".repeat(56));
+    expect(`${hindi}-20`.length).toBeLessThanOrEqual(255);
     const long = pageSlugOfTitle(`${"word ".repeat(40)}`);
     expect(long.length).toBeLessThanOrEqual(80);
     expect(long.endsWith("-")).toBe(false);

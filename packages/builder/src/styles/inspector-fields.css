@@ -197,6 +197,29 @@
   color: var(--nx-builder-destructive-text);
 }
 
+/* How many characters a text has left once it nears its limit: muted, in
+   figures of one width so the count does not jitter as it changes; in the
+   destructive tone once the text is past the limit. */
+.nx-inspector__text-count {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  color: var(--nx-muted-foreground);
+}
+
+.nx-inspector__text-count[data-over] {
+  color: var(--nx-builder-destructive-text);
+}
+
+/* Advice about a value that is allowed: the warning tone, never an error. */
+.nx-inspector__advice {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  color: var(--nx-builder-warning-text);
+}
+
 /*
  * Set or cleared on this page: the text colour at a medium weight, a step up
  * from an inherited value's muted line. Not the accent: that is a fill a

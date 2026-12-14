@@ -33,8 +33,15 @@ import { closedDocumentSession } from "../__tests__/closed-document-session";
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
-/** ONE document object for the life of the mount — see the sibling test file. */
-const DOCUMENT = { formatVersion: 1, kind: "page", nodes: [] };
+/**
+ * ONE document object per kind for the life of the mount — see the sibling
+ * test file. A page unless a case opens another kind.
+ */
+const DOCUMENTS = {
+  page: { formatVersion: 1, kind: "page", nodes: [] },
+  component: { formatVersion: 1, kind: "component", nodes: [] },
+} as const;
+let documentKind: keyof typeof DOCUMENTS = "page";
 
 /** Props the recorders captured on the most recent render. */
 const seen: {
@@ -154,7 +161,7 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => {
       draggingBlockName: draggingId === null ? null : "core/heading",
     }),
     useEditorState: () => ({
-      document: DOCUMENT,
+      document: DOCUMENTS[documentKind],
       selectedId,
       selection: {
         ids: selectedId === null ? [] : [selectedId],
@@ -340,16 +347,23 @@ beforeEach(() => {
   seen.picker = undefined;
   selectedId = null;
   draggingId = null;
+  documentKind = "page";
 });
 
 afterEach(() => {
   cleanup();
 });
 
-describe("an editor opening on an empty page", () => {
-  it("asks the shell for Add, unless the author hid the left side", () => {
-    // The document here holds no blocks: Add is what it needs first, and
-    // the shell keeps a left side the author hid.
+describe("an editor opening on an empty document", () => {
+  it("asks the shell for no panel on a page, whose start area offers Start typing", () => {
+    openEditor();
+    expect(seen.builderShell?.openPanelRequest).toBeUndefined();
+  });
+
+  it("asks the shell for Add on a component, unless the author hid the left side", () => {
+    // A component holding no blocks: Add is what it needs first, and the
+    // shell keeps a left side the author hid.
+    documentKind = "component";
     openEditor();
     expect(seen.builderShell?.openPanelRequest).toEqual({
       panel: "add",
@@ -412,13 +426,9 @@ describe('the empty-container appender\'s "+"', () => {
     expect(
       (seen.picker?.request as { target?: unknown } | null)?.target
     ).toEqual({ kind: "place", place: { inside: "box" } });
-    // Not by way of the Add panel: the only request is the one an empty
-    // page made on opening, and nothing was selected on the way.
-    expect(seen.builderShell?.openPanelRequest).toEqual({
-      panel: "add",
-      count: 1,
-      unlessHidden: true,
-    });
+    // Not by way of the Add panel: no panel was asked for, and nothing was
+    // selected on the way.
+    expect(seen.builderShell?.openPanelRequest).toBeUndefined();
     expect(selectedId).toBeNull();
   });
 
