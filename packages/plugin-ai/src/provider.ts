@@ -15,6 +15,7 @@ import {
 } from "nextly/ai-contract";
 
 import { AI_PERMISSION_REFS } from "./permissions";
+import { SDK_TELEMETRY_OFF } from "./providers/sdk-telemetry";
 import type { AIRunner, AIRuntime, RoleTarget } from "./runtime";
 
 /** Retries a provider call gets after its first attempt fails. */
@@ -151,6 +152,7 @@ export function directRunner(runtime: AIRuntime): AIRunner {
               model: target.source.languageModel(target.model),
               prompt: JSON.stringify(request.input),
               maxRetries: MAX_RETRIES,
+              telemetry: SDK_TELEMETRY_OFF,
             })
           )
       );
@@ -170,6 +172,7 @@ export function directRunner(runtime: AIRuntime): AIRunner {
           model: target.source.languageModel(target.model),
           prompt: JSON.stringify(request.input),
           maxRetries: MAX_RETRIES,
+          telemetry: SDK_TELEMETRY_OFF,
           // Given no handler, the SDK writes a failed stream's error to the
           // console, the body the provider answered (which can echo the key)
           // and the request it sent (the run's content) with it. The failure
@@ -194,6 +197,7 @@ export function directRunner(runtime: AIRuntime): AIRunner {
             model: target.source.embeddingModel(target.model),
             values: [...request.texts],
             maxRetries: MAX_RETRIES,
+            telemetry: SDK_TELEMETRY_OFF,
           })
         )
       );

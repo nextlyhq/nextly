@@ -10,6 +10,7 @@ import {
   type JSONSchema7,
 } from "ai";
 
+import { SDK_TELEMETRY_OFF } from "../providers/sdk-telemetry";
 import type { AIRuntime, RoleTarget } from "../runtime";
 
 import { answerOf } from "./answer";
@@ -209,6 +210,7 @@ async function oneTry(
       instructions: request.instructions,
       messages: [{ role: "user", content: request.data }],
       maxRetries: 0,
+      telemetry: SDK_TELEMETRY_OFF,
       abortSignal: controller.signal,
       ...structuredOutput(request),
     });

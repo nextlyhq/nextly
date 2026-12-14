@@ -106,6 +106,7 @@ export function runtimeOver(
             ? { fallback: { provider: "spare", model: "s1" } }
             : {}),
         },
+        embedding: { provider: "box", model: "e1" },
       },
     },
     pipelinePendingRunner
