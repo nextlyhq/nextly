@@ -36,7 +36,7 @@ import {
 } from "../ai-usage-events";
 
 const ALT_TEXT: AITaskRef = {
-  owner: "@nextlyhq/ai",
+  owner: "@nextlyhq/plugin-ai",
   name: "alt-text",
   role: "vision",
   writesToTarget: true,
@@ -113,6 +113,8 @@ interface Setup {
   tasks?: readonly AITaskRef[];
   /** The shapes each task declares, keyed `owner/name`. */
   shapes?: Readonly<Record<string, AITaskShapes>>;
+  /** The plugins the boot recorded as kept quiet for the lock. */
+  quiet?: readonly string[];
 }
 
 function setup(options: Setup = {}) {
@@ -135,6 +137,7 @@ function setup(options: Setup = {}) {
   const deps: AIServiceDeps = {
     provider: resolveProvider,
     turnedOff: () => env.off,
+    quietPlugins: () => options.quiet ?? [],
     tasks: () => options.tasks ?? [ALT_TEXT, SUMMARY],
     holds: async (_caller, permission) => held(permission),
     // Names the permission it refused, so a test sees which one was asked.
@@ -187,7 +190,7 @@ describe("the AI contract against a stub provider", () => {
     });
 
     const result = await service.run(person("ana"), {
-      task: { owner: "@nextlyhq/ai", name: "alt-text" },
+      task: { owner: "@nextlyhq/plugin-ai", name: "alt-text" },
       input: { image: "media-1" },
       target: { collection: "posts", id: "p1" },
       agent: { id: "agent-7", name: "Claude Desktop" },
@@ -248,7 +251,7 @@ describe("the AI contract against a stub provider", () => {
       permissions: { use: true, bulk: false, manage: false },
       tasks: [
         {
-          owner: "@nextlyhq/ai",
+          owner: "@nextlyhq/plugin-ai",
           name: "alt-text",
           role: "vision",
           available: true,
@@ -289,7 +292,7 @@ describe("with no AI package", () => {
     ]) {
       const error = await refusal(attempt);
       expect(error.code).toBe("SERVICE_UNAVAILABLE");
-      expect(error.publicMessage).toContain("@nextlyhq/ai");
+      expect(error.publicMessage).toContain("@nextlyhq/plugin-ai");
       // No command is named that the CLI does not have.
       expect(error.publicMessage).not.toContain("nextly ai");
     }
@@ -356,6 +359,40 @@ describe("the environment switch", () => {
   });
 });
 
+describe("the plugins kept quiet while AI is turned off", () => {
+  const QUIET = ["@test/ai", "@acme/writer"];
+
+  it("names them, the providers and those needing AI, as the boot recorded them", async () => {
+    const { service, env } = setup({ provider: stubProvider(), quiet: QUIET });
+    env.off = true;
+    const status = await service.status(person());
+    expect(status).toMatchObject({ reason: "turned-off" });
+    expect(status.quietPlugins).toEqual(QUIET);
+  });
+
+  it("names none when the boot kept none quiet", async () => {
+    const { service, env } = setup();
+    env.off = true;
+    expect((await service.status(person())).quietPlugins).toEqual([]);
+  });
+
+  it("says nothing of them with AI on", async () => {
+    // A record that could only be stale here, so nothing on the roles screen
+    // is hidden while AI is on.
+    const { service } = setup({ provider: stubProvider(), quiet: QUIET });
+    const status = await service.status(person());
+    expect(status.configured).toBe(true);
+    expect(status).not.toHaveProperty("quietPlugins");
+  });
+
+  it("says nothing of them with no AI package, as before", async () => {
+    const { service } = setup({ quiet: QUIET });
+    const status = await service.status(person());
+    expect(status.reason).toBe("no-ai-package");
+    expect(status).not.toHaveProperty("quietPlugins");
+  });
+});
+
 describe("the lock, as a boot records it", () => {
   const saved = process.env.NEXTLY_AI;
   afterEach(() => {
@@ -402,6 +439,7 @@ describe("the permissions asked", () => {
     const status = await createAIService({
       provider: () => provider,
       turnedOff: () => false,
+      quietPlugins: () => [],
       tasks: () => [SUMMARY],
       holds: async (_caller, permission) => {
         asked.push(`${permission.action}-${permission.resource}`);
@@ -438,7 +476,7 @@ describe("a task not available to the caller", () => {
     });
     const error = await refusal(
       service.run(person(), {
-        task: { owner: "@nextlyhq/ai", name: "alt-text" },
+        task: { owner: "@nextlyhq/plugin-ai", name: "alt-text" },
         input: {},
       })
     );
@@ -458,7 +496,7 @@ describe("a task not available to the caller", () => {
     });
     const error = await refusal(
       service.run(person(), {
-        task: { owner: "@nextlyhq/ai", name: "alt-text" },
+        task: { owner: "@nextlyhq/plugin-ai", name: "alt-text" },
         input: {},
       })
     );
@@ -488,7 +526,7 @@ describe("a task not available to the caller", () => {
 
 describe("the caller's rights on the target", () => {
   const altText = {
-    task: { owner: "@nextlyhq/ai", name: "alt-text" },
+    task: { owner: "@nextlyhq/plugin-ai", name: "alt-text" },
     input: {},
     target: { collection: "posts", id: "p1" },
   };
@@ -617,7 +655,7 @@ describe("a task's availability for one piece of content", () => {
     });
     expect(status.tasks).toEqual([
       {
-        owner: "@nextlyhq/ai",
+        owner: "@nextlyhq/plugin-ai",
         name: "alt-text",
         role: "vision",
         available: false,
@@ -816,7 +854,7 @@ describe("the target a run is admitted for", () => {
   it("is the one the provider is handed, though the caller changes it meanwhile", async () => {
     const provider = stubProvider();
     const args = {
-      task: { owner: "@nextlyhq/ai", name: "alt-text" },
+      task: { owner: "@nextlyhq/plugin-ai", name: "alt-text" },
       input: {},
       target: { collection: "posts", id: "p1" },
     };
@@ -848,6 +886,7 @@ describe("an admission that breaks rather than refuses", () => {
     const service = createAIService({
       provider: () => stubProvider(),
       turnedOff: () => false,
+      quietPlugins: () => [],
       tasks: () => [SUMMARY],
       holds: async () => true,
       requirePermission: async () => {
@@ -1315,6 +1354,7 @@ describe("the usage-event hook", () => {
     const service = createAIService({
       provider: () => provider,
       turnedOff: () => false,
+      quietPlugins: () => [],
       tasks: () => [SUMMARY],
       holds: async () => true,
       requirePermission: async () => undefined,

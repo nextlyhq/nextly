@@ -19,6 +19,9 @@
  *   control stored, which no longer takes the card off their dashboard;
  * - "You're all set" said once: the load that finds every step done records
  *   it, and the next layout read carries no setup card and offers no Resume;
+ *   restoring a skipped step from it brings the card back;
+ * - "Set up email" ticked by a provider that is on and whose test send was
+ *   accepted, with the reason a plugin that sends email gives;
  * - registries that cannot be listed make setup "not known", never a step
  *   shown open.
  *
@@ -35,6 +38,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildClaims } from "../../../auth/jwt/claims";
 import { signAccessToken } from "../../../auth/jwt/sign";
 import { defineCollection, defineSingle, text } from "../../../config";
+import { defineEmailProvider } from "../../../domains/email/provider-definition";
+import type { EmailProviderService } from "../../../domains/email/services/email-provider-service";
+import {
+  definePlugin,
+  type PluginDefinition,
+} from "../../../plugins/plugin-context";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -47,6 +56,7 @@ import { conditionProbe } from "../condition-probe";
 import { evaluateConditions } from "../conditions";
 import { refreshContentSources } from "../content-sources";
 import { setupCardData, setupShownTo } from "../setup-card";
+import { readSetupState } from "../setup-reader";
 import type { SetupAnswer, SetupStep } from "../setup-steps";
 
 // Prefixed for this file: on PostgreSQL and MySQL the tables outlive a run on a reused database.
@@ -86,10 +96,48 @@ async function account(t: TestNextly, email: string): Promise<string> {
   return created.item.id;
 }
 
+/**
+ * A plugin that sends email, saying so, with a provider that accepts every message without a
+ * network: what a site's test send goes through.
+ */
+const mailer = definePlugin({
+  name: "su-mailer",
+  version: "1.0.0",
+  nextly: ">=0.0.0",
+  sendsEmail: { reason: "your forms need it" },
+  contributes: {
+    emailProviders: [
+      defineEmailProvider<{ apiKey: string }>({
+        type: "su-accepting",
+        label: "Accepting",
+        configFields: [
+          {
+            name: "apiKey",
+            label: "API Key",
+            kind: "password",
+            required: true,
+            secret: true,
+          },
+        ],
+        parseConfig: input => ({
+          apiKey: String((input as { apiKey?: unknown }).apiKey ?? ""),
+        }),
+        createAdapter: () => ({
+          send: async () => ({ success: true, messageId: "su-1" }),
+        }),
+      }),
+    ],
+  },
+} as never) as PluginDefinition;
+
 /** An instance with one collection and two Singles, and its first account, a super-admin. */
-async function boot(dialect: TestDialect): Promise<Handles> {
+async function boot(
+  dialect: TestDialect,
+  plugins: PluginDefinition[] = []
+): Promise<Handles> {
   const t = await createTestNextly({
     ...(dialect === "sqlite" ? {} : { dialect }),
+    ...(plugins.length === 0 ? {} : { plugins }),
     collections: [
       defineCollection({
         slug: NOTES,
@@ -266,13 +314,24 @@ describe.each(getConfiguredTestDialects())(
       const { answer, byKind } = await stepsFor(h.owner);
 
       expect(answer.known).toBe(true);
+      // Image storage is left out: the instance keeps images in its folder, off Vercel.
       expect(answer.known && answer.steps.map(step => step.kind)).toEqual([
+        "account",
+        "email",
         "sample",
+        "style",
+        "invite",
         "collection",
         "entry",
         "singles",
-        "invite",
       ]);
+      expect(byKind.account?.status).toBe("done");
+      expect(byKind.email).toEqual({ kind: "email", status: "open" });
+      expect(byKind.style).toEqual({
+        kind: "style",
+        status: "open",
+        later: true,
+      });
       expect(byKind.sample?.status).toBe("open");
       expect(byKind.collection?.status).toBe("done");
       // Opens a new entry of the first collection they may create in.
@@ -357,9 +416,10 @@ describe.each(getConfiguredTestDialects())(
       expect(byKind.entry).toEqual({ kind: "entry", status: "done" });
       expect(byKind.singles?.status).toBe("done");
       expect(byKind.invite?.status).toBe("done");
+      // Counted: all but the style; every one done but email.
       expect(
         answer.known && { done: answer.done, total: answer.total }
-      ).toEqual({ done: 5, total: 5 });
+      ).toEqual({ done: 6, total: 7 });
     });
 
     it("leaves sample content out once the site has an entry and nobody answered the offer", async () => {
@@ -427,7 +487,7 @@ describe.each(getConfiguredTestDialects())(
       expect((await setupCardData(h.owner, now)).collapsed).toBe(false);
     });
 
-    it("keeps a skip of a skippable step, counts it done, and refuses a skip of any other", async () => {
+    it("keeps a skip of a skippable step, takes it out of the total, and refuses a skip of the account", async () => {
       const h = await boot(dialect);
       const skip = await call(h.ownerId, "setup", "PUT", {
         skip: { kind: "invite", skipped: true },
@@ -438,11 +498,79 @@ describe.each(getConfiguredTestDialects())(
         ? card.setup.steps.find(step => step.kind === "invite")
         : undefined;
       expect(invite?.status).toBe("skipped");
+      expect(card.setup.known && card.setup.skipped).toBe(1);
 
       const refused = await call(h.ownerId, "setup", "PUT", {
-        skip: { kind: "entry", skipped: true },
+        skip: { kind: "account", skipped: true },
       });
       expect(refused.status).toBe(400);
+    });
+
+    it("keeps a skip of every kind but the account, per person", async () => {
+      const h = await boot(dialect);
+      const kinds = [
+        "email",
+        "sample",
+        "style",
+        "invite",
+        "entry",
+        "singles",
+      ] as const;
+      for (const kind of kinds) {
+        const res = await call(h.ownerId, "setup", "PUT", {
+          skip: { kind, skipped: true },
+        });
+        expect(res.status).toBe(200);
+      }
+      const card = await setupCardData(h.owner, new Date());
+      const statuses = card.setup.known
+        ? Object.fromEntries(
+            card.setup.steps.map(step => [step.kind, step.status])
+          )
+        : {};
+      for (const kind of kinds) expect(statuses[kind]).toBe("skipped");
+      // The collection step was already done, and the account is never skipped.
+      expect(statuses.collection).toBe("done");
+      expect(statuses.account).toBe("done");
+      // Another person's state is their own: none of these skips is theirs.
+      const other = await account(h.t, "other@su.test");
+      expect([...(await readSetupState(other)).skipped]).toEqual([]);
+    });
+
+    it("ticks Set up email once a provider is on and its test send was accepted, naming why a plugin needs it", async () => {
+      const h = await boot(dialect, [mailer]);
+      const service = h.t.getService(
+        "emailProviderService"
+      ) as unknown as EmailProviderService;
+      expect((await stepsFor(h.owner)).byKind.email).toEqual({
+        kind: "email",
+        status: "open",
+        neededBy: ["your forms need it"],
+      });
+
+      // Saved off and tested, as Settings › Email's guided setup does: accepted, but not on yet.
+      const provider = await service.createProvider({
+        name: "Accepting",
+        type: "su-accepting",
+        fromEmail: "from@su.test",
+        fromName: null,
+        configuration: { apiKey: "key" },
+        isActive: false,
+        isDefault: false,
+      });
+      expect(await service.testProvider(provider.id, "owner@su.test")).toEqual({
+        success: true,
+        to: "owner@su.test",
+      });
+      expect((await stepsFor(h.owner)).byKind.email?.status).toBe("open");
+
+      // Turned on: done.
+      await service.updateProvider(provider.id, { isActive: true });
+      expect((await stepsFor(h.owner)).byKind.email).toEqual({
+        kind: "email",
+        status: "done",
+        neededBy: ["your forms need it"],
+      });
     });
 
     it("shows the card again to a reader who dismissed it with the old control, while it is on their layout", async () => {
@@ -471,6 +599,10 @@ describe.each(getConfiguredTestDialects())(
       await h.t
         .getService("metaService")
         .set("seed.completedAt", new Date().toISOString());
+      // Email is skipped: every counted step is then done or skipped.
+      await call(h.ownerId, "setup", "PUT", {
+        skip: { kind: "email", skipped: true },
+      });
 
       // The first load that finds every step done says so.
       expect(await dashboardOf(h.ownerId)).toContain(SETUP);
@@ -484,6 +616,20 @@ describe.each(getConfiguredTestDialects())(
         resumable: boolean;
       };
       expect(state.resumable).toBe(false);
+
+      // Restored from "You're all set": the card is back, with the step open.
+      await call(h.ownerId, "setup", "PUT", { dismissed: false });
+      const restored = await call(h.ownerId, "setup", "PUT", {
+        skip: { kind: "email", skipped: false },
+      });
+      expect(restored.status).toBe(200);
+      expect(await setupShownTo(h.owner)).toBe(true);
+      const again = await setupCardData(h.owner, new Date());
+      expect(again.allSet).toBe(false);
+      expect(
+        again.setup.known &&
+          again.setup.steps.find(step => step.kind === "email")?.status
+      ).toBe("open");
     });
 
     it("says setup is not known when the registries cannot be listed, never a step open, and holds the setup condition", async () => {
