@@ -16,8 +16,8 @@
  *   says every scope was walked, the rebuild clears both, and the next
  *   passes of the backfill walk afresh to the same index a full walk made.
  *   A rebuild that fails part-way clears none of it.
- * - What a restore clears: a component deletion's run and its hosts, never a
- *   breakpoint removal's.
+ * - What a restore clears: a component deletion's run and its hosts, and a
+ *   Layout's removal, never a breakpoint removal's.
  * - What a page's blocks hold: its component and an image chosen through the
  *   component, moved through the walker by the ids an import gave, and what
  *   core reads in any block document (an image's address, a button's link to
@@ -61,6 +61,7 @@ import {
 } from "../../default-layout/starter-record";
 import { pageBuilder } from "../../plugin";
 import { rebuildPageBuilder } from "../rebuild";
+import { siteOptionsTable } from "../site-options";
 import {
   bindingReportRuns,
   breakpointRemovalFragments,
@@ -68,12 +69,17 @@ import {
   componentDeletionHosts,
   componentDeletions,
   componentUsageRows,
+  layoutRemovals,
   siteOptions,
   usageProgress,
   usageRuns,
 } from "../../schema/tables";
 import { sha256Hex } from "../../sha256-hex";
-import { saveSiteCss } from "../../site-code/site-css-store";
+import {
+  readStoredSiteCss,
+  saveSiteCss,
+  SITE_CSS_CACHE_PART,
+} from "../../site-code/site-css-store";
 import { USAGE_BACKFILL_JOB } from "../../usage-backfill-job";
 import {
   USAGE_HEALTH_SERVICE,
@@ -452,6 +458,47 @@ describe.each(getConfiguredTestDialects())(
       ).toEqual(new Set(["person", "startedBy", "stripped"]));
     });
 
+    it("expires the pages that drew the site CSS once an import has written it", async () => {
+      const site = await boot(dialect);
+      const save = async (css: string) =>
+        saveSiteCss(site.db, site.dialect, {
+          css,
+          readSha256: (await readStoredSiteCss(site.db)).sha256,
+          changedBy: "user:someone",
+        });
+      // The CSS an archive carries, as a save wrote it.
+      const imported = `main { margin: 0 } /* ${randomUUID()} */`;
+      await save(imported);
+      const rows = (await site.db.select(siteOptions).all())
+        .filter(row => row.name.startsWith("site-css"))
+        .map(row => ({ name: row.name, value: row.value }));
+      expect(rows.map(row => row.name)).toEqual(["site-css", "site-css:000"]);
+      // The site holds other CSS by the time the import writes it.
+      await save(`main { margin: 1px } /* ${randomUUID()} */`);
+
+      // What the cache was told, and the CSS stored when it was told.
+      const expired: Array<{ part: string; css: string }> = [];
+      const ctx = {
+        db: site.db,
+        cache: {
+          expire: async (part: string) => {
+            expired.push({ part, css: (await readStoredSiteCss(site.db)).css });
+          },
+        },
+      } as unknown as PluginContext;
+      const ids = {
+        id: (_collection: string, id: string) => id,
+        address: (url: string) => url,
+        row: () => undefined,
+      };
+      await siteOptionsTable.import(ctx, { rows, ids });
+      expect(expired).toEqual([{ part: SITE_CSS_CACHE_PART, css: imported }]);
+
+      // A batch without the CSS leaves the cache alone.
+      await siteOptionsTable.import(ctx, { rows: [], ids });
+      expect(expired).toHaveLength(1);
+    });
+
     it("restores a backup onto its own site with the ids an import gave, and leaves its backup-only tables out of another", async () => {
       const source = await boot(dialect);
       const ids = {
@@ -604,10 +651,24 @@ describe.each(getConfiguredTestDialects())(
       expect(await site.whole()).toBe(true);
     });
 
-    it("clears a component deletion's run on a restore, never a breakpoint removal's", async () => {
+    it("clears a component deletion's run and a Layout's removal on a restore, never a breakpoint removal's", async () => {
       const { t, db } = await boot(dialect);
       const removal = await addRemoval(db, "user:someone", "stripped value");
       await addDeletion(db, "user:someone");
+      // A Layout deleted after the backup was taken: its row stays, as a
+      // finished removal's does.
+      await db.insert(layoutRemovals, {
+        id: randomUUID(),
+        layoutId: randomUUID(),
+        action: "delete",
+        step: "removed",
+        token: randomUUID(),
+        startedBy: "user:someone",
+        pagesLeft: null,
+        copy: null,
+        copyVersion: null,
+        settledAt: new Date(),
+      });
       const kit = archiveTestKit(t);
       const hostsOf = async () =>
         (await db.select(componentDeletionHosts).all())
@@ -617,9 +678,11 @@ describe.each(getConfiguredTestDialects())(
       await kit.rebuild({ runId: "import-under-test", kind: "import" });
       expect(await db.select(componentDeletions).all()).toHaveLength(1);
       expect(await hostsOf()).toHaveLength(2);
+      expect(await db.select(layoutRemovals).all()).toHaveLength(1);
 
       await kit.rebuild({ runId: "restore-under-test", kind: "restore" });
       expect(await db.select(componentDeletions).all()).toEqual([]);
+      expect(await db.select(layoutRemovals).all()).toEqual([]);
       expect(await hostsOf()).toEqual([removal]);
       expect(await db.select(breakpointRemovals).all()).toHaveLength(1);
     });

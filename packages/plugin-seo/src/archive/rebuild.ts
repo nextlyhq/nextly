@@ -20,6 +20,8 @@ import { checkSite, type ProblemChecks } from "../problems/check";
 import { markOutOfDate } from "../problems/store";
 import { reclaimRedirectAddresses } from "../redirects/reclaim";
 
+import { adoptArchivedFingerprints } from "./archived-dates";
+
 /**
  * Rebuild, in order:
  *
@@ -29,7 +31,10 @@ import { reclaimRedirectAddresses } from "../redirects/reclaim";
  *    leaves a redirect to the new, as its save would have;
  * 2. the redirects' From addresses in the record, which the redirects the
  *    run wrote never claimed;
- * 3. the problem list and the pages' content dates, by the full check. It
+ * 3. the content dates the run brought, each given its page's fingerprint
+ *    here with its date kept, so the full check after it reads the content
+ *    as unchanged (`archive/archived-dates`);
+ * 4. the problem list and the pages' content dates, by the full check. It
  *    reads who holds each address, and forgets the date of a page holding
  *    none, so it comes last.
  *
@@ -50,6 +55,7 @@ export async function rebuildSeo(
     });
   }
   await reclaimRedirectAddresses(ctx);
+  await adoptArchivedFingerprints(ctx);
   // Marked first: a full check already under way, which read the site as
   // it was before the run, is the one `checkSite` joins, and it then leaves
   // the list marked out of date for the next one rather than current.

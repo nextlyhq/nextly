@@ -6,7 +6,9 @@
  * the date the sitemap gives the page. Nothing can work it out again (a save
  * that changed only a page's SEO moved the page's own date and not this
  * one), so it travels, each row naming its page by the id the page has on
- * the site it lands on.
+ * the site it lands on. Its fingerprint names documents by ids the import
+ * may have changed, so a row lands marked, and the rebuild gives it its
+ * page's fingerprint here (`archive/archived-dates`).
  *
  * The others are the site's own working state, labelled `runtime` column by
  * column, which neither an export nor a backup carries: the log of addresses
@@ -25,6 +27,8 @@ import { z } from "zod";
 
 import { pageDateKey } from "../content-dates/store";
 import { contentDates } from "../schema/tables";
+
+import { ARCHIVED_FINGERPRINT } from "./archived-dates";
 
 /** Every column key of `content_dates`, read off its definition. */
 type ContentDateKey = keyof NonNullable<(typeof contentDates)["__columns"]>;
@@ -95,7 +99,9 @@ export const contentDatesTable: PluginArchiveTable = {
         holderCollection: holder.collection,
         holderId: holder.id,
         locale: row.locale,
-        fingerprint: row.fingerprint,
+        // Marked: the source's fingerprint names the source's ids. The
+        // rebuild gives the row its page's fingerprint here, keeping its date.
+        fingerprint: ARCHIVED_FINGERPRINT,
         changedAt: row.changedAt,
       };
       const changed = await ctx.db

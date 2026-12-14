@@ -35,6 +35,7 @@ import {
   STARTER_OPTION,
 } from "../default-layout/starter-record";
 import { siteOptions } from "../schema/tables";
+import { SITE_CSS_CACHE_PART } from "../site-code/site-css-store";
 
 import { pageById } from "./paging";
 
@@ -153,6 +154,7 @@ export const siteOptionsTable: PluginArchiveTable = {
   },
   async import(ctx, { rows, ids }) {
     const columns = ctx.db.table(siteOptions);
+    let wroteCss = false;
     for (const raw of rows) {
       const row = archivedOption.parse(raw);
       if (siteOptionLabel(row.name) === "runtime") continue;
@@ -163,6 +165,11 @@ export const siteOptionsTable: PluginArchiveTable = {
       if (changed === 0) {
         await ctx.db.insert(siteOptions, { name: row.name, value });
       }
+      wroteCss ||= isSiteCss(row.name);
     }
+    // Every cached page drew the CSS these rows replaced: expired once they
+    // are written, with the tag a save of the CSS expires
+    // (`site-code/css-route`), so a page read again draws the CSS imported.
+    if (wroteCss) await ctx.cache.expire(SITE_CSS_CACHE_PART);
   },
 };

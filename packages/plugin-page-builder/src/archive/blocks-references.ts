@@ -14,7 +14,10 @@
  *   a component's settings (an `image` exposure), which only the component's
  *   own definition can tell from text. So `prepare` reads every component's
  *   definition once per run, and each visit reads a placement's exposures by
- *   the id its component has on this site.
+ *   the id its component has on this site;
+ * - in a component's own definition, the images its variants set on its
+ *   image exposures: core's walker never reads a document's `variants`, so
+ *   these are the shape's whether the document has an index or not.
  *
  * The walk is the one a per-item transfer reads and rewrites a document with
  * (`transfer/transfer-references`, `transfer/import-rewrite`), so an archive
@@ -31,6 +34,7 @@
  */
 import {
   isComponentDocument,
+  type BlockDocument,
   type BlockRegistryReader,
   type ComponentDocument,
 } from "@nextlyhq/blocks-engine";
@@ -117,6 +121,25 @@ function unindexed(
   return new Set([...media].filter(id => !indexed.has(id)));
 }
 
+/** What the transfer's walk reads a document with. */
+type Lookups = Parameters<typeof collectDocumentReferences>[2];
+
+/**
+ * The media a component's variants set on its image exposures, read by the
+ * transfer's own walk over the variants alone: the definition without its
+ * nodes, index or settings, which core's walker reads.
+ */
+function variantMedia(
+  document: BlockDocument,
+  lookups: Lookups
+): ReadonlySet<string> {
+  if (document.kind !== "component") return NONE;
+  const { assets: _assets, settings: _settings, ...definition } = document;
+  const variants = emptyReferences();
+  collectDocumentReferences({ ...definition, nodes: [] }, variants, lookups);
+  return variants.media;
+}
+
 /** Each of `ids` mapped to itself. */
 function unchanged(ids: ReadonlySet<string>): Map<string, string> {
   return new Map([...ids].map(id => [id, id]));
@@ -153,7 +176,14 @@ export function blocksReferences(
       // the media, only those core's walker did not reach.
       const all = emptyReferences();
       collectDocumentReferences(value, all, lookups);
-      const media = movedIds(unindexed(value, all.media), "media", at);
+      const media = movedIds(
+        new Set([
+          ...unindexed(value, all.media),
+          ...variantMedia(value, lookups),
+        ]),
+        "media",
+        at
+      );
       // Nothing moved: the value as it was, untouched.
       if (components.size === 0 && media.size === 0) return value;
       return rewriteDocument(
