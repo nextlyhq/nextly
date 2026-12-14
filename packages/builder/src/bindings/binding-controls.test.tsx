@@ -32,7 +32,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { BindingFieldSource, UnbindPlanAnswer } from "./binding-services";
 import type { ContentServices } from "../inspector/content/content-controls";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { inspectSelection } from "../inspector/inspector";
 import { InspectorPanel } from "../inspector/inspector-panel";
 import { propGroupsOf } from "../inspector/content/prop-groups";

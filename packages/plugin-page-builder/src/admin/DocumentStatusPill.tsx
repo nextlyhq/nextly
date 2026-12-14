@@ -36,7 +36,18 @@ import { StatusPill } from "./status-pill";
  * @returns the pill, or nothing where no surrounding editor knows the page's
  *   life stage, or its collection has none
  */
-export function DocumentStatusPill(): JSX.Element | null {
+export function DocumentStatusPill({
+  stepsAside = false,
+}: {
+  /**
+   * In the editor's top bar: a word the bar sets aside once it is crowded
+   * (`data-topbar-word`), after the title has shortened, so undo, redo, Save
+   * and Publish keep their room. Hidden from sight only: its name stays for
+   * a screen reader, and Save and Publish still say whether the work is saved
+   * and whether the live page is behind.
+   */
+  stepsAside?: boolean;
+} = {}): JSX.Element | null {
   const stage = useDocumentLifeStage();
   // Nothing rather than a guess. A blocks field also renders inside a create
   // form and inside previews, where no status has been persisted — and a pill
@@ -44,12 +55,20 @@ export function DocumentStatusPill(): JSX.Element | null {
   if (stage === null) return null;
   // Named for a reader, because "Draft" alone in a toolbar does not say
   // what it describes.
-  return (
+  const pill = (
     <StatusPill
       state={stage.stage}
       label={stage.label}
       subject="Page status"
       {...(stage.detail === undefined ? {} : { detail: stage.detail })}
     />
+  );
+  // A flex box around it, so the pill sits in the bar's row as it does alone.
+  return stepsAside ? (
+    <span data-topbar-word="" className="nx-pb-top-bar__status">
+      {pill}
+    </span>
+  ) : (
+    pill
   );
 }

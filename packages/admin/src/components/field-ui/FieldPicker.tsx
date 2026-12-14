@@ -162,6 +162,12 @@ export interface FieldPickerProps {
   onCancel: () => void;
   /** Called with the choice; `addAnother` keeps the picker open for the next. */
   onAdd: (choice: FieldPickerChoice, how: { addAnother: boolean }) => void;
+  /**
+   * Where focus goes as the picker closes. Absent, it returns to what opened
+   * the picker; a host whose opener takes no focus, or that moves focus on
+   * itself after an add, says so here (`preventDefault()` keeps the return).
+   */
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 type Step =
@@ -254,11 +260,12 @@ function PickerDialog({
   offerAddAnother,
   onCancel,
   onAdd,
+  onCloseAutoFocus,
   change,
 }: FieldPickerProps & { change?: FieldPickerChange }): React.JSX.Element {
   return (
     <Dialog open={open} onOpenChange={next => !next && onCancel()}>
-      <DialogContent className="max-w-xl">
+      <DialogContent className="max-w-xl" onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>

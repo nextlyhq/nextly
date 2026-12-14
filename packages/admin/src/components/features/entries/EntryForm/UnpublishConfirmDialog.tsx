@@ -41,6 +41,11 @@ export interface UnpublishConfirmDialogProps {
   onConfirm: () => void;
   /** Whether the unpublish mutation is in flight. */
   isLoading?: boolean;
+  /**
+   * The question in a plugin's words for this entry, in place of the
+   * admin's own title and text (`views[slug].actionHolds`).
+   */
+  question?: { readonly title: string; readonly text: string };
 }
 
 export function UnpublishConfirmDialog({
@@ -49,6 +54,7 @@ export function UnpublishConfirmDialog({
   entryLabel,
   onConfirm,
   isLoading = false,
+  question,
 }: UnpublishConfirmDialogProps): JSX.Element {
   const label = entryLabel?.trim() || "this entry";
 
@@ -56,10 +62,12 @@ export function UnpublishConfirmDialog({
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Unpublish {label}?</AlertDialogTitle>
+          <AlertDialogTitle>
+            {question?.title ?? `Unpublish ${label}?`}
+          </AlertDialogTitle>
           <AlertDialogDescription>
-            This will remove the entry from your public site immediately. You
-            can republish it any time.
+            {question?.text ??
+              "This will remove the entry from your public site immediately. You can republish it any time."}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

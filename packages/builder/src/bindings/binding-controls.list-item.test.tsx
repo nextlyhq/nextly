@@ -30,7 +30,7 @@ import type {
   ContentServices,
   LoopCollection,
 } from "../inspector/content/content-controls";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { InspectorPanel } from "../inspector/inspector-panel";
 
 beforeAll(() => {

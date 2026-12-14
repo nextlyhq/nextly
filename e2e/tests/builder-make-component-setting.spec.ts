@@ -268,8 +268,9 @@ test.describe("making a component's block a setting from a placement", () => {
       .toEqual(seeded.posts);
 
     await page.getByRole("button", { name: "Save", exact: true }).click();
+    // "Connection", the editor's word for a binding.
     const refusal = page.getByText(
-      /wasn't added to .* card, so this page's binding to it was taken off/
+      /wasn't added to .* card, so this page's connection to it was taken off/
     );
     await expect(refusal).toBeVisible({ timeout: 30_000 });
     // Taken back off: the kicker shows the Card's own text again.

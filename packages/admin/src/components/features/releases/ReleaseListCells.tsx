@@ -39,6 +39,7 @@ import {
   Skeleton,
 } from "@admin/components/ui";
 import { useDashboardUser } from "@admin/hooks/useDashboardUser";
+import { adminMediaSrc } from "@admin/lib/media-utils";
 import { cn } from "@admin/lib/utils";
 import type {
   Release,
@@ -422,7 +423,9 @@ export function ReleaseOwnerCell({
   return (
     <span className={OWNER_ROW} title={known ? owner.name : undefined}>
       <Avatar className="size-7">
-        {known && owner.image ? <AvatarImage src={owner.image} alt="" /> : null}
+        {known && owner.image ? (
+          <AvatarImage src={adminMediaSrc(owner.image)} alt="" />
+        ) : null}
         <AvatarFallback className="bg-muted text-[11px] font-medium text-foreground">
           {known ? initialsOf(owner.name) : "?"}
         </AvatarFallback>

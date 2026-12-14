@@ -272,6 +272,25 @@ describe("buildPluginAdminMeta", () => {
     expect(disabled.panelSections).toBeUndefined();
   });
 
+  it("publishes a collection's action holds read on its routed slug, for an enabled plugin only", () => {
+    const declaration = {
+      ...base,
+      renameMap: { pages: "site-pages" },
+      contributes: {
+        admin: { views: { pages: { actionHolds: { path: "/holds" } } } },
+      },
+    };
+    const [enabled] = buildPluginAdminMeta(asPlugins([declaration]), undefined);
+    expect(enabled.actionHolds).toEqual([
+      { slug: "site-pages", path: "/holds" },
+    ]);
+    const [disabled] = buildPluginAdminMeta(
+      asPlugins([{ ...declaration, enabled: false }]),
+      undefined
+    );
+    expect(disabled.actionHolds).toBeUndefined();
+  });
+
   it("publishes the collections whose screens start folded on their routed slug, for an enabled plugin only", () => {
     const declaration = {
       ...base,

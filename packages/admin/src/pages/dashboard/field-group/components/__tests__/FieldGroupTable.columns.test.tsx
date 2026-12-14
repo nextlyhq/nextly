@@ -224,7 +224,9 @@ describe("FieldGroupTable columns", () => {
     const row = within(section)
       .getAllByText("Postal address")[0]
       .closest("tr")!;
-    await user.click(within(row).getByRole("button", { name: "Row actions" }));
+    await user.click(
+      within(row).getByRole("button", { name: /^Actions for / })
+    );
     const offered = (await screen.findAllByRole("menuitem")).map(
       item => item.textContent
     );

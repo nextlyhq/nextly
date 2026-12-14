@@ -67,8 +67,8 @@ import {
   type PreviewDeclaration,
 } from "../domains/collections/services/preview-url-resolver";
 import { resolvePreviewViewports } from "../domains/collections/services/preview-viewports";
-import { contentDiffersByLanguage } from "../domains/i18n/per-language-storage";
 import { resolvePreviewRoute } from "../domains/preview/route-config";
+import { singlePreviewFacts } from "../domains/preview/single-link-language";
 import { resolvePreviewSiteUrl } from "../domains/preview/site-url";
 import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly } from "../init";
@@ -644,42 +644,6 @@ async function respondWithPreviewLink(
 }
 
 /**
- * Whether this Single carries translations.
- *
- * Read the way its preview declaration is read — the authored config first,
- * then the registry — because a code-first Single is synced into the registry
- * and the two must not answer differently about the same document.
- */
-async function singleFacts(
-  slug: string
-): Promise<{ localized: boolean; hasStatus: boolean }> {
-  const authored = container
-    .get<NextlyServiceConfig>("config")
-    ?.singles?.find(s => s.slug === slug);
-  const stored = await getService("singleRegistryService").getSingleBySlug(
-    slug
-  );
-
-  // EITHER source saying yes is taken as yes, rather than the authored config
-  // answering alone. The two can disagree — a per-Single metadata sync that
-  // fails deliberately retains the previous registry row — and the read path
-  // consumes the registry, so a config-first answer reports a Single as
-  // unlocalized while every read still treats it as localized. That direction
-  // is the dangerous one: it accepts an omitted locale and signs a token whose
-  // absent claim covers every translation.
-  return {
-    // Whether its values differ by language: translated, or kept per language under
-    // `experimental.perLanguageStorage` with a translatable value to keep so, where a token with
-    // no locale would cover each of them.
-    localized: contentDiffersByLanguage({
-      localized: authored?.localized === true || stored?.localized === true,
-      fields: authored?.fields ?? stored?.fields ?? [],
-    }),
-    hasStatus: authored?.status === true || stored?.status === true,
-  };
-}
-
-/**
  * Mint a link scoped to one Single.
  *
  * Two gates, because the route's own is one axis short of what the token hands
@@ -716,7 +680,7 @@ async function mintForSingle(
   // the endpoint directly. Refused rather than widened: authorizing every
   // translation to honour the request would hand out the grant this exists to
   // withhold.
-  const facts = await singleFacts(single);
+  const facts = await singlePreviewFacts(single);
 
   // A Single with no Draft / Published lifecycle has no pending state to
   // preview, so a link would hand its recipient the CURRENT private document

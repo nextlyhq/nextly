@@ -55,19 +55,21 @@ Source: `packages/nextly/src/shared/lib/env.ts`.
 | `DB_POOL_MAX`                | No                                                                        | See below    | Max connections in the pool. Min: 1.                                                                                                                                                                                                           |
 | `DB_POOL_MIN`                | No                                                                        | `0`          | Min connections the pool keeps open however long they are idle. Min: 0. The pool does not open connections ahead of demand to reach it.                                                                                                        |
 | `DB_POOL_IDLE_TIMEOUT`       | No                                                                        | See below    | Idle connection timeout in milliseconds. Min: 1000.                                                                                                                                                                                            |
+| `DB_POOL_CONNECTION_TIMEOUT` | No                                                                        | See below    | How long a request waits for a free connection, and a new connection gets to open, in milliseconds. Min: 1000.                                                                                                                                 |
 | `DB_QUERY_TIMEOUT`           | No                                                                        | `15000`      | Query timeout in milliseconds. Min: 1000.                                                                                                                                                                                                      |
 | `DB_HEALTHCHECK_INTERVAL_MS` | No                                                                        | `30000`      | Health-check interval in milliseconds. Min: 1000.                                                                                                                                                                                              |
 | `DB_SNAKE_CASE`              | No                                                                        | `false`      | Use `snake_case` for database column names instead of `camelCase`.                                                                                                                                                                             |
 
-Unset, the pool settings come from the adapter. `DB_POOL_MAX`, `DB_POOL_MIN` and `DB_POOL_IDLE_TIMEOUT` each replace only their own setting, and a `pool` passed to the adapter in code replaces them:
+Unset, the pool settings come from the adapter. `DB_POOL_MAX`, `DB_POOL_MIN`, `DB_POOL_IDLE_TIMEOUT` and `DB_POOL_CONNECTION_TIMEOUT` each replace only their own setting, and a `pool` passed to the adapter in code replaces them:
 
-| Where the app runs                            | Pool max                        | Pool min | Idle timeout              |
-| --------------------------------------------- | ------------------------------- | -------- | ------------------------- |
-| A server, PostgreSQL                          | `10` (`5` on Neon and Supabase) | `0`      | `30000` (`10000` on Neon) |
-| A server, MySQL                               | `10`                            | `0`      | `30000`                   |
-| Vercel (`VERCEL` is set), PostgreSQL or MySQL | `3`                             | `0`      | `5000`                    |
+| Where the app runs                            | Pool max                        | Pool min | Idle timeout              | Wait for a connection     |
+| --------------------------------------------- | ------------------------------- | -------- | ------------------------- | ------------------------- |
+| A server, PostgreSQL                          | `10` (`5` on Neon and Supabase) | `0`      | `30000` (`10000` on Neon) | `15000` (`20000` on Neon) |
+| A server, MySQL                               | `10`                            | `0`      | `30000`                   | `15000`                   |
+| Vercel (`VERCEL` is set), PostgreSQL or MySQL | `3`                             | `0`      | `5000`                    | `5000` (`20000` on Neon)  |
+| `next build`, anywhere                        | as where it runs                | `0`      | as where it runs          | `45000`                   |
 
-On Vercel a suspended function instance keeps the connections it holds open, so the pool is small and closes idle connections quickly. See [Database connections on Vercel](/docs/guides/deployment#database-connections-on-vercel).
+On Vercel a suspended function instance keeps the connections it holds open, so the pool is small and closes idle connections quickly. During `next build` many pages prerender at once on that pool, so a read waits longer for a connection there. See [Database connections on Vercel](/docs/guides/deployment#database-connections-on-vercel).
 
 ### Connection-string formats
 
@@ -89,7 +91,7 @@ DATABASE_URL=file:./dev.db
 | Variable    | Required | Default       | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | ----------- | -------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `NODE_ENV`  | No       | `development` | Runtime environment: `development`, `production`, or `test`. Affects production-only checks below. `next dev` and `next start` set it; a script run outside Next.js leaves it unset unless you set it. Unset, the validated settings read `development`, but a start applies schema changes to existing tables only when the variable itself is `development`: unset or `test`, a start still creates a table that is missing, and changes no table already there, so a changed definition stays pending until `nextly migrate`. |
-| `NEXTLY_AI` | No       | —             | `@experimental` Set to `off` to turn AI off where the site is deployed. Read once at start, and wins over the config's `ai` setting: no config value turns AI back on, nor does anything in the admin. AI's settings are kept.                                                                                                                                                                                                                                                                                                   |
+| `NEXTLY_AI` | No       | —             | `@experimental` Set to `off` to turn AI off where the site is deployed. Read once at start, and wins over the config's `ai` setting: no config value turns AI back on, nor does anything in the admin. AI's settings are kept. A site whose config lists a plugin that provides AI, such as `@nextlyhq/ai`, doesn't start while it's set; the error names the plugin and the variable.                                                                                                                                           |
 
 ---
 
@@ -222,7 +224,7 @@ reason.
 
 ## Storage (per-adapter)
 
-The default storage backend is **local disk** under `./public/uploads/`. No env vars are needed for default storage.
+The default storage backend is **local disk** under `./.nextly/uploads/`. No env vars are needed for default storage.
 
 Cloud adapters are opt-in. The variables below are read **by the adapter packages**, not by the central env schema, so they only need to exist when you actually configure that adapter in `nextly.config.ts`. Nothing else (env-validation, etc.) checks for them.
 

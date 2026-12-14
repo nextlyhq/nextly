@@ -51,6 +51,8 @@ vi.mock("@admin/hooks/queries/useMedia", () => ({
   useRootFolders: () => ({ data: [] }),
   useSubfolders: () => ({ data: [] }),
   useFolderContents: () => ({ data: undefined }),
+  // The trail above the tiles, at the library's root.
+  useFolderPath: () => ({ folder: null, trail: [] }),
   useCreateFolder: () => ({
     mutate: vi.fn(),
     isPending: false,

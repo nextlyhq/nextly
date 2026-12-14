@@ -778,9 +778,17 @@ export function stalePending(findings, pending) {
  * Listed texts the list holds more often than its copy at the base did: an
  * entry a change added, which the list's only-shrinks rule refuses. Renaming
  * one text while listing another keeps the list's size, and is still found.
+ * `moved` maps a file the change moved from its old path to its new one, so a
+ * moved file's entries are counted under the path it has now: the same texts
+ * there are the entries it had, and any other text is still an addition.
  */
-export function addedPending(base, pending) {
-  const before = tally(pendingPairs(base));
+export function addedPending(base, pending, moved = new Map()) {
+  const before = tally(
+    pendingPairs(base).map(({ file, text }) => ({
+      file: moved.get(file) ?? file,
+      text,
+    }))
+  );
   const added = [];
   for (const [key, listed] of tally(pendingPairs(pending))) {
     const extra = listed - (before.get(key) ?? 0);
@@ -848,6 +856,27 @@ function readerChangedSince(root, ref) {
   return changedSince(root, ref, READER_FILES);
 }
 
+/**
+ * The files moved since `ref`, old path to new, as git finds renames between
+ * `ref` and the working tree. A file moved into a folder keeps its list
+ * entries under its new path rather than having them read as new ones.
+ */
+export function movedSince(root, ref) {
+  const moved = new Map();
+  const out = git(root, ["diff", "-M", "--name-status", "-z", ref, "--"]);
+  const fields = out.split("\0");
+  for (let i = 0; i < fields.length - 1; ) {
+    const status = fields[i];
+    if (status.startsWith("R") || status.startsWith("C")) {
+      if (status.startsWith("R")) moved.set(fields[i + 1], fields[i + 2]);
+      i += 3;
+    } else {
+      i += 2;
+    }
+  }
+  return moved;
+}
+
 /** Whether any of `files` differs from `ref`, counting uncommitted changes. */
 function changedSince(root, ref, files) {
   try {
@@ -867,7 +896,7 @@ function changedSince(root, ref, files) {
  * the same, so new wording cannot join the list beside a reader change.
  */
 export function refusedAdditions(root, ref, base, pending) {
-  const added = addedPending(base, pending);
+  const added = addedPending(base, pending, movedSince(root, ref));
   if (!readerChangedSince(root, ref)) return added;
   return added.filter(entry =>
     changedSince(root, ref, [entry.slice(0, entry.indexOf(": "))])

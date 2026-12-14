@@ -23,7 +23,7 @@ import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { CssNamesContext } from "../../inspector/css-names-context";
-import { labelNotInName } from "../../label-in-name.fixture";
+import { labelNotInName } from "../../shared/label-in-name.fixture";
 import { SiteFontRoles, type SiteFontRolesProps } from "./site-font-roles";
 import { withFontRole } from "./site-font-roles-model";
 

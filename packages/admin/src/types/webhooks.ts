@@ -57,7 +57,11 @@ export interface WebhookSecretInfo {
 export interface WebhookEndpointSummary {
   id: string;
   name: string;
-  url: string;
+  /**
+   * The address's scheme, host and the start of its path. The address is
+   * stored sealed and never sent back; it is changed by sending a new one.
+   */
+  urlPrefix: string;
   enabled: boolean;
   eventTypes: WebhookEventSubscription[];
   headers: Record<string, string> | null;
@@ -68,6 +72,68 @@ export interface WebhookEndpointSummary {
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;
+  /**
+   * Set while the endpoint is on and every delivery to it has failed for
+   * twelve hours or more; `null` otherwise. The server works it out on each
+   * read, so it shows even when nothing was sent since.
+   */
+  failing: WebhookFailingMark | null;
+  /**
+   * Set while the site has the endpoint disabled after a day of failing, and
+   * after a person enables it until the missed events are resent or the
+   * offer is declined; `null` for an endpoint the site never disabled.
+   */
+  switchedOff: WebhookSwitchedOff | null;
+  /**
+   * "Send from this staging site": whether this endpoint's deliveries go out
+   * from this site, where its environment switches webhooks on one by one
+   * (staging); off until a person turns it on. `null` where the site has no
+   * such switch (local sends none, production every one), or absent from an
+   * older server.
+   */
+  sendFromStaging?: boolean | null;
+}
+
+/** An endpoint marked failing. Timestamps are ISO strings on the wire. */
+export interface WebhookFailingMark {
+  /** The first failure of the run. */
+  since: string;
+  /** The earliest time the site can disable it: a day after `since`, or now. */
+  switchOffAt: string;
+  /** How many of its deliveries in a row have failed for good so far. */
+  count: number;
+}
+
+/**
+ * An endpoint the site disabled after a day of failing. Timestamps are ISO
+ * strings on the wire.
+ */
+export interface WebhookSwitchedOff {
+  /** When the site disabled it. */
+  at: string;
+  /** The last delivery's error, in plain words. */
+  reason: string;
+  /** Events it missed that can still be resent. */
+  missedEvents: number;
+  /**
+   * When a person enabled it again, closing the window the missed events come
+   * from; `null` while it is still disabled. It can stay set while a person
+   * disables it again, so `enabled` says whether the offer can be answered.
+   */
+  until: string | null;
+  /**
+   * How many deliveries in a row had failed when it was disabled, while it is
+   * still disabled; `null` once it was enabled, which clears the run.
+   */
+  failures: number | null;
+  /** When that run of failures began, while it is still disabled. */
+  failingSince: string | null;
+}
+
+/** What resending an endpoint's missed events queued. */
+export interface ResendMissedEventsResult {
+  /** How many deliveries were queued. */
+  resent: number;
 }
 
 /**
@@ -127,6 +193,8 @@ export interface UpdateWebhookInput {
   eventTypes?: WebhookEventSubscription[];
   enabled?: boolean;
   headers?: Record<string, string> | null;
+  /** The staging switch; the server takes it only on a staging site. */
+  sendFromStaging?: boolean;
 }
 
 /** Created endpoint plus its one-time signing secret (shown once). */
@@ -142,6 +210,12 @@ export interface WebhookTestResult {
   latencyMs: number;
   error?: string;
   responseSnippet?: string;
+  /**
+   * Why the site's environment kept the test from being sent, as a delivery
+   * records it ("Not sent: webhooks are off on local sites"); no request was
+   * made. Absent when it was sent.
+   */
+  notSent?: string;
 }
 
 /**
@@ -154,7 +228,12 @@ export const WEBHOOK_DELIVERY_STATUSES = [
   "processing",
   "delivered",
   "retrying",
+  // Kept unsent while the site is held.
+  "held",
   "failed",
+  // Kept from being sent by the site's environment; the reason is its last
+  // error.
+  "not-sent",
 ] as const;
 
 export type WebhookDeliveryStatus = (typeof WEBHOOK_DELIVERY_STATUSES)[number];

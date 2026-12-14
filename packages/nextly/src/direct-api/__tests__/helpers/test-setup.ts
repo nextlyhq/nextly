@@ -235,7 +235,10 @@ export function setupTestNextly(): {
   container.registerSingleton("mediaService", () => mocks.mediaService);
   container.registerSingleton("adapter", () => mocks.adapter);
 
-  const nextly = new Nextly();
+  // Trusted, as the test harness's own handle is: these suites exercise each
+  // operation's plumbing against mocked services, which no access rule is
+  // registered for. The checked default has suites of its own.
+  const nextly = new Nextly({ overrideAccess: true });
 
   // Inject auth/account services directly (bypasses globalDrizzleDb dependency)
   (nextly as any)._authService = mocks.authService;

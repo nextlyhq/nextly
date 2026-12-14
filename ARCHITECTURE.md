@@ -188,10 +188,11 @@ The same operations exist twice, on purpose:
 
 - **Direct API** (`nextly.find/create/update/delete` from `nextly`,
   `src/direct-api/`): in-process, no HTTP, fully typed after
-  `nextly generate:types`. Defaults to `overrideAccess: true` (trusted server
-  context); passing `overrideAccess: false` plus `user` enforces the same
-  access control, hooks, and validation as REST. This is the recommended path
-  for the user's own server code.
+  `nextly generate:types`. Checked by default: a call is judged by the same
+  access control, hooks, and validation as REST, as the `user` it names or as
+  a signed-out visitor when it names none. Trusted server code asks for trust
+  with `overrideAccess: true`. This is the recommended path for the user's own
+  server code.
 - **REST API**: the dispatcher flow above, for untrusted or external callers.
 
 Both return the same shapes (`{ items, meta }`, `.item`), so knowledge

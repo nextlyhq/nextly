@@ -198,6 +198,10 @@ const removingValueSchema = z.object({
     mimeType: z.string().default(""),
     url: z.string(),
     thumbnailUrl: z.string().nullable().optional(),
+    // A removal recorded before admin thumbnails existed names none, and its
+    // item had none.
+    thumbnail96Url: z.string().nullable().optional(),
+    thumbnail320Url: z.string().nullable().optional(),
     sizes: z.unknown().optional(),
   }),
 });
@@ -531,6 +535,8 @@ export class PendingMediaDeletes {
       mimeType: row.mimeType,
       url: row.url,
       thumbnailUrl: row.thumbnailUrl ?? null,
+      thumbnail96Url: row.thumbnail96Url ?? null,
+      thumbnail320Url: row.thumbnail320Url ?? null,
       sizes: row.sizes ?? null,
     };
     await tx.delete(META_TABLE, {

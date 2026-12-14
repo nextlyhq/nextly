@@ -24,7 +24,7 @@ import { Checkbox, Label } from "@nextlyhq/ui";
 import { Plus } from "lucide-react";
 import * as React from "react";
 
-import { STARTER_VALUE_WORDS } from "../../editor-words";
+import { STARTER_VALUE_WORDS } from "../../glossary/editor-words";
 
 import { lengthFamilyOf, type VariableEntry } from "./tokens-studio";
 import {

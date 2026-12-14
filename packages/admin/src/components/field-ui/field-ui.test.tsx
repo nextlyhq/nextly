@@ -16,8 +16,12 @@ describe("FieldTypePicker", () => {
       expect.stringContaining("Date"),
     ]);
     // Catalog hints render, so every surface describes a type identically.
-    expect(screen.getByText("Single-line input")).toBeInTheDocument();
-    expect(screen.getByText("Integer or decimal")).toBeInTheDocument();
+    expect(
+      screen.getByText("One line, like a name or a title")
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Whole or decimal, with limits")
+    ).toBeInTheDocument();
   });
 
   it("marks the selected type and reports a change on click", () => {

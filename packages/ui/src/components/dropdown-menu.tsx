@@ -99,8 +99,10 @@ import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu";
 import { Check, ChevronRight, Circle } from "lucide-react";
 import * as React from "react";
 
+import { MENU_ITEM_BASE, menuItemVariantClasses } from "../lib/menu-item";
 import { cn } from "../lib/utils";
 import { usePortalContainer } from "../providers/portal-provider";
+import type { DropdownMenuItemProps } from "../types/dropdown-menu";
 
 /**
  * The menu's root: Radix's, not modal unless a caller asks.
@@ -141,17 +143,6 @@ const DropdownMenuSub: typeof DropdownMenuPrimitive.Sub =
 const DropdownMenuRadioGroup: typeof DropdownMenuPrimitive.RadioGroup =
   DropdownMenuPrimitive.RadioGroup;
 
-/**
- * Shared treatment for every interactive menu item.
- *
- * Radix sets `data-highlighted` for pointer hover *and* keyboard navigation, so
- * driving the highlight off that one state keeps mouse and keyboard in sync.
- * `bg-muted` is a real surface token: it reads clearly against the popover
- * without the full-contrast flip a solid `bg-primary` produces.
- */
-const menuItemBase =
-  "cursor-pointer transition-colors data-[highlighted]:bg-muted data-[highlighted]:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50";
-
 type DropdownMenuSubTriggerProps = React.ComponentPropsWithoutRef<
   typeof DropdownMenuPrimitive.SubTrigger
 > & {
@@ -172,7 +163,7 @@ const DropdownMenuSubTrigger: React.ForwardRefExoticComponent<
     ref={ref}
     className={cn(
       "flex select-none items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none data-[state=open]:bg-muted data-[state=open]:text-foreground [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
-      menuItemBase,
+      MENU_ITEM_BASE,
       inset && "pl-8",
       className
     )}
@@ -241,12 +232,6 @@ const DropdownMenuContent: React.ForwardRefExoticComponent<
 });
 DropdownMenuContent.displayName = DropdownMenuPrimitive.Content.displayName;
 
-type DropdownMenuItemProps = React.ComponentPropsWithoutRef<
-  typeof DropdownMenuPrimitive.Item
-> & {
-  inset?: boolean;
-};
-
 /** @public */
 const DropdownMenuItem: React.ForwardRefExoticComponent<
   React.PropsWithoutRef<DropdownMenuItemProps> &
@@ -254,12 +239,14 @@ const DropdownMenuItem: React.ForwardRefExoticComponent<
 > = React.forwardRef<
   React.ElementRef<typeof DropdownMenuPrimitive.Item>,
   DropdownMenuItemProps
->(({ className, inset, ...props }, ref) => (
+>(({ className, inset, variant, ...props }, ref) => (
   <DropdownMenuPrimitive.Item
     ref={ref}
+    data-variant={variant}
     className={cn(
       "relative flex select-none items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
-      menuItemBase,
+      MENU_ITEM_BASE,
+      menuItemVariantClasses(variant),
       inset && "pl-8",
       className
     )}
@@ -286,7 +273,7 @@ const DropdownMenuCheckboxItem: React.ForwardRefExoticComponent<
     ref={ref}
     className={cn(
       "relative flex select-none items-center rounded-sm py-1.5 pl-8 pr-2 text-sm outline-none",
-      menuItemBase,
+      MENU_ITEM_BASE,
       className
     )}
     checked={checked}
@@ -321,7 +308,7 @@ const DropdownMenuRadioItem: React.ForwardRefExoticComponent<
     ref={ref}
     className={cn(
       "relative flex select-none items-center rounded-sm py-1.5 pl-8 pr-2 text-sm outline-none",
-      menuItemBase,
+      MENU_ITEM_BASE,
       className
     )}
     {...props}

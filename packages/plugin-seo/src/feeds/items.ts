@@ -133,6 +133,20 @@ function wholeAddress(url: string, origin: string): string | undefined {
   }
 }
 
+/**
+ * An item's guid as `feed` asks: its canonical address `link`, marked a
+ * permalink, where the feed asks for addresses; else `id`, the stable one
+ * made from the site's origin and the item's own id. The one place either
+ * kind of item is given its guid, so the two kinds never differ in it.
+ */
+function guidOf(
+  feed: CheckedFeed,
+  link: string,
+  id: string
+): Pick<RssItem, "guid" | "permaLink"> {
+  return feed.guid === "link" ? { guid: link, permaLink: true } : { guid: id };
+}
+
 /** The text of a value, trimmed, where it holds any. */
 const textIn = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
@@ -209,9 +223,9 @@ function codeItemOf(
     item: {
       title,
       link,
-      // The site's origin and the source's own id: the same item keeps it
-      // whatever its address becomes.
-      guid: `${origin}#${id}`,
+      // By default the site's origin and the source's own id: the same item
+      // keeps it whatever its address becomes.
+      ...guidOf(feed, link, `${origin}#${id}`),
       published,
       ...(updated === undefined ? {} : { updated }),
       ...(description === undefined ? {} : { description }),
@@ -405,9 +419,14 @@ export async function feedItemsOf(
     items.push({
       title: listedName(head) ?? page.path,
       link: page.loc,
-      // The site's origin, the collection and the entry's id: the same page
-      // keeps it after its slug changes, so readers never show it twice.
-      guid: `${origin}#${page.holder.collection}:${page.holder.id}`,
+      // By default the site's origin, the collection and the entry's id: the
+      // same page keeps it after its slug changes, so readers never show it
+      // twice. As an address, the canonical one the item links to.
+      ...guidOf(
+        feed,
+        page.loc,
+        `${origin}#${page.holder.collection}:${page.holder.id}`
+      ),
       ...(candidate.published === undefined
         ? {}
         : { published: candidate.published }),

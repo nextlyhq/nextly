@@ -340,7 +340,7 @@ test.describe("the Releases page's views", () => {
       // The day's cell: its chips sit beside its button, not inside it.
       const dayButton = page.locator(`[data-day="${day}"]`);
       const cell = page.getByRole("gridcell").filter({ has: dayButton });
-      await expect(dayButton).toHaveAttribute("aria-label", /2 releases$/);
+      await expect(dayButton).toHaveAccessibleName(/2 releases$/);
       await expect(
         cell.getByRole("link", {
           name: new RegExp(`^${name("Day single")} Single document\\b`),
@@ -383,7 +383,7 @@ test.describe("the Releases page's views", () => {
       // calendar rather than from one not drawn yet.
       await showView(page, "calendar");
       await showMonth(page, day);
-      await expect(dayButton).toHaveAttribute("aria-label", /1 release$/);
+      await expect(dayButton).toHaveAccessibleName(/1 release$/);
       await expect(
         cell.getByRole("link", { name: new RegExp(name("Day ordinary")) })
       ).toBeVisible();

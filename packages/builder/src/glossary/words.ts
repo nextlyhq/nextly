@@ -18,7 +18,24 @@
  *
  * @module glossary/words
  */
-import { EDITOR_WORDS } from "../editor-words";
+import { EDITOR_WORDS } from "./editor-words";
+
+/**
+ * How a variable's usage reads where the count is a floor: while the site's
+ * pages are still being counted, or for good where some pages no count can
+ * cover (a blocks field the usage index cannot address, or a page too large
+ * to read whole). "Yet" only while counting goes on.
+ */
+export const USAGE_COUNT_WORDS = {
+  notCountedYet: "Not counted yet",
+  someNotCountedYet: "Some pages aren't counted yet.",
+  someCannotBeCounted: "Some pages can't be counted.",
+  noUseFound: "No use found in the pages that can be counted",
+  // The Colours tab's clean-up and its Unused filter, where the pages no
+  // count covers could not be read for the colours in time.
+  unusedNotListable:
+    "Some pages can't be counted, so unused colors can't be listed safely.",
+} as const;
 
 /** The space between a container's blocks, and how they spread. */
 export const GAP_WORDS = {

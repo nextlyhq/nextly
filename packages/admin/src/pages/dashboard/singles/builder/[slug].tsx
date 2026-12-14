@@ -26,6 +26,11 @@ import {
   type ActiveOverlay,
   type BuilderSettingsValues,
 } from "@admin/components/features/schema-builder";
+import {
+  keepsDrafts,
+  namedWorkflowOf,
+} from "@admin/components/features/schema-builder/builder-settings-modal/workflow-choice";
+import { WorkflowFallbackNotice } from "@admin/components/features/schema-builder/builder-settings-modal/WorkflowFallbackNotice";
 import { checkAddressAgain } from "@admin/components/features/schema-builder/new-entity/useAddressCheck";
 import { toast } from "@admin/components/ui";
 import { ROUTES, buildRoute } from "@admin/constants/routes";
@@ -49,6 +54,10 @@ import {
   mirrorSchemaFile,
   useSchemaSave,
 } from "@admin/hooks/useSchemaSave";
+import {
+  type SettingsWriteHandlers,
+  useSettingsBeforeApply,
+} from "@admin/hooks/useSettingsBeforeApply";
 import { useUnsavedDiscard } from "@admin/hooks/useUnsavedDiscard";
 import { createPreview } from "@admin/lib/builder/create-preview";
 import { singleCreatePayload } from "@admin/lib/builder/create-request";
@@ -61,6 +70,7 @@ import {
   type UnsavedEntity,
   useUnsavedEntity,
 } from "@admin/lib/builder/unsaved-entities";
+import { singleSettingsUpdate } from "@admin/lib/builder/update-request";
 import { useDocumentAddress } from "@admin/lib/navigation/useDocumentAddress";
 import { schemaFileApi } from "@admin/services/schemaFileApi";
 import { singleApi } from "@admin/services/singleApi";
@@ -113,6 +123,8 @@ function singleSettings(single: ApiSingle): BuilderSettingsValues {
     ).versions?.maxPerDoc,
     revalidate: single.revalidate?.disable !== true,
     webhooks: single.webhooks?.record !== false,
+    // The review workflow its definition names, kept while it falls back.
+    workflow: namedWorkflowOf(single),
   };
 }
 
@@ -229,6 +241,42 @@ export default function SingleBuilderEditPage({
   // refuses a field taking one of the lifecycle's names in the save that turns it on.
   const drafts = settings?.status === true;
 
+  // The settings write of a save that applies fields, without them: made after the apply, or
+  // before it (`useSettingsBeforeApply`). The baseline moves only once the write lands; clearing
+  // it first would show a clean form over a registry that still holds the old settings, with no
+  // way to retry.
+  // Wired as each kind's Builder page wires its settings write, to its own service: the calls
+  // read alike by design, as the pages do.
+  // fallow-ignore-next-line code-duplication
+  const writeSettings = useCallback(
+    (handlers: SettingsWriteHandlers) => {
+      if (!slug || !settings) return handlers.onSuccess();
+      updateSingle(
+        {
+          slug,
+          updates: singleSettingsUpdate(settings, pending.settingChanges),
+        },
+        {
+          onSuccess: () => {
+            pinSettings(settings);
+            handlers.onSuccess();
+          },
+          onError: handlers.onError,
+        }
+      );
+    },
+    [slug, settings, updateSingle, pinSettings, pending.settingChanges]
+  );
+  // Where the stored workflow fell back, a save changing what the apply is judged with as stored
+  // (the workflow, or the switches its drafts need) writes the settings first
+  // (`useSettingsBeforeApply`).
+  const { beforeApply, afterApply } = useSettingsBeforeApply({
+    fellBack: Boolean(single?.workflowFallback),
+    settingChanges: pending.settingChanges,
+    workflowAfter: settings?.workflow,
+    write: writeSettings,
+  });
+
   // The schema landed. The apply carries fields only, so a save that also
   // changed the settings would otherwise clear the dirty badge while the
   // registry still held the old values — they are persisted here, WITHOUT
@@ -239,42 +287,9 @@ export default function SingleBuilderEditPage({
       pinFields();
       if (!settings) return;
 
-      updateSingle(
-        {
-          slug,
-          updates: {
-            label: settings.singularName,
-            description: settings.description,
-            // The icon, as the settings-only save sends it: without it an icon
-            // changed in the same save as a field never reached the server.
-            // Group and order stay unwritten, so code-first values survive.
-            admin: {
-              icon: settings.icon,
-            },
-            status: settings.status === true,
-            localized: settings.i18n === true,
-            versions: settings.versions === true,
-            // Retention forwarded with the switch; the server resolves it.
-            versionsMaxPerDoc: settings.versionsMaxPerDoc,
-            // Cache revalidation and webhook recording: on unless explicitly
-            // turned off; the server normalizes each boolean into what it stores.
-            revalidate: settings.revalidate !== false,
-            webhooks: settings.webhooks !== false,
-          },
-        },
-        {
-          // The baseline moves only once the write lands. Clearing it first
-          // would show a clean form over a registry that still holds the old
-          // settings, with no way to retry.
-          onSuccess: () => pinSettings(settings),
-          onError: err => {
-            const m = (err as { message?: string })?.message;
-            toast.error(
-              `Schema applied, but the settings could not be saved${m ? `: ${m}` : ""}.`
-            );
-          },
-        }
-      );
+      // The settings the apply does not carry, unless they were written before it; the mirror
+      // waits for them, as it keeps the workflow the file holds.
+      await afterApply();
 
       await mirrorSchemaFile(
         () =>
@@ -284,7 +299,7 @@ export default function SingleBuilderEditPage({
         "Single applied to the database"
       );
     },
-    [slug, settings, updateSingle, pinFields, pinSettings]
+    [slug, settings, pinFields, afterApply]
   );
 
   // No-schema-change path: persist labels/settings only.
@@ -294,34 +309,10 @@ export default function SingleBuilderEditPage({
       updateSingle(
         {
           slug,
+          // The settings as both saves send them, with the fields. Group and order never are.
           updates: {
-            label: settings.singularName,
-            description: settings.description,
+            ...singleSettingsUpdate(settings, pending.settingChanges),
             fields: fieldDefinitions,
-            admin: {
-              icon: settings.icon,
-              // Advanced tab. We deliberately don't write group/order
-              // from here so existing values set via code-first config
-              // aren't wiped by a settings save.
-            },
-            // Always send the boolean so toggling the lifecycle off
-            // also reaches the server. The previous truthy-only spread
-            // silently dropped the OFF case so the toggle could never
-            // be turned back off after enabling.
-            status: settings.status === true,
-            // i18n: the single-level Internationalization toggle. Toggling on provisions the
-            // companion single_<slug>_locales table; always send the boolean so OFF also reaches
-            // the server. Mirrors the collection builder.
-            localized: settings.i18n === true,
-            // Version history: the server normalizes this into the resolved
-            // config the registry column holds.
-            versions: settings.versions === true,
-            // Retention forwarded with the switch; resolved into the config.
-            versionsMaxPerDoc: settings.versionsMaxPerDoc,
-            // Cache revalidation: on unless explicitly turned off.
-            revalidate: settings.revalidate !== false,
-            // Webhook recording: on unless explicitly turned off.
-            webhooks: settings.webhooks !== false,
           },
         },
         {
@@ -353,7 +344,15 @@ export default function SingleBuilderEditPage({
         }
       );
     },
-    [slug, settings, updateSingle, pinFields, pinSettings, groupsFirst]
+    [
+      slug,
+      settings,
+      updateSingle,
+      pinFields,
+      pinSettings,
+      groupsFirst,
+      pending.settingChanges,
+    ]
   );
 
   // i18n: preview and apply carry the same toggle, so the resolutions the user
@@ -413,20 +412,28 @@ export default function SingleBuilderEditPage({
             drafts,
             hints
           ),
-    apply: (fields, version, resolutions, renames, acknowledged, hints) =>
-      unsaved
-        ? createUnsaved(fields)
-        : singleApi.applySchemaChanges(
-            entitySlug,
-            fields,
-            version,
-            resolutions,
-            renames,
-            localized,
-            drafts,
-            acknowledged,
-            hints
-          ),
+    apply: async (
+      fields,
+      version,
+      resolutions,
+      renames,
+      acknowledged,
+      hints
+    ) => {
+      if (unsaved) return createUnsaved(fields);
+      await beforeApply();
+      return singleApi.applySchemaChanges(
+        entitySlug,
+        fields,
+        version,
+        resolutions,
+        renames,
+        localized,
+        drafts,
+        acknowledged,
+        hints
+      );
+    },
     onNoChanges: saveSettingsOnly,
     onApplied: unsaved ? onCreated : onSchemaApplied,
     previewedWith: { localized },
@@ -510,12 +517,24 @@ export default function SingleBuilderEditPage({
       onActiveChange={setActive}
       onDuplicateField={handleDuplicateField}
       beforeFieldList={
-        <SchemaBuilderSlots
-          fields={builder.fields}
-          setFields={builder.setFields}
-          disabled={isLocked}
-          context="single"
-        />
+        <>
+          {/* Its workflow can't be used at this start: said on it, with a way to choose another. */}
+          {!unsaved && single.workflowFallback && (
+            <WorkflowFallbackNotice
+              where="builder"
+              draftsOff={!keepsDrafts(settings)}
+              fallback={single.workflowFallback}
+              name={singleName(single)}
+              onChoose={() => setActive({ kind: "settings", tab: "advanced" })}
+            />
+          )}
+          <SchemaBuilderSlots
+            fields={builder.fields}
+            setFields={builder.setFields}
+            disabled={isLocked}
+            context="single"
+          />
+        </>
       }
       isSaving={isSaving || confirmation.isBusy}
       // Save waits while an unsaved entity's new address is checked.

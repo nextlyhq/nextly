@@ -186,6 +186,11 @@ export const dynamicCollectionsPg = pgTable(
      * Array of hook configurations with order for execution sequence.
      */
     hooks: jsonb("hooks").$type<StoredHookConfig[]>(),
+    /**
+     * The review workflow this collection's Schema Builder definition names, by slug; null where
+     * none. Start-up judges it by the workflows registry. Code-first rows leave it null.
+     */
+    workflow: text("workflow"),
 
     // --------------------------------------------------------
     // Unified Model Fields

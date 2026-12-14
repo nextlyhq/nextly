@@ -31,6 +31,7 @@ import { formatDateWithAdminTimezone } from "@admin/hooks/useAdminDateFormatter"
 import { formatRelativeTime } from "@admin/lib/dashboard";
 import { cn } from "@admin/lib/utils";
 
+import { AlertActions } from "./AlertActions";
 import { noticeSource } from "./notice-source";
 import type { Notice } from "./notices-api";
 import { useMarkNoticesRead, useMarkNoticesUnread } from "./useNotices";
@@ -80,33 +81,45 @@ export function InboxRow({
         open && notice.critical && "bg-danger-surface"
       )}
     >
-      {link ? (
-        <Link
-          href={link}
-          data-inbox-open=""
-          className={OPEN_CLASS}
-          onClick={() => {
-            markOpened();
-            onFollowLink();
-          }}
-          // A middle click opens the item in a new browser tab: it is
-          // opened, so it is read, though this Inbox stays open.
-          onAuxClick={event => {
-            if (event.button === 1) markOpened();
-          }}
-        >
-          {content}
-        </Link>
-      ) : (
-        <button
-          type="button"
-          data-inbox-open=""
-          className={OPEN_CLASS}
-          onClick={markOpened}
-        >
-          {content}
-        </button>
-      )}
+      {/* The opening control, and below it, outside it, what an open
+          alert offers to fix its problem. */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {link ? (
+          <Link
+            href={link}
+            data-inbox-open=""
+            className={OPEN_CLASS}
+            onClick={() => {
+              markOpened();
+              onFollowLink();
+            }}
+            // A middle click opens the item in a new browser tab: it is
+            // opened, so it is read, though this Inbox stays open.
+            onAuxClick={event => {
+              if (event.button === 1) markOpened();
+            }}
+          >
+            {content}
+          </Link>
+        ) : (
+          <button
+            type="button"
+            data-inbox-open=""
+            className={OPEN_CLASS}
+            onClick={markOpened}
+          >
+            {content}
+          </button>
+        )}
+        {open ? (
+          <AlertActions
+            notice={notice}
+            className="pb-3 pl-9 pr-4"
+            onOpened={markOpened}
+            onFollowLink={onFollowLink}
+          />
+        ) : null}
+      </div>
       {unread ? null : (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -149,14 +162,14 @@ export function InboxRow({
 }
 
 /** What a row says: the unread mark, the item's text, and when and where from. */
-function InboxRowContent({
+export function InboxRowContent({
   notice,
   unread,
 }: {
   notice: Notice;
   unread: boolean;
 }): ReactNode {
-  const source = noticeSource(notice.kind);
+  const source = noticeSource(notice);
   return (
     <>
       {/* The dot is a shape, present or absent, not a color change; the
@@ -196,15 +209,24 @@ function InboxRowContent({
 }
 
 /** An alert whose problem is not over yet. */
-function isOpenAlert(notice: Notice): boolean {
+export function isOpenAlert(notice: Notice): boolean {
   return notice.intent === "operational" && notice.resolvedAt === null;
+}
+
+/**
+ * Whether an item may be marked Done: anything in For you, and an alert once
+ * it is fixed. An open alert stays until its problem is over.
+ */
+export function canBeDone(notice: Notice): boolean {
+  return notice.doneAt === null && !isOpenAlert(notice);
 }
 
 /**
  * What a row says of when: how long ago it was last written, or for an open
  * alert standing alone, since when the problem has lasted; then "grouped" for
- * a row standing for several items, and "stays until fixed" for an open
- * alert, read or not.
+ * a row standing for several items, "stays until fixed" for an open alert,
+ * read or not, and "Fixed" with when for an alert whose problem is over, as
+ * the Inbox page keeps it.
  */
 function whenLine(notice: Notice): string[] {
   const grouped = notice.group !== null && notice.group.count > 1;
@@ -216,6 +238,9 @@ function whenLine(notice: Notice): string[] {
   ];
   if (grouped) parts.push("grouped");
   if (open) parts.push("stays until fixed");
+  if (notice.intent === "operational" && notice.resolvedAt !== null) {
+    parts.push(`Fixed ${formatRelativeTime(notice.resolvedAt)}`);
+  }
   return parts;
 }
 

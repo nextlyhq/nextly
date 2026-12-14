@@ -62,6 +62,8 @@ vi.mock("@admin/hooks/queries/useMedia", () => ({
   useRootFolders: () => ({ data: [] }),
   useSubfolders: () => ({ data: [] }),
   useFolderContents: () => ({ data: undefined }),
+  // The trail above the picker's tiles, at the library's root.
+  useFolderPath: () => ({ folder: null, trail: [] }),
   useCreateFolder: () => ({
     mutate: vi.fn(),
     isPending: false,
@@ -115,8 +117,10 @@ describe("Media's item menus, built when one opens", () => {
       />
     );
     const table = within(screen.getByRole("table"));
-    const buttons = table.getAllByRole("button", { name: "Row actions" });
+    const buttons = table.getAllByRole("button", { name: /^Actions for / });
     expect(buttons).toHaveLength(24);
+    // Each named for its file, so a screen reader tells the 24 apart.
+    expect(buttons[6]).toHaveAccessibleName("Actions for photo-7.png");
     expect(mounted.count).toBe(0);
 
     await user.click(buttons[6]);

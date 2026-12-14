@@ -27,6 +27,7 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
+"@nextlyhq/mcp": patch
 ---
 
 Core gains one small AI contract, `nextly.ai` (`@experimental`): run a task, stream its text, embed text, report the status, and hear one usage event per run inside the site's own process. It holds no provider code, model names, keys or AI library; a package provides AI through the "ai" capability, and boot refuses one that contributes no `ai` service. Sites see nothing new: with no AI package the status says AI is not configured, every run is refused with how to set it up, and the admin draws no AI control.

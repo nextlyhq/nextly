@@ -21,10 +21,15 @@ import { routeConfig } from "../registry";
 
 /**
  * The pages that belong to no rail entry, named one by one: the person's own
- * account page sits on its own, lighting nothing. Any other route answering
- * "no section" is a mistake these tests still catch.
+ * account page and their Inbox each sit on their own, lighting nothing (the
+ * Inbox is reached from its button at the rail's foot, not from a rail
+ * entry). Any other route answering "no section" is a mistake these tests
+ * still catch.
  */
-const ROUTES_IN_NO_SECTION: ReadonlySet<string> = new Set([ROUTES.ACCOUNT]);
+const ROUTES_IN_NO_SECTION: ReadonlySet<string> = new Set([
+  ROUTES.ACCOUNT,
+  ROUTES.INBOX,
+]);
 
 const privateRoutes = Object.entries(routeConfig).filter(
   ([path, config]) =>

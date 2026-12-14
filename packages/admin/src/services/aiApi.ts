@@ -9,7 +9,7 @@
  *
  * @experimental With the AI contract.
  */
-import type { AIRunTarget, AIStatus } from "nextly/runtime";
+import type { AIRunTarget, AIStatus } from "nextly/ai-contract";
 
 import { fetcher } from "../lib/api/fetcher";
 

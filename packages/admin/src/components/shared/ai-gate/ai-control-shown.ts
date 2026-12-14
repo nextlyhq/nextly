@@ -9,7 +9,7 @@
  *
  * @experimental With the AI contract.
  */
-import type { AIPermissionKey, AIStatus } from "nextly/runtime";
+import type { AIPermissionKey, AIStatus } from "nextly/ai-contract";
 
 /** What a control needs before it is drawn. */
 export interface AIControlNeeds {

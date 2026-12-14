@@ -1,0 +1,91 @@
+---
+title: nextly whoami
+description: Who the nextly command line acts as on your local database, how to choose someone else, and what runs before the first administrator exists.
+---
+
+<Callout type="warn">
+  Experimental. The command, its output and the settings file it writes may
+  change in a later release.
+</Callout>
+
+On a database on your machine, the `nextly` command line acts as a real person of that database, not with trusted access. A command that works on the site's data is held to that person's permissions, as a request of theirs in the admin would be.
+
+## Who it acts as
+
+- The person you chose with `nextly whoami --set <email>` for this project folder and database.
+- Otherwise, the earliest-created active super-admin.
+
+```bash
+nextly whoami
+# local · /home/you/app/data/nextly.db · SQLite · as Ada Admin (Super Admin)
+```
+
+The database is named exactly as the first line of every command names it. The role is the one the admin's Users screen shows for the person.
+
+Against a database that isn't on your machine, `nextly whoami` prints that the command line acts as no one there, and exits with code 2:
+
+```text
+LIVE database db.example.com:5432/shop · PostgreSQL · acts as no one here
+Next: sign this command line in to the site with `nextly login <url>`.
+```
+
+## Choosing someone else
+
+```bash
+nextly whoami --set editor@example.com
+```
+
+The person must be an active account of the database. The choice applies to this project folder and this database only, so two checkouts of a project, or one project pointed at two databases, choose apart.
+
+It is kept in the `local-owners` folder of your own Nextly settings folder, one file per project and database, never in the project, so `git status` stays clean and each teammate acts as themselves:
+
+| System  | Folder                                                               |
+| ------- | -------------------------------------------------------------------- |
+| macOS   | `~/Library/Preferences/nextly-nodejs`                                |
+| Linux   | `$XDG_CONFIG_HOME/nextly-nodejs` (default `~/.config/nextly-nodejs`) |
+| Windows | `%APPDATA%\nextly-nodejs\Config`                                     |
+
+Each file holds the person's id and email, the project folder and the database's host, port and name (or SQLite file), and no database password or URL.
+
+If the chosen person is deactivated, deleted, or was invited and never finished signing up, commands that need a person stop with [`LOCAL_OWNER_GONE`](/docs/cli/errors/local-owner-gone) and exit code 2. The command line never falls back to someone else: choose again with `nextly whoami --set <email>`.
+
+## Before the first administrator
+
+Until the database has an active administrator, only setup and project work runs against it, as no one: `nextly migrate` and the other `migrate:*` commands, `db:sync`, `build`, `init`, `add`, the `generate:*` commands, `plugins`, `upgrade`, `prune`, `repair-columns`, `permissions:cleanup`, `setup-token`, `users create`, `users create-admin`, `users:create-admin`, `media move-uploads`, `telemetry`, `codemods` and `whoami`.
+
+The commands that work on the site's data stop with [`FIRST_ADMIN_MISSING`](/docs/cli/errors/first-admin-missing) and exit code 2: `media orphans`, `media remove-sizes`, `media reindex-usage`, `media make-thumbnails`, `events report`, `events abandon`, `webhooks:prune`, `i18n:restore`, `workflow:stranded` and `workflow:move-stranded`. Create the first administrator on the admin's setup page, `/admin/setup`, or with [`nextly users create --role admin`](/docs/cli/users-create). Where no one was chosen for this project and database, they then become the person the command line acts as, with no further step; a choice kept from an earlier database at the same address still applies, and `nextly whoami --set <email>` replaces it.
+
+`nextly whoami` itself answers that the command line acts as no one yet, and exits with code 2:
+
+```text
+local · /home/you/app/data/nextly.db · SQLite · acts as no one yet: there is no administrator
+Next: Create one on the admin's setup page, /admin/setup, or with `nextly users create --role admin`.
+```
+
+`nextly whoami --set <email>` has no one to choose yet, and stops with `FIRST_ADMIN_MISSING`.
+
+## Once there is an administrator
+
+Every command acts as the person `whoami` names, setup work included. If the chosen person is deactivated, deleted or never finished signing up, or the record of choices can't be read, every command that reaches the database stops with exit code 2; none falls back to someone else.
+
+The commands that drop or rewrite data or accounts run only as a super-admin: `migrate:fresh`, `migrate:down`, `prune`, `users:clear-plaintext-passwords`, `i18n:convert-zoned-dates` and `permissions:cleanup`. As anyone else they stop with [`LOCAL_OWNER_NOT_SUPER_ADMIN`](/docs/cli/errors/local-owner-not-super-admin) and exit code 2. Any other command that would delete data, such as `db:sync` dropping a column or `plugins uninstall` dropping a plugin's tables, needs a consent to it, and only a super-admin may give one. For anyone else, `--accept-data-loss`, `NEXTLY_ACCEPT_DATA_LOSS` and the question at the terminal all end in the same refusal, before anything is deleted. A migration records the person who ran it on the activity it writes, such as the deletion of each document a removed collection held, even when a later run finishes recording it.
+
+## Permissions
+
+Each command that works on the site's data is held to what the admin would let the person do. The check runs before the command reads or writes anything:
+
+| Command                                        | Needs                                                                             |
+| ---------------------------------------------- | --------------------------------------------------------------------------------- |
+| `media orphans`, `media remove-sizes`          | `delete-media`                                                                    |
+| `media reindex-usage`, `media make-thumbnails` | `update-media`                                                                    |
+| `webhooks:prune`                               | `update-webhooks`, as the admin's webhook drain asks                              |
+| `events report`, `events abandon`              | `manage-background-jobs`                                                          |
+| `i18n:restore --collection <slug>`             | `update-<slug>` on that collection or Single; `update-settings` for a field group |
+| `workflow:stranded`                            | lists only the collections and Singles the person may read                        |
+| `workflow:move-stranded`                       | `update` on every collection and Single in its scope                              |
+
+For a collection or a Single, its code-defined `access` rule counts too, as it does in the admin, told the languages the command writes (`i18n:restore --locale fr` is judged as a write in French). A collection closed to super-admin is closed here too. A rule that allows only some entries counts as a refusal here, because a command can't narrow its work to those entries. `workflow:move-stranded` records each move as the person; `--as` is optional here and may only name the same person.
+
+A command the person may not run stops with [`ACTING_PERSON_NOT_PERMITTED`](/docs/cli/errors/acting-person-not-permitted) and exit code 2, naming the permission.
+
+The choice a command acts on is the one kept for the folder it connects from and the database it reaches, so the two always match. `nextly whoami --cwd <folder>` enters that folder first, reading its environment files, so it names and chooses for that project. Other commands connect with the environment of the folder you run them in, and use that folder's choice.

@@ -188,6 +188,7 @@ describe.each(getConfiguredTestDialects())(
       // A fresh start finds the last save under the current names, and no legacy object is left.
       const fresh = await site.developmentStart(LIVE_DECLARED);
       const read = await fresh.nextly.findByID({
+        overrideAccess: true,
         collection: LIVE_COLLECTION as never,
         id,
       });

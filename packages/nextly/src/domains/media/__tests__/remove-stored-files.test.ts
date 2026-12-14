@@ -79,6 +79,8 @@ describe("filesKeptByOthers, when the sizes column is gone by the time it is rea
     mimeType: text("mime_type"),
     url: text("url"),
     thumbnailUrl: text("thumbnail_url"),
+    thumbnail96Url: text("thumbnail_96_url"),
+    thumbnail320Url: text("thumbnail_320_url"),
   });
   const otherOriginal = "2026/10/9a9a-other.png";
 

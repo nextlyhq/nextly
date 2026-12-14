@@ -79,6 +79,11 @@ export const userInviteTokens = sqliteTable(
     tokenHash: text("token_hash").notNull(),
     expires: integer("expires", { mode: "timestamp" }).notNull(),
     usedAt: integer("used_at", { mode: "timestamp" }),
+    // Who sent the invite: the person, or for an API key its maker; null for
+    // the app's own code and for invites sent before it was kept. A plain id,
+    // with no foreign key: the account may be deleted while the invite stands,
+    // and whoever reads it checks the account still exists.
+    invitedBy: text("invited_by"),
     createdAt: integer("created_at", { mode: "timestamp" })
       .notNull()
       .$defaultFn(() => new Date()),

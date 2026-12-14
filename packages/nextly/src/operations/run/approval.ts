@@ -1,0 +1,126 @@
+/**
+ * The hand-off to the approval rules. The run path states a run's level, its
+ * effects and what it sets off, and the rules answer: run it, hold it for a
+ * person's approval, or refuse it. The run path never decides that itself.
+ *
+ * The rules are injected, so each door passes the ones that hold for it. The
+ * ones here cover only what the approval rules already settle: on the
+ * person's own machine every run goes ahead (still within the person's
+ * permissions, which the run path checked first), and in a deploy the
+ * deployment runs its short list of schema operations. Anything else needs
+ * rules this version does not have, and is refused rather than let through:
+ * what may run through a site's command door or a chat app, reads included,
+ * depends on the site's AI access setting, which those rules will bring.
+ *
+ * @module operations/run/approval
+ * @experimental
+ */
+import { approvalsNotAvailable } from "../../cli/errors/areas/operations";
+import type { CliError } from "../../cli/errors/cli-error";
+import type {
+  Door,
+  OperationEffects,
+  OperationTrigger,
+  RiskLevel,
+} from "../definition";
+import { DEPLOY_DOOR_OPERATIONS } from "../start-up-checks";
+
+/**
+ * What the rules are asked about one run.
+ *
+ * @experimental
+ */
+export interface ApprovalQuestion {
+  readonly operation: {
+    readonly id: string;
+    readonly command: readonly string[];
+  };
+  readonly door: Door;
+  /** Who asked: a person, the deployment, or no one. */
+  readonly caller: "person" | "deployment" | "none";
+  /** This run's level: the declared one, raised by its input and target. */
+  readonly level: RiskLevel;
+  /** Whether "Always allow" may cover this run. */
+  readonly alwaysAllow: boolean;
+  readonly effects: OperationEffects;
+  readonly triggers: readonly OperationTrigger[];
+  /** The plan's ID, or null for a read that has no plan. */
+  readonly planId: string | null;
+  /**
+   * Whether only the plan is asked for, not the run: a dry run, or a bound
+   * run whose plan changed. The rules answer as for the run itself, and must
+   * not start an approval request for it.
+   */
+  readonly dryRun: boolean;
+}
+
+/**
+ * An approval request a held run waits on, as the approval page shows it.
+ *
+ * @experimental
+ */
+export interface ApprovalRequestRef {
+  readonly id: string;
+  /** The approval page for this request. */
+  readonly link: string;
+  /** When the request ends unanswered, as an ISO 8601 time. */
+  readonly expiresAt: string;
+  readonly state: "waiting";
+}
+
+/**
+ * What the rules answer.
+ *
+ * @experimental
+ */
+export type ApprovalAnswer =
+  | { readonly kind: "run" }
+  | { readonly kind: "hold"; readonly approval: ApprovalRequestRef }
+  | { readonly kind: "refuse"; readonly error: CliError };
+
+/**
+ * The approval rules, as the run path calls them.
+ *
+ * @experimental
+ */
+export interface ApprovalDecider {
+  decide(question: ApprovalQuestion): Promise<ApprovalAnswer>;
+}
+
+/**
+ * The rules for the `local` and `deploy` doors, as far as they are settled:
+ *
+ * - on the person's machine, every run goes ahead without asking, at every
+ *   level;
+ * - in a deploy, the deployment runs only its short list of schema
+ *   operations, without asking;
+ * - every other run is refused, naming that its approvals are not available
+ *   yet: through the `site` and `chat` doors that is every run, a read
+ *   included, since what runs there depends on the site's AI access setting.
+ *
+ * @experimental
+ */
+export const LOCAL_AND_DEPLOY_APPROVALS: ApprovalDecider = Object.freeze({
+  decide(question: ApprovalQuestion): Promise<ApprovalAnswer> {
+    return Promise.resolve(answerFor(question));
+  },
+});
+
+function answerFor(question: ApprovalQuestion): ApprovalAnswer {
+  if (question.door === "local") return { kind: "run" };
+  if (
+    question.door === "deploy" &&
+    question.caller === "deployment" &&
+    DEPLOY_DOOR_OPERATIONS.includes(question.operation.id)
+  ) {
+    return { kind: "run" };
+  }
+  return {
+    kind: "refuse",
+    error: approvalsNotAvailable(
+      question.operation.command,
+      question.level,
+      question.door
+    ),
+  };
+}

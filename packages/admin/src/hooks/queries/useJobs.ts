@@ -10,12 +10,20 @@
  * forgotten tab costs an installation nothing.
  */
 
-import type { UseQueryResult } from "@tanstack/react-query";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import type { UseMutationResult, UseQueryResult } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 
-import type { ListResponse } from "@admin/lib/api/response-types";
+import type {
+  ListResponse,
+  MutationResponse,
+} from "@admin/lib/api/response-types";
 import { jobsApi } from "@admin/services/jobsApi";
-import type { JobListItem, ListJobsParams } from "@admin/types/jobs";
+import type { JobAction, JobListItem, ListJobsParams } from "@admin/types/jobs";
 
 /** How often an open monitor asks again. */
 export const JOBS_POLL_INTERVAL_MS = 15_000;
@@ -47,5 +55,29 @@ export function useJobs(
     placeholderData: keepPreviousData,
     refetchInterval: JOBS_POLL_INTERVAL_MS,
     staleTime: JOBS_POLL_INTERVAL_MS,
+  });
+}
+
+/** One job and what to do to it. */
+export interface JobActionRequest {
+  id: string;
+  action: JobAction;
+}
+
+/**
+ * Retry or Cancel one job. Every jobs read is asked again once the server
+ * has answered, refused or not: a refusal often means the job moved on (it
+ * finished, or another person acted), and the row should show where it is
+ * now rather than where it was when the menu opened.
+ */
+export function useJobAction(): UseMutationResult<
+  MutationResponse<JobListItem>,
+  Error,
+  JobActionRequest
+> {
+  const queryClient = useQueryClient();
+  return useMutation<MutationResponse<JobListItem>, Error, JobActionRequest>({
+    mutationFn: ({ id, action }) => jobsApi.actOnJob(id, action),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: jobKeys.all() }),
   });
 }

@@ -13,9 +13,15 @@ name: Admin speed
 # packages the admin and the start are made of, the playground, the templates,
 # the check itself and the lockfile.
 
+# Advisory: it blocks no merge, and a run is a runner for most of an hour. So
+# it runs on a push to `main`, nightly on `dev` (the default branch, which
+# `schedule` runs on), and on a pull request only when it carries the
+# `ci:advisory-checks` label, rather than on every `dev` push and pull request.
+# Adding the label starts it (`labeled`), and so does a later push or marking
+# the pull request ready; a draft runs it only once it is ready.
 on:
   push:
-    branches: [main, dev]
+    branches: [main]
     paths:
       - "packages/**"
       - "apps/playground/**"
@@ -29,6 +35,7 @@ on:
       - ".nvmrc"
   pull_request:
     branches: [main, dev]
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
     paths:
       - "packages/**"
       - "apps/playground/**"
@@ -40,20 +47,36 @@ on:
       - ".github/workflows/admin-speed.yml"
       # The Node version every step runs on.
       - ".nvmrc"
+  schedule:
+    - cron: "13 4 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 # A pull request's newer push supersedes its last run; every other run keeps a
-# group of its own commit.
+# group of its own commit. A different label added to a pull request starts a
+# run too, which does nothing (the job's `if:`), so it takes a group of its own
+# run rather than cancelling a measurement in progress.
+# A push to `dev` does not start this workflow (see `on:`); the group keeps the
+# shape the other heavy workflows share, where a push to `dev` takes one group
+# per workflow, cancellation off, for the reason the CI workflow gives. Every
+# other push keeps a group of its own commit.
 concurrency:
-  group: admin-speed-${{ github.event_name == 'pull_request' && github.ref || format('{0}-{1}', github.event_name, github.sha) }}
+  group: admin-speed-${{ github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'ci:advisory-checks') && github.ref || (github.event_name == 'push' && github.ref == 'refs/heads/dev') && 'push-dev' || format('{0}-{1}', github.event_name, github.event.action == 'labeled' && github.run_id || github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   counts:
     name: Admin speed counts
+    # Off a pull request, always. On one, when it carries the label and is not a
+    # draft; on a `labeled` event, only when the label added is this one.
+    if: >-
+      github.event_name != 'pull_request' || (
+        github.event.pull_request.draft != true &&
+        contains(github.event.pull_request.labels.*.name, 'ci:advisory-checks') &&
+        (github.event.action != 'labeled' || github.event.label.name == 'ci:advisory-checks')
+      )
     runs-on: ubuntu-latest
     # One production build, then three cold starts with a browser each, and
     # two more starts on PostgreSQL (one of them with every round trip held

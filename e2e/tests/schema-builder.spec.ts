@@ -30,6 +30,12 @@ interface BuilderKind {
    * field none of them share would only prove the page drew something.
    */
   ownField: string;
+  /**
+   * Whether the entity holds the built-in title and slug: a collection and a
+   * Single do; a field group holds none, so a field of its own named so is
+   * its own (`builtInFieldsOf` in admin's lib/builder).
+   */
+  builtIns: boolean;
 }
 
 const KINDS: BuilderKind[] = [
@@ -38,18 +44,21 @@ const KINDS: BuilderKind[] = [
     path: "/builder/collections/posts",
     entity: "Post",
     ownField: "excerpt",
+    builtIns: true,
   },
   {
     label: "single",
     path: "/builder/singles/homepage",
     entity: "Homepage",
     ownField: "Layout",
+    builtIns: true,
   },
   {
     label: "field group",
     path: "/builder/field-groups/seo",
     entity: "SEO Metadata",
     ownField: "Meta Title",
+    builtIns: false,
   },
 ];
 
@@ -120,6 +129,10 @@ for (const kind of KINDS) {
   test(`${kind.label} builder keeps system fields out of the user's fields`, async ({
     page,
   }) => {
+    test.skip(
+      !kind.builtIns,
+      "A field group holds no built-in title or slug to keep apart."
+    );
     await gotoAdmin(page, kind.path);
     await expect(
       page.getByText(kind.ownField, { exact: true }).first()
@@ -130,12 +143,8 @@ for (const kind of KINDS) {
     // however many times the record itself declares them — `posts` and
     // `homepage` both declare `title`, and a page showing it twice would be
     // offering to edit a field the save then refuses to send.
-    //
-    // Only those two kinds control the DROP: `seo` declares no system-named
-    // field, so its count stays 1 whether the filter runs or not. Verified by
-    // emptying the name list — collection and single fail here at 2, field
-    // group passes. The field-group case still covers the PREPEND, which is
-    // why it runs; it is simply not evidence about the filter.
+    // Verified by emptying the name list: collection and single fail here
+    // at 2.
     expect(await occurrences(page, "title"), "occurrences of title").toBe(1);
     expect(await occurrences(page, "slug"), "occurrences of slug").toBe(1);
 

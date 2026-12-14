@@ -36,7 +36,7 @@ import {
 } from "./canvas-frame";
 import { CanvasFrameProvider } from "./canvas-frame-context";
 import { CanvasMarks } from "./canvas-marks";
-import { useEditorState, type EditorState } from "../editor-state";
+import { useEditorState, type EditorState } from "../store/editor-state";
 import {
   framePointInHost,
   frameViewportOf,

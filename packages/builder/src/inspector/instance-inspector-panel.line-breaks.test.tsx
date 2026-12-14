@@ -30,7 +30,7 @@ import {
   vi,
 } from "vitest";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import type { SavedComponent } from "../panels/add/inserter";
 import { InspectorPanel } from "./inspector-panel";
 

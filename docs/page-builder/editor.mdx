@@ -315,7 +315,20 @@ own is published.
 
 The same question is asked when you publish a page or a component from its own entry
 page. A component you publish from its own view is checked the same way, for the
-components it places.
+components it places. It covers every blocks field the entry stores, including one in a
+collapsed group or row, or beside the one open full screen.
+
+When **Publish** opens **Choose what to publish…** instead (a page in several languages
+whose other languages or shared fields hold changes), the question is asked there, once,
+under the parts you choose: for example, "3 components these languages use aren't
+published". It reads what is stored in each chosen language, so it follows your choice as
+you change it. **Publish them too** is ticked, with each part you may publish; untick it,
+or a part, to leave them unpublished. The parts are checked again when you confirm, and if
+the list changed, the dialog stays open to show it. Every blocks field is covered there
+too, in a repeater's rows or a collapsed group, whether or not it is open on screen. If
+they can't be checked (a blocks field inside a group or repeater marked `localized: true`
+can't be), the dialog says so and you can still publish; after publishing, you're still
+told what went live without its parts.
 
 The save state reads **Saving…**, **Unsaved changes**, **Saved**, or **Not saved** with
 a **Retry** button. It covers the page and the site-wide styles you change in **Design**.
@@ -1132,6 +1145,12 @@ every file you add are fetched by your server, from `api.fontsource.org` and
 
 **Upload a font file.** Choose **+**, then **Upload a font file**: a `.woff2` or `.woff`
 file, its family, weight and style, and a confirmation that you may use it on the web.
+
+**Replace a font file** in the media library to change a font everywhere it's used. Every
+font file is stored in your media library and served from your own site. A published page
+loads it at an address that names the file's version (`/api/media/<id>/raw?v=<version>`),
+so browsers and CDNs keep it for a year, and replacing the file gives the page a new
+address: visitors get the new font on the next page load.
 
 **In the inspector**, Style → Text → **Font** offers only the site's font
 variables, the fonts on this site and the system fonts. **Manage fonts…** opens

@@ -52,7 +52,7 @@ import {
 } from "vitest";
 
 import { BLANK_PAGE_ATTRIBUTE } from "../../canvas/canvas-frame-sheet";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { CssNamesContext } from "../css-names-context";
 import { SHARED_LOOK_TYPE } from "../../panels/design/block-look-rows";
 import { InspectorPanel } from "../inspector-panel";
@@ -169,8 +169,7 @@ function fieldElement(label: string, nth: number): HTMLElement {
   const [section, own] = label.includes(" › ")
     ? (label.split(" › ") as [string, string])
     : [undefined, label];
-  const within =
-    section === undefined ? "" : `[data-section="${section}"] `;
+  const within = section === undefined ? "" : `[data-section="${section}"] `;
   const fields = [
     ...document.querySelectorAll<HTMLElement>(`${within}.nx-inspector__field`),
   ].filter(

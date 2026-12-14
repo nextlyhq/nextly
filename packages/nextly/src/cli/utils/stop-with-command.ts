@@ -13,6 +13,8 @@
 import type { ChildProcess } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 
+import { exitRun } from "../usage-data/exit";
+
 /** How long a process asked to stop has to end. */
 const STOP_GRACE_MS = 10_000;
 /**
@@ -258,7 +260,8 @@ export function stopWithCommand(
 
 /**
  * Ends a command that was stopped, once everything it started has ended: what
- * `unwind` puts back is put back, what it says is said, and the run exits 130.
+ * `unwind` puts back is put back, what it says is said, and the run exits 130
+ * through the run's one way out, which sends its usage data first.
  */
 export async function exitStopped(unwind: () => string): Promise<never> {
   while (running.size > 0) await pause(ASK_AGAIN_MS);
@@ -268,5 +271,5 @@ export async function exitStopped(unwind: () => string): Promise<never> {
   await new Promise<void>(resolve => {
     process.stderr.write(`\nInterrupted: ${said}\n`, () => resolve());
   });
-  return process.exit(130);
+  return exitRun(130);
 }

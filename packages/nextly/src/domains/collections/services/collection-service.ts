@@ -1180,11 +1180,15 @@ export class CollectionService extends BaseService {
   ): Promise<CollectionEntry> {
     this.logger.debug("Updating entry", { collectionName, entryId });
 
+    // The one method that makes a dry run: taken off before the rest is
+    // forwarded, which refuses one anywhere else.
+    const { dryRun, ...forwarded } = context;
     const result = await this.entryService.updateEntry(
       {
         collectionName,
         entryId,
-        ...forwardedFromContext(context),
+        ...forwardedFromContext(forwarded),
+        ...(dryRun === undefined ? {} : { dryRun }),
       },
       data
     );
@@ -1207,7 +1211,9 @@ export class CollectionService extends BaseService {
       });
     }
 
-    this.logger.info("Entry updated", { collectionName, entryId });
+    if (result.dryRun !== true) {
+      this.logger.info("Entry updated", { collectionName, entryId });
+    }
 
     return result.data as CollectionEntry;
   }

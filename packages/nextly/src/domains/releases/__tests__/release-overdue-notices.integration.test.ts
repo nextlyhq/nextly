@@ -62,9 +62,14 @@ const sent: Array<Parameters<EmailProviderAdapter["send"]>[0]> = [];
 /**
  * How many of the next sends the provider fails, as one that is briefly
  * unreachable does: a failure it does not classify, which counts as one a
- * retry can help.
+ * retry can help. With `only`, just the sends to that address count and fail,
+ * so the email of everyone else told of the release (the people who may
+ * publish releases) goes through as it would.
  */
-const provider = { failing: 0, attempts: 0 };
+const provider: { failing: number; attempts: number; only?: string } = {
+  failing: 0,
+  attempts: 0,
+};
 let current: TestNextly | undefined;
 
 afterEach(async () => {
@@ -73,6 +78,7 @@ afterEach(async () => {
   sent.length = 0;
   provider.failing = 0;
   provider.attempts = 0;
+  provider.only = undefined;
 });
 
 const capturing = defineEmailProvider<Record<string, never>>({
@@ -82,6 +88,10 @@ const capturing = defineEmailProvider<Record<string, never>>({
   parseConfig: () => ({}),
   createAdapter: () => ({
     send: async options => {
+      if (provider.only !== undefined && options.to !== provider.only) {
+        sent.push(options);
+        return { success: true, messageId: "captured" };
+      }
       provider.attempts += 1;
       if (provider.failing > 0) {
         provider.failing -= 1;
@@ -205,8 +215,16 @@ function parsed(value: unknown): unknown {
   return typeof value === "string" ? JSON.parse(value) : value;
 }
 
-/** The overdue notices this release's owner has been given. */
-async function overdueNotices(t: TestNextly, releaseId: string) {
+/**
+ * The overdue notices given about this release: to everyone told, or only to
+ * `userId` when named. Its creator is told, and so is everyone who may publish
+ * releases, the site's super-admin among them.
+ */
+async function overdueNotices(
+  t: TestNextly,
+  releaseId: string,
+  userId?: string
+) {
   const rows = await t.adapter.select<{
     id: string;
     userId: string;
@@ -218,6 +236,9 @@ async function overdueNotices(t: TestNextly, releaseId: string) {
       and: [
         { column: "kind", op: "=", value: "releases.overdue" },
         { column: "subjectId", op: "=", value: releaseId },
+        ...(userId === undefined
+          ? []
+          : [{ column: "userId", op: "=" as const, value: userId }]),
       ],
     },
   });
@@ -371,20 +392,22 @@ describe.each(getConfiguredTestDialects())(
       expect(await stateOf(t, id)).toBe("published");
       // Told by the pass that then ran it, so it says the release had missed
       // its time; the run, keyed on the same instant, adds no second notice.
-      const notices = await overdueNotices(t, id);
+      const notices = await overdueNotices(t, id, owner);
       expect(notices).toHaveLength(1);
       expect(notices[0].data).toMatchObject({ ranAt: null });
       // Its email job was added during that pass, so the next trigger runs it.
-      expect(await emailJobs(t)).toEqual([
-        { input: { noticeId: notices[0].id }, state: "pending" },
-      ]);
+      expect(await emailJobs(t)).toContainEqual({
+        input: { noticeId: notices[0].id },
+        state: "pending",
+      });
       expect(sentTo(address)).toEqual([]);
 
       await trigger(t);
 
-      expect(await emailJobs(t)).toEqual([
-        { input: { noticeId: notices[0].id }, state: "done" },
-      ]);
+      expect(await emailJobs(t)).toContainEqual({
+        input: { noticeId: notices[0].id },
+        state: "done",
+      });
       const mail = sentTo(address);
       expect(mail).toHaveLength(1);
       expect(mail[0].subject).toBe("“Launch” missed its time");
@@ -406,14 +429,15 @@ describe.each(getConfiguredTestDialects())(
       // any jobs run: nothing has been sent.
       await new ReleasesRepository(t.adapter).recordOverdueReleases(new Date());
       expect(sentTo(address)).toEqual([]);
-      const [notice] = await overdueNotices(t, id);
+      const [notice] = await overdueNotices(t, id, owner);
 
       await trigger(t);
 
       expect(sentTo(address)).toHaveLength(1);
-      expect(await emailJobs(t)).toEqual([
-        { input: { noticeId: notice.id }, state: "done" },
-      ]);
+      expect(await emailJobs(t)).toContainEqual({
+        input: { noticeId: notice.id },
+        state: "done",
+      });
 
       // The job again, as a retry after its email was queued would run it:
       // queued under the same key, and answered without a second send.
@@ -443,10 +467,13 @@ describe.each(getConfiguredTestDialects())(
       await revokeRoles(t, owner);
       await trigger(t);
 
-      expect(await overdueNotices(t, id)).toHaveLength(1);
-      expect(await emailJobs(t)).toEqual([
-        { input: expect.any(Object), state: "done" },
-      ]);
+      // The owner's own email job ran, and sent nothing.
+      const notices = await overdueNotices(t, id, owner);
+      expect(notices).toHaveLength(1);
+      expect(await emailJobs(t)).toContainEqual({
+        input: { noticeId: notices[0].id },
+        state: "done",
+      });
       expect(sentTo(address)).toEqual([]);
     });
 
@@ -469,10 +496,13 @@ describe.each(getConfiguredTestDialects())(
       await trigger(t);
       await trigger(t);
 
-      expect(await overdueNotices(t, id)).toHaveLength(1);
-      const jobs = await emailJobs(t);
-      expect(jobs.length).toBeGreaterThan(0);
-      expect(jobs.map(job => job.state)).toEqual(jobs.map(() => "done"));
+      // The owner's own email job ran, and sent nothing.
+      const notices = await overdueNotices(t, id, owner);
+      expect(notices).toHaveLength(1);
+      expect(await emailJobs(t)).toContainEqual({
+        input: { noticeId: notices[0].id },
+        state: "done",
+      });
       expect(sentTo(address)).toEqual([]);
     });
 
@@ -487,6 +517,8 @@ describe.each(getConfiguredTestDialects())(
       const address = await emailOf(t, owner);
       await new ReleasesRepository(t.adapter).recordOverdueReleases(new Date());
 
+      // The owner's email fails once.
+      provider.only = address;
       provider.failing = 1;
       await trigger(t);
       expect(sentTo(address)).toEqual([]);
@@ -520,6 +552,7 @@ describe.each(getConfiguredTestDialects())(
         );
 
         // The first attempt fails as a briefly unreachable provider does.
+        provider.only = address;
         provider.failing = 1;
         await trigger(t);
         expect(provider.attempts).toBe(1);
@@ -531,7 +564,7 @@ describe.each(getConfiguredTestDialects())(
         await trigger(t, pastEveryBackoff());
         await trigger(t, pastEveryBackoff());
 
-        expect(await overdueNotices(t, id)).toHaveLength(1);
+        expect(await overdueNotices(t, id, owner)).toHaveLength(1);
         expect(sentTo(address)).toEqual([]);
       });
     }

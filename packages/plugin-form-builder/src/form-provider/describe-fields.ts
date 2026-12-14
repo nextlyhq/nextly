@@ -17,7 +17,18 @@ import type {
 
 import { FILES_PER_FIELD } from "../handlers/visitor-upload";
 import type { AnyFormField } from "../types";
+import { pickLimitsOf, pickRuleWords } from "../utils/choice-limits";
+import {
+  OTHER_ANSWER_LIMIT,
+  OTHER_VALUE,
+  otherChoiceOf,
+  otherTextName,
+} from "../utils/other-choice";
 import { uploadLimitOf, type UploadSettings } from "../utils/upload-rules";
+import {
+  BUILT_IN_VISITOR_WORDS,
+  type VisitorWords,
+} from "../utils/visitor-words";
 
 /** The control each of the plugin's own field types is drawn as. */
 export const FIELD_KINDS: Readonly<Record<string, FormFieldKind>> = {
@@ -60,9 +71,15 @@ function optionsOf(
   described: boolean
 ): NonNullable<FormFieldDescription["options"]>[number][] {
   const stored = Array.isArray(field.options) ? field.options : [];
+  // Only the kind of picture the field draws, and only where its choices are
+  // drawn one by one.
+  const pictures = described ? field.choicePictures : undefined;
+  // A choice keeps its place only where the list is shuffled at all.
+  const shuffled = described && field.shuffleChoices === true;
   return stored.flatMap(option => {
     if (typeof option !== "object" || option === null) return [];
-    const { value, label, description } = option as Record<string, unknown>;
+    const { value, label, description, image, icon, keepInPlace } =
+      option as Record<string, unknown>;
     if (typeof value !== "string" || value === "") return [];
     const line = described ? words(description) : undefined;
     return [
@@ -70,9 +87,80 @@ function optionsOf(
         value,
         label: typeof label === "string" ? label : value,
         ...(line === undefined ? {} : { description: line }),
+        ...pictureOf(pictures, image, icon),
+        ...keptInPlace(shuffled, keepInPlace),
       },
     ];
   });
+}
+
+/** That a choice keeps its place, where its list is shuffled at all. */
+function keptInPlace(
+  shuffled: boolean,
+  keepInPlace: unknown
+): { keepInPlace?: true } {
+  return shuffled && keepInPlace === true ? { keepInPlace: true } : {};
+}
+
+/** A choice's picture of the kind its field draws, or nothing. */
+function pictureOf(
+  pictures: unknown,
+  image: unknown,
+  icon: unknown
+): { image?: string } | { icon?: string } {
+  const id =
+    pictures === "images"
+      ? words(image)
+      : pictures === "icons"
+        ? words(icon)
+        : undefined;
+  if (id === undefined) return {};
+  return pictures === "images" ? { image: id } : { icon: id };
+}
+
+/** The layouts a list's choices may take besides one under another. */
+const CHOICE_LAYOUTS: ReadonlySet<string> = new Set<
+  NonNullable<FormFieldDescription["layout"]>
+>(["2-columns", "3-columns", "inline"]);
+
+/**
+ * What a radio list or a set of checkboxes adds to its choices: its layout,
+ * where it is anything but a list, and its "Other" choice, with the value its
+ * tick sends and the name its box posts under, which a post folds into the
+ * answer (`foldOtherAnswer`). A one-choice dropdown adds neither.
+ */
+function choiceExtrasOf(
+  field: AnyFormField,
+  raw: Record<string, unknown>,
+  words: VisitorWords
+): Pick<FormFieldDescription, "layout" | "other" | "shuffle"> {
+  const other = otherChoiceOf(field, {
+    label: words.other,
+    placeholder: words.otherPlaceholder,
+  });
+  const listed =
+    field.type === "radio" ||
+    (field.type === "select" && raw.allowMultiple === true);
+  const layout = raw.choiceLayout;
+  return {
+    ...(listed && typeof layout === "string" && CHOICE_LAYOUTS.has(layout)
+      ? { layout: layout as NonNullable<FormFieldDescription["layout"]> }
+      : {}),
+    // Ordered for each visitor by the plugin's own script.
+    ...(listed && raw.shuffleChoices === true ? { shuffle: true } : {}),
+    ...(other === undefined
+      ? {}
+      : {
+          other: {
+            label: other.label,
+            placeholder: other.placeholder,
+            value: OTHER_VALUE,
+            textName: otherTextName(field.name),
+            // The most an answer is kept with, so the box stops a longer one.
+            maxLength: OTHER_ANSWER_LIMIT,
+          },
+        }),
+  };
 }
 
 /** The words a field is labelled with: a consent box's are what it agrees to. */
@@ -81,11 +169,17 @@ function labelOf(field: AnyFormField, raw: Record<string, unknown>): string {
   return field.type === "consent" ? (words(raw.agreementText) ?? own) : own;
 }
 
-/** A field's help and placeholder, where it has them. */
+/**
+ * A field's help and placeholder, where it has them; the help ends with the
+ * rule its picks are held to (`hint`), so a visitor reads it before ticking.
+ */
 function wordingOf(
-  field: AnyFormField
+  field: AnyFormField,
+  hint?: string
 ): Pick<FormFieldDescription, "help" | "placeholder"> {
-  const help = words(field.helpText);
+  const own = words(field.helpText);
+  const help =
+    hint === undefined ? own : own === undefined ? hint : `${own} ${hint}`;
   const placeholder = words(field.placeholder);
   return {
     ...(help === undefined ? {} : { help }),
@@ -207,12 +301,14 @@ function fileLimitsOf(
  */
 export function describeField(
   field: AnyFormField,
-  uploads?: UploadSettings
+  uploads?: UploadSettings,
+  words: VisitorWords = BUILT_IN_VISITOR_WORDS.en
 ): FormFieldDescription | undefined {
   const raw = field as unknown as Record<string, unknown>;
   const kind = FIELD_KINDS[field.type];
   if (kind === undefined || typeof field.name !== "string") return undefined;
   const choices = field.type === "select" || field.type === "radio";
+  const picks = picksOf(field, words);
   // A Dropdown taking several answers is drawn as a group of checkboxes, the
   // control that sends one name more than once.
   const many = field.type === "select" && raw.allowMultiple === true;
@@ -223,10 +319,12 @@ export function describeField(
     // A conditional field's requirement holds only while its condition does,
     // which the plugin's server judges; the browser would demand it always.
     ...(field.required === true && !conditional(raw) ? { required: true } : {}),
-    ...wordingOf(field),
+    ...wordingOf(field, picks.hint),
     ...(choices
       ? { options: optionsOf(raw, field.type === "radio" || many) }
       : {}),
+    ...(choices ? choiceExtrasOf(field, raw, words) : {}),
+    ...(choices ? refusalOf(field, many, words) : {}),
     ...defaultOf(field, raw, many),
     // Only a single-choice dropdown has an empty first choice to leave out;
     // absent, it starts empty, as every form saved before this setting does.
@@ -235,8 +333,67 @@ export function describeField(
       : {}),
     ...limitsOf(field, raw),
     ...fileLimitsOf(field, raw, uploads),
-    ...providerData(raw),
+    ...providerData(raw, picks.data),
+    ...widthOf(field),
   };
+}
+
+/**
+ * Why the server refuses a choice field's answer where a browser can't say
+ * so itself, in the page's language, drawn beside it after a send with no
+ * script: a required set of checkboxes with none ticked, or "Other" ticked
+ * and its box left empty. A required field offering Other may be refused
+ * for either (the browser can't require a pick there, since typed words
+ * with nothing picked are an answer), so it gives no reason of its own, and
+ * the form's general words stand, as for a field with neither.
+ */
+function refusalOf(
+  field: AnyFormField,
+  many: boolean,
+  words: VisitorWords
+): Pick<FormFieldDescription, "refusal"> {
+  const other = otherChoiceOf(field) !== undefined;
+  const required = field.required === true;
+  const limits = pickLimitsOf(field);
+  // A field held to a number of picks is refused for the count, which its
+  // rule says, unless an empty Other box or, with no lower bound, no pick
+  // at all could be the reason too.
+  if (limits !== undefined) {
+    const countOnly = !other && (!required || limits.min !== undefined);
+    return countOnly
+      ? { refusal: pickRuleWords(limits, "refusal", words) }
+      : {};
+  }
+  if (other) return required ? {} : { refusal: words.otherEmpty };
+  return many && required ? { refusal: words.atLeastOne } : {};
+}
+
+/** A share of a row a field may take, as the description names it. */
+type Width = NonNullable<FormFieldDescription["width"]>;
+
+/** Every share of a row a field may take. */
+const WIDTHS: ReadonlySet<string> = new Set<Width>([
+  "25%",
+  "33%",
+  "50%",
+  "66%",
+  "75%",
+  "100%",
+]);
+
+/** Whether `value` is one of the six shares a description can carry. */
+function isWidth(value: unknown): value is Width {
+  return typeof value === "string" && WIDTHS.has(value);
+}
+
+/**
+ * A field's stored width (`admin.width`), so the page draws it at its share
+ * of a row as the preview does. Nothing where none is stored, or where what
+ * is stored is not one of the six, so the field is drawn full width.
+ */
+function widthOf(field: AnyFormField): Pick<FormFieldDescription, "width"> {
+  const width: unknown = field.admin?.width;
+  return isWidth(width) ? { width } : {};
 }
 
 /** Whether a field's showing depends on a condition. */
@@ -251,10 +408,47 @@ function conditional(field: Record<string, unknown>): boolean {
  * What the plugin's own script reads about a field and a control cannot
  * say: its condition, as the plugin stores it. Opaque to the page builder.
  */
-function providerData(field: Record<string, unknown>): {
+function providerData(
+  field: Record<string, unknown>,
+  picks: Readonly<Record<string, string>> = {}
+): {
   provider?: Record<string, string>;
 } {
   const logic = field.conditionalLogic as { enabled?: unknown } | undefined;
-  if (logic?.enabled !== true) return {};
-  return { provider: { "forms-condition": JSON.stringify(logic) } };
+  const data = {
+    ...(logic?.enabled === true
+      ? { "forms-condition": JSON.stringify(logic) }
+      : {}),
+    ...picks,
+  };
+  return Object.keys(data).length === 0 ? {} : { provider: data };
+}
+
+/**
+ * What a set of checkboxes asking for a number of picks adds: the rule in
+ * the page's language as a hint under its label, and, for the plugin's own
+ * script, the numbers and the words it refuses another count with.
+ */
+function picksOf(
+  field: AnyFormField,
+  words: VisitorWords
+): { hint?: string; data?: Record<string, string> } {
+  const limits = pickLimitsOf(field);
+  if (limits === undefined) return {};
+  const hint = pickRuleWords(limits, "hint", words);
+  // A conditional field's count is the server's to hold, as its requirement
+  // is: the browser can't tell whether it shows.
+  if (conditional(field as unknown as Record<string, unknown>)) return { hint };
+  return {
+    hint,
+    data: {
+      ...(limits.min === undefined
+        ? {}
+        : { "forms-picks-min": String(limits.min) }),
+      ...(limits.max === undefined
+        ? {}
+        : { "forms-picks-max": String(limits.max) }),
+      "forms-picks-message": pickRuleWords(limits, "refusal", words),
+    },
+  };
 }

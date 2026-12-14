@@ -31,7 +31,7 @@ import {
   vi,
 } from "vitest";
 
-import { labelNotInName } from "../label-in-name.fixture";
+import { labelNotInName } from "../shared/label-in-name.fixture";
 import { CHROME_ATTRIBUTE, CONDITIONED_ATTRIBUTE, Canvas } from "./canvas";
 import { CANVAS_FRAME_SHEET } from "./canvas-frame-sheet";
 import type { CanvasProps } from "./canvas-props";

@@ -11,12 +11,12 @@
  * @module direct-api/namespaces/content-events
  */
 import {
-  readSubjectEvents,
+  readSubjectEventItems,
+  type SubjectEventItem,
   type SubjectEventsCaller,
   type SubjectEventsQuery,
 } from "../../api/subject-events";
 import type { ContentEventSubject } from "../../domains/content-events/record";
-import type { ContentEventRecord } from "../../domains/content-events/repository";
 import type { DirectAPIConfig, ListResult } from "../types/shared";
 
 import type { NextlyContext } from "./context";
@@ -29,9 +29,11 @@ export type ContentEventsListArgs = DirectAPIConfig &
 export interface ContentEventsNamespace {
   /**
    * A page of a subject's events, newest first, as `{ items, meta }`. The next
-   * page passes the last item's id as `before`.
+   * page passes the last item's id as `before`. An event a release made
+   * carries `release` beside it: whether its name may link to it, and who
+   * started the run.
    */
-  list(args: ContentEventsListArgs): Promise<ListResult<ContentEventRecord>>;
+  list(args: ContentEventsListArgs): Promise<ListResult<SubjectEventItem>>;
 }
 
 export function createContentEventsNamespace(
@@ -43,7 +45,7 @@ export function createContentEventsNamespace(
     // person of an operation that set this one going.
     list: async args =>
       runAsCaller(ctx.defaultConfig, args, callArgs =>
-        readSubjectEvents(
+        readSubjectEventItems(
           callArgs.subject,
           queryOf(callArgs),
           callerOf(mergeConfig(ctx.defaultConfig, callArgs))

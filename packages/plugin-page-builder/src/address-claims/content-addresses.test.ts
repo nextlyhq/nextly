@@ -160,7 +160,7 @@ describe("the addresses listed for pre-rendering", () => {
 
 describe("the paths entries are served at", () => {
   /** A store holding `rows`, answering each read with every row it holds. */
-  function holding(rows: Record<string, unknown>[]) {
+  function holding(rows: Record<string, unknown>[], homeInCode = false) {
     const listEntries = vi.fn(async () => ({
       data: rows,
       pagination: { total: rows.length },
@@ -177,6 +177,7 @@ describe("the paths entries are served at", () => {
       entryHolders: async () => ["posts"],
       storesAddress: async () => false,
       startup: () => null,
+      homeInCode,
     });
     return { service, listEntries };
   }
@@ -220,7 +221,8 @@ describe("the paths entries are served at", () => {
           holderId: { in: ["p1", "p2", "p3"] },
           locale: { equals: "en" },
         },
-        pagination: { limit: 3, page: 1 },
+        // Each holder's own address and, for the homepage, the root.
+        pagination: { limit: 6, page: 1 },
       })
     );
   });
@@ -282,9 +284,31 @@ describe("the paths entries are served at", () => {
           holderId: { equals: "p1" },
           locale: { equals: "en" },
         },
-        pagination: { limit: 1, page: 1 },
+        pagination: { limit: 2, page: 1 },
       })
     );
+  });
+
+  it("answers the root for the homepage, whichever address the read returns first", async () => {
+    const { service } = holding([
+      row("c1", "p1", "/home"),
+      row("c2", "p1", "/"),
+      row("c3", "p2", "/about"),
+    ]);
+    const paths = await service.pathsHeldBy("en", "pages", ["p1", "p2"]);
+    expect([...paths]).toEqual([
+      ["p1", "/"],
+      ["p2", "/about"],
+    ]);
+  });
+
+  it("answers a former homepage's own address where the site's code serves /", async () => {
+    const { service } = holding(
+      [row("c1", "p1", "/home"), row("c2", "p1", "/")],
+      true
+    );
+    const paths = await service.pathsHeldBy("en", "pages", ["p1"]);
+    expect([...paths]).toEqual([["p1", "/home"]]);
   });
 
   it("reads nothing for a collection the site serves no addresses for", async () => {

@@ -66,6 +66,45 @@ export function copyableMediaUrl(url: string): string {
   return new URL(url, window.location.origin).href;
 }
 
+/**
+ * Where the admin's media route serves a stored file by its address: the
+ * gated mount, which the signed-in session reaches.
+ */
+const GATED_FILE_BASE = "/admin/api/media/file";
+
+/**
+ * The address the admin draws a stored media file from. The one place it is
+ * decided, for every image the admin shows from the media library.
+ *
+ * A file kept on this site's local disk has an address on this site
+ * (`/uploads/2026/04/photo.jpg`), served by the uploads route, which the
+ * admin's session never reaches: its cookie is scoped to `/admin`. On a site
+ * whose visitors may not read media, that route refuses everyone without a
+ * credential, the admin included. So such an address is drawn through the
+ * admin's own media route (`/admin/api/media/file/uploads/...`), which checks
+ * the signed-in person may read media and keeps the answer private. The
+ * server finds the file by the address, as the uploads route does, and sends
+ * any other address on this site on to itself.
+ *
+ * An address on another host (cloud storage), a `data:` or `blob:` address,
+ * and one already under `/admin` are drawn as they are.
+ *
+ * @param address - A stored media address, as an item's `url` or `thumbnailUrl` gives it; none draws nothing
+ */
+export function adminMediaSrc(address: string): string;
+export function adminMediaSrc(
+  address: string | null | undefined
+): string | undefined;
+export function adminMediaSrc(
+  address: string | null | undefined
+): string | undefined {
+  // No address (no avatar, no image) draws nothing.
+  if (address === null || address === undefined) return undefined;
+  if (!address.startsWith("/") || address.startsWith("//")) return address;
+  if (address === "/admin" || address.startsWith("/admin/")) return address;
+  return `${GATED_FILE_BASE}${address}`;
+}
+
 /** What `mediaImageSrc` reads from an item. */
 export interface MediaImageSource {
   url: string;
@@ -93,8 +132,8 @@ export function mediaImageSrc(
   media: MediaImageSource,
   { purpose }: { purpose: MediaImagePurpose }
 ): string {
-  if (purpose === "preview") return media.url;
-  return media.thumbnailUrl ?? media.url;
+  if (purpose === "preview") return adminMediaSrc(media.url);
+  return adminMediaSrc(media.thumbnailUrl ?? media.url);
 }
 
 /**

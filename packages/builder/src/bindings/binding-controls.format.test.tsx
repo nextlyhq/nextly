@@ -24,7 +24,7 @@ import type {
   BindingFieldSource,
 } from "./binding-services";
 import type { ContentServices } from "../inspector/content/content-controls";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { InspectorPanel } from "../inspector/inspector-panel";
 import type { CustomSource } from "../inspector/content/named-query-model";
 

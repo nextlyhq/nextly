@@ -41,7 +41,6 @@ import {
   getCachedNextly,
   NextlyError,
   respondMutation,
-  type PluginCollectionTransaction,
   type PluginRouteContext,
   type PluginRoutePermissionScope,
 } from "@nextlyhq/plugin-sdk";
@@ -68,11 +67,7 @@ import {
   type ActionAnswer,
   type CompositionRouteContext,
 } from "./composition-route-kit";
-import {
-  JUDGEMENT_CONTEXT,
-  judgeInTransaction,
-  storedFingerprint,
-} from "./judged-writes";
+import { judgeUpdate, storedFingerprint } from "./judged-writes";
 import { readingAsUser, type ComponentStore } from "./library-route";
 
 /** A component id, as a path segment or a service argument carries it. */
@@ -189,20 +184,14 @@ export async function runDefinitionAction(
   };
   const collections = ctx.services.collections;
   await collections.warmLocalizedReadiness(store.collection);
-  const judged = await judgeInTransaction(
-    run => collections.withTransaction(run),
-    (tx: PluginCollectionTransaction) =>
-      collections.updateEntryInTransaction(
-        tx,
-        store.collection,
-        componentId,
-        data,
-        {
-          ...asCaller(ctx, locale),
-          context: { [JUDGEMENT_CONTEXT]: true },
-        }
-      )
-  );
+  // The real update as a dry run, so a publish is judged on the working draft
+  // it promotes, in the language asked.
+  const judged = await judgeUpdate(collections, {
+    collection: store.collection,
+    id: componentId,
+    data,
+    opts: asCaller(ctx, locale),
+  });
   const refusal = judged.refusal;
   const result = (
     dryRun: boolean,
@@ -227,7 +216,10 @@ export async function runDefinitionAction(
         refusal === null
           ? "Nothing was written: this is what the edit would do."
           : "Nothing was written: the site would refuse this edit.",
-      item: result(true, judged.refusal === null ? judged.written : undefined),
+      item: result(
+        true,
+        judged.refusal === null ? judged.written.item : undefined
+      ),
     };
   }
   if (refusal !== null) throw refusedWrite(refusal.messages);

@@ -25,7 +25,7 @@ import {
 import * as React from "react";
 
 import { useCanvasTokenMode } from "../../canvas/prefers-dark";
-import { UNIT_MENU_WORDS } from "../../editor-words";
+import { UNIT_MENU_WORDS } from "../../glossary/editor-words";
 import { VariableChoice } from "../../panels/design/variable-choice";
 import type { StyleControl } from "../../styles/style-controls";
 import {
@@ -352,9 +352,7 @@ function useInFieldTag(
   // None on a side of the box, which has no room for one.
   if (shown) last.current = words;
   else if (compact || !typing) last.current = undefined;
-  return shown
-    ? { words, held: false }
-    : { words: last.current, held: true };
+  return shown ? { words, held: false } : { words: last.current, held: true };
 }
 
 /**
@@ -397,9 +395,7 @@ function PxReading({
 }): React.JSX.Element | null {
   const px = pxReadingOf(draft, unit);
   if (px === undefined) return null;
-  return (
-    <span className="nx-style-inspector__px-reading">{`· ${px} px`}</span>
-  );
+  return <span className="nx-style-inspector__px-reading">{`· ${px} px`}</span>;
 }
 
 /**

@@ -11,7 +11,7 @@ import { Label } from "@nextlyhq/ui";
 import { Link2, TriangleAlert } from "lucide-react";
 import * as React from "react";
 
-import type { ListedChoice } from "../../choice-list";
+import type { ListedChoice } from "../../shared/choice-list";
 
 import {
   alphabetical,

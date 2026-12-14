@@ -210,12 +210,8 @@ export async function uploadMedia(
 // Media CRUD
 // ============================================================
 
-/**
- * Fetch paginated list of media items
- */
-export async function fetchMedia(
-  params: MediaParams = {}
-): Promise<MediaListResponse> {
+/** The address a list read of `params` asks. */
+function mediaListAddress(params: MediaParams): string {
   const queryParams = new URLSearchParams();
 
   if (params.page) queryParams.set("page", String(params.page));
@@ -228,10 +224,54 @@ export async function fetchMedia(
     queryParams.set("folderId", params.folderId);
   }
   if (params.view) queryParams.set("view", params.view);
+  return `${MEDIA_BASE}?${queryParams.toString()}`;
+}
 
+/**
+ * Fetch paginated list of media items
+ */
+export async function fetchMedia(
+  params: MediaParams = {}
+): Promise<MediaListResponse> {
+  return readMediaList(mediaListAddress(params), params, mediaFetchJson);
+}
+
+/**
+ * The same list read, sent once as is, never through `authFetch`: for a read
+ * started before the admin knows whether the browser is signed in (a route's
+ * first read, as the route is preloaded). A refusal, a 401 included, is the
+ * caller's failure, with no token refresh and no move to the sign-in page,
+ * which would otherwise happen ahead of the route's guard, which may draw the
+ * sign-in form in place and keep the address.
+ */
+export async function fetchMediaOnce(
+  params: MediaParams = {}
+): Promise<MediaListResponse> {
+  return readMediaList(mediaListAddress(params), params, fetchJsonOnce);
+}
+
+/**
+ * A JSON read sent once, as is: any refusal, a 401 included, is the caller's
+ * failure, with no token refresh and no move to the sign-in page.
+ */
+async function fetchJsonOnce<T>(url: string): Promise<T> {
+  const response = await fetch(url);
+  if (!response.ok) {
+    const json = await response.json().catch(() => null);
+    throw parseApiError(json, response.status);
+  }
+  return (await response.json()) as T;
+}
+
+/** Read the list at `address` (`params`'s), through `fetchJson`. */
+async function readMediaList(
+  address: string,
+  params: MediaParams,
+  fetchJson: <T>(url: string) => Promise<T>
+): Promise<MediaListResponse> {
   // Canonical respondList wire shape (spec §5.1):
   // { items, meta: { total, page, limit, totalPages, hasNext, hasPrev } }.
-  const result = await mediaFetchJson<{
+  const result = await fetchJson<{
     items?: Media[];
     meta?: {
       total: number;
@@ -241,7 +281,7 @@ export async function fetchMedia(
       hasNext: boolean;
       hasPrev: boolean;
     };
-  }>(`${MEDIA_BASE}?${queryParams.toString()}`);
+  }>(address);
 
   return {
     data: result.items || [],

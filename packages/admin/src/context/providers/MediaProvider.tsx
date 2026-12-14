@@ -2,6 +2,12 @@ import * as React from "react";
 
 import { usePersistedState } from "@admin/hooks/usePersistedState";
 
+import {
+  mediaActiveFolderId,
+  setMediaActiveFolderId,
+  subscribeToMediaActiveFolder,
+} from "./media-active-folder";
+
 export type MediaAction =
   | { type: "CREATE_FOLDER"; parentId?: string }
   | { type: "EDIT_FOLDER"; folderId: string }
@@ -36,9 +42,16 @@ export function MediaProvider({
 }: {
   children: React.ReactNode;
 }): React.JSX.Element {
-  const [activeFolderId, setActiveFolderId] = React.useState<string | null>(
-    null
+  // The open folder lives in a module store rather than this component's
+  // state, so Media's first page can be asked for, with the right folder,
+  // before the screen is mounted. It still lasts as long as this provider:
+  // the frame going takes it back to the root.
+  const activeFolderId = React.useSyncExternalStore(
+    subscribeToMediaActiveFolder,
+    mediaActiveFolderId,
+    () => null
   );
+  React.useEffect(() => () => setMediaActiveFolderId(null), []);
   const [treeFlag, setTreeFlag] = usePersistedState<"1" | "0">(
     FOLDER_TREE_STORAGE_KEY,
     "1",
@@ -64,7 +77,7 @@ export function MediaProvider({
   const value = React.useMemo(
     () => ({
       activeFolderId,
-      setActiveFolderId,
+      setActiveFolderId: setMediaActiveFolderId,
       isFolderTreeVisible,
       setIsFolderTreeVisible,
       pendingAction,

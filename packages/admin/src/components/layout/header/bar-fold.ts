@@ -34,6 +34,15 @@ export const BAR_FOLD_BELOW_REM = 44;
 export const END_PLACE_ROOM = "@[44rem]/barroom:min-w-[32rem]";
 
 /**
+ * The trail's share of the room where the bar folds: at most 30% of it, so a
+ * document's controls (History, a step beside the main action, the main
+ * action with its arrow, More) keep the rest rather than lie over one
+ * another, and the trail truncates first. Above the fold width the controls
+ * keep their 32rem ({@link END_PLACE_ROOM}) instead.
+ */
+export const START_PLACE_FOLDED_ROOM = "@max-[44rem]/barroom:max-w-[30%]";
+
+/**
  * Drawn only where the bar does not fold (the outline's panel toggle and its
  * rule), by the same width as {@link BAR_FOLD_BELOW_REM}.
  */

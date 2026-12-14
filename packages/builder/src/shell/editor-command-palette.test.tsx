@@ -22,7 +22,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 
 import { EditorCommandPalette } from "./editor-command-palette";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { BlockKeyboardActions } from "./keyboard-actions";
 import { ShellActiveContext } from "./shell-active";
 

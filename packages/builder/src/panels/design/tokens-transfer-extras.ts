@@ -31,7 +31,7 @@ import {
   type TokenRemap,
 } from "@nextlyhq/blocks-engine";
 
-import { EDITOR_WORDS } from "../../editor-words";
+import { EDITOR_WORDS } from "../../glossary/editor-words";
 import type { ClassListEdit } from "../../styles/block-style-actions";
 import { nextOrderIndex } from "../../styles/block-style-plans";
 import { sharedStyleName } from "../../styles/shared-style-library";

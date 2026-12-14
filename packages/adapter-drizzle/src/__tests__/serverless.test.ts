@@ -4,9 +4,12 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  BUILD_POOL_CONNECTION_TIMEOUT_MS,
   SERVERLESS_POOL_DEFAULTS,
+  currentPoolRuntime,
   isVercelFunction,
   loadVercelPoolAttacher,
+  poolDefaultsFor,
 } from "../serverless";
 
 const onVercel = { VERCEL: "1" };
@@ -34,6 +37,69 @@ describe("SERVERLESS_POOL_DEFAULTS", () => {
       idleTimeoutMs: 5000,
       connectionTimeoutMs: 5000,
     });
+  });
+});
+
+describe("currentPoolRuntime", () => {
+  it("reads Vercel from VERCEL and the build from NEXT_PHASE", () => {
+    expect(currentPoolRuntime({})).toEqual({ vercel: false, build: false });
+    expect(currentPoolRuntime(onVercel)).toEqual({
+      vercel: true,
+      build: false,
+    });
+    expect(
+      currentPoolRuntime({ ...onVercel, NEXT_PHASE: "phase-production-build" })
+    ).toEqual({ vercel: true, build: true });
+    // Another phase, such as the production server's, is not the build.
+    expect(
+      currentPoolRuntime({ NEXT_PHASE: "phase-production-server" })
+    ).toEqual({ vercel: false, build: false });
+  });
+});
+
+describe("poolDefaultsFor", () => {
+  const server = {
+    max: 10,
+    min: 0,
+    idleTimeoutMs: 30000,
+    connectionTimeoutMs: 15000,
+  };
+
+  it("gives a long-running server its own defaults", () => {
+    expect(poolDefaultsFor(server, { vercel: false, build: false })).toEqual(
+      server
+    );
+  });
+
+  it("gives a Vercel function today's serverless pool, with its 5 s wait", () => {
+    expect(poolDefaultsFor(server, { vercel: true, build: false })).toEqual(
+      SERVERLESS_POOL_DEFAULTS
+    );
+  });
+
+  it("waits 30 s or more and under 60 s inside next build, keeping the size of where it runs", () => {
+    expect(BUILD_POOL_CONNECTION_TIMEOUT_MS).toBeGreaterThanOrEqual(30_000);
+    expect(BUILD_POOL_CONNECTION_TIMEOUT_MS).toBeLessThan(60_000);
+    expect(poolDefaultsFor(server, { vercel: true, build: true })).toEqual({
+      ...SERVERLESS_POOL_DEFAULTS,
+      connectionTimeoutMs: BUILD_POOL_CONNECTION_TIMEOUT_MS,
+    });
+    expect(poolDefaultsFor(server, { vercel: false, build: true })).toEqual({
+      ...server,
+      connectionTimeoutMs: BUILD_POOL_CONNECTION_TIMEOUT_MS,
+    });
+  });
+
+  it("never waits less than the floor a database needs to open a connection", () => {
+    expect(
+      poolDefaultsFor(server, { vercel: true, build: false }, 20000)
+        .connectionTimeoutMs
+    ).toBe(20000);
+    // A floor below the build's wait leaves the build's.
+    expect(
+      poolDefaultsFor(server, { vercel: true, build: true }, 20000)
+        .connectionTimeoutMs
+    ).toBe(BUILD_POOL_CONNECTION_TIMEOUT_MS);
   });
 });
 

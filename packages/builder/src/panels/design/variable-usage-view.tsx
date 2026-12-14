@@ -13,7 +13,7 @@ import type { NamedClass } from "@nextlyhq/blocks-engine";
 import { TooltipProvider } from "@nextlyhq/ui";
 import * as React from "react";
 
-import { ChromeTooltip } from "../../chrome-tooltip";
+import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import { sharedStyleKindName } from "../../styles/shared-style-library";
 import { blockLabel } from "../add/inserter";
 
@@ -47,7 +47,18 @@ function variablesSource(
   return {
     usage: async (ids, signal) => {
       const read = await access.usage(ids, signal);
-      return { ...read, values: read.variables };
+      // Each floor says whether the site is still counting it, so a row can
+      // tell "not counted yet" from a floor nothing will make whole.
+      const values =
+        read.whole || read.counting === undefined
+          ? read.variables
+          : new Map(
+              [...read.variables].map(
+                ([id, reach]) =>
+                  [id, { ...reach, counting: read.counting }] as const
+              )
+            );
+      return { ...read, values };
     },
     ...(access.count === undefined ? {} : { count: access.count }),
   };

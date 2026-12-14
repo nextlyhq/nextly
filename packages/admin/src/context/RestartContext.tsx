@@ -14,6 +14,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useRef,
   useState,
   type ReactNode,
@@ -61,13 +62,37 @@ export function RestartProvider({
   const [statusDetail, setStatusDetail] = useState(
     "Updating tables and refreshing..."
   );
+  // The two timers one apply may leave running: the 30 s safety hide, set
+  // when the apply starts, and the hide that waits out the minimum display,
+  // set when it stops. Each is kept so it can be cleared: a timer left from an
+  // earlier apply would hide a later apply's overlay, or report it as timed
+  // out, and one left after the provider unmounts sets state on a tree that
+  // has gone.
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hideTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Tracks when startRestart was called so stopRestart can enforce the minimum
   // display time regardless of how fast the underlying apply completes.
   const startedAtRef = useRef<number | null>(null);
   const queryClient = useQueryClient();
 
+  const clearTimers = useCallback(() => {
+    if (timeoutRef.current) {
+      clearTimeout(timeoutRef.current);
+      timeoutRef.current = null;
+    }
+    if (hideTimeoutRef.current) {
+      clearTimeout(hideTimeoutRef.current);
+      hideTimeoutRef.current = null;
+    }
+  }, []);
+
+  // Nothing the provider started outlives it.
+  useEffect(() => clearTimers, [clearTimers]);
+
   const startRestart = useCallback(() => {
+    // A new apply owns the overlay from here: an earlier apply's pending
+    // hide or safety timeout must not end it.
+    clearTimers();
     setIsRestarting(true);
     setStatusMessage("Applying schema changes");
     setStatusDetail("Updating tables and refreshing...");
@@ -79,15 +104,13 @@ export function RestartProvider({
       startedAtRef.current = null;
       toast.error("Schema apply timed out. Check your terminal for errors.");
     }, 30000);
-  }, []);
+  }, [clearTimers]);
 
   const stopRestart = useCallback(
     (success: boolean, message?: string) => {
-      // Clear safety timeout
-      if (timeoutRef.current) {
-        clearTimeout(timeoutRef.current);
-        timeoutRef.current = null;
-      }
+      // The apply has answered, so its safety timeout, and any hide still
+      // pending from an earlier stop, no longer apply.
+      clearTimers();
 
       const elapsed =
         startedAtRef.current !== null ? Date.now() - startedAtRef.current : 0;
@@ -115,13 +138,14 @@ export function RestartProvider({
         setIsRestarting(false);
         startedAtRef.current = null;
       } else {
-        setTimeout(() => {
+        hideTimeoutRef.current = setTimeout(() => {
+          hideTimeoutRef.current = null;
           setIsRestarting(false);
           startedAtRef.current = null;
         }, remaining);
       }
     },
-    [queryClient]
+    [clearTimers, queryClient]
   );
 
   return (

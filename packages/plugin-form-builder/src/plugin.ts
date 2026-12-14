@@ -14,6 +14,7 @@ import { createRequire } from "node:module";
 import {
   type AuthUser,
   definePlugin,
+  getCachedNextly,
   NextlyError,
   type PluginDefinition,
   type PluginEmailService,
@@ -21,6 +22,7 @@ import {
 import type { CollectionConfig } from "nextly";
 // Author against the SDK — the stable, experimental plugin boundary.
 
+import { FORM_FILES_SLUG, formFilesCollection } from "./collections/files";
 import { formsCollection } from "./collections/forms";
 import {
   submissionResendsCollection,
@@ -38,7 +40,11 @@ import { newSubmissionsWidget } from "./dashboard/widget";
 import { asFormDocument, asSubmissionDocument } from "./document-shapes";
 import { submissionAnswers } from "./emails/answers";
 import { formsEmailTemplates } from "./emails/starter-messages";
-import { addressedFormPages, FORM_EDITOR_VIEW } from "./form-pages";
+import {
+  addressedFormPages,
+  FORM_EDITOR_VIEW,
+  FORM_PAGES_CELL,
+} from "./form-pages";
 import { botCheckScriptRoute } from "./form-provider/bot-check-script";
 import { registerFormProvider } from "./form-provider/register";
 import {
@@ -60,6 +66,12 @@ import {
   registerFormClosing,
   respondedRefusal,
 } from "./handlers/form-closing-hold";
+import {
+  type AttachmentResolver,
+  asMediaAttachments,
+  type NotificationFilesDeps,
+  privateFileAttachments,
+} from "./handlers/notification-files";
 import {
   browserTokenOf,
   responseKeyAfterUpdate,
@@ -102,10 +114,24 @@ import {
   registerUploadCleanup,
   type UploadCleanupDeps,
 } from "./handlers/upload-cleanup";
+import {
+  moveDepsOf,
+  moveVisitorFilesJob,
+  moveWhereKept,
+  type MoveDeps,
+} from "./handlers/visitor-file-move";
+import {
+  fileStoreProblem,
+  fileStoreWarning,
+} from "./handlers/visitor-file-store";
+import { uploadsEnabled } from "./handlers/visitor-upload";
+import { formPlacementsRoutes } from "./routes/form-placements";
 import { formUploadRoute } from "./routes/form-upload";
 import { publicFormRoutes } from "./routes/public-forms";
+import { submissionFilesRoutes } from "./routes/submission-files";
 import { submissionSendsRoutes } from "./routes/submission-sends";
 import { submissionsExportRoute } from "./routes/submissions-export";
+import { visitorWordsRoutes } from "./routes/visitor-words";
 import type {
   AnyFormField,
   BeforeEmailFilterContext,
@@ -140,11 +166,19 @@ import {
   teamAddressesOf,
 } from "./utils/notification-model";
 import { normalizeRedirectRelationships } from "./utils/redirect-target";
+import { visitorWordsSingle } from "./utils/saved-visitor-words";
 import {
   SCHEMA_ONLY_CONTEXT,
   SCHEMA_ONLY_READ,
 } from "./utils/schema-only-read";
 import { submissionTitleOf } from "./utils/submission-title";
+import { siteVisitorWords } from "./utils/visitor-words";
+import {
+  EDIT_FORM_WORDS,
+  EDIT_FORM_WORDS_PERMISSION,
+  VISITOR_WORDS_PAGE,
+  VISITOR_WORDS_PAGE_HREF,
+} from "./visitor-words-contract";
 
 export type NextlyPlugin = PluginDefinition;
 
@@ -237,6 +271,8 @@ function resolveConfig(
       },
     },
 
+    words: siteVisitorWords(options.words),
+
     uploads: {
       maxFileSize: options.uploads?.maxFileSize ?? 10_485_760, // 10 MB
       allowedMimeTypes: options.uploads?.allowedMimeTypes ?? [
@@ -328,6 +364,11 @@ export function formBuilder(
   // The submissions slug the admin links a card's rows to: the declared one
   // until `init` reads the slug the site installed it under.
   let installedSubmissionsSlug = resolvedConfig.formSubmissionOverrides.slug;
+  // Visitors' files, private: opened only by a person who may read the
+  // submissions, as installed, they were sent with.
+  const filesCol = openToPresetRoles(
+    formFilesCollection(resolvedConfig, () => installedSubmissionsSlug)
+  );
   const newSubmissions = newSubmissionsWidget(
     {
       forms: resolvedConfig.formOverrides.slug,
@@ -346,6 +387,10 @@ export function formBuilder(
   let rebuildDeps: RebuildDeps | undefined;
   // What the nightly retention pass deletes with, set the same way.
   let retentionDeps: RetentionDeps | undefined;
+  // What moves visitors' files sent before they were private, and the
+  // context it checks the site can keep them in, set the same way.
+  let moveDeps: MoveDeps | undefined;
+  let moveContext: Parameters<typeof moveWhereKept>[0] | undefined;
 
   const plugin = definePlugin({
     name: "@nextlyhq/plugin-form-builder",
@@ -363,7 +408,17 @@ export function formBuilder(
     // Declarative schema: the merged pipeline folds these into the
     // app schema — no manual `setup()` append needed. Just register the plugin.
     contributes: {
-      collections: [formsCol, submissionsCol, sendsCol, uploadsCol, resendsCol],
+      collections: [
+        formsCol,
+        submissionsCol,
+        sendsCol,
+        uploadsCol,
+        filesCol,
+        resendsCol,
+      ],
+      // The words forms show visitors that no form's author wrote, as authors
+      // saved them per language on the Visitor words screen.
+      singles: [visitorWordsSingle()],
       // Gives earlier submissions their one-response keys after a form
       // changes how it tells people apart.
       jobs: [
@@ -374,6 +429,13 @@ export function formBuilder(
         retentionJob(async (deadline, cursor) => {
           if (retentionDeps) {
             await runRetention(retentionDeps, deadline, cursor);
+          }
+        }),
+        // Moves visitors' files sent before they were private out of the
+        // media library (`handlers/visitor-file-move`).
+        moveVisitorFilesJob(async (deadline, from) => {
+          if (moveContext) {
+            await moveWhereKept(moveContext, moveDeps, deadline, from);
           }
         }),
       ],
@@ -402,6 +464,36 @@ export function formBuilder(
             })),
           },
         },
+        // The Forms list's "Pages" column: how many pages each form is on,
+        // read from the page builder where it is installed; empty without it.
+        contributions: [
+          {
+            id: "nextlyhq-plugin-form-builder.form-pages",
+            kind: "column",
+            place: "collection.list",
+            collections: [resolvedConfig.formOverrides.slug],
+            label: "Pages",
+            component: FORM_PAGES_CELL,
+          },
+        ],
+        // The Visitor words screen, below the plugin's collections in its
+        // panel, for whoever may change the words visitors see. Gated on the
+        // plugin's own permission, whose name no host renames. Not the
+        // Languages icon, which the rail's Translations entry already wears.
+        menu: [
+          {
+            label: "Visitor words",
+            to: VISITOR_WORDS_PAGE_HREF,
+            icon: "MessageSquare",
+            requiredPermission: EDIT_FORM_WORDS_PERMISSION,
+          },
+        ],
+        pages: [
+          {
+            ...VISITOR_WORDS_PAGE,
+            requiredPermission: EDIT_FORM_WORDS_PERMISSION,
+          },
+        ],
       },
       // The team's and the visitor's starter emails, so a new notification has
       // a message to send from the start; a site edits them in Settings › Email.
@@ -433,6 +525,15 @@ export function formBuilder(
           // the site in a file.
           danger: true,
         },
+        {
+          // The words every form shows visitors that no form's author wrote
+          // ("Submit", "Choose…", the reasons an answer is refused), per
+          // language. Site-wide, so its own permission rather than a form's.
+          ...EDIT_FORM_WORDS,
+          label: "Change the words visitors see on forms",
+          description:
+            "Change, per language, the words forms show visitors that no form's author wrote: the send button, a dropdown's empty choice, the required marks, the messages after sending and the reasons an answer is refused.",
+        },
       ],
       // HTTP routes. The submissions export, gated by the custom
       // `export-submissions` permission, is the canonical contributes.routes
@@ -445,9 +546,20 @@ export function formBuilder(
         // A visitor's file, uploaded before the form is submitted; see
         // `routes/form-upload`.
         formUploadRoute(resolvedConfig),
+        // The files a submission holds, and whether the site can keep them;
+        // see `routes/submission-files`.
+        ...submissionFilesRoutes(resolvedConfig),
+        // Where forms are placed, from the page builder when it is installed.
+        ...formPlacementsRoutes(resolvedConfig),
         // What a submissions list shows, as CSV or JSON; see
         // `routes/submissions-export`.
         submissionsExportRoute(resolvedConfig),
+        // The Visitor words screen's reads and saves, the saved words' only
+        // writer; see `routes/visitor-words`.
+        ...visitorWordsRoutes({
+          config: resolvedConfig,
+          nextly: getCachedNextly,
+        }),
         // The script that draws a form's bot check on a page builder page;
         // see `form-provider/bot-check-script`.
         botCheckScriptRoute(),
@@ -753,7 +865,13 @@ export function formBuilder(
           data?: Record<string, unknown>;
           user?: { id?: string };
         };
-        if (ctx.data && ctx.data.data !== undefined) {
+        // A visitor's file moved into private storage changes no answer a
+        // person sees: it is not an edit, and keeps who last edited it.
+        if (
+          ctx.data &&
+          ctx.data.data !== undefined &&
+          submissionMarks(ctx.data)?.fileMove !== true
+        ) {
           ctx.data.editedAt = new Date();
           ctx.data.editedBy = ctx.user?.id ?? null;
         }
@@ -793,18 +911,34 @@ export function formBuilder(
       // are freed with once the deletion releasing them commits.
       const uploadsSlug =
         nextly.self.collections[FORM_UPLOADS_SLUG] ?? FORM_UPLOADS_SLUG;
+      const filesSlug =
+        nextly.self.collections[FORM_FILES_SLUG] ?? FORM_FILES_SLUG;
       const uploadCleanup: UploadCleanupDeps = {
         own: nextly.services.ownCollections,
         collections: nextly.services.collections,
         media: nextly.services.media,
+        files: nextly.files,
+        filesSlug,
         uploadsSlug,
       };
+      // Where visitors' files cannot be kept (this server's own disk on a
+      // serverless host, or a storage that cannot keep them private), the
+      // site still starts, and says so now with the fix: every upload is
+      // refused until then (`handlers/visitor-file-store`).
+      if (uploadsEnabled(resolvedConfig)) {
+        const problem = fileStoreProblem(nextly);
+        if (problem !== undefined)
+          nextly.logger.warn(fileStoreWarning(problem));
+      }
+      moveContext = nextly;
+      moveDeps = moveDepsOf(nextly, resolvedConfig);
       retentionDeps = {
         collections: nextly.services.collections,
         jobs: nextly.services.jobs,
         formsSlug,
         submissionsSlug: submissionSlug,
         uploads: uploadCleanup,
+        ...(moveDeps ? { movedOriginals: moveDeps } : {}),
       };
       nextly.hooks.on("beforeChange", formsSlug, async (context: unknown) => {
         await stampOneResponseVersion(context, async formId =>
@@ -849,9 +983,20 @@ export function formBuilder(
       });
 
       // Each notification queued inside the transaction that stores its
-      // submission, after the closing hold has let the submission in.
+      // submission, after the closing hold has let the submission in, its
+      // visitors' files attached as private files.
+      const notificationFiles = {
+        own: nextly.services.ownCollections,
+        filesSlug,
+      };
       nextly.hooks.onInTransaction(submissionSlug, write =>
-        queueSubmissionNotifications(write, resolvedConfig, nextly, formsSlug)
+        queueSubmissionNotifications(write, resolvedConfig, nextly, {
+          formsSlug,
+          attachments: privateFileAttachments(
+            notificationFiles,
+            write.transaction
+          ),
+        })
       );
 
       // What each submission sent, forgotten on every path that deletes it,
@@ -863,7 +1008,10 @@ export function formBuilder(
       // And what became of each, kept with its send as each change happens.
       registerSendHistory(nextly);
       // Resend's requests, each queued in the transaction that stores it.
-      registerResend(nextly, resendDeps(nextly, resolvedConfig));
+      registerResend(
+        nextly,
+        resendDeps(nextly, resolvedConfig, notificationFiles)
+      );
 
       // The uploads a submission names, claimed in the transaction storing
       // it, and released in the one deleting it (or its form). After the
@@ -889,7 +1037,14 @@ export function formBuilder(
 
   return {
     plugin,
-    collections: [formsCol, submissionsCol, sendsCol, uploadsCol, resendsCol],
+    collections: [
+      formsCol,
+      submissionsCol,
+      sendsCol,
+      uploadsCol,
+      filesCol,
+      resendsCol,
+    ],
     config: resolvedConfig,
   };
 }
@@ -1359,6 +1514,14 @@ export async function prepareSubmissionForWrite(
   // the uploads its file answers name (`upload-claims`).
   markUploadClaims(ctx);
   if (pluginKeyWrite(ctx.operation, submission, ctx.originalData)) {
+    return submission;
+  }
+  // A visitor's file moved into private storage: the stored answers, one
+  // id replaced, written as they are (`handlers/visitor-file-move`).
+  if (
+    ctx.operation === "update" &&
+    submissionMarks(submission)?.fileMove === true
+  ) {
     return submission;
   }
   // A submission's one-response key is the plugin's to write, never a
@@ -1982,8 +2145,9 @@ async function queueSubmissionNotifications(
   write: SubmissionWrite,
   config: ResolvedFormBuilderConfig,
   nextly: NextlyInstance,
-  formsSlug: string
+  read: { formsSlug: string; attachments: AttachmentResolver }
 ): Promise<void> {
+  const { formsSlug } = read;
   const target = submissionToNotify(write, config);
   if (!target) return;
   const { submission, formId } = target;
@@ -2044,6 +2208,7 @@ async function queueSubmissionNotifications(
       fieldsMarkedToAttach(fields),
       submittedData
     ),
+    attachments: read.attachments,
     tx: write.db,
     // Kept so marking the submission Spam, or deleting it, can call off or
     // forget what it sent, and so its page can say what became of it.
@@ -2117,7 +2282,8 @@ function logSkippedNotifications(
  */
 function resendDeps(
   ctx: Pick<NextlyInstance, "self" | "filters" | "services" | "logger">,
-  config: ResolvedFormBuilderConfig
+  config: ResolvedFormBuilderConfig,
+  files?: NotificationFilesDeps
 ): ResendDeps {
   const declaredForms = config.formOverrides.slug;
   const declaredSubmissions = config.formSubmissionOverrides.slug;
@@ -2157,6 +2323,9 @@ function resendDeps(
         formSlug: undefined,
         submissionId: input.key,
         fileAttachments: [],
+        ...(files !== undefined
+          ? { attachments: privateFileAttachments(files, input.transaction) }
+          : {}),
         tx: input.tx,
         excludeRecipients: input.excludeRecipients,
         record: input.record,
@@ -2217,6 +2386,11 @@ export async function queueNotificationEmails(input: {
   /** The submission the notifications are for, which keys each one. */
   submissionId: string;
   fileAttachments: Array<{ mediaId: string; filename?: string }>;
+  /**
+   * Turns the files each email names into what the queue takes: private
+   * files told apart from media items. Each is a media item when absent.
+   */
+  attachments?: AttachmentResolver;
   /** The transaction to queue in, which then decides what is kept. */
   tx?: QueueTransaction;
   /**
@@ -2236,7 +2410,9 @@ export async function queueNotificationEmails(input: {
     };
     // The notification's own files, or for an email a filter added, the
     // files of the fields marked to attach, as every email had before.
-    const files = email.attachments ?? fileAttachments;
+    const files = await (input.attachments ?? asMediaAttachments)(
+      email.attachments ?? fileAttachments
+    );
     const sendKey = notificationKey(
       input.submissionId,
       index,

@@ -45,7 +45,7 @@ import {
   NoticeSinkProvider,
   useNoticeQueue,
 } from "./builder-notices";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { SharedStylesPanel } from "../panels/design/shared-styles-panel";
 import { ShellActiveContext } from "./shell-active";
 import { StyleInspectorPanel } from "../inspector/style-inspector/style-inspector-panel";
@@ -368,9 +368,9 @@ describe("a notice with an action", () => {
     const region = screen.getByRole("status");
     // "Changed to A · Undo": the dot is for the eye, not read.
     expect(region.textContent).toBe("Changed to A ·UndoDismiss");
-    expect(
-      region.querySelector('[aria-hidden="true"]')?.textContent
-    ).toBe(" ·");
+    expect(region.querySelector('[aria-hidden="true"]')?.textContent).toBe(
+      " ·"
+    );
 
     fireEvent.click(within(region).getByRole("button", { name: "Undo" }));
 
@@ -385,9 +385,9 @@ describe("a notice with an action", () => {
     fireEvent.click(screen.getByRole("button", { name: "change to B" }));
     const region = screen.getByRole("status");
     expect(within(region).queryByText(/Changed to A/)).toBeNull();
-    expect(within(region).getAllByRole("button", { name: "Undo" })).toHaveLength(
-      1
-    );
+    expect(
+      within(region).getAllByRole("button", { name: "Undo" })
+    ).toHaveLength(1);
     fireEvent.click(within(region).getByRole("button", { name: "Undo" }));
     expect(onUndo).toHaveBeenCalledWith("B");
     expect(onUndo).toHaveBeenCalledTimes(1);

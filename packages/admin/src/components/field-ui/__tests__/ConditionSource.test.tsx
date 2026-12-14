@@ -50,7 +50,7 @@ function Panel({
       fieldId={fieldId}
       savedFieldIds={new Set()}
       readOnly={false}
-      docked={false}
+      opensAs="over"
       onFieldChange={next => {
         onUpdate(next);
         setFields(all => replace(all, next));

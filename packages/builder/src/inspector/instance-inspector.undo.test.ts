@@ -15,7 +15,7 @@ import {
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { useEditorState } from "../editor-state";
+import { useEditorState } from "../store/editor-state";
 import { resetOverrideOp, setOverrideOp } from "./instance-inspector";
 
 const PAGE: BlockDocument = {

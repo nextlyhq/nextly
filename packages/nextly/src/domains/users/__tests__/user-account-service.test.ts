@@ -8,6 +8,8 @@
  *
  * Covers:
  * - getCurrentUser delegates to UserQueryService.getUserById
+ * - getCurrentUser says whether the account has a password, never the hash,
+ *   from the same one read of the user
  * - updateCurrentUser with name change
  * - updateCurrentUser with image change
  * - updateCurrentUser with both name and image
@@ -25,6 +27,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 import { NextlyError } from "../../../errors";
 import { UserAccountService } from "../services/user-account-service";
+import { UserQueryService } from "../services/user-query-service";
 
 // ── Mock Modules ───────────────────────────────────────────────────────
 
@@ -200,6 +203,25 @@ function createMockDb() {
 
 let mockDb: ReturnType<typeof createMockDb>;
 
+/** The columns each `db.select` call asked for, by name, in call order. */
+function selectedColumns(): string[][] {
+  return mockDb.select.mock.calls.map(([columns]) =>
+    Object.keys((columns as Record<string, unknown>) ?? {})
+  );
+}
+
+/** A user row as the user table holds it, before any column is chosen. */
+const PROFILE_ROW = {
+  id: "user-1",
+  email: "current@example.com",
+  emailVerified: null,
+  name: "Current User",
+  image: null,
+  isActive: true,
+  createdAt: new Date("2026-01-01"),
+  updatedAt: new Date("2026-01-01"),
+};
+
 function createMockAdapter() {
   mockDb = createMockDb();
   return {
@@ -271,6 +293,92 @@ describe("UserAccountService", () => {
       expect(user).not.toBeNull();
       expect(user.id).toBe("user-1");
       expect(user.email).toBe("current@example.com");
+    });
+
+    // The account page offers a password change only to an account that has
+    // a password. The answer says whether there is one, never the hash, and
+    // comes from the profile's own read of the user rather than a second
+    // query: the column is selected there and only its presence leaves.
+    it.each([
+      ["a password", "$2b$10$validhash", true],
+      ["no password", null, false],
+      ["an empty password", "", false],
+    ])(
+      "says whether the account has a password (%s), from the user's one read",
+      async (_, passwordHash, expected) => {
+        getUserByIdData = [{ ...PROFILE_ROW, passwordHash }];
+
+        const user = await service.getCurrentUser("user-1");
+
+        expect(user.hasPassword).toBe(expected);
+        expect(user).not.toHaveProperty("passwordHash");
+        expect(JSON.stringify(user)).not.toContain("validhash");
+        const userReads = selectedColumns().filter(columns =>
+          columns.includes("email")
+        );
+        expect(userReads).toEqual([expect.arrayContaining(["passwordHash"])]);
+        expect(mockDb.query.users.findFirst).not.toHaveBeenCalled();
+      }
+    );
+
+    // The check by user id and the profile's read answer from one rule, so for
+    // any stored value they agree.
+    it.each([
+      ["a hash", "$2b$10$validhash"],
+      ["null", null],
+      ["an empty string", ""],
+      ["no row", undefined],
+      // A value outside the column's type: where two separate rules (one
+      // stringifying, one checking the type) would part.
+      ["a non-text value", Buffer.from("not-a-hash")],
+    ])(
+      "answers as hasPassword does for the same stored value (%s)",
+      async (_, passwordHash) => {
+        getUserByIdData = [{ ...PROFILE_ROW, passwordHash }];
+        mockDb.query.users.findFirst.mockResolvedValue(
+          passwordHash === undefined ? null : { passwordHash }
+        );
+
+        const profile = await service.getCurrentUser("user-1");
+
+        expect(profile.hasPassword).toBe(await service.hasPassword("user-1"));
+      }
+    );
+
+    // The profile is read on every admin page load: saying whether there is
+    // a password must cost no query beyond the user read every reader makes.
+    it("reads the profile in no more queries than getUserById alone", async () => {
+      getUserByIdData = [{ ...PROFILE_ROW, passwordHash: "$2b$10$validhash" }];
+      const queries = () =>
+        mockDb.select.mock.calls.length +
+        mockDb.query.users.findFirst.mock.calls.length;
+
+      await new UserQueryService(
+        mockAdapter as never,
+        silentLogger as never
+      ).getUserById("user-1");
+      const byIdAlone = queries();
+      vi.clearAllMocks();
+      await service.getCurrentUser("user-1");
+
+      expect(byIdAlone).toBeGreaterThan(0);
+      expect(queries()).toBe(byIdAlone);
+    });
+
+    // Every other reader of a user gets no hash column at all.
+    it("leaves the hash's column out of getUserById's read", async () => {
+      getUserByIdData = [{ ...PROFILE_ROW }];
+
+      await new UserQueryService(
+        mockAdapter as never,
+        silentLogger as never
+      ).getUserById("user-1");
+
+      const userReads = selectedColumns().filter(columns =>
+        columns.includes("email")
+      );
+      expect(userReads).toHaveLength(1);
+      expect(userReads[0]).not.toContain("passwordHash");
     });
 
     it("should throw NextlyError(NOT_FOUND) when user does not exist", async () => {

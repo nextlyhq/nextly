@@ -23,6 +23,12 @@ export interface DashboardUser {
   interfaceLanguage: string | null;
   /** The names of the roles they hold now, shown beside their email. */
   roleNames: string[];
+  /**
+   * Whether the account has a password. False when none is set (single
+   * sign-on, or an account created without one), so Account settings says
+   * there is none instead of offering a password change.
+   */
+  hasPassword: boolean;
 }
 
 /**
@@ -33,10 +39,10 @@ export async function fetchDashboardUser(
   api: ReturnType<typeof useApi>["api"]
 ): Promise<DashboardUser> {
   // `/me` answers the person's own roles by name too, which they may read
-  // without any permission to read roles.
-  const userData = await api.protected.get<User & { roleNames?: string[] }>(
-    "/me"
-  );
+  // without any permission to read roles, and whether they have a password.
+  const userData = await api.protected.get<
+    User & { roleNames?: string[]; hasPassword?: boolean }
+  >("/me");
   return {
     id: userData.id,
     name: userData.name,
@@ -44,6 +50,9 @@ export async function fetchDashboardUser(
     avatar: userData.image ?? undefined,
     interfaceLanguage: userData.interfaceLanguage ?? null,
     roleNames: userData.roleNames ?? [],
+    // A server that does not say keeps the form: it is the account a
+    // password change refuses, not the page, that decides.
+    hasPassword: userData.hasPassword ?? true,
   };
 }
 

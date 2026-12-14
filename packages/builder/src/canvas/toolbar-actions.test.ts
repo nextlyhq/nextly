@@ -23,7 +23,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 
 import { compositionRefusalReason } from "./composition-refusal";
-import { layersLockRefusalFor } from "../lock-refusal";
+import { layersLockRefusalFor } from "../store/lock-refusal";
 import { selectionDuplication } from "./selection-ops";
 
 import {

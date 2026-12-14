@@ -552,9 +552,13 @@ describe.each(getConfiguredTestDialects())(
         if (entry === "the Direct API") {
           const nextly = await getNextly({ config: served });
           await startSettled();
-          await nextly.find({ collection: SLUG });
+          await nextly.find({ overrideAccess: true, collection: SLUG });
           if (entryToAdd !== undefined) {
-            await nextly.create({ collection: SLUG, data: entryToAdd });
+            await nextly.create({
+              overrideAccess: true,
+              collection: SLUG,
+              data: entryToAdd,
+            });
           }
         } else {
           const handlers = createDynamicHandlers({ config: served });

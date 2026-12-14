@@ -8,7 +8,7 @@ import { render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import type { AIStatus } from "nextly/runtime";
+import type { AIStatus } from "nextly/ai-contract";
 
 const answer = vi.hoisted(() => ({
   status: undefined as unknown,

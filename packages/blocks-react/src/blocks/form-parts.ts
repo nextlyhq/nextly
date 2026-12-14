@@ -176,6 +176,63 @@ export const FORM_PARTS: Readonly<Record<string, BlockPart>> = {
   },
   /** The second line under a choice's label, quieter than the label. */
   "choice-description": { baseStyles: { base: { base: { ...QUIET } } } },
+  /**
+   * A choice drawn with a picture: a card, its control in sight at its
+   * start and its picture, label and description beside it, the whole card
+   * the target. Its border clears 3:1 as a field's does; a chosen card and a
+   * focused one are marked by the choice rules (`FORM_CHOICE_CSS`).
+   */
+  "choice-card": {
+    baseStyles: {
+      base: {
+        base: {
+          display: "flex",
+          alignItems: "flex-start",
+          gap: "0.75rem",
+          boxSizing: "border-box",
+          minHeight: "2.75rem",
+          padding: {
+            blockStart: "0.75rem",
+            blockEnd: "0.75rem",
+            inlineStart: "0.75rem",
+            inlineEnd: "0.75rem",
+          },
+          backgroundColor: { $token: "color.background" },
+          color: { $token: "color.text" },
+          borderRadius: "8px",
+          border: outline("color.border-strong"),
+          fontSize: "1rem",
+        },
+      },
+    },
+  },
+  /**
+   * A choice's image or icon, above its label: an icon at twice the text's
+   * size, an image at the card's width.
+   */
+  "choice-picture": {
+    baseStyles: {
+      base: {
+        base: {
+          display: "block",
+          fontSize: "2rem",
+          lineHeight: "0",
+          margin: { blockEnd: "0.5rem" },
+        },
+      },
+    },
+  },
+  /** The "Other" choice and its box under it, close together. */
+  "choice-other": {
+    baseStyles: {
+      base: {
+        base: {
+          display: "grid",
+          gap: "0.375rem",
+        },
+      },
+    },
+  },
   /** The box of a checkbox or a radio, large enough to see and press. */
   tick: {
     baseStyles: {

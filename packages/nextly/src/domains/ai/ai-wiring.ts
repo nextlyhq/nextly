@@ -15,6 +15,7 @@ import {
 } from "../../auth/middleware";
 import { toNextlyAuthError } from "../../auth/middleware/to-nextly-error";
 import { NextlyError } from "../../errors/nextly-error";
+import { registeredAITask } from "../../plugins/ai-tasks/registry";
 import {
   aiProviderPermissions,
   capabilityProvider,
@@ -143,6 +144,8 @@ export function aiService(): AIService {
       !isErrorResponse(await targetDecision(caller, action, target)),
     emit: emitAIUsage,
     now: () => new Date(),
+    // The shapes the task registry recorded for the task, checked at the run.
+    declaration: task => registeredAITask(task.owner, task.name),
   });
   return service;
 }

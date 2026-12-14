@@ -21,13 +21,16 @@ export function registerTelemetryCommand(program: Command): void {
   declareFirstLine(
     cmd
       .command("status")
-      .description("Show whether telemetry is enabled and why")
+      .description("Show whether telemetry is on, and the rule that decided")
+      .option("--json", "Output as JSON for scripting/CI", false)
       .action(
         lazyAction(
           async () => (await import("./telemetry")).telemetryStatusAction
         )
       ),
-    ownLine(/^Telemetry is (enabled|disabled)\b/)
+    ownLine(
+      /^(Telemetry is (on|off)\b|\{"schema":"nextly\.telemetry\.status\/1")/
+    )
   );
 
   declareFirstLine(

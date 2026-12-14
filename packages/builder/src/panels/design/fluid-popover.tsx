@@ -20,7 +20,7 @@ import { Input, Popover, PopoverAnchor, PopoverTrigger } from "@nextlyhq/ui";
 import * as React from "react";
 
 import { boxInFrameViewport } from "../../canvas/geometry-dom";
-import { FLUID_WORDS, fluidSentence } from "../../editor-words";
+import { FLUID_WORDS, fluidSentence } from "../../glossary/editor-words";
 import { BuilderPopoverContent } from "../../popups/builder-popover";
 import {
   DEFAULT_FLUID_RANGE,

@@ -33,7 +33,7 @@ import {
 import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { InspectorPanel } from "../inspector-panel";
 import { StyleInspectorPanel } from "./style-inspector-panel";
 
@@ -395,10 +395,7 @@ describe("a colour leaf draws a colour control", () => {
     // beside it is the regression this holds: the control is a colour surface
     // rather than a string box that happens to hold a colour.
     expect(swatch("Color for Color")).toBeDefined();
-    expect(textColour()).toHaveProperty(
-      "value",
-      "#3b82f6"
-    );
+    expect(textColour()).toHaveProperty("value", "#3b82f6");
   });
 
   it("paints the swatch with the colour the value resolves to", () => {
@@ -415,10 +412,7 @@ describe("a colour leaf draws a colour control", () => {
     const button = swatch("Color for Color");
     expect(button.style.getPropertyValue("--nx-swatch")).toBe("");
     expect(button.getAttribute("data-empty")).toBe("");
-    expect(textColour()).toHaveProperty(
-      "value",
-      "oklch(0.7 0.1 200)"
-    );
+    expect(textColour()).toHaveProperty("value", "oklch(0.7 0.1 200)");
   });
 
   it("paints nothing for a value that resolves somewhere else", () => {
@@ -550,10 +544,7 @@ describe("the contrast readout", () => {
     expect(screen.getAllByText(/Low contrast · /).length).toBeGreaterThan(0);
     // Still editable: a low ratio is a warning about a valid value, never a
     // refusal. The same position Gutenberg's contrast checker takes.
-    expect(textColour()).toHaveProperty(
-      "value",
-      "#777777"
-    );
+    expect(textColour()).toHaveProperty("value", "#777777");
   });
 
   it("measures a pair written as TOKENS, by resolving both sides", () => {
@@ -650,10 +641,7 @@ describe("the contrast verdict is reachable from the control it describes", () =
 
   it("describes nothing when there is no verdict to describe", () => {
     mount(styles("#000000"));
-    expect(
-      textColour()
-        .getAttribute("aria-describedby")
-    ).toBeNull();
+    expect(textColour().getAttribute("aria-describedby")).toBeNull();
   });
 });
 
@@ -1326,10 +1314,7 @@ describe("a malformed stored document does not take the Style tab down", () => {
     // The guard must skip the broken tier, not abandon the read. A document
     // with one bad address and one good one must still show the good value.
     render_with({ base: { base: { color: "#3b82f6" } }, hover: null });
-    expect(textColour()).toHaveProperty(
-      "value",
-      "#3b82f6"
-    );
+    expect(textColour()).toHaveProperty("value", "#3b82f6");
   });
 });
 

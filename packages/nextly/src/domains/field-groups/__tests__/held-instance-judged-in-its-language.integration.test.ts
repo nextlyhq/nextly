@@ -101,7 +101,7 @@ describe.each(getConfiguredTestDialects())(
           }),
         ],
       } as never);
-      trusted = new Nextly();
+      trusted = new Nextly({ overrideAccess: true });
       checked = new Nextly({ overrideAccess: false });
       // The collection's rule only narrows the update permission, so Public
       // holds it: the field rules alone decide what `checked` may change.

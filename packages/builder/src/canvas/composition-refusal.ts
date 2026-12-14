@@ -40,7 +40,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 
 import { MESSAGE_WORDS } from "../glossary/words";
-import type { RefusedEdit } from "../refused-edit";
+import type { RefusedEdit } from "../store/refused-edit";
 
 import { asPermittedList, permittedLabel } from "./permitted-prose";
 

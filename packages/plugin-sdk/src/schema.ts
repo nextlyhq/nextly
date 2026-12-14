@@ -17,6 +17,7 @@
 export {
   col,
   defineTable,
+  isRetryableConflict,
   isUniqueViolation,
   migrationChecksum,
 } from "nextly/schema-extension";

@@ -4,7 +4,7 @@
  * Drawn against a document whose fields sit in a group and in an embedded
  * field group, because those are the layouts a version shown "in the editor's
  * own layout" has to keep. Two widths, because the actions move: on a wide
- * screen Back to current and Restore this version take Save's and Publish's
+ * screen Back to current and Restore… take Save's and Publish's
  * places in the document bar, and on a phone they sit in a bar at the bottom.
  *
  * The document and its second version are written through the API, so what
@@ -88,12 +88,12 @@ test.describe("a past version in the editor", () => {
       page.getByRole("button", { name: /^Show \d+ unchanged fields?$/ })
     ).toBeVisible();
 
-    // Back to current and Restore this version stand where Save and Publish
+    // Back to current and Restore… stand where Save and Publish
     // do, in the admin's top bar, where an open document draws its controls;
     // nothing that would act on the live document stays in view.
     const header = page.getByRole("banner");
     await expect(
-      header.getByRole("button", { name: "Restore this version" })
+      header.getByRole("button", { name: "Restore…" })
     ).toBeVisible();
     await expect(
       header.getByRole("button", { name: /^save draft$/i })
@@ -118,21 +118,22 @@ test.describe("a past version in the editor", () => {
     const summary = page.getByRole("region", { name: "Summary, changed" });
     await expect(summary).toBeVisible();
 
-    const toggle = page.getByRole("button", { name: "Side by side" });
-    if ((await toggle.getAttribute("aria-pressed")) !== "true") {
+    const toggle = page.getByRole("radio", { name: "Side by side" });
+    if ((await toggle.getAttribute("aria-checked")) !== "true") {
       await toggle.click();
     }
-    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
 
-    // Each side is the cell its caption heads. In columns they share a row,
-    // After to the right of Before; stacked, After would sit below.
+    // Each side is the cell its caption heads, the version it shows by
+    // name. In columns they share a row, the newer to the right of the
+    // older; stacked, the newer would sit below.
     const side = (caption: string) =>
       summary.getByText(caption, { exact: true }).locator("..").boundingBox();
     await expect
       .poll(async () => {
         const [before, after] = await Promise.all([
-          side("Before"),
-          side("After"),
+          side("Version 1"),
+          side("Version 2"),
         ]);
         if (!before || !after) return "unmeasured";
         return Math.abs(after.y - before.y) < 4 && after.x > before.x + 100
@@ -166,4 +167,75 @@ test.describe("a past version in the editor", () => {
     await bar.getByRole("button", { name: "Back to current" }).click();
     await expect(bar).toHaveCount(0);
   });
+
+  test("compares with another baseline in place, and a reload keeps it", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const id = await notePublishedThenDrafted(page);
+    // The first draft, version 2: against the version before it, the summary
+    // alone changed.
+    await gotoAdmin(page, `/collections/history-notes/${id}?history=1`);
+    const second = page.getByRole("button", { name: /Version 2\b/ });
+    await expect(second).toBeVisible({ timeout: 30_000 });
+    await second.click();
+    const bar = page.getByRole("region", { name: "Comparison" });
+    await expect(bar).toBeVisible({ timeout: 30_000 });
+    const picker = bar.getByRole("combobox", { name: "Compared with" });
+    await expect(picker).toHaveText(/The version before it \(default\)/);
+    await expect.poll(() => changedFields(page)).toEqual(["Summary"]);
+
+    // Against the current draft, version 3, it is the details that differ:
+    // both drafts hold the same summary.
+    await picker.click();
+    await page.getByRole("option", { name: "Current draft" }).click();
+    await expect(page).toHaveURL(/compare=draft/);
+    await expect(picker).toHaveText(/Current draft/);
+    await expect.poll(() => changedFields(page)).toEqual(["Details"]);
+    await expect(bar.getByText(/^1 of \d+ fields changed$/)).toBeVisible();
+    await expect(bar.getByText("Change 1 of 1")).toBeVisible();
+    await expectNoAxeViolations(page, { include: "main" });
+
+    // A reload, or the address copied to a new tab, keeps the baseline.
+    await page.reload();
+    const reloaded = page.getByRole("region", { name: "Comparison" });
+    await expect(reloaded).toBeVisible({ timeout: 30_000 });
+    await expect(
+      reloaded.getByRole("combobox", { name: "Compared with" })
+    ).toHaveText(/Current draft/);
+    await expect.poll(() => changedFields(page)).toEqual(["Details"]);
+  });
 });
+
+/**
+ * A note published once (version 1), then saved twice with the status
+ * "draft": a note keeps no pending changes, so the first of those withdraws
+ * it. Version 2 changes the summary; version 3, the current draft, the
+ * group's subtitle.
+ */
+async function notePublishedThenDrafted(page: Page): Promise<string> {
+  const stamp = Date.now();
+  const created = await page.request.post(ENTRIES, {
+    data: {
+      title: `Baseline note ${stamp}`,
+      summary: "as published",
+      details: { subtitle: "published subtitle", byline: "Ana" },
+      status: "published",
+    },
+  });
+  expect(created.ok(), await created.text()).toBe(true);
+  const { item } = (await created.json()) as { item: { id: string } };
+  for (const data of [
+    { summary: "first draft" },
+    {
+      summary: "first draft",
+      details: { subtitle: "drafted subtitle", byline: "Ana" },
+    },
+  ]) {
+    const saved = await page.request.patch(`${ENTRIES}/${item.id}`, {
+      data: { ...data, status: "draft", _overwrite: true },
+    });
+    expect(saved.ok(), await saved.text()).toBe(true);
+  }
+  return item.id;
+}

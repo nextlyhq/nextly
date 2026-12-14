@@ -29,7 +29,7 @@ import { Button, ColorPicker, Input } from "@nextlyhq/ui";
 import { Undo2 } from "lucide-react";
 import * as React from "react";
 
-import { FLUID_WORDS } from "../../editor-words";
+import { FLUID_WORDS } from "../../glossary/editor-words";
 import { useCssNames } from "../../inspector/css-names-context";
 import { colourHexOf } from "../../styles/style-colour";
 

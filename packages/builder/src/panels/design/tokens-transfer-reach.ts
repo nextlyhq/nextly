@@ -27,7 +27,7 @@ import {
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
 
-import { EDITOR_WORDS } from "../../editor-words";
+import { EDITOR_WORDS } from "../../glossary/editor-words";
 import { sharedStyleName } from "../../styles/shared-style-library";
 
 import type { ImportExtras } from "./tokens-transfer-extras";

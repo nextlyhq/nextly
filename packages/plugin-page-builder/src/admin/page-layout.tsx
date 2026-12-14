@@ -67,13 +67,13 @@ import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 
 import { useBuilderRoute } from "./builder-route-read";
 import { askComponentFactsAgain } from "./component-facts-client";
-import { ManageSetsContext } from "./editor/manage-sets";
+import { ManageSetsContext } from "./editor/header-footer/manage-sets";
 import {
   askToEditRegion,
   askToEndRegionEditing,
   forgetRegionEditAsk,
   isEditingRegionOf,
-} from "./editor/region-edit-asks";
+} from "./editor/header-footer/region-edit-asks";
 import { useHeaderFooterInCode } from "./header-footer-in-code";
 import { HeaderFooterMenu, type MenuSearch } from "./header-footer-menu";
 import { useSetPictures } from "./header-footer-pictures";
@@ -313,8 +313,12 @@ export function useAskChoicesAgain(): () => void {
  * may hold a field of the same name; the picker must not draw there, register
  * a `layout` field, or write that collection's own switch.
  */
-function useIsPageForm(): boolean {
-  const identity = useDocumentIdentity();
+function useIsPageForm(
+  given?: ReturnType<typeof useDocumentIdentity>
+): boolean {
+  const inEditor = useDocumentIdentity();
+  // Told of the document where drawn outside its editor (a dialog beside it).
+  const identity = given === undefined ? inEditor : given;
   const candidate = identity?.kind === "collection";
   const read = useBuilderRoute<PageCollectionResponse>({
     plugin: PAGE_BUILDER_PLUGIN_NAME,
@@ -336,6 +340,36 @@ function useStoredLayout<T extends FieldValues>(
   const isPage = useIsPageForm();
   const watched = useWatchedLayout(control);
   return isPage ? watched : undefined;
+}
+
+/**
+ * What a Single is drawn with: the site's default, as its route draws it when
+ * given `layouts`. A Single has no picker and no switch, so this never reads
+ * the form: a Single whose fields share the page fields' names chooses
+ * nothing.
+ */
+const SINGLE_FOLLOWS_DEFAULT = { layout: null, noHeaderFooter: false } as const;
+
+/**
+ * The choice the canvas draws regions for: a page's stored values, the
+ * site's default on a Single, or `undefined` on any other form.
+ */
+function useDrawnLayout<T extends FieldValues>(
+  control: Control<T>
+): {
+  readonly stored: { layout: unknown; noHeaderFooter: boolean } | undefined;
+  /** Whether this is a Single's form, which offers nothing to fill. */
+  readonly single: boolean;
+} {
+  const stored = useStoredLayout(control);
+  const single = useDocumentIdentity()?.kind === "single";
+  return useMemo(
+    () =>
+      stored === undefined && single
+        ? { stored: SINGLE_FOLLOWS_DEFAULT, single }
+        : { stored, single: false },
+    [stored, single]
+  );
 }
 
 /** The two values as `control` holds them, whatever form it is. */
@@ -368,13 +402,41 @@ export function usePageLayoutAsk<T extends FieldValues>(
   control: Control<T>
 ): { layout: string | null; siteDefault: boolean } {
   const stored = useStoredLayout(control);
-  return useMemo(() => {
-    if (stored === undefined || stored.noHeaderFooter) {
-      return { layout: null, siteDefault: false };
-    }
-    const layout = selectedOf(stored);
-    return { layout, siteDefault: layout === null };
-  }, [stored]);
+  return useMemo(() => layoutAskOf(stored), [stored]);
+}
+
+/**
+ * The same question as the page's stored values answer it: what the form
+ * was last loaded or saved with (its default values, which a save resets),
+ * not a choice made since and unsaved. For a publish of what is stored, such
+ * as the parts chosen in "Choose what to publish…", which a menu opens
+ * without saving. `document` names the page where this is drawn outside its
+ * editor, as that dialog is.
+ */
+export function useSavedPageLayoutAsk<T extends FieldValues>(
+  control: Control<T>,
+  document?: ReturnType<typeof useDocumentIdentity>
+): { layout: string | null; siteDefault: boolean } {
+  const isPage = useIsPageForm(document);
+  const { defaultValues } = useFormState({ control });
+  const saved = defaultValues as Record<string, unknown> | undefined;
+  const layout = saved?.[LAYOUT_FIELD];
+  const noHeaderFooter = saved?.[SWITCH_FIELD] === true;
+  return useMemo(
+    () => layoutAskOf(isPage ? { layout, noHeaderFooter } : undefined),
+    [isPage, layout, noHeaderFooter]
+  );
+}
+
+/** The Layout a publish asks about, for a page's values, or none. */
+function layoutAskOf(
+  stored: { layout: unknown; noHeaderFooter: boolean } | undefined
+): { layout: string | null; siteDefault: boolean } {
+  if (stored === undefined || stored.noHeaderFooter) {
+    return { layout: null, siteDefault: false };
+  }
+  const layout = selectedOf(stored);
+  return { layout, siteDefault: layout === null };
 }
 
 /** The id the stored values select, which the choices are asked about. */
@@ -1077,6 +1139,11 @@ export interface RegionCardFacts {
   readonly isDefault?: boolean;
   readonly starter: boolean;
   readonly note?: string;
+  /**
+   * Shown on a Single, which always shows the site default: a different
+   * header is chosen in the builder's list of sets, not in its settings.
+   */
+  readonly single?: true;
 }
 
 /**
@@ -1123,7 +1190,7 @@ export function usePageLayoutRegions<T extends FieldValues>(
    */
   readonly reread: () => void;
 } {
-  const stored = useStoredLayout(control);
+  const { stored, single } = useDrawnLayout(control);
   const { state, stale, retry } = useLayoutChoices(
     stored !== undefined,
     selectedOf(stored)
@@ -1131,10 +1198,13 @@ export function usePageLayoutRegions<T extends FieldValues>(
   // Nothing new while the answer for a new choice is on its way: the held one
   // lacks the new Layout's definitions, so drawing from it would show its
   // regions as missing components for a moment. The last regions drawn stay.
-  const fresh = useMemo(
-    () => (stale ? undefined : regionsOf(stored, state, canvasRoot)),
-    [stale, stored, state, canvasRoot]
-  );
+  // A Single's cards say so: it always shows the default, so a different
+  // header is chosen in the sets, not in its settings.
+  const fresh = useMemo(() => {
+    if (stale) return undefined;
+    const drawn = regionsOf(stored, state, canvasRoot);
+    return single ? { ...drawn, cards: drawn.cards.map(asSingles) } : drawn;
+  }, [stale, stored, state, canvasRoot, single]);
   const [shown, setShown] = useState(NOTHING_DRAWN);
   useEffect(() => {
     if (fresh !== undefined) setShown(fresh);
@@ -1147,6 +1217,11 @@ export function usePageLayoutRegions<T extends FieldValues>(
     () => ({ ...drawn, reread: () => void retry() }),
     [drawn, retry]
   );
+}
+
+/** A card's facts on a Single, which always shows the site default. */
+function asSingles(card: RegionCardFacts): RegionCardFacts {
+  return { ...card, single: true };
 }
 
 /** What is drawn before any answer has arrived. */

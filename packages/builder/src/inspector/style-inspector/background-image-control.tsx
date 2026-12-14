@@ -21,7 +21,7 @@ import {
   failureWords,
   IMAGE_STATE_WORDS,
 } from "../../canvas/image-states-model";
-import { STYLE_FOLD_WORDS } from "../../editor-words";
+import { STYLE_FOLD_WORDS } from "../../glossary/editor-words";
 import { commitOnEnter } from "../commit-on-enter";
 import {
   ContentServicesContext,

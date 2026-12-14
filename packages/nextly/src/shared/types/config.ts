@@ -48,6 +48,7 @@ import type {
   WebhookRetentionConfig,
 } from "../../domains/webhooks/retention-config";
 import type { AdminDashboardConfig } from "../../domains/widgets/declaration/dashboard";
+import type { Workflow } from "../../domains/workflows/types";
 import { NextlyError } from "../../errors/nextly-error";
 import type { FieldGroupConfig } from "../../field-groups/config/types";
 import type { CorsConfig } from "../../middleware/cors";
@@ -103,10 +104,23 @@ export interface TypeScriptConfig {
   /**
    * Whether to add module augmentation declarations.
    * When `true`, generates `declare module` blocks for type inference.
+   * `nextly generate:types` and `nextly build` both follow it; their
+   * `--declare` and `--no-declare` flags win over it for one run.
    *
    * @default true
    */
   declare?: boolean;
+
+  /**
+   * Whether `nextly generate:types` and `nextly build` also write a Zod
+   * schema for each collection, in `zod/` under `db.schemasDir`. Their
+   * `--zod` and `--no-zod` flags win over it for one run. Off by default:
+   * nothing in Nextly reads those files, so they are written only for an
+   * app that imports them.
+   *
+   * @default false
+   */
+  zod?: boolean;
 }
 
 // ============================================================
@@ -930,6 +944,15 @@ export interface NextlyConfig {
   /** Array of collection configurations. */
   collections?: CollectionConfig[];
 
+  /**
+   * Review workflows the site defines, from `defineWorkflow` or `reviewWorkflow`, that a
+   * collection or Single made in the Schema Builder may choose. A workflow attached to a
+   * collection or Single in code is offered too, so list one here only when no code entity
+   * attaches it. The same workflow listed and attached counts once; two different workflows
+   * may not share a slug. A workflow named `review` takes the place of the built-in one.
+   */
+  workflows?: Workflow[];
+
   /** Array of Single configurations. */
   singles?: SingleConfig[];
 
@@ -1180,6 +1203,9 @@ export interface SanitizedNextlyConfig {
 
   /** Plugins to extend Nextly functionality (empty array if none configured). */
   plugins: PluginDefinition[];
+
+  /** The review workflows the site defines for the Schema Builder to offer (`NextlyConfig.workflows`). */
+  workflows: Workflow[];
 
   /**
    * @experimental Background job types the application declared, carried through
@@ -1441,7 +1467,100 @@ function adminEnvironmentProblems(
   ];
 }
 
+/**
+ * Marks a configuration `defineConfig` produced: validated, then sanitized.
+ *
+ * Set by `defineConfig` alone, after its validation passes, never by
+ * `sanitizeConfig`, which validates nothing: a config the bare sanitizer made
+ * carries no claim to be valid, and is validated when it reaches
+ * `defineConfig`. Registered (`Symbol.for`), so every copy of this module a
+ * process loads reads the same one, and not enumerable, so a spread copy of
+ * the config, which may have been changed since, carries no such claim either.
+ */
+const VALIDATED = Symbol.for("nextly.validatedConfig");
+
+/**
+ * Whether `config` is one `defineConfig` produced, unchanged in identity
+ * since: validated and sanitized, and so returned as it is if it arrives
+ * again.
+ */
+export function isValidatedConfig(
+  config: unknown
+): config is SanitizedNextlyConfig {
+  return (
+    typeof config === "object" &&
+    config !== null &&
+    (config as Record<symbol, unknown>)[VALIDATED] === true
+  );
+}
+
+/**
+ * Mark `config` as validated and sanitized. For `defineConfig`, once its
+ * validation has passed; nothing else may call it.
+ *
+ * @internal
+ */
+export function markValidatedConfig<T extends object>(config: T): T {
+  Object.defineProperty(config, VALIDATED, { value: true, enumerable: false });
+  return config;
+}
+
+/**
+ * The retention a configuration resolves to, from the block it was written in
+ * or, for a sanitized configuration arriving again without that block, from
+ * the value the first pass resolved.
+ *
+ * A sanitized config keeps the RESOLVED policies (`auditRetention`,
+ * `webhookRetention`, `webhookAuditEnabled`) and not the `audit` and `webhooks`
+ * blocks they came from. Resolved from the blocks alone, a second pass put the
+ * defaults back: a site keeping its logs forever was pruned at 90 and 180 days.
+ * The block wins where it is present, so a config that sets one on top of a
+ * sanitized copy is honoured.
+ */
+function resolvedRetention(
+  config: NextlyConfig
+): Pick<
+  SanitizedNextlyConfig,
+  "webhookRetention" | "auditRetention" | "webhookAuditEnabled"
+> {
+  const earlier = config as NextlyConfig &
+    Partial<
+      Pick<
+        SanitizedNextlyConfig,
+        "webhookRetention" | "auditRetention" | "webhookAuditEnabled"
+      >
+    >;
+  const webhooksWritten = config.webhooks !== undefined;
+  return {
+    // Null means the user switched retention off; an absent `webhooks` key
+    // resolves to the defaults, since the event ledger fills whether or not
+    // webhooks are used.
+    webhookRetention:
+      !webhooksWritten && earlier.webhookRetention !== undefined
+        ? earlier.webhookRetention
+        : resolveWebhookRetentionConfig(config.webhooks?.retention),
+    // Resolved rather than passed through, and the resolution is the part
+    // that matters: omitting `audit` entirely produces the default windows,
+    // which DELETE rows past them. Keeping everything is `false` — at a single
+    // window or at the whole block — so it is stated rather than implied by
+    // absence.
+    auditRetention:
+      config.audit === undefined && earlier.auditRetention !== undefined
+        ? earlier.auditRetention
+        : resolveAuditRetentionConfig(config.audit?.retention),
+    // Off unless explicitly enabled; the org-wide audit log flips this to keep
+    // recording events when an install has no delivery endpoints.
+    webhookAuditEnabled: webhooksWritten
+      ? (config.webhooks?.audit ?? false)
+      : (earlier.webhookAuditEnabled ?? false),
+  };
+}
+
 export function sanitizeConfig(config: NextlyConfig): SanitizedNextlyConfig {
+  // A config `defineConfig` made is returned as it is. Any other sanitized
+  // config is sanitized again, keeping the retention it resolved
+  // (`resolvedRetention`), so sanitizing is idempotent either way.
+  if (isValidatedConfig(config)) return config;
   // The environment badge's label and tone, refused at boot rather than drawn
   // wrong on every dashboard.
   checkedAdminEnvironment(config.admin?.environment);
@@ -1514,6 +1633,7 @@ export function sanitizeConfig(config: NextlyConfig): SanitizedNextlyConfig {
       outputFile:
         config.typescript?.outputFile ?? DEFAULT_TYPESCRIPT_CONFIG.outputFile,
       declare: config.typescript?.declare ?? DEFAULT_TYPESCRIPT_CONFIG.declare,
+      zod: config.typescript?.zod ?? DEFAULT_TYPESCRIPT_CONFIG.zod,
     },
     db: {
       schema: {
@@ -1577,6 +1697,7 @@ export function sanitizeConfig(config: NextlyConfig): SanitizedNextlyConfig {
     // added to the type and not to this literal is accepted by the compiler and
     // dropped at runtime — the option would validate and do nothing.
     jobs: config.jobs ?? [],
+    workflows: config.workflows ?? [],
     permissions: config.permissions,
     presetGrants: config.presetGrants,
     security: config.security,
@@ -1590,23 +1711,14 @@ export function sanitizeConfig(config: NextlyConfig): SanitizedNextlyConfig {
       ? normalizeLocalization(config.localization)
       : undefined,
     languageAddresses: config.languageAddresses,
-    // Resolved once at boot so nothing downstream re-derives it. Null means the
-    // user switched retention off; an absent `webhooks` key resolves to the
-    // defaults, since the event ledger fills whether or not webhooks are used.
-    webhookRetention: resolveWebhookRetentionConfig(config.webhooks?.retention),
-    // Resolved rather than passed through, and the resolution is the part that
-    // matters: omitting `audit` entirely produces the default windows, which
-    // DELETE rows past them. Keeping everything is `false` — at a single window
-    // or at the whole block — so it is stated rather than implied by absence.
-    auditRetention: resolveAuditRetentionConfig(config.audit?.retention),
+    // Resolved once at boot so nothing downstream re-derives it; see
+    // `resolvedRetention` for why a sanitized config's own values are kept.
+    ...resolvedRetention(config),
     // Resolved here for the same reason as the two above: omitting `email`
     // entirely still produces a window, so a delivery log is bounded by default
     // rather than growing until someone notices the column that governs it was
     // never read.
     emailRetention: resolveEmailRetentionConfig(config.email?.retention),
-    // Off unless explicitly enabled; the org-wide audit log flips this to keep
-    // recording events when an install has no delivery endpoints.
-    webhookAuditEnabled: config.webhooks?.audit ?? false,
     // Always true: the setting chooses no layout any longer (see the property's doc).
     perLanguageStorage: true,
     // Carried as written; the boot decides whether it locks AI off, beside the

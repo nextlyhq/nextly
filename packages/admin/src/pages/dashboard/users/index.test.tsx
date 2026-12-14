@@ -58,8 +58,9 @@ describe("the Users page header", () => {
     holding("read-users", String(fieldsGrant));
     render(<UsersPage />);
     const fields = screen.getByRole("link", { name: "Fields" });
-    expect(fields.getAttribute("href")).toBe("/admin/users/fields");
-    expect(ROUTES.USERS_FIELDS).toBe("/admin/users/fields");
+    // The user fields page lives under Builders.
+    expect(fields.getAttribute("href")).toBe("/admin/builder/user-fields");
+    expect(ROUTES.USERS_FIELDS).toBe("/admin/builder/user-fields");
   });
 
   it("does not offer Fields to a reader that route refuses", () => {
@@ -100,10 +101,14 @@ describe("the Users page header where the schema builder is off", () => {
     expect(screen.getByRole("link", { name: "Create User" })).toBeTruthy();
   });
 
+  // The old addresses under Users too, which redirect to the new ones.
   it.each([
     ROUTES.USERS_FIELDS,
     ROUTES.USERS_FIELDS_CREATE,
     ROUTES.USERS_FIELDS_EDIT,
+    ROUTES.USERS_FIELDS_LEGACY,
+    ROUTES.USERS_FIELDS_CREATE_LEGACY,
+    ROUTES.USERS_FIELDS_EDIT_LEGACY,
   ])("leaves %s as a builder address does", route => {
     // The route table's mark the admin wraps in the builder's guard, which
     // sends an address it marks to the dashboard where the builder is off.

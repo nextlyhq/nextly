@@ -24,6 +24,7 @@ import type { AddressInfo } from "node:net";
 import { formatWithOptions } from "node:util";
 
 import type { BlockNode } from "@nextlyhq/blocks-engine";
+import type { SiteFormsService } from "@nextlyhq/blocks-react";
 import { definePlugin } from "@nextlyhq/plugin-sdk";
 import type {
   FormPost,
@@ -45,8 +46,12 @@ import { LAYOUTS_SLUG } from "../collections/layouts";
 import { TEMPLATES_SLUG } from "../collections/templates";
 import { FORM_SERVICE } from "../forms/providers";
 import { FORM_RECEIVER_PATH } from "../forms/route";
+import { SITE_FORMS_SERVICE_NAME } from "../forms/site-forms";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
+
+/** The page builder's `site-forms` service, as the booted site offers it. */
+let siteForms: SiteFormsService | undefined;
 
 /** What the test provider was handed, post by post. */
 const accepted: { ref: string; answers: [string, readonly string[]][] }[] = [];
@@ -79,6 +84,10 @@ const acmePlugin = definePlugin({
       FORM_SERVICE
     ] as FormProviderService;
     service.register(acme);
+    // What a routed page reads, kept to take posts on the page with.
+    siteForms = ctx.services.plugins[PAGE_BUILDER_PLUGIN_NAME]?.[
+      SITE_FORMS_SERVICE_NAME
+    ] as SiteFormsService;
   },
 } as never);
 
@@ -480,6 +489,93 @@ describe.each(getConfiguredTestDialects())(
       expect(landed(eleventh)).toBe("/contact#form-f-error");
       expect(Number(eleventh.headers.get("retry-after"))).toBeGreaterThan(0);
       expect(accepted.length).toBe(10);
+    });
+
+    it("takes a post on the page through the receiver's checks, naming every refusal and keeping the answers", async () => {
+      const t = await boot();
+      const pageId = idOf(
+        await t.nextly.create({
+          collection: "pages",
+          data: {
+            title: "Contact",
+            slug: "contact",
+            content: documentOf("page", [
+              {
+                id: "f",
+                type: "core/form",
+                version: 2,
+                props: {
+                  action: "https://hooks.example.com/contact",
+                  fields: [
+                    { label: "Name", name: "name", required: true },
+                    {
+                      label: "Email",
+                      name: "email",
+                      type: "email",
+                      required: true,
+                    },
+                    { label: "Message", name: "message", type: "textarea" },
+                  ],
+                },
+              },
+            ]),
+            status: "published",
+          },
+          overrideAccess: true,
+        })
+      );
+      const take = siteForms?.take;
+      if (take === undefined) throw new Error("no posts taken on the page");
+      const onPage = (fields: Record<string, string>) =>
+        take(
+          Object.entries({
+            _form: `page:${pageId}`,
+            _node: "f",
+            _return: "/contact",
+            _hp: "",
+            ...fields,
+          }),
+          new Request("http://localhost/contact", {
+            method: "POST",
+            headers: { "sec-fetch-site": "same-origin" },
+          })
+        );
+
+      expect(
+        await onPage({ name: "", email: "not-an-email", message: "Kept <b>" })
+      ).toEqual({
+        kind: "refused",
+        refused: [
+          { field: 0, name: "name", message: "An answer is needed." },
+          { field: 1, name: "email", message: "Enter an email address." },
+        ],
+        answers: {
+          name: [""],
+          email: ["not-an-email"],
+          message: ["Kept <b>"],
+        },
+      });
+
+      // One send limit for both entries: posts to the receiver's address and
+      // posts on the page count together.
+      const refusedPost = {
+        _form: `page:${pageId}`,
+        _node: "f",
+        name: "",
+        email: "x",
+      };
+      for (let count = 2; count <= 5; count += 1) {
+        expect(landed(await send(refusedPost))).toBe(
+          "/contact#form-f-invalid-0"
+        );
+      }
+      for (let count = 6; count <= 10; count += 1) {
+        expect((await onPage({ name: "", email: "x" })).kind).toBe("refused");
+      }
+      expect(await onPage({ name: "", email: "x" })).toEqual({
+        kind: "go",
+        location: "/contact#form-f-error",
+      });
     });
   }
 );

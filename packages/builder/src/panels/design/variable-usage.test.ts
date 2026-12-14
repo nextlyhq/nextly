@@ -14,8 +14,9 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { describe, expect, it } from "vitest";
 
-import { VARIABLE_LOSS_WORDS } from "../../editor-words";
+import { VARIABLE_LOSS_WORDS } from "../../glossary/editor-words";
 import {
+  combinedReach,
   reachTogether,
   sharedStyleSets,
   usageState,
@@ -84,6 +85,52 @@ describe("how widely a row's variable is used, in words", () => {
 
   it('says "Not counted yet" for a zero that is a floor', () => {
     expect(variableCountWords(reach(0, [], false))).toBe("Not counted yet");
+  });
+
+  it("keeps a floor for good when variables are counted together", () => {
+    const forGood = (documents: number): VariableReach => ({
+      ...reach(documents, [], false),
+      counting: false,
+    });
+    // A type size and its line height: both floors nothing is counting.
+    expect(variableCountWords(combinedReach([forGood(2), forGood(1)])!)).toBe(
+      "Used in at least 3 places. Some pages can't be counted."
+    );
+    expect(
+      variableCountWords(
+        reachTogether([forGood(2), forGood(1)], {
+          documents: 2,
+          byKind: { ...NONE, pages: 2 },
+          complete: false,
+        })!
+      )
+    ).toBe("Used in at least 2 places. Some pages can't be counted.");
+    // One of them still counting: the pair is still counting.
+    expect(
+      combinedReach([forGood(2), { ...reach(1, [], false), counting: true }])
+        ?.counting
+    ).toBe(true);
+  });
+
+  it('says "yet" only while the pages are still being counted', () => {
+    const forGood = (documents: number): VariableReach => ({
+      ...reach(documents, [], false),
+      counting: false,
+    });
+    // Nothing is counting: some pages no count can cover keep it a floor.
+    expect(variableCountWords(forGood(9))).toBe(
+      "Used in at least 9 places. Some pages can't be counted."
+    );
+    expect(variableCountWords(forGood(0))).toBe(
+      "No use found in the pages that can be counted"
+    );
+    expect(variableStatus(forGood(0))).toBe(
+      "No use found in the pages that can be counted"
+    );
+    // Still counting: the floor may still grow.
+    expect(variableCountWords({ ...reach(0, [], false), counting: true })).toBe(
+      "Not counted yet"
+    );
   });
 });
 

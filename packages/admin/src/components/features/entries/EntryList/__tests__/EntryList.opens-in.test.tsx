@@ -119,7 +119,7 @@ describe("EntryList — where a row opens", () => {
   it("opens the same place from the row menu's Edit", async () => {
     const user = userEvent.setup();
     renderWithProviders(<EntryList collectionSlug="notes" />);
-    await user.click(table().getByRole("button", { name: "Row actions" }));
+    await user.click(table().getByRole("button", { name: /^Actions for / }));
     await user.click(await screen.findByRole("menuitem", { name: "Edit" }));
     expect(navigateTo).toHaveBeenCalledWith(
       "/admin/collections/notes/n1/builder?field=sections"

@@ -13,6 +13,7 @@
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
+import { saveLanded } from "./support/builder-save";
 import { expectNoAxeViolations } from "./support/axe";
 import { LOCK } from "./support/locks";
 import {
@@ -82,12 +83,17 @@ async function openMenu(page: Page, path: string) {
 }
 
 test.describe("the Builder outline", () => {
-  const stamp = Date.now();
-  const slug = `outline_${stamp}`;
-  const social = `social_${stamp}`;
-  const seo = `seo_${stamp}`;
+  // Names of their own for each test: a collection made again under the name
+  // of one just removed is not what these tests are about.
+  let slug = "";
+  let social = "";
+  let seo = "";
 
-  test.beforeEach(async ({ page }) => {
+  test.beforeEach(async ({ page }, testInfo) => {
+    const stamp = `${Date.now()}_${testInfo.workerIndex}`;
+    slug = `outline_${stamp}`;
+    social = `social_${stamp}`;
+    seo = `seo_${stamp}`;
     await createFieldGroup(page.request, social, "Social", [
       plain("handle", "Handle"),
     ]);
@@ -208,6 +214,7 @@ test.describe("the Builder outline", () => {
       .click();
     await page.getByRole("button", { name: "Save", exact: true }).click();
     // Hiding is a setting, not a schema change: nothing asks to confirm it.
+    await saveLanded(page);
     await hiddenAfterSave(true);
     await expect(page.getByRole("alertdialog")).toHaveCount(0);
 
@@ -217,6 +224,7 @@ test.describe("the Builder outline", () => {
       .getByRole("menuitem", { name: "Show" })
       .click();
     await page.getByRole("button", { name: "Save", exact: true }).click();
+    await saveLanded(page);
     await hiddenAfterSave(false);
     await expect(page.getByRole("alertdialog")).toHaveCount(0);
   });
@@ -250,7 +258,8 @@ test("a field defined in code is read-only", async ({ page }) => {
     "Delete",
     "Hide",
     "Move up",
-    "Add a field after",
+    "Add field above",
+    "Add field below",
   ]) {
     await expect(menu.getByRole("menuitem", { name: action })).toHaveCount(0);
   }

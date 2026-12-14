@@ -31,6 +31,7 @@ import { recordedSnapshotNames } from "../migrate-create/snapshot-io";
 import { BLANK_FILE_LINE } from "./history-line-names";
 import { groupMigrationFiles } from "./migration-groups";
 import { compareMigrationBaseNames } from "./migration-order";
+import { readUnchanged } from "./read-unchanged";
 import { isUpMarker } from "./sql-sections";
 
 // In a module that imports nothing, so the CLI's error table reads them without this module's
@@ -79,13 +80,17 @@ interface Placed {
   /** The other branch ends its snapshot records a merge of. */
   merges: readonly string[];
   /**
-   * The tables its snapshot records, by table and then by what a migration
-   * can change of it (`elementsOf`), each as text.
+   * The path of its snapshot file, read again for the tables it records only
+   * where two branches are compared (`overlapOf`). Undefined for a blank
+   * migration, which has none.
    */
-  tables: ReadonlyMap<string, ReadonlyMap<string, string>>;
+  snapshot?: string;
   /** Set for a blank migration: a file with no snapshot, placed by its own header. */
   blank?: true;
 }
+
+/** The tables a snapshot records, by table and then by what a migration can change of it. */
+type SnapshotTables = ReadonlyMap<string, ReadonlyMap<string, string>>;
 
 /** The lines a blank migration's file states where it stands with, in its header. */
 const BLANK_PARENT = /^-- Parent: (.+)$/m;
@@ -139,7 +144,6 @@ function placedByHeader(content: string, base: string): Placed | undefined {
       .split(",")
       .map(each => each.trim())
       .filter(each => each !== ""),
-    tables: new Map(),
     blank: true,
   };
 }
@@ -375,8 +379,8 @@ function elementsOf(table: Record<string, unknown>): Map<string, string> {
   );
 }
 
-/** The tables `snapshot`, a snapshot file's `snapshot`, records (`Placed.tables`). */
-function tablesIn(snapshot: unknown): Placed["tables"] {
+/** The tables `snapshot`, a snapshot file's `snapshot`, records. */
+function tablesIn(snapshot: unknown): SnapshotTables {
   const tables = (snapshot as { tables?: unknown } | undefined)?.tables;
   if (!Array.isArray(tables)) return new Map();
   return new Map(
@@ -392,10 +396,7 @@ function tablesIn(snapshot: unknown): Placed["tables"] {
  * What differs between two snapshots' tables, as `table` for one only one
  * side has and `table.column` for a column added, removed or changed.
  */
-function changedBetween(
-  from: Placed["tables"],
-  to: Placed["tables"]
-): Set<string> {
+function changedBetween(from: SnapshotTables, to: SnapshotTables): Set<string> {
   const changed = new Set<string>();
   for (const name of new Set([...from.keys(), ...to.keys()])) {
     const [before, after] = [from.get(name), to.get(name)];
@@ -419,24 +420,17 @@ function changedBetween(
  * snapshot, which the checks of snapshots themselves name.
  */
 function placedBy(content: string, base: string): Placed {
-  const unread: Placed = {
-    base,
-    parent: undefined,
-    merges: [],
-    tables: new Map(),
-  };
+  const unread: Placed = { base, parent: undefined, merges: [] };
   try {
-    const { parent, migration, merges, snapshot } = JSON.parse(content) as {
+    const { parent, migration, merges } = JSON.parse(content) as {
       parent?: unknown;
       migration?: unknown;
       merges?: unknown;
-      snapshot?: unknown;
     };
-    const none = { ...unread, tables: tablesIn(snapshot) };
-    if (migration !== base) return none;
-    if (parent !== null && typeof parent !== "string") return none;
+    if (migration !== base) return unread;
+    if (parent !== null && typeof parent !== "string") return unread;
     return {
-      ...none,
+      ...unread,
       parent,
       merges: Array.isArray(merges)
         ? merges.filter((each): each is string => typeof each === "string")
@@ -444,6 +438,27 @@ function placedBy(content: string, base: string): Placed {
     };
   } catch {
     return unread;
+  }
+}
+
+/** Where the snapshot at `path` places `base` (`placedBy`), read only when it changed (`readUnchanged`). */
+async function placedBySnapshotAt(path: string, base: string): Promise<Placed> {
+  const placed = await readUnchanged("history-line placement", path, text =>
+    placedBy(text, base)
+  );
+  return { ...placed, snapshot: path };
+}
+
+/** The tables the snapshot at `path` records, or none where it cannot be read as a snapshot. */
+async function tablesAt(path: string | undefined): Promise<SnapshotTables> {
+  if (path === undefined) return new Map();
+  try {
+    const { snapshot } = JSON.parse(await readFile(path, "utf-8")) as {
+      snapshot?: unknown;
+    };
+    return tablesIn(snapshot);
+  } catch {
+    return new Map();
   }
 }
 
@@ -458,9 +473,7 @@ async function placedIn(migrationsDir: string): Promise<Placed[]> {
   const placed: Placed[] = [];
   for (const file of await recordedSnapshotNames(metaDir)) {
     const base = file.slice(0, -".snapshot.json".length);
-    placed.push(
-      placedBy(await readFile(resolve(metaDir, file), "utf-8"), base)
-    );
+    placed.push(await placedBySnapshotAt(resolve(metaDir, file), base));
   }
   // And each blank migration that states its own place: a migration with no
   // snapshot, read once with its dialect variants (`<base>.mysql.sql`) as the
@@ -608,7 +621,7 @@ export async function unrecordedMerges(
         blank ||
         (parent !== null && !line.placed.some(each => each.base === parent))
           ? undefined
-          : overlapOf(line, parent, heads),
+          : await overlapOf(line, parent, heads),
       blank,
     },
   ];
@@ -619,16 +632,18 @@ export async function unrecordedMerges(
  * as the difference between the snapshot of `parent`, which they share, and
  * the snapshot of its end.
  */
-function overlapOf(
+async function overlapOf(
   line: Line,
   parent: string | null,
   heads: readonly string[]
-): string[] {
-  const tablesOf = (base: string | null): Placed["tables"] =>
-    line.placed.find(each => each.base === base)?.tables ?? new Map();
-  const changes = heads.map(head =>
-    changedBetween(tablesOf(parent), tablesOf(head))
-  );
+): Promise<string[]> {
+  const tablesOf = (base: string | null): Promise<SnapshotTables> =>
+    tablesAt(line.placed.find(each => each.base === base)?.snapshot);
+  const from = await tablesOf(parent);
+  const changes: Set<string>[] = [];
+  for (const head of heads) {
+    changes.push(changedBetween(from, await tablesOf(head)));
+  }
   const seen = new Map<string, number>();
   for (const changed of changes) {
     for (const element of changed) {

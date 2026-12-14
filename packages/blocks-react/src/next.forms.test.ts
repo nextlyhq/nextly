@@ -317,3 +317,27 @@ describe("a region drawn with no shared context", () => {
     );
   });
 });
+
+describe("a page that takes its own forms' posts", () => {
+  it("is offered where the page builder takes posts on the page", async () => {
+    offerForms({ take: async () => ({ kind: "go", location: "/" }) });
+    const forms = await formsOfPage();
+    expect(forms?.send?.page).toBe("/contact");
+    expect(typeof forms?.send?.action).toBe("function");
+  });
+
+  it("is not offered by a page builder that takes none, whose forms post to its receiver", async () => {
+    offerForms();
+    const forms = await formsOfPage();
+    expect(forms?.action).toBeDefined();
+    expect(forms?.send).toBeUndefined();
+  });
+
+  it("is not offered to a route given its own instance, whose receiver its forms post to", async () => {
+    offerForms({ take: async () => ({ kind: "go", location: "/" }) });
+    const own = { ...reader, plugins: offered };
+    const forms = await formsOfPage({ nextly: own });
+    expect(forms?.action).toBeDefined();
+    expect(forms?.send).toBeUndefined();
+  });
+});

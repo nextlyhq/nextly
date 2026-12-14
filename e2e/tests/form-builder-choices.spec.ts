@@ -8,6 +8,10 @@ import { expect, type Page } from "@playwright/test";
 
 import { test } from "./support/test";
 import { gotoAdmin } from "./support/admin";
+import { deleteFormsAfterThisFile } from "./support/made-forms";
+
+// The forms this file makes go when it ends (`support/made-forms`).
+const made = deleteFormsAfterThisFile();
 
 /** Adds a field through the picker: its type, found by search, and a label. */
 async function addField(page: Page, search: string, label: string) {
@@ -73,6 +77,7 @@ test("saves a radio option's description and a dropdown's placeholder", async ({
   await expect(page).toHaveURL(/\/collections\/forms\/(?!create$)[^/]+$/, {
     timeout: 30_000,
   });
+  made.addFromUrl(page.url());
   await page.reload();
   await expect(page.getByRole("heading", { level: 1, name })).toBeVisible({
     timeout: 30_000,
