@@ -62,6 +62,12 @@ export interface DryRunPlan {
   };
 }
 
+/**
+ * The line every dry run ends its report with; a dry run built from the operation list starts with
+ * it. A command that offers a dry run may begin with it (`render/project-first-line.ts`).
+ */
+export const DRY_RUN_DONE = "Dry run: nothing was changed.";
+
 /** The lines a dry run prints for `plan`, the last saying nothing changed. */
 export function dryRunLines(plan: DryRunPlan): string[] {
   const lines = plan.changes.map(
@@ -88,7 +94,7 @@ export function dryRunLines(plan: DryRunPlan): string[] {
     lines.push(`A real run would refuse: ${reason}`);
   }
   lines.push(...(plan.notes ?? []));
-  lines.push("Dry run: nothing was changed.");
+  lines.push(DRY_RUN_DONE);
   return lines;
 }
 

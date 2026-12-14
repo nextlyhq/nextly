@@ -1,7 +1,8 @@
 /**
  * The setup card's storage check, run through each storage as it keys and
- * addresses files: the S3, Vercel Blob and UploadThing stand-ins
- * (`stand-in-bucket`) and the real local adapter in a folder of its own. Each
+ * addresses files: the S3 and Vercel Blob stand-ins and `own-keys`, a storage
+ * that chooses every key itself (`stand-in-bucket`), and the real local
+ * adapter in a folder of its own. Each
  * case asserts what a person would be told, that no file is left behind, and
  * that no key's value is ever in the answer.
  */
@@ -34,7 +35,7 @@ import { Bucket } from "./stand-in-bucket";
 /** A key's value no answer may ever carry. */
 const SECRET = "vercel_blob_rw_SECRETVALUE123";
 
-const SCHEMES = ["s3", "vercel-blob", "uploadthing"] as const;
+const SCHEMES = ["s3", "vercel-blob", "own-keys"] as const;
 
 beforeEach(() => {
   warn.mockClear();
@@ -135,8 +136,8 @@ describe("a check that fails", () => {
   });
 
   it("names no variable where every one is set, and says where it stopped", async () => {
-    const outcome = await checkStorage(refusingWrite("uploadthing"), {
-      UPLOADTHING_TOKEN: SECRET,
+    const outcome = await checkStorage(refusingWrite("vercel-blob"), {
+      BLOB_READ_WRITE_TOKEN: SECRET,
     });
     expect(outcome).toEqual({ ok: false, stage: "write", missing: [] });
     expect(JSON.stringify(outcome)).not.toContain(SECRET);
