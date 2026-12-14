@@ -353,6 +353,20 @@ export function _resetEnvCache(): void {
   _cachedEnv = null;
 }
 
+/**
+ * The variables that keep `source` from starting Nextly, by name, as the
+ * start's own validation finds them; none where it can start. Names only,
+ * never values, so a caller may log them. Answered without throwing, for
+ * code that must not fail with the start, such as the site's Proxy.
+ */
+export function environmentProblems(
+  source: Record<string, unknown> = process.env
+): readonly string[] {
+  const parsed = _envSchema.safeParse(source);
+  if (parsed.success) return [];
+  return [...new Set(parsed.error.issues.map(issue => issue.path.join(".")))];
+}
+
 // Exposed helper for testing and tooling scenarios where a specific object of
 // variables should be validated instead of process.env.
 export function validateEnvObject(obj: Record<string, unknown>): Env {
