@@ -343,6 +343,24 @@ describe("the picker leads with the site's colour variables", () => {
     expect(editor.applyAll).not.toHaveBeenCalled();
   });
 
+  it("puts a colour code being typed back on Escape, and stays open until the next", async () => {
+    const editor = mount(styles("#3b82f6"));
+    fireEvent.click(screen.getByRole("button", { name: "Color for Color" }));
+    fireEvent.click(screen.getByRole("button", { name: "Custom color…" }));
+    const code = screen.getByLabelText(/ colour$/) as HTMLInputElement;
+    const before = code.value;
+    act(() => code.focus());
+    fireEvent.input(code, { target: { value: "#ff00" } });
+    fireEvent.keyDown(code, { key: "Escape" });
+    await settle();
+    expect(variables()).toBeDefined();
+    expect(code.value).toBe(before);
+    fireEvent.keyDown(code, { key: "Escape" });
+    await settle();
+    expect(screen.queryByRole("listbox", { name: "Site colors" })).toBeNull();
+    expect(editor.applyAll).not.toHaveBeenCalled();
+  });
+
   it("searches by name, the whole name first, however long the list", () => {
     const many: SiteTokenSet = {
       tokens: Array.from({ length: 10 }, (_, at) => ({

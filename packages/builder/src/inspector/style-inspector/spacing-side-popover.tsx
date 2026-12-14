@@ -25,7 +25,7 @@ import * as React from "react";
 import { isElement, isInput } from "../../canvas/dom-kind";
 import { boxInFrameViewport } from "../../canvas/geometry-dom";
 import { useCanvasTokenMode } from "../../canvas/prefers-dark";
-import { BuilderPopoverContent } from "../../popups/builder-popover";
+import { BlockPopoverContent } from "../../popups/block-popover";
 import type { StyleControl } from "../../styles/style-controls";
 import { SegmentChoices } from "../segment-choices";
 
@@ -161,7 +161,7 @@ export function SpacingSidePopover(
   // leaving it, and its refusal is still said under the side.
   const leave = (to: SideClose): void => props.onClose(to);
   return (
-    <BuilderPopoverContent
+    <BlockPopoverContent
       ref={content}
       // Drawn at the page's end, outside the builder's element: the class
       // brings the builder's tokens (its borders, the shared green) with it.
@@ -308,7 +308,7 @@ export function SpacingSidePopover(
           }
         }}
       />
-    </BuilderPopoverContent>
+    </BlockPopoverContent>
   );
 }
 

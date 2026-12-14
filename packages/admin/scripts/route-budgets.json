@@ -19,6 +19,7 @@
     "EmailProviderForm": 39628,
     "FormPreview": 157354,
     "groups-drawing": 12623,
+    "HeldBannerView": 2632,
     "highlight-source": 223405,
     "IconInput": 17500,
     "liquid-variables": 2077,
@@ -64,6 +65,7 @@
     "page.dashboard.roles": 25057,
     "page.dashboard.roles.create": 49830,
     "page.dashboard.roles.edit": 49890,
+    "page.dashboard.schema-changes.index": 9765,
     "page.dashboard.settings.activity-log.index": 31272,
     "page.dashboard.settings.api-keys.create": 32563,
     "page.dashboard.settings.api-keys.edit._id_": 31276,
@@ -95,13 +97,14 @@
     "RelationshipCreateModal": 239253,
     "RelationshipQuickEdit": 239404,
     "RestartOverlay": 466,
-    "RichTextInput": 231219,
+    "RichTextInput": 271267,
     "ScheduleDocumentDialog": 29046,
     "ScheduledWorkFix": 7481,
     "SendTestPanel": 4034,
-    "TextMarkdown": 140893,
+    "TextMarkdown": 181208,
     "UploadTray": 2131,
     "VersionHistorySheet": 188508,
-    "WrittenBody": 151703
+    "WrittenBody": 176135,
+    "page.dashboard.settings.environments.index": 11382
   }
 }

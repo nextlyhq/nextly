@@ -3,7 +3,11 @@
  * `load` answered, and what each button writes.
  */
 import { QueryClient } from "@tanstack/react-query";
-import type { SetupCardData, SetupStep } from "nextly/config";
+import {
+  talliedSetup,
+  type SetupCardData,
+  type SetupStep,
+} from "nextly/config";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { inFrame } from "@admin/components/features/widgets/__tests__/in-frame";
@@ -78,28 +82,16 @@ const STEPS: SetupStep[] = [
 
 function dataOf(patch: Partial<SetupCardData> = {}): SetupCardData {
   return {
-    setup: {
-      known: true,
-      steps: STEPS,
-      done: STEPS.filter(s => s.status !== "open").length,
-      total: STEPS.length,
-    },
+    setup: talliedSetup(STEPS),
     collapsed: false,
     allSet: false,
     ...patch,
   };
 }
 
-/** A known answer over `steps`, counted. */
+/** A known answer over `steps`, counted as the host counts it. */
 function stepsOf(steps: SetupStep[]): Partial<SetupCardData> {
-  return {
-    setup: {
-      known: true,
-      steps,
-      done: steps.filter(s => s.status !== "open").length,
-      total: steps.length,
-    },
-  };
+  return { setup: talliedSetup(steps) };
 }
 
 const retry = vi.fn();
@@ -135,6 +127,16 @@ function draw(data: SetupCardData, w?: number) {
 
 /** "N of M done", as the frame's header draws it beside the title. */
 const headerCount = () => screen.getByTestId("widget-card-title-count");
+
+/** The header's count as seen: "N of M done", and "· K skipped" after it where any is. */
+const countSaid = () =>
+  [
+    headerCount().textContent,
+    screen.queryByTestId("widget-card-title-count-action")?.textContent ?? "",
+  ]
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
 
 /** The lines, in order, by the step each draws. */
 const lines = () =>
@@ -214,7 +216,7 @@ describe("the setup card's checklist", () => {
     expect(lineOf("collection")).toHaveTextContent(
       "Create a collection — done"
     );
-    expect(lineOf("invite")).toHaveTextContent("Invite a teammate — skipped");
+    expect(lineOf("invite")).toHaveTextContent("Invite your team — skipped");
     expect(lineOf("entry")).toHaveTextContent(
       "Add your first entry — still to do"
     );
@@ -224,15 +226,15 @@ describe("the setup card's checklist", () => {
     }
   });
 
-  it("draws each open step's hint and buttons, Skip beside the two skippable ones", async () => {
+  it("draws each open step's hint and buttons, Skip beside each", async () => {
     draw(dataOf());
     const sample = lineOf("sample");
     expect(
       await within(sample).findByRole("button", { name: "Add samples" })
     ).toBeVisible();
-    expect(hintOf("sample")).toBe("A ready-made site to look around");
+    expect(hintOf("sample")).toBe("A few example pages and posts");
     expect(
-      within(sample).getByRole("button", { name: "No thanks" })
+      within(sample).getByRole("button", { name: "Skip: Add sample content" })
     ).toBeVisible();
     expect(
       within(lineOf("entry")).getByRole("link", {
@@ -248,12 +250,12 @@ describe("the setup card's checklist", () => {
     expect(hintOf("invite")).toBe("Optional");
     expect(
       within(lineOf("invite")).getByRole("link", {
-        name: "Invite: Invite a teammate",
+        name: "Invite: Invite your team",
       })
     ).toHaveAttribute("href", "/admin/users/create");
     expect(
       within(lineOf("invite")).getByRole("button", {
-        name: "Skip: Invite a teammate",
+        name: "Skip: Invite your team",
       })
     ).toBeVisible();
     // A step done has nothing to press.
@@ -331,14 +333,18 @@ describe("the setup card's checklist", () => {
     ).toHaveAttribute("href", "/admin/collections/posts/create");
   });
 
-  it("offers Skip on Fill in your Singles and Invite a teammate only, and writes the skip", async () => {
+  it("offers Skip on every open step, and writes the skip", async () => {
     draw(dataOf());
+    // Sample content's Skip comes with its offer, once the project's route answered.
+    await screen.findByRole("button", { name: "Add samples" });
     const skips = screen.getAllByRole("button", { name: /^Skip/ });
     expect(skips.map(button => button.getAttribute("aria-label"))).toEqual([
+      "Skip: Add sample content",
+      "Skip: Add your first entry",
       "Skip: Fill in your Singles",
-      "Skip: Invite a teammate",
+      "Skip: Invite your team",
     ]);
-    fireEvent.click(skips[1]!);
+    fireEvent.click(skips[3]!);
     await waitFor(() =>
       expect(put).toHaveBeenCalledWith("/dashboard/setup", {
         skip: { kind: "invite", skipped: true },
@@ -348,16 +354,16 @@ describe("the setup card's checklist", () => {
     await waitFor(() => expect(retry).toHaveBeenCalled());
   });
 
-  it("offers Restore on a skipped step, counted as done", async () => {
+  it("offers Restore on a skipped step, which leaves the total", async () => {
     const steps: SetupStep[] = [
       { kind: "collection", status: "done" },
       { kind: "invite", status: "skipped" },
       { kind: "entry", status: "open", collection: "posts" },
     ];
-    draw(dataOf({ setup: { known: true, steps, done: 2, total: 3 } }));
-    expect(headerCount()).toHaveTextContent("2 of 3 done");
+    draw(dataOf({ setup: talliedSetup(steps) }));
+    expect(countSaid()).toBe("1 of 2 done · 1 skipped");
     fireEvent.click(
-      screen.getByRole("button", { name: "Restore: Invite a teammate" })
+      screen.getByRole("button", { name: "Restore: Invite your team" })
     );
     await waitFor(() =>
       expect(put).toHaveBeenCalledWith("/dashboard/setup", {
@@ -366,22 +372,23 @@ describe("the setup card's checklist", () => {
     );
   });
 
-  it("drops sample content's line once it is answered, counting the lines shown", () => {
+  it("keeps sample content's line once it is answered, saying Loaded once loaded", () => {
     draw(
       dataOf(
         stepsOf([
-          { kind: "sample", status: "done" },
+          { kind: "sample", status: "done", answer: "loaded" },
           { kind: "collection", status: "done" },
           { kind: "entry", status: "open", collection: "posts" },
         ])
       )
     );
     expect(lines().map(line => line.dataset.setupStep)).toEqual([
+      "sample",
       "collection",
       "entry",
     ]);
-    expect(headerCount()).toHaveTextContent("1 of 2 done");
-    expect(screen.queryByText("Answered")).toBeNull();
+    expect(hintOf("sample")).toBe("Loaded");
+    expect(headerCount()).toHaveTextContent("2 of 3 done");
   });
 
   it("offers no collapse or dismiss of its own, and draws its steps whatever an earlier collapse stored", () => {
@@ -432,7 +439,7 @@ describe("the setup card's checklist", () => {
     put.mockRejectedValue(new Error("network"));
     draw(dataOf());
     fireEvent.click(
-      screen.getByRole("button", { name: "Skip: Invite a teammate" })
+      screen.getByRole("button", { name: "Skip: Invite your team" })
     );
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "could not be saved"
@@ -443,17 +450,12 @@ describe("the setup card's checklist", () => {
     draw(
       dataOf({
         allSet: true,
-        setup: {
-          known: true,
-          steps: [{ kind: "collection", status: "done" }],
-          done: 1,
-          total: 1,
-        },
+        setup: talliedSetup([{ kind: "collection", status: "done" }]),
       })
     );
     const allSet = screen.getByTestId("setup-all-set");
     expect(allSet).toHaveTextContent("You're all set");
-    expect(allSet).toHaveTextContent("Every step is done or skipped.");
+    expect(allSet).toHaveTextContent("1 done");
     expect(screen.queryByRole("list", { name: "Setup steps" })).toBeNull();
     fireEvent.click(within(allSet).getByRole("button", { name: "Hide setup" }));
     await waitFor(() =>
@@ -484,7 +486,7 @@ describe("the setup card's checklist", () => {
         land = resolve;
       })
     );
-    draw(dataOf({ setup: { known: true, steps, done: 1, total: 2 } }));
+    draw(dataOf({ setup: talliedSetup(steps) }));
     await waitFor(() =>
       expect(put).toHaveBeenCalledWith("/dashboard/setup", {
         retire: { sampleRefused: true },
@@ -492,12 +494,54 @@ describe("the setup card's checklist", () => {
     );
     // Not before the host has recorded it: until then the one line is drawn, done.
     expect(screen.queryByTestId("setup-all-set")).toBeNull();
-    expect(headerCount()).toHaveTextContent("1 of 1 done");
+    expect(countSaid()).toBe("0 of 0 done · 1 skipped");
     act(() => land({}));
     expect(await screen.findByTestId("setup-all-set")).toHaveTextContent(
       "You're all set"
     );
     expect(put).toHaveBeenCalledTimes(1);
+  });
+
+  it("moves focus to You're all set once the host records it, after the skip that finished setup", async () => {
+    // No sample route: skipping Invite finishes what the card draws, and You're all set is drawn
+    // only once the host has recorded it. The skip's focus waits for it rather than being lost.
+    probe.answer = { available: false };
+    const steps: SetupStep[] = [
+      { kind: "sample", status: "open" },
+      { kind: "invite", status: "open" },
+    ];
+    let land: (answer: unknown) => void = () => undefined;
+    put.mockImplementation((_path: string, change: Record<string, unknown>) =>
+      "retire" in change
+        ? new Promise(resolve => {
+            land = resolve;
+          })
+        : Promise.resolve({})
+    );
+    const { rerender } = draw(dataOf({ setup: talliedSetup(steps) }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Skip: Invite your team" })
+    );
+    await waitFor(() => expect(retry).toHaveBeenCalled());
+    rerender(
+      tree(
+        dataOf({ setup: talliedSetup(withStatus(steps, "invite", "skipped")) })
+      )
+    );
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith("/dashboard/setup", {
+        retire: { sampleRefused: true },
+      })
+    );
+    expect(screen.queryByTestId("setup-all-set")).toBeNull();
+    act(() => land({}));
+    await screen.findByTestId("setup-all-set");
+    await waitFor(() =>
+      expect(document.activeElement).toHaveAttribute("data-setup-all-set-title")
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Invite your team skipped."
+    );
   });
 
   it("draws the steps again, and never says it will not show again, when the host refuses the retirement", async () => {
@@ -513,7 +557,7 @@ describe("the setup card's checklist", () => {
       { kind: "sample", status: "open" },
       { kind: "invite", status: "skipped" },
     ];
-    const data = dataOf({ setup: { known: true, steps, done: 1, total: 2 } });
+    const data = dataOf({ setup: talliedSetup(steps) });
     const { rerender } = draw(data);
     // The dashboard's answers are read again, once, in place (never the host's Retry, which
     // would unmount the card), to draw the steps as the host has them.
@@ -542,10 +586,10 @@ describe("the setup card's checklist", () => {
       { kind: "sample", status: "open" },
       { kind: "invite", status: "skipped" },
     ];
-    draw(dataOf({ setup: { known: true, steps, done: 1, total: 2 } }));
+    draw(dataOf({ setup: talliedSetup(steps) }));
     await waitFor(() => expect(readInPlace()).toBe(1));
     // Nothing the reader changed failed: the count stays, and nothing is announced.
-    expect(headerCount()).toHaveTextContent("1 of 1 done");
+    expect(countSaid()).toBe("0 of 0 done · 1 skipped");
     expect(headerCount()).not.toHaveTextContent("could not be saved");
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -563,8 +607,7 @@ describe("the setup card's checklist", () => {
       { kind: "sample", status: "open" },
       { kind: "invite", status: "skipped" },
     ];
-    const answer = () =>
-      dataOf({ setup: { known: true, steps: steps(), done: 1, total: 2 } });
+    const answer = () => dataOf({ setup: talliedSetup(steps()) });
     const { rerender } = draw(answer());
     await waitFor(() => expect(readInPlace()).toBe(1));
     expect(retry).not.toHaveBeenCalled();
@@ -590,7 +633,7 @@ describe("the setup card's checklist", () => {
       { kind: "invite", status: "skipped" },
     ];
     const data = dataOf({
-      setup: { known: true, steps: asked, done: 1, total: 2 },
+      setup: talliedSetup(asked),
     });
     const { rerender } = draw(data);
     await waitFor(() => expect(readInPlace()).toBe(1));
@@ -601,15 +644,10 @@ describe("the setup card's checklist", () => {
     rerender(
       tree(
         dataOf({
-          setup: {
-            known: true,
-            steps: [
-              { kind: "sample", status: "open" },
-              { kind: "invite", status: "done" },
-            ],
-            done: 1,
-            total: 2,
-          },
+          setup: talliedSetup([
+            { kind: "sample", status: "open" },
+            { kind: "invite", status: "done" },
+          ]),
         })
       )
     );
@@ -632,33 +670,24 @@ describe("the setup card's checklist", () => {
       { kind: "sample", status: "open" },
       { kind: "invite", status: "skipped" },
     ];
-    const { rerender } = draw(
-      dataOf({ setup: { known: true, steps: done, done: 1, total: 2 } })
-    );
+    const { rerender } = draw(dataOf({ setup: talliedSetup(done) }));
     await waitFor(() => expect(readInPlace()).toBe(1));
     expect(retry).not.toHaveBeenCalled();
     expect(put).toHaveBeenCalledTimes(1);
     rerender(
       tree(
         dataOf({
-          setup: {
-            known: true,
-            steps: [
-              { kind: "sample", status: "open" },
-              { kind: "invite", status: "open" },
-            ],
-            done: 0,
-            total: 2,
-          },
+          setup: talliedSetup([
+            { kind: "sample", status: "open" },
+            { kind: "invite", status: "open" },
+          ]),
         })
       )
     );
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(put).toHaveBeenCalledTimes(1);
     // The reader skips Invite on this card: every step drawn is done again, so it asks again.
-    rerender(
-      tree(dataOf({ setup: { known: true, steps: done, done: 1, total: 2 } }))
-    );
+    rerender(tree(dataOf({ setup: talliedSetup(done) })));
     await waitFor(() => expect(put).toHaveBeenCalledTimes(2));
     expect(put).toHaveBeenLastCalledWith("/dashboard/setup", {
       retire: { sampleRefused: true },
@@ -671,9 +700,9 @@ describe("the setup card's checklist", () => {
       { kind: "sample", status: "open" },
       { kind: "invite", status: "skipped" },
     ];
-    draw(dataOf({ setup: { known: true, steps, done: 1, total: 2 } }));
+    draw(dataOf({ setup: talliedSetup(steps) }));
     expect(screen.queryByTestId("setup-all-set")).toBeNull();
-    expect(headerCount()).toHaveTextContent("1 of 2 done");
+    expect(countSaid()).toBe("0 of 1 done · 1 skipped");
     expect(put).not.toHaveBeenCalled();
   });
 
@@ -684,7 +713,7 @@ describe("the setup card's checklist", () => {
       { kind: "sample", status: "open" },
       { kind: "invite", status: "skipped" },
     ];
-    const data = dataOf({ setup: { known: true, steps, done: 1, total: 2 } });
+    const data = dataOf({ setup: talliedSetup(steps) });
     const { rerender } = draw(data);
     const retire = { retire: { sampleRefused: true } };
     await waitFor(() =>
@@ -706,5 +735,638 @@ describe("the setup card's checklist", () => {
     rerender(tree({ ...data }));
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(put).toHaveBeenCalledTimes(2);
+  });
+});
+
+/** The six first steps of a new Website site, as the host answers them, before any content. */
+const FIRST_SIX: SetupStep[] = [
+  { kind: "account", status: "done" },
+  { kind: "email", status: "open" },
+  { kind: "storage", status: "open", storage: "Vercel Blob" },
+  { kind: "sample", status: "open" },
+  { kind: "style", status: "open", later: true },
+  { kind: "invite", status: "open" },
+];
+
+/** A fresh Website site: the six, then the content steps, its collections already in its code. */
+const FRESH_WEBSITE: SetupStep[] = [
+  ...FIRST_SIX,
+  { kind: "collection", status: "done" },
+  { kind: "entry", status: "open", collection: "posts" },
+  {
+    kind: "singles",
+    status: "open",
+    singles: [
+      { slug: "home", filledIn: false },
+      { slug: "about", filledIn: false },
+    ],
+  },
+];
+
+/** The same site once sample content loaded: its content steps ticked from data. */
+const WEBSITE_AFTER_SAMPLE: SetupStep[] = [
+  { kind: "account", status: "done" },
+  { kind: "email", status: "open" },
+  { kind: "storage", status: "open", storage: "Vercel Blob" },
+  { kind: "sample", status: "done", answer: "loaded" },
+  { kind: "style", status: "open", later: true },
+  { kind: "invite", status: "open" },
+  { kind: "collection", status: "done" },
+  { kind: "entry", status: "done" },
+  {
+    kind: "singles",
+    status: "done",
+    singles: [
+      { slug: "home", filledIn: true },
+      { slug: "about", filledIn: true },
+    ],
+  },
+];
+
+/** A Blank site: no sample content (no Page Builder), no collection yet, and no Single. */
+const BLANK: SetupStep[] = [
+  { kind: "account", status: "done" },
+  { kind: "email", status: "open" },
+  { kind: "style", status: "open", later: true },
+  { kind: "invite", status: "open" },
+  { kind: "collection", status: "open" },
+];
+
+const kindsDrawn = () => lines().map(line => line.dataset.setupStep);
+const statusOf = (kind: SetupStep["kind"]) =>
+  lineOf(kind).getAttribute("data-status");
+
+describe("the checklist's six first steps, then the content steps", () => {
+  it("draws a fresh Website site's nine steps in order, ticking the account and the collection from data", () => {
+    draw(dataOf(stepsOf(FRESH_WEBSITE)));
+    expect(kindsDrawn()).toEqual([
+      "account",
+      "email",
+      "storage",
+      "sample",
+      "style",
+      "invite",
+      "collection",
+      "entry",
+      "singles",
+    ]);
+    expect(statusOf("account")).toBe("done");
+    expect(statusOf("collection")).toBe("done");
+    for (const kind of [
+      "email",
+      "storage",
+      "sample",
+      "invite",
+      "entry",
+      "singles",
+    ] as const) {
+      expect(statusOf(kind)).toBe("open");
+    }
+    // Eight counted, "Pick a style" left out; two done.
+    expect(headerCount()).toHaveTextContent("2 of 8 done");
+  });
+
+  it("ticks the content steps on a Website site after sample content", () => {
+    draw(dataOf(stepsOf(WEBSITE_AFTER_SAMPLE)));
+    expect(kindsDrawn()).toEqual([
+      "account",
+      "email",
+      "storage",
+      "sample",
+      "style",
+      "invite",
+      "collection",
+      "entry",
+      "singles",
+    ]);
+    for (const kind of [
+      "account",
+      "sample",
+      "collection",
+      "entry",
+      "singles",
+    ] as const) {
+      expect(statusOf(kind)).toBe("done");
+    }
+    expect(hintOf("sample")).toBe("Loaded");
+    expect(headerCount()).toHaveTextContent("5 of 8 done");
+  });
+
+  it("draws a Blank site with no sample content, and its content steps open", () => {
+    draw(dataOf(stepsOf(BLANK)));
+    expect(kindsDrawn()).toEqual([
+      "account",
+      "email",
+      "style",
+      "invite",
+      "collection",
+    ]);
+    expect(statusOf("collection")).toBe("open");
+    expect(headerCount()).toHaveTextContent("1 of 4 done");
+  });
+
+  it("draws the admin account as done, with no Skip", () => {
+    draw(dataOf(stepsOf(FRESH_WEBSITE)));
+    expect(
+      within(lineOf("account")).getByText("Create your admin account")
+    ).toBeVisible();
+    expect(hintOf("account")).toBe("Done");
+    expect(within(lineOf("account")).queryAllByRole("button")).toEqual([]);
+  });
+
+  it("calls the invite Invite your team", () => {
+    draw(dataOf(stepsOf(FRESH_WEBSITE)));
+    expect(
+      within(lineOf("invite")).getByText("Invite your team")
+    ).toBeVisible();
+    expect(
+      within(lineOf("invite")).getByRole("link", {
+        name: "Invite: Invite your team",
+      })
+    ).toHaveAttribute("href", "/admin/users/create");
+  });
+
+  it("offers Set up email with its hint and a button to Settings › Email's provider setup", () => {
+    draw(dataOf(stepsOf(FRESH_WEBSITE)));
+    expect(hintOf("email")).toBe("Settings → Email, with a test send");
+    expect(
+      within(lineOf("email")).getByRole("link", {
+        name: "Open email settings: Set up email",
+      })
+    ).toHaveAttribute("href", "/admin/settings/email/sending");
+  });
+
+  it("names why an installed plugin needs email, in the plugin's own words", () => {
+    draw(
+      dataOf(
+        stepsOf([
+          { kind: "account", status: "done" },
+          { kind: "email", status: "open", neededBy: ["your forms need it"] },
+        ])
+      )
+    );
+    expect(hintOf("email")).toBe(
+      "Settings → Email, with a test send (your forms need it)"
+    );
+  });
+
+  it("shows Pick a style with Later in place of a button, and leaves it out of the count", () => {
+    draw(
+      dataOf(
+        stepsOf([
+          { kind: "account", status: "done" },
+          { kind: "style", status: "open", later: true },
+        ])
+      )
+    );
+    expect(hintOf("style")).toBe("Comes with the style presets");
+    expect(within(lineOf("style")).getByText("Later")).toBeVisible();
+    expect(within(lineOf("style")).queryAllByRole("link")).toEqual([]);
+    expect(
+      within(lineOf("style"))
+        .getAllByRole("button")
+        .map(button => button.getAttribute("aria-label"))
+    ).toEqual(["Skip: Pick a style"]);
+    // The account alone is counted.
+    expect(headerCount()).toHaveTextContent("1 of 1 done");
+  });
+});
+
+describe("skipping and restoring every step but the account", () => {
+  it.each([
+    ["email", "Set up email"],
+    ["storage", "Check image storage"],
+    ["sample", "Add sample content"],
+    ["style", "Pick a style"],
+    ["invite", "Invite your team"],
+    ["entry", "Add your first entry"],
+    ["singles", "Fill in your Singles"],
+  ] as const)("skips %s, and restores it once skipped", async (kind, label) => {
+    const { unmount } = draw(dataOf(stepsOf(FRESH_WEBSITE)));
+    fireEvent.click(
+      await within(lineOf(kind)).findByRole("button", {
+        name: `Skip: ${label}`,
+      })
+    );
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith("/dashboard/setup", {
+        skip: { kind, skipped: true },
+      })
+    );
+    unmount();
+    draw(
+      dataOf(
+        stepsOf(
+          FRESH_WEBSITE.map(step =>
+            step.kind === kind ? { ...step, status: "skipped" as const } : step
+          )
+        )
+      )
+    );
+    fireEvent.click(
+      within(lineOf(kind)).getByRole("button", { name: `Restore: ${label}` })
+    );
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith("/dashboard/setup", {
+        skip: { kind, skipped: false },
+      })
+    );
+  });
+
+  it("skips the collection step where it is open, on a Blank site", async () => {
+    draw(dataOf(stepsOf(BLANK)));
+    fireEvent.click(
+      within(lineOf("collection")).getByRole("button", {
+        name: "Skip: Create a collection",
+      })
+    );
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith("/dashboard/setup", {
+        skip: { kind: "collection", skipped: true },
+      })
+    );
+  });
+
+  it("moves focus after a Skip to the next open step's own button, never another Skip", async () => {
+    const { rerender } = draw(dataOf(stepsOf(FRESH_WEBSITE)));
+    fireEvent.click(
+      within(lineOf("email")).getByRole("button", {
+        name: "Skip: Set up email",
+      })
+    );
+    await waitFor(() => expect(retry).toHaveBeenCalled());
+    // The card is drawn again from its data, the step now skipped.
+    rerender(
+      tree(
+        dataOf(
+          stepsOf(
+            FRESH_WEBSITE.map(step =>
+              step.kind === "email"
+                ? { ...step, status: "skipped" as const }
+                : step
+            )
+          )
+        )
+      )
+    );
+    await waitFor(() =>
+      expect(document.activeElement).toHaveAccessibleName(
+        "Check: Check image storage"
+      )
+    );
+  });
+
+  it("moves focus after the last Skip to You're all set", async () => {
+    const last = WEBSITE_AFTER_SAMPLE.map(step =>
+      step.status === "open" && step.kind !== "invite" && step.kind !== "style"
+        ? { ...step, status: "skipped" as const }
+        : step
+    );
+    const { rerender } = draw(dataOf(stepsOf(last)));
+    fireEvent.click(
+      within(lineOf("invite")).getByRole("button", {
+        name: "Skip: Invite your team",
+      })
+    );
+    await waitFor(() => expect(retry).toHaveBeenCalled());
+    rerender(
+      tree(
+        dataOf({
+          ...stepsOf(
+            last.map(step =>
+              step.kind === "invite"
+                ? { ...step, status: "skipped" as const }
+                : step
+            )
+          ),
+          allSet: true,
+        })
+      )
+    );
+    await waitFor(() =>
+      expect(document.activeElement).toHaveTextContent("You're all set")
+    );
+  });
+});
+
+describe("the count, with skipped steps", () => {
+  it("leaves a skipped step out of the total, and says how many are skipped only when any is", () => {
+    const { unmount } = draw(dataOf(stepsOf(FRESH_WEBSITE)));
+    expect(headerCount()).toHaveTextContent(/^2 of 8 done$/);
+    unmount();
+
+    const { unmount: again } = draw(
+      dataOf(
+        stepsOf(
+          FRESH_WEBSITE.map(step =>
+            step.kind === "invite"
+              ? { ...step, status: "skipped" as const }
+              : step
+          )
+        )
+      )
+    );
+    expect(countSaid()).toBe("2 of 7 done · 1 skipped");
+    again();
+
+    // Every counted step but the account skipped: all set, as the host says.
+    draw(
+      dataOf(
+        stepsOf(
+          FRESH_WEBSITE.map(step =>
+            step.status === "open" && step.kind !== "style"
+              ? { ...step, status: "skipped" as const }
+              : step
+          )
+        )
+      )
+    );
+    expect(countSaid()).toBe("2 of 2 done · 6 skipped");
+  });
+
+  it("says You're all set with how many were done and skipped, keeps each skipped step below it, and restores one", async () => {
+    const steps = WEBSITE_AFTER_SAMPLE.map(step =>
+      step.kind === "email" || step.kind === "invite" || step.kind === "storage"
+        ? { ...step, status: "skipped" as const }
+        : step
+    );
+    draw(dataOf({ ...stepsOf(steps), allSet: true }));
+    const allSet = screen.getByTestId("setup-all-set");
+    expect(allSet).toHaveTextContent("You're all set");
+    expect(allSet).toHaveTextContent("5 done, 3 skipped");
+    const skipped = screen.getByRole("list", { name: "Skipped steps" });
+    expect(
+      within(skipped)
+        .getAllByRole("listitem")
+        .map(item => item.getAttribute("data-setup-step"))
+    ).toEqual(["email", "storage", "invite"]);
+    fireEvent.click(
+      within(skipped).getByRole("button", { name: "Restore: Set up email" })
+    );
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith("/dashboard/setup", {
+        skip: { kind: "email", skipped: false },
+      })
+    );
+    // The restored step comes back on the card's next read.
+    await waitFor(() => expect(retry).toHaveBeenCalled());
+  });
+
+  it("says only how many were done when nothing was skipped", () => {
+    draw(
+      dataOf({
+        ...stepsOf(WEBSITE_AFTER_SAMPLE.filter(step => step.status === "done")),
+        allSet: true,
+      })
+    );
+    const allSet = screen.getByTestId("setup-all-set");
+    expect(allSet).toHaveTextContent("5 done");
+    expect(allSet).not.toHaveTextContent("skipped");
+    expect(screen.queryByRole("list", { name: "Skipped steps" })).toBeNull();
+  });
+});
+
+/** The steps with `kind` now `status`, as the card's next read answers them. */
+const withStatus = (
+  steps: SetupStep[],
+  kind: SetupStep["kind"],
+  status: "open" | "skipped"
+): SetupStep[] =>
+  steps.map(step => (step.kind === kind ? { ...step, status } : step));
+
+describe("after a skip or a restore", () => {
+  it("draws · K skipped in the header as a button to the first skipped step's Restore", () => {
+    draw(dataOf(stepsOf(withStatus(FRESH_WEBSITE, "invite", "skipped"))));
+    const jump = screen.getByRole("button", { name: "1 skipped" });
+    fireEvent.click(jump);
+    expect(document.activeElement).toHaveAccessibleName(
+      "Restore: Invite your team"
+    );
+  });
+
+  it("draws no button in the header while nothing is skipped", () => {
+    draw(dataOf(stepsOf(FRESH_WEBSITE)));
+    expect(screen.queryByTestId("widget-card-title-count-action")).toBeNull();
+  });
+
+  it("says the skip and the next step, and moves focus to the next step's own button", async () => {
+    const { rerender } = draw(dataOf(stepsOf(FRESH_WEBSITE)));
+    fireEvent.click(
+      within(lineOf("email")).getByRole("button", {
+        name: "Skip: Set up email",
+      })
+    );
+    await waitFor(() => expect(retry).toHaveBeenCalled());
+    rerender(
+      tree(dataOf(stepsOf(withStatus(FRESH_WEBSITE, "email", "skipped"))))
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "Set up email skipped. Next: Check image storage."
+      )
+    );
+  });
+
+  it("says a skip whose step the next read no longer has, without inventing the step", async () => {
+    // The Singles skip landed, then the site's last Single went: the step is gone from the read.
+    // It is still named by its words, and the card neither throws nor loses its live region.
+    const { rerender } = draw(dataOf(stepsOf(FRESH_WEBSITE)));
+    fireEvent.click(
+      within(lineOf("singles")).getByRole("button", {
+        name: "Skip: Fill in your Singles",
+      })
+    );
+    await waitFor(() => expect(retry).toHaveBeenCalled());
+    rerender(
+      tree(
+        dataOf(stepsOf(FRESH_WEBSITE.filter(step => step.kind !== "singles")))
+      )
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent(
+        /^Fill in your Singles skipped\./
+      )
+    );
+  });
+
+  it("says a restore whose step the next read no longer has, moves focus on, and forgets it", async () => {
+    // The Singles restore landed, then the site's last Single went: the step is gone from the
+    // read. The restore is still said, focus leaves the vanished Restore for a step still drawn,
+    // and the change is spent: the step coming back later moves nothing.
+    const skipped = withStatus(FRESH_WEBSITE, "singles", "skipped");
+    const { rerender } = draw(dataOf(stepsOf(skipped)));
+    fireEvent.click(
+      within(lineOf("singles")).getByRole("button", {
+        name: "Restore: Fill in your Singles",
+      })
+    );
+    await waitFor(() => expect(retry).toHaveBeenCalled());
+    rerender(
+      tree(
+        dataOf(stepsOf(FRESH_WEBSITE.filter(step => step.kind !== "singles")))
+      )
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "Fill in your Singles restored."
+      )
+    );
+    const moved = document.activeElement;
+    expect(moved).not.toBe(document.body);
+    expect(moved?.closest("[data-setup-step]")).not.toBeNull();
+
+    rerender(tree(dataOf(stepsOf(FRESH_WEBSITE))));
+    await waitFor(() => expect(lineOf("singles")).toBeInTheDocument());
+    expect(document.activeElement).toBe(moved);
+  });
+
+  it("moves focus after a Restore to the restored step's own button, and says so", async () => {
+    const skipped = withStatus(FRESH_WEBSITE, "invite", "skipped");
+    const { rerender } = draw(dataOf(stepsOf(skipped)));
+    fireEvent.click(
+      within(lineOf("invite")).getByRole("button", {
+        name: "Restore: Invite your team",
+      })
+    );
+    await waitFor(() => expect(retry).toHaveBeenCalled());
+    rerender(tree(dataOf(stepsOf(FRESH_WEBSITE))));
+    await waitFor(() =>
+      expect(document.activeElement).toHaveAccessibleName(
+        "Invite: Invite your team"
+      )
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Invite your team restored."
+    );
+  });
+
+  it("moves focus to the restored step once a Restore from You're all set draws the steps again", async () => {
+    const steps = withStatus(WEBSITE_AFTER_SAMPLE, "email", "skipped").map(
+      step =>
+        step.status === "open" && step.kind !== "style"
+          ? { ...step, status: "skipped" as const }
+          : step
+    );
+    const { rerender } = draw(dataOf({ ...stepsOf(steps), allSet: true }));
+    fireEvent.click(
+      within(screen.getByRole("list", { name: "Skipped steps" })).getByRole(
+        "button",
+        { name: "Restore: Set up email" }
+      )
+    );
+    await waitFor(() => expect(retry).toHaveBeenCalled());
+    rerender(tree(dataOf(stepsOf(withStatus(steps, "email", "open")))));
+    await waitFor(() =>
+      expect(document.activeElement).toHaveAccessibleName(
+        "Open email settings: Set up email"
+      )
+    );
+    expect(lineOf("email").getAttribute("data-status")).toBe("open");
+  });
+
+  it("keeps Skip and Restore focusable while a write runs, and pressing again then sends nothing more", async () => {
+    let land: (answer: unknown) => void = () => undefined;
+    put.mockReturnValueOnce(
+      new Promise(resolve => {
+        land = resolve;
+      })
+    );
+    draw(dataOf(stepsOf(FRESH_WEBSITE)));
+    const skip = within(lineOf("invite")).getByRole("button", {
+      name: "Skip: Invite your team",
+    });
+    skip.focus();
+    fireEvent.click(skip);
+    await waitFor(() => expect(skip).toHaveAttribute("aria-disabled", "true"));
+    expect(skip).not.toBeDisabled();
+    expect(document.activeElement).toBe(skip);
+    fireEvent.click(skip);
+    expect(put).toHaveBeenCalledTimes(1);
+    await act(async () => land({}));
+  });
+
+  it("moves no focus over a skip that failed, though the steps read later show it skipped", async () => {
+    put.mockRejectedValueOnce(
+      Object.assign(new Error("Nope"), { status: 500, code: "INTERNAL_ERROR" })
+    );
+    const { rerender } = draw(dataOf(stepsOf(FRESH_WEBSITE)));
+    const before = document.activeElement;
+    fireEvent.click(
+      within(lineOf("email")).getByRole("button", {
+        name: "Skip: Set up email",
+      })
+    );
+    await waitFor(() =>
+      expect(headerCount()).toHaveTextContent(
+        "That change could not be saved. Try again."
+      )
+    );
+    // Skipped since on another device: this card shows it, and moves nothing.
+    rerender(
+      tree(dataOf(stepsOf(withStatus(FRESH_WEBSITE, "email", "skipped"))))
+    );
+    await act(async () => undefined);
+    expect(document.activeElement).toBe(before);
+  });
+
+  it("keeps focus on Pick a style's Restore after it is skipped: it has no button of its own", async () => {
+    const { rerender } = draw(dataOf(stepsOf(FRESH_WEBSITE)));
+    fireEvent.click(
+      within(lineOf("style")).getByRole("button", {
+        name: "Skip: Pick a style",
+      })
+    );
+    await waitFor(() => expect(retry).toHaveBeenCalled());
+    rerender(
+      tree(dataOf(stepsOf(withStatus(FRESH_WEBSITE, "style", "skipped"))))
+    );
+    await waitFor(() =>
+      expect(document.activeElement).toHaveAccessibleName(
+        "Restore: Pick a style"
+      )
+    );
+  });
+
+  it("lists only the counted steps skipped under You're all set: Pick a style, still Later, has no Restore there", () => {
+    // Restoring a step that is not counted could not open the card again: "all set" is judged
+    // over the counted steps, so the next load would record it at once.
+    const steps = WEBSITE_AFTER_SAMPLE.map(step =>
+      step.kind === "email" ||
+      step.kind === "style" ||
+      step.kind === "storage" ||
+      step.kind === "invite"
+        ? { ...step, status: "skipped" as const }
+        : step
+    );
+    draw(dataOf({ ...stepsOf(steps), allSet: true }));
+    expect(screen.getByTestId("setup-all-set")).toHaveTextContent(
+      "5 done, 3 skipped"
+    );
+    const skipped = screen.getByRole("list", { name: "Skipped steps" });
+    expect(
+      within(skipped)
+        .getAllByRole("listitem")
+        .map(item => item.getAttribute("data-setup-step"))
+    ).toEqual(["email", "storage", "invite"]);
+    expect(
+      screen.queryByRole("button", { name: "Restore: Pick a style" })
+    ).toBeNull();
+  });
+
+  it("offers Skip on sample content whose answer could not be read, so setup can still finish", async () => {
+    draw(
+      dataOf(
+        stepsOf([
+          { kind: "account", status: "done" },
+          { kind: "sample", status: "open", unreadable: true },
+          { kind: "entry", status: "open", collection: "posts" },
+        ])
+      )
+    );
+    expect(
+      await within(lineOf("sample")).findByRole("button", {
+        name: "Skip: Add sample content",
+      })
+    ).toBeVisible();
   });
 });

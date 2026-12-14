@@ -199,7 +199,7 @@ describe("a package's nextly.plugin declaration", () => {
     try {
       readDeclaration({
         name: PKG,
-        nextly: { format: 2, core: "^3.0.0", plugin: { export: "seoPlugin" } },
+        nextly: { format: 3, core: "^3.0.0", plugin: { export: "seoPlugin" } },
       });
     } catch (error) {
       refused = error;
@@ -207,7 +207,7 @@ describe("a package's nextly.plugin declaration", () => {
     expect(refused).toBeInstanceOf(CliError);
     const error = refused as CliError;
     expect(error.code).toBe("PLUGIN_DECLARATION_FORMAT_NEWER");
-    expect(error.what).toContain("format 2");
+    expect(error.what).toContain("format 3");
     expect(error.why).toContain('works with Nextly "^3.0.0"');
   });
 });

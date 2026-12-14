@@ -67,7 +67,17 @@ expectTypeOf<PluginPackageDeclaration["core"]>().toEqualTypeOf<string>();
 expectTypeOf<PluginPackageDeclaration["plugin"]>().toEqualTypeOf<
   PluginPackageRegistration | undefined
 >();
+// That the plugin sends email is an optional key of format 1, with why.
+expectTypeOf<PluginPackageDeclaration["sendsEmail"]>().toEqualTypeOf<
+  { reason: string } | undefined
+>();
 
 expectTypeOf(pluginPackageDeclarationJsonSchema).returns.toEqualTypeOf<
   Record<string, unknown>
+>();
+
+// A plugin may give the name people see for it, or leave it out and be shown
+// by its package name.
+expectTypeOf<PluginPackageDeclaration["displayName"]>().toEqualTypeOf<
+  string | undefined
 >();
