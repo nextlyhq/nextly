@@ -2,9 +2,9 @@
 
 /**
  * A new colour's contrast as one badge: "AA ✓" where the colour is readable
- * as text in light and dark, in at least one of its two uses (drawn on the
- * site's Background, or under the site's Text); the ratios and verdicts of
- * both uses in its tooltip, on hover or keyboard focus.
+ * as text in each mode it has a value for, in at least one of its two uses
+ * (drawn on the site's Background, or under the site's Text); the ratios and
+ * verdicts of both uses in its tooltip, on hover or keyboard focus.
  */
 import {
   act,
@@ -67,20 +67,53 @@ describe("a new colour's contrast badge", () => {
     expect(badge().textContent).toContain("AA ✓");
   });
 
-  it("says Low contrast where neither use is readable in both modes", () => {
-    // Mid grey: low beside white, and low under the near-black text.
+  it('says "AA ✓" for a colour with only a light value, readable as text in light, against partners with dark values', () => {
+    // Dark blue on white is about 6.7:1. In dark mode the same value would
+    // be low on the dark page and under the light text, but a colour with
+    // no dark value of its own is judged in light mode only.
+    expect(said("#1d4ed8", "#ffffff")).toMatch(/Readable as text$/);
+    expect(said("#1d4ed8", "#0b0f19")).toMatch(/Low contrast$/);
+    expect(said("#111827", "#1d4ed8")).toMatch(/Low contrast$/);
     render(
-      <ColourContrastBadge colour={{ light: "#9ca3af" }} partners={PARTNERS} />
+      <ColourContrastBadge colour={{ light: "#1d4ed8" }} partners={PARTNERS} />
+    );
+    expect(badge().textContent).toContain("AA ✓");
+  });
+
+  it("judges a colour with a dark value in both modes", () => {
+    // The same dark blue as its own dark value: low on the dark page, and
+    // the near-black text is low on it in light, so neither use reads in
+    // both modes.
+    render(
+      <ColourContrastBadge
+        colour={{ light: "#1d4ed8", dark: "#1d4ed8" }}
+        partners={PARTNERS}
+      />
+    );
+    expect(badge().textContent).toContain("Low contrast");
+    expect(badge().textContent).not.toContain("AA ✓");
+  });
+
+  it("says Low contrast where neither use is readable in both modes", () => {
+    // Mid grey in both modes: low beside white and under the light text
+    // in dark, so each use has a low mode.
+    render(
+      <ColourContrastBadge
+        colour={{ light: "#9ca3af", dark: "#9ca3af" }}
+        partners={PARTNERS}
+      />
     );
     expect(badge().textContent).toContain("Low contrast");
     expect(badge().textContent).not.toContain("AA ✓");
   });
 
   it("says Large text only where the best use reaches 3:1 but not 4.5:1", () => {
-    // #8a8a8a on white is about 3.4:1; the near-black text on it is
-    // about 5:1 in light but the light text on it about 3.4:1 in dark.
+    // #7c7c7c in light: about 4.2:1 on white, and the near-black text on
+    // it about 4.2:1 too.
+    expect(said("#7c7c7c", "#ffffff")).toMatch(/Large text only$/);
+    expect(said("#111827", "#7c7c7c")).toMatch(/Large text only$/);
     render(
-      <ColourContrastBadge colour={{ light: "#8a8a8a" }} partners={PARTNERS} />
+      <ColourContrastBadge colour={{ light: "#7c7c7c" }} partners={PARTNERS} />
     );
     expect(badge().textContent).toContain("Large text only");
   });
@@ -110,8 +143,9 @@ describe("a new colour's contrast badge", () => {
       badge().focus();
     });
     const tip = await screen.findByRole("tooltip");
-    // With no dark value of its own, the colour keeps its light one.
-    expect(tip.textContent).toContain("Same in dark mode");
+    // With no dark value of its own, only light mode is judged and shown.
+    expect(tip.textContent).toContain(`Light ${said("#1d4ed8", "#ffffff")}`);
+    expect(tip.textContent).not.toContain("Dark");
     await act(async () => {
       badge().blur();
     });

@@ -943,8 +943,11 @@ export function ColourValue({
   onCommit: (value: string) => void;
   /** Draws a colour before it is written; `null` ends it. */
   onPreview?: ((text: string | null) => void) | undefined;
-  /** Which mode's value this is, drawn ☀ or ☾ beside the label. */
-  mode?: TokenMode | undefined;
+  /**
+   * Which mode's value this is, drawn ☀ or ☾ beside the label; `null` for a
+   * plain label, as the Add color form's one value has.
+   */
+  mode?: TokenMode | null | undefined;
   /**
    * The swatch button's name, where "Pick the <label> color" would not
    * read well: a field labelled "Color" names it "Pick the color".
@@ -1037,7 +1040,7 @@ export function ColourValue({
   return (
     <div className="nx-vars-editor__field">
       <label className="nx-vars-editor__label" htmlFor={id}>
-        <ModeIcon mode={mode} />
+        {mode === null ? null : <ModeIcon mode={mode} />}
         {label}
       </label>
       <div className="nx-vars-editor__colour">

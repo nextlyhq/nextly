@@ -575,6 +575,45 @@ describe("the Colours tab's pinned Add color", () => {
     expect(badgeNow()).not.toContain("AA ✓");
   });
 
+  it('says "AA ✓" for a colour readable in light mode against the default Background and Text, which have dark values', async () => {
+    // The site's default Background and Text, light and dark.
+    const DEFAULTS = {
+      tokens: [
+        {
+          name: "color.text",
+          kind: "color",
+          group: "Text and surfaces",
+          values: { light: "#111827", dark: "#f9fafb" },
+        },
+        {
+          name: "color.background",
+          kind: "color",
+          group: "Text and surfaces",
+          values: { light: "#ffffff", dark: "#0b0f19" },
+        },
+      ],
+    } as SiteTokenSet;
+    render(<Host tokens={DEFAULTS} groups={["colours"]} />);
+    const editor = await openAdd();
+    fireEvent.change(within(editor).getByLabelText("Color"), {
+      target: { value: "#1D4ED8" },
+    });
+    // The new colour has a light value only, so it is judged in light
+    // mode: about 6.7:1 on the white Background.
+    expect(
+      within(editor).getByRole("button", { name: /^Contrast/ }).textContent
+    ).toContain("AA ✓");
+  });
+
+  it("labels the form's Color plainly, with no light-mode icon", async () => {
+    render(<Spied onChange={vi.fn()} />);
+    const editor = await openAdd();
+    const label = within(editor).getByText("Color", { selector: "label" });
+    expect(label.textContent).toBe("Color");
+    expect(label.querySelector("[data-mode-icon]")).toBeNull();
+    expect(editor.querySelector("[data-mode-icon]")).toBeNull();
+  });
+
   it("says the group a first colour lands in, though the site has none named", async () => {
     const none = { tokens: [] } as SiteTokenSet;
     function Empty(): React.JSX.Element {

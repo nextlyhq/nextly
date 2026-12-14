@@ -1,9 +1,12 @@
 /**
  * A new colour's contrast as one badge, for the Add color form: "AA ✓" where
- * the colour is readable as text in light and in dark in at least one of its
- * two uses, drawn on the site's Background or under the site's Text; else
- * what its better use is good for. The ratios and verdicts of both uses, in
- * both modes, are in its tooltip, on hover, keyboard focus or a tap.
+ * the colour is readable as text, in each mode it has a value for, in at
+ * least one of its two uses, drawn on the site's Background or under the
+ * site's Text; else what its better use is good for. A colour with only a
+ * light value is judged in light mode alone, against the light Background
+ * and Text: its dark value is set later, in its own editor. The ratios and
+ * verdicts of both uses, in the modes judged, are in its tooltip, on hover,
+ * keyboard focus or a tap.
  *
  * The figures are the contrast table's own (`contrastTable`), so the badge
  * and a colour's editor say one pair one way.
@@ -47,15 +50,32 @@ function weaker(a: ContrastBand, b: ContrastBand): ContrastBand {
   return BAND_ORDER.indexOf(a) <= BAND_ORDER.indexOf(b) ? a : b;
 }
 
+/** The modes a colour is judged in. */
+type JudgedMode = keyof ContrastRow["cells"];
+
 /**
- * What one use of the colour is good for across both modes: its weaker
- * mode's band, since a colour is used in both; `undefined` where either
- * mode can't be measured.
+ * The modes a colour is judged in: light, and dark only where it has a dark
+ * value of its own.
  */
-function bandOfUse(row: ContrastRow): ContrastBand | undefined {
-  const { light, dark } = row.cells;
-  if (light === undefined || dark === undefined) return undefined;
-  return weaker(light.band, dark.band);
+function judgedModes(colour: ModeColours): readonly JudgedMode[] {
+  return colour.dark === undefined ? ["light"] : ["light", "dark"];
+}
+
+/**
+ * What one use of the colour is good for across the modes judged: the
+ * weakest one's band; `undefined` where any of them can't be measured.
+ */
+function bandOfUse(
+  row: ContrastRow,
+  modes: readonly JudgedMode[]
+): ContrastBand | undefined {
+  const bands: ContrastBand[] = [];
+  for (const mode of modes) {
+    const line = row.cells[mode];
+    if (line === undefined) return undefined;
+    bands.push(line.band);
+  }
+  return bands.reduce(weaker);
 }
 
 /**
@@ -64,11 +84,12 @@ function bandOfUse(row: ContrastRow): ContrastBand | undefined {
  * under text). Nothing where there is no use to measure.
  */
 function contrastVerdict(
-  rows: readonly ContrastRow[]
+  rows: readonly ContrastRow[],
+  modes: readonly JudgedMode[]
 ): BadgeVerdict | undefined {
   if (rows.length === 0) return undefined;
   const bands = rows
-    .map(bandOfUse)
+    .map(row => bandOfUse(row, modes))
     .filter((band): band is ContrastBand => band !== undefined);
   if (bands.length === 0) return "Can't be measured";
   return bands.reduce((best, band) =>
@@ -76,17 +97,17 @@ function contrastVerdict(
   );
 }
 
+/** The tooltip's word for each mode. */
+const MODE_WORDS: Readonly<Record<JudgedMode, string>> = {
+  light: "Light",
+  dark: "Dark",
+};
+
 /** One mode's line in the tooltip: "Light 6.70:1, Readable as text". */
-function modeLine(
-  mode: "Light" | "Dark",
-  line: ContrastLine | undefined,
-  same: boolean
-): string {
-  const words =
-    line === undefined
-      ? `${mode} Can't be measured`
-      : `${mode} ${line.ratio}, ${line.band}`;
-  return same ? `${words} (Same in dark mode)` : words;
+function modeLine(mode: JudgedMode, line: ContrastLine | undefined): string {
+  return line === undefined
+    ? `${MODE_WORDS[mode]} Can't be measured`
+    : `${MODE_WORDS[mode]} ${line.ratio}, ${line.band}`;
 }
 
 /** The badge, or nothing where the site has no colour to measure against. */
@@ -98,19 +119,19 @@ export function ColourContrastBadge({
   partners: ContrastPartners;
 }): React.JSX.Element | null {
   const rows = contrastTable(colour, partners);
-  const verdict = contrastVerdict(rows);
+  const modes = judgedModes(colour);
+  const verdict = contrastVerdict(rows, modes);
   if (verdict === undefined) return null;
   const details = (
     <span className="nx-colour-badge__details">
       {rows.map(row => (
         <span key={row.name} className="nx-colour-badge__use">
           <span className="nx-colour-badge__use-name">{row.name}</span>
-          <span className="nx-colour-badge__line">
-            {modeLine("Light", row.cells.light, false)}
-          </span>
-          <span className="nx-colour-badge__line">
-            {modeLine("Dark", row.cells.dark, row.sameInDark)}
-          </span>
+          {modes.map(mode => (
+            <span key={mode} className="nx-colour-badge__line">
+              {modeLine(mode, row.cells[mode])}
+            </span>
+          ))}
         </span>
       ))}
     </span>
