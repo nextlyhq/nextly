@@ -830,6 +830,8 @@ describe("a page that chooses its header and its footer separately", () => {
     expect(html).not.toContain("Promo header");
     // Publishing the Promo header later must refresh this page.
     expect(tags).toContain(entryIdTag("components", "promo-header"));
+    // So must a change of the site's header it fell back to.
+    for (const tag of nextlySingleTags(SETTINGS)) expect(tags).toContain(tag);
   });
 
   it("reads nothing about the default for a page that chose both parts, and carries no settings tag", async () => {

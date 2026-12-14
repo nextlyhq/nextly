@@ -513,8 +513,10 @@ them. Without the option, the route serves the page exactly as before.
 - **Which header & footer:** each part by the rule in [A header and a footer, each chosen
   on its own](#a-header-and-a-footer-each-chosen-on-its-own): the page's own choice for the
   part, otherwise the header & footer it names, otherwise the site's default for the part.
-  A page that chose both parts reads nothing about the default, and is not refreshed when the
-  default changes.
+  A page that chose both parts, each as None or as a published component, reads nothing about
+  the default, and is not refreshed when the default changes. A part naming a component that is
+  not published yet falls back to the site's default, so that page reads the default, and is
+  refreshed when it changes.
 - **No JavaScript added:** the header and footer are drawn on the server, like the
   rest of the page.
 - **Titles stay the page's own:** a heading in your header never becomes a page's
