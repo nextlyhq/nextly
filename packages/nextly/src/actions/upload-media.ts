@@ -135,7 +135,7 @@ function getLogger(): Logger {
 }
 
 function getServices(): ServiceContainer {
-  const adapter = container.get("adapter") as DrizzleAdapter;
+  const adapter = container.get<DrizzleAdapter>("adapter");
   return new ServiceContainer(adapter);
 }
 

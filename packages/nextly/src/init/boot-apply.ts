@@ -1156,13 +1156,13 @@ async function startRows(
     value: unknown;
   };
   // Typed loosely for the cross-dialect table, as `MetaService` holds it.
-  const db = adapter.getDrizzle() as {
+  const db = adapter.getDrizzle<{
     select(fields: Record<string, unknown>): {
       from(t: unknown): {
         where(c: unknown): Promise<Array<{ key: string; value: unknown }>>;
       };
     };
-  };
+  }>();
   const rows = await db
     .select({ key: table.key, value: table.value })
     .from(table)
@@ -1356,10 +1356,10 @@ export async function recordStartFingerprints(
       key: unknown;
     };
     // Typed loosely for the cross-dialect table, as `MetaService` holds it.
-    const db = adapter.getDrizzle() as {
+    const db = adapter.getDrizzle<{
       delete(t: unknown): { where(c: unknown): Promise<unknown> };
       insert(t: unknown): { values(v: unknown[]): Promise<unknown> };
-    };
+    }>();
     const stale = [...removed, ...written.map(([key]) => key)].map(
       key => `${START_ENTITY_PREFIX}${key}`
     );

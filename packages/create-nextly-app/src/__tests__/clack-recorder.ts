@@ -154,7 +154,9 @@ export interface FakeTerminal {
   screen(): string;
 }
 
-export function terminal(options: { columns?: number } = {}): FakeTerminal {
+export function terminal(
+  options: { columns?: number | null } = {}
+): FakeTerminal {
   const input = new PassThrough();
   const lines: string[] = [""];
   let row = 0;
@@ -225,8 +227,14 @@ export function terminal(options: { columns?: number } = {}): FakeTerminal {
       done();
     },
   });
-  // A terminal's width, as `process.stdout.columns` gives it.
-  if (options.columns) Object.assign(output, { columns: options.columns });
+  // A terminal's width, as `process.stdout.columns` gives it. A real terminal
+  // always reports one, and clack wraps each frame to it (to 80 where none is
+  // reported), so this one does too: 160 unless a test asks for another, wide
+  // enough that no test's line is cut or wrapped by accident. `null` is an
+  // output that reports no width at all.
+  if (options.columns !== null) {
+    Object.assign(output, { columns: options.columns ?? 160 });
+  }
   return {
     input,
     output,

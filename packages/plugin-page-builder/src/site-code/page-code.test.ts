@@ -95,10 +95,11 @@ describe("page code judged with no app address set", () => {
   // one not the site's own draws another.
   it("counts a relative script as the site's own, and one from localhost not", async () => {
     const own = await findingsFor("/scripts/site.js");
-    expect(await findingsFor("https://localhost/scripts/site.js")).toBeGreaterThan(own);
+    expect(
+      await findingsFor("https://localhost/scripts/site.js")
+    ).toBeGreaterThan(own);
     expect(
       await findingsFor("https://localhost:3000/scripts/site.js")
     ).toBeGreaterThan(own);
   });
 });
-
