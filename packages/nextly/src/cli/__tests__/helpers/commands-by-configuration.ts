@@ -60,6 +60,7 @@ export const LOAD_CONFIGURATION: ReadonlyArray<readonly string[]> = [
   ["media", "move-uploads"],
   ["plugins", "list"],
   ["plugins", "info", "@acme/seo"],
+  ["plugins", "search"],
   ["whoami"],
 ];
 

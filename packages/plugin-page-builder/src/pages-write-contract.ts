@@ -9,7 +9,8 @@
  * FREE OF SERVER IMPORTS, for the reason `pages-search-contract.ts` gives: the
  * routes reach the Direct API through `nextly/runtime`, which is server-only.
  * Its imports are another contract module's types, the engine's document
- * type, and core's slug rule from `nextly/slugify`, a client-safe leaf, so
+ * type, and core's slug rule through the SDK's routing entry, which
+ * re-exports core's client-safe `nextly/slugify` leaf, so
  * the dialog and the route make an address by one implementation.
  *
  * @module pages-write-contract
@@ -20,7 +21,11 @@ import {
   LIMIT_WARNING_RATIO,
   type BlockDocument,
 } from "@nextlyhq/blocks-engine";
-import { slugify } from "nextly/slugify";
+import {
+  SLUG_SEGMENT_MAX_BYTES,
+  slugify,
+  slugWithin,
+} from "@nextlyhq/plugin-sdk/routing";
 
 import type { PageItem, PageReference } from "./pages-search-contract";
 
@@ -235,41 +240,59 @@ export function newPagePath(ask: {
   return `${NEW_PAGE_ROUTE_PATH}?${query.toString()}`;
 }
 
-/** The longest address made from a title, before any `-2` suffix. */
+/** The most characters, as people see them, in an address made from a title, before any `-2` suffix. */
 const PAGE_SLUG_BASE_MAX = 80;
 
 /** The longest address a page may be stored at (`db.slugPaths`). */
 export const PAGE_SLUG_MAX = 255;
+
+/** Room kept in a title-made address for the suffix that frees it (`-20`). */
+const PAGE_SLUG_SUFFIX_ROOM = 4;
 
 /** The address a title that holds no letter or digit is given. */
 const UNTITLED_PAGE_SLUG = "page";
 
 /**
  * The address a title makes: core's `slugify`, the rule its auto-slug hook
- * makes slugs by, cut so a `-2` still fits, or a neutral word for a title
- * with no letter or digit. The dialog shows it while the title is typed; the
- * route writes it, deciding whether it is free.
+ * and the server make addresses by, keeping the title's own letters in any
+ * script (`ہمارے بارے میں` is `ہمارے-بارے-میں`), cut at a whole character to
+ * 80 characters so a `-2` still fits the column, or a neutral word for a
+ * title with no letter or digit. The dialog shows it while the title is
+ * typed; the route writes it, deciding whether it is free.
  */
-export function pageSlugOfTitle(title: string): string {
-  const base = slugify(title).slice(0, PAGE_SLUG_BASE_MAX).replace(/-+$/, "");
+export function pageSlugOfTitle(
+  title: string,
+  /** The letters the collection's addresses keep (`db.slugLetters`). */
+  letters: "any" | "latin" = "any"
+): string {
+  const base = slugWithin(slugify(title, { letters }), {
+    graphemes: PAGE_SLUG_BASE_MAX,
+    bytes: SLUG_SEGMENT_MAX_BYTES - PAGE_SLUG_SUFFIX_ROOM,
+    length: PAGE_SLUG_MAX - PAGE_SLUG_SUFFIX_ROOM,
+  });
   return base === "" ? UNTITLED_PAGE_SLUG : base;
 }
 
 /**
  * A typed address as the route sends it: each `/`-separated part by core's
  * `slugify`, empty parts dropped, so `Docs / Install` is `docs/install`, a
- * page beneath another, bounded by the address column. "" where nothing
- * usable was typed. The route then stores it by its collection's own rule,
- * which may drop the `/`.
+ * page beneath another, bounded by the address column at a whole character.
+ * "" where nothing usable was typed. The route then stores it by its
+ * collection's own rule, which may drop the `/`.
  */
 export function pageSlugOfTyped(typed: string): string {
-  return typed
+  // Each part bounded only by the address column, never by a title's cut.
+  const column = {
+    graphemes: PAGE_SLUG_MAX,
+    bytes: Number.POSITIVE_INFINITY,
+    length: PAGE_SLUG_MAX,
+  };
+  const path = typed
     .split("/")
-    .map(part => slugify(part))
+    .map(part => slugify(part, { limits: column }))
     .filter(part => part !== "")
-    .join("/")
-    .slice(0, PAGE_SLUG_MAX)
-    .replace(/[-/]+$/, "");
+    .join("/");
+  return slugWithin(path, column).replace(/[-/]+$/, "");
 }
 
 /**

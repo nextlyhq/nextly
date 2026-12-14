@@ -28,6 +28,7 @@
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
 import { NextlyError } from "../../../../errors/nextly-error";
+import { SLUG_COLLATION_MYSQL } from "../../../../lib/system-columns";
 import { STORAGE_FORMAT } from "../../../../schemas/storage-format";
 import { fieldGroupStructuralDefaults } from "../../../field-groups/services/field-group-schema-service";
 import { resolveLocalizedFieldNames } from "../../../i18n/classify-fields";
@@ -44,7 +45,9 @@ import {
   getComponentRowColumnDescriptor,
   getSingleRowColumnDescriptor,
   componentRelationIsSingleReference,
+  type ColumnKind,
   type ColumnOrigin,
+  isTextStorageKind,
   kindAndSizes,
   systemColumnsForFields,
   relationHoldsReferenceList,
@@ -485,19 +488,7 @@ export function buildDesiredTableFromFields(
     }
   );
   for (const reserved of systemColumns) {
-    columns.push({
-      name: reserved.name,
-      type: reserved.dialectType,
-      nullable: reserved.nullable,
-      // Forward descriptor default so the classifier doesn't flag status as
-      // `add_required_field_no_default` and require TTY confirmation.
-      default: reserved.default,
-      // Forward the primary-key marker too. The diff exempts primary keys
-      // from the nullability comparison, and without this the exemption
-      // would cover core tables only — every Schema-Builder table would keep
-      // emitting the nullability change SQLite can never satisfy.
-      ...(reserved.primaryKey ? { primaryKey: true as const } : {}),
-    });
+    columns.push(systemColumnSpec(reserved));
   }
 
   // User-defined fields — descriptor module handles layout-only filtering,
@@ -529,7 +520,10 @@ export function buildDesiredTableFromFields(
       options.builtBy
     );
     if (!desc) continue;
-    columns.push(userColumnSpec(field, desc, dialect));
+    columns.push({
+      ...userColumnSpec(field, desc, dialect),
+      ...slugCollationOf(desc, dialect),
+    });
   }
 
   const indexes = collectionIndexSpecs(tableName, stored, {
@@ -594,6 +588,46 @@ export function buildDesiredTableFromFields(
  * A user field's column as the desired schema states it, from its descriptor: the default is left
  * to the application, and a relation's column carries its markers (`referenceMarkerOn`).
  */
+/** A system column's descriptor as the diff reads it. */
+function systemColumnSpec(
+  reserved: ReturnType<typeof systemColumnsForFields>[number]
+): ColumnSpec {
+  return {
+    name: reserved.name,
+    type: reserved.dialectType,
+    nullable: reserved.nullable,
+    // Forward descriptor default so the classifier doesn't flag status as
+    // `add_required_field_no_default` and require TTY confirmation.
+    default: reserved.default,
+    // Forward the primary-key marker too. The diff exempts primary keys
+    // from the nullability comparison, and without this the exemption
+    // would cover core tables only — every Schema-Builder table would keep
+    // emitting the nullability change SQLite can never satisfy.
+    ...(reserved.primaryKey ? { primaryKey: true as const } : {}),
+    // The collation the column must compare by (MySQL's slug), so the diff
+    // can move a live column that compares otherwise.
+    ...(reserved.collation !== undefined
+      ? { collation: reserved.collation }
+      : {}),
+  };
+}
+
+/**
+ * The collation an author's own `slug` column compares by: on MySQL, the one
+ * the system `slug` it replaces has, so a collection's addresses compare
+ * byte for byte whoever declared the column. Nothing elsewhere.
+ */
+function slugCollationOf(
+  desc: { name: string; kind: ColumnKind },
+  dialect: SupportedDialect
+): Pick<ColumnSpec, "collation"> {
+  return dialect === "mysql" &&
+    desc.name === "slug" &&
+    isTextStorageKind(desc.kind)
+    ? { collation: SLUG_COLLATION_MYSQL }
+    : {};
+}
+
 function userColumnSpec(
   field: MinimalFieldDef,
   desc: { name: string; dialectType: string; nullable: boolean; kind: string },

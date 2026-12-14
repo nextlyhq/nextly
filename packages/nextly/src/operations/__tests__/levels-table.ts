@@ -82,6 +82,16 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     doors: ["local"],
     chatExposed: false,
   },
+  // Lists Nextly's own plugins from the catalogue it ships and whether each fits: reads only the
+  // catalogue, the project's configuration and the database setting, and reaches no network. Not
+  // for chat apps: it answers about the project on this machine.
+  "plugins.search": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local"],
+    chatExposed: false,
+  },
   // Turn this machine's usage data on or off: the other one puts it back.
   "telemetry.enable": {
     level: "change",
@@ -153,6 +163,7 @@ export const PROJECT_ROWS: readonly string[] = [
   "info",
   "migrations.create",
   "plugins.add",
+  "plugins.search",
   "schema.pull",
   "sites.add",
   "sites.list",

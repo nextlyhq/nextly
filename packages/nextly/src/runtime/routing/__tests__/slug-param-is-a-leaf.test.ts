@@ -90,7 +90,7 @@ function transitiveImports(entry: string): {
 }
 
 describe("slug-param stays a leaf", () => {
-  it("reaches exactly one module, and no package at all", () => {
+  it("reaches exactly two leaf modules, and no package at all", () => {
     const { local, bare } = transitiveImports(
       join(ROUTING_DIR, "slug-param.ts")
     );
@@ -98,7 +98,11 @@ describe("slug-param stays a leaf", () => {
     // Named exhaustively rather than checked for absences. A denylist only stops
     // what somebody thought to write down, and the import that undoes this will
     // be the one nobody predicted.
-    expect([...local].sort()).toEqual(["runtime/routing/reserved-paths.ts"]);
+    // The reserved paths, and the one spelling every address is written in.
+    expect([...local].sort()).toEqual([
+      "domains/public-addresses/address-spelling.ts",
+      "runtime/routing/reserved-paths.ts",
+    ]);
     expect([...bare]).toEqual([]);
   });
 
