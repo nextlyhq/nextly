@@ -45,6 +45,8 @@ type InputShape =
       readonly kind: "object";
       readonly fields: ReadonlyMap<string, FieldKind | undefined>;
       readonly open: boolean;
+      /** The fields that take a list of text. */
+      readonly lists: ReadonlySet<string>;
     };
 
 /** The shared flags that are input, by the input field each one sets. */
@@ -85,10 +87,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * The input schema's JSON Schema, as a schema that implements Standard JSON Schema publishes it
- * (`~standard.jsonSchema.input`); undefined where it publishes none, or fails to.
+ * A schema's JSON Schema, for the values it takes (`input`) or gives back (`output`), as a schema
+ * that implements Standard JSON Schema publishes it (`~standard.jsonSchema`); undefined where it
+ * publishes none, or fails to. The one reading of a schema's shape: the flags here and the
+ * command listing both ask it.
+ *
+ * @experimental
  */
-function inputJsonSchema(schema: unknown): Record<string, unknown> | undefined {
+export function publishedJsonSchema(
+  schema: unknown,
+  side: "input" | "output"
+): Record<string, unknown> | undefined {
   try {
     const standard: unknown = isRecord(schema)
       ? schema["~standard"]
@@ -96,10 +105,9 @@ function inputJsonSchema(schema: unknown): Record<string, unknown> | undefined {
     const converter: unknown = isRecord(standard)
       ? standard.jsonSchema
       : undefined;
-    if (!isRecord(converter) || typeof converter.input !== "function") {
-      return undefined;
-    }
-    const published: unknown = Reflect.apply(converter.input, converter, [
+    const convert: unknown = isRecord(converter) ? converter[side] : undefined;
+    if (typeof convert !== "function") return undefined;
+    const published: unknown = Reflect.apply(convert, converter, [
       { target: "draft-2020-12" },
     ]);
     return isRecord(published) ? published : undefined;
@@ -107,6 +115,11 @@ function inputJsonSchema(schema: unknown): Record<string, unknown> | undefined {
     // A schema that can't say its shape is judged by its own parse alone.
     return undefined;
   }
+}
+
+/** The input schema's JSON Schema (`publishedJsonSchema`). */
+function inputJsonSchema(schema: unknown): Record<string, unknown> | undefined {
+  return publishedJsonSchema(schema, "input");
 }
 
 /** The kind of value a field flag for `field` takes, or undefined where no flag carries it. */
@@ -125,20 +138,33 @@ function fieldKind(field: unknown): FieldKind | undefined {
   }
 }
 
+/** Whether `field` is a list of text, by its JSON Schema. */
+function isTextList(field: unknown): boolean {
+  return (
+    isRecord(field) &&
+    field.type === "array" &&
+    isRecord(field.items) &&
+    field.items.type === "string"
+  );
+}
+
 /** What `operation`'s input schema says of its shape. */
 function inputShapeOf(input: unknown): InputShape {
   const json = inputJsonSchema(input);
   if (json === undefined || json.type !== "object") return { kind: "unknown" };
   const properties = isRecord(json.properties) ? json.properties : {};
   const fields = new Map<string, FieldKind | undefined>();
+  const lists = new Set<string>();
   for (const [name, field] of Object.entries(properties)) {
     fields.set(name, fieldKind(field));
+    if (isTextList(field)) lists.add(name);
   }
   const extra = json.additionalProperties;
   return {
     kind: "object",
     fields,
     open: extra !== undefined && extra !== false,
+    lists,
   };
 }
 
@@ -224,7 +250,8 @@ export function addInputFlags(
   const positional = addPositionalArguments(
     command,
     operation.positional ?? [],
-    fieldDescriptions(operation.input)
+    fieldDescriptions(operation.input),
+    shape
   );
   const noFields =
     shape.kind === "object" && shape.fields.size === 0 && !shape.open;
@@ -255,18 +282,35 @@ function argumentName(field: string): string {
 }
 
 /**
+ * Whether `field` is the last of `fields` and a list in `shape`: it then takes every word left,
+ * and may be left out (`nextly commands [words...]`).
+ */
+function takesTheRest(
+  fields: readonly string[],
+  field: string,
+  shape: InputShape
+): boolean {
+  return (
+    fields.at(-1) === field && shape.kind === "object" && shape.lists.has(field)
+  );
+}
+
+/**
  * Declares each of `fields` as a word `command` takes after its own, in order, each required, with
- * the field's own description where its schema gives one. That each is a text field of the input
- * is the list's start-up check, made where the list is assembled.
+ * the field's own description where its schema gives one; the last, where the input takes it as a
+ * list, takes every word left and may be left out. That each is a text field of the input, or a
+ * list of text for the last, is the list's start-up check, made where the list is assembled.
  */
 function addPositionalArguments(
   command: Command,
   fields: readonly string[],
-  descriptions: ReadonlyMap<string, string>
+  descriptions: ReadonlyMap<string, string>,
+  shape: InputShape
 ): readonly string[] {
   for (const field of fields) {
+    const name = argumentName(field);
     command.argument(
-      `<${argumentName(field)}>`,
+      takesTheRest(fields, field, shape) ? `[${name}...]` : `<${name}>`,
       descriptions.get(field) ?? INPUT_FLAG_HELP.field(field)
     );
   }
@@ -395,6 +439,8 @@ function flaggedInput(
   recorded?.positional.forEach((field, index) => {
     const word: unknown = command.processedArgs[index];
     if (typeof word === "string") flagged[field] = word;
+    // The last field, taken as a list: every word left, where any was typed.
+    if (Array.isArray(word) && word.length > 0) flagged[field] = word;
   });
   return flagged;
 }

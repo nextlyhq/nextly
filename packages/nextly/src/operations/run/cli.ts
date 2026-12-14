@@ -54,7 +54,11 @@ import {
 } from "../../cli/door-client/site-run";
 import { runTargetOf } from "../../cli/door-client/target";
 import { DRY_RUN_DONE } from "../../cli/dry-run";
-import { announceStart, runDatabaseTarget } from "../../cli/environment";
+import {
+  announceStart,
+  readFurtherEnvironment,
+  runDatabaseTarget,
+} from "../../cli/environment";
 import { connectionFailure } from "../../cli/errors/areas/database";
 import {
   operationDoorNotAvailable,
@@ -402,7 +406,9 @@ async function siteOutcome(
 /**
  * `run`, in the project folder `cwd` names (`--cwd`), and back in the folder the run started in
  * after: project work reads and writes files of the project it is pointed at, such as its
- * saved-sites file. A folder that can't be entered throws, before anything is read.
+ * saved-sites file, and reads its environment files as every command entering another folder
+ * does (`readFurtherEnvironment`), so the configuration it evaluates and the database it names are
+ * that project's. A folder that can't be entered throws, before anything is read.
  */
 async function inProject<T>(
   cwd: string | undefined,
@@ -412,6 +418,7 @@ async function inProject<T>(
   if (cwd === undefined || realFolder(cwd) === realFolder(startedIn)) {
     return run();
   }
+  readFurtherEnvironment(cwd);
   process.chdir(cwd);
   try {
     return await run();
