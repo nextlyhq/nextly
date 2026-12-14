@@ -46,11 +46,11 @@ import {
   type LayoutRegion,
   type PagePart,
   type PartChoice,
-  type PartDefault,
   type StoredSiteParts,
 } from "@nextlyhq/blocks-engine";
 
 import {
+  componentIdsOf,
   publishedComponentIds,
   storedPagePartsOf,
 } from "./default-layout/effective-parts";
@@ -303,9 +303,11 @@ async function addPartPages(
           : null
     );
   const choices = read.pages.map(page => ({ page, parts: choicesOf(page) }));
+  // The components to ask about are the ones the binding report asks about,
+  // from the same projection, so the count and the report cannot disagree.
   const asked = new Set<string>();
   for (const { parts } of choices) {
-    for (const id of namedIds(parts, defaults)) asked.add(id);
+    for (const id of componentIdsOf(parts, defaults)) asked.add(id);
   }
   const live = await sources.publishedComponents([...asked]);
   for (const { page, parts } of choices) {
@@ -331,18 +333,6 @@ async function addPartPages(
       reached.pages.add(pageKey(sources.pagesCollection, page.id));
     }
   }
-}
-
-/** The components a page or the site names on its own, to ask about. */
-function namedIds(
-  parts: Readonly<Record<PagePart, PartChoice>>,
-  defaults: Readonly<Record<PagePart, PartDefault>>
-): string[] {
-  return PAGE_PARTS.flatMap(part =>
-    [parts[part], defaults[part]].flatMap(named =>
-      named?.kind === "component" && named.set === undefined ? [named.id] : []
-    )
-  );
 }
 
 function pageKey(collection: string, id: string): string {
