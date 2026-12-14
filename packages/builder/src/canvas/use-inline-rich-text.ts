@@ -248,6 +248,8 @@ interface EditorSession {
   selection?(): FormatSelection | undefined;
   /** A whole passage's headings, lists and quote, where the editor has them. */
   block?(kind: FormatBlockAction): void;
+  /** Take every word format off the selection, where the editor can. */
+  clearFormatting?(): void;
 }
 
 /**
@@ -287,6 +289,10 @@ function formatVerbs(session: EditorSession): FormatSession | null {
     ...(session.block === undefined
       ? {}
       : { block: (kind: FormatBlockAction) => session.block?.(kind) }),
+    // "Clear formatting" likewise, drawn only where the editor can clear.
+    ...(session.clearFormatting === undefined
+      ? {}
+      : { clear: () => session.clearFormatting?.() }),
   };
 }
 

@@ -153,6 +153,8 @@ function standInSession(onSelection: (state: FormatSelection) => void) {
       };
       tell();
     }),
+    // The real editor's "Clear formatting", which the canvas passes through.
+    clearFormatting: vi.fn(),
   };
 }
 
@@ -283,6 +285,7 @@ describe("the bar a Rich text is offered", () => {
       ["B", "Bold"],
       ["I", "Italic"],
       ["Link", "Link"],
+      ["", "Clear formatting"],
       ["H2", "Heading 2"],
       ["H3", "Heading 3"],
       ["", "Bullets"],

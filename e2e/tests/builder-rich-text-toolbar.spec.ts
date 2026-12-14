@@ -35,6 +35,7 @@ const RICH_TEXT_BUTTONS = [
   "Bold",
   "Italic",
   "Link",
+  "Clear formatting",
   "Heading 2",
   "Heading 3",
   "Bullets",
@@ -42,15 +43,8 @@ const RICH_TEXT_BUTTONS = [
   "Quote",
 ];
 
-/**
- * The full editor's buttons: the canvas's, with "Clear formatting" after
- * Link, which the admin's editor offers there.
- */
-const FULL_EDITOR_BUTTONS = [
-  ...RICH_TEXT_BUTTONS.slice(0, 3),
-  "Clear formatting",
-  ...RICH_TEXT_BUTTONS.slice(3),
-];
+/** The full editor's buttons: the same as the canvas's. */
+const FULL_EDITOR_BUTTONS = RICH_TEXT_BUTTONS;
 
 const words = (text: string) => ({
   type: "text",
@@ -267,7 +261,8 @@ test.describe("a Rich text edited on the canvas", () => {
     await page.keyboard.press("Alt+F10");
     const bar = page.getByRole("toolbar", { name: "Text formatting" });
     await expect(bar.getByRole("button", { name: "Bold" })).toBeFocused();
-    for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowRight");
+    // Past Italic, Link and Clear formatting.
+    for (let i = 0; i < 4; i++) await page.keyboard.press("ArrowRight");
     const h2 = bar.getByRole("button", { name: "Heading 2" });
     await expect(h2).toBeFocused();
     // A visible focus ring on the bar's ink.
