@@ -31,6 +31,11 @@
  * stored). Both are optional here because this type is the union the resolver
  * sees, not either authoring surface.
  */
+import {
+  addressSegment,
+  addressSegments,
+} from "../../public-addresses/address-spelling";
+
 import type { PreviewViewportsDeclaration } from "./preview-viewports";
 
 export interface PreviewDeclaration {
@@ -216,7 +221,7 @@ function interpolate(
     if (text === null) return null;
     result = result.replace(
       placeholder,
-      pathFields.has(field) ? encodedPath(text) : encodeURIComponent(text)
+      pathFields.has(field) ? encodedPath(text) : addressSegment(text)
     );
   }
   return result;
@@ -239,9 +244,7 @@ function encodedPath(text: string): string {
     segments.every(
       segment => segment !== "" && segment !== "." && segment !== ".."
     );
-  return isPath
-    ? segments.map(encodeURIComponent).join("/")
-    : encodeURIComponent(text);
+  return isPath ? addressSegments(segments) : addressSegment(text);
 }
 
 /**

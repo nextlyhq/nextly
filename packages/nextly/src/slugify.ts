@@ -258,10 +258,12 @@ function allowedJoiner(chars: readonly string[], at: number): boolean {
 }
 
 /**
- * NFC, Unicode lowercase, NFC again: the spelling every address compares in.
- * Lowercasing can undo composition, so the second NFC is the one that counts.
+ * NFC, Unicode lowercase, NFC again: the spelling every address the rule
+ * makes is in, and the one a requested address is read in where it is not
+ * found as asked. Lowercasing can undo composition, so the second NFC is the
+ * one that counts.
  */
-function folded(value: string): string {
+export function foldAddress(value: string): string {
   return value.normalize("NFC").toLowerCase().normalize("NFC");
 }
 
@@ -295,7 +297,7 @@ function charInAddress(
  * other character dropped, so `docs/install` stays `docsinstall`.
  */
 function unicodeSlug(value: string, from: "title" | "typed"): string {
-  const chars = Array.from(folded(value));
+  const chars = Array.from(foldAddress(value));
   return (
     chars
       .map((_, at) => charInAddress(chars, at, from))

@@ -289,6 +289,8 @@ export {
   listPageNumber,
   listPageOf,
   slugToPath,
+  addressSegment,
+  addressSegments,
   nextlySitemap,
   nextlyRobots,
   confirmedLanguage,
