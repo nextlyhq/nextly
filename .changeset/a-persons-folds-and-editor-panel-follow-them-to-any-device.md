@@ -27,7 +27,6 @@
 "@nextlyhq/module-specifiers": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch
-"@nextlyhq/mcp": patch
 ---
 
 The Content panel's folds follow the person to any device. Folding or opening a group or a heading is kept for them on the server, and drawn folded from the first paint wherever they next sign in. The list, Single or View they last open from the panel is kept for them too, for a later release to open.
