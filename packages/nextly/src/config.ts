@@ -52,7 +52,7 @@ export {
   type SinglePreviewConfig,
 } from "./singles/config/define-single";
 
-// Editorial workflows (@experimental): a workflow defined in code, attached
+// Editorial workflows: a workflow defined in code, attached
 // to collections and Singles with their `workflow` option. Only modules that
 // reach no Node built-in are exported here, so a collection file can import
 // them beside `defineCollection`; the definition hash is computed at boot.
@@ -386,8 +386,10 @@ export {
   drawnSetup,
   isSkippableKind,
   setupAllSet,
+  stepCounted,
   stepFinished,
   talliedSetup,
+  type EmailSetupStep,
   type SampleRoute,
   type SampleRun,
   type SampleSetupStep,
@@ -398,6 +400,8 @@ export {
   type SetupStepKind,
   type SetupStepStatus,
   type SkippableSetupStepKind,
+  type StorageSetupStep,
+  type StyleSetupStep,
 } from "./domains/widgets/setup-steps";
 export type {
   SourcelessWidgetQuery,

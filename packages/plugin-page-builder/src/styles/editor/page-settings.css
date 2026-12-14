@@ -1,0 +1,265 @@
+/*
+ * Page settings: the dialog with its tabs (General, More details, Code), the
+ * share preview, and the page's settings in the right panel when nothing is
+ * selected.
+ *
+ * The dialog carries the builder's tokens, and the right panel sits in the
+ * builder's chrome, so text and lines take the builder's tokens. Surfaces the
+ * builder has no token for (the muted ground, the link blue of a search
+ * result's title) keep the admin's.
+ */
+
+/* Children spaced as a column: a gap below each but the last. */
+.nx-pb-page-settings__section > :not(:last-child) {
+  margin-block: 0 0.5rem;
+}
+
+.nx-pb-page-settings__code > :not(:last-child) {
+  margin-block: 0 1rem;
+}
+
+.nx-pb-page-settings__tab > :not(:last-child) {
+  margin-block: 0 1.5rem;
+}
+
+/* ---------------------------------------------------------------- dialog */
+/*
+ * One height for every tab, so moving between them never resizes it. Site
+ * settings' dialog is drawn the same.
+ */
+.nx-pb-page-settings,
+.nx-pb-site-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  height: min(85vh, 720px);
+  max-width: 680px;
+  padding: 0;
+}
+
+.nx-pb-page-settings__header,
+.nx-pb-site-settings__header {
+  padding-inline: 1.5rem;
+  padding-top: 1.5rem;
+}
+
+.nx-pb-page-settings__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nx-pb-page-settings__tabs {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.nx-pb-page-settings__body,
+.nx-pb-site-settings__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 1.5rem 1.5rem;
+}
+
+.nx-pb-page-settings__body {
+  padding-top: 1rem;
+}
+
+/* Said once at the top while the page takes no edits. */
+.nx-pb-page-settings__read-only {
+  margin-inline: 1.5rem;
+  margin-top: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--nx-builder-border);
+  border-radius: calc(var(--radius) - 2px);
+  background-color: var(--nx-muted);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  color: var(--nx-builder-text-muted);
+}
+
+/* The row of tabs, with "Site settings ▸" apart at its right. */
+.nx-pb-page-settings__tab-row {
+  display: flex;
+  align-items: flex-end;
+  min-width: 0;
+  margin-inline: 1.5rem;
+  margin-top: 0.75rem;
+}
+
+.nx-pb-page-settings__tab-list-box {
+  flex: 1;
+  min-width: 0;
+}
+
+.nx-pb-page-settings__tab-list {
+  justify-content: flex-start;
+}
+
+/* On the same rail as the tabs, so the row reads as one line. */
+.nx-pb-page-settings__site {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  height: 2.5rem;
+  padding-left: 0.75rem;
+  border-bottom: 1px solid var(--nx-builder-border);
+}
+
+/* The line every tab ends with, and the way to the document's form. */
+.nx-pb-page-settings__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  padding: 0.75rem 1.5rem;
+  border-top: 1px solid var(--nx-builder-border);
+}
+
+.nx-pb-page-settings__form-link {
+  height: auto;
+  margin-left: auto;
+  padding-inline: 0;
+}
+
+/* ------------------------------------------------------------- General */
+.nx-pb-page-settings__home {
+  padding-top: 0.75rem;
+}
+
+.nx-pb-page-settings__home-address {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding-top: 0.25rem;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+}
+
+.nx-pb-page-settings__home-line {
+  padding-top: 0.25rem;
+}
+
+/* A button and the line saying what it did, side by side. */
+.nx-pb-page-settings__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+/* -------------------------------------------------------- More details */
+/* Another field the builder edits, with its way in. */
+.nx-pb-page-settings__editor-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--nx-builder-border);
+  border-radius: calc(var(--radius) - 2px);
+}
+
+/* ------------------------------------------------------- share preview */
+.nx-pb-share-card {
+  max-width: 420px;
+  overflow: hidden;
+  border: 1px solid var(--nx-builder-border);
+  border-radius: calc(var(--radius) - 2px);
+}
+
+.nx-pb-share-card__image {
+  width: 100%;
+  height: 10rem;
+  border-bottom: 1px solid var(--nx-builder-border);
+  object-fit: cover;
+}
+
+/* Where the image is named rather than shown. */
+.nx-pb-share-card__no-image {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 10rem;
+  border-bottom: 1px solid var(--nx-builder-border);
+  background-color: var(--nx-muted);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
+  color: var(--nx-builder-text-muted);
+}
+
+.nx-pb-share-card__caption {
+  display: grid;
+  gap: 0.125rem;
+  padding: 0.625rem 0.75rem;
+}
+
+.nx-pb-share-card__description {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* ------------------------------------------- the right panel's settings */
+.nx-pb-doc-settings__all {
+  justify-content: center;
+  width: 100%;
+}
+
+.nx-pb-doc-settings__address {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.nx-pb-doc-settings__slug {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+}
+
+.nx-pb-doc-settings__home-address {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  font-size: 13px;
+}
+
+.nx-pb-doc-settings__copy {
+  flex-shrink: 0;
+}
+
+/* What a search result would show: the address over the title. */
+.nx-pb-doc-settings__result {
+  min-width: 0;
+  padding: 0.5rem 0.625rem;
+  border: 1px solid var(--nx-builder-border);
+  border-radius: calc(var(--radius) - 2px);
+}
+
+.nx-pb-doc-settings__result-address,
+.nx-pb-doc-settings__result-title {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nx-pb-doc-settings__result-address {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--nx-builder-text-muted);
+}
+
+.nx-pb-doc-settings__result-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--nx-info-text);
+}

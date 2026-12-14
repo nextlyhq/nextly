@@ -146,6 +146,34 @@ no place for, or one that isn't text, stops the app at start-up with the option 
 Words a form's author wrote (a placeholder, an Other choice's words, the button, the
 confirmation message) always come first, in each language the form is written in.
 
+#### Changing the words in the admin
+
+Authors change the same words without code, in **Forms → Visitor words**. The screen lists
+every word under where visitors meet it, each box showing its default as its placeholder:
+the developer's word from the `words` option where there is one (marked "Set in code"),
+otherwise the plugin's. Type in a box to change the word, or leave it empty (**Use default**)
+to keep the default. Where the site has more than one language, the header's **Words in**
+select switches language; each language is saved on its own, and switching with unsaved
+changes asks first, as does leaving the screen. A save reaches every page that shows a form on its next view, with no
+redeploy.
+
+For each word, a visitor reads the first of: the word saved on the screen for the page's
+language, then the `words` option's, then the plugin's, then English, each looked up by the
+exact language code and then its base language. A word saved for one language is never shown
+in another.
+
+A word for a number of picks must keep its placeholders: "Choose `{min}` to `{max}`." can't
+be saved without `{max}`, and the screen says so beside the box. A placeholder the word has
+no number for, such as `{count}`, is refused too, and a word is at most 200 characters.
+
+The screen and its route need the **Change the words visitors see on forms** permission
+(`edit-form-words`), which the built-in Admin role holds; grant it to other roles on the Roles
+screen. The words are kept in the plugin's hidden `form-visitor-words` Single, which only the
+screen writes. Existing installations receive it through their migrations: run
+`nextly migrate:create` and then `nextly migrate` (or `nextly db:sync` in development). Until
+then, forms show the `words` option's and the plugin's words, and the server log says the
+migration is waiting.
+
 ### Collection Overrides
 
 You can add custom fields to the Forms or Submissions collections, or restrict access control.
@@ -849,6 +877,23 @@ const fb = formBuilder({
   },
 });
 ```
+
+## Tell people in the Inbox
+
+A form can also tell people about each new submission in their [Inbox](/docs/notices). Choose them in the form's **Settings › After someone submits › Tell in the Inbox**: search by name or email and add up to 25 people. No one is chosen by default.
+
+Each person chosen gets an item under **For you**, linked to the form's submissions in the **Submissions** list. Unread items of one form are grouped: "New submission on Contact form", then "3 new submissions on Contact form". An item names the form only, never what the visitor sent. It is added once the submission is stored, and a submission marked as spam adds none.
+
+Some people are never told, even when chosen:
+
+- people who may not read the form's submissions, including anyone your own `formSubmissionOverrides.access.read` rule refuses. A person it refuses later stops seeing the items they already have.
+- the person who sent the submission, when the server knows who they are: they were signed in, and the form was sent from a page of your own site. A submission posted from another site, or with no `Origin` header, is taken as a visitor's, so everyone chosen is told, the sender included.
+
+The item shows in the app only. Each person can turn its email on in their [Notification settings](/docs/notices#notification-settings), where it is listed under this plugin's name as **New form submissions**. This is separate from the form's [notification emails](#email-notifications), which are unchanged.
+
+Choosing people needs permission to see users. Someone who may edit forms but not see users sees how many people are chosen, and can't change them, in the admin or through the API: a save of theirs keeps the list as it was.
+
+When a form is deleted, its items stay in each Inbox, shown as gone.
 
 ## Spam Protection
 

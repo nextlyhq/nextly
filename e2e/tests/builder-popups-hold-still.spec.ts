@@ -41,7 +41,11 @@ import { test } from "./support/test";
 
 // The homepage Single is reseeded, and the site's text styles are changed
 // and put back.
-test.describe.configure({ lock: [LOCK.homepage, LOCK.siteStyle] });
+// The starter header's links are waited for on the canvas, and specs
+// editing headers swap the site default for a while: its lock as well.
+test.describe.configure({
+  lock: [LOCK.homepage, LOCK.siteStyle, LOCK.siteDefaultLayout],
+});
 
 const WINDOW = { width: 1568, height: 737 };
 const SITE_STYLE = "/admin/api/singles/site-style";
@@ -165,10 +169,11 @@ async function holdsThrough(
   // Asked first: setting up may itself add or take away a row, and the
   // baseline below is what the change is measured from.
   const { pointer, change } = await using(popup);
+  const contentHeight = () => popup.evaluate(element => element.scrollHeight);
   await settled(page);
   const side = await popup.getAttribute("data-nx-popup-side");
   const before = await boxOf(popup);
-  const height = await popup.evaluate(element => element.scrollHeight);
+  const height = await contentHeight();
   // Scrolled into view first: Playwright scrolls a control into view before
   // it acts on it, which would move it inside a popup that scrolls.
   await pointer.scrollIntoViewIfNeeded();
@@ -176,9 +181,7 @@ async function holdsThrough(
   const at = await boxOf(pointer);
   await change();
   await settled(page);
-  await expect
-    .poll(() => popup.evaluate(element => element.scrollHeight))
-    .not.toBe(height);
+  await expect.poll(contentHeight).not.toBe(height);
   await settled(page);
 
   const after = await boxOf(popup);
@@ -607,6 +610,14 @@ test.describe("a builder popup holds still while its content changes", () => {
         };
       },
     });
+    // Opened low, the popup is held to its room: the presets above the
+    // number kept their height, and the popup scrolls as a whole, so what
+    // the refusal pushed below its edge is reached by scrolling it.
+    const apply = page
+      .getByRole("dialog", { name: "Padding bottom" })
+      .getByRole("radio", { name: "All sides" });
+    await apply.scrollIntoViewIfNeeded();
+    await expect(apply).toBeInViewport();
   });
 
   test("the add picker, as its search narrows the blocks", async ({ page }) => {

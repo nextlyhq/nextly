@@ -12,7 +12,7 @@
  */
 import { expect, type Page } from "@playwright/test";
 
-import { test } from "./support/test";
+import { includingHidden, test } from "./support/test";
 import { gotoAdmin } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
 
@@ -167,4 +167,163 @@ test.describe("a past version in the editor", () => {
     await bar.getByRole("button", { name: "Back to current" }).click();
     await expect(bar).toHaveCount(0);
   });
+
+  for (const [width, height] of [
+    [1440, 900],
+    [390, 844],
+  ] as const) {
+    test(`at ${width}px: the first change is in view, with nothing of the live document above it`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height });
+      const id = await noteWithTwoVersions(page);
+      // The same locator, with History open and no version chosen: the live
+      // document's id line is there, so its absence below is the version's
+      // doing and not a locator that finds nothing.
+      await gotoAdmin(page, `/collections/history-notes/${id}?history=1`);
+      const rows = page.getByRole("button", { name: /Version \d+/ });
+      await expect(rows.first()).toBeVisible({ timeout: 30_000 });
+      const idLine = includingHidden(page).getByText("ID:", { exact: true });
+      await expect(idLine).toHaveCount(1);
+      await rows.first().click();
+      await expect(
+        page.getByRole("region", { name: "Comparison" })
+      ).toBeVisible({ timeout: 30_000 });
+
+      // The live title, its address and its id line step aside.
+      await expect(
+        page.getByRole("textbox", { name: "Title", exact: true })
+      ).toHaveCount(0);
+      await expect(idLine).toHaveCount(0);
+      // The first change is on screen without scrolling.
+      const first = page.getByRole("region", { name: /, changed$/ }).first();
+      await expect(first).toBeVisible();
+      const box = await first.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.y).toBeLessThan(height);
+      // The version says what it was, not what the document is now.
+      await expect(
+        page.getByRole("region", { name: "Comparison" }).getByText(/· v\d+$/)
+      ).toBeVisible();
+    });
+  }
+
+  for (const width of [1024, 1440]) {
+    test(`at ${width}px with History open: History keeps its word and shows as pressed`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      const id = await noteWithTwoVersions(page);
+      await gotoAdmin(page, `/collections/history-notes/${id}?history=1`);
+
+      const history = page
+        .getByRole("banner")
+        .getByRole("button", { name: "History" });
+      await expect(history).toBeVisible({ timeout: 30_000 });
+      await expect(history).toHaveAttribute("aria-pressed", "true");
+      // The word itself is shown, not only spoken.
+      await expect(history.getByText("History", { exact: true })).toBeVisible();
+    });
+  }
+
+  test("at 1024px with History open: a 60-character title shows in full, and the trail carries it whole", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1024, height: 900 });
+    const title =
+      "A title written long enough to be cut in the top bar's trail";
+    expect(title.length).toBe(60);
+    const created = await page.request.post(ENTRIES, {
+      data: { title, summary: "a summary" },
+    });
+    expect(created.ok(), await created.text()).toBe(true);
+    const { item } = (await created.json()) as { item: { id: string } };
+
+    await gotoAdmin(page, `/collections/history-notes/${item.id}?history=1`);
+    const field = page.getByRole("textbox", { name: "Title", exact: true });
+    await expect(field).toHaveValue(title, { timeout: 30_000 });
+    // In full below the top row: nothing of it scrolled out of the box.
+    expect(
+      await field.evaluate(
+        element => element.scrollWidth <= element.clientWidth + 1
+      )
+    ).toBe(true);
+    // The trail's last item may be cut on screen; what it holds is whole.
+    await expect(
+      page
+        .getByRole("navigation", { name: "Breadcrumb" })
+        .locator('[aria-current="page"]')
+    ).toHaveText(title);
+  });
+
+  test("compares with another baseline in place, and a reload keeps it", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const id = await notePublishedThenDrafted(page);
+    // The first draft, version 2: against the version before it, the summary
+    // alone changed.
+    await gotoAdmin(page, `/collections/history-notes/${id}?history=1`);
+    const second = page.getByRole("button", { name: /Version 2\b/ });
+    await expect(second).toBeVisible({ timeout: 30_000 });
+    await second.click();
+    const bar = page.getByRole("region", { name: "Comparison" });
+    await expect(bar).toBeVisible({ timeout: 30_000 });
+    const picker = bar.getByRole("combobox", { name: "Compared with" });
+    await expect(picker).toHaveText(/The version before it \(default\)/);
+    await expect.poll(() => changedFields(page)).toEqual(["Summary"]);
+
+    // Against the current draft, version 3, it is the details that differ:
+    // both drafts hold the same summary.
+    await picker.click();
+    await page.getByRole("option", { name: "Current draft" }).click();
+    await expect(page).toHaveURL(/compare=draft/);
+    await expect(picker).toHaveText(/Current draft/);
+    await expect.poll(() => changedFields(page)).toEqual(["Details"]);
+    await expect(bar.getByText(/^1 of \d+ fields changed$/)).toBeVisible();
+    await expect(bar.getByText("Change 1 of 1")).toBeVisible();
+    await expectNoAxeViolations(page, { include: "main" });
+
+    // A reload, or the address copied to a new tab, keeps the baseline.
+    await page.reload();
+    const reloaded = page.getByRole("region", { name: "Comparison" });
+    await expect(reloaded).toBeVisible({ timeout: 30_000 });
+    await expect(
+      reloaded.getByRole("combobox", { name: "Compared with" })
+    ).toHaveText(/Current draft/);
+    await expect.poll(() => changedFields(page)).toEqual(["Details"]);
+  });
 });
+
+/**
+ * A note published once (version 1), then saved twice with the status
+ * "draft": a note keeps no pending changes, so the first of those withdraws
+ * it. Version 2 changes the summary; version 3, the current draft, the
+ * group's subtitle.
+ */
+async function notePublishedThenDrafted(page: Page): Promise<string> {
+  const stamp = Date.now();
+  const created = await page.request.post(ENTRIES, {
+    data: {
+      title: `Baseline note ${stamp}`,
+      summary: "as published",
+      details: { subtitle: "published subtitle", byline: "Ana" },
+      status: "published",
+    },
+  });
+  expect(created.ok(), await created.text()).toBe(true);
+  const { item } = (await created.json()) as { item: { id: string } };
+  for (const data of [
+    { summary: "first draft" },
+    {
+      summary: "first draft",
+      details: { subtitle: "drafted subtitle", byline: "Ana" },
+    },
+  ]) {
+    const saved = await page.request.patch(`${ENTRIES}/${item.id}`, {
+      data: { ...data, status: "draft", _overwrite: true },
+    });
+    expect(saved.ok(), await saved.text()).toBe(true);
+  }
+  return item.id;
+}

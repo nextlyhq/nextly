@@ -39,6 +39,12 @@ export interface Notice {
   doneAt: string | null;
   /** The group this row stands for and how many items it holds, or `null` for one alone. */
   group: { key: string; count: number } | null;
+  /**
+   * The plugin its kind comes from, by its name and the label the admin
+   * gives it; `null` for one of core's. Absent from a server that predates
+   * plugins' kinds, which reads as core's.
+   */
+  source?: { plugin: string; label: string } | null;
 }
 
 /** A page of notices, newest first. */

@@ -1281,6 +1281,13 @@ export interface FormSettings {
   internalNote?: string;
 
   /**
+   * The ids of the admin users told in their Inbox about each new submission
+   * to this form. Empty, or absent, tells no one. Read only by the form's
+   * editors.
+   */
+  inboxRecipients?: string[];
+
+  /**
    * Per-form honeypot override. Unset inherits the plugin's
    * `spamProtection.honeypot`; the form wins where set.
    */

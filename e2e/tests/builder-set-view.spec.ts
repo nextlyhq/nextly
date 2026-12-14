@@ -341,7 +341,10 @@ test("the header is selected and edited in place, as on a page", async ({
   await expect(card).toContainText("To use a different header in this set");
   await card.getByRole("button", { name: "Edit header" }).click();
   const bar = page.locator(".nx-region-bar");
-  await expect(bar).toContainText(/^Editing the site header · changes show on/);
+  // Named for its set, which is not the site default.
+  await expect(bar).toContainText(
+    new RegExp(`^Editing the ${SET} header · changes show on`)
+  );
   await bar.getByRole("button", { name: "Done" }).click();
   await expect(bar).toHaveCount(0);
   // "its settings" goes back to the set's settings.

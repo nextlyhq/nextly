@@ -167,16 +167,22 @@ test("on a site not counted yet, a new variable is removed in one press", async 
   test.setTimeout(180_000);
   found = { tokens: await storedTokens(page) };
   // The usage read as a site whose pages have not been counted answers it:
-  // nothing counted whole, so every zero is a floor.
+  // nothing counted whole, so every zero is a floor, and the count still to
+  // come (`counting`), where a floor no count will ever lift says false.
   await page.route("**/variables/usage?**", async route => {
     try {
       const response = await route.fetch();
       const body = (await response.json()) as {
         whole: boolean;
+        counting?: boolean;
         variables: Record<string, Record<string, unknown>>;
       };
       body.whole = false;
-      for (const reach of Object.values(body.variables)) reach.complete = false;
+      body.counting = true;
+      for (const reach of Object.values(body.variables)) {
+        reach.complete = false;
+        reach.counting = true;
+      }
       await route.fulfill({ response, json: body });
     } catch {
       await route.abort();

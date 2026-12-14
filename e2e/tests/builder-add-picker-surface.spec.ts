@@ -153,7 +153,11 @@ test.describe("the Add picker and tiles", () => {
       .poll(async () => Math.round((await panel.boundingBox())?.width ?? 0))
       .toBeLessThanOrEqual(240);
 
-    const labels = page.locator(".nx-insert-panel__label");
+    // The blocks' names: the site's components sit in the panel too, named
+    // by other specs with run stamps, one long word a tile must break.
+    const labels = page.locator(
+      '.nx-insert-panel [data-kind="block"] .nx-insert-panel__label'
+    );
     // The control: the names are there, "Table of contents" among them.
     await expect(labels.first()).toBeVisible();
     expect(await labels.count()).toBeGreaterThan(10);

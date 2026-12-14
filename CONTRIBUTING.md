@@ -39,13 +39,13 @@ We don't yet have a formal RFC process; significant proposals are discussed in G
 
 ### Prerequisites
 
-- Node.js `^22.12.0 || >=24.0.0` (Node 24 LTS recommended, and
-  pinned at 24.22.1 in `.nvmrc` — `nvm use` picks it up). The ranges are
+- Node.js `^22.22.2 || ^24.15.0 || >=26.0.0` (Node 24 LTS recommended, and
+  pinned at 24.24.0 in `.nvmrc` — `nvm use` picks it up). The ranges are
   disjoint on purpose: they mirror what the test environment supports, so the
-  23.x line is excluded rather than merely untested, and Node 20 is not
-  supported. That range is what the PUBLISHED packages support; 24.22.1 is
+  23.x and 25.x lines are excluded rather than merely untested, and Node 20 is
+  not supported. That range is what the PUBLISHED packages support; 24.24.0 is
   what contributors and CI run, and the two move independently.
-- pnpm 12.5.1, pinned as `packageManager` in `package.json`. Do not install a
+- pnpm 12.29.0, pinned as `packageManager` in `package.json`. Do not install a
   pnpm yourself: `corepack enable` once, and every `pnpm` in the repo resolves
   to the pinned version. pnpm 10+ also self-corrects to it. Settings live in
   `pnpm-workspace.yaml`, since pnpm reads only auth and registry settings from
@@ -69,6 +69,8 @@ pnpm dev:app
 ```
 
 That is it. `pnpm dev:app` runs pre-flight checks, syncs the SQLite schema, seeds a small demo dataset (1 super-admin, 5 posts, 2 categories, 3 tags, 2 media), then spawns `next dev`. First request to `/admin` issues a session cookie automatically (devAutoLogin), so no login form, no setup wizard. Wall-clock time on a stock machine: roughly one minute from clone to logged-in dashboard.
+
+Anonymous usage data from any build of this repository, however it is started, goes to Nextly's test project, never to production: only a published release, stamped by its publish step (`scripts/release/stamp-usage-build.mjs`), sends to production. The scripts under `scripts/` that start the playground or a CLI also set `NEXTLY_TELEMETRY_PROJECT=test` (`scripts/usage-data-test-project.mjs`), so working on Nextly never counts as a real install.
 
 The dev super-admin is `dev@nextly.local` / `DevPassword123!` if you ever need to log in by hand.
 

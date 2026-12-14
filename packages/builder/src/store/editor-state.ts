@@ -64,6 +64,12 @@ import {
   type BlockSelection,
   type SelectionMode,
 } from "../canvas/selection";
+import { applyOps, type BuilderOp } from "../op-vocabulary";
+import {
+  compositionRefusal,
+  type CompositionRefusal,
+} from "../panels/add/inserter";
+
 import {
   useEditorAsks,
   type AskedSetting,
@@ -80,6 +86,7 @@ import {
   useSeededHistory,
   type EditorStateKeeping,
 } from "./editor-keeping";
+import type { EditorSteps } from "./joined-steps";
 import { keptLockAnswers } from "./kept-lock-answers";
 import {
   layersLockRefusalFor,
@@ -90,11 +97,6 @@ import {
 } from "./lock-refusal";
 import { hostLocksOf, lockSourcesOf, useLockDefinitions } from "./lock-sources";
 import { refusalAnnouncement } from "./move-refusal";
-import { applyOps, type BuilderOp } from "../op-vocabulary";
-import {
-  compositionRefusal,
-  type CompositionRefusal,
-} from "../panels/add/inserter";
 import {
   insteadThrough,
   type ApplyGroup,
@@ -104,7 +106,7 @@ import {
 // The history's bound, exported here since this is where it was always read.
 export { MAX_HISTORY } from "./editor-history";
 
-export interface EditorState {
+export interface EditorState extends EditorSteps {
   /** The document as it currently stands. */
   document: BlockDocument;
   /** The selected node's id, or null when nothing is selected. */
@@ -323,6 +325,7 @@ export function useDocumentView(
         redo: editor.redo,
         recordStep: editor.recordStep,
         cancelTyping: editor.cancelTyping,
+        steps: editor.steps,
         canUndo: editor.canUndo,
         canRedo: editor.canRedo,
         limits: editor.limits,
@@ -351,6 +354,7 @@ export function useDocumentView(
       editor.redo,
       editor.recordStep,
       editor.cancelTyping,
+      editor.steps,
       editor.canUndo,
       editor.canRedo,
       editor.limits,
@@ -1468,6 +1472,7 @@ function useDocumentState({
       redo,
       recordStep,
       cancelTyping,
+      steps: history.steps,
       canUndo: depths.undo > 0,
       canRedo: depths.redo > 0,
       limits,
@@ -1487,6 +1492,7 @@ function useDocumentState({
       redo,
       recordStep,
       cancelTyping,
+      history.steps,
       depths,
       limits,
     ]

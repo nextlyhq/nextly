@@ -147,7 +147,7 @@ describe("runs the old rules left out are counted", () => {
     session.capture("command_run", {
       command: "schema pull",
       alias: false,
-      role: "local",
+      environment: "local",
     });
     return { session, recorder };
   }

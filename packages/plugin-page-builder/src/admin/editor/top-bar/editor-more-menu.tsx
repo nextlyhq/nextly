@@ -63,15 +63,15 @@ export function EditorMoreMenu({
           variant="outline"
           // A square at the editor's control height, as the bar's other
           // icon buttons are.
-          className="w-[var(--nx-builder-control-height)] px-0"
+          className="nx-pb-top-bar__icon-button"
           aria-label={MORE_ACTIONS}
           title={MORE_ACTIONS}
           data-builder-more=""
         >
-          <MoreHorizontal className="size-4" aria-hidden="true" />
+          <MoreHorizontal className="nx-pb-setting__icon" aria-hidden="true" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56">
+      <DropdownMenuContent align="end" className="nx-pb-more-menu">
         {onOpenAsForm === undefined ? null : (
           <DropdownMenuItem onSelect={onOpenAsForm}>
             {OPEN_AS_FORM}

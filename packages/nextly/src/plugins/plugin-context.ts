@@ -26,6 +26,10 @@ import type { PluginAuthApi } from "../auth/plugin-auth-api";
 import { runAsPrincipal } from "../auth/principal-scope";
 import type { CollectionConfig } from "../collections/config/define-collection";
 import type { NextlyServiceConfig } from "../di/register";
+import {
+  registrationMode,
+  type RegistrationMode,
+} from "../di/registration-mode";
 import type { CollectionRegistryService } from "../domains/collections/services/collection-registry-service";
 import { collectionFields } from "../domains/collections/services/collection-utils";
 import type { StoredReads } from "../domains/collections/services/stored-field-read";
@@ -41,6 +45,18 @@ import {
   useRecipientDigester,
 } from "../domains/email/queued-send-changes";
 import { pluginKeyScope, scopedSender } from "../domains/email/send-claims";
+import type {
+  BulkSendDeclaration,
+  BulkSendDecision,
+} from "../domains/environments/bulk-sends/declare";
+import {
+  registerBulkSendKind,
+  registerHeldKind,
+  type BulkSendHandlers,
+  type HeldKindDeclaration,
+} from "../domains/environments/bulk-sends/registry";
+import type { DeclaringMeta } from "../domains/environments/bulk-sends/store";
+import type { SiteEnvironment } from "../domains/environments/environments";
 import type { FieldGroupRegistryService } from "../domains/field-groups/services/field-group-registry-service";
 import type { JobRegistry } from "../domains/jobs/job-registry";
 import type { JobsPassDatabase } from "../domains/jobs/jobs-runner";
@@ -96,6 +112,7 @@ import type { OpenTransactionProbe } from "../shared/lib/open-transaction";
 import { runInPluginTransaction } from "../shared/lib/plugin-transaction-scope";
 import {
   type AfterCommitAdapter,
+  adapterAfterCommit,
   afterCommit as holdUntilCommit,
   runAdapterTransaction,
 } from "../shared/lib/run-adapter-transaction";
@@ -137,6 +154,7 @@ import {
   type PluginJobsNamespace,
 } from "./jobs/plugin-jobs";
 import { createPluginLimits } from "./limits/plugin-limits";
+import { CORE_SECRETS_OWNER } from "./permissions/collect-permissions";
 import { createPluginAudit } from "./plugin-audit-provider";
 import { getPluginAuthApi, getPluginAuthApiFor } from "./plugin-auth-provider";
 import { createPluginCache, type PluginCacheApi } from "./plugin-cache";
@@ -145,6 +163,7 @@ import { type PluginConfig, pluginConfigView } from "./plugin-config-view";
 import {
   bootNameOf,
   NO_PLUGIN_GRANTS,
+  privateHostsFor,
   type PluginGrants,
 } from "./plugin-consent";
 import { currentDependencies } from "./plugin-dependencies";
@@ -155,6 +174,7 @@ import {
   type PluginFilesApi,
 } from "./plugin-files";
 import { mediaForPlugin, type PluginMediaService } from "./plugin-media";
+import { pluginNoticesOf, type PluginNoticesApi } from "./plugin-notices";
 import {
   pluginPublicAddresses,
   type PluginPublicAddresses,
@@ -163,9 +183,11 @@ import { createPluginSettings } from "./plugin-settings-provider";
 import { toPluginSingleRecord, wrapSinglesForPlugin } from "./plugin-singles";
 import type { PluginSinglesService } from "./plugin-singles";
 import { isInPluginNamespace } from "./plugin-slug";
+import { usersForPlugin, type PluginUserService } from "./plugin-users";
 import {
-  PLUGIN_VERSIONS_READS,
+  pluginVersionReads,
   pluginVersionWrites,
+  type PluginVersionReads,
   type PluginVersionWrites,
 } from "./plugin-versions";
 import {
@@ -638,8 +660,11 @@ export interface PluginActionRegistry {
  *
  *     // Register hooks
  *     nextly.hooks.on('beforeCreate', 'posts', async (context) => {
- *       // Validate that author exists
- *       const author = await users.findById(context.data.authorId, {});
+ *       // Validate that author exists, read as the plugin itself: a call
+ *       // naming nobody is a signed-out visitor's, and is refused.
+ *       const author = await users.findById(context.data.authorId, {
+ *         as: 'system',
+ *       });
  *       if (!author) {
  *         // A NextlyError, not a plain one: a plain Error reads as a crash and
  *         // its message is replaced before the caller sees it.
@@ -664,20 +689,6 @@ export interface PluginActionRegistry {
  * so a plugin is handed a facade of these methods (`methodFacade`) and
  * nothing else.
  */
-const PLUGIN_USER_METHODS = [
-  "create",
-  "findById",
-  "listUsersByIds",
-  "findByEmail",
-  "listUsers",
-  "update",
-  "delete",
-  "authenticate",
-  "changePassword",
-  "hasPassword",
-  "updateProfile",
-] as const satisfies readonly (keyof UserService)[];
-
 const PLUGIN_EMAIL_METHODS = [
   "send",
   "sendWithTemplate",
@@ -691,10 +702,7 @@ const PLUGIN_EMAIL_METHODS = [
 ] as const satisfies readonly (keyof EmailService)[];
 
 /** @experimental `ctx.services.users`: the plugin view of the user service. */
-export type PluginUserService = Pick<
-  UserService,
-  (typeof PLUGIN_USER_METHODS)[number]
->;
+export type { PluginUserService } from "./plugin-users";
 /** @experimental `ctx.services.media`. */
 export type { PluginMediaService } from "./plugin-media";
 // `ctx.files` and what its calls take and answer, under the names the
@@ -752,16 +760,14 @@ export type QueuedEmailChangeHandler = (
   context: { db: PluginTransaction; transaction: PluginCollectionTransaction }
 ) => void | Promise<void>;
 /** `ctx.services.versions`. */
-export type PluginVersionsService = Pick<
-  VersionsService,
-  (typeof PLUGIN_VERSIONS_READS)[number]
-> &
+export type PluginVersionsService = PluginVersionReads &
   PluginVersionWrites & {
     /**
      * A subject's content events (a document's or a release's),
      * filtered by kind and part, newest first, as `{ items, meta }`; the next
-     * page passes the last item's id as `before`. Runs as the system unless
-     * `opts` names a user (`as: "user"`), who is then judged as REST judges them.
+     * page passes the last item's id as `before`. Checked: as the user `opts`
+     * names (`as: "user"`), judged as REST judges them, or as a visitor when it
+     * names nobody; `as: "system"` runs as the system.
      */
     listEvents(
       subject: ContentEventSubject,
@@ -863,6 +869,68 @@ function readEventsAs(
   });
 }
 
+/**
+ * @experimental What `ctx.site.read()` answers. Frozen.
+ */
+export interface PluginSiteReading {
+  /** The site's one environment, decided at start from its deploy. */
+  readonly environment: SiteEnvironment;
+  /**
+   * Whether the site started held: its deploy and its database's stamp
+   * disagree (a copied database), or `NEXTLY_ENV` holds no environment. A held
+   * site keeps its outgoing sends waiting until a person says what it is.
+   */
+  readonly held: boolean;
+}
+
+/**
+ * @experimental A plugin's bulk and scheduled sends (`ctx.site.bulkSends`): a
+ * send to many people, or one scheduled for later (a newsletter, a campaign),
+ * held unsent while the site is not production or is held, and listed in
+ * Settings › Environments until a person releases or discards it.
+ */
+export interface PluginBulkSends {
+  /**
+   * Declare what releasing and discarding this plugin's held sends of `kind`
+   * does, and what one is called. Call it when the plugin starts, before
+   * declaring a send of that kind. `release` sends it now through core's
+   * email (`ctx.services.email`), which follows the site's email rule; it
+   * must send, never declare the send again.
+   */
+  handle(kind: string, handlers: BulkSendHandlers): void;
+  /**
+   * Ask before a bulk or scheduled send. `{ held: false }`: the site is
+   * production and not held, so send it now. `{ held: true, id }`: it is
+   * held, and nothing is to be sent; a person's Release later calls the
+   * kind's `release`. Declaring the same `ref` again holds it once, and a
+   * send already held stays held, for a person to release, even once the
+   * site sends normally.
+   */
+  declare(send: BulkSendDeclaration): Promise<BulkSendDecision>;
+}
+
+/**
+ * @experimental The read-only `site` view of the plugin context.
+ */
+export interface PluginSiteView {
+  /**
+   * The site's environment and whether it is held: decided once, at the first ask
+   * after the database connects, and the same answer at every later one. A
+   * promise because a plugin's `init` can run before the start decides it;
+   * asking then decides it.
+   */
+  read(): Promise<PluginSiteReading>;
+  /** This plugin's bulk and scheduled sends, held outside production. */
+  readonly bulkSends: PluginBulkSends;
+  /**
+   * Declare a kind of outgoing side effect this plugin holds itself while the
+   * site is held (a search ping), so what waits counts it beside core's own:
+   * the held banner and Settings › Environments. The plugin keeps what it
+   * holds in its own package; `count` answers how many wait now.
+   */
+  declareHeld(kind: string, held: HeldKindDeclaration): void;
+}
+
 export interface PluginContext {
   /**
    * @public Core services with full TypeScript autocomplete — the managed,
@@ -876,7 +944,8 @@ export interface PluginContext {
   services: {
     /**
      * Collection service for CRUD on dynamic collections. Access methods accept
-     * `ServiceOpts` (`as`/`user`) — secure-by-default; no-user runs as system.
+     * `ServiceOpts` (`as`/`user`): checked by default, as the user named or a
+     * visitor when none is; `as: "system"` runs as the system.
      */
     collections: PluginCollectionService;
     /**
@@ -989,6 +1058,15 @@ export interface PluginContext {
   logger: Logger;
 
   /**
+   * @experimental The site this plugin runs in: its environment and whether it is
+   * held, to read and never to set. A plugin with outgoing side effects of its
+   * own (search pings, a newsletter) holds them outside `production` and while
+   * the site is held; email sent through core's email service follows core's
+   * rules without the plugin asking.
+   */
+  site: PluginSiteView;
+
+  /**
    * @public Post-commit, observe-only, best-effort event bus.
    * Use a hook to modify/abort; use an event to react/notify.
    *
@@ -1005,6 +1083,13 @@ export interface PluginContext {
    * e.g. "0.0.2-alpha.21".
    */
   nextlyVersion: string;
+
+  /**
+   * @experimental How this start began (`RegistrationMode`): `plan-only` for a dry run, which
+   * must change nothing, so a plugin's `init` can skip writes of its own; `full` otherwise. Read
+   * only. Left out by a context made outside a start.
+   */
+  readonly startMode?: RegistrationMode;
 
   /**
    * @experimental Resolved names for this plugin's own entities. Read
@@ -1113,6 +1198,13 @@ export interface PluginContext {
    * stored would be the worse outcome.
    */
   audit?: PluginAuditApi;
+
+  /**
+   * @experimental Recording and fixing this plugin's own Inbox items.
+   *
+   * Present only when the plugin declares `contributes.notices`.
+   */
+  notices?: PluginNoticesApi;
 
   /**
    * @experimental Storing, reading and deleting files in this plugin's own
@@ -1534,6 +1626,14 @@ export interface PluginDefinition<W extends AnyWidget = AnyWidget> {
    * wired.
    */
   enabled?: boolean;
+
+  /**
+   * @experimental That this plugin sends email, and why, in a few words a
+   * site's owner reads in the setup card's email step ("your forms need it").
+   * Its package declaration says the same (`sendsEmail`), and the declaration
+   * check compares the two.
+   */
+  sendsEmail?: { reason: string };
 
   /**
    * @experimental What this plugin may do beyond its own tables and routes.
@@ -2456,6 +2556,124 @@ function fieldsBySlug<R extends { slug: string }, F>(
   return new Map(records.map(record => [record.slug, fieldsOf(record)]));
 }
 
+/** The owner core's own declarations are kept under, in a context with no plugin. */
+const CORE_SENDS_OWNER = "nextly";
+
+/** The longest name a kind of held send or side effect may have. */
+const MAX_HELD_KIND = 64;
+
+/** `words`, checked: what a held kind is called, one and many, each with text in it. */
+function heldWordsOf(words: unknown, what: string): void {
+  const ok =
+    typeof words === "object" &&
+    words !== null &&
+    ["one", "other"].every(key => {
+      const value = (words as Record<string, unknown>)[key];
+      return typeof value === "string" && value.trim() !== "";
+    });
+  if (!ok) {
+    throw NextlyError.invalidInput({
+      message: `${what} needs \`words\`: what one is called and what many are, such as { one: "newsletter", other: "newsletters" }.`,
+    });
+  }
+}
+
+/** `kind`, checked: a name with text in it, of at most 64 characters. */
+function heldKindOf(kind: unknown, what: string): string {
+  if (
+    typeof kind !== "string" ||
+    kind.trim() === "" ||
+    kind.length > MAX_HELD_KIND
+  ) {
+    throw NextlyError.invalidInput({
+      message: `${what} needs a kind: a name of 1 to ${MAX_HELD_KIND} characters.`,
+    });
+  }
+  return kind.trim();
+}
+
+/**
+ * The context's `site` view: the environment service's answer, narrowed to
+ * what a plugin reads and frozen, so a plugin can neither set the environment
+ * nor change
+ * the answer another reader gets. The service is loaded on the first read,
+ * so a context that never asks does not load it.
+ *
+ * What the plugin declares about the sends it holds is kept under its name
+ * (`owner`), and taken back before the plugin starts again, as its hooks are.
+ */
+function pluginSiteView(
+  pluginName: string | undefined,
+  /**
+   * The registration's own `nextly_meta`, where held sends are kept: an older
+   * registration's callback, run after a reload, keeps to its own database.
+   */
+  heldSendStore: () => DeclaringMeta
+): PluginSiteView {
+  const owner = pluginName ?? CORE_SENDS_OWNER;
+  /** Take a registration back when the plugin starts again. */
+  const tracked = (undo: () => void): void => {
+    if (pluginName !== undefined) recordPluginSubscription(pluginName, undo);
+  };
+  return Object.freeze({
+    async read(): Promise<PluginSiteReading> {
+      const { currentSiteEnvironment } = await import(
+        "../domains/environments/current"
+      );
+      const state = await currentSiteEnvironment();
+      return Object.freeze({
+        environment: state.environment,
+        held: state.held,
+      });
+    },
+    bulkSends: Object.freeze({
+      handle(kind: string, handlers: BulkSendHandlers): void {
+        const name = heldKindOf(kind, "ctx.site.bulkSends.handle");
+        heldWordsOf(handlers?.words, "ctx.site.bulkSends.handle");
+        // Checked by kind, not called: a plugin written without types can
+        // hand anything here.
+        if (
+          typeof handlers.release !== "function" ||
+          !["function", "undefined"].includes(typeof handlers.discard)
+        ) {
+          throw NextlyError.invalidInput({
+            message:
+              "ctx.site.bulkSends.handle needs `release`, a function that sends one now, and an optional `discard`.",
+          });
+        }
+        tracked(registerBulkSendKind(owner, name, handlers));
+      },
+      async declare(send: BulkSendDeclaration): Promise<BulkSendDecision> {
+        // Loaded on the first declaration, as the environment service is.
+        const { declareBulkSend, siteSendsNow } = await import(
+          "../domains/environments/bulk-sends/declare"
+        );
+        return declareBulkSend(
+          {
+            meta: heldSendStore(),
+            // Whether the site sends now, as `read()` answers its environment.
+            sendsNow: siteSendsNow,
+            now: () => new Date(),
+          },
+          owner,
+          send
+        );
+      },
+    }),
+    declareHeld(kind: string, held: HeldKindDeclaration): void {
+      const name = heldKindOf(kind, "ctx.site.declareHeld");
+      heldWordsOf(held?.words, "ctx.site.declareHeld");
+      if (typeof held.count !== "function") {
+        throw NextlyError.invalidInput({
+          message:
+            "ctx.site.declareHeld needs `count`, a function answering how many wait now.",
+        });
+      }
+      tracked(registerHeldKind(owner, name, held));
+    },
+  });
+}
+
 export function createPluginContext(
   getServiceFn: <T extends PluginServiceName>(
     name: T
@@ -2965,15 +3183,23 @@ export function createPluginContext(
   });
 
   // Built once per context rather than per call: it closes over the
-  // allowlist, and nothing about it changes between requests.
-  const pluginFetch = plugin ? createPluginFetchFor(plugin) : undefined;
+  // allowlist, and nothing about it changes between requests. The owner's
+  // private hosts come from the consent read before any `setup` ran, under
+  // the name the boot resolved, never from `config.security`, which a
+  // transformer may have rewritten.
+  const pluginFetch = plugin
+    ? createPluginFetchFor(
+        plugin,
+        privateHostsFor(config.pluginConsent, bootNameOf(plugin))
+      )
+    : undefined;
   const pluginPrincipals = plugin ? createPluginPrincipals(plugin) : undefined;
   const pluginLimits = plugin ? createPluginLimits(plugin) : undefined;
   // Whose secrets and webhook types this context reaches: the plugin's, or
   // core's for a context built without one. The boot-time name, not the
   // mutable one: a plugin renaming itself in `init` onto a listed name must
   // not reach that name's secrets or webhook types.
-  const owner = plugin === undefined ? "nextly" : bootNameOf(plugin);
+  const owner = plugin === undefined ? CORE_SECRETS_OWNER : bootNameOf(plugin);
 
   const filterRegistry = getFilterRegistry();
   filterRegistry.setLogger(logger);
@@ -3136,7 +3362,7 @@ export function createPluginContext(
       // access like `versions` below, so a context built by a caller that
       // never manages users asks nothing of the service it was handed.
       get users() {
-        return methodFacade(userService.forPlugins(), PLUGIN_USER_METHODS);
+        return usersForPlugin(userService.forPlugins());
       },
       media: mediaForPlugin(mediaService),
       // A plugin's keys are its own: scoped to its name, so two plugins, or a
@@ -3193,7 +3419,7 @@ export function createPluginContext(
       get versions() {
         const versions = getServiceFn("versionsService");
         return Object.freeze({
-          ...methodFacade(versions, PLUGIN_VERSIONS_READS),
+          ...pluginVersionReads(() => versions),
           ...pluginVersionWrites(() => versions, pluginName),
           listEvents: readEventsForPlugin,
         });
@@ -3241,6 +3467,7 @@ export function createPluginContext(
     logger,
     events,
     nextlyVersion: getCoreVersion(),
+    startMode: registrationMode(),
     self,
     config: pluginConfigView(config),
     hooks: pluginHooks,
@@ -3307,6 +3534,10 @@ export function createPluginContext(
     // as the secrets helper's is.
     // Under the same name as its webhooks: a plugin expires its own tags.
     cache: createPluginCache(owner),
+    // The site's environment and held state, read-only. A plain frozen object,
+    // as it holds no per-request state; the environment service keeps the one
+    // answer.
+    site: pluginSiteView(pluginName, () => getServiceFn("metaService")),
     webhooks: createPluginWebhooks(
       owner,
       () => asSecretsAdapter(getServiceFn("adapter")),
@@ -3336,6 +3567,12 @@ export function createPluginContext(
       : {}),
     ...(pluginFetch ? { fetch: pluginFetch } : {}),
     ...(plugin?.contributes?.audit ? { audit: createPluginAudit(plugin) } : {}),
+    // Only for a plugin that declares Inbox kinds, bound to them: it records
+    // and fixes its own, never core's or another plugin's.
+    // Bound to the plugin's boot-time name (`owner`), which its kinds were
+    // published under, not the mutable one: a plugin renaming itself in
+    // `init` neither loses its own kinds nor takes another plugin's.
+    ...pluginNoticesOf(plugin, owner),
     // Only for a plugin with a collection of files, bound to the collections
     // `self` names, so `ctx.files` reaches exactly the plugin's own.
     ...(declaresFiles(plugin) ? { files: createPluginFiles(self, owner) } : {}),
@@ -3390,8 +3627,10 @@ function emitAfterCommit(
   }
   // Held while the calling flow is inside a transaction, run now (before
   // this returns) when it is not: the adapter's own rule for what runs after
-  // a commit, so a plugin's event and core's after-commit work agree.
-  void adapter().afterCommit(deliver, error => {
+  // a commit, so a plugin's event and core's after-commit work agree,
+  // delivered outside an in-transaction handler that emitted it, as that work
+  // is.
+  void adapterAfterCommit(adapter(), deliver, error => {
     logger.error("A plugin's event could not be delivered after commit", {
       error: error instanceof Error ? error.message : String(error),
     });

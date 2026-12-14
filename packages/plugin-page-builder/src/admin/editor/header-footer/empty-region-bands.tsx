@@ -288,7 +288,8 @@ function BandMenu({
       <PopoverAnchor virtualRef={anchor} />
       <BuilderPopoverContent
         align="start"
-        className="w-72 p-0"
+        // The builder's tokens: the component list's notes read them.
+        className="nx-builder-tokens nx-pb-use-component__popover"
         onOpenAutoFocus={event => {
           // Into the list, so the arrow keys move through it at once.
           event.preventDefault();

@@ -30,6 +30,7 @@ import { useId, useState } from "react";
 import { Link } from "@admin/components/ui/link";
 import { cn } from "@admin/lib/utils";
 
+import { AlertActions } from "./AlertActions";
 import { canBeDone, InboxRowContent, isOpenAlert } from "./InboxRow";
 import { noticeSource } from "./notice-source";
 import type { InboxView, Notice } from "./notices-api";
@@ -110,6 +111,14 @@ export function InboxPageRow({
         />
         <RowMenu notice={notice} view={view} />
       </div>
+      {open && !grouped ? (
+        // Its endpoint action reads it through the row's own opening.
+        <AlertActions
+          notice={notice}
+          className="pb-3 pl-14 pr-4"
+          onOpened={markOpened}
+        />
+      ) : null}
       {expanded ? (
         <div id={detailId} className="pb-3 pl-12 pr-4">
           {grouped ? (
@@ -203,7 +212,7 @@ function RowOpener({
 
 /** An item with no link, opened in place: all it says, and where from. */
 function OpenedInPlace({ notice }: { notice: Notice }): JSX.Element {
-  const source = noticeSource(notice.kind);
+  const source = noticeSource(notice);
   return (
     <div
       data-testid="inbox-opened-in-place"

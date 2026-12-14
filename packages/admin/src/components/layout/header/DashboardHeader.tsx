@@ -9,7 +9,11 @@ import { useSuppressedChrome } from "../ChromeSuppression";
 import { usePanelFold } from "../PanelFold";
 import { RailAccount } from "../sidebar/RailAccount";
 
-import { BAR_ROOM_ATTRIBUTE, END_PLACE_ROOM } from "./bar-fold";
+import {
+  BAR_ROOM_ATTRIBUTE,
+  END_PLACE_ROOM,
+  START_PLACE_FOLDED_ROOM,
+} from "./bar-fold";
 import { pluginHeaderItems } from "./header-visibility";
 import { HeaderTrail } from "./HeaderTrail";
 import { STAND_IN_PLACE, TopBarPlaceTarget } from "./TopBarPlaces";
@@ -82,7 +86,12 @@ export function DashboardHeader({
             gives way first; the right part takes the rest, so an open
             document's status sits right after the trail and its actions at the
             bar's right end. */}
-        <div className="flex min-w-0 max-w-1/2 items-center gap-4">
+        <div
+          className={cn(
+            "flex min-w-0 max-w-1/2 items-center gap-4",
+            START_PLACE_FOLDED_ROOM
+          )}
+        >
           <PanelFoldToggle />
           <HeaderTrail />
           <TopBarPlaceTarget

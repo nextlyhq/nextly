@@ -146,7 +146,8 @@ async function pictureOf(
   ctx: PluginRouteContext,
   id: string
 ): Promise<MediaItem> {
-  const source = await ctx.services.media.findById(id, {});
+  // Read as the plugin itself: a media read naming nobody is a visitor's.
+  const source = await ctx.services.media.findById(id, { as: "system" });
   if (!ctx.services.media.isImage(source.mimeType)) {
     throw NextlyError.invalidInput({
       message: "A share image can only be made from a picture.",

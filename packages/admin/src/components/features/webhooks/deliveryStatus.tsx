@@ -13,6 +13,8 @@ import type React from "react";
 import {
   WEBHOOK_DELIVERY_STATUSES,
   type WebhookDeliveryStatus,
+  type WebhookEndpointSummary,
+  type WebhookTestResult,
 } from "@admin/types/webhooks";
 
 type BadgeVariant = "success" | "warning" | "destructive" | "default";
@@ -28,7 +30,12 @@ const STATUS_PRESENTATION: Record<WebhookDeliveryStatus, StatusPresentation> = {
   retrying: { variant: "warning", label: "Retrying" },
   pending: { variant: "warning", label: "Pending" },
   processing: { variant: "default", label: "Processing" },
+  // Red, as held is everywhere in the admin.
+  held: { variant: "destructive", label: "Held" },
   failed: { variant: "destructive", label: "Failed" },
+  // Neutral: the site's environment kept it from being sent on purpose, so
+  // it is neither a failure nor waiting.
+  "not-sent": { variant: "default", label: "Not sent" },
 };
 
 /**
@@ -44,6 +51,46 @@ export function deliveryStatusPresentation(status: string): StatusPresentation {
   return known
     ? STATUS_PRESENTATION[known]
     : { variant: "default", label: status };
+}
+
+/**
+ * Why a delivery the site's environment kept from being sent was not sent,
+ * as a sentence ("Webhooks are off on local sites"), from the reason the
+ * server recorded as its last error ("Not sent: webhooks are off on local
+ * sites"); `undefined` for any other delivery.
+ */
+export function notSentReason(delivery: {
+  status: string;
+  lastError: string | null;
+}): string | undefined {
+  if (delivery.status !== "not-sent" || !delivery.lastError) return undefined;
+  const reason = delivery.lastError.replace(/^Not sent:\s*/, "");
+  return reason.charAt(0).toUpperCase() + reason.slice(1);
+}
+
+/**
+ * What a test the site's environment kept from being sent says: why, as a
+ * not-sent delivery's row says it, and, where the endpoint's own switch would
+ * send it ("Send from this staging site" is off), how to turn it on.
+ * `undefined` for a test that was sent.
+ */
+export function testNotSentWords(
+  result: Pick<WebhookTestResult, "notSent">,
+  webhook: Pick<WebhookEndpointSummary, "sendFromStaging">
+): { title: string; description: string } | undefined {
+  const reason =
+    result.notSent === undefined
+      ? undefined
+      : notSentReason({ status: "not-sent", lastError: result.notSent });
+  if (reason === undefined) return undefined;
+  const howToSend =
+    webhook.sendFromStaging === false
+      ? " To send one, turn on “Send from this staging site” on this webhook’s page and save."
+      : "";
+  return {
+    title: "Test event not sent",
+    description: `${reason}.${howToSend}`,
+  };
 }
 
 /** Status pill for a delivery row/detail. */

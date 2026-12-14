@@ -13,16 +13,25 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { render, screen } from "@admin/__tests__/utils";
 import type { JobListItem } from "@admin/types/jobs";
 
-import { BackgroundJobsContent, jobsQueryFor } from "../index";
+import BackgroundJobsPage, {
+  BackgroundJobsContent,
+  jobsQueryFor,
+} from "../index";
 
 const { useJobs, canFor } = vi.hoisted(() => ({
   useJobs: vi.fn(),
   canFor: vi.fn((_slug: string) => true),
 }));
 
-vi.mock("@admin/hooks/queries/useJobs", () => ({
+vi.mock("@admin/hooks/queries/useJobs", async importOriginal => ({
+  // The row actions' mutation is the real one; only the list read is
+  // answered here.
+  ...(await importOriginal<object>()),
   useJobs: (params: unknown, opts: unknown) => useJobs(params, opts),
   JOBS_POLL_INTERVAL_MS: 15_000,
+}));
+vi.mock("@admin/hooks/useCurrentUserId", () => ({
+  useCurrentUserId: () => "u-viewer",
 }));
 vi.mock("@admin/hooks/useCan", () => ({
   useCan: (slug: string) => canFor(slug),
@@ -38,6 +47,9 @@ function job(overrides: Partial<JobListItem> = {}): JobListItem {
     lastError: null,
     runAt: null,
     nextAttemptAt: null,
+    sweep: false,
+    cancelRequestedAt: null,
+    personActions: [],
     createdAt: "2026-09-02T11:00:00.000Z",
     updatedAt: "2026-09-02T11:30:00.000Z",
     ...overrides,
@@ -76,7 +88,10 @@ describe("what the background jobs screen admits to", () => {
   it("states the retention window, so an absence is not read as never-ran", () => {
     useJobs.mockReturnValue(window_([job()], false));
     render(<BackgroundJobsContent />);
-    expect(screen.getByText(/Finished jobs are pruned/i)).toBeVisible();
+    // Cancelled jobs are pruned on the same window, so they are named too.
+    expect(
+      screen.getByText(/Finished and cancelled jobs are pruned/i)
+    ).toBeVisible();
     expect(screen.getByText(/may have run and been cleaned up/i)).toBeVisible();
   });
 
@@ -94,6 +109,43 @@ describe("what the background jobs screen admits to", () => {
       screen.getByText(/unless this installation configured otherwise/i)
     ).toBeVisible();
     expect(screen.queryByText(/removed after 7 days/i)).toBeNull();
+  });
+
+  it("no longer calls itself read-only, since rows offer Retry and Cancel", () => {
+    useJobs.mockReturnValue(window_([job()], false));
+    render(<BackgroundJobsPage />);
+    expect(
+      screen.getByText(
+        "What the queue recently ran, and what it could not finish."
+      )
+    ).toBeVisible();
+    expect(screen.queryByText(/Read-only/i)).toBeNull();
+  });
+
+  it("tells the signed-in person their own action as theirs", () => {
+    useJobs.mockReturnValue(
+      window_(
+        [
+          job({
+            status: "cancelled",
+            state: "cancelled",
+            personActions: [
+              {
+                action: "cancel",
+                at: "2026-09-02T11:30:00.000Z",
+                by: { type: "user", id: "u-viewer", name: "Ada Lovelace" },
+              },
+            ],
+          }),
+        ],
+        false
+      )
+    );
+    render(<BackgroundJobsContent />);
+    expect(screen.getAllByText(/^Cancelled by you · /).length).toBeGreaterThan(
+      0
+    );
+    expect(screen.queryByText(/Cancelled by Ada Lovelace/)).toBeNull();
   });
 
   it("refuses the whole screen without the permission, and asks for nothing", () => {
@@ -168,6 +220,7 @@ describe("what the background jobs screen admits to", () => {
       "running",
       "done",
       "failed",
+      "cancelled",
     ]);
   });
 

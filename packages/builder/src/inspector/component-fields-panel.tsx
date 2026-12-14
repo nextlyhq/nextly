@@ -53,8 +53,6 @@ import {
 } from "lucide-react";
 import * as React from "react";
 
-import { ChromeTooltip } from "../shared/chrome-tooltip";
-import type { EditorState } from "../store/editor-state";
 import {
   letEachPageChange,
   MESSAGE_WORDS,
@@ -85,6 +83,8 @@ import {
   type ComponentFieldsHost,
   type FieldEditContext,
 } from "../panels/components/component-fields";
+import { ChromeTooltip } from "../shared/chrome-tooltip";
+import type { EditorState } from "../store/editor-state";
 import { useStoredDraft } from "../store/stored-draft";
 
 import { commitOnEnter } from "./commit-on-enter";

@@ -336,16 +336,20 @@ function isSerializationFailure(error: unknown): boolean {
  *
  * An optional peer: an app outside Vercel never installs it, so the import is
  * dynamic and its failure is a warning (`loadVercelPoolAttacher`), never a
- * module that fails to load. The adapter is a server external package
- * (`withNextly`'s `serverExternalPackages`), so Node resolves this at run time;
- * the comments keep a bundler that bundles the adapter anyway from requiring
- * the package at build time. The `db-connections` subpath loads the attaching
+ * module that fails to load. The `db-connections` subpath loads the attaching
  * alone, not the package's other helpers.
+ *
+ * The specifier is a plain literal, with no `webpackIgnore` or
+ * `turbopackIgnore`, because the build's file trace has to see it. The adapter
+ * is a server external package, so a deployed function holds only the files
+ * the build traced from it. Turbopack, the default `next build` bundler since
+ * Next.js 16, honours `turbopackIgnore` when it traces an external too, so the
+ * package was left out of every function and the pool was never attached on
+ * Vercel. Where the app has not installed the package, the trace has nothing to
+ * add, the build passes, and the import fails at run time into the warning.
  */
 function loadVercelDbConnections(): Promise<unknown> {
-  return import(
-    /* webpackIgnore: true */ /* turbopackIgnore: true */ "@vercel/functions/db-connections"
-  );
+  return import("@vercel/functions/db-connections");
 }
 
 /**

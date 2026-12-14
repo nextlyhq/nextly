@@ -26,6 +26,7 @@ process.env.NEXTLY_SECRET =
 
 import { randomUUID } from "node:crypto";
 
+import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
@@ -65,6 +66,7 @@ import {
   type PendingDeleteDb,
   type PendingDeleteDeps,
 } from "../pending-delete";
+import { storedFilesOf, type MediaFilesRecord } from "../stored-files";
 
 type Doc = Record<string, unknown>;
 
@@ -586,6 +588,65 @@ describe.each(getConfiguredTestDialects())(
         where: { and: [{ column: "id", op: "=", value: jobId }] },
       });
       expect(settled?.state).toBe("done");
+    });
+
+    it("removes an image's admin thumbnails with its other files, when the job runs after a worker stopped", async () => {
+      const data = await sharp({
+        create: { width: 640, height: 400, channels: 3, background: "#2a5fc4" },
+      })
+        .png()
+        .toBuffer();
+      const uploaded = await t.nextly.media.upload({
+        file: {
+          data,
+          name: `pending-${randomUUID().slice(0, 6)}.png`,
+          mimetype: "image/png",
+          size: data.length,
+        },
+      });
+      const image = uploaded.id;
+      const stored = storedFilesOf(
+        (await row(image)) as unknown as MediaFilesRecord
+      ).paths;
+      // The original, its 480 px thumbnail and its two admin thumbnails.
+      expect(stored).toHaveLength(4);
+      expect(stored.filter(path => /-thumb_(96|320)_/.test(path))).toHaveLength(
+        2
+      );
+      for (const path of stored) {
+        expect(await getMediaStorage().exists(path, "media")).toBe(true);
+      }
+      const deleted = await api(editor, "POST", ["deletions"], {
+        body: { ids: [image] },
+      });
+      const { jobId, deadline } = await queuedJob(image, deleted);
+      const media = t.getService("mediaService");
+
+      // The row gone and committed, then stopped before any file went.
+      void new PendingMediaDeletes({
+        ...mediaDeletes(),
+        deleteItem: async (id, actor, claim) => {
+          await media.delete(id, {}, actor, claim);
+          return stopsHere();
+        },
+        now: () => new Date(deadline + 1_000),
+      }).finalizeMarked([image]);
+      await expect.poll(async () => Boolean(await row(image))).toBe(false);
+      for (const path of stored) {
+        expect(await getMediaStorage().exists(path, "media")).toBe(true);
+      }
+
+      await runJobNow(
+        t.adapter,
+        container.get<JobRegistry>("jobRegistry"),
+        jobId,
+        { now: () => new Date(deadline + 2_000) }
+      );
+
+      for (const path of stored) {
+        expect(await getMediaStorage().exists(path, "media")).toBe(false);
+      }
+      expect(await deleteRecords(image)).toEqual([]);
     });
 
     // Storage that refuses a delete leaves a file behind: the record of it

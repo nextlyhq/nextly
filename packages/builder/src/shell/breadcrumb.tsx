@@ -30,9 +30,9 @@ import { ChevronRight } from "lucide-react";
 import * as React from "react";
 
 import { firstInlineProp } from "../canvas/inline-target";
-import type { EditorState } from "../store/editor-state";
 import { EDITOR_WORDS } from "../glossary/editor-words";
 import { pathTo, type ComponentTitleOf } from "../panels/layers/layers";
+import type { EditorState } from "../store/editor-state";
 
 import { keyHint } from "./key-hint";
 

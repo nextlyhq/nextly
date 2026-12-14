@@ -9,16 +9,23 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import userEvent from "@testing-library/user-event";
+import { cloneElement } from "react";
+
 import { act, render, screen, within } from "@admin/__tests__/utils";
 
-const { barProps, paneProps, branding, translating } = vi.hoisted(() => ({
-  barProps: vi.fn(),
-  paneProps: vi.fn(),
-  // What admin-meta hands the editor; empty unless a test places a section.
-  branding: { current: {} as Record<string, unknown> },
-  // Whether the editor is in translation mode; off unless a test turns it on.
-  translating: { current: false },
-}));
+const { barProps, paneProps, branding, translating, siteLocales } = vi.hoisted(
+  () => ({
+    barProps: vi.fn(),
+    paneProps: vi.fn(),
+    // What admin-meta hands the editor; empty unless a test places a section.
+    branding: { current: {} as Record<string, unknown> },
+    // Whether the editor is in translation mode; off unless a test turns it on.
+    translating: { current: false },
+    // The site's languages; none unless a test configures them.
+    siteLocales: { list: [] as { code: string; label: string }[] },
+  })
+);
 
 // The panel's details read, answered with nothing, so the panel is drawn on
 // the first render: holding it until the read answers is the sidebar's own
@@ -89,12 +96,19 @@ vi.mock(
 );
 vi.mock("@admin/hooks/useLocalization", () => ({
   useLocalization: () => ({
-    enabled: false,
-    locales: [],
+    enabled: siteLocales.list.length > 1,
+    locales: siteLocales.list,
     defaultLocale: "en",
     fallback: true,
-    getLocale: () => undefined,
+    getLocale: (code: string | undefined) =>
+      siteLocales.list.find(locale => locale.code === code),
   }),
+}));
+// Every language of the Languages menu answered as one the person may open and
+// change, so a row that offers its language offers to translate it.
+vi.mock("@admin/components/features/languages-menu/useLocaleMayChange", () => ({
+  useLocaleMayChange: (args: { enabled: boolean }) =>
+    args.enabled ? { read: true, update: true } : undefined,
 }));
 vi.mock("@admin/hooks/queries/useGeneralSettings", () => ({
   useGeneralSettings: () => ({ data: { siteUrl: "https://site.example" } }),
@@ -194,6 +208,7 @@ beforeEach(() => {
   window.localStorage.clear();
   branding.current = {};
   translating.current = false;
+  siteLocales.list = [];
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -415,5 +430,77 @@ describe("a side panel section opening the preview beside the form", () => {
     // The preview itself stands: the section opens it in a tab instead.
     expect(typeof preview?.open).toBe("function");
     expect(preview?.openBeside).toBeUndefined();
+  });
+});
+
+describe("the entry's Languages button, with a language named to translate from", () => {
+  const localized = { ...(collection as object), localized: true } as never;
+
+  beforeEach(() => {
+    siteLocales.list = [
+      { code: "en", label: "English" },
+      { code: "de", label: "German" },
+    ];
+  });
+
+  /**
+   * Opens the Languages menu the editor hands its bar, editing German with
+   * English named as its source, and gives back German's row and whether the
+   * editor said German is being translated.
+   */
+  async function germanRow(
+    sourceDocument: Record<string, unknown> | undefined
+  ): Promise<{ translating: unknown; row: HTMLElement }> {
+    render(
+      <EntryForm
+        collection={localized}
+        entry={entry}
+        mode="edit"
+        locale="de"
+        translation={{ from: "en", sourceDocument }}
+      />
+    );
+    const control = lastBar().languagesControl as React.ReactElement<
+      Record<string, unknown>
+    >;
+    // Nothing holding the language on screen, so German's row is drawn as a
+    // way to it whatever this editor's lock has settled to.
+    const { container } = render(
+      cloneElement(control, {
+        hold: {
+          viewingPastVersion: false,
+          recovering: false,
+          changeAwaiting: false,
+          documentHeld: false,
+        },
+      })
+    );
+    await userEvent.click(
+      within(container).getByRole("button", { name: /Languages/ })
+    );
+    const menu = await screen.findByRole("menu");
+    return {
+      translating: control.props.translating,
+      row: within(menu).getByRole("menuitem", { name: /^German/ }),
+    };
+  }
+
+  it("still offers Translate on the language while its source has not been read", async () => {
+    // No source document: the page is still reading it, or its read failed.
+    // No source pane is beside the fields, so German is not being translated.
+    const { translating: handed, row } = await germanRow(undefined);
+    expect(handed).toBe(false);
+    expect(row).not.toHaveAttribute("aria-current");
+    // A way to German, wherever its translating is done.
+    expect(row.getAttribute("href")).toMatch(/[?&]locale=de(&|$)/);
+    expect(row.textContent).toMatch(/Translate$/);
+  });
+
+  it("marks the language as the one being translated once its source is read", async () => {
+    const { translating: handed, row } = await germanRow({ title: "Hello" });
+    expect(handed).toBe(true);
+    expect(row).toHaveAttribute("aria-current", "true");
+    expect(row).not.toHaveAttribute("href");
+    expect(row.textContent).not.toMatch(/Translate$/);
   });
 });

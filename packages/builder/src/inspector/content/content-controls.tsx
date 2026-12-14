@@ -54,8 +54,8 @@ import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
 import * as React from "react";
 
 import { NO_ICON_WORDS } from "../../glossary/editor-words";
-import { typedNumber, useLiveDraft } from "../../store/live-draft";
 import { radioGroupStep } from "../../shared/roving-radios";
+import { typedNumber, useLiveDraft } from "../../store/live-draft";
 import {
   fitsSideBySide,
   type SideBySideRoom,

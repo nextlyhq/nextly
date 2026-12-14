@@ -229,7 +229,7 @@ function TwoRegionsNotice({
         {announced}
       </span>
       {/* Together at the row's far end, in the order they are read. */}
-      <span className="ms-auto inline-flex items-center gap-1.5">
+      <span className="nx-pb-hf-notice__actions">
         <button
           type="button"
           className="nx-preview-strip__stop"

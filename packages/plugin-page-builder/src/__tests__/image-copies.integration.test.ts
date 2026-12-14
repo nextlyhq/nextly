@@ -21,10 +21,14 @@ import {
   type TestDialect,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
+import { requireNextly } from "nextly/runtime";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { pageBuilder } from "../plugin";
-import { pageBuilderImageCopies } from "../plugin-definition/image-copies";
+import {
+  pageBuilderImageCopies,
+  type ImageCopySite,
+} from "../plugin-definition/image-copies";
 
 /** CRC-32 of a PNG chunk's type and data. */
 function crc32(bytes: Buffer): number {
@@ -103,6 +107,40 @@ describe.each(getConfiguredTestDialects())(
       expect(byAddress.map(copy => copy.width)).toEqual([
         96, 160, 240, 320, 640,
       ]);
+    });
+
+    it("answers through the site's own instance as it did when trusted, whatever the Public role holds", async () => {
+      // The page route hands it the shared instance, which is checked: the
+      // lookup asks for trust, as the renderer's image reads do.
+      const copies = pageBuilderImageCopies(
+        requireNextly() as unknown as ImageCopySite
+      );
+      // The control: while visitors may read media, the copies are offered.
+      expect((await copies({ id }, 320)).map(copy => copy.width)).toEqual([
+        96, 160, 240, 320,
+      ]);
+      const roles = await t.nextly.roles.find({ limit: 100 });
+      const publicRole = roles.items.find(found => found.slug === "public");
+      if (!publicRole) throw new Error("boot seeding made no Public role");
+      const held = await t.nextly.roles.getPermissions({
+        id: String(publicRole.id),
+      });
+      await t.nextly.roles.setPermissions({
+        roleId: String(publicRole.id),
+        permissionIds: held
+          .filter(permission => permission.slug !== "read-media")
+          .map(permission => String(permission.id)),
+      });
+      try {
+        // A copy's address could not load for a visitor now, so none is
+        // offered and the original is drawn, as before: answered, not refused.
+        expect(await copies({ id }, 320)).toEqual([]);
+      } finally {
+        await t.nextly.roles.setPermissions({
+          roleId: String(publicRole.id),
+          permissionIds: held.map(permission => String(permission.id)),
+        });
+      }
     });
 
     it("offers no copy wider than the upload", async () => {

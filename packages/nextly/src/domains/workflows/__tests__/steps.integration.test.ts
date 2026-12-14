@@ -581,9 +581,15 @@ describe.each(getConfiguredTestDialects())(
         });
         // Someone else wrote the part after bob loaded it.
         expect(
-          await updateReviewState(stateDb(t), en, 1, {
-            assignee: { kind: "user", id: "carol" },
-          })
+          await updateReviewState(
+            stateDb(t),
+            en,
+            1,
+            {
+              assignee: { kind: "user", id: "carol" },
+            },
+            "editorial"
+          )
         ).toBe(true);
 
         await expect(
@@ -912,9 +918,15 @@ describe.each(getConfiguredTestDialects())(
           await seedState(t, part, "legal", { definitionHash: HASH });
         }
         // Spanish moved after bob loaded the parts.
-        await updateReviewState(stateDb(t), es, 1, {
-          assignee: { kind: "user", id: "carol" },
-        });
+        await updateReviewState(
+          stateDb(t),
+          es,
+          1,
+          {
+            assignee: { kind: "user", id: "carol" },
+          },
+          "editorial"
+        );
 
         await expect(
           takeWorkflowStep(t.adapter, {

@@ -61,9 +61,9 @@ import { TooltipProvider } from "@nextlyhq/ui";
 import { Plus } from "lucide-react";
 import * as React from "react";
 
-import { ChromeTooltip } from "../shared/chrome-tooltip";
 import type { Point } from "../geometry";
 import { blockNameOf, type ComponentTitleOf } from "../panels/layers/layers";
+import { ChromeTooltip } from "../shared/chrome-tooltip";
 
 import { CANVAS_ROOT_CLASS, CHROME_ATTRIBUTE } from "./canvas";
 import { useCanvasFrame } from "./canvas-frame-context";

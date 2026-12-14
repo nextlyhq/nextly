@@ -8,8 +8,9 @@ import {
   SheetDescription,
 } from "@nextlyhq/ui";
 import type React from "react";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useLayoutEffect } from "react";
 
+import { HeldBanner } from "@admin/components/features/environments/HeldBanner";
 import { Menu } from "@admin/components/icons";
 import { ErrorBoundary } from "@admin/components/shared/error-boundary";
 import { ThemeAwareLogo } from "@admin/components/shared/ThemeAwareLogo";
@@ -104,6 +105,123 @@ export function DashboardLayout({
   );
 }
 
+/**
+ * What can be a Tab stop, as axe's scrollable-region-focusable counts it: a
+ * link, a control that is not disabled, and anything given a tab stop of its
+ * own. Each match is then asked whether the keyboard really reaches it.
+ */
+const TAB_STOPS =
+  'a[href], area[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), iframe, summary, [contenteditable=""], [contenteditable="true"], [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Whether the keyboard reaches `element` by Tab: not taken out of the order
+ * by its own tabindex, not disabled (a disabled fieldset's controls
+ * included), not under an inert part of the page, and drawn. A control hidden
+ * by CSS, such as a file input behind its own button, is not; where the
+ * browser can't say what is drawn, it is taken as drawn.
+ */
+function reachedByTab(element: HTMLElement): boolean {
+  if (element.hasAttribute("tabindex") && element.tabIndex < 0) return false;
+  if (element.matches(":disabled")) return false;
+  if (element.closest("[inert]") !== null) return false;
+  return typeof element.checkVisibility === "function"
+    ? element.checkVisibility({ visibilityProperty: true })
+    : true;
+}
+
+/** Whether anything in `region` is reached by Tab. */
+function holdsATabStop(region: HTMLElement): boolean {
+  return Array.from(region.querySelectorAll<HTMLElement>(TAB_STOPS)).some(
+    reachedByTab
+  );
+}
+
+/**
+ * Whether the page's main region needs a tab stop of its own: it scrolls, and
+ * holds nothing the keyboard reaches by Tab, so a keyboard user would have no
+ * way into it to scroll it (WCAG 2.1.1). Measured again when the region or its
+ * content changes size, and when its content changes, so a page that loads its
+ * controls later, or navigates to one without any, is answered for what it
+ * holds now. Measured once a frame at most.
+ */
+function useMainNeedsTabStop(main: HTMLElement | null): boolean {
+  const [needsStop, setNeedsStop] = useState(false);
+  useLayoutEffect(() => {
+    if (!main) return;
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      const scrolls = main.scrollHeight > main.clientHeight;
+      setNeedsStop(scrolls && !holdsATabStop(main));
+    };
+    const schedule = () => {
+      if (frame === 0) frame = requestAnimationFrame(measure);
+    };
+    measure();
+    // The region's own size, and its content's, whose height is what scrolls.
+    const resized =
+      typeof ResizeObserver === "function"
+        ? new ResizeObserver(schedule)
+        : null;
+    const watchSizes = () => {
+      resized?.disconnect();
+      resized?.observe(main);
+      for (const child of Array.from(main.children)) resized?.observe(child);
+    };
+    watchSizes();
+    const changed = new MutationObserver(() => {
+      watchSizes();
+      schedule();
+    });
+    changed.observe(main, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      // What decides whether a control is reached: hiding it by class or
+      // style, or making a part of the page inert, included.
+      attributeFilter: [
+        "disabled",
+        "href",
+        "tabindex",
+        "contenteditable",
+        "inert",
+        "hidden",
+        "type",
+        "class",
+        "style",
+      ],
+    });
+    return () => {
+      resized?.disconnect();
+      changed.disconnect();
+      if (frame !== 0) cancelAnimationFrame(frame);
+    };
+  }, [main]);
+  return needsStop;
+}
+
+/**
+ * The page's main region, the skip link's target: an id to name, and
+ * tabIndex -1 so focus can land on it without adding a Tab stop, unless it
+ * scrolls with nothing inside the keyboard reaches, when it is a stop of its
+ * own so the keyboard can scroll it. As a stop it shows where focus is, inside
+ * its own edge so the scroll area's clip never hides it.
+ */
+function MainRegion({ children }: { children: React.ReactNode }) {
+  const [main, setMain] = useState<HTMLElement | null>(null);
+  const needsTabStop = useMainNeedsTabStop(main);
+  return (
+    <main
+      ref={setMain}
+      id={MAIN_CONTENT_ID}
+      tabIndex={needsTabStop ? 0 : -1}
+      className={`@container/content flex-1 overflow-y-auto bg-transparent focus:outline-none${needsTabStop ? " focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" : ""}`}
+    >
+      {children}
+    </main>
+  );
+}
+
 function DashboardChrome({
   children,
   sessionConfirmed = true,
@@ -145,6 +263,11 @@ function DashboardChrome({
             {/* First in the tab order, ahead of the menu, rail and header, on
               every page this layout draws, the editor included. */}
             <SkipToContent />
+            {/* The held banner, across the whole window above the rail and the
+              top bar, on every page this layout draws, the editor included.
+              Asked only once the session is confirmed: it is the signed-in
+              person's. */}
+            <HeldBanner asked={sessionConfirmed} />
             {/* The phone header: the logo and the menu button, drawn only while
               a surface has taken the top bar away (a document view such as
               the builder). Otherwise the menu button is in the top bar, so a
@@ -215,13 +338,7 @@ function DashboardChrome({
                 <ScreenWaitSigns />
                 {/* Named container so content responds to the panel width
                   (viewport minus sidebar), not the viewport. */}
-                {/* The skip link's target: an id to name, and tabIndex -1 so
-                  focus can land on it without adding a Tab stop. */}
-                <main
-                  id={MAIN_CONTENT_ID}
-                  tabIndex={-1}
-                  className="@container/content flex-1 overflow-y-auto bg-transparent focus:outline-none"
-                >
+                <MainRegion>
                   <ErrorBoundary
                     fallback={
                       <div className="flex h-full items-center justify-center bg-background p-6 text-center">
@@ -239,7 +356,7 @@ function DashboardChrome({
                   >
                     {children}
                   </ErrorBoundary>
-                </main>
+                </MainRegion>
               </div>
             </div>
           </div>

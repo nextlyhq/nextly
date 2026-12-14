@@ -135,6 +135,9 @@ export const COMMAND_CODES = defineCodes({
   ADMIN_NAME_MISSING: {
     cause:
       "`nextly users:create-admin` was given no name for the administrator.",
+    retired: {
+      why: "The first administrator's name now defaults to the part of the email before the `@`, so a missing name no longer stops the command.",
+    },
   },
   ADMIN_PASSWORDS_DIFFER: {
     cause: "The two passwords typed at the prompt differ.",
@@ -142,6 +145,9 @@ export const COMMAND_CODES = defineCodes({
   ADMIN_PASSWORD_MISSING: {
     cause:
       "No password was given: `NEXTLY_ADMIN_PASSWORD` is not set and none was typed at a prompt.",
+    retired: {
+      why: "Without a password, the command now creates the first administrator with none and prints a one-time sign-in link where the person sets it.",
+    },
   },
   ADMIN_PASSWORD_TOO_WEAK: {
     cause:
@@ -150,6 +156,14 @@ export const COMMAND_CODES = defineCodes({
   ADMIN_EMAIL_IN_USE: {
     cause:
       "An account already uses the email given for the first administrator.",
+  },
+  ADMIN_LIVE_DATABASE: {
+    cause:
+      "`nextly users create --role admin` was pointed at a live database, where a site's first administrator is made on its setup page with its setup token.",
+  },
+  USER_ROLE_UNSUPPORTED: {
+    cause:
+      "`nextly users create` was given no `--role`, or a role other than `admin`, the one role it makes.",
   },
   PASSWORD_CLEAR_UNCONFIRMED: {
     cause:
@@ -405,24 +419,47 @@ export function mediaUploadsMoveUnfinished(
   });
 }
 
-/** `--apply` with a configuration from outside the project `--cwd` names. */
+/**
+ * What a media command that writes the project's files was run to do, as its
+ * refusal says it: what was run, and what running it from the project does.
+ * Removing files with `--apply` by default; `nextly media make-thumbnails`
+ * writes by default, so it names itself and its own work.
+ */
+export interface MediaWriteRun {
+  ran: string;
+  to: string;
+}
+
+const APPLY_REMOVES_FILES: MediaWriteRun = {
+  ran: "--apply was run",
+  to: "remove files",
+};
+
+/**
+ * A media write (`--apply`, or `nextly media make-thumbnails`) with a
+ * configuration from outside the project `--cwd` names.
+ */
 export function mediaConfigOutsideProject(
   configPath: string,
-  cwd: string
+  cwd: string,
+  run: MediaWriteRun = APPLY_REMOVES_FILES
 ): CliError {
   return new CliError("MEDIA_CONFIG_OUTSIDE_PROJECT", {
     what: `Nothing was changed: the config ${configPath} is outside ${cwd}.`,
     why: `${cwd}'s database settings would be read, so the config's storage may be another project's.`,
-    next: "Run the command from that config's project to remove files.",
+    next: `Run the command from that config's project to ${run.to}.`,
   });
 }
 
-/** `--apply` from another folder than the one `--cwd` names. */
-export function mediaApplyOutsideProject(cwd: string): CliError {
+/** A media write from another folder than the one `--cwd` names. */
+export function mediaApplyOutsideProject(
+  cwd: string,
+  run: MediaWriteRun = APPLY_REMOVES_FILES
+): CliError {
   return new CliError("MEDIA_APPLY_OUTSIDE_PROJECT", {
-    what: `Nothing was changed: --apply was run from outside ${cwd}.`,
+    what: `Nothing was changed: ${run.ran} from outside ${cwd}.`,
     why: `The database settings were read before --cwd named ${cwd}, so they may be another project's.`,
-    next: `Run the command from ${cwd} to remove files.`,
+    next: `Run the command from ${cwd} to ${run.to}.`,
   });
 }
 
@@ -511,15 +548,6 @@ export function adminEmailInvalid(given: string | null): CliError {
   });
 }
 
-/** No name. */
-export function adminNameMissing(): CliError {
-  return new CliError("ADMIN_NAME_MISSING", {
-    what: "No name was given for the administrator.",
-    why: "No name was given with `--name` or at the prompt.",
-    next: "Give the administrator's name with `--name`.",
-  });
-}
-
 /** The prompt's two answers differ. */
 export function adminPasswordsDiffer(): CliError {
   return new CliError("ADMIN_PASSWORDS_DIFFER", {
@@ -529,21 +557,37 @@ export function adminPasswordsDiffer(): CliError {
   });
 }
 
-/** No password from the environment or a prompt. */
-export function adminPasswordMissing(variable: string): CliError {
-  return new CliError("ADMIN_PASSWORD_MISSING", {
-    what: "No password was given for the administrator.",
-    why: `${variable} is not set, and no password was typed at a prompt. The password is never taken from an argument.`,
-    next: `Set ${variable}, or run this in a terminal to be asked.`,
-  });
-}
-
 /** The password breaks the install's rules; `rules` names each one broken. */
 export function adminPasswordTooWeak(rules: readonly string[]): CliError {
   return new CliError("ADMIN_PASSWORD_TOO_WEAK", {
     what: "That password is too weak, so nothing was created.",
     why: rules.join("\n"),
     next: "Choose a password that meets each rule listed, then run `nextly users:create-admin` again.",
+  });
+}
+
+/**
+ * The database is not on this machine: a live site's first administrator is made on its setup
+ * page, with its setup token, never by a command line holding the database's credentials.
+ * `database` is the database as every command's first line names it.
+ */
+export function adminLiveDatabase(database: string): CliError {
+  return new CliError("ADMIN_LIVE_DATABASE", {
+    what: `Nothing was created: ${database} is a live database, not one on this machine.`,
+    why: "A live site's first administrator is made on the site's setup page, with its setup token, as before.",
+    next: "Open /admin/setup on the site and enter its setup token; `nextly setup-token` replaces a lost one.",
+  });
+}
+
+/** `--role` is missing, or names a role this command does not make; `given` is what it named. */
+export function userRoleUnsupported(given: string | undefined): CliError {
+  return new CliError("USER_ROLE_UNSUPPORTED", {
+    what:
+      given === undefined
+        ? "Nothing was created: no role was given."
+        : `Nothing was created: \`${given}\` is not a role this command makes.`,
+    why: "`nextly users create` makes the first administrator, so it takes `--role admin` alone. Other accounts are added in the admin.",
+    next: "Run it with `--role admin`, or add the account from the admin's Users screen.",
   });
 }
 

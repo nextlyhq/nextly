@@ -68,8 +68,10 @@ export const en = {
   "nextly.places.document.content": "Content",
   "nextly.places.unavailable": "This part of the page couldn't be loaded.",
   // A contributed tab's name as a screen reader hears it while the tab shows
-  // a count: its label, then what the count means in words.
-  "nextly.places.tabWithBadge": "{tab} ({badge})",
+  // a count: what it shows, its label and the count as drawn, then what the
+  // count means in words. It begins with what is shown, so a person naming
+  // the tab by what they see reaches it.
+  "nextly.places.tabWithBadge": "{tab} {count}, {badge}",
   // A tab's count past what is drawn in full.
   "nextly.places.tabBadgeOverflow": "{count}+",
   // The page's own tab, beside a plugin's: every section of Account settings.

@@ -7,6 +7,7 @@
  *
  * @module cli/__tests__/error-cases/plugin-config
  */
+import { aiPluginsForStart } from "../../../domains/ai/ai-switch";
 import { collectPluginAuditKinds } from "../../../domains/audit/plugin-audit-kinds";
 import {
   assertBuilderDefinitionsKept,
@@ -897,6 +898,21 @@ export const PLUGIN_CONFIG_MERGED_CASES: Record<
           plugin("mailer", { provides: ["email"] }),
           plugin("reports", { requires: { email: "^2.0.0" } }),
         ])
+      ),
+  },
+  PLUGIN_AI_PLUGIN_WITH_SETUP: {
+    code: "PLUGIN_RESOLUTION_ERROR",
+    make: () =>
+      thrown(() =>
+        aiPluginsForStart(
+          [
+            plugin("assistant", {
+              provides: ["ai"],
+              setup: config => config,
+            }),
+          ],
+          { environment: {} }
+        )
       ),
   },
 };

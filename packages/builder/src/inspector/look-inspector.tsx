@@ -38,7 +38,6 @@ import { ArrowLeft } from "lucide-react";
 import * as React from "react";
 
 import { useSiteOrientation } from "../canvas/use-canvas-reading";
-import type { EditorState } from "../store/editor-state";
 import { SHARED_STYLE_EDITOR_WORDS } from "../glossary/editor-words";
 import { blockLabel } from "../panels/add/inserter";
 import {
@@ -51,6 +50,7 @@ import {
 import { deviceLabel } from "../shell/breakpoint-switcher";
 import type { SampleEdit, SampleRender } from "../specimen/sample-document";
 import { StyleSample } from "../specimen/style-sample";
+import type { EditorState } from "../store/editor-state";
 import { sharedStyleRows } from "../styles/shared-style-library";
 
 import {

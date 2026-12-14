@@ -18,12 +18,12 @@ import { findNode } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
 import { subjectOf } from "../canvas/selection-ops";
-import type { EditorState } from "../store/editor-state";
 import { designReadOnlyReason, lockViewOf } from "../inspector/inspector";
 import {
   lockSentence,
   UNDO_KEYS_SPOKEN,
 } from "../shell/keyboard-announcements";
+import type { EditorState } from "../store/editor-state";
 
 import { batchStylePasteOps, type StyleSource } from "./batch-style";
 import {

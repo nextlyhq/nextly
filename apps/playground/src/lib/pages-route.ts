@@ -61,8 +61,9 @@ export const pagesRoute: BlocksPageConfig = {
   // same reader as the page, so the default comes from the same instance.
   layouts: pageBuilderLayouts({ nextly: siteReader }),
   metadata: (entry, _context, derived) => ({
-    // The page's own title, never a heading its blocks offer: see `pageTitle`.
-    title: pageTitle(entry),
+    // The document's own SEO title, else the page's own title, never a
+    // heading its blocks offer: see `pageTitle`.
+    title: pageTitle(entry, derived),
     description: derived.description,
     // `derived.canonical` is the entry's path within its collection, already
     // rooted. The root route serves it at that path, so both routes name it:

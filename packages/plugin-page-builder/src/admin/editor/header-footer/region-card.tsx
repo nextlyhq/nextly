@@ -103,38 +103,30 @@ export function RegionCard({
   return (
     <section
       aria-labelledby={headingId}
-      className="flex min-w-0 flex-col gap-3"
+      className="nx-pb-region-card"
       data-region-card={facts.area}
     >
-      <div className="flex min-w-0 items-center gap-2">
-        <span
-          className="rounded-sm border border-[color:var(--nx-builder-border)] px-1.5 py-0.5 text-[11px] font-medium leading-none text-[color:var(--nx-builder-text-muted)]"
-          aria-hidden="true"
-        >
+      <div className="nx-pb-region-card__head">
+        <span className="nx-pb-region-card__tag" aria-hidden="true">
           {word === "header" ? "Header" : "Footer"}
         </span>
-        <h2
-          id={headingId}
-          className="text-[color:var(--nx-builder-text)] m-0 text-sm font-semibold"
-        >
+        <h2 id={headingId} className="nx-pb-setting__heading">
           {name}
         </h2>
       </div>
-      <p className="text-[color:var(--nx-builder-text-muted)] m-0 text-xs leading-relaxed">
+      <p className="nx-pb-setting__line nx-pb-region-card__line--relaxed">
         {reachSentence(facts.setTitle, pages)}
       </p>
       {facts.note === undefined ? null : (
-        <p className="text-[color:var(--nx-builder-text-muted)] m-0 text-xs">
-          {facts.note}
-        </p>
+        <p className="nx-pb-setting__line">{facts.note}</p>
       )}
       {onEdit === undefined ? (
-        <p className="text-[color:var(--nx-builder-text-muted)] m-0 text-xs">
+        <p className="nx-pb-setting__line">
           {`You can't change the site ${word}. Ask someone who can edit components.`}
         </p>
       ) : null}
       {onEdit === undefined && replace === undefined ? null : (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="nx-pb-region-card__actions">
           {onEdit === undefined ? null : (
             <Button type="button" size="sm" onClick={onEdit}>
               {word === "header" ? "Edit header" : "Edit footer"}
@@ -171,13 +163,13 @@ function ChooseAnother({
 }): JSX.Element {
   const inSet = onShowSetSettings !== undefined;
   return (
-    <p className="text-[color:var(--nx-builder-text-muted)] m-0 text-xs leading-relaxed">
+    <p className="nx-pb-setting__line nx-pb-region-card__line--relaxed">
       {inSet
         ? `To use a different ${word} in this set, choose one in `
         : `To use a different ${word} on this page, change it in `}
       <button
         type="button"
-        className="text-[color:var(--nx-builder-text)] cursor-pointer border-0 bg-transparent p-0 font-medium underline underline-offset-2"
+        className="nx-pb-region-card__link"
         onClick={onShowSetSettings ?? onOpenSettings}
       >
         {inSet ? "its settings" : "Page settings"}
@@ -200,14 +192,14 @@ function ChooseInSets({
   onShowSets: (() => void) | undefined;
 }): JSX.Element {
   return (
-    <p className="text-[color:var(--nx-builder-text-muted)] m-0 text-xs leading-relaxed">
+    <p className="nx-pb-setting__line nx-pb-region-card__line--relaxed">
       {`This page always shows the site's default ${word}. To change it, go to `}
       {onShowSets === undefined ? (
         "Headers & footers"
       ) : (
         <button
           type="button"
-          className="text-[color:var(--nx-builder-text)] cursor-pointer border-0 bg-transparent p-0 font-medium underline underline-offset-2"
+          className="nx-pb-region-card__link"
           onClick={onShowSets}
         >
           Headers & footers

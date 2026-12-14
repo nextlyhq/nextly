@@ -7,6 +7,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 
 import { createTestDb, type TestDb } from "../../../../__tests__/fixtures/db";
+import { runWithRequestCaller } from "../../../../auth/caller-scope";
 import { SchemaEventsRepository } from "../../events/schema-events-repository";
 import { DrizzleMigrationJournal } from "../migration-journal";
 
@@ -80,6 +81,57 @@ describe("DrizzleMigrationJournal → nextly_schema_events", () => {
     });
     const row = await repo.findById(id);
     expect(row?.scopeKind).toBe("global");
+  });
+
+  it("records the person a request's save was made by", async () => {
+    const id = await runWithRequestCaller(
+      { userId: "user-sara", actor: { type: "user", id: "user-sara" } },
+      () =>
+        journal.recordStart({
+          source: "ui",
+          statementsPlanned: 1,
+          scope: { kind: "collection", slug: "posts" },
+        })
+    );
+    const row = await repo.findById(id);
+    expect(row?.appliedBy).toBe("person:user-sara");
+  });
+
+  it("records an API key's save under the key's maker, as a key", async () => {
+    const id = await runWithRequestCaller(
+      { userId: "user-sara", actor: { type: "apiKey", id: "key-1" } },
+      () => journal.recordStart({ source: "ui", statementsPlanned: 1 })
+    );
+    const row = await repo.findById(id);
+    expect(row?.appliedBy).toBe("api-key:user-sara");
+  });
+
+  it("names no one for a push with no request behind it (code, db:sync)", async () => {
+    const id = await journal.recordStart({
+      source: "code",
+      statementsPlanned: 1,
+    });
+    const row = await repo.findById(id);
+    expect(row?.appliedBy).toBeNull();
+  });
+
+  it("names no one for a push from code, even one run while a request is served", async () => {
+    // The schema it applies is the code's, not the requester's.
+    const id = await runWithRequestCaller(
+      { userId: "user-sara", actor: { type: "user", id: "user-sara" } },
+      () => journal.recordStart({ source: "code", statementsPlanned: 1 })
+    );
+    const row = await repo.findById(id);
+    expect(row?.appliedBy).toBeNull();
+  });
+
+  it("names no one for a request made as no staff user or key", async () => {
+    const id = await runWithRequestCaller(
+      { userId: "system", actor: { type: "system" } },
+      () => journal.recordStart({ source: "ui", statementsPlanned: 1 })
+    );
+    const row = await repo.findById(id);
+    expect(row?.appliedBy).toBeNull();
   });
 
   it("recordEnd on a failed-sentinel id is a no-op (does not throw)", async () => {

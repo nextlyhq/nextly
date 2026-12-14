@@ -50,16 +50,17 @@ import * as React from "react";
 
 import { CanvasPassageContext } from "../canvas/canvas-passage";
 import { useCanvasReading } from "../canvas/use-canvas-reading";
-import type { EditorState } from "../store/editor-state";
 import { EDITOR_WORDS } from "../glossary/editor-words";
-import { FieldsOfDocument } from "../store/field-edit";
-import { TypingCancel } from "../store/live-draft";
 import {
   blockLookGroups,
   isSharedLook,
   sameLook,
   type BlockLookRow,
 } from "../panels/design/block-look-rows";
+import { BlockPopupSteps } from "../popups/block-popover";
+import type { EditorState } from "../store/editor-state";
+import { FieldsOfDocument } from "../store/field-edit";
+import { TypingCancel } from "../store/live-draft";
 import type { PlainFlow } from "../styles/plain-layout";
 
 import { useAskedSetting } from "./asked-setting";
@@ -375,10 +376,13 @@ export function InspectorPanel({
             <CssNamesProvider>
               <SettingsFilterProvider>
                 {/* Escape in a field being typed puts its writes back, and
-                    a draft here is the page's until it is written. */}
+                    a draft here is the page's until it is written. What a
+                    popup that edits the block changes is one step. */}
                 <TypingCancel.Provider value={panel.editor.cancelTyping}>
                   <FieldsOfDocument.Provider value={true}>
-                    <SelectionInspector {...panel} />
+                    <BlockPopupSteps.Provider value={panel.editor.steps}>
+                      <SelectionInspector {...panel} />
+                    </BlockPopupSteps.Provider>
                   </FieldsOfDocument.Provider>
                 </TypingCancel.Provider>
               </SettingsFilterProvider>

@@ -35,7 +35,15 @@ import { LOCK } from "./support/locks";
 import { storedPageNodes } from "./support/stored-page";
 import { test } from "./support/test";
 
-test.describe.configure({ mode: "serial", lock: [LOCK.siteDefaultLayout] });
+// The site style's lock too: the first test presses the Device radiogroup's
+// Mobile and the dark preview switch, and both are the site style's. A spec
+// storing breakpoints (`builder-settings`, "Small" in Mobile's place) or the
+// variables' dark values, run beside this one on the other worker, took
+// Mobile or the switch away while this test waited for it.
+test.describe.configure({
+  mode: "serial",
+  lock: [LOCK.siteDefaultLayout, LOCK.siteStyle],
+});
 
 const API = "/admin/api";
 const PLUGIN = `${API}/plugins/@nextlyhq/plugin-page-builder`;

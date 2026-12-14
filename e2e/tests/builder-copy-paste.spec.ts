@@ -35,7 +35,12 @@ import {
   type Page,
 } from "@playwright/test";
 
-import { layerRow, openLayers, pressSave } from "./canvas/editor-driver";
+import {
+  layerRow,
+  openLayers,
+  pressBlockMenu,
+  pressSave,
+} from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { canvasFrame } from "./support/canvas-frame";
 import { storedPageNodes } from "./support/stored-page";
@@ -179,13 +184,6 @@ function fieldOf(page: Page, id: string, prop: string): Locator {
   return pageBlock(page, id)
     .locator(`xpath=descendant-or-self::*[@data-nx-prop="${prop}"]`)
     .first();
-}
-
-/** The selected block's toolbar "More actions" button. */
-function blockMenu(page: Page): Locator {
-  return page
-    .getByTestId("canvas")
-    .getByRole("button", { name: "More actions" });
 }
 
 /** Select a block from its Layers row. */
@@ -337,11 +335,11 @@ test.describe("copying, cutting and pasting blocks", () => {
     await openBuilder(page, await createPage(page.request));
 
     await selectBlock(page, HEADING);
-    await blockMenu(page).click();
+    await pressBlockMenu(page, HEADING);
     await page.getByRole("menuitem", { name: "Copy", exact: true }).click();
 
     await selectInLayers(page, PRICING);
-    await blockMenu(page).click();
+    await pressBlockMenu(page, PRICING);
     await page.getByRole("menuitem", { name: "Paste", exact: true }).click();
 
     await expect.poll(() => childrenOf(page, PRICING)).toHaveLength(1);

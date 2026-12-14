@@ -26,9 +26,9 @@ import {
 import * as React from "react";
 
 import { revealNode } from "../canvas/reveal-node";
-import type { EditorState } from "../store/editor-state";
 import { BuilderPopoverContent } from "../popups/builder-popover";
 import { ShowInspectorContext } from "../shell/show-inspector";
+import type { EditorState } from "../store/editor-state";
 
 import { CORE_PAGE_CHECKS } from "./core-checks";
 import {
@@ -76,10 +76,28 @@ export interface PageChecksChipProps {
 /** Whether the list, the bar, or neither is open. */
 type Opened = "closed" | "list" | "bar";
 
-/** The count's words: "2 checks", or "Checks" beside a tick at none. */
-function chipWords(count: number): string {
-  if (count === 0) return "Checks";
+/** What a count of checks is called: "2 checks", "1 check". */
+function countName(count: number): string {
   return `${String(count)} ${count === 1 ? "check" : "checks"}`;
+}
+
+/**
+ * The count's words: "2 checks", or "Checks" beside a tick at none. The
+ * word after a count is one the editor's top bar sets aside once it is
+ * crowded (`data-topbar-word`), so the count and the dot stay. Its space
+ * goes with it, so the bar's measure takes back exactly what it frees.
+ * Inline in one span, so at rest the words are drawn as one run.
+ */
+function chipWords(count: number): React.JSX.Element | string {
+  if (count === 0) return "Checks";
+  const name = countName(count);
+  const at = name.indexOf(" ");
+  return (
+    <span>
+      {name.slice(0, at)}
+      <span data-topbar-word="">{name.slice(at)}</span>
+    </span>
+  );
 }
 
 /**
@@ -316,8 +334,9 @@ export function PageChecksChip({
             type="button"
             className="nx-page-checks-chip"
             data-count={count}
+            // Named in full: the word may be set aside in a crowded bar.
             aria-label={
-              count === 0 ? "Checks: nothing needs attention" : undefined
+              count === 0 ? "Checks: nothing needs attention" : countName(count)
             }
           >
             {count === 0 ? (

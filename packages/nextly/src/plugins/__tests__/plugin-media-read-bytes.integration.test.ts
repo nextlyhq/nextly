@@ -9,6 +9,9 @@
  *   read, by the size the library records (a read that buffers the whole file
  *   and then refuses spends the memory the cap exists to save);
  * - a missing item is NOT_FOUND, as `findById` answers.
+ *
+ * Each read asks as the plugin itself (`{ as: "system" }`): the read is
+ * checked, and who may make it is `plugin-reads-checked`'s to show.
  */
 process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
@@ -80,7 +83,11 @@ describe.each(getConfiguredTestDialects())(
         { as: "system" }
       );
 
-      const read = await media.readBytes(item.id, { maxBytes: bytes.length });
+      const read = await media.readBytes(
+        item.id,
+        { maxBytes: bytes.length },
+        { as: "system" }
+      );
       expect(Buffer.from(read ?? []).equals(bytes)).toBe(true);
 
       const storageRead = vi.spyOn(
@@ -88,7 +95,11 @@ describe.each(getConfiguredTestDialects())(
         "read"
       );
       const refused = await thrown(() =>
-        media.readBytes(item.id, { maxBytes: bytes.length - 1 })
+        media.readBytes(
+          item.id,
+          { maxBytes: bytes.length - 1 },
+          { as: "system" }
+        )
       );
       expect((refused as NextlyError | undefined)?.code).toBe(
         "STORAGE_READ_TOO_LARGE"
@@ -98,7 +109,11 @@ describe.each(getConfiguredTestDialects())(
       expect(
         NextlyError.isNotFound(
           await thrown(() =>
-            media.readBytes("no-such-item", { maxBytes: 1024 })
+            media.readBytes(
+              "no-such-item",
+              { maxBytes: 1024 },
+              { as: "system" }
+            )
           )
         )
       ).toBe(true);

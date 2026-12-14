@@ -545,6 +545,33 @@ const SYSTEM_PERMISSIONS: SystemPermissionDef[] = [
     description:
       "Permission to run the background job queue by hand, outside its schedule",
   },
+  // The Activity log. ONE permission: reading it. Nothing in the log is
+  // changed or deleted by hand, so no other action exists. Holding it opens
+  // the log; each row is still shown only to a reader who may read what the
+  // row is about, and IP addresses and browsers only to super admins. Super
+  // admins receive it with every new permission; the Admin preset takes it by
+  // its read rule, and the Viewer preset is kept from it.
+  {
+    name: "View activity log",
+    slug: "read-activity-log",
+    action: "read",
+    resource: "activity-log",
+    description:
+      "Permission to open the Activity log; each row is still shown only to a reader who may read what it is about",
+  },
+  // The AI access setting. ONE permission: changing how far AI agents may
+  // reach into the site, from Off to Full. Owners only by default: super
+  // admins hold it by their bypass and receive it with every new permission,
+  // and no preset role takes it (`auth/role-presets`), so an Admin role made
+  // before or after it existed gains it only when someone gives it.
+  {
+    name: "Manage AI access",
+    slug: "manage-ai-access",
+    action: "manage",
+    resource: "ai-access",
+    description:
+      "Permission to change the site's AI access setting, which decides how far AI agents may reach into the site",
+  },
 ];
 
 /**

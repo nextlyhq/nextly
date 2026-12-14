@@ -11,6 +11,9 @@
  *
  * The order, and why:
  *
+ * 0. `notice` — what needs the person now: the endpoint is failing, the site
+ *    disabled it, or what it missed can be resent. Above everything else,
+ *    because it is the reason to be on the page until it is answered.
  * 1. `credential` — the signing secret. What a person copies when WIRING UP the
  *    endpoint, which is the task they arrive to do.
  * 2. `configuration` — the form. What they came to change on every later visit.
@@ -27,6 +30,8 @@
 import type React from "react";
 
 export interface EditWebhookLayoutProps {
+  /** The endpoint's state, when it needs the person. Absent while creating. */
+  notice?: React.ReactNode;
   /** The signing secret and its acts. Absent while creating. */
   credential?: React.ReactNode;
   configuration: React.ReactNode;
@@ -34,12 +39,14 @@ export interface EditWebhookLayoutProps {
 }
 
 export const EditWebhookLayout: React.FC<EditWebhookLayoutProps> = ({
+  notice,
   credential,
   configuration,
   dangerZone,
 }) => {
   return (
     <div data-testid="edit-webhook-layout">
+      {notice ? <div data-testid="region-notice">{notice}</div> : null}
       {credential ? (
         <div data-testid="region-credential">{credential}</div>
       ) : null}

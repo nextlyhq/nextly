@@ -94,16 +94,16 @@ export const AUDIT_RETENTION_DRAIN_GATE_KEY = "audit.retention.lastDrainPassAt";
 export const EMAIL_RETENTION_GATE_KEY = "email.retention.lastPassAt";
 
 /**
- * Notices are gated on their own marker. They follow the activity log's
- * window, but are a different table with a different writer, so a pass over
- * one says nothing about whether the other is done.
+ * Notices are gated on their own marker. They keep the Inbox's own fixed
+ * windows in a table of their own, so a pass over any other says nothing about
+ * whether theirs is done.
  */
 export const NOTICES_RETENTION_GATE_KEY = "notices.retention.lastPassAt";
 
 /**
  * The record of content events' marker. It rides the activity log's window,
- * as notices do, but is its own table with its own writer, so a pass over one
- * says nothing about whether the other is done.
+ * but is its own table with its own writer, so a pass over one says nothing
+ * about whether the other is done.
  */
 export const CONTENT_EVENTS_RETENTION_GATE_KEY =
   "content-events.retention.lastPassAt";

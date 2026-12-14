@@ -1,0 +1,24 @@
+---
+title: LOCAL_OWNER_NOT_FOUND
+description: "`nextly whoami --set` was given an email that no active person on this database has."
+---
+
+## Cause
+
+`nextly whoami --set` was given an email that no active person on this database has.
+
+`nextly whoami --set <email>` chooses a person of this database to act as. The email given belongs to no one there, or to someone deactivated or still invited. The choice was left as it was, and the command ended with exit code 2.
+
+## Fix
+
+- Check the email on the admin's Users screen.
+- Run `nextly whoami --set <email>` again with the email of an active person.
+
+## Example
+
+```text
+✗ No active person on this database has the email ed@example.com. Nothing was changed.
+  Why:  The command line acts only as an active person of this database: one who has finished signing up and is not deactivated.
+  Next: Check the email on the admin's Users screen, then run `nextly whoami --set <email>` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/local-owner-not-found  (LOCAL_OWNER_NOT_FOUND)
+```

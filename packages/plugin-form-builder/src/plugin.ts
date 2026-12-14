@@ -14,6 +14,7 @@ import { createRequire } from "node:module";
 import {
   type AuthUser,
   definePlugin,
+  getCachedNextly,
   NextlyError,
   type PluginDefinition,
   type PluginEmailService,
@@ -124,12 +125,19 @@ import {
   fileStoreWarning,
 } from "./handlers/visitor-file-store";
 import { uploadsEnabled } from "./handlers/visitor-upload";
+import { inboxPeopleRoute } from "./notices/inbox-people-route";
+import {
+  newSubmissionsKind,
+  registerSubmissionInbox,
+  withRenamedInboxKind,
+} from "./notices/submission-inbox";
 import { formPlacementsRoutes } from "./routes/form-placements";
 import { formUploadRoute } from "./routes/form-upload";
 import { publicFormRoutes } from "./routes/public-forms";
 import { submissionFilesRoutes } from "./routes/submission-files";
 import { submissionSendsRoutes } from "./routes/submission-sends";
 import { submissionsExportRoute } from "./routes/submissions-export";
+import { visitorWordsRoutes } from "./routes/visitor-words";
 import type {
   AnyFormField,
   BeforeEmailFilterContext,
@@ -164,12 +172,19 @@ import {
   teamAddressesOf,
 } from "./utils/notification-model";
 import { normalizeRedirectRelationships } from "./utils/redirect-target";
+import { visitorWordsSingle } from "./utils/saved-visitor-words";
 import {
   SCHEMA_ONLY_CONTEXT,
   SCHEMA_ONLY_READ,
 } from "./utils/schema-only-read";
 import { submissionTitleOf } from "./utils/submission-title";
 import { siteVisitorWords } from "./utils/visitor-words";
+import {
+  EDIT_FORM_WORDS,
+  EDIT_FORM_WORDS_PERMISSION,
+  VISITOR_WORDS_PAGE,
+  VISITOR_WORDS_PAGE_HREF,
+} from "./visitor-words-contract";
 
 export type NextlyPlugin = PluginDefinition;
 
@@ -388,6 +403,10 @@ export function formBuilder(
     version: PLUGIN_VERSION,
     nextly: ">=0.0.2-alpha.21",
     ...(outbound.length > 0 ? { capabilities: { net: { outbound } } } : {}),
+    // Said whether or not notifications are on, so the dashboard's "Set up
+    // email" step tells the site's owner why: with them off, a submission's
+    // Resend still sends one.
+    sendsEmail: { reason: "your forms send email" },
     // Identity metadata for the admin plugins page, mirroring package.json.
     author: "Nextly",
     homepage: "https://nextlyhq.com",
@@ -407,6 +426,9 @@ export function formBuilder(
         filesCol,
         resendsCol,
       ],
+      // The words forms show visitors that no form's author wrote, as authors
+      // saved them per language on the Visitor words screen.
+      singles: [visitorWordsSingle()],
       // Gives earlier submissions their one-response keys after a form
       // changes how it tells people apart.
       jobs: [
@@ -464,6 +486,24 @@ export function formBuilder(
             component: FORM_PAGES_CELL,
           },
         ],
+        // The Visitor words screen, below the plugin's collections in its
+        // panel, for whoever may change the words visitors see. Gated on the
+        // plugin's own permission, whose name no host renames. Not the
+        // Languages icon, which the rail's Translations entry already wears.
+        menu: [
+          {
+            label: "Visitor words",
+            to: VISITOR_WORDS_PAGE_HREF,
+            icon: "MessageSquare",
+            requiredPermission: EDIT_FORM_WORDS_PERMISSION,
+          },
+        ],
+        pages: [
+          {
+            ...VISITOR_WORDS_PAGE,
+            requiredPermission: EDIT_FORM_WORDS_PERMISSION,
+          },
+        ],
       },
       // The team's and the visitor's starter emails, so a new notification has
       // a message to send from the start; a site edits them in Settings › Email.
@@ -477,6 +517,9 @@ export function formBuilder(
           action: "create",
         },
       ],
+      // New submissions in the Inbox of the people a form names; see
+      // `notices/submission-inbox`.
+      notices: [newSubmissionsKind(resolvedConfig)],
       // Custom permission — gates submission export beyond CRUD. The
       // canonical example third-party plugin authors copy.
       permissions: [
@@ -494,6 +537,15 @@ export function formBuilder(
           // submissions — names, emails, whatever a form asked for — out of
           // the site in a file.
           danger: true,
+        },
+        {
+          // The words every form shows visitors that no form's author wrote
+          // ("Submit", "Choose…", the reasons an answer is refused), per
+          // language. Site-wide, so its own permission rather than a form's.
+          ...EDIT_FORM_WORDS,
+          label: "Change the words visitors see on forms",
+          description:
+            "Change, per language, the words forms show visitors that no form's author wrote: the send button, a dropdown's empty choice, the required marks, the messages after sending and the reasons an answer is refused.",
         },
       ],
       // HTTP routes. The submissions export, gated by the custom
@@ -515,9 +567,18 @@ export function formBuilder(
         // What a submissions list shows, as CSV or JSON; see
         // `routes/submissions-export`.
         submissionsExportRoute(resolvedConfig),
+        // The Visitor words screen's reads and saves, the saved words' only
+        // writer; see `routes/visitor-words`.
+        ...visitorWordsRoutes({
+          config: resolvedConfig,
+          nextly: getCachedNextly,
+        }),
         // The script that draws a form's bot check on a page builder page;
         // see `form-provider/bot-check-script`.
         botCheckScriptRoute(),
+        // The people a form's "Tell in the Inbox" choice offers; see
+        // `notices/inbox-people-route`.
+        inboxPeopleRoute(resolvedConfig),
         {
           // The builder UI reads the host's resolved field enable/disable map
           // from here, so the plugin option actually gates the type picker.
@@ -981,6 +1042,12 @@ export function formBuilder(
         forms: formsSlug,
         submissions: submissionSlug,
       });
+      // Each new submission told in the Inbox of the people its form names,
+      // once it has committed.
+      registerSubmissionInbox(nextly, resolvedConfig, {
+        forms: formsSlug,
+        submissions: submissionSlug,
+      });
 
       // Inject a real submissionCount into form reads (spam excluded — the
       // number answers "how many people submitted", not "how many bots").
@@ -991,7 +1058,9 @@ export function formBuilder(
   });
 
   return {
-    plugin,
+    // Its `.rename()` also re-addresses the Inbox kind to the renamed
+    // submissions collection; see `notices/submission-inbox`.
+    plugin: withRenamedInboxKind(plugin, resolvedConfig),
     collections: [
       formsCol,
       submissionsCol,

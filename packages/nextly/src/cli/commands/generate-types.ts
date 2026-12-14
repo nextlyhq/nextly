@@ -32,6 +32,7 @@ import type { Command } from "commander";
 import type { CollectionConfig } from "../../collections/config/define-collection";
 import { ZodGenerator } from "../../domains/schema/services/zod-generator";
 import { readBuilderDefinitions } from "../../domains/schema/ui-schema/builder-definitions";
+import { readUiSchema } from "../../domains/schema/ui-schema/loader";
 import {
   collectionRowValues,
   componentRowValues,
@@ -43,8 +44,10 @@ import {
 } from "../../domains/schema/utils/resolve-table-name";
 import { resolveSingleTableName } from "../../domains/singles/services/resolve-single-table-name";
 import {
-  buildWorkflowRegistry,
-  publishWorkflows,
+  builderWorkflowTargetsOfDefinition,
+  judgeWorkflowAttachments,
+  publishWorkflowJudgement,
+  workflowFallbackWarning,
 } from "../../domains/workflows/registry";
 // Reserved-option refusals are reported through the canonical error shape, so
 // the CLI renders them like any other declaration failure.
@@ -251,7 +254,14 @@ export async function runGenerateTypes(
     logger.warn("No config file found, using defaults");
   }
 
-  if (!(await publishConfiguredWorkflows(configResult, logger, dryRun))) {
+  if (
+    !(await publishConfiguredWorkflows(
+      configResult,
+      logger,
+      dryRun,
+      options.cwd ?? process.cwd()
+    ))
+  ) {
     return;
   }
 
@@ -431,21 +441,34 @@ export async function runGenerateTypes(
 export async function publishConfiguredWorkflows(
   configResult: LoadConfigResult,
   logger: Logger,
-  dryRun = false
+  dryRun = false,
+  /** The project the definition file is read from, as the command resolves every other path. */
+  projectRoot: string = process.cwd()
 ): Promise<boolean> {
   try {
-    publishWorkflows(
-      await buildWorkflowRegistry(
-        configResult.config,
-        configResult.configPath ?? null,
-        // A command reads no database: the components the configuration
-        // defines are judged from their definitions, and any other at boot.
-        {
-          components: configResult.config.fieldGroups ?? [],
-          readRegistry: false,
-        }
-      )
+    // The Schema Builder's collections and Singles from the definition file the deploy's `nextly
+    // migrate` writes them from: one whose workflow cannot be used is a warning here, as at a start,
+    // never a refusal.
+    const definitionFile = configResult.config.db.uiSchemaFile;
+    const { manifest } = await readUiSchema({
+      projectRoot,
+      uiSchemaFile: definitionFile,
+    }).catch(() => ({ manifest: { collections: [], singles: [] } }));
+    const judgement = await judgeWorkflowAttachments(
+      configResult.config,
+      configResult.configPath ?? null,
+      // A command reads no database: the components the configuration
+      // defines are judged from their definitions, and any other at boot.
+      {
+        components: configResult.config.fieldGroups ?? [],
+        readRegistry: false,
+      },
+      builderWorkflowTargetsOfDefinition(manifest, configResult.config)
     );
+    for (const fallback of judgement.fallbacks) {
+      logger.warn(workflowFallbackWarning(fallback, definitionFile));
+    }
+    publishWorkflowJudgement(judgement);
     return true;
   } catch (error) {
     if (reportedAsRefusal(logger, error, dryRun)) return false;

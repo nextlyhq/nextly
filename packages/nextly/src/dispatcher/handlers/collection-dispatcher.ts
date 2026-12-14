@@ -207,6 +207,11 @@ import {
   respondSourceChange,
 } from "./source-review-handlers";
 import {
+  respondAcceptSuggestion,
+  respondDismissSuggestion,
+  respondTranslationUnits,
+} from "./translation-units-handlers";
+import {
   discardWorkingDraftForDocument,
   takeLiveSharedValuesForDocument,
   getVersionDiffForDocument,
@@ -1382,6 +1387,25 @@ const COLLECTIONS_METHODS: Record<
           if (!wasLocalized && isLocalized) {
             assertLocalizationConfigured("collection", p.collectionName);
           }
+          // The workflow it names, judged with the fields and localization this apply stores, as
+          // every schema save is (`judgeBuilderSave`): under this apply's lock and before its
+          // first write, so a field the workflow's drafts cannot hold is refused, not applied.
+          await (
+            await import(
+              "../../domains/dynamic-collections/services/builder-workflow-refresh"
+            )
+          ).judgeBuilderSave(
+            "collection",
+            p.collectionName,
+            {
+              status: collection.status === true,
+              versions: collection.versions,
+              localized: wasLocalized,
+              fields: collection.fields ?? [],
+              workflow: (collection as { workflow?: string | null }).workflow,
+            },
+            { fields, localized: isLocalized }
+          );
 
           const adapter = getAdapterFromDI();
           if (!adapter) {
@@ -1785,6 +1809,22 @@ const COLLECTIONS_METHODS: Record<
           }
 
           refreshRuntime(storedFields);
+          // The workflow the collection names is judged again with the fields this apply stored,
+          // and the judgement published, as after every schema save (`refreshAfterBuilderSave`): a
+          // field change can make a workflow that fell back attachable again, or the reverse.
+          // Under this apply's lock, so no later save's judgement is published under this one's.
+          await (
+            await import(
+              "../../domains/dynamic-collections/services/builder-workflow-refresh"
+            )
+          ).refreshAfterBuilderSave(
+            {},
+            {
+              kind: "collection",
+              slug: p.collectionName,
+              workflow: (collection as { workflow?: string | null }).workflow,
+            }
+          );
 
           // The dispatcher fires bumpSchemaVersion directly after a
           // successful pipeline apply. The bump only matters for UI-first
@@ -2130,6 +2170,18 @@ const COLLECTIONS_METHODS: Record<
   keepEntryTranslation: {
     execute: async (_svc, p, body, request) =>
       respondKeepCurrent(entryOf(p), body, request),
+  },
+  getEntryTranslationUnits: {
+    execute: async (_svc, p, _body, request) =>
+      respondTranslationUnits(entryOf(p), p, request),
+  },
+  acceptEntrySuggestion: {
+    execute: async (_svc, p, body, request) =>
+      respondAcceptSuggestion(entryOf(p), p, body, request),
+  },
+  dismissEntrySuggestion: {
+    execute: async (_svc, p, body, request) =>
+      respondDismissSuggestion(entryOf(p), p, body, request),
   },
 
   previewPublishAllLocales: {
