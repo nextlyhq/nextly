@@ -82,8 +82,7 @@ import {
 import * as React from "react";
 
 import { TEXT_STYLE_CASES } from "../../panels/design/text-style-parts";
-import { ChromeTooltip } from "../../shared/chrome-tooltip";
-import { CssHint, useFieldDescription } from "../css-hint";
+import { CssHint, OptionWrites, useFieldDescription } from "../css-hint";
 import { arrowTo } from "../segment-choices";
 
 import { InheritedValue } from "./inherited-value";
@@ -325,6 +324,8 @@ export function IconChoiceField({
     inherited: shownInherited,
     iconFor,
   });
+  // What each icon writes, from the field it is drawn in, under its name.
+  const optionWrites = React.useContext(OptionWrites);
   const { help, helpId, describedByAll } = useAppliedHelp(
     group,
     current ?? shownInherited,
@@ -349,9 +350,14 @@ export function IconChoiceField({
               const Icon = ICONS[option.icon] ?? Circle;
               const letters = lettersOf(group, option);
               return (
-                // Below the icons, over the next row: above, it covered the
-                // value of the row before.
-                <ChromeTooltip key={option.value} content={option.label}>
+                // Its name, then what it writes. The icon's own: the field's,
+                // which says what the stored value writes, stays closed while
+                // the author is on an icon, so one tooltip shows at a time.
+                <CssHint
+                  key={option.value}
+                  summary={option.label}
+                  writes={optionWrites?.(option.value)}
+                >
                   <button
                     ref={button => {
                       buttons.current[index] = button;
@@ -374,6 +380,8 @@ export function IconChoiceField({
                     }
                     onClick={() => onCommit(checked ? null : option.value)}
                     onKeyDown={event => onKeyDown(event, index)}
+                    onPointerMove={keepFromField}
+                    onFocus={keepFromField}
                   >
                     {letters === undefined ? (
                       <Icon
@@ -391,7 +399,7 @@ export function IconChoiceField({
                       </span>
                     )}
                   </button>
-                </ChromeTooltip>
+                </CssHint>
               );
             })}
           </div>
@@ -414,6 +422,14 @@ export function IconChoiceField({
       </div>
     </TooltipProvider>
   );
+}
+
+/**
+ * Keeps a pointer move or a focus on an icon from the field around it, whose
+ * own tooltip would otherwise open beside the icon's.
+ */
+function keepFromField(event: React.SyntheticEvent): void {
+  event.stopPropagation();
 }
 
 /** One icon choice: its value, its name in words, and its lucide icon. */

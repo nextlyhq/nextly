@@ -97,7 +97,10 @@ import {
   type WidthPlace,
 } from "./style-inspector/plain-parent-controls";
 import type { StyleSection } from "./style-inspector/style-inspector";
-import { keywordLabel } from "./style-inspector/style-keyword-labels";
+import {
+  drawnChoiceWords,
+  keywordLabel,
+} from "./style-inspector/style-keyword-labels";
 
 /** What a prop writes into the page, every spelling its schema gives. */
 function writesOf(schema: Pick<PropSchema, "code">): readonly string[] {
@@ -534,7 +537,8 @@ function cssNamesOf(properties: readonly string[]): string[] {
 
 /**
  * A Style property's choices, in the words its controls draw them with
- * (Position's "Sticky"), so a choice is found by its name.
+ * (Position's "Sticky", a background's "Tile"), so a choice is found by its
+ * name.
  */
 function optionsOf(property: StyleSection["properties"][number]): string[] {
   const labels = new Set<string>();
@@ -544,10 +548,13 @@ function optionsOf(property: StyleSection["properties"][number]): string[] {
       readonly cssProperty?: string;
       readonly values?: readonly string[];
     };
-    if (leaf.kind !== "keyword" || leaf.cssProperty === undefined) continue;
-    for (const keyword of leaf.values ?? []) {
-      labels.add(keywordLabel(leaf.cssProperty, keyword));
-    }
+    const css = leaf.cssProperty;
+    if (css === undefined) continue;
+    const words =
+      leaf.kind === "keyword"
+        ? (leaf.values ?? []).map(keyword => keywordLabel(css, keyword))
+        : drawnChoiceWords(css);
+    for (const word of words) labels.add(word);
   }
   return [...labels];
 }
