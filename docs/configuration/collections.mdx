@@ -180,7 +180,7 @@ Only new addresses follow the rule. A saved address changes only when someone ed
 
 Two addresses are the same only when they are identical. `café` and `cafe`, or `about` and `About`, are two addresses on PostgreSQL, SQLite and MySQL alike, so a `slug` declared `unique` holds both, each opening its own entry. On MySQL the `slug` column compares byte for byte (`utf8mb4_bin`): new tables are created that way. On an existing database the column's collation changes, its values untouched, either at the next schema apply (a development start or `nextly db:sync`) or, where you deploy with migration files, through the next `nextly migrate:create`, which writes the change into a migration that `nextly migrate` then applies.
 
-A translated `slug` (one declared `localized`) lives in the collection's translations table, which keeps the table's own collation on MySQL for now.
+A translated `slug` (one declared `localized`) lives in the collection's translations table. On MySQL a translations table created from this release on compares it exactly too; one created earlier keeps its collation for now.
 
 A request for an address that no entry holds as written is looked up once more as the rule spells it, so `/About` reaches an entry at `/about`, and an address typed with a separate accent mark reaches the composed one.
 

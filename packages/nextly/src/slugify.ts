@@ -305,6 +305,26 @@ function charInAddress(
 }
 
 /**
+ * `made` with each joiner judged again by the characters it now stands
+ * between, until none changes: dropping one joiner (or a character beside
+ * it) can leave another out of the context that kept it.
+ */
+function settledJoiners(made: string): string {
+  let current = made;
+  for (;;) {
+    const chars = Array.from(current);
+    const next = chars
+      .filter(
+        (char, at) =>
+          (char !== ZWNJ && char !== ZWJ) || allowedJoiner(chars, at)
+      )
+      .join("");
+    if (next === current) return current;
+    current = next;
+  }
+}
+
+/**
  * The Unicode rule over `value`, unbounded: kept characters and allowed
  * joiners, what nobody sees dropped. A title (`"title"`) has every other run
  * made one hyphen. A typed address (`"typed"`) reads as typed addresses
@@ -318,9 +338,9 @@ function unicodeSlug(value: string, from: "title" | "typed"): string {
     char => char === ZWNJ || char === ZWJ || !UNSEEN.test(char)
   );
   return (
-    chars
-      .map((_, at) => charInAddress(chars, at, from))
-      .join("")
+    settledJoiners(
+      chars.map((_, at) => charInAddress(chars, at, from)).join("")
+    )
       // Composed again: a dropped invisible character can leave a letter
       // and its mark side by side, uncomposed.
       .normalize("NFC")
@@ -404,13 +424,7 @@ function bounded(
  * read, so the address made and the address stored would differ.
  */
 function withoutStrandedJoiners(cut: string): string {
-  const chars = Array.from(cut);
-  return chars
-    .filter(
-      (char, at) => (char !== ZWNJ && char !== ZWJ) || allowedJoiner(chars, at)
-    )
-    .join("")
-    .replace(/-+$/, "");
+  return settledJoiners(cut).replace(/-+$/, "");
 }
 
 /**

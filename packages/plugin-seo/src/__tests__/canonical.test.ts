@@ -22,9 +22,9 @@ describe("a usable canonical", () => {
     expect(usableCanonical(`/about/${urdu}`)).toBe(
       "/about/%DB%81%D9%85%D8%A7%D8%B1%DB%92-%D8%A8%D8%A7%D8%B1%DB%92-%D9%85%DB%8C%DA%BA"
     );
-    // Already escaped, or decomposed: the same one spelling.
+    // Already escaped or typed plainly: one spelling, its bytes as typed.
     expect(usableCanonical("/caf%C3%A9")).toBe("/caf%C3%A9");
-    expect(usableCanonical("/cafe\u0301")).toBe("/caf%C3%A9");
+    expect(usableCanonical("/caf\u00E9")).toBe("/caf%C3%A9");
     // Text no URL can hold (a lone surrogate) is no canonical, not a crash.
     expect(usableCanonical("/\uD800")).toBeUndefined();
     // A query or fragment a person typed stays as typed.

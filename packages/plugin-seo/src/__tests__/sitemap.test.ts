@@ -70,9 +70,12 @@ describe("defaultUrlForEntry", () => {
     expect(loc).toBe(slugToPath(`about/${urdu}`));
   });
 
-  it("writes a decomposed accent in the composed form the address is stored in", () => {
-    expect(defaultUrlForEntry({ slug: "cafe\u0301" }, "posts")).toBe(
+  it("writes an address as stored, as the content route matches it", () => {
+    expect(defaultUrlForEntry({ slug: "caf\u00E9" }, "posts")).toBe(
       "/posts/caf%C3%A9"
+    );
+    expect(defaultUrlForEntry({ slug: "cafe\u0301" }, "posts")).toBe(
+      "/posts/cafe%CC%81"
     );
   });
 

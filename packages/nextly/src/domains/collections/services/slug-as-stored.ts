@@ -4,6 +4,8 @@
  *
  * @module domains/collections/services/slug-as-stored
  */
+import type { SlugLetters } from "../../../slugify";
+
 import { collectionDbOptions } from "./collection-id";
 import {
   generateSlug,
@@ -19,12 +21,23 @@ import {
  * way by the letters the collection's addresses keep (`db.slugLetters`):
  * every script's by default, `a` to `z` where it is set to `"latin"`.
  */
+/**
+ * Which letters `collection`'s new addresses keep (`db.slugLetters`):
+ * `"latin"` where the collection says so, every script's (`"any"`)
+ * otherwise, as every reader of the setting reads it.
+ */
+export function slugLettersOf(collection: string): SlugLetters {
+  return collectionDbOptions(collection).slugLetters === "latin"
+    ? "latin"
+    : "any";
+}
+
 export function slugAsStored(
   collection: string,
   value: string
 ): { readonly slug: string } | { readonly problem: string } {
   const options = collectionDbOptions(collection);
-  const letters = options.slugLetters === "latin" ? "latin" : "any";
+  const letters = slugLettersOf(collection);
   if (options.slugPaths !== true) {
     // Refused past the column, as a path is, rather than cut.
     const slug = generateSlug(value, letters);

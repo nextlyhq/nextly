@@ -3,11 +3,12 @@
  * route's own path (links, canonicals, redirects), a public address filled
  * from an entry, an entry's own address, and a preview link.
  *
- * What separates the one serialiser from several that agree today: a
- * decomposed value (`e` + a combining acute) is written in the composed form
- * addresses are stored in. Plain `encodeURIComponent`, which each writer used
- * on its own, writes the decomposed bytes, so a writer that bypasses the
- * serialiser names a different URL for the same entry.
+ * What separates a correct serialiser from a plausible broken one: each
+ * address is written exactly as stored, its bytes percent-encoded as UTF-8,
+ * so a link names what the lookup will match. The slug rule stores addresses
+ * composed; an address field of another name may hold a decomposed spelling,
+ * and a serialiser that recomposed it would link to a spelling nothing holds.
+ * Every writer gives the same answer for the same value.
  */
 import { describe, expect, it } from "vitest";
 
@@ -31,9 +32,9 @@ describe("an address as a URL writes it", () => {
     expect(addressSegments(["docs", COMPOSED])).toBe("docs/caf%C3%A9");
   });
 
-  it("writes a decomposed value in the composed form addresses are stored in", () => {
-    expect(addressSegment(DECOMPOSED)).toBe(addressSegment(COMPOSED));
-    expect(encodeURIComponent(DECOMPOSED)).not.toBe(addressSegment(COMPOSED));
+  it("writes an address exactly as stored, never recomposing it", () => {
+    expect(addressSegment(COMPOSED)).toBe("caf%C3%A9");
+    expect(addressSegment(DECOMPOSED)).toBe("cafe%CC%81");
   });
 
   it("keeps a slash inside a segment from stepping out of it", () => {
@@ -42,29 +43,24 @@ describe("an address as a URL writes it", () => {
 });
 
 describe("every writer of an address spells it by the one serialiser", () => {
-  it("the route's own path, which links, canonicals and redirects use", () => {
-    expect(slugToPath(URDU)).toBe(`/${URDU_ENCODED}`);
-    expect(slugToPath(`docs/${DECOMPOSED}`)).toBe("/docs/caf%C3%A9");
-  });
+  /** Each writer's address for one stored slug path. */
+  const writers = (slug: string) => [
+    slugToPath(slug),
+    fillPublicAddress("/{slug}", { slug }, { pathFields: ["slug"] }),
+    previewUrlFromTemplate("/{slug}", { pathFields: ["slug"] })({ slug }),
+  ];
 
-  it("a public address filled from an entry", () => {
-    expect(fillPublicAddress("/blog/{slug}", { slug: URDU })).toBe(
-      `/blog/${URDU_ENCODED}`
-    );
-    expect(fillPublicAddress("/blog/{slug}", { slug: DECOMPOSED })).toBe(
-      "/blog/caf%C3%A9"
-    );
-    expect(
-      fillPublicAddress(
-        "/{slug}",
-        { slug: `docs/${DECOMPOSED}` },
-        { pathFields: ["slug"] }
-      )
-    ).toBe("/docs/caf%C3%A9");
+  it("gives one answer from the route's own path, a public address and a preview link", () => {
+    for (const slug of [URDU, `docs/${COMPOSED}`, `docs/${DECOMPOSED}`]) {
+      const [route, ...others] = writers(slug);
+      for (const other of others) expect(other, slug).toBe(route);
+    }
+    expect(slugToPath(URDU)).toBe(`/${URDU_ENCODED}`);
+    expect(slugToPath(`docs/${DECOMPOSED}`)).toBe("/docs/cafe%CC%81");
   });
 
   it("an entry's own address, typed plainly or already escaped", () => {
-    expect(ownAddressOf(`/${DECOMPOSED}`)).toEqual({
+    expect(ownAddressOf(`/${COMPOSED}`)).toEqual({
       status: "resolved",
       path: "/caf%C3%A9",
     });
@@ -74,21 +70,12 @@ describe("every writer of an address spells it by the one serialiser", () => {
     });
   });
 
-  it("only where it is an address: a query value keeps its own bytes", () => {
-    expect(
-      previewUrlFromTemplate("/preview?ref={ref}")({ ref: DECOMPOSED })
-    ).toBe("/preview?ref=cafe%CC%81");
+  it("only where it is an address: a query value is encoded as data", () => {
     expect(
       previewUrlFromTemplate("/blog/{slug}?ref={ref}")({
-        slug: DECOMPOSED,
-        ref: DECOMPOSED,
+        slug: URDU,
+        ref: "a/b",
       })
-    ).toBe("/blog/caf%C3%A9?ref=cafe%CC%81");
-  });
-
-  it("a preview link", () => {
-    expect(
-      previewUrlFromTemplate("/preview/{slug}")({ slug: DECOMPOSED })
-    ).toBe("/preview/caf%C3%A9");
+    ).toBe(`/blog/${URDU_ENCODED}?ref=a%2Fb`);
   });
 });

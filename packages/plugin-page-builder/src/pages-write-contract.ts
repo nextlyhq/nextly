@@ -206,8 +206,12 @@ const UNTITLED_PAGE_SLUG = "page";
  * title with no letter or digit. The dialog shows it while the title is
  * typed; the route writes it, deciding whether it is free.
  */
-export function pageSlugOfTitle(title: string): string {
-  const base = slugWithin(slugify(title), {
+export function pageSlugOfTitle(
+  title: string,
+  /** The letters the collection's addresses keep (`db.slugLetters`). */
+  letters: "any" | "latin" = "any"
+): string {
+  const base = slugWithin(slugify(title, { letters }), {
     graphemes: PAGE_SLUG_BASE_MAX,
     bytes: SLUG_SEGMENT_MAX_BYTES - PAGE_SLUG_SUFFIX_ROOM,
     length: PAGE_SLUG_MAX - PAGE_SLUG_SUFFIX_ROOM,

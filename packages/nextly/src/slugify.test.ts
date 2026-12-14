@@ -131,6 +131,11 @@ describe("core's slug rule", () => {
     const made = slugify("\u0915\u094D\u200D\u200E\u093F");
     expect(made).toBe("\u0915\u094D\u093F");
     expect(slugPart(made)).toBe(made);
+    // A second joiner in the same place: the first is judged by the letters
+    // it ends up between, not by the joiner that goes.
+    const doubled = slugify("\u0915\u094D\u200D\u200D\u093F");
+    expect(doubled).toBe("\u0915\u094D\u093F");
+    expect(slugPart(doubled)).toBe(doubled);
     // A zero-width space in the same place.
     const spaced = slugify("\u0915\u094D\u200D\u200B\u093F");
     expect(spaced).toBe("\u0915\u094D\u093F");

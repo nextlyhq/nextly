@@ -179,6 +179,24 @@ describe("the address rule the dialog shares with the route", () => {
     );
   });
 
+  it("makes a title's address by the collection's own letters where it keeps Latin-only addresses", async () => {
+    const reads = readsOver({ slugLetters: () => "latin" });
+    const facts = await readNewPageFacts(
+      { collection: "pages", title: "Caf\u00E9 & Restaurant" },
+      reads
+    );
+    expect(facts.address?.slug).toBe("cafe-restaurant");
+    expect(
+      await stored(
+        { collection: "pages", title: "Caf\u00E9 & Restaurant" },
+        reads
+      )
+    ).toBe("cafe-restaurant");
+    expect(pageSlugOfTitle("Caf\u00E9 & Restaurant", "latin")).toBe(
+      "cafe-restaurant"
+    );
+  });
+
   it("previews a title's address as the route stores it", async () => {
     for (const title of titles) {
       const reads = readsOver();

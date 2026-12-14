@@ -13,6 +13,7 @@
  */
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
+import { SLUG_COLLATION_MYSQL } from "../../../lib/system-columns";
 import { copiesEveryValue } from "../../schema/pipeline/classifier/type-widening";
 import type { ColumnSpec } from "../../schema/pipeline/diff/types";
 import { renderedType } from "../../schema/pipeline/sql-templates/create-table-body";
@@ -147,7 +148,13 @@ export function receivingColumnDefinition(
   column: LocalizedColumnSpec,
   dialect: SupportedDialect
 ): string {
-  const type = column.carried?.type ?? ddlType(column, dialect);
+  // A translated address compares exactly on MySQL, as the main table's
+  // slug does (`SLUG_COLLATION_MYSQL`), so `café` and `cafe` are two.
+  const type = `${column.carried?.type ?? ddlType(column, dialect)}${
+    dialect === "mysql" && column.name === "slug"
+      ? ` COLLATE ${SLUG_COLLATION_MYSQL}`
+      : ""
+  }`;
   return column.carried?.default === undefined
     ? type
     : `${type} DEFAULT ${column.carried.default}`;

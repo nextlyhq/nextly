@@ -40,7 +40,7 @@ import {
   type PluginRouteContext,
 } from "@nextlyhq/plugin-sdk";
 import { slugWithin } from "@nextlyhq/plugin-sdk/routing";
-import { slugAsStored } from "nextly";
+import { slugAsStored, slugLettersOf } from "nextly";
 import { readPublicSiteSettings, requireNextly } from "nextly/runtime";
 import { z } from "nextly/zod";
 
@@ -191,6 +191,12 @@ export interface PagesWrites {
    */
   storedSlug(collection: string, slug: string): string;
   /**
+   * Which letters `collection`'s new addresses keep (`db.slugLetters`), so
+   * an address made from a title is made as core makes it; every script's
+   * where this is absent.
+   */
+  slugLetters?(collection: string): "any" | "latin";
+  /**
    * The document the starter page `id` gives a new page of `source`; the
    * sentence refusing it, where the site can't hold that starter now; or
    * `undefined` where none is offered under that id.
@@ -326,8 +332,12 @@ const SUFFIX_ROOM = 4;
  * the whole address, its freeing suffix included, fits the column; at the
  * top level otherwise.
  */
-function nestedSlugBase(text: string, parent: string | undefined): string {
-  const own = pageSlugOfTitle(text);
+function nestedSlugBase(
+  text: string,
+  parent: string | undefined,
+  letters: "any" | "latin"
+): string {
+  const own = pageSlugOfTitle(text, letters);
   if (parent === undefined || parent === "") return own;
   const room = PAGE_SLUG_MAX - parent.length - 1 - SUFFIX_ROOM;
   if (room < 1) return own;
@@ -391,7 +401,7 @@ async function duplicateIsAddress(
 export async function writeWithSlug(
   source: SlugTarget,
   text: string,
-  writes: Pick<PagesWrites, "find">,
+  writes: Pick<PagesWrites, "find" | "slugLetters">,
   write: (slug: Record<string, unknown>) => Promise<unknown>,
   /**
    * The address the page sits beneath (`docs` for `docs/install`), so a
@@ -401,7 +411,11 @@ export async function writeWithSlug(
 ): Promise<unknown> {
   const field = source.slugField;
   if (field === undefined) return write({});
-  const base = nestedSlugBase(text, parent);
+  const base = nestedSlugBase(
+    text,
+    parent,
+    writes.slugLetters?.(source.slug) ?? "any"
+  );
   if (!field.unique) return write({ [field.name]: base });
   const free = await freeSlugs(source, field.name, base, writes);
   for (const slug of free.slice(0, WRITE_ATTEMPTS)) {
@@ -727,7 +741,10 @@ async function newPageAddress(
     };
   }
   if (request.title === undefined) return { ...around, slug: "" };
-  const wanted = pageSlugOfTitle(request.title);
+  const wanted = pageSlugOfTitle(
+    request.title,
+    reads.slugLetters?.(source.slug) ?? "any"
+  );
   const slug = field.unique
     ? ((await freeSlugs(source, field.name, wanted, reads))[0] ?? wanted)
     : wanted;
@@ -923,6 +940,7 @@ function directPagesWrites(
       const read = slugAsStored(collection, slug);
       return "slug" in read ? read.slug : slug;
     },
+    slugLetters: collection => slugLettersOf(collection),
     // A copy of a starter the site offers this page now, with new ids, or
     // why the site can't hold it; either way the create says what it gets.
     starter: async (source, id) => starters.copy(id, source.kinds),
