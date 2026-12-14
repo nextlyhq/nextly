@@ -284,7 +284,7 @@ async function readSearch(): Promise<SearchFact> {
 /** The defaults the site's config changed, as System health reports them. */
 type ChangedDefaultsFact = Exclude<
   SystemHealthData["changedDefaults"],
-  null | undefined
+  undefined
 >;
 
 /**
@@ -399,7 +399,11 @@ async function readSystemHealth(
     environment: { production: isProductionRuntime(), ...label },
     held,
     search,
-    changedDefaults: changed,
+    // Only where the config changed one: an install that changed none
+    // answers as it did before.
+    ...(changed !== null && changed.changed.length > 0
+      ? { changedDefaults: changed }
+      : {}),
     ...facts,
     email,
     jobs,

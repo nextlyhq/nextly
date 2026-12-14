@@ -89,15 +89,15 @@ export interface SystemHealthData {
   /**
    * The safety defaults the site's config changed (`admin.environment.defaults`),
    * for the environment it changed them in: each shows on the card as sent
-   * normally, "changed in config". Absent or null when it could not be read,
-   * which shows no change rather than a wrong one.
+   * normally, "changed in config". Absent where the config changed none or
+   * it could not be read, which shows no change rather than a wrong one.
    *
    * @experimental
    */
   changedDefaults?: {
     environment: SiteEnvironment;
     changed: ChangeableDefault[];
-  } | null;
+  };
   /** The database, its round trip, and whether its connection is encrypted. */
   database: DatabaseHealth;
   migrations: {

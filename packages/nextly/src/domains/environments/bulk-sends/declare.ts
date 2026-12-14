@@ -125,7 +125,7 @@ export function sendsNowIn(
   state: { readonly environment: SiteEnvironment },
   mode: { readonly held: boolean }
 ): boolean {
-  return sendsNowIn(state, mode);
+  return state.environment === "production" && !mode.held;
 }
 
 /**

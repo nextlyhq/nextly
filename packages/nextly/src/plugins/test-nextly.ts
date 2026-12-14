@@ -71,7 +71,10 @@ import { companionReadinessWarmedForTests } from "../init/warm-companion-readine
 import { resetDispatcherForTests } from "../route-handler/auth-handler";
 import type { Logger } from "../services/shared";
 import { _resetEnvCache } from "../shared/lib/env";
-import type { SecurityConfig } from "../shared/types/config";
+import type {
+  AdminEnvironmentConfig,
+  SecurityConfig,
+} from "../shared/types/config";
 import type { SingleConfig } from "../singles/config/types";
 import { getImageProcessor } from "../storage/image-processor";
 import type { StoragePlugin } from "../storage/types";
@@ -343,6 +346,14 @@ export interface CreateTestNextlyOptions {
    * @experimental Until the widget SDK's test helpers settle.
    */
   widgets?: AdminDashboardConfig["widgets"];
+  /**
+   * The site's own name for its environment and the safety defaults its
+   * config changes, as `admin.environment` in a site config: read as a start
+   * reads them, so a test can check what a changed default does.
+   *
+   * @experimental With the environments.
+   */
+  environment?: AdminEnvironmentConfig;
   /** Code-first singles. */
   singles?: SingleConfig[];
   /** Code-first field groups. */
@@ -1007,6 +1018,22 @@ function seedingStart(): { settle: (failure?: unknown) => void } {
 }
 
 /**
+ * The site config's `admin` block a test's options give: its own widgets and
+ * its environment, where it names either; nothing otherwise.
+ */
+function adminConfigOf(
+  opts: Pick<CreateTestNextlyOptions, "widgets" | "environment">
+): { admin?: NextlyServiceConfig["admin"] } {
+  if (opts.widgets === undefined && opts.environment === undefined) return {};
+  return {
+    admin: {
+      ...(opts.widgets ? { dashboard: { widgets: opts.widgets } } : {}),
+      ...(opts.environment ? { environment: opts.environment } : {}),
+    },
+  };
+}
+
+/**
  * The boot itself, split out so a failure anywhere in it can release the
  * database its caller created.
  */
@@ -1044,10 +1071,9 @@ async function bootServices(
       pluginConsent: opts.pluginConsent,
       ...(opts.storagePlugins ? { storagePlugins: opts.storagePlugins } : {}),
       collections: opts.collections,
-      // A site's own widgets reach boot where a site config puts them.
-      ...(opts.widgets
-        ? { admin: { dashboard: { widgets: opts.widgets } } }
-        : {}),
+      // A site's own widgets and environment reach boot where a site config
+      // puts them.
+      ...adminConfigOf(opts),
       singles: opts.singles,
       fieldGroups: opts.fieldGroups,
       ...(opts.workflows === undefined ? {} : { workflows: opts.workflows }),

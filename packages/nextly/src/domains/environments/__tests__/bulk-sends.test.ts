@@ -40,7 +40,7 @@ vi.mock("../settings/activity", () => ({
 }));
 
 import { discardHeldSend, releaseHeldSend } from "../bulk-sends/decide";
-import { declareBulkSend } from "../bulk-sends/declare";
+import { declareBulkSend, sendsNowIn } from "../bulk-sends/declare";
 import {
   registerBulkSendKind,
   registerHeldKind,
@@ -124,6 +124,21 @@ function decideDeps(meta: ReturnType<typeof heldMeta>, held: boolean) {
     logger: { warn: vi.fn() },
   };
 }
+
+describe("whether a site sends a declared send now", () => {
+  it("only on production, and only while it is not held", () => {
+    expect(sendsNowIn({ environment: "production" }, { held: false })).toBe(
+      true
+    );
+    expect(sendsNowIn({ environment: "production" }, { held: true })).toBe(
+      false
+    );
+    for (const environment of ["local", "staging"] as const) {
+      expect(sendsNowIn({ environment }, { held: false })).toBe(false);
+      expect(sendsNowIn({ environment }, { held: true })).toBe(false);
+    }
+  });
+});
 
 describe("declaring a bulk or scheduled send", () => {
   it("is answered to send it now on a production site that is not held, holding nothing", async () => {
