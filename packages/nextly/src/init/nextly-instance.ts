@@ -57,7 +57,7 @@ import type {
   CreateUserFieldArgs,
   CreateFromSourceArgs,
   CollectionReadRow,
-  ReadStatusOption,
+  StatusOption,
   RowFromCollectionSlug,
   RowFromSingleSlug,
   DeleteArgs,
@@ -191,7 +191,7 @@ export interface Nextly {
    */
   find: <
     TSlug extends CollectionSlug,
-    TStatus extends ReadStatusOption | undefined = undefined,
+    TStatus extends StatusOption | undefined = undefined,
   >(
     args: FindArgs<TSlug> & { status?: TStatus }
   ) => Promise<ListResult<CollectionReadRow<TSlug, TStatus>>>;
@@ -209,7 +209,7 @@ export interface Nextly {
    */
   findByID: <
     TSlug extends CollectionSlug,
-    TStatus extends ReadStatusOption | undefined = undefined,
+    TStatus extends StatusOption | undefined = undefined,
     TDraft extends boolean | undefined = undefined,
   >(
     args: FindByIDArgs<TSlug> & { status?: TStatus; draft?: TDraft }

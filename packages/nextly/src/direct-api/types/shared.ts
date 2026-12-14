@@ -38,6 +38,9 @@ export type {
   RichTextOutputFormat,
   RichTextStyles,
 } from "../../lib/rich-text-html";
+// What a collection read's `status` may ask for, which the read API's row type
+// is decided by.
+export type { StatusOption } from "../../lib/status-filter";
 
 /**
  * Canonical Direct API list-response shape.
@@ -344,9 +347,6 @@ type DraftRowFromCollectionSlugFrom<
     ? InProcessRow<D[TSlug], DateFieldsOfCollectionFrom<TGenerated, TSlug>>
     : RowFromCollectionSlugFrom<TGenerated, TSlug>
   : RowFromCollectionSlugFrom<TGenerated, TSlug>;
-
-/** What a collection read's `status` may ask for. */
-export type ReadStatusOption = "published" | "draft" | "all";
 
 /**
  * Whether a read can return a draft, from what it asks for: `status: "draft"`

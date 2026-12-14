@@ -106,6 +106,18 @@ const CASES: readonly Case[] = [
     title
   ),
   readCase(
+    "findByID with status draft, against one with status published",
+    `await n.findByID({ collection: "posts", id: "1", status: "draft" })`,
+    `await n.findByID({ collection: "posts", id: "1", status: "published" })`,
+    title
+  ),
+  readCase(
+    "a draft flag held in a boolean, against one held as false",
+    `await n.findByID({ collection: "posts", id: "1", draft: Math.random() > 0.5 })`,
+    `await n.findByID({ collection: "posts", id: "1", draft: false as const })`,
+    title
+  ),
+  readCase(
     "a status held in a variable that may name drafts",
     firstOf(
       `n.find({ collection: "posts", status: Math.random() > 0.5 ? "published" : "draft" })`
@@ -168,6 +180,12 @@ const CASES: readonly Case[] = [
     row => `const launch: Date = ${row}.launch;`
   ),
   readCase(
+    "a required password",
+    firstOf(`n.find({ collection: "posts", status: "draft" })`),
+    firstOf(`n.find({ collection: "posts" })`),
+    row => `const secret: string = ${row}.secret;`
+  ),
+  readCase(
     "a required field group",
     firstOf(`n.find({ collection: "posts", status: "draft" })`),
     firstOf(`n.find({ collection: "posts" })`),
@@ -176,17 +194,23 @@ const CASES: readonly Case[] = [
 ];
 
 /**
- * Reads that must compile in both forms: what is still promised on a draft,
- * and a collection without drafts, whose reads are typed as before whatever
- * they ask for.
+ * Reads that must compile: what is still promised on a draft; a trusted read
+ * naming no status, typed as an entry as before; type arguments written out in
+ * full; and a collection without drafts, whose reads are typed as before
+ * whatever they ask for.
  */
 const UNCHANGED = `${PRELUDE}  const draft = (await n.find({ collection: "posts", status: "draft" })).items[0];
   if (draft) {
-    // Kept: a draft is still asked for a password.
-    const secret: string = draft.secret;
     // Kept: a field group's own fields are judged on its own write.
     const heading: string | undefined = draft.hero?.heading;
-    void secret; void heading;
+    const id: string = draft.id;
+    void heading; void id;
+  }
+  const trusted = (await n.find({ collection: "posts", overrideAccess: true })).items[0];
+  const explicit = (await n.find<"posts", "published">({ collection: "posts", status: "published" })).items[0];
+  if (trusted && explicit) {
+    const titles: string[] = [trusted.title, explicit.title];
+    void titles;
   }
   const article = (await n.find({ collection: "articles", status: "draft" })).items[0];
   const articleById = await n.findByID({ collection: "articles", id: "1", draft: true });

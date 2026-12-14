@@ -31,7 +31,7 @@ import type {
   CreateArgs,
   CreateFromSourceArgs,
   CollectionReadRow,
-  ReadStatusOption,
+  StatusOption,
   RowFromCollectionSlug,
   DeleteArgs,
   DeleteResult,
@@ -73,7 +73,7 @@ import { hiddenFieldRead } from "./hidden-fields";
  */
 export async function find<
   TSlug extends CollectionSlug,
-  TStatus extends ReadStatusOption | undefined = undefined,
+  TStatus extends StatusOption | undefined = undefined,
 >(
   ctx: NextlyContext,
   args: FindArgs<TSlug> & { status?: TStatus }
@@ -157,7 +157,7 @@ export async function find<
  */
 export async function findByID<
   TSlug extends CollectionSlug,
-  TStatus extends ReadStatusOption | undefined = undefined,
+  TStatus extends StatusOption | undefined = undefined,
   TDraft extends boolean | undefined = undefined,
 >(
   ctx: NextlyContext,

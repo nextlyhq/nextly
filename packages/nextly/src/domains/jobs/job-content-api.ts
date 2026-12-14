@@ -54,7 +54,7 @@ import type {
   CollectionReadRow,
   ListResult,
   MutationResult,
-  ReadStatusOption,
+  StatusOption,
   RowFromCollectionSlug,
   RowFromSingleSlug,
   SingleListResult,
@@ -238,13 +238,13 @@ type JobArgs<TArgs> = Omit<TArgs, JobOwnedAccessOption>;
 export interface JobContentApi {
   find: <
     TSlug extends CollectionSlug,
-    TStatus extends ReadStatusOption | undefined = undefined,
+    TStatus extends StatusOption | undefined = undefined,
   >(
     args: JobArgs<FindArgs<TSlug>> & { status?: TStatus }
   ) => Promise<ListResult<CollectionReadRow<TSlug, TStatus>>>;
   findByID: <
     TSlug extends CollectionSlug,
-    TStatus extends ReadStatusOption | undefined = undefined,
+    TStatus extends StatusOption | undefined = undefined,
     TDraft extends boolean | undefined = undefined,
   >(
     args: JobArgs<FindByIDArgs<TSlug>> & { status?: TStatus; draft?: TDraft }

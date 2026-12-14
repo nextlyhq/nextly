@@ -79,15 +79,15 @@ describe("generated types of a collection with drafts", () => {
       "  links?: Array<{",
       "    url?: string | null;",
       "  subtitle?: string | null;",
+      // No read returns a stored password, whatever the write asked for.
+      "  secret?: string | null;",
     ]) {
       expect(draft).toContain(member);
     }
-    // What a draft still always has: its identity, timestamps and status, and
-    // the password a draft is still asked for.
+    // What a draft still always has: its identity, timestamps and status.
     expect(draft).toContain("  id: string;");
     expect(draft).toContain("  createdAt: string;");
     expect(draft).toContain('  status: "draft" | "published";');
-    expect(draft).toContain("  secret: string;");
   });
 
   it("leaves a field group's own interface as it was", () => {

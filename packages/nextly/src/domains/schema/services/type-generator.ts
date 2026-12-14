@@ -586,10 +586,9 @@ export class TypeGenerator {
    * when it is published), so a read that can return a draft can hand back
    * `null` where the entry interface promises a value. This interface is the
    * entry interface with every field allowed to be empty, at every depth of a
-   * group or a repeater, and is what a draft read returns. Two things keep
-   * their types, as the draft write keeps them: a password, which a draft is
-   * still asked for, and a field group's own interface, whose fields are
-   * judged on the field group's own write.
+   * group or a repeater, and is what a draft read returns. A field group's own
+   * interface keeps its types, as its fields are judged on the field group's
+   * own write.
    */
   generateDraftInterface(
     collection: DynamicCollectionRecord,
@@ -1063,14 +1062,11 @@ export class TypeGenerator {
   /**
    * The field as the member being written states it: unchanged in an entry
    * interface, and not required in a draft interface, where a required field
-   * may still be empty. A password stays required: a draft is still asked for
-   * one (`validateEntry`'s draft rule), since no read returns it for publishing
-   * to judge.
+   * may still be empty.
    */
   private asShaped<F extends object>(field: F): F {
     if (this.memberShape !== "draft") return field;
     if (!("required" in field) || field.required !== true) return field;
-    if (isPasswordField(field as unknown as FieldConfig)) return field;
     return { ...field, required: false };
   }
 

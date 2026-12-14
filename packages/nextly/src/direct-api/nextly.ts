@@ -176,7 +176,7 @@ import type {
   CreateArgs,
   CreateFromSourceArgs,
   CollectionReadRow,
-  ReadStatusOption,
+  StatusOption,
   RowFromCollectionSlug,
   RowFromSingleSlug,
   DeleteArgs,
@@ -716,7 +716,7 @@ export class Nextly implements NextlyContext {
    */
   find<
     TSlug extends CollectionSlug,
-    TStatus extends ReadStatusOption | undefined = undefined,
+    TStatus extends StatusOption | undefined = undefined,
   >(
     args: FindArgs<TSlug> & { status?: TStatus }
   ): Promise<ListResult<CollectionReadRow<TSlug, TStatus>>> {
@@ -731,7 +731,7 @@ export class Nextly implements NextlyContext {
    */
   findByID<
     TSlug extends CollectionSlug,
-    TStatus extends ReadStatusOption | undefined = undefined,
+    TStatus extends StatusOption | undefined = undefined,
     TDraft extends boolean | undefined = undefined,
   >(
     args: FindByIDArgs<TSlug> & { status?: TStatus; draft?: TDraft }
@@ -1236,13 +1236,13 @@ export const nextly = {
   // rows, and any other read the rows it always did.
   find: async <
     TSlug extends CollectionSlug,
-    TStatus extends ReadStatusOption | undefined = undefined,
+    TStatus extends StatusOption | undefined = undefined,
   >(
     args: FindArgs<TSlug> & { status?: TStatus }
   ) => (await requireNextlyOnceStarted()).find<TSlug, TStatus>(args),
   findByID: async <
     TSlug extends CollectionSlug,
-    TStatus extends ReadStatusOption | undefined = undefined,
+    TStatus extends StatusOption | undefined = undefined,
     TDraft extends boolean | undefined = undefined,
   >(
     args: FindByIDArgs<TSlug> & { status?: TStatus; draft?: TDraft }
