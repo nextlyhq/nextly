@@ -41,6 +41,7 @@ import {
   type IncomingSource,
   type KeptIncoming,
 } from "../../schemas/trash";
+import type { CollectionEntryService } from "../../services/collections/collection-entry-service";
 import { readableSlugAllowlist } from "../../services/lib/readable-slug-allowlist";
 import type { UserContext } from "../collections/services/collection-types";
 import { collectionTableName } from "../collections/services/collection-utils";
@@ -272,6 +273,11 @@ async function heldByAnother(action: string, slug: string): Promise<boolean> {
         typeof row.permissionGroup === "string" ? row.permissionGroup : null,
     })
   );
+}
+
+/** The entry service, whose reads and writes every entry's go through. */
+function entryService(): CollectionEntryService {
+  return getService("collectionsHandler").getEntryService();
 }
 
 /** The database the trash lives in. */
@@ -1038,6 +1044,11 @@ export async function restoreFor(
   // Each entity holding a reference to the entry, looked up once for both
   // the restore and the invalidation after it.
   const sources = sourceLookup();
+  // The entry as the write events carry it, read back on the restore's
+  // transaction: what its created events and its answer carry.
+  const readDocument = await entryService().eventDocumentReader(
+    record.scopeSlug
+  );
   const { result, document } = await restoreTrashedEntry(
     {
       adapter: adapter(),
@@ -1055,6 +1066,7 @@ export async function restoreFor(
           },
           releaseEventActorOfRequest(actor)
         ),
+      eventDocument: readDocument,
     },
     {
       trashId: record.id,

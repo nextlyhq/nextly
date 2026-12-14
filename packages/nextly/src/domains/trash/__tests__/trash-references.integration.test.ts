@@ -1768,6 +1768,36 @@ describe.each(getConfiguredTestDialects())("many-to-many on %s", dialect => {
 
     expect(await tagsOf(t, post)).toEqual([tag]);
   });
+
+  it("leaves out of the restored entry's created event a many-to-many link to a target deleted meanwhile, as from its junction", async () => {
+    const { t, tag, post } = await linked();
+    await endpoint(t);
+    const other = String(
+      (await t.nextly.create({ collection: BTAGS, data: { label: "other" } }))
+        .item.id
+    );
+    await t.nextly.update({
+      collection: BPOSTS,
+      id: post,
+      data: { tags: [tag, other], _overwrite: true },
+    } as never);
+    await t.nextly.delete({ collection: BPOSTS, id: post });
+    await t.nextly.delete({ collection: BTAGS, id: tag });
+    await emptyOf(t, { collection: BTAGS });
+
+    await restoreOf(t, { id: post });
+
+    expect(await tagsOf(t, post)).toEqual([other]);
+    const [event] = (await recorded(t, "entry.created", post)).filter(
+      e => e.restoredFrom === "trash"
+    );
+    const sent = ((event.data as { tags?: unknown[] }).tags ?? []).map(each =>
+      typeof each === "object" && each !== null
+        ? String((each as { id: unknown }).id)
+        : String(each)
+    );
+    expect(sent).toEqual([other]);
+  });
 });
 
 describe.each(getConfiguredTestDialects())(

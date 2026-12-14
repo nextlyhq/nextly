@@ -37,7 +37,6 @@ import { VERSION_VIEWS_TABLE } from "../../schemas/version-views";
 import { VERSIONS_TABLE } from "../../schemas/versions/types";
 import { reopenEndedLife } from "../content-events/reopen-life";
 import { recordWriteEvent } from "../content-events/write-event";
-import { readFieldGroupType } from "../field-groups/storage/field-group-type-key";
 import { COMPANION_PARENT_COLUMN } from "../i18n/companion-columns";
 import { isTextKind } from "../i18n/migration/companion-unique-indexes";
 import { fieldToLocalizedColumnSpec } from "../i18n/migration/field-to-column-spec";
@@ -49,6 +48,7 @@ import {
   type ColumnOrigin,
   fieldsStoredOnRow,
 } from "../schema/services/field-column-descriptor";
+import { sanitizedChange } from "../webhooks/envelope";
 import { expandComponentFields } from "../webhooks/expand-component-fields";
 import { recordMutationEvent } from "../webhooks/record-mutation-event";
 import {
@@ -73,7 +73,6 @@ import {
   clearGone,
   goneTargets,
   incomingStillHolding,
-  namesGoneTarget,
   relationColumnsOf,
   targetSlugsOf,
   type EntityFieldsOf,
@@ -138,6 +137,15 @@ export interface RestoreDeps {
     tx: TransactionContext,
     entry: { collection: string; id: string }
   ): Promise<TakenOutOfRelease[]>;
+  /**
+   * The entry `id`, read on the restore's transaction once its rows are
+   * back, as the write events carry it (the same assembly a delete's event
+   * document is read by); undefined where it is not there.
+   */
+  eventDocument(
+    tx: TransactionContext,
+    id: string
+  ): Promise<Record<string, unknown> | undefined>;
 }
 
 /**
@@ -1218,107 +1226,30 @@ async function putBackTable(
   }
 }
 
-/** The entry as its created event carries it: as it was, now a draft. */
-function documentAsRestored(
+/**
+ * The restored entry as its created events carry it: read back on `tx` from
+ * the rows the restore wrote, with hidden and password values stripped as
+ * every delivery strips them.
+ */
+async function restoredEventDocument(
+  tx: TransactionContext,
+  deps: RestoreDeps,
   record: TrashRecord,
-  restored: {
-    lifecycle: boolean;
-    collection: RestoreCollection;
-    groups: readonly RestoreFieldGroup[];
-    columns: RelationColumns;
-    gone: ReadonlySet<string>;
+  eventFields: readonly SensitiveFieldSource[]
+): Promise<Record<string, unknown>> {
+  const written = await deps.eventDocument(tx, record.itemId);
+  if (written === undefined) {
+    throw NextlyError.internal({
+      logContext: {
+        trashId: record.id,
+        reason: "restored-entry-not-read-back",
+      },
+    });
   }
-): Record<string, unknown> {
-  const document = { ...record.stored.document };
-  if (restored.lifecycle && document.status === PUBLISHED) {
-    document.status = DRAFT;
-  }
-  // Each relation whose target is gone emptied, read from the document
-  // itself, in its own language: a relation emptied in another language's
-  // row only is still held here, and one in a field group is emptied where
-  // the group's row was, at any depth.
-  const ownTargets = restored.columns.get(restored.collection.tableName);
-  const clearedOwn =
-    ownTargets === undefined
-      ? document
-      : clearedCopy(document, ownTargets, restored.gone);
-  return slotsCleared(clearedOwn, restored.collection.fields, restored);
-}
-
-/** What emptying a restored document's relations to gone targets reads. */
-interface GoneClearing {
-  groups: readonly RestoreFieldGroup[];
-  columns: RelationColumns;
-  gone: ReadonlySet<string>;
-}
-
-/**
- * `holder` (a document, or a field group instance in it) with each field
- * group instance its `fields` hold emptied of relations to gone targets, and
- * the groups those hold in turn. Each instance by its own group's relations:
- * the slot's one group, or, where it holds several, the type the instance
- * names, as the field-group reads decide it. Another type's field of the
- * same name is not touched.
- */
-function slotsCleared(
-  holder: Record<string, unknown>,
-  fields: readonly RestoreField[],
-  clearing: GoneClearing
-): Record<string, unknown> {
-  for (const [name, slot] of groupsHeldIn(fields)) {
-    if (slot.slugs.size === 0 || !(name in holder)) continue;
-    const only = slot.slugs.size === 1 ? [...slot.slugs][0] : undefined;
-    const clearOne = (instance: unknown) => {
-      const slug = only ?? readFieldGroupType(instance);
-      return slug === undefined
-        ? instance
-        : instanceCleared(instance, slug, clearing);
-    };
-    const value = holder[name];
-    holder[name] = Array.isArray(value) ? value.map(clearOne) : clearOne(value);
-  }
-  return holder;
-}
-
-/**
- * `instance`, an instance of the field group `slug`, emptied of relations to
- * gone targets, its own and those of the groups it holds; anything that is
- * no instance, or of a group gone, as it is.
- */
-function instanceCleared(
-  instance: unknown,
-  slug: string,
-  clearing: GoneClearing
-): unknown {
-  const group = clearing.groups.find(each => each.slug === slug);
-  if (
-    group === undefined ||
-    typeof instance !== "object" ||
-    instance === null ||
-    Array.isArray(instance)
-  ) {
-    return instance;
-  }
-  const own = instance as Record<string, unknown>;
-  const targets = clearing.columns.get(group.tableName);
-  const cleared =
-    targets === undefined
-      ? { ...own }
-      : clearedCopy(own, targets, clearing.gone);
-  return slotsCleared(cleared, group.fields, clearing);
-}
-
-/** A copy of `record` with each relation of `targets` whose target is gone emptied. */
-function clearedCopy(
-  record: Record<string, unknown>,
-  targets: ReadonlyMap<string, string>,
-  gone: ReadonlySet<string>
-): Record<string, unknown> {
-  const copy: Record<string, unknown> = { ...record };
-  for (const [field, slug] of targets) {
-    if (namesGoneTarget(copy[field], slug, gone)) copy[field] = null;
-  }
-  return copy;
+  return sanitizedChange({
+    data: written,
+    sensitiveFields: sensitiveFieldPaths(eventFields),
+  }).data;
 }
 
 /**
@@ -1557,16 +1488,13 @@ export async function restoreTrashedEntry(
       }
     );
     // The site's created event, marked as a restore, in the same
-    // transaction, so it is recorded exactly when the entry is back. The
-    // document was kept without its sensitive values.
-    // Every language and the shared fields came back, as a create's do.
-    const document = documentAsRestored(record, {
-      lifecycle: collection.lifecycle,
-      collection,
-      groups,
-      columns,
-      gone,
-    });
+    // transaction, so it is recorded exactly when the entry is back. Its
+    // document is the entry as it was written back, read as any write's
+    // event reads it, so what was left out (a relation, a link or a field
+    // group whose target is gone) is left out of it too; hidden and password
+    // values are stripped as every delivery strips them. Every language and
+    // the shared fields came back, as a create's do.
+    const document = await restoredEventDocument(tx, deps, record, eventFields);
     await withWriteParts(WHOLE_DOCUMENT, () =>
       recordMutationEvent(tx, {
         type: "entry.created",

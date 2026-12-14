@@ -3760,14 +3760,59 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
-   * Assemble a removed entry as the read shape the create/update events carry —
-   * JSON container fields parsed, component subtrees and many-to-many id arrays
-   * populated, password and system-owner fields stripped — so a delete event
-   * reports the document in a shape consistent with every other event. Reads the
-   * relations on the delete transaction, so the caller MUST build this BEFORE the
-   * cascade delete removes them.
+   * A reader of `collectionName`'s entries as the write events carry them,
+   * on a transaction: the document a restore's created event, and its
+   * in-process event, carry, read from the rows it wrote, as a delete's is
+   * read from the rows it removes (`buildEventDocument`). The localized
+   * readiness the read consults is resolved here, before the transaction, as
+   * the delete resolves it: inside one, a read can only consult what is
+   * already resolved. The reader answers undefined where no such entry is.
    */
-  private async buildDeletedDocument(
+  async eventDocumentReader(
+    collectionName: string
+  ): Promise<
+    (
+      tx: TransactionContext,
+      entryId: string
+    ) => Promise<Record<string, unknown> | undefined>
+  > {
+    await this.warmLocalizedReadiness(collectionName);
+    return async (tx, entryId) => {
+      const collection = await this.collectionService.getCollection(
+        collectionName,
+        tx.getDrizzle()
+      );
+      const tableName = collectionTableName(collection, collectionName);
+      // The rows as they stand now, written on this transaction.
+      const current = lockingReads(tx, this.dialect);
+      const row = await current.selectOne<Record<string, unknown>>(tableName, {
+        where: this.whereEq("id", entryId),
+      });
+      if (!row) return undefined;
+      const { document } = await this.buildEventDocument(current, {
+        collectionName,
+        entryId,
+        tableName,
+        row,
+        fields: (collection.schemaDefinition?.fields ||
+          collection.fields ||
+          []) as FieldDefinition[],
+        locale: this.localization?.defaultLocale,
+      });
+      return document;
+    };
+  }
+
+  /**
+   * Assemble an entry as the read shape the create/update events carry —
+   * JSON container fields parsed, component subtrees and many-to-many id arrays
+   * populated, password and system-owner fields stripped — so a delete event, or
+   * a restore's created event, reports the document in a shape consistent with
+   * every other event. Reads the relations on the given transaction, so a delete
+   * MUST build this BEFORE the cascade delete removes them, and a restore after
+   * its rows are back.
+   */
+  private async buildEventDocument(
     tx: TransactionContext,
     args: {
       collectionName: string;
@@ -24030,7 +24075,7 @@ export class CollectionMutationService extends BaseService {
           // collection keeps translatable values in the companion, so overlay the
           // default locale's.
           const { document: deletedDocument, locale: deletedLocale } =
-            await this.buildDeletedDocument(current, {
+            await this.buildEventDocument(current, {
               collectionName: params.collectionName,
               entryId: params.entryId,
               tableName,
@@ -28997,7 +29042,7 @@ export class CollectionMutationService extends BaseService {
       // Assemble the removed document before the cascade removes its relations,
       // in the read shape create/update events use.
       const { document: deletedDocument, locale: deletedLocale } =
-        await this.buildDeletedDocument(current, {
+        await this.buildEventDocument(current, {
           collectionName: params.collectionName,
           entryId,
           tableName,
