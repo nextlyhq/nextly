@@ -3,7 +3,10 @@ import {
   type ActiveNavSection,
   type NavSection,
 } from "@admin/constants/nav-sections";
-import { pluginPlace } from "@admin/lib/plugins/plugin-place";
+import {
+  isPlacedInMainMenu,
+  pluginPlace,
+} from "@admin/lib/plugins/plugin-place";
 import { pluginSlug } from "@admin/lib/plugins/plugin-slug";
 import type { RouteSectionContext } from "@admin/types/route-section";
 
@@ -67,6 +70,27 @@ export function builderSection(
 }
 
 /**
+ * The main-menu entry whose plugin lists the collection at `pathname`, if
+ * any. Only a plugin placed in the main menu lists its collections in its own
+ * entry; one placed elsewhere leaves them to the panel of its place.
+ */
+function mainMenuClaim(
+  pathname: string,
+  standalonePlugins: RouteSectionContext["standalonePlugins"]
+): ActiveNavSection | undefined {
+  const owner = standalonePlugins.find(
+    plugin =>
+      isPlacedInMainMenu(plugin) &&
+      (plugin.collections ?? []).some(name =>
+        pathname.includes(`/admin/collections/${name}`)
+      )
+  );
+  return owner === undefined
+    ? undefined
+    : `standalone-${pluginSlug(owner.name)}`;
+}
+
+/**
  * Which rail entry owns a collection's CONTENT url.
  *
  * A collection's URL is always `/admin/collections/<name>`, so the URL cannot
@@ -83,12 +107,8 @@ export function collectionContentSection(
   const { pathname, collections, getCollectionPlacement, standalonePlugins } =
     context;
 
-  for (const plugin of standalonePlugins) {
-    const owns = (plugin.collections ?? []).some(name =>
-      pathname.includes(`/admin/collections/${name}`)
-    );
-    if (owns) return `standalone-${pluginSlug(plugin.name)}`;
-  }
+  const claimed = mainMenuClaim(pathname, standalonePlugins);
+  if (claimed !== undefined) return claimed;
 
   const pluginCollections = (collections ?? []).filter(c => c.admin?.isPlugin);
   const owner = pluginCollections.find(collection =>

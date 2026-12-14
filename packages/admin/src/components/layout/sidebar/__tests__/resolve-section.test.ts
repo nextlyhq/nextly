@@ -66,11 +66,39 @@ describe("resolveActiveSection", () => {
           context({
             pathname: "/admin/collections/tickets",
             standalonePlugins: [
-              { name: "@acme/helpdesk", collections: ["tickets"] },
+              {
+                name: "@acme/helpdesk",
+                placement: "standalone",
+                collections: ["tickets"],
+              },
             ],
           })
         )
       ).toBe("standalone-acme-helpdesk");
+    });
+
+    /**
+     * A plugin placed under Collections with one item in the main menu has an
+     * entry there, but its collections are listed under Collections, so
+     * opening one lights Collections, the panel that lists it.
+     */
+    it("does not claim a collection its entry does not list, its plugin being placed elsewhere", () => {
+      expect(
+        resolveActiveSection(
+          context({
+            pathname: "/admin/collections/tickets",
+            collections: [collection("tickets", true)],
+            getCollectionPlacement: placementFrom({ tickets: "collections" }),
+            standalonePlugins: [
+              {
+                name: "@acme/helpdesk",
+                placement: "collections",
+                collections: ["tickets"],
+              },
+            ],
+          })
+        )
+      ).toBe("collections");
     });
 
     it("does not claim a collection it does not own", () => {

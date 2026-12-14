@@ -9,7 +9,7 @@ import { ROUTES, buildRoute } from "@admin/constants/routes";
 import { capabilitiesAllow } from "@admin/hooks/useCurrentUserPermissions";
 import { resolveVisibleMenuItems } from "@admin/lib/plugins/menu";
 import { pluginPageOpensFor } from "@admin/lib/plugins/plugin-page-access";
-import { pluginPlace } from "@admin/lib/plugins/plugin-place";
+import { isPlacedInMainMenu } from "@admin/lib/plugins/plugin-place";
 import { pluginSlug } from "@admin/lib/plugins/plugin-slug";
 import { resolveRoute } from "@admin/lib/routing";
 import type { PluginMenuItemMeta, PluginMetadata } from "@admin/types/branding";
@@ -145,7 +145,5 @@ export function landingOpensFor(
  * and its panel neither list nor open them.
  */
 export function withPanelCollections<P extends PluginMetadata>(plugin: P): P {
-  return pluginPlace(undefined, plugin.placement) === "standalone"
-    ? plugin
-    : { ...plugin, collections: [] };
+  return isPlacedInMainMenu(plugin) ? plugin : { ...plugin, collections: [] };
 }

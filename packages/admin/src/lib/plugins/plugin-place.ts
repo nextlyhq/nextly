@@ -36,6 +36,16 @@ export function pluginPlace(
 }
 
 /**
+ * Whether the plugin itself is placed in the main menu, so its own entry
+ * there lists its collections. A plugin placed elsewhere, with only some of
+ * its items in the main menu, keeps its collections in its own place: its
+ * entry neither lists nor claims them.
+ */
+export function isPlacedInMainMenu(plugin: { placement?: string }): boolean {
+  return pluginPlace(undefined, plugin.placement) === "standalone";
+}
+
+/**
  * Whether the plugin has an item of its own in the main menu: it places
  * itself there, or one of its menu items or pages is placed there on its own
  * (a place is chosen per item, so a plugin living under Settings can still
@@ -50,7 +60,7 @@ export function hasMainMenuPlace(plugin: {
   const placed = (entry: { section?: string }) =>
     pluginPlace(entry.section, plugin.placement) === "standalone";
   return (
-    pluginPlace(undefined, plugin.placement) === "standalone" ||
+    isPlacedInMainMenu(plugin) ||
     (plugin.menu ?? []).some(placed) ||
     (plugin.pages ?? []).some(placed)
   );
