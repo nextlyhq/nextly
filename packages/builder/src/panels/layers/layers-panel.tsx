@@ -32,23 +32,14 @@
  * clearing it returns the tree to what the author had open. Only the author's
  * set is stored.
  *
- * ## The panel says how to reorder, because nothing else does
+ * ## Shortcuts are taught where the action is
  *
  * The bindings that move a block already work here — the tree holds focus and
- * the editor's own keystrokes act on the selection, so an author standing in
- * this panel can already reorder and nest without touching the canvas. Nothing
- * told them so, and a capability nobody can find reads exactly like a missing
- * one.
- *
- * The hint is DERIVED from the bindings rather than written beside them. A
- * retyped "Alt+Up" is correct until someone rebinds the keystroke, and then it
- * is a label that teaches a key which does nothing — with no test that can
- * fail, because the two are only related by having been typed by the same
- * person on the same day.
- *
- * It is also the tree's accessible description, not merely text near it. A
- * sighted author reads it because it sits under the tree; a screen-reader user
- * hears it on entering the tree, which is the moment the question arises.
+ * the editor's own keystrokes act on the selection. Each is named beside its
+ * action rather than in lines of keys under the tree: in the eye's and the
+ * padlock's tooltips and in the row's menu, which a right-click or the row's
+ * ⋯ opens, and every one of them in Help. Each is DERIVED from the binding
+ * table rather than written beside it, so a rebound keystroke moves with it.
  *
  * ## Rows can be dragged, through the same rule as everything else
  *
@@ -60,12 +51,14 @@
  * ## A row is a handle on its block
  *
  * Pointing at a row outlines its block on the canvas, and choosing one
- * scrolls the canvas to it. A row's eye hides its block on the device being
- * edited, and that device only; its padlock locks it. Both icons are for the
- * pointer, shown while the row is hovered and always while they say
- * something (hidden here, locked); the keyboard reaches the same verbs by F2,
- * the eye's and the lock's chords, and the row's menu, which also carries the
- * block verbs every other surface offers. A row renames in place.
+ * scrolls the canvas to it. A row's eye hides its block from visitors on the
+ * device being edited, and that device only; its padlock keeps everyone from
+ * changing or moving it. Their tooltips say so in those words, with the
+ * keystroke. Both icons and the row's ⋯ are for the pointer, shown while the
+ * row is hovered and always while they say something (hidden here, locked);
+ * the keyboard reaches the same verbs by F2, the eye's and the lock's chords,
+ * and the row's menu, which also carries the block verbs every other surface
+ * offers. A row renames in place, and a renamed row offers Reset name.
  *
  * @module layers-panel
  */
@@ -83,6 +76,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 import {
   Input,
+  TooltipProvider,
   TreeView,
   chordMatches,
   detectApplePlatform,
@@ -91,6 +85,7 @@ import {
 } from "@nextlyhq/ui";
 import {
   Braces,
+  Ellipsis,
   Eye,
   EyeOff,
   Lock,
@@ -104,7 +99,13 @@ import { DRAG_SOURCE_ATTRIBUTE } from "../../canvas/canvas";
 import { useHoveredBlockSetter } from "../../canvas/hovered-block";
 import type { MoveDirection } from "../../canvas/keyboard-move";
 import { revealNode } from "../../canvas/reveal-node";
+import type { ToolbarActionId } from "../../canvas/toolbar-actions";
 import { EDITOR_WORDS } from "../../glossary/editor-words";
+import {
+  hideOnScreenSize,
+  LAYERS_ROW_WORDS,
+  showOnScreenSize,
+} from "../../glossary/words";
 import { HAS_CUSTOM_CSS } from "../../inspector/custom-css";
 import {
   layersLockChangeable,
@@ -115,6 +116,7 @@ import {
 } from "../../inspector/inspector";
 import type { BuilderOp } from "../../op-vocabulary";
 import { BlockIconMark } from "../../shared/block-icon";
+import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import { deviceLabel } from "../../shell/breakpoint-switcher";
 import { keyHint } from "../../shell/key-hint";
 import { MOVE_KEYS, type SharedBlockVerbs } from "../../shell/keyboard-actions";
@@ -141,12 +143,13 @@ import { RowName } from "./layer-row-name";
 import { rowIdOf, RowShortcuts } from "./layer-row-shortcuts";
 import {
   ancestorIds,
+  authoredName,
   filterLayers,
   regionsTo,
   slotRowsIn,
   type SlotRow,
-  layerLabel,
   layersOf,
+  pathTo,
   UNNAMED_COMPONENT,
   type ComponentTitleOf,
   type LayerNode,
@@ -180,9 +183,10 @@ export interface LayersPanelProps {
    * A host with two editors on one page has two answers, and only it knows
    * which belongs to which.
    *
-   * Defaults to `false`, so a panel told nothing says nothing: the legend is a
-   * claim that pressing something does something, and silence is the safe
-   * direction for a claim that cannot be checked from here.
+   * Defaults to `false`, so a panel told nothing says nothing: the row menu
+   * names a move's keystroke beside it only where the host binds it, since a
+   * named key is a claim that pressing it does something, and silence is the
+   * safe direction for a claim that cannot be checked from here.
    */
   moveHints?: boolean;
   /**
@@ -324,6 +328,8 @@ interface RowView {
   readonly deviceName: string | undefined;
   readonly onRenamed: (id: string, name: string | null) => void;
   readonly onAct: (id: string, action: RowKeyAction) => void;
+  /** Whether the reader's keyboard is Apple's, `null` until known. */
+  readonly apple: boolean | null;
   /** Each Entry content block's field, and whether it is gone, by id. */
   readonly entryContent: ReadonlyMap<string, EntryContentRowFacts>;
   /** The devices each block hidden somewhere is hidden on, by id: "Tablet and Mobile". */
@@ -427,48 +433,135 @@ function RenameField({
 }
 
 /**
+ * A row control's tooltip: what it does, and the keystroke that does the
+ * same from the keyboard, spelled for the reader's keyboard; no keystroke
+ * until that is known.
+ */
+function RowTooltip({
+  words,
+  keys,
+  apple,
+  children,
+}: {
+  words: string;
+  /** The keystroke, in the binding grammar; none for a control without one. */
+  keys?: string;
+  apple: boolean | null;
+  children: React.ReactElement;
+}): React.JSX.Element {
+  const shown =
+    keys === undefined || apple === null ? null : keyHint(keys, apple);
+  return (
+    <ChromeTooltip
+      side="top"
+      className="flex items-center gap-2"
+      content={
+        <>
+          <span>{words}</span>
+          {shown === null ? null : (
+            <kbd className="rounded border border-border px-1 font-mono text-[11px] text-muted-foreground">
+              {shown}
+            </kbd>
+          )}
+        </>
+      }
+    >
+      {children}
+    </ChromeTooltip>
+  );
+}
+
+/** What a press on a row control must not also be: a drag, a selection, a rename. */
+function rowControlHandlers(): Pick<
+  React.ButtonHTMLAttributes<HTMLButtonElement>,
+  "onPointerDown" | "onMouseDown" | "onDoubleClick"
+> {
+  const stop = (event: React.SyntheticEvent): void => event.stopPropagation();
+  return {
+    // Neither a drag nor a selection of the row: the press is the action.
+    // Nor a focus: the row keeps it, so its keystrokes still reach it.
+    onPointerDown: stop,
+    onMouseDown: event => event.preventDefault(),
+    onDoubleClick: stop,
+  };
+}
+
+/**
  * A row's eye or padlock. Pointer-only, so it is out of the Tab order and
  * hidden from assistive technology: the keyboard reaches the same verb by its
- * chord and the row's menu, and the row says hidden and locked in words.
+ * chord and the row's menu, and the row says hidden and locked in words. Its
+ * tooltip says what it does on the live site, and its keystroke.
  */
 function RowAction({
   id,
   action,
-  title,
+  words,
   pinned,
-  onAct,
+  view,
   children,
 }: {
   id: string;
   action: RowKeyAction;
-  title: string;
+  words: string;
   /** Shown at rest, not only on hover, because it states something true. */
   pinned: boolean;
-  onAct: RowView["onAct"];
+  view: RowView;
   children: React.ReactNode;
 }): React.JSX.Element {
-  const stop = (event: React.SyntheticEvent): void => event.stopPropagation();
   return (
-    <button
-      type="button"
-      tabIndex={-1}
-      aria-hidden="true"
-      className="nx-layer-row__action"
-      data-action={action}
-      {...(pinned ? { "data-pinned": "" } : {})}
-      title={title}
-      // Neither a drag nor a selection of the row: the press is the action.
-      // Nor a focus: the row keeps it, so its keystrokes still reach it.
-      onPointerDown={stop}
-      onMouseDown={event => event.preventDefault()}
-      onDoubleClick={stop}
-      onClick={event => {
-        event.stopPropagation();
-        onAct(id, action);
-      }}
-    >
-      {children}
-    </button>
+    <RowTooltip words={words} keys={ROW_KEYS[action]} apple={view.apple}>
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-hidden="true"
+        className="nx-layer-row__action"
+        data-action={action}
+        {...(pinned ? { "data-pinned": "" } : {})}
+        {...rowControlHandlers()}
+        onClick={event => {
+          event.stopPropagation();
+          view.onAct(id, action);
+        }}
+      >
+        {children}
+      </button>
+    </RowTooltip>
+  );
+}
+
+/**
+ * The row's ⋯: opens the menu a right-click on the row opens, at the
+ * button, by sending the same event a right-click sends, so the two can
+ * never offer different verbs. Pointer-only, as the eye and the padlock
+ * are: the keyboard opens the menu with the platform's menu key.
+ */
+function RowMore({ view }: { view: RowView }): React.JSX.Element {
+  return (
+    <RowTooltip words={LAYERS_ROW_WORDS.moreActions} apple={view.apple}>
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-hidden="true"
+        className="nx-layer-row__action"
+        data-action="more"
+        {...rowControlHandlers()}
+        onClick={event => {
+          event.stopPropagation();
+          const button = event.currentTarget;
+          const box = button.getBoundingClientRect();
+          button.dispatchEvent(
+            new MouseEvent("contextmenu", {
+              bubbles: true,
+              cancelable: true,
+              clientX: box.left,
+              clientY: box.bottom,
+            })
+          );
+        }}
+      >
+        <Ellipsis size={14} />
+      </button>
+    </RowTooltip>
   );
 }
 
@@ -510,7 +603,7 @@ function rowOf(node: LayerNode, view: RowView): TreeNode {
   if (node.slotRows !== undefined) {
     return {
       id: node.id,
-      textValue: node.label,
+      textValue: node.rowLabel,
       label: <LayerRow node={node} view={view} />,
       children: node.slotRows.map(row => slotRow(node, row, view)),
     };
@@ -521,7 +614,7 @@ function rowOf(node: LayerNode, view: RowView): TreeNode {
     // beside it. Typeahead matches what an author would type, and a row whose
     // searchable text included "Locked" would be reachable by typing a word
     // that is not its name.
-    textValue: node.label,
+    textValue: node.rowLabel,
     label: <LayerRow node={node} view={view} />,
     // Omitted for a block that holds nothing: the tree draws a twisty and an
     // open/closed state for any row given a children list, empty or not, and
@@ -562,7 +655,7 @@ function LayerRow({
         <FieldsOfDocument.Provider value={true}>
           <RenameField
             id={node.id}
-            label={node.label}
+            label={node.rowLabel}
             name={node.name}
             onDone={name => view.onRenamed(node.id, name)}
           />
@@ -572,7 +665,7 @@ function LayerRow({
           every paragraph is "Text" — so it is the one stable way to find a
           given block's row, the Layers counterpart of the canvas's
           `data-nx-node`. */
-        <RowName id={node.id} label={node.label} copyText={node.copyText} />
+        <RowName id={node.id} label={node.rowLabel} copyText={node.copyText} />
       )}
       <ComponentTag node={node} />
       <EntryContentRowFact facts={view.entryContent.get(node.id)} />
@@ -714,6 +807,7 @@ function RowActions({
     <span className="nx-layer-row__actions">
       <RowEye node={node} view={view} />
       <RowPadlock node={node} view={view} />
+      <RowMore view={view} />
     </span>
   );
 }
@@ -741,9 +835,11 @@ function RowEye({
     <RowAction
       id={node.id}
       action="toggle-hidden"
-      title={`${hidden ? "Show" : "Hide"} on ${deviceName}`}
+      words={
+        hidden ? showOnScreenSize(deviceName) : hideOnScreenSize(deviceName)
+      }
       pinned={hidden}
-      onAct={view.onAct}
+      view={view}
     >
       {hidden ? <EyeOff size={14} /> : <Eye size={14} />}
     </RowAction>
@@ -763,9 +859,9 @@ function RowPadlock({
     <RowAction
       id={node.id}
       action="toggle-lock"
-      title={node.locked ? "Unlock" : "Lock"}
+      words={node.locked ? LAYERS_ROW_WORDS.unlock : LAYERS_ROW_WORDS.lock}
       pinned={node.locked}
-      onAct={view.onAct}
+      view={view}
     >
       {node.locked ? (
         <Lock size={14} strokeWidth={2.5} />
@@ -776,29 +872,26 @@ function RowPadlock({
   );
 }
 
-/**
- * The short label each direction gets in the legend.
- *
- * The binding's own `description` is a SENTENCE — "Move the selected block into
- * the container above it" — because it is written to be announced after the
- * move happens, where the subject has to be named. Four of those stacked under
- * a tree is a paragraph rather than a legend, and it reads as prose to be
- * waded through rather than a key to be scanned.
- *
- * So the legend names the DIRECTION, which the binding table already carries as
- * an enum. That keeps this a projection of something the editor decided rather
- * than a second wording of it: total over `MoveDirection`, so a direction added
- * to the move rule fails to compile here instead of silently drawing nothing.
- *
- * One verb across all four, matching the arrow that runs them, so the pairs
- * read as opposites rather than as four unrelated commands.
- */
-const DIRECTION_LABEL: Readonly<Record<MoveDirection, string>> = {
-  up: "Move up",
-  down: "Move down",
-  indent: "Move in",
-  outdent: "Move out",
+/** The moves the shared block verbs offer, by the direction each takes. */
+const MOVE_VERBS: Partial<Record<ToolbarActionId, MoveDirection>> = {
+  "move-up": "up",
+  "move-down": "down",
 };
+
+/**
+ * A shared block verb's keystroke, for the row menu: a move's, from the
+ * binding table, so a rebound keystroke moves with it, and only where the
+ * host binds the moves.
+ */
+function sharedVerbKeys(
+  moveHints: boolean
+): (id: ToolbarActionId) => string | undefined {
+  return id => {
+    const direction = MOVE_VERBS[id];
+    if (!moveHints || direction === undefined) return undefined;
+    return MOVE_KEYS.find(binding => binding.direction === direction)?.keys;
+  };
+}
 
 /**
  * The drag's state as the panel draws it: absent with no drag, "refused"
@@ -856,17 +949,20 @@ function rowBodyHandlers({
 function hiddenAround(
   editor: EditorState,
   id: string,
-  device: NonNullable<LayersPanelProps["device"]>
+  device: NonNullable<LayersPanelProps["device"]>,
+  componentTitle: ComponentTitleOf | undefined
 ): string | undefined {
-  const around = ancestorIds(editor.document, id)
-    .map(each => findNode(editor.document.nodes, each))
-    .filter(
-      (node): node is NonNullable<typeof node> =>
+  // Named as its own row reads, as the hidden rows inside it name it.
+  const around = pathTo(editor.document, id, componentTitle)
+    .slice(0, -1)
+    .filter(row => {
+      const node = findNode(editor.document.nodes, row.id);
+      return (
         node !== undefined &&
         hiddenOnDevice(node.visibility, device.breakpoints, device.id)
-    );
-  const nearest = around[around.length - 1];
-  return nearest === undefined ? undefined : layerLabel(nearest);
+      );
+    });
+  return around[around.length - 1]?.rowLabel;
 }
 
 /**
@@ -917,11 +1013,13 @@ function useTreeRows(
     device,
     draggingId,
     rows,
+    apple,
   }: {
     document: BlockDocument;
     device: LayersPanelProps["device"];
     draggingId: string | null;
     rows: ReturnType<typeof useRowVerbs>;
+    apple: boolean | null;
   }
 ): TreeNode[] {
   const icons = React.useMemo(iconsByType, []);
@@ -939,12 +1037,14 @@ function useTreeRows(
           deviceName,
           onRenamed,
           onAct: act,
+          apple,
           entryContent,
           hiddenOn,
         })
       ),
     [
       roots,
+      apple,
       icons,
       entryContent,
       hiddenOn,
@@ -973,25 +1073,6 @@ function useHiddenOn(
 function deviceNameOf(device: LayersPanelProps["device"]): string | undefined {
   if (device === undefined) return undefined;
   return deviceLabel(device.breakpoints, device.id) ?? device.id;
-}
-
-/**
- * The move legend's rows, from the binding table, so a rebound keystroke
- * moves the hint with it. A binding this cannot spell is dropped rather than
- * guessed at — see `keyHint` for why a wrong hint is worse than no hint.
- * None until the platform is known, or where the host binds no moves.
- */
-function moveHintsFor(
-  apple: boolean | null,
-  moveHints: boolean
-): { keys: string; shown: string; label: string; description: string }[] {
-  if (apple === null || !moveHints) return [];
-  return MOVE_KEYS.flatMap(({ keys, direction, description }) => {
-    const shown = keyHint(keys, apple);
-    return shown === null
-      ? []
-      : [{ keys, shown, label: DIRECTION_LABEL[direction], description }];
-  });
 }
 
 /** Whether the block is hidden on the device being edited. */
@@ -1062,12 +1143,13 @@ interface RowVerbs {
 function useRowVerbs(
   editor: EditorState,
   device: LayersPanelProps["device"],
-  scope: React.RefObject<HTMLElement | null>
+  scope: React.RefObject<HTMLElement | null>,
+  componentTitle: ComponentTitleOf | undefined
 ): RowVerbs {
   const [renamingId, setRenamingId] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState("");
-  const latest = React.useRef({ editor, device });
-  latest.current = { editor, device };
+  const latest = React.useRef({ editor, device, componentTitle });
+  latest.current = { editor, device, componentTitle };
 
   /** Why the store would refuse `ops`, or `undefined` when it would not. */
   const refusalOf = React.useCallback(
@@ -1083,14 +1165,18 @@ function useRowVerbs(
   /** Why a verb may not run on `id`, or `undefined` when it may. */
   const reasonFor = React.useCallback(
     (id: string, action: RowKeyAction): string | undefined => {
-      const { editor: now, device: on } = latest.current;
+      const {
+        editor: now,
+        device: on,
+        componentTitle: titles,
+      } = latest.current;
       switch (action) {
         case "rename":
           return refusalOf([renameOp(id, "name")]);
         case "toggle-hidden": {
           if (on === undefined) return "";
           // Hidden with a block around it: changing this one shows nothing.
-          const around = hiddenAround(now, id, on);
+          const around = hiddenAround(now, id, on, titles);
           if (around !== undefined) {
             return `Hidden with ${around}. Show ${around} on this device to show it.`;
           }
@@ -1158,6 +1244,19 @@ function useRowVerbs(
           run: () => act(id, "rename"),
         },
       ];
+      // Only on a block its author named: taking the name away names the
+      // row by what the block holds again. Refused as a rename is.
+      if (authoredName(node) !== undefined) {
+        items.push({
+          id: "reset-name",
+          label: LAYERS_ROW_WORDS.resetName,
+          reason: reasonFor(id, "rename"),
+          run: () => {
+            setNotice("");
+            latest.current.editor.apply(renameOp(id, ""));
+          },
+        });
+      }
       if (on !== undefined) {
         const name = deviceLabel(on.breakpoints, on.id) ?? on.id;
         items.push({
@@ -1226,7 +1325,7 @@ export function LayersPanel({
 
   // The tree's own element (`body`, above): where a rename's focus returns,
   // and where the row keystrokes are scoped.
-  const rows = useRowVerbs(editor, device, body);
+  const rows = useRowVerbs(editor, device, body, componentTitle);
   const setHovered = useHoveredBlockSetter();
   // Nothing stays pointed at once the panel goes, or the canvas would keep
   // outlining a block no row is under.
@@ -1297,44 +1396,37 @@ export function LayersPanel({
     [opened, search.expand]
   );
 
-  const nodes = useTreeRows(search.roots, {
-    document: editor.document,
-    device,
-    draggingId: drag.draggingId,
-    rows,
-  });
-
   /*
    * Which keyboard is in front of the author, resolved AFTER mounting.
    *
    * `detectApplePlatform` reads `navigator`, which a server render does not
    * have — it answers false there, so a server would emit `Alt` and the first
    * browser render `⌥`, and React would find markup it did not produce and
-   * throw the subtree away. Held as `null` until it is known, so the legend is
-   * absent rather than briefly wrong: this module's whole rule is that a hint
-   * naming the wrong key is worse than no hint at all.
+   * throw the subtree away. Held as `null` until it is known, so a tooltip or
+   * a menu names no key rather than briefly the wrong one: a hint naming the
+   * wrong key is worse than no hint at all.
    */
-  /*
-   * Per INSTANCE, not a module constant. A host may mount two editors on one
-   * page, and a fixed id would have both trees pointing at the same element —
-   * an ambiguous lookup, where assistive technology can read one panel's tree
-   * the other panel's description.
-   */
-  const hintId = React.useId();
   const [apple, setApple] = React.useState<boolean | null>(null);
   React.useEffect(() => {
     setApple(detectApplePlatform());
   }, []);
 
-  // Built from the binding table; see `moveHintsFor`.
-  const hints = React.useMemo(
-    () => moveHintsFor(apple, moveHints),
-    [apple, moveHints]
-  );
+  const nodes = useTreeRows(search.roots, {
+    document: editor.document,
+    device,
+    draggingId: drag.draggingId,
+    rows,
+    apple,
+  });
 
-  return (
+  const panel = (
     <div className="nx-layers-panel">
-      <EditedRegionHeading region={editedRegion} title={title} />
+      {editedRegion === undefined ? (
+        // The panel's name, as every other panel on the rail heads its own.
+        <h2 className="nx-layers-panel__title">{title}</h2>
+      ) : (
+        <EditedRegionHeading region={editedRegion} title={title} />
+      )}
       <div className="nx-layers-panel__search">
         <Input
           value={query}
@@ -1361,6 +1453,7 @@ export function LayersPanel({
           select={id => editor.select(id, "replace")}
           items={rows.menuItems}
           verbs={verbs}
+          keysOf={sharedVerbKeys(moveHints)}
           apple={apple}
           // A touch's long press arms the row drag first; the menu claims it.
           onOpen={drag.cancel}
@@ -1426,9 +1519,6 @@ export function LayersPanel({
               onExpandedChange={next =>
                 setOpened(next.filter(id => !search.expand.includes(id)))
               }
-              // The hint is the tree's DESCRIPTION, so it is announced on entering
-              // the tree rather than only readable by someone who can see it below.
-              aria-describedby={hints.length === 0 ? undefined : hintId}
             />
             <LayersDropOverlay drawn={drag.drawn} />
           </div>
@@ -1461,35 +1551,9 @@ export function LayersPanel({
       <p aria-hidden="true" className="nx-layers-panel__notice">
         {rows.notice}
       </p>
-
-      {/*
-        Outside the empty and no-match branches deliberately: the bindings are
-        what an author reaches for once there ARE layers to move, and a page
-        with none has nothing to say this about.
-      */}
-      {tree.length === 0 || nodes.length === 0 || hints.length === 0 ? null : (
-        <ul className="nx-layers-panel__hint" id={hintId}>
-          {hints.map(({ keys, shown, label, description }) => (
-            <li className="nx-layers-panel__hint-row" key={keys}>
-              <span className="nx-layers-panel__hint-key" aria-hidden="true">
-                {shown}
-              </span>
-              {/*
-                The short label is what is DRAWN; the binding's own sentence is
-                what is read out, because a description announced without its
-                subject — "Move in" — says less than the sentence the shortcut
-                manager already carries for exactly this.
-              */}
-              <span className="nx-layers-panel__hint-label" aria-hidden="true">
-                {label}
-              </span>
-              <span className="nx-sr-only">
-                {shown}: {description}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
     </div>
   );
+
+  // The rows' tooltips, with the delay the editor's other chrome keeps.
+  return <TooltipProvider delayDuration={300}>{panel}</TooltipProvider>;
 }

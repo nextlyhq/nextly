@@ -32,6 +32,9 @@ import {
 import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+import type { ToolbarAction } from "../../canvas/toolbar-actions";
+import { keyHint } from "../../shell/key-hint";
+import type { SharedBlockVerbs } from "../../shell/keyboard-actions";
 import { useEditorState, type EditorState } from "../../store/editor-state";
 import {
   HoveredBlockProvider,
@@ -118,14 +121,23 @@ let editorRef: EditorState | null = null;
 function Host({
   document,
   device = "tablet",
+  verbs,
+  moveHints = false,
 }: {
   document: BlockDocument;
   device?: string;
+  verbs?: SharedBlockVerbs;
+  moveHints?: boolean;
 }): React.JSX.Element {
   const editor = useEditorState({ initialDocument: document });
   editorRef = editor;
   return (
-    <LayersPanel editor={editor} device={{ breakpoints: SITE, id: device }} />
+    <LayersPanel
+      editor={editor}
+      device={{ breakpoints: SITE, id: device }}
+      verbs={verbs}
+      moveHints={moveHints}
+    />
   );
 }
 
@@ -150,9 +162,33 @@ function row(id: string): HTMLElement {
   return item;
 }
 
-function action(id: string, name: "toggle-hidden" | "toggle-lock") {
+function action(id: string, name: "toggle-hidden" | "toggle-lock" | "more") {
   const found = row(id).querySelector<HTMLElement>(`[data-action="${name}"]`);
   return found;
+}
+
+/**
+ * What a row control's tooltip says, opened as a keyboard focus opens it,
+ * then closed again.
+ */
+async function tooltipOf(control: HTMLElement | null): Promise<string> {
+  if (control === null) throw new Error("no control");
+  act(() => control.focus());
+  const text = (await screen.findByRole("tooltip")).textContent ?? "";
+  act(() => control.blur());
+  return text;
+}
+
+/** A keystroke as this test's keyboard, which is not Apple's, spells it. */
+function spelled(keys: string): string {
+  const hint = keyHint(keys, false);
+  if (hint === null) throw new Error(`no hint for ${keys}`);
+  return hint;
+}
+
+/** The open menu's item, by its leading words, with what it carries. */
+function menuItem(words: string): HTMLElement {
+  return screen.getByRole("menuitem", { name: new RegExp(`^${words}`) });
 }
 
 function notice(): string {
@@ -164,7 +200,6 @@ describe("the eye", () => {
     register();
     render(<Host document={page(node("a", "core/heading"))} />);
     const eye = action("a", "toggle-hidden");
-    expect(eye?.getAttribute("title")).toBe("Hide on Tablet");
     act(() => eye?.click());
     // The narrower device keeps showing it: a plain `false` on tablet would
     // hide it on mobile too.
@@ -218,7 +253,7 @@ describe("the eye", () => {
 });
 
 describe("a block inside a block hidden on the device", () => {
-  it("is dimmed, says what it is hidden with, and offers no eye", () => {
+  it("is dimmed, says what it is hidden with, and offers no eye", async () => {
     register();
     render(
       <Host
@@ -238,8 +273,8 @@ describe("a block inside a block hidden on the device", () => {
     ).toBe(true);
     expect(action("in", "toggle-hidden")).toBeNull();
     // Its own block still offers it, to show both again.
-    expect(action("box", "toggle-hidden")?.getAttribute("title")).toBe(
-      "Show on Tablet"
+    expect(await tooltipOf(action("box", "toggle-hidden"))).toBe(
+      `Show on Tablet · visitors on tablets will see it again${spelled("mod+shift+h")}`
     );
   });
 });
@@ -343,7 +378,7 @@ describe("renaming", () => {
     register();
     render(<Host document={page(node("a", "core/heading"))} />);
     fireEvent.keyDown(row("a"), { key: "F2" });
-    const field = screen.getByRole("textbox", { name: "Rename Heading" });
+    const field = screen.getByRole("textbox", { name: "Rename Heading 1" });
     fireEvent.change(field, { target: { value: "Hero title" } });
     // Home moves the caret: the tree must not take it, or it would move focus
     // to the first row and end the rename.
@@ -362,10 +397,10 @@ describe("renaming", () => {
     register();
     render(<Host document={page(node("a", "core/heading"))} />);
     fireEvent.keyDown(row("a"), { key: "F2" });
-    const field = screen.getByRole("textbox", { name: "Rename Heading" });
+    const field = screen.getByRole("textbox", { name: "Rename Heading 1" });
     // The type's name is the placeholder, never the value a blur stores.
     expect((field as HTMLInputElement).value).toBe("");
-    expect(field.getAttribute("placeholder")).toBe("Heading");
+    expect(field.getAttribute("placeholder")).toBe("Heading 1");
     fireEvent.keyDown(field, { key: "Enter" });
     expect(findNode(editor().document.nodes, "a")?.name).toBeUndefined();
     expect(editor().canUndo).toBe(false);
@@ -560,6 +595,169 @@ describe("with the editor's shortcut manager", () => {
     act(() => row("a").focus());
     fireEvent.keyDown(row("a"), { key: "H", ctrlKey: true, shiftKey: true });
     expect(shown("a").tablet).toBe(false);
+  });
+});
+
+describe("what the eye and the padlock say", () => {
+  it("say what each does on the live site, with its keystroke, and the way back", async () => {
+    register();
+    render(<Host document={page(node("a", "core/heading"))} device="mobile" />);
+    // The eye's meaning, not a design tool's: hidden from visitors on the
+    // device, on the live site.
+    expect(await tooltipOf(action("a", "toggle-hidden"))).toBe(
+      `Hide on Mobile · visitors on phones won't see it${spelled("mod+shift+h")}`
+    );
+    expect(await tooltipOf(action("a", "toggle-lock"))).toBe(
+      `Lock · nobody can change or move it${spelled("mod+shift+l")}`
+    );
+    // Clicked, each says the way back in the same plain words.
+    act(() => action("a", "toggle-hidden")?.click());
+    expect(await tooltipOf(action("a", "toggle-hidden"))).toBe(
+      `Show on Mobile · visitors on phones will see it again${spelled("mod+shift+h")}`
+    );
+    act(() => action("a", "toggle-lock")?.click());
+    expect(await tooltipOf(action("a", "toggle-lock"))).toBe(
+      `Unlock · it can be changed and moved again${spelled("mod+shift+l")}`
+    );
+    // What they do and store is as before: hidden on phones alone, locked.
+    expect(shown("a")).toEqual({ base: true, tablet: true, mobile: false });
+    expect(findNode(editor().document.nodes, "a")?.locked).toBe(true);
+  });
+
+  it("name the device being edited", async () => {
+    register();
+    render(<Host document={page(node("a", "core/heading"))} />);
+    expect(await tooltipOf(action("a", "toggle-hidden"))).toBe(
+      `Hide on Tablet · visitors on tablets won't see it${spelled("mod+shift+h")}`
+    );
+  });
+});
+
+describe("the row's ⋯", () => {
+  it("opens the menu a right-click opens, on its own row", () => {
+    register();
+    render(
+      <Host
+        document={page(
+          node("a", "core/heading", { name: "First" }),
+          node("b", "core/heading", { name: "Second" })
+        )}
+      />
+    );
+    const more = action("b", "more");
+    if (more === null) throw new Error("no ⋯");
+    // Pointer-only, as the eye and the padlock are.
+    expect(more.tabIndex).toBe(-1);
+    expect(more.getAttribute("aria-hidden")).toBe("true");
+    expect(screen.queryByRole("menu")).toBeNull();
+    act(() => more.click());
+    expect(screen.getByRole("menu", { name: "Layer actions" })).toBeTruthy();
+    // The row it was opened on, as a right-click there would.
+    fireEvent.click(menuItem("Rename"));
+    expect(screen.getByRole("textbox", { name: "Rename Second" })).toBeTruthy();
+  });
+});
+
+describe("each action's keystroke in the row menu", () => {
+  /** The shared verbs a host's provider hands the panel. */
+  function sharedVerbs(): SharedBlockVerbs {
+    const actions: ToolbarAction[] = [
+      { id: "move-up", label: "Move up", enabled: true },
+      { id: "move-down", label: "Move down", enabled: true },
+      { id: "delete", label: "Delete", enabled: true },
+    ];
+    return { actions, withLocks: () => actions, run: vi.fn() };
+  }
+
+  it("names the row's own verbs' keys and the moves' where the host binds them", () => {
+    register();
+    render(
+      <Host
+        document={page(node("a", "core/heading"), node("b", "core/heading"))}
+        verbs={sharedVerbs()}
+        moveHints
+      />
+    );
+    fireEvent.contextMenu(row("a"));
+    expect(menuItem("Rename").textContent).toContain(spelled("F2"));
+    expect(menuItem("Hide on Tablet").textContent).toContain(
+      spelled("mod+shift+h")
+    );
+    expect(menuItem("Lock").textContent).toContain(spelled("mod+shift+l"));
+    expect(menuItem("Move up").textContent).toContain(spelled("alt+ArrowUp"));
+    expect(menuItem("Move down").textContent).toContain(
+      spelled("alt+ArrowDown")
+    );
+  });
+
+  it("names no move's key where the host binds none", () => {
+    register();
+    render(
+      <Host
+        document={page(node("a", "core/heading"), node("b", "core/heading"))}
+        verbs={sharedVerbs()}
+      />
+    );
+    fireEvent.contextMenu(row("a"));
+    expect(menuItem("Move up").textContent).toBe("Move up");
+  });
+});
+
+describe("Reset name", () => {
+  it("returns a renamed row to the name of what it holds", () => {
+    register();
+    render(
+      <Host
+        document={page(
+          node("box", "core/box", {
+            slots: {
+              children: [
+                node("h", "core/heading", { props: { text: "How it works" } }),
+              ],
+            },
+          })
+        )}
+      />
+    );
+    const label = () =>
+      document.querySelector('[data-nx-layer="box"]')?.getAttribute("title");
+    expect(label()).toBe("Box · How it works");
+    // A row nobody named has no name to reset.
+    fireEvent.contextMenu(row("box"));
+    expect(screen.queryByRole("menuitem", { name: /^Reset name/ })).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: "Escape",
+    });
+
+    fireEvent.keyDown(row("box"), { key: "F2" });
+    const field = screen.getByRole("textbox", {
+      name: "Rename Box · How it works",
+    });
+    fireEvent.change(field, { target: { value: "Pricing" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(label()).toBe("Pricing");
+
+    fireEvent.contextMenu(row("box"));
+    fireEvent.click(menuItem("Reset name"));
+    // The name is taken away, not stored empty, and the row reads the rule.
+    const stored = findNode(editor().document.nodes, "box");
+    expect(stored !== undefined && "name" in stored).toBe(false);
+    expect(label()).toBe("Box · How it works");
+  });
+
+  it("is refused on a locked block, and says why", () => {
+    register();
+    render(
+      <Host
+        document={page(
+          node("a", "core/heading", { name: "Kept", locked: true })
+        )}
+      />
+    );
+    fireEvent.contextMenu(row("a"));
+    const reset = menuItem("Reset name");
+    expect(reset.getAttribute("aria-disabled")).toBe("true");
+    expect(reset.textContent).toMatch(/locked/i);
   });
 });
 

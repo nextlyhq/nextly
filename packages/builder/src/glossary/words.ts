@@ -651,3 +651,46 @@ export function menuLinkCount(count: number): string {
   if (count === 0) return MENU_WORDS.noLinks;
   return count === 1 ? "1 link" : `${String(count)} links`;
 }
+
+/**
+ * What a Layers row's eye and padlock say they do, in the words of what
+ * happens on the live site: the eye hides a block from the visitors on one
+ * screen size, and the padlock keeps everyone from changing or moving it.
+ * Each tooltip also says the way back, in the same plain words.
+ */
+export const LAYERS_ROW_WORDS = {
+  lock: "Lock · nobody can change or move it",
+  unlock: "Unlock · it can be changed and moved again",
+  // The row menu's item that takes a name away, so the row is named by what
+  // it holds again.
+  resetName: "Reset name",
+  // The row's ⋯ button, which opens the menu a right-click opens.
+  moreActions: "More actions",
+} as const;
+
+/**
+ * Who a screen size's visitors are, by the name the device buttons give it.
+ * A size a site names for itself reads as its own screens.
+ */
+function visitorsOn(screenSize: string): string {
+  switch (screenSize) {
+    case SCREEN_SIZE_WORDS.mobile:
+      return "visitors on phones";
+    case SCREEN_SIZE_WORDS.tablet:
+      return "visitors on tablets";
+    case SCREEN_SIZE_WORDS.desktop:
+      return "visitors on computers";
+    default:
+      return `visitors on ${screenSize} screens`;
+  }
+}
+
+/** "Hide on Mobile · visitors on phones won't see it". */
+export function hideOnScreenSize(screenSize: string): string {
+  return `Hide on ${screenSize} · ${visitorsOn(screenSize)} won't see it`;
+}
+
+/** "Show on Mobile · visitors on phones will see it again". */
+export function showOnScreenSize(screenSize: string): string {
+  return `Show on ${screenSize} · ${visitorsOn(screenSize)} will see it again`;
+}
