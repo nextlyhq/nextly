@@ -44,6 +44,7 @@ import { useIsHomePage } from "../../home-page-client";
 import { PageLayoutPicker } from "../../page-layout";
 import {
   CharactersLeft,
+  TitleProblem,
   useTitleLimit,
   type TitleLimit,
 } from "../shared/title-limit";
@@ -281,15 +282,7 @@ function TitleRow({
         }
       />
       <CharactersLeft id={`${id}-left`} left={left} />
-      {problem === undefined ? null : (
-        <p
-          id={`${id}-problem`}
-          role="alert"
-          className="text-xs text-destructive"
-        >
-          {problem}
-        </p>
-      )}
+      <TitleProblem id={`${id}-problem`} problem={problem} />
     </div>
   );
 }

@@ -64,7 +64,7 @@ export function useTitleLimit(
 }
 
 /** How many characters are left, in the admin's words for every count it shows. */
-function charactersLeftWords(left: number): string {
+export function charactersLeftWords(left: number): string {
   const count = Math.abs(left);
   const noun = count === 1 ? "character" : "characters";
   return left >= 0
@@ -86,12 +86,28 @@ export function CharactersLeft({
       id={id}
       className={
         left < 0
-          ? "text-xs tabular-nums text-destructive"
-          : "text-xs tabular-nums text-muted-foreground"
+          ? "nx-pb-title-limit__left nx-pb-title-limit__left--over"
+          : "nx-pb-title-limit__left"
       }
       data-slot="title-characters-left"
     >
       {charactersLeftWords(left)}
+    </p>
+  );
+}
+
+/** Why a title field's title is refused, under the field; nothing while it is not. */
+export function TitleProblem({
+  id,
+  problem,
+}: {
+  id: string;
+  problem: string | undefined;
+}): JSX.Element | null {
+  if (problem === undefined) return null;
+  return (
+    <p id={id} role="alert" className="nx-pb-title-limit__problem">
+      {problem}
     </p>
   );
 }

@@ -170,6 +170,22 @@
   min-width: 0;
 }
 
+/* A page title field's count of characters left once it nears the limit,
+   and why its title is refused: in Rename here and in Page settings. */
+.nx-pb-title-limit__left {
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
+  font-variant-numeric: tabular-nums;
+  color: var(--nx-builder-text-muted);
+}
+
+.nx-pb-title-limit__left--over,
+.nx-pb-title-limit__problem {
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
+  color: var(--nx-builder-danger);
+}
+
 .nx-pb-pages__row-icon {
   flex-shrink: 0;
   width: 1rem;

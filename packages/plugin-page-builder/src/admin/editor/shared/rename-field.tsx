@@ -16,7 +16,7 @@ import * as React from "react";
 
 import { PAGE_TITLE_WORDS } from "../../../pages-write-contract";
 
-import { CharactersLeft, useTitleLimit } from "./title-limit";
+import { CharactersLeft, TitleProblem, useTitleLimit } from "./title-limit";
 
 /**
  * What a kept title comes to: nothing, or, for a limited title, the words
@@ -98,15 +98,7 @@ export function RenameField({
     <div className="nx-pb-rename-field">
       {input}
       <CharactersLeft id={`${id}-left`} left={limit.left} />
-      {problem === undefined ? null : (
-        <p
-          id={`${id}-problem`}
-          role="alert"
-          className="text-xs text-destructive"
-        >
-          {problem}
-        </p>
-      )}
+      <TitleProblem id={`${id}-problem`} problem={problem} />
     </div>
   );
 }

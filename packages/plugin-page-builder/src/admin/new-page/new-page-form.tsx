@@ -42,7 +42,7 @@ import {
 } from "../../pages-write-contract";
 import { entryCreatePath } from "../editor/mount/builder-address";
 import {
-  CharactersLeft,
+  charactersLeftWords,
   useTitleLimit,
   type CompositionHandlers,
 } from "../editor/shared/title-limit";
@@ -422,7 +422,20 @@ function TitleRow({
         {...composition}
         className="h-9"
       />
-      <CharactersLeft id={leftId} left={left} />
+      {/* The admin's own look for the count, this dialog being the admin's. */}
+      {left === undefined ? null : (
+        <p
+          id={leftId}
+          className={
+            left < 0
+              ? "text-xs tabular-nums text-destructive"
+              : "text-xs tabular-nums text-muted-foreground"
+          }
+          data-slot="title-characters-left"
+        >
+          {charactersLeftWords(left)}
+        </p>
+      )}
       {problem === undefined ? null : (
         <p id={problemId} role="alert" className="text-xs text-destructive">
           {problem}
