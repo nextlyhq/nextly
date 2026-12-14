@@ -157,6 +157,14 @@
   outline-offset: 1px;
 }
 
+/* The badge's tooltip opens over the Add color form, which is a popover
+   (layer 100), so it is drawn a layer above it; on the tooltips' own layer
+   it would open behind the form. The attribute makes the rule outrank the
+   tooltip's own layer class. */
+[data-slot="tooltip-content"].nx-colour-badge__tip {
+  z-index: 101;
+}
+
 /* The badge's tooltip: each use's name, then a line per mode. */
 .nx-colour-badge__details {
   display: grid;

@@ -14,6 +14,9 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
 import * as React from "react";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -150,6 +153,32 @@ describe("a new colour's contrast badge", () => {
       badge().blur();
     });
     await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+  });
+
+  it("draws its details above the Add color form it sits in", async () => {
+    // The form is a popover, drawn on the popover layer; a tooltip left on
+    // its own lower layer opens behind the form, where it can't be read.
+    render(
+      <ColourContrastBadge colour={{ light: "#1d4ed8" }} partners={PARTNERS} />
+    );
+    fireEvent.pointerMove(badge());
+    await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    const content = document.querySelector('[data-slot="tooltip-content"]');
+    expect(content?.classList.contains("nx-colour-badge__tip")).toBe(true);
+    const read = (path: string): string =>
+      readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
+    const popoverLayer = Number(
+      /"z-\[(\d+)\]/.exec(
+        read("../../../../ui/src/components/popover.tsx")
+      )?.[1]
+    );
+    const tipLayer = Number(
+      /\[data-slot="tooltip-content"\]\.nx-colour-badge__tip\s*\{[^}]*z-index:\s*(\d+)/.exec(
+        read("../../styles/colour-editor.css")
+      )?.[1]
+    );
+    expect(popoverLayer).toBeGreaterThan(0);
+    expect(tipLayer).toBeGreaterThan(popoverLayer);
   });
 
   it("says a value that can't be measured, and draws nothing with no partner", () => {

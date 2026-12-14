@@ -140,7 +140,13 @@ export function ColourContrastBadge({
     <TooltipProvider delayDuration={300}>
       {/* The editor's own tooltip: the details live only there, so a tap
           opens it too, where there is no hover. */}
-      <ChromeTooltip side="top" align="end" content={details} opensOnTap>
+      <ChromeTooltip
+        side="top"
+        align="end"
+        content={details}
+        className="nx-colour-badge__tip"
+        opensOnTap
+      >
         {/* A button, so keyboard focus reaches the details; its name is
             what it shows, after the word that says what it is about. */}
         <button
