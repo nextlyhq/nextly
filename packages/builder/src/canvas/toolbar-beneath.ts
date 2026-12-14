@@ -38,6 +38,19 @@ import { useHoveredBlock, useHoveredBlockSetter } from "./hovered-block";
 import { TOOLBAR_GAP_PX, type ToolbarPlacement } from "./toolbar-actions";
 
 /**
+ * Where the block bar is drawn: a place `toolbarPlacement` chose, or just
+ * below its block, where the bar goes while it holds the text buttons and
+ * a place above or inside the block would cover the words being edited
+ * (`textToolbarPlace`). Only a bar drawn above its block spans a strip down
+ * to it, so `below` is read here as any other side that is not above.
+ */
+export interface BarPlacement {
+  readonly x: number;
+  readonly y: number;
+  readonly side: ToolbarPlacement["side"] | "below";
+}
+
+/**
  * The elements the bar is placed against for the selected blocks: every
  * outermost element each one draws, not its first — a placement whose
  * definition draws a headline and an intro is both, and a bar placed under the
@@ -182,7 +195,7 @@ const TOUCHING_PX = 0.5;
  * smaller by {@link TOUCHING_PX} on every side.
  */
 function barReach(
-  placement: ToolbarPlacement,
+  placement: BarPlacement,
   size: { readonly width: number; readonly height: number }
 ): Rect {
   const strip = placement.side === "above" ? TOOLBAR_GAP_PX : 0;
@@ -201,7 +214,7 @@ function barReach(
  */
 function liesUnderBar(
   bar: HTMLElement,
-  placement: ToolbarPlacement,
+  placement: BarPlacement,
   id: string
 ): boolean {
   const space = overlaySpaceOf(bar, CANVAS_ROOT_CLASS);
@@ -237,7 +250,7 @@ export function useHoveredAgainstBar(
   bar: React.RefObject<HTMLElement | null>,
   selectedIds: readonly string[],
   document: BlockDocument,
-  placement: ToolbarPlacement | null
+  placement: BarPlacement | null
 ): { hovered: string | null; covered: boolean } {
   const hovered = useHoveredBlock();
   const asked =
