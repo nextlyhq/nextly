@@ -823,6 +823,26 @@ describe("Add link", () => {
     add?.dispatchEvent(new CustomEvent(OPEN_ITEM_EVENT));
     expect(await screen.findByRole("combobox")).toBeTruthy();
   });
+
+  it("adds nothing more when an ask opens it again after a link was added, and it is left untouched", async () => {
+    const log = writes();
+    const { container } = render(<Host initial={[]} onWrite={log.onWrite} />);
+    const add = container.querySelector('[data-setting-item="add-link"]');
+    add?.dispatchEvent(new CustomEvent(OPEN_ITEM_EVENT));
+    const search = await screen.findByRole("combobox");
+    fireEvent.change(search, { target: { value: "https://example.com/x" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(log.all).toHaveLength(1);
+    await waitFor(() => expect(screen.queryByRole("combobox")).toBeNull());
+    // Opened again by an ask, not its own button: the address added last
+    // time must not come back and be added again as the picker is left.
+    add?.dispatchEvent(new CustomEvent(OPEN_ITEM_EVENT));
+    const reopened = await screen.findByRole<HTMLInputElement>("combobox");
+    expect(reopened.value).toBe("");
+    fireEvent.keyDown(reopened, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("combobox")).toBeNull());
+    expect(log.all).toHaveLength(1);
+  });
 });
 
 describe("typing that starts on Add link before its search has focus", () => {

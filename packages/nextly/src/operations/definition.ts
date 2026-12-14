@@ -178,8 +178,6 @@ export interface OperationRaise<Input> {
   /** Says in words when the rule applies, for the list's readers. */
   readonly when: string;
   readonly level: RiskLevel;
-  /** Set to `false` when the raised run may never be covered by "Always allow". */
-  readonly alwaysAllow?: false;
   /**
    * Whether this run is such a case. Declared as a method so a list can hold
    * operations whose inputs differ.
@@ -291,8 +289,6 @@ export interface OperationPlan extends OperationPlanDraft {
    */
   readonly fingerprint: string;
   readonly level: RiskLevel;
-  /** Whether "Always allow" may cover this run. */
-  readonly alwaysAllow: boolean;
   readonly effects: OperationEffects;
 }
 
@@ -366,12 +362,6 @@ export interface OperationDefinition<
   /** The shape of the run's result. */
   readonly output: Out;
   readonly level: RiskLevel;
-  /**
-   * Set to `false` on a `critical` operation that may never be covered by
-   * "Always allow": more rights for an agent or key, security or sign-in
-   * settings, deleting the activity log.
-   */
-  readonly alwaysAllow?: false;
   /** The cases that raise this run's level above `level`. */
   readonly raise?: readonly OperationRaise<SchemaOutput<In>>[];
   readonly effects: OperationEffects;

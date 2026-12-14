@@ -179,7 +179,6 @@ async function writtenArchive(
       readAs: { overrideAccess: true },
       madeBy: null,
       madeFor: null,
-      site: { siteId: null, environment: "local" },
     }
   );
   const bytes = await bytesOf(written.stream);

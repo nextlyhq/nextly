@@ -263,7 +263,7 @@ describe("readContentMenu's groups", () => {
     ]);
   });
 
-  it("leaves out a plugin's types when the site places the plugin in its own rail item", async () => {
+  it("leaves out the plugin collections its own place lists when the site places the plugin in its own rail item", async () => {
     withConfig({
       collections: [{ slug: "posts" }],
       plugins: [{ name: "@acme/shop", admin: { placement: "collections" } }],
@@ -273,7 +273,12 @@ describe("readContentMenu's groups", () => {
       ...collectionsPage([], { page: 1, totalPages: 1, limit: 100 }),
       data: [
         { slug: "posts", name: "posts" },
-        { slug: "products", name: "products", source: "plugin:@acme/shop" },
+        {
+          slug: "products",
+          name: "products",
+          source: "plugin:@acme/shop",
+          admin: { isPlugin: true },
+        },
       ],
     });
     listSingles.mockResolvedValue({ data: [], total: 0 });
