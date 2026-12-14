@@ -82,6 +82,9 @@ function linksThatOpen(
   can: (permission: string) => boolean
 ): PluginMenuItemMeta[] {
   return items.flatMap(item => {
+    // The item's own permission first, a child's included, so a branch is
+    // kept only for children the reader may open.
+    if (item.requiredPermission && !can(item.requiredPermission)) return [];
     const children =
       item.children === undefined
         ? undefined

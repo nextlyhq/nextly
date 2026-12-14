@@ -40,5 +40,10 @@ export function pluginPageAt(
 ): NonNullable<PluginMetadata["pages"]>[number] | undefined {
   const [path = ""] = address.split(/[?#]/, 1);
   const slug = pluginSlug(plugin.name);
-  return plugin.pages?.find(p => pluginPagePath(slug, p.path) === path);
+  // The last page declared at the path, as the route registry keeps it.
+  const pages = plugin.pages ?? [];
+  for (let at = pages.length - 1; at >= 0; at--) {
+    if (pluginPagePath(slug, pages[at].path) === path) return pages[at];
+  }
+  return undefined;
 }

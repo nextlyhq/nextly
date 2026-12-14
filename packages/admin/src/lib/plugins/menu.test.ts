@@ -103,6 +103,70 @@ describe("resolveVisibleMenuItems", () => {
     expect(items[0].children?.map(c => c.label)).toEqual(["Open child"]);
   });
 
+  /**
+   * An item's own permission is judged with its page's, before a branch is
+   * kept for its children: a branch kept for a child the reader may not open
+   * would be drawn as a link to its own refused page.
+   */
+  it("drops a branch whose page is refused and whose only child's item permission the reader lacks", () => {
+    const plugins = [
+      {
+        name: "tools",
+        collections: [],
+        pages: [
+          { path: "secret", component: "x#Secret", requiredPermission: "read-secret" },
+          { path: "open", component: "x#Open" },
+        ],
+        menu: [
+          {
+            label: "Reports",
+            to: "/admin/plugins/tools/secret",
+            children: [
+              {
+                label: "Child",
+                to: "/admin/plugins/tools/open",
+                requiredPermission: "read-child",
+              },
+            ],
+          },
+        ],
+      },
+    ] satisfies PluginMetadata[];
+
+    expect(resolveVisibleMenuItems(plugins, () => false)).toEqual([]);
+  });
+
+  /**
+   * The route registry keeps the last page declared at a path, so a link is
+   * judged by that page's permission, the one the route checks.
+   */
+  it("judges a link by the last page declared at its path, as the route does", () => {
+    const declaring = (pages: PluginMetadata["pages"]) =>
+      resolveVisibleMenuItems(
+        [
+          {
+            name: "tools",
+            collections: [],
+            pages,
+            menu: [{ label: "Report", to: "/admin/plugins/tools/report" }],
+          },
+        ],
+        () => false
+      ).map(item => item.label);
+    expect(
+      declaring([
+        { path: "report", component: "x#A", requiredPermission: "read-a" },
+        { path: "report", component: "x#B" },
+      ])
+    ).toEqual(["Report"]);
+    expect(
+      declaring([
+        { path: "report", component: "x#A" },
+        { path: "report", component: "x#B", requiredPermission: "read-b" },
+      ])
+    ).toEqual([]);
+  });
+
   it("flattens menus from all plugins and sorts by order (default 100)", () => {
     const plugins = [
       {
@@ -290,7 +354,23 @@ describe("resolveVisibleMenuItems — where an item is listed", () => {
     // Asserts the population the panels are drawn from, so a filter that
     // dropped everything could not pass the cases above vacuously; and the
     // items placed nowhere are in it, for the places that list every item.
-    expect(resolveVisibleMenuItems(plugins, always)).toHaveLength(9);
+    expect(
+      resolveVisibleMenuItems(plugins, always)
+        .map(item => item.label)
+        .sort()
+    ).toEqual(
+      [
+        "Reports",
+        "People report",
+        "Own panel",
+        "Hidden away",
+        "Plain",
+        "Old plugins item",
+        "Old media item",
+        "Old dashboard item",
+        "Unplaced",
+      ].sort()
+    );
   });
 
   it("never lets a place grant what the item's permission withholds", () => {
