@@ -289,6 +289,65 @@ describe("SubmissionsView reads past the server's default page", () => {
     );
   });
 
+  it("follows a link to another form opened while the list is showing", async () => {
+    window.history.replaceState(null, "", "/?form=form-3");
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SubmissionsView collectionSlug="form-submissions" />
+      </QueryClientProvider>
+    );
+    expect(
+      await screen.findByRole("columnheader", { name: "Email for form 3" })
+    ).toBeTruthy();
+
+    // An Inbox item's link followed in the app, as its router does it: the
+    // address changes and the list stays mounted.
+    act(() => {
+      window.history.pushState(null, "", "/?form=form-5");
+      window.dispatchEvent(new Event("locationchange"));
+    });
+    expect(
+      await screen.findByRole("columnheader", { name: "Email for form 5" })
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("columnheader", { name: "Email for form 3" })
+    ).toBeNull();
+  });
+
+  it("follows a link to the form it was opened on, after another form was chosen", async () => {
+    // What the picker's popup asks of the page, which jsdom lacks.
+    Element.prototype.hasPointerCapture = () => false;
+    Element.prototype.setPointerCapture = () => undefined;
+    Element.prototype.releasePointerCapture = () => undefined;
+    Element.prototype.scrollIntoView = () => undefined;
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/?form=form-3");
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SubmissionsView collectionSlug="form-submissions" />
+      </QueryClientProvider>
+    );
+    await screen.findByRole("columnheader", { name: "Email for form 3" });
+
+    // The person chooses form 5 in the list's own picker.
+    await user.click(screen.getByRole("combobox", { name: "Filter by form" }));
+    await user.click(await screen.findByRole("option", { name: "Form 5" }));
+    expect(
+      await screen.findByRole("columnheader", { name: "Email for form 5" })
+    ).toBeTruthy();
+    expect(window.location.search).toBe("?form=form-5");
+
+    // Then follows an Inbox item's link naming form 3, the form the list was
+    // first opened on.
+    act(() => {
+      window.history.pushState(null, "", "/?form=form-3");
+      window.dispatchEvent(new Event("locationchange"));
+    });
+    expect(
+      await screen.findByRole("columnheader", { name: "Email for form 3" })
+    ).toBeTruthy();
+  });
+
   it("knows a form beyond the first ten, so its own columns show", async () => {
     // The deep link selects the twelfth form. Its per-field columns come from
     // the forms the view loaded, so a list that stopped at ten leaves it

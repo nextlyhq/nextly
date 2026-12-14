@@ -96,7 +96,9 @@ function inboxContext(
      * How the submissions collection's rules answer a reader, by user id: a
      * user found and let read, refused, no longer found, or a read that fails.
      */
-    reader?: (userId: string) => "reads" | "refused" | "missing" | "fails";
+    reader?: (
+      userId: string
+    ) => "reads" | "refused" | "missing" | "fails" | "deactivated";
   } = {}
 ) {
   const findEntryById = vi.fn(
@@ -124,7 +126,14 @@ function inboxContext(
     if (answerFor(userId) === "missing") {
       throw Object.assign(new Error("User not found"), { code: "NOT_FOUND" });
     }
-    return { id: userId, email: `${userId}@example.com`, name: userId };
+    // The account row, with columns no session of theirs carries.
+    return {
+      id: userId,
+      email: `${userId}@example.com`,
+      name: userId,
+      tenant: "from-the-row",
+      isActive: answerFor(userId) !== "deactivated",
+    };
   });
   // A checked read as the user named, answered by the collection's rules.
   const checkedList = vi.fn(
@@ -437,14 +446,15 @@ describe("who may be shown an item now", () => {
       ["n2", notices[1]?.data],
     ]);
     expect(await visible("u1")).toBe(true);
-    // Asked through the checked read, as that person, of the installed name.
+    // Asked through the checked read, as that person, of the installed name,
+    // naming them as a session does and nothing more of their row.
     expect(checkedList).toHaveBeenCalledWith(
       SLUGS.submissions,
       expect.anything(),
-      expect.objectContaining({
+      {
         as: "user",
-        user: expect.objectContaining({ id: "u1" }),
-      })
+        user: { id: "u1", email: "u1@example.com", name: "u1" },
+      }
     );
   });
 
@@ -469,6 +479,13 @@ describe("who may be shown an item now", () => {
     // The same rules still let someone else read.
     expect(await visible("u1")).toBe(true);
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("shows nothing to a deactivated account, without asking the rules", async () => {
+    const { readable, visible, checkedList } = judged(() => "deactivated");
+    expect((await readable("off", notices)).size).toBe(0);
+    expect(await visible("off")).toBe(false);
+    expect(checkedList).not.toHaveBeenCalled();
   });
 
   it("shows nothing to an account no longer found", async () => {

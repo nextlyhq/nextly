@@ -385,6 +385,16 @@ function isAuthUser(user: unknown): user is AuthUser {
   return typeof id === "string" && typeof email === "string";
 }
 
+/** Whether an account, as the users service reads it, has been deactivated. */
+function isDeactivated(user: unknown): boolean {
+  return (
+    typeof user === "object" &&
+    user !== null &&
+    "isActive" in user &&
+    user.isActive === false
+  );
+}
+
 /** The codes core refuses a read with when the answer is simply "no". */
 const REFUSED = new Set(["FORBIDDEN", "NOT_FOUND"]);
 
@@ -396,8 +406,9 @@ const REFUSED = new Set(["FORBIDDEN", "NOT_FOUND"]);
  * account no longer found, is a no; a read that fails is a no too, logged, so
  * an item is never shown that the rules were not asked about.
  *
- * Asked for someone else's Inbox only from that person's own request or from
- * work that serves no request, so the caller the read is judged as is theirs.
+ * Asked from the person's own request, from work that serves no request, or,
+ * while recording, detached from the request that recorded it: so the read is
+ * judged as them, never as someone else's API key.
  */
 async function mayReadSubmissions(
   ctx: InboxContext,
@@ -408,11 +419,20 @@ async function mayReadSubmissions(
     const user: unknown = await ctx.services.users.findById(userId, {
       as: "system",
     });
-    if (!isAuthUser(user)) return false;
+    // A deactivated account can't sign in to read its Inbox, and is told
+    // nothing new: the same as core's emails, which go to active accounts only.
+    if (isDeactivated(user) || !isAuthUser(user)) return false;
+    // Who they are, as a session names them: the account row's other columns
+    // are no claim a token of theirs carries, and a rule must not read them.
+    const asThemselves: AuthUser = {
+      id: user.id,
+      email: user.email,
+      name: user.name ?? null,
+    };
     await ctx.services.collections.listEntries(
       submissionsSlug,
       { pagination: { limit: 1 }, depth: 0 },
-      { as: "user", user }
+      { as: "user", user: asThemselves }
     );
     return true;
   } catch (error) {

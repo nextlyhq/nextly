@@ -212,17 +212,21 @@ describe("InboxPeoplePicker", () => {
     expect(screen.queryByText(INBOX_PEOPLE_READ_ONLY)).toBeNull();
   });
 
-  /** A route whose `?ids=` lookup fails while its search answers `PEOPLE`. */
-  function lookupFails() {
+  /**
+   * A route whose `?ids=` lookup fails while its search answers `PEOPLE`, once
+   * `searchAnswers` settles: held back, the failure is seen before any search
+   * names anyone.
+   */
+  function lookupFails(searchAnswers: Promise<void> = Promise.resolve()) {
     vi.stubGlobal(
       "fetch",
-      vi.fn((url: string) => {
+      vi.fn(async (url: string) => {
         const params = new URL(url, "http://localhost").searchParams;
-        return Promise.resolve(
-          params.get("ids") !== null
-            ? answer(500, { error: { code: "INTERNAL", message: "No" } })
-            : answer(200, { items: PEOPLE, meta: {} })
-        );
+        if (params.get("ids") !== null) {
+          return answer(500, { error: { code: "INTERNAL", message: "No" } });
+        }
+        await searchAnswers;
+        return answer(200, { items: PEOPLE, meta: {} });
       })
     );
   }
@@ -245,11 +249,18 @@ describe("InboxPeoplePicker", () => {
   });
 
   it("stops saying people could not be loaded once a search names everyone chosen", async () => {
-    lookupFails();
+    let release = () => {};
+    lookupFails(
+      new Promise<void>(resolve => {
+        release = resolve;
+      })
+    );
     picker(["u1"]);
+    // The lookup of Ada has failed, and no search has answered yet.
+    expect(await screen.findByText(INBOX_PEOPLE_FAILED)).toBeTruthy();
     // The first search lists Ada, the one person chosen, by name.
+    release();
     await waitFor(() => expect(chips()).toBe("Ada Lovelace"));
-    await screen.findByRole("list", { name: "People to add" });
     expect(screen.queryByText(INBOX_PEOPLE_FAILED)).toBeNull();
   });
 

@@ -41,6 +41,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 
 import type { FormField } from "../../../types";
@@ -541,19 +542,73 @@ function useFittedColumns(
   return { columns, hidden, toggle };
 }
 
+/**
+ * The admin's signals that the address changed without a page load: `popstate`
+ * for back and forward, and the `locationchange` its router sends on each
+ * in-app navigation, which its own `useSearchParams` follows too.
+ */
+function subscribeToAddress(onChange: () => void): () => void {
+  window.addEventListener("popstate", onChange);
+  window.addEventListener("locationchange", onChange);
+  return () => {
+    window.removeEventListener("popstate", onChange);
+    window.removeEventListener("locationchange", onChange);
+  };
+}
+
+/** The form a deep link names (`?form=<id>`), as the address says now. */
+function formInAddress(): string {
+  return new URLSearchParams(window.location.search).get("form") ?? "";
+}
+
+/** The form the address names, following in-app navigation; none on the server. */
+function useFormInAddress(): string {
+  return useSyncExternalStore(subscribeToAddress, formInAddress, () => "");
+}
+
+/**
+ * `formId` written into the address as `?form=`, or taken out for every form,
+ * in place of the current entry, so the address always names the form shown.
+ */
+function writeFormToAddress(formId: string): void {
+  const url = new URL(window.location.href);
+  if (formId === "") url.searchParams.delete("form");
+  else url.searchParams.set("form", formId);
+  window.history.replaceState(window.history.state, "", url);
+  window.dispatchEvent(new Event("locationchange"));
+}
+
+/**
+ * The form the list of all submissions is filtered to: the one the address
+ * names (`?form=<id>`). Choosing a form writes it there, so a link naming a
+ * form followed while the list is open, such as an Inbox item's, always
+ * changes the address when it names another form than the one shown; the
+ * list, still mounted, then switches to it and calls `onFollowed`, as
+ * choosing it would.
+ */
+function useChosenForm(
+  onFollowed: () => void
+): [string, (formId: string) => void] {
+  const addressForm = useFormInAddress();
+  const [chosen, setChosen] = useState<string>(addressForm);
+  const [seen, setSeen] = useState(addressForm);
+  if (seen !== addressForm) {
+    setSeen(addressForm);
+    setChosen(addressForm);
+    onFollowed();
+  }
+  const choose = useCallback((formId: string) => {
+    setChosen(formId);
+    writeFormToAddress(formId);
+  }, []);
+  return [chosen, choose];
+}
+
 export function SubmissionsView({
   collectionSlug,
   formId,
 }: SubmissionsViewProps): JSX.Element {
   const { slugs, forms, rights, ready } = useBootstrap(formId, collectionSlug);
-  const [chosenFormId, setChosenFormId] = useState<string>(() => {
-    // Deep links (?form=<id>) preselect the form filter.
-    if (typeof window === "undefined") return "";
-    return new URLSearchParams(window.location.search).get("form") ?? "";
-  });
-  // A form's own tab names its form; the list of all submissions offers the
-  // choice.
-  const selectedFormId = formId ?? chosenFormId;
   const [statusTab, setStatusTab] = useState<StatusTab>("all");
   const [date, setDate] = useState<{ choice: DateChoice; range: SentRange }>({
     choice: { kind: "any" },
@@ -561,6 +616,13 @@ export function SubmissionsView({
   });
   const [page, setPage] = useState(1);
   const [notice, setNotice] = useState<Notice>({});
+  const [chosenFormId, setChosenFormId] = useChosenForm(() => {
+    setPage(1);
+    setNotice({});
+  });
+  // A form's own tab names its form; the list of all submissions offers the
+  // choice.
+  const selectedFormId = formId ?? chosenFormId;
   const [busy, setBusy] = useState(false);
 
   const submissionsSlug =

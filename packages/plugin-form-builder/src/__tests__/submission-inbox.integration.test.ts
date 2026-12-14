@@ -723,6 +723,66 @@ describe.each(getConfiguredTestDialects())(
       ]);
     });
 
+    it("judges each named person as themselves when an API key stores the submission", async () => {
+      const t = await boot();
+      const { owner, ann, ben } = await people(t);
+      const contact = await form(t, "contact", "Contact form", [ann, ben]);
+      // A headless site's key, which may create submissions and nothing else.
+      const permissions = await t.nextly.permissions.find({
+        action: "create",
+        resource: SUBMISSIONS,
+        limit: 10,
+      });
+      const createOnly = permissions.items.find(
+        item => item.slug === `create-${SUBMISSIONS}`
+      );
+      if (createOnly === undefined) throw new Error("no create permission");
+      const role = await t.nextly.roles.create({
+        data: {
+          name: "Submitter key",
+          slug: "submitter-key",
+          permissionIds: [createOnly.id],
+        },
+      });
+      const keys = t.getService("apiKeyService") as unknown as {
+        createApiKey: (
+          userId: string,
+          input: {
+            name: string;
+            tokenType: string;
+            roleId?: string;
+            expiresIn: string;
+          }
+        ) => Promise<{ key: string }>;
+      };
+      const { key } = await keys.createApiKey(owner, {
+        name: "headless submissions",
+        tokenType: "role-based",
+        roleId: role.item.id,
+        expiresIn: "unlimited",
+      });
+      const path = ["collections", SUBMISSIONS, "entries"];
+      const created = await createDynamicHandlers().POST(
+        new Request(`http://localhost/api/${path.join("/")}`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${key}`,
+          },
+          body: JSON.stringify({
+            form: contact,
+            data: { message: "Hello" },
+            status: "new",
+          }),
+        }),
+        { params: Promise.resolve({ params: path }) }
+      );
+      expect(created.status, await created.clone().text()).toBeLessThan(300);
+      // The key may not read submissions, but Ann and Ben may: they are told.
+      expect(await inboxOf(t, ann)).toHaveLength(1);
+      expect(await inboxOf(t, ben)).toHaveLength(1);
+    });
+
     it("keeps who a renamed forms collection tells when its editors read and save it", async () => {
       const t = await boot(false, false, { forms: "contact-forms" });
       await seedSystemPermissions(t);

@@ -87,6 +87,8 @@ vi.mock("../di/service-access", () => ({
   },
 }));
 
+import type { AuthenticatedScope } from "../auth/authenticated-scope";
+import { currentCallerScope, runWithCallerScope } from "../auth/caller-scope";
 import {
   clearNoticeKindsForTests,
   definePluginNoticeKind,
@@ -231,6 +233,38 @@ describe("a For-you kind's own visibility rule", () => {
     });
     // Both hold the audience; only ben passes the kind's own rule.
     expect(fakes.recorded.map(each => each.userId)).toEqual(["ben"]);
+  });
+});
+
+describe("judging a named person while recording", () => {
+  it("asks `visible` of each named person outside the recording request's key scope", async () => {
+    // What each call of the kind's own rule could see of the request's scope.
+    const seen: Array<AuthenticatedScope | undefined> = [];
+    const judged = definePluginNoticeKind({
+      ...PAID,
+      key: "acme-billing.judged",
+      visible: async () => {
+        seen.push(currentCallerScope());
+        return true;
+      },
+    });
+    publishPluginNoticeKinds([{ plugin: PLUGIN, kind: judged }]);
+    // The record is made in a request an API key authenticated, whose scope
+    // grants nothing but creating invoices.
+    const keyScope: AuthenticatedScope = {
+      actorType: "apiKey",
+      permissions: ["create-invoices"],
+    };
+    await runWithCallerScope(keyScope, () =>
+      notices().record(judged, {
+        to: ["ana", "ben"],
+        subjectId: "inv-1",
+        occurrence: "paid",
+        data: { number: "1001" },
+      })
+    );
+    expect(seen).toEqual([undefined, undefined]);
+    expect(fakes.recorded.map(each => each.userId)).toEqual(["ana", "ben"]);
   });
 });
 

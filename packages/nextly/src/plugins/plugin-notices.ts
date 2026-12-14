@@ -25,6 +25,7 @@
  */
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
+import { runDetachedFromRequest } from "../auth/caller-scope";
 import { missingSchemaObject } from "../database/missing-column";
 import { getService } from "../di/service-access";
 import {
@@ -309,6 +310,14 @@ async function recordOwn(
  * a For-you item, the people named who hold it and whom the kind's `visible`
  * lets see it, never the actor. Read on the pool, before any transaction:
  * the same question the list asks of each person.
+ *
+ * Each named person is judged as themselves, detached from the request the
+ * record is made in: a kind's `visible` may ask the access rules about them,
+ * and inside an API-key request a check naming no scope would take the key's
+ * grants and roles for theirs, so a narrow key would hide the item from
+ * everyone and a broad one would show it to someone the rules refuse. Only
+ * this read-only question about someone other than the caller is detached;
+ * the record itself is still made in the request.
  */
 async function recipientsOf(
   kind: NoticeKind<unknown>,
@@ -319,7 +328,9 @@ async function recipientsOf(
   const people: string[] = [];
   for (const userId of new Set(input.to ?? [])) {
     if (userId === (input.actor ?? null)) continue;
-    if (await visibleTo(kind, userId)) people.push(userId);
+    if (await runDetachedFromRequest(() => visibleTo(kind, userId))) {
+      people.push(userId);
+    }
   }
   return people;
 }
