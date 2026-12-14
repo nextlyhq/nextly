@@ -25,8 +25,8 @@
  * - `archive-items` labelled content with a personal field, a field that
  *   describes this site and an item's id in a text field; the
  *   `archive-site` Single with a site address.
- * - settings keys labelled settings, runtime and personal, a declared
- *   secret, and one key left unlabelled.
+ * - settings keys labelled settings, runtime, personal and runtime kept in
+ *   backups, a declared secret, and one key left unlabelled.
  *
  * Its export reads a page at a time after the last id it returned, and its
  * import matches each row by id or natural key, so writing a batch twice
@@ -126,6 +126,7 @@ export const settingsShape = z.object({
   apiKey: z.string().optional(),
   theme: z.string().optional(),
   siteTitle: z.string().optional(),
+  siteReport: z.string().optional(),
 });
 
 export const cache = defineCollection({
@@ -427,6 +428,8 @@ export const archivePlugin = definePlugin({
         recipients: "personal",
         apiKey: "settings",
         siteTitle: "settings",
+        // This site's own report: in its backup, never to another site.
+        siteReport: { label: "runtime", keptInBackups: true },
       },
       derived: { tables: ["note_usage"], collections: ["archive-cache"] },
       columns: { users: { loyaltyPoints: "personal" } },

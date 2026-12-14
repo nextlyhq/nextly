@@ -160,10 +160,32 @@ describe("the plugins' settings keys", () => {
     ]);
   });
 
-  it("leaves another plugin's settings to core's labels", () => {
-    expect(leaving(EXPORT, ["theme"], "@test/other")).toEqual(["theme"]);
+  it("keeps every key of a plugin that labels none home, naming it, and its secret secret", () => {
+    const OTHER = "@test/other";
+    for (const profile of [EXPORT, PEOPLE, BACKUP]) {
+      expect(leaving(profile, ["theme"], OTHER)).toEqual([]);
+    }
+    const filter = filterFor(EXPORT, { pluginSettings });
+    filter.row("nextly_plugin_settings", settingsRow(OTHER, "theme"));
+    expect(filter.warnings()).toEqual([
+      { table: "nextly_plugin_settings", row: `${OTHER}: theme` },
+    ]);
+    // Its declared secret is still core's to label: in a backup, sealed.
+    expect(leaving(BACKUP, ["apiKey"], OTHER)).toEqual(["apiKey"]);
+    expect(leaving(EXPORT, ["apiKey"], OTHER)).toEqual([]);
     // A key named like an inherited member finds no label of the plugin's.
     expect(leaving(BACKUP, ["toString"])).toEqual([]);
+  });
+
+  it("keeps a plugin's settings home when the writer is handed no plugin labels at all", () => {
+    const filter = filterFor(BACKUP);
+
+    expect(
+      filter.row("nextly_plugin_settings", settingsRow(PLUGIN, "theme"))
+    ).toBeNull();
+    expect(filter.warnings()).toEqual([
+      { table: "nextly_plugin_settings", row: `${PLUGIN}: theme` },
+    ]);
   });
 });
 

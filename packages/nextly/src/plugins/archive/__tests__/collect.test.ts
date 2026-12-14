@@ -19,6 +19,7 @@ import type {
   ExtensionTable,
 } from "../../../domains/schema/extension/types";
 import type { PluginDefinition } from "../../plugin-context";
+import { createOutgoingFilter } from "../../../domains/data/secrets/outgoing-filter";
 import { collectPluginArchives, type ArchiveSchema } from "../collect";
 import type { PluginReferenceShape } from "../../../domains/data/references/plugin-reference-shapes";
 import type { PluginArchiveDeclaration, PluginArchiveTable } from "../types";
@@ -690,11 +691,38 @@ describe("collectPluginArchives, what a plugin labels", () => {
     expect(collections.titled?.declared).toEqual(["title", "body"]);
   });
 
-  it("reads a plugin that labels no settings key as one that labels none", () => {
-    const archives = collected(labelling({ settings: {} }));
+  it("keeps home every settings key of a plugin that labels none, naming each, and accepts a key kept in backups", () => {
+    const row = (key: string) => ({
+      owner: PLUGIN,
+      key,
+      value: '"x"',
+      is_secret: false,
+      updated_at: "2026-01-01",
+      updated_by: null,
+    });
+    const filterOf = (archive: PluginArchiveDeclaration) =>
+      createOutgoingFilter({
+        dialect: "sqlite",
+        profile: { kind: "backup" },
+        ...collected(labelling(archive)).labels,
+      });
 
-    // Its keys keep core's rule rather than all staying home.
-    expect(archives.labels.pluginSettings).toEqual({});
+    // No labels, or an empty list: nothing the plugin keeps leaves on
+    // core's guess, and the archive names what stayed.
+    for (const archive of [{}, { settings: {} }]) {
+      const filter = filterOf(archive);
+      expect(filter.row("nextly_plugin_settings", row("report"))).toBeNull();
+      expect(filter.warnings()).toEqual([
+        { table: "nextly_plugin_settings", row: `${PLUGIN}: report` },
+      ]);
+    }
+    // A setting of this site alone, in its own backup and no other.
+    const kept = {
+      settings: { report: { label: "runtime", keptInBackups: true } },
+    } as const;
+    expect(
+      filterOf(kept).row("nextly_plugin_settings", row("report"))
+    ).not.toBeNull();
   });
 
   it("keeps a turned-off plugin's { collection } references and leaves out its own visits", () => {

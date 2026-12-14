@@ -3,13 +3,15 @@
  *
  * Every plugin's settings live in one core table, one row per top-level key
  * (`nextly_plugin_settings`). Core labels a row secret when the plugin
- * declared a secret inside it, and leaves the rest to the columns, which say
- * settings. A plugin that labels its keys changes the second half for its
- * own rows: a key it labels takes that label (a report it keeps is runtime,
- * a list of people's addresses personal), and a key it leaves unlabelled
- * stays home and the writer is told, as any unlabelled value does. A secret
- * stays secret whatever the plugin says, so a label can never let a sealed
- * value out. A plugin that labels no key keeps core's labels.
+ * declared a secret inside it; a secret stays secret whatever the plugin
+ * says, so a label can never let a sealed value out. Every other row takes
+ * the label its plugin gives its key (a report it keeps is runtime, a list
+ * of people's addresses personal, a setting of this site alone runtime kept
+ * in backups), and a key its plugin labels nothing stays home and the writer
+ * is told, as any unlabelled plugin value does. That holds for a plugin that
+ * labels no key at all: a setting is the plugin's to understand, so one it
+ * says nothing about never leaves on core's guess (a production report could
+ * otherwise reach another site).
  *
  * @module domains/data/secrets/plugin-settings-labels
  */
@@ -54,8 +56,9 @@ export function pluginSettingsTableLabels(
       const fromCore = core?.labelFor(value, row);
       if (fromCore !== undefined) return fromCore;
       const owner = row.owner;
+      // A plugin that labels none of its keys leaves each one unlabelled.
       if (typeof owner !== "string" || !Object.hasOwn(declared, owner)) {
-        return undefined;
+        return null;
       }
       return labelOfKey(declared[owner], row.key);
     },
@@ -63,7 +66,7 @@ export function pluginSettingsTableLabels(
   };
   return {
     ...SETTINGS,
-    why: `${SETTINGS.why}; a plugin that labels its keys has each of its rows labelled so`,
+    why: `${SETTINGS.why}; each other row as its plugin labels its key, and one it labels nothing stays home`,
     rows,
   };
 }

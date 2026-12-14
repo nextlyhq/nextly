@@ -284,10 +284,11 @@ export interface PluginArchiveDeclaration {
   readonly singles?: Readonly<Record<string, PluginArchiveEntity>>;
   /**
    * The labels of the plugin's settings, by top-level key: one of the six,
-   * or `{ label: "runtime", keptInBackups: true }`. A key holding a secret
-   * the plugin declared stays secret whatever this says. Once any key is
-   * labelled, a key left out stays out of every archive, and the archive
-   * says so; with none, a setting is labelled settings.
+   * or `{ label: "runtime", keptInBackups: true }` for a setting of this site
+   * alone, which goes in its own backup and never to another site. A key
+   * holding a secret the plugin declared stays secret whatever this says. A
+   * key left out stays out of every archive, and the archive says so; so do
+   * all of a plugin's settings when it labels none.
    */
   readonly settings?: Readonly<Record<string, RowLabel>>;
   /**

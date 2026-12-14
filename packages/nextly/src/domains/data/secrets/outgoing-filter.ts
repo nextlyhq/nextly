@@ -104,7 +104,11 @@ export interface OutgoingFilterOptions {
     readonly collections?: Readonly<Record<string, EntityLabels>>;
     readonly singles?: Readonly<Record<string, EntityLabels>>;
   };
-  /** The plugins' own settings keys' labels, by plugin name and then key. */
+  /**
+   * The plugins' own settings keys' labels, by plugin name and then key. A
+   * plugin settings row not secret whose key its plugin labels nothing,
+   * every row when this is absent, stays home with a warning.
+   */
   readonly pluginSettings?: PluginSettingsLabels;
 }
 
@@ -300,10 +304,9 @@ export function createOutgoingFilter(
   addOtherTables(known, others);
   const { profile } = options;
   // Built once: the settings table's labels with the plugins' keys in them.
-  const settingsLabels =
-    options.pluginSettings === undefined
-      ? undefined
-      : pluginSettingsTableLabels(options.pluginSettings);
+  const settingsLabels = pluginSettingsTableLabels(
+    options.pluginSettings ?? {}
+  );
   const warned = new Map<string, UnlabelledWarning>();
 
   function warn(table: string, column?: string): void {
@@ -336,9 +339,7 @@ export function createOutgoingFilter(
           ? STORAGE_FORMAT.registryTable
           : table;
       // The plugins' settings table, as the plugins label their keys.
-      if (name === "nextly_plugin_settings" && settingsLabels !== undefined) {
-        return settingsLabels;
-      }
+      if (name === "nextly_plugin_settings") return settingsLabels;
       return CORE_LABELS[name];
     }
     return Object.hasOwn(others, table) ? others[table].labels : undefined;

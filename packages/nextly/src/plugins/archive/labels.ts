@@ -417,18 +417,15 @@ export function collectEntities(
 
 /**
  * The labels a plugin gives its own settings keys, checked against the keys
- * its settings schema declares, or `undefined` when it labels none.
+ * its settings schema declares, or `undefined` when it declares none. Either
+ * way a key it labels nothing stays home.
  */
 export function collectSettingsLabels(
   definition: PluginDefinition,
   archive: PluginArchiveDeclaration
 ): Record<string, RowLabel> | undefined {
   const declared = archive.settings;
-  // Labelling no key is labelling none: the plugin's keys keep core's rule,
-  // where an empty list would have left every one of them home.
-  if (declared === undefined || Object.keys(declared).length === 0) {
-    return undefined;
-  }
+  if (declared === undefined) return undefined;
   const keys = new Set(
     Object.keys(definition.contributes?.settings?.shape ?? {})
   );

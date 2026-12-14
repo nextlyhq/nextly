@@ -53,6 +53,7 @@ import {
   counters,
   entriesPlugin,
   ENTRIES_PLUGIN,
+  NO_HOOK_PLUGIN,
   noHookPlugin,
   notes,
   noteUsage,
@@ -255,6 +256,8 @@ describeEachDialect(
         reportCache: seed("search-report"),
         recipients: seed("staff@example-test"),
         theme: seed("theme-setting"),
+        siteReport: seed("site-report"),
+        noHookMode: seed("no-hook-mode"),
       };
       await ctx.db.insert(options, [
         { key: "site-css", value: seeds.siteCss },
@@ -298,6 +301,15 @@ describeEachDialect(
         recipients: seeds.recipients,
         apiKey: seed("api-key"),
         theme: seeds.theme,
+        siteReport: seeds.siteReport,
+      });
+      // A setting of a plugin that labels none of its keys.
+      await t.adapter.insert("nextly_plugin_settings", {
+        owner: NO_HOOK_PLUGIN,
+        key: "mode",
+        value: JSON.stringify(seeds.noHookMode),
+        isSecret: false,
+        updatedAt: new Date(),
       });
       const kit = archiveTestKit(t);
 
@@ -315,6 +327,8 @@ describeEachDialect(
       expect(exported.warnings).toEqual(
         expect.arrayContaining([
           { table: "nextly_plugin_settings", row: `${ARCHIVE_PLUGIN}: theme` },
+          // A plugin that labels no key has each of its settings kept home.
+          { table: "nextly_plugin_settings", row: `${NO_HOOK_PLUGIN}: mode` },
           { table: "arch__options", column: "value" },
         ])
       );
@@ -344,16 +358,19 @@ describeEachDialect(
         "recipients",
         "reply",
         "siteCss",
+        "siteReport",
         "starter",
         "submitter",
         "verification",
       ]);
-      // The secret key's row goes into a backup, still sealed.
+      // The secret key's row goes into a backup, still sealed, and so does
+      // the setting of this site alone; the other plugin's setting, which it
+      // labels nothing, does not.
       expect(
         part(backup.parts, "settings", "settings")
           .map(row => row.key)
           .sort()
-      ).toEqual(["apiKey", "recipients"]);
+      ).toEqual(["apiKey", "recipients", "siteReport"]);
     });
 
     it("takes its tables out a page at a time and into another site by its ID map, and rebuilds", async () => {
