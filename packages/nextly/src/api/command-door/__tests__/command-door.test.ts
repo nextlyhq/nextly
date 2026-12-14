@@ -699,7 +699,6 @@ describe("the command door's discovery document", () => {
               permission: { kind: "permission", name: "read-stock" },
               level: "read",
               long: true,
-              permission: { kind: "permission", name: "read-stock" },
               source: { kind: "plugin", name: plugin },
               plan: undefined,
             }),

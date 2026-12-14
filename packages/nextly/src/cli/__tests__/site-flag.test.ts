@@ -127,18 +127,38 @@ function answersCaller(name: string, agent: string | null = null): void {
   }));
 }
 
+/**
+ * What the run had written to standard error when the site received the run itself, read from
+ * the spy the program's runner puts on it: the target line must be there already.
+ */
+let stderrWhenSent: string | undefined;
+
+/** `stderrWhenSent` as the run left it, read after the run. */
+const stderrAtSending = (): string | undefined => stderrWhenSent;
+
+/** Everything written to standard error so far in this run. */
+function stderrSoFar(): string {
+  const write = process.stderr.write;
+  return vi.isMockFunction(write)
+    ? write.mock.calls.map(call => String(call[0])).join("")
+    : "";
+}
+
 /** The door's answer to a run: done, with one post. */
 function runsPostsList(): void {
-  site.routes.set("POST /command", () => ({
-    status: 200,
-    body: {
-      message: "Ran `nextly posts list`.",
-      operation: "posts.list",
-      status: "done",
-      exitCode: 0,
-      result: { items: [{ id: "p1" }] },
-    },
-  }));
+  site.routes.set("POST /command", () => {
+    stderrWhenSent = stderrSoFar();
+    return {
+      status: 200,
+      body: {
+        message: "Ran `nextly posts list`.",
+        operation: "posts.list",
+        status: "done",
+        exitCode: 0,
+        result: { items: [{ id: "p1" }] },
+      },
+    };
+  });
 }
 
 /** `nextly <args>` with the fixture operations, in the test's project. */
@@ -202,10 +222,15 @@ describe("a command run on a saved site", () => {
     await signIn();
     answersCaller("Sara Malik");
     runsPostsList();
+    stderrWhenSent = undefined;
     const run = await nextly("posts", "list", "--site", "live", "--json");
     expect(run.code).toBe(0);
     const host = new URL(site.url).host;
     expect(run.stderr.split("\n")).toContain(`● LIVE ${host} · as Sara Malik`);
+    // Written before the site received the run, not after its answer.
+    expect(stderrAtSending()?.split("\n")).toContain(
+      `● LIVE ${host} · as Sara Malik`
+    );
     expect(documentOf(run.stdout)).toMatchObject({
       ok: true,
       target: { door: "site", site: { name: "live", role: "live" } },
@@ -355,6 +380,82 @@ describe("a command run on a saved site", () => {
     expect(run.code).toBe(2);
     expect(run.stderr).toContain("OPERATION_DOOR_REFUSED");
     expect(site.requests).toEqual([]);
+  });
+});
+
+describe("a saved site whose address and issuer name different places", () => {
+  /** A second site on this machine, standing for one the saved list should not send a sign-in to. */
+  let other: FixtureSite;
+
+  beforeEach(async () => {
+    other = await startFixtureSite();
+    other.answer = {
+      kind: "document",
+      document: {
+        ...documentOffering(true),
+        signIn: fixtureDocument(other.url).signIn,
+      },
+    };
+    answersCaller("Sara Malik");
+    runsPostsList();
+    // `elsewhere` pairs the other site's address with the signed-in site's issuer.
+    writeFileSync(
+      join(project, "nextly.sites.json"),
+      JSON.stringify({
+        sites: {
+          live: { url: site.url, issuer: site.url },
+          elsewhere: { url: other.url, issuer: site.url },
+        },
+      })
+    );
+  });
+  afterEach(async () => {
+    await other.close();
+  });
+
+  it("sends the sign-in to neither, naming both addresses", async () => {
+    await signIn();
+    for (const args of [
+      ["posts", "list", "--site", "elsewhere"],
+      ["whoami", "--site", "elsewhere"],
+    ]) {
+      const run = await nextly(...args);
+      expect(run.code, args.join(" ")).toBe(2);
+      expect(run.stderr).toContain("SITE_SIGN_IN_ELSEWHERE");
+      expect(run.stderr).toContain(other.url);
+      expect(run.stderr).toContain(`nextly login ${other.url}`);
+      expect(run.stdout + run.stderr).not.toContain(TOKEN);
+    }
+    expect(
+      other.requests.filter(
+        request => request.headers.authorization !== undefined
+      )
+    ).toEqual([]);
+    expect(sent()).toEqual([]);
+  });
+
+  it("sends it to the address it was made at (the control)", async () => {
+    await signIn();
+    const run = await nextly("posts", "list", "--site", "live");
+    expect(run.code).toBe(0);
+    expect(
+      site.requests.map(request => request.headers.authorization)
+    ).toContain(`Bearer ${TOKEN}`);
+  });
+});
+
+describe("a site's own not-found", () => {
+  it("is the site's message, not AI access being off", async () => {
+    await signIn();
+    answersCaller("Sara Malik");
+    site.routes.set("POST /command", () => ({
+      status: 404,
+      body: { error: { code: "NOT_FOUND", message: "No post has the ID p9." } },
+    }));
+    const run = await nextly("posts", "list", "--site", "live");
+    expect(run.code).toBe(1);
+    expect(run.stderr).toContain("No post has the ID p9.");
+    expect(run.stderr).not.toContain("AI access is off");
   });
 });
 

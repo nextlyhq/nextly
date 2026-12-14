@@ -14,6 +14,7 @@ import {
   siteNotSaved,
   siteNotSignedIn,
   siteOperationNotOffered,
+  siteSignInElsewhere,
   sitesFileDamaged,
   siteUnreachable,
 } from "../../errors/areas/sites";
@@ -32,6 +33,8 @@ export const SITE_CASES = {
   SITE_NOT_SIGNED_IN: () => siteNotSignedIn("live", SITE, false),
   SITE_OPERATION_NOT_OFFERED: () =>
     siteOperationNotOffered(["sites", "list"], SITE, "0.0.2-alpha.95"),
+  SITE_SIGN_IN_ELSEWHERE: () =>
+    siteSignInElsewhere("live", "https://example.net", SITE),
   SITE_CALL_FAILED: () =>
     siteCallFailed(SITE, 500, {
       code: "INTERNAL_ERROR",

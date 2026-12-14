@@ -44,6 +44,10 @@ export const SITE_CODES = defineCodes({
     cause:
       "A command was run on a saved site this command line is not signed in to, or whose sign-in has ended, so nothing was sent to it.",
   },
+  SITE_SIGN_IN_ELSEWHERE: {
+    cause:
+      "The sign-in kept for a saved site's issuer was made at another address than the one the saved site names, so the command line sent it nowhere.",
+  },
   SITE_OPERATION_NOT_OFFERED: {
     cause:
       "The saved site's command door does not offer the operation the command runs, as its discovery document says, so nothing was sent to it.",
@@ -206,5 +210,22 @@ export function siteCallFailed(
         ? "Check the site's Activity log for the run before running it again."
         : "Do what the site's message says, then run the command again.",
     context: { status, code: answered.code },
+  });
+}
+
+/**
+ * The saved site `name` names `url`, and the sign-in kept for its issuer was
+ * made at `signedInAt`, another origin: its token goes to neither.
+ */
+export function siteSignInElsewhere(
+  name: string,
+  url: string,
+  signedInAt: string
+): CliError {
+  return new CliError("SITE_SIGN_IN_ELSEWHERE", {
+    what: `The saved site "${name}" is at ${url}, and the sign-in kept for it was made at ${signedInAt}. Nothing was sent to either.`,
+    why: "A sign-in is sent only to the address it was made at. The saved site's address and its issuer name different places: the saved-sites file may have been edited to send your sign-in elsewhere.",
+    next: `Check ${SITES_FILE}. If ${url} is the site you mean, sign in to it with \`nextly login ${url}\`.`,
+    context: { site: name },
   });
 }

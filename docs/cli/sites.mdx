@@ -79,7 +79,7 @@ Before it sends the command, the command line:
 
 - reads the site's discovery document. While the site's AI access is Off it stops with "AI access is off on example.com: an owner turns it on in Settings › AI › Access". It never falls back to a database, even with a live `DATABASE_URL` set;
 - checks that the site's command door offers the command. One it doesn't is refused before anything is sent, with "needs Nextly 0.0.2-alpha.90 or later on example.com": upgrade Nextly on the site, or install the plugin that adds the command;
-- finds your sign-in to the site, renewing it when it is due. Without one, it stops and names `nextly login live`.
+- finds your sign-in to the site, renewing it when it is due. Without one, it stops and names `nextly login live`. A sign-in is sent only to the address it was made at: a saved site whose address and issuer name different places is refused, and nothing is sent to either.
 
 A command that runs only on this machine is refused with `--site`, or with `NEXTLY_SITE` set. Commands that change only files in the project, such as `nextly sites add`, ignore `NEXTLY_SITE`.
 

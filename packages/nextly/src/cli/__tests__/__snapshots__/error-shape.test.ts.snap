@@ -2511,6 +2511,13 @@ exports[`each code, as a command ends with it > SITE_OPERATION_NOT_OFFERED 1`] =
   Docs: https://nextlyhq.com/docs/cli/errors/site-operation-not-offered  (SITE_OPERATION_NOT_OFFERED)"
 `;
 
+exports[`each code, as a command ends with it > SITE_SIGN_IN_ELSEWHERE 1`] = `
+"✗ The saved site "live" is at https://example.net, and the sign-in kept for it was made at https://example.com. Nothing was sent to either.
+  Why:  A sign-in is sent only to the address it was made at. The saved site's address and its issuer name different places: the saved-sites file may have been edited to send your sign-in elsewhere.
+  Next: Check nextly.sites.json. If https://example.net is the site you mean, sign in to it with \`nextly login https://example.net\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-sign-in-elsewhere  (SITE_SIGN_IN_ELSEWHERE)"
+`;
+
 exports[`each code, as a command ends with it > SITE_UNREACHABLE 1`] = `
 "✗ Could not reach https://example.com. Nothing was sent to it, and nothing was saved.
   Why:  The site did not answer: it may be down, or the address may be wrong.

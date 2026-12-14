@@ -37,10 +37,10 @@ import {
   type SiteFetch,
 } from "../commands/login-site";
 import {
-  aiAccessOff,
   siteCallFailed,
   siteNotSignedIn,
   siteOperationNotOffered,
+  siteSignInElsewhere,
 } from "../errors/areas/sites";
 import { CliError } from "../errors/cli-error";
 import { CLI_ERROR_CODES, type CliErrorCode } from "../errors/registry";
@@ -119,18 +119,49 @@ export interface ReachedSite {
   readonly token: string;
 }
 
+/** `address` as an origin (scheme, host and port), or null where it is not one. */
+function originOf(address: string): string | null {
+  try {
+    const origin = new URL(address).origin;
+    return origin === "null" ? null : origin;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * This machine's sign-in to `saved`: kept under the site's sign-in issuer, or,
- * for a sign-in made before the site was saved, under its address.
+ * This machine's sign-in to `saved`, or null where it keeps none. Looked for
+ * under the site's sign-in issuer, then under its address, and taken only
+ * where it was made at the very origin the run will send it to: the saved
+ * list is a shared file, and an entry pairing one site's issuer with
+ * another's address must never send the first site's token to the second.
+ *
+ * @throws CliError `SITE_SIGN_IN_ELSEWHERE` where a sign-in is kept for the
+ *   site's issuer, but was made at another origin than its address.
  */
 async function signInTo(
   store: SignInStore,
   saved: SavedSite
 ): Promise<StoredSignIn | null> {
-  return (
-    (await store.read(saved.issuer)) ??
-    (saved.url === saved.issuer ? null : await store.read(saved.url))
+  const destination = originOf(saved.url);
+  const kept = [await store.read(saved.issuer)];
+  if (saved.url !== saved.issuer) kept.push(await store.read(saved.url));
+  const found = kept.filter(
+    (signIn): signIn is StoredSignIn => signIn !== null
   );
+  const here = found.find(
+    signIn => destination !== null && originOf(signIn.site) === destination
+  );
+  if (here !== undefined) return here;
+  const elsewhere = found[0];
+  if (elsewhere !== undefined) {
+    throw siteSignInElsewhere(
+      saved.name,
+      saved.url,
+      originOf(elsewhere.site) ?? elsewhere.site
+    );
+  }
+  return null;
 }
 
 /**
@@ -178,15 +209,16 @@ function errorCodeOf(answer: SiteAnswer): string | null {
 
 /**
  * The refusal of an answer from the site's door that is not a run's: a
- * sign-in the site no longer takes, a door shut since (AI access Off), an
- * error naming one of the command line's own codes, read as that code, or
- * any other error, named as the site's.
+ * sign-in the site no longer takes, an error naming one of the command
+ * line's own codes, read as that code, or any other error, named as the
+ * site's with its own code and message. A 404 here is the site's own (an
+ * entry the operation could not find): only the discovery document's 404
+ * says the door is shut (`readDiscovery`).
  */
 function doorRefusal(saved: SavedSite, answer: SiteAnswer): CliError {
   if (answer.status === 401) {
     return siteNotSignedIn(saved.name, saved.url, true);
   }
-  if (answer.status === 404) return aiAccessOff(saved.url);
   const code = errorCodeOf(answer);
   const message = siteMessage(answer);
   if (code !== null && Object.hasOwn(CLI_ERROR_CODES, code)) {
@@ -331,6 +363,7 @@ export function siteRefusalExitCode(error: unknown): 1 | 2 {
   return [
     "SITE_NOT_SAVED",
     "SITE_NOT_SIGNED_IN",
+    "SITE_SIGN_IN_ELSEWHERE",
     "AI_ACCESS_OFF",
     "SITE_OPERATION_NOT_OFFERED",
     "PROTOCOL_VERSION_UNSUPPORTED",
