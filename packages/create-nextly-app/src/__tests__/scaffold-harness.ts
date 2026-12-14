@@ -83,14 +83,16 @@ export interface FakeRun {
   calls(): Promise<{ manager: string; args: string[]; cwd: string }[]>;
 }
 
-/** Puts npm, pnpm, Yarn and Bun fakes first on PATH; undone by restoreEnv. */
+/** Puts npm, pnpm, Yarn and Bun fakes, and npx and bunx, first on PATH; undone by restoreEnv. */
 export async function installFakeManagers(dir: string): Promise<FakeRun> {
   const bin = path.join(dir, "fake-bin");
   const log = path.join(dir, "fake-pm.log");
   await mkdir(bin, { recursive: true });
   await writeFile(log, "");
   await writeFile(path.join(bin, "fake-pm.mjs"), FAKE_PM);
-  for (const manager of Object.keys(FAKE_VERSIONS)) {
+  // npx and bunx too: a project's own commands run through them, as the
+  // features step runs `nextly plugins add`, and the real ones would fetch.
+  for (const manager of [...Object.keys(FAKE_VERSIONS), "npx", "bunx"]) {
     const unix = path.join(bin, manager);
     await writeFile(
       unix,
