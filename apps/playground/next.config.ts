@@ -183,9 +183,9 @@ const nextConfig: NextConfig = {
     // its own default.
     cpus: localWorkerLimit(),
     // Next.js type-checks and loads its config through the project's own
-    // TypeScript CLI rather than TypeScript's library API. That is the 16.4
-    // default, stated here so it cannot change underneath: a TypeScript with no
-    // library API (7.0) works only this way.
+    // TypeScript CLI rather than TypeScript's library API. That is Next.js
+    // 16's default, stated here so it cannot change underneath: a TypeScript
+    // with no library API (7.0) works only this way.
     useTypeScriptCli: true,
     // The upgrade reminder ends a build with exit 1 when it finds an advisory
     // and a coding agent's environment is set, whatever `CI` says. This app is
@@ -193,10 +193,6 @@ const nextConfig: NextConfig = {
     // who should be told to upgrade, so it is off here alone; a user's app
     // keeps Next.js's default.
     agentUpgrade: false,
-    // Turbopack's garbage collector removes cache entries nothing reaches any
-    // more, so `.next` stops growing across dev sessions and builds. Off by
-    // default in 16.4.
-    turbopackGc: true,
   },
   turbopack: {
     resolveAlias: {

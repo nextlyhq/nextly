@@ -989,12 +989,14 @@ function ViewedVersionFrame({
   values,
   actionsDisabled,
   bannerSlot,
+  lifecycle,
 }: {
   viewing: ViewedVersion;
   fields: FieldConfig[];
   values: Record<string, unknown>;
   actionsDisabled: boolean;
   bannerSlot: HTMLElement | null;
+  lifecycle: boolean | undefined;
 }) {
   const { restore, editor } = useDocumentHistory();
   const actions = useVersionActions(actionsDisabled);
@@ -1070,6 +1072,7 @@ function ViewedVersionFrame({
               }
               versionNo={viewing.versionNo}
               about={viewing.about}
+              lifecycle={lifecycle}
               comparedWith={comparison.comparedWith}
               pair={pair}
               compare={{
@@ -1169,11 +1172,17 @@ export function ViewedVersionBody({
   values,
   actionsDisabled,
   bannerSlot = null,
+  lifecycle,
   children,
 }: {
   fields: FieldConfig[];
   values?: Record<string, unknown>;
   actionsDisabled: boolean;
+  /**
+   * Whether the document has the Draft/Published lifecycle; the version's
+   * label names its state by it. True where the caller cannot say.
+   */
+  lifecycle?: boolean;
   /**
    * Where the host draws its document banners, for the version's comparison
    * bar to be drawn among them; null draws it at the top of the version.
@@ -1205,6 +1214,7 @@ export function ViewedVersionBody({
           values={values ?? {}}
           actionsDisabled={actionsDisabled}
           bannerSlot={bannerSlot}
+          lifecycle={lifecycle}
         />
       ) : null}
     </>
