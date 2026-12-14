@@ -14,16 +14,16 @@
  * @since 1.0.0
  */
 
+import { HorizontalRuleExtension } from "@lexical/extension";
+import { HistoryExtension } from "@lexical/history";
 import { TRANSFORMERS } from "@lexical/markdown";
 import { AutoLinkPlugin } from "@lexical/react/LexicalAutoLinkPlugin";
 import { CheckListPlugin } from "@lexical/react/LexicalCheckListPlugin";
-import { LexicalComposer } from "@lexical/react/LexicalComposer";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 // Lexical core
 import { ContentEditable } from "@lexical/react/LexicalContentEditable";
 import { LexicalErrorBoundary } from "@lexical/react/LexicalErrorBoundary";
-import { HistoryPlugin } from "@lexical/react/LexicalHistoryPlugin";
-import { HorizontalRulePlugin } from "@lexical/react/LexicalHorizontalRulePlugin";
+import { LexicalExtensionComposer } from "@lexical/react/LexicalExtensionComposer";
 import { LinkPlugin } from "@lexical/react/LexicalLinkPlugin";
 import { ListPlugin } from "@lexical/react/LexicalListPlugin";
 import { MarkdownShortcutPlugin } from "@lexical/react/LexicalMarkdownShortcutPlugin";
@@ -33,10 +33,16 @@ import { TablePlugin } from "@lexical/react/LexicalTablePlugin";
 // Lexical nodes
 // Types
 import type { EditorState, SerializedEditorState } from "lexical";
-import { $createParagraphNode, $getRoot, CLEAR_HISTORY_COMMAND } from "lexical";
+import {
+  $createParagraphNode,
+  $getRoot,
+  CLEAR_HISTORY_COMMAND,
+  configExtension,
+  defineExtension,
+} from "lexical";
 import type { RichTextFieldConfig } from "nextly/config";
 import type { JSX, RefObject } from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   useController,
   type Control,
@@ -96,8 +102,16 @@ export interface RichTextInputProps<
 const EXTERNAL_SYNC_TAG = "external-value-sync";
 
 /**
- * Load external form-value changes into the editor. Lexical only reads
- * `initialConfig.editorState` once, so without this a `form.reset(...)` — a content-language
+ * Undo history as the field has always had it: entries typed within a second
+ * of each other merge into one undo step. `HistoryPlugin` merged over 1000ms
+ * by default and `HistoryExtension` merges over 300ms, so the delay is stated
+ * rather than left to whichever default is in force.
+ */
+const FIELD_HISTORY = configExtension(HistoryExtension, { delay: 1000 });
+
+/**
+ * Load external form-value changes into the editor. Lexical only reads the root extension's
+ * `$initialEditorState` once, so without this a `form.reset(...)` — a content-language
  * switch or a version restore — swaps every controlled input's value while the editor keeps
  * displaying the first-mounted content (and a save from that stale screen would overwrite the
  * other language's translation with it).
@@ -113,10 +127,13 @@ function ExternalValueSyncPlugin({
   value,
   lastAppliedRef,
   lastEmittedValueRef,
+  reportedErrorRef,
 }: {
   value: unknown;
   lastAppliedRef: RefObject<string | null>;
   lastEmittedValueRef: RefObject<unknown>;
+  /** Set by the editor's `onError`; see the parse below. */
+  reportedErrorRef: RefObject<boolean>;
 }): null {
   const [editor] = useLexicalComposerContext();
   useEffect(() => {
@@ -136,10 +153,20 @@ function ExternalValueSyncPlugin({
       let applied = false;
       if (incoming) {
         try {
-          editor.setEditorState(editor.parseEditorState(incoming), {
-            tag: EXTERNAL_SYNC_TAG,
-          });
-          applied = true;
+          // Lexical reports a value it cannot parse (an unregistered node
+          // type, a malformed node) through the editor's `onError` and hands
+          // back an empty or partly built state rather than throwing, and
+          // `setEditorState` no longer throws on an empty state either: it
+          // reports that through `onError` too, and the update is dropped, so
+          // the editor would go on showing the PREVIOUS document. So failure
+          // is read from `onError` having been called during the parse, not
+          // from an exception, and an unparseable value is never set.
+          reportedErrorRef.current = false;
+          const parsed = editor.parseEditorState(incoming);
+          if (!reportedErrorRef.current && !parsed.isEmpty()) {
+            editor.setEditorState(parsed, { tag: EXTERNAL_SYNC_TAG });
+            applied = true;
+          }
         } catch (error) {
           console.error(
             "[RichTextInput] Failed to load external editor value:",
@@ -165,7 +192,7 @@ function ExternalValueSyncPlugin({
     // document into this one and a save would persist it there. Runs even when the content
     // is identical (the seeded-translation case above) — the documents are still distinct.
     editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
-  }, [value, editor, lastAppliedRef, lastEmittedValueRef]);
+  }, [value, editor, lastAppliedRef, lastEmittedValueRef, reportedErrorRef]);
   return null;
 }
 
@@ -189,14 +216,19 @@ export function RichTextInput<TFieldValues extends FieldValues = FieldValues>({
     defaultValue: null as TFieldValues[Path<TFieldValues>],
   });
 
-  // The form value as of MOUNT, frozen: Lexical reads initialConfig.editorState exactly
-  // once, so the config must not observe later values — those are handled by
-  // OnChangePlugin + ExternalValueSyncPlugin. Reading through a never-updated ref keeps
-  // `value` out of the memo entirely.
-  const mountValueRef = useRef(value);
+  // Whether the editor reported a problem since the sync plugin last cleared
+  // it: how that plugin learns a value could not be parsed (see there).
+  const reportedErrorRef = useRef(false);
 
-  const initialConfig = useMemo(
-    () => ({
+  // The editor's root extension, built ONCE for the component's life. The
+  // composer recreates the editor whenever this object changes, so it is held
+  // in state rather than memoized on props: the content, name and editability
+  // as of MOUNT are what the editor starts from, as `LexicalComposer` read its
+  // `initialConfig` once. Later values are handled by OnChangePlugin and
+  // ExternalValueSyncPlugin, and the plugins and toolbar follow `disabled`.
+  const [extension] = useState(() =>
+    defineExtension({
+      name: "@nextlyhq/admin/RichTextInput",
       namespace: name,
       theme: editorTheme,
       // The SHARED list, not a copy. Two lists agree the day they are written
@@ -204,19 +236,25 @@ export function RichTextInput<TFieldValues extends FieldValues = FieldValues>({
       // because an unregistered node is a rendering outcome, not an error.
       nodes: [...RICH_TEXT_NODES],
       editable: !disabled && !readOnly,
+      // Logged rather than rethrown (the extension default), so one bad update
+      // costs that update and not the form around it; recorded as well, for
+      // the sync plugin's parse.
       onError: (error: Error) => {
+        reportedErrorRef.current = true;
         console.error("[RichTextInput] Lexical error:", error);
       },
-      editorState: mountValueRef.current
-        ? JSON.stringify(mountValueRef.current as SerializedEditorState)
+      $initialEditorState: value
+        ? JSON.stringify(value as SerializedEditorState)
         : undefined,
-    }),
-    [name, disabled, readOnly]
+      // Undo and redo, whose state the toolbar reads from this extension's
+      // signals, and the horizontal rule's insert command and click-to-select.
+      dependencies: [FIELD_HISTORY, HorizontalRuleExtension],
+    })
   );
 
   // The serialized state the editor last held, whatever its origin (the user's edits or an
   // applied external value). The sync plugin uses this to skip re-applying content the
-  // editor already shows. Seeded with the mount value (initialConfig loaded it).
+  // editor already shows. Seeded with the mount value (the root extension loaded it).
   const lastAppliedRef = useRef<string | null>(
     value ? JSON.stringify(value) : null
   );
@@ -258,7 +296,9 @@ export function RichTextInput<TFieldValues extends FieldValues = FieldValues>({
       )}
       data-richtext-editor
     >
-      <LexicalComposer initialConfig={initialConfig}>
+      {/* `contentEditable={null}`: the editable surface is the one
+          RichTextPlugin renders below, with its label and placeholder. */}
+      <LexicalExtensionComposer extension={extension} contentEditable={null}>
         {/* Toolbar, omitted rather than disabled when the field cannot be
             edited. A row of dead controls advertises actions that are not
             available, costs a band of vertical space on every read-only
@@ -291,14 +331,14 @@ export function RichTextInput<TFieldValues extends FieldValues = FieldValues>({
           />
         </div>
 
-        {/* Core Plugins */}
-        <HistoryPlugin />
+        {/* Core Plugins. Undo history comes from the root extension. */}
         <OnChangePlugin onChange={handleChange} ignoreSelectionChange />
         {/* Follows external form-value changes (locale switch, version restore). */}
         <ExternalValueSyncPlugin
           value={value}
           lastAppliedRef={lastAppliedRef}
           lastEmittedValueRef={lastEmittedValueRef}
+          reportedErrorRef={reportedErrorRef}
         />
         <ListPlugin />
         <CheckListPlugin />
@@ -312,7 +352,6 @@ export function RichTextInput<TFieldValues extends FieldValues = FieldValues>({
           <AutoLinkPlugin matchers={[...AUTO_LINK_MATCHERS]} />
         ) : null}
         <MarkdownShortcutPlugin transformers={TRANSFORMERS} />
-        <HorizontalRulePlugin />
         <CodeHighlightPlugin />
         <TablePlugin />
         <TableActionMenuPlugin disabled={!isEditable} />
@@ -333,7 +372,7 @@ export function RichTextInput<TFieldValues extends FieldValues = FieldValues>({
             anchorElem={editorAnchor}
           />
         )}
-      </LexicalComposer>
+      </LexicalExtensionComposer>
     </div>
   );
 }

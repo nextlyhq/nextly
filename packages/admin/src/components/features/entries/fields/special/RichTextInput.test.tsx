@@ -2,9 +2,9 @@ import { TooltipProvider } from "@nextlyhq/ui";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { LexicalComposer } from "@lexical/react/LexicalComposer";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import { ContentEditable } from "@lexical/react/LexicalContentEditable";
+import { LexicalExtensionComposer } from "@lexical/react/LexicalExtensionComposer";
 import { TablePlugin } from "@lexical/react/LexicalTablePlugin";
 import { TableNode } from "@lexical/table";
 import { $isLinkNode, TOGGLE_LINK_COMMAND } from "@lexical/link";
@@ -15,12 +15,17 @@ import {
   $isElementNode,
   $isTextNode,
   $nodesOfType,
+  COMMAND_PRIORITY_CRITICAL,
+  defineExtension,
+  DRAGOVER_COMMAND,
   PASTE_COMMAND,
+  type AnyLexicalCommand,
   type Klass,
   type LexicalCommand,
   type LexicalEditor,
   type LexicalNode,
   type SerializedEditorState,
+  type SerializedLexicalNode,
 } from "lexical";
 import type { RichTextFieldConfig } from "nextly/config";
 import { useEffect } from "react";
@@ -67,6 +72,14 @@ const FIELD = {
   name: "body",
 } as unknown as RichTextFieldConfig;
 
+/** A serialized node's children, or none for a node that holds none. */
+function serializedChildren(
+  node: SerializedLexicalNode | undefined
+): readonly SerializedLexicalNode[] {
+  if (node === undefined || !("children" in node)) return [];
+  return Array.isArray(node.children) ? node.children : [];
+}
+
 /** A minimal serialized Lexical document holding one paragraph of plain text. */
 function doc(text: string): SerializedEditorState {
   return {
@@ -108,7 +121,10 @@ const queryClient = new QueryClient({
 // Hand the mounted editor out to the test harness, so tests can dispatch each
 // plugin's registered dialog command (the same command the toolbar trigger
 // fires) and read the editor's node state to observe what a dialog inserted.
-type Dispatcher = (command: LexicalCommand<unknown>, payload: unknown) => void;
+// `AnyLexicalCommand`, Lexical's alias for "a command of any payload": a
+// command's payload type is invariant, so `LexicalCommand<unknown>` no longer
+// accepts the `LexicalCommand<void>` dialog commands.
+type Dispatcher = (command: AnyLexicalCommand, payload: unknown) => void;
 
 function CommandBridgePlugin({
   onReady,
@@ -393,10 +409,23 @@ describe("RichTextInput — links made from addresses in the text", () => {
 
     // The node stays, marked unlinked, so typing does not link it again;
     // every renderer draws that as the words alone.
-    const stored = JSON.stringify(editor.getEditorState().toJSON());
-    expect(stored).toContain(
-      '"type":"autolink","version":1,"rel":null,"target":null,"title":null,"url":"https://example.com/a","isUnlinked":true'
+    // Read as the renderers read it, by property rather than by the order the
+    // keys were written in: Lexical's generated serialization writes a node's
+    // own properties before `type` and `version`, and no reader of the JSON
+    // depends on that order. Every property and value is still asserted.
+    const stored = editor.getEditorState().toJSON();
+    const autolink = serializedChildren(stored.root.children[0]).find(
+      child => child.type === "autolink"
     );
+    expect(autolink).toMatchObject({
+      type: "autolink",
+      version: 1,
+      rel: null,
+      target: null,
+      title: null,
+      url: "https://example.com/a",
+      isUnlinked: true,
+    });
   });
 
   it("leaves text that is not an address as text", async () => {
@@ -472,6 +501,113 @@ describe("RichTextInput — read-only", () => {
   });
 });
 
+/** A stored document of one paragraph holding a link to each of `urls`. */
+function docWithLinks(urls: readonly string[]): SerializedEditorState {
+  const link = (url: string) => ({
+    children: [
+      {
+        detail: 0,
+        format: 0,
+        mode: "normal",
+        style: "",
+        text: url,
+        type: "text",
+        version: 1,
+      },
+    ],
+    direction: "ltr",
+    format: "",
+    indent: 0,
+    rel: null,
+    target: null,
+    title: null,
+    url,
+    type: "link",
+    version: 1,
+  });
+  return {
+    root: {
+      children: [
+        {
+          children: urls.map(link),
+          direction: "ltr",
+          format: "",
+          indent: 0,
+          type: "paragraph",
+          version: 1,
+        },
+      ],
+      direction: "ltr",
+      format: "",
+      indent: 0,
+      type: "root",
+      version: 1,
+    },
+  } as unknown as SerializedEditorState;
+}
+
+describe("RichTextInput — a stored link the browser cannot parse", () => {
+  it("draws it as about:blank, and an ordinary link as written", async () => {
+    // A stored document reaches the editor without passing the link dialog's
+    // check: it is loaded as saved, by the API, an import or another client.
+    // This `javascript:` address is built so the URL parser REFUSES it (an
+    // authority with an impossible port), and Safari still runs some such
+    // addresses. Lexical used to hand an address it could not parse to the
+    // link's `href` unchanged; it now treats one it cannot verify as unsafe.
+    const unparseable = "javascript://:99999999999/%0aalert(document.domain)";
+    // The control: an address the parser accepts keeps its `href`, so the
+    // first assertion cannot be met by a sanitiser that blanks every link.
+    const ordinary = "https://example.com/a";
+    const { container } = render(
+      <Harness initial={docWithLinks([unparseable, ordinary])} />
+    );
+    await screen.findByText(ordinary);
+
+    const hrefs = [...container.querySelectorAll("a")].map(anchor =>
+      anchor.getAttribute("href")
+    );
+    expect(hrefs).toEqual(["about:blank", ordinary]);
+  });
+});
+
+describe("RichTextInput — text dragged into the editor", () => {
+  it("leaves a text drag's dragover uncancelled, so the browser's own drop inserts it", async () => {
+    render(<Harness initial={doc("Body copy")} />);
+    const editable = await screen.findByLabelText("body");
+    const editor = editorOn(editable);
+
+    // The positive control: proof the event reaches Lexical's drag handling,
+    // so an uncancelled event below cannot come from one nothing listened to.
+    // It returns false, leaving the event to the editor's own handlers.
+    let reachedEditor = false;
+    const stopWatching = editor.registerCommand(
+      DRAGOVER_COMMAND,
+      () => {
+        reachedEditor = true;
+        return false;
+      },
+      COMMAND_PRIORITY_CRITICAL
+    );
+
+    // A drag carrying text, as a selection dragged from another page or
+    // application arrives: its types say text, not files. jsdom has no
+    // DragEvent, so the transfer is attached to a plain cancelable event.
+    const dragover = new Event("dragover", { bubbles: true, cancelable: true });
+    Object.defineProperty(dragover, "dataTransfer", {
+      value: { types: ["text/plain"], files: [], items: [] },
+    });
+    editable.dispatchEvent(dragover);
+    stopWatching();
+
+    expect(reachedEditor).toBe(true);
+    // Cancelling dragover tells the browser the page handles the drop itself,
+    // so it skips its own editable drop (`beforeinput` `insertFromDrop`),
+    // which is what inserts text dragged in from outside a Lexical editor:
+    // with it cancelled, the drop silently inserted nothing.
+    expect(dragover.defaultPrevented).toBe(false);
+  });
+});
+
 describe("RichTextInput — insert dialogs shell characterization", () => {
   // The harness renders a real Lexical composer and opens each dialog by
   // dispatching its OPEN_* command — the same command the toolbar trigger
@@ -482,16 +618,16 @@ describe("RichTextInput — insert dialogs shell characterization", () => {
     let editorRef: LexicalEditor | null = null;
     const view = render(
       <TooltipProvider>
-        <LexicalComposer
-          initialConfig={{
+        <LexicalExtensionComposer
+          // No `onError`: the extension default re-throws, so an editor error
+          // fails the test rather than letting Lexical attempt recovery.
+          extension={defineExtension({
+            name: "DialogTestEditor",
             namespace: "DialogTestEditor",
             nodes: [...RICH_TEXT_NODES],
-            onError: err => {
-              // Re-throw: returning normally would let Lexical attempt
-              // recovery, so an editor error would never fail the test.
-              throw err;
-            },
-          }}
+          })}
+          // The harness renders its own ContentEditable below.
+          contentEditable={null}
         >
           {/* Handles INSERT_TABLE_COMMAND the way the real editor does, so
               the dialog's submit actually inserts a table into the composer.
@@ -513,7 +649,7 @@ describe("RichTextInput — insert dialogs shell characterization", () => {
               dispatch = (cmd, payload) => editor.dispatchCommand(cmd, payload);
             }}
           />
-        </LexicalComposer>
+        </LexicalExtensionComposer>
       </TooltipProvider>
     );
 
