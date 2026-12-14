@@ -67,6 +67,23 @@ function firstLineOf(
     : DATABASE_LINE;
 }
 
+/**
+ * The program the list's commands were last added to: the one this process runs. The discovery
+ * commands read it while they run, to list the commands still registered by hand beside the
+ * list's, without importing the program (which an app's build must never reach).
+ */
+let lastProgram: Command | undefined;
+
+/**
+ * The program the list's commands were last added to, or undefined where none was built, as on a
+ * running site.
+ *
+ * @experimental
+ */
+export function programBuiltFromList(): Command | undefined {
+  return lastProgram;
+}
+
 /** The operation each built command runs, by its command, old names and lasting forms included. */
 const builtOperations = new WeakMap<Command, BuiltOperation>();
 
@@ -203,6 +220,7 @@ export function addOperationCommands<Op extends BuiltOperation>(
   operations: readonly Op[],
   loadRunner: () => Promise<OperationRunner<Op>>
 ): void {
+  lastProgram = program;
   const taken: string[] = [];
   const reachable = operations.filter(onCliDoor);
   // Each built command takes `--site`; one whose operation is not on the site
