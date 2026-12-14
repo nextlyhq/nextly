@@ -282,8 +282,14 @@ describe.each(getConfiguredTestDialects())("the local door (%s)", dialect => {
         recorder.uninstall();
       }
       expect(outcome, op.id).toMatchObject({ status: "planned", exitCode: 0 });
-      // The instrument read the run: the plan's own reads are among them.
-      expect(recorder.statements.length, op.id).toBeGreaterThan(0);
+      if (op.permission.kind === "project") {
+        // A project operation touches only files on this machine: its plan
+        // sends the database nothing at all.
+        expect(recorder.statements, op.id).toEqual([]);
+      } else {
+        // The instrument read the run: the plan's own reads are among them.
+        expect(recorder.statements.length, op.id).toBeGreaterThan(0);
+      }
       expect(
         recorder.statements.filter(s => WRITES.test(s)),
         op.id

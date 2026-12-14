@@ -1,4 +1,4 @@
-<!-- Generated from AGENTS.md by `pnpm instructions:sync` (1bec9bbe606cca98). Edit that file, never this one. -->
+<!-- Generated from AGENTS.md by `pnpm instructions:sync` (9f0049a6d31be0ec). Edit that file, never this one. -->
 
 # Nextly Monorepo: Agent Guide
 
@@ -71,7 +71,7 @@ Claude Code loads by path, `.claude/rules/integration-tests.md` for
 - `packages/plugin-sdk` - the ONLY stable import surface for plugin authors.
 - `packages/plugin-*` - first-party plugins. `plugin-commerce` is
   private: not on npm yet.
-- `packages/storage-{s3,vercel-blob,uploadthing}` - media storage adapters.
+- `packages/storage-{s3,vercel-blob}` - media storage adapters.
 - `packages/create-nextly-app` - scaffolding CLI. Templates live in
   `/templates` (`base`, `blank`, `blog`, `plugin`).
 - `packages/ui` - shared React components and the design-token theme.
@@ -96,7 +96,7 @@ Before editing a package, read its README.md and check for a nested AGENTS.md.
 
 ## Setup and dev loop
 
-- Requirements: Node `^22.22.2 || ^24.15.0 || >=26.0.0`, pnpm 12.5.1
+- Requirements: Node `^22.22.2 || ^24.15.0 || >=26.0.0`, pnpm 12.29.0
   (`packageManager` is pinned in `package.json`; Corepack enforces the exact
   version). The ranges are disjoint deliberately, mirroring what the test
   environment supports: the 23.x and 25.x lines are excluded, not merely
@@ -179,7 +179,7 @@ budget, the overrides and each operating system's caveats: the
   config-conventional only, so it accepts any scope).
   Allowed PR scopes are package-based (`nextly`, `admin`, `admin-css`, `ui`,
   `adapter-postgres`, `adapter-mysql`, `adapter-sqlite`, `adapter-drizzle`,
-  `storage-s3`, `storage-vercel-blob`, `storage-uploadthing`,
+  `storage-s3`, `storage-vercel-blob`,
   `plugin-accounts`, `plugin-commerce`, `plugin-form-builder`, `plugin-mcp`, `plugin-page-builder`,
   `plugin-seo`,
   `plugin-sdk`, `mcp`, `plugin-ai`,

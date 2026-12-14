@@ -39,8 +39,11 @@ import {
   PAGES_PAGE_HREF,
   type SiteAddress,
 } from "../code-pages/contract";
-import { CONNECTIONS_ROUTE_PATH } from "../connections/contract";
-import type { ConnectionsBody } from "../connections/contract";
+import {
+  CONNECTIONS_ROUTE_PATH,
+  searchPingsLine,
+  type ConnectionsBody,
+} from "../connections/contract";
 import {
   CHECKLIST_ROUTE_PATH,
   checklistItemText,
@@ -596,6 +599,9 @@ function ConnectionsCard(): JSX.Element {
   // A read that failed is said, even over an earlier answer it would show.
   const read = connections.error === null ? connections.data : undefined;
   const proxyRead = proxy.error === null ? proxy.data : undefined;
+  // Why no search pings go out, on a site that sends none.
+  const pingsLine =
+    read === undefined ? undefined : searchPingsLine(read.searchPings);
   return (
     <SmallCard
       title="Connections"
@@ -630,6 +636,11 @@ function ConnectionsCard(): JSX.Element {
           <ConnectionRow line={redirectsConnection(proxyRead)} />
         )}
       </ul>
+      {pingsLine === undefined ? null : (
+        // Beside IndexNow's line, which may say Connected: on a site that
+        // isn't live production, nothing is sent through it.
+        <p className="text-xs text-muted-foreground">{pingsLine}</p>
+      )}
     </SmallCard>
   );
 }

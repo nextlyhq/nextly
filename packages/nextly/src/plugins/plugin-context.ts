@@ -57,6 +57,7 @@ import {
 } from "../domains/environments/bulk-sends/registry";
 import type { DeclaringMeta } from "../domains/environments/bulk-sends/store";
 import type { SiteEnvironment } from "../domains/environments/environments";
+import { deployProductionAddresses } from "../domains/environments/production-addresses";
 import type { FieldGroupRegistryService } from "../domains/field-groups/services/field-group-registry-service";
 import type { JobRegistry } from "../domains/jobs/job-registry";
 import type { JobsPassDatabase } from "../domains/jobs/jobs-runner";
@@ -163,6 +164,7 @@ import { type PluginConfig, pluginConfigView } from "./plugin-config-view";
 import {
   bootNameOf,
   NO_PLUGIN_GRANTS,
+  privateHostsFor,
   type PluginGrants,
 } from "./plugin-consent";
 import { currentDependencies } from "./plugin-dependencies";
@@ -928,6 +930,14 @@ export interface PluginSiteView {
    * holds in its own package; `count` answers how many wait now.
    */
   declareHeld(kind: string, held: HeldKindDeclaration): void;
+  /**
+   * The site's production addresses, the origins its real visitors use, as
+   * the deploy names them in `NEXTLY_PRODUCTION_ADDRESSES`: http(s) origins,
+   * in order, each once; none where it names none. Read from the deploy
+   * alone, with no database, so a plugin may read it anywhere, a save's
+   * transaction included, and never reads the variable itself.
+   */
+  readonly productionAddresses: readonly string[];
 }
 
 export interface PluginContext {
@@ -1057,11 +1067,11 @@ export interface PluginContext {
   logger: Logger;
 
   /**
-   * @experimental The site this plugin runs in: its environment and whether it is
-   * held, to read and never to set. A plugin with outgoing side effects of its
-   * own (search pings, a newsletter) holds them outside `production` and while
-   * the site is held; email sent through core's email service follows core's
-   * rules without the plugin asking.
+   * @experimental The site this plugin runs in: its environment, whether it is
+   * held and its production addresses, to read and never to set. A plugin
+   * with outgoing side effects of its own (search pings, a newsletter) holds
+   * them outside `production` and while the site is held; email sent through
+   * core's email service follows core's rules without the plugin asking.
    */
   site: PluginSiteView;
 
@@ -1625,6 +1635,14 @@ export interface PluginDefinition<W extends AnyWidget = AnyWidget> {
    * wired.
    */
   enabled?: boolean;
+
+  /**
+   * @experimental That this plugin sends email, and why, in a few words a
+   * site's owner reads in the setup card's email step ("your forms need it").
+   * Its package declaration says the same (`sendsEmail`), and the declaration
+   * check compares the two.
+   */
+  sendsEmail?: { reason: string };
 
   /**
    * @experimental What this plugin may do beyond its own tables and routes.
@@ -2588,7 +2606,10 @@ function heldKindOf(kind: unknown, what: string): string {
  * what a plugin reads and frozen, so a plugin can neither set the environment
  * nor change
  * the answer another reader gets. The service is loaded on the first read,
- * so a context that never asks does not load it.
+ * so a context that never asks does not load it. The production addresses
+ * are the deploy's, read from the process at each ask, as the plugins read
+ * them before core held them: they need no database, and a test that names
+ * them after the start is answered with them.
  *
  * What the plugin declares about the sends it holds is kept under its name
  * (`owner`), and taken back before the plugin starts again, as its hooks are.
@@ -2661,6 +2682,9 @@ function pluginSiteView(
         });
       }
       tracked(registerHeldKind(owner, name, held));
+    },
+    get productionAddresses(): readonly string[] {
+      return deployProductionAddresses();
     },
   });
 }
@@ -3174,8 +3198,16 @@ export function createPluginContext(
   });
 
   // Built once per context rather than per call: it closes over the
-  // allowlist, and nothing about it changes between requests.
-  const pluginFetch = plugin ? createPluginFetchFor(plugin) : undefined;
+  // allowlist, and nothing about it changes between requests. The owner's
+  // private hosts come from the consent read before any `setup` ran, under
+  // the name the boot resolved, never from `config.security`, which a
+  // transformer may have rewritten.
+  const pluginFetch = plugin
+    ? createPluginFetchFor(
+        plugin,
+        privateHostsFor(config.pluginConsent, bootNameOf(plugin))
+      )
+    : undefined;
   const pluginPrincipals = plugin ? createPluginPrincipals(plugin) : undefined;
   const pluginLimits = plugin ? createPluginLimits(plugin) : undefined;
   // Whose secrets and webhook types this context reaches: the plugin's, or

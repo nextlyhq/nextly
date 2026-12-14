@@ -128,6 +128,71 @@ describe("rewriteStoredReferences", () => {
     expect(updates).toEqual([]);
   });
 
+  // Only an address the site's own media serves is held: a source address no
+  // media item here has is rewritten, beside one a media item does serve.
+  it("rewrites a moved address no media item on this site serves", async () => {
+    const body = (src: string) => ({
+      root: { children: [{ src }, { src: "/uploads/other.png" }] },
+    });
+    const { db, updates } = servingDb({
+      media: [{ id: A, url: "/uploads/other.png" }],
+      dc_posts: [{ id: ENTRY, body: JSON.stringify(body("/uploads/a.png")) }],
+    });
+    const result = await rewriteStoredReferences(
+      {
+        db,
+        site: {
+          collections: [
+            {
+              slug: "posts",
+              table: "dc_posts",
+              fields: [
+                { type: "richText", name: "body" } as unknown as FieldConfig,
+              ],
+            },
+          ],
+          singles: [],
+          fieldGroups: [],
+        },
+        maxParamsPerQuery: 100,
+      },
+      {
+        addresses: new Map([["/uploads/a.png", "https://cdn.example/a.png"]]),
+      }
+    );
+    expect(result).toEqual({ changedRows: { dc_posts: 1 } });
+    const written = updates.find(u => u.table === "dc_posts");
+    expect(JSON.parse(String(written?.changes.body))).toEqual(
+      body("https://cdn.example/a.png")
+    );
+  });
+
+  // An id is asked of its collection's table, and a collection the site
+  // doesn't have has none to ask: the map is refused rather than trusted.
+  it("refuses a map moving an id in a collection the site doesn't have", async () => {
+    // Pins are read whatever collections the site has, so this one would be
+    // moved if the map went ahead.
+    const { db, updates } = servingDb({
+      nextly_version_pins: [
+        {
+          id: "p1",
+          scopeKind: "collection",
+          scopeSlug: "products",
+          entryId: A,
+          holder: "shared-publish-base",
+          slot: "en",
+        },
+      ],
+    });
+    await expect(
+      rewriteStoredReferences(
+        { db, site: noSite, maxParamsPerQuery: 100 },
+        { ids: new Map([["products", new Map([[A, NEW_A]])]]) }
+      )
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(updates).toEqual([]);
+  });
+
   // A version keeps the fields its document had when it was saved; one since
   // removed or renamed is still a reference.
   it("rewrites a moved id or address under a snapshot key the schema no longer has", async () => {
@@ -163,6 +228,8 @@ describe("rewriteStoredReferences", () => {
                 { type: "text", name: "title" } as unknown as FieldConfig,
               ],
             },
+            // The collection the map moves ids in, which no field names now.
+            { slug: "people", table: "dc_people", fields: [] },
           ],
           singles: [],
           fieldGroups: [],
@@ -319,6 +386,13 @@ describe("rewriteStoredReferences", () => {
 
   it("refuses a map that moves an id or an address to one it moves again", async () => {
     const B = "0b6f4f3e-58a5-4c3e-9a51-0d6c1c1e0a02";
+    // `posts` is a collection the site has, so the map is judged by the
+    // one-step rule alone and not refused for naming an unknown collection.
+    const postsSite = {
+      collections: [{ slug: "posts", table: "dc_posts", fields: [] }],
+      singles: [],
+      fieldGroups: [],
+    };
     for (const map of [
       {
         ids: new Map([
@@ -341,7 +415,7 @@ describe("rewriteStoredReferences", () => {
       const { db, updates } = servingDb({});
       await expect(
         rewriteStoredReferences(
-          { db, site: noSite, maxParamsPerQuery: 100 },
+          { db, site: postsSite, maxParamsPerQuery: 100 },
           map
         )
       ).rejects.toMatchObject({ code: "CONFLICT" });
@@ -421,7 +495,16 @@ describe("rewriteStoredReferences", () => {
       ],
     });
     await rewriteStoredReferences(
-      { db, site: noSite, maxParamsPerQuery: 100 },
+      {
+        db,
+        // The site has the collection whose entry moves.
+        site: {
+          collections: [{ slug: "posts", table: "dc_posts", fields: [] }],
+          singles: [],
+          fieldGroups: [],
+        },
+        maxParamsPerQuery: 100,
+      },
       { ids: new Map([["posts", new Map([[ENTRY, NEW_ENTRY]])]]) }
     );
     expect(
