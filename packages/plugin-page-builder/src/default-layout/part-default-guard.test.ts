@@ -138,6 +138,23 @@ describe("taking away the site's default header or footer", () => {
     expect(reads).toEqual([]);
   });
 
+  it("refuses, as a typed conflict, when the settings cannot be read", async () => {
+    const c = context();
+    register(c.ctx);
+    const failing = {
+      findSingle: async () => {
+        throw new Error("settings unavailable");
+      },
+    };
+
+    await expect(
+      c.remove(deleting("site-header", failing))
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: expect.stringMatching(/could not be checked/),
+    });
+  });
+
   it("does not refuse a write it could not evaluate at all", async () => {
     const c = context();
     register(c.ctx);

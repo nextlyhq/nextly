@@ -126,7 +126,17 @@ async function refuseWhileTheSiteNamesIt(
   // differently does not make the collection impossible to change.
   if (componentId === null || nextly === null || !readsSingles(nextly)) return;
 
-  const { parts } = await readLayoutSettings(nextly, args.slugs);
+  // A read that fails refuses, as the Layout guard's unfinished scan does:
+  // allowing on an unknown answer permits exactly the write this exists for.
+  let parts: Awaited<ReturnType<typeof readLayoutSettings>>["parts"];
+  try {
+    ({ parts } = await readLayoutSettings(nextly, args.slugs));
+  } catch {
+    throw refusal(
+      `This component cannot be ${removal.done} now: whether the site uses it as ` +
+        `its default header or footer could not be checked. Try again in a moment.`
+    );
+  }
   const named = PAGE_PARTS.filter(
     part => siteDefaultOf(parts, part) === componentId
   );
