@@ -64,6 +64,21 @@ const aiPlugin = definePlugin({
   },
 });
 
+/** A plugin needing AI, kept quiet with the provider while AI is off. */
+const needsAI = definePlugin({
+  name: "@test/needs-ai",
+  version: "1.0.0",
+  nextly: ">=0.0.0",
+  requires: { ai: ">=0.0.0" },
+});
+
+/** A plugin with nothing to do with AI, which AI being off leaves alone. */
+const ordinary = definePlugin({
+  name: "@test/ordinary",
+  version: "1.0.0",
+  nextly: ">=0.0.0",
+});
+
 /**
  * A plugin whose `setup` records whether it was handed the AI setting and
  * returns the config with the setting replaced by `writes`.
@@ -174,6 +189,8 @@ describe("the config's ai setting on a started site (sqlite)", () => {
     expect(run.status).toMatchObject({
       configured: false,
       reason: "turned-off",
+      // No plugin was there to keep quiet.
+      quietPlugins: [],
     });
   }, 180_000);
 
@@ -190,12 +207,21 @@ describe("the config's ai setting on a started site (sqlite)", () => {
     expect(run.provider).toBeUndefined();
   }, 180_000);
 
+  it('names the plugins kept quiet under ai: "off", the provider and one needing AI, and no other', async () => {
+    const run = await started({
+      ai: "off",
+      plugins: [aiPlugin, needsAI, ordinary],
+    });
+    expect(run.status.quietPlugins).toEqual(["@test/ai", "@test/needs-ai"]);
+  }, 180_000);
+
   it("leaves AI on when the config says nothing about it", async () => {
     // The control: the same start without the setting, so the lock above is
     // the setting's and not something every start does.
     const run = await started({ plugins: [aiPlugin] });
     expect(run.locked).toBe(false);
     expect(run.status).toMatchObject({ configured: true });
+    expect(run.status).not.toHaveProperty("quietPlugins");
     expect(run.provider).toBe("@test/ai");
   }, 180_000);
 

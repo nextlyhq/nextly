@@ -83,7 +83,9 @@ describe("a plugin's suite checking its declaration", () => {
         fixturePlugin()
       )
     ).toEqual([
-      expect.stringMatching(/^The declaration does not parse: nextly: .*collection/),
+      expect.stringMatching(
+        /^The declaration does not parse: nextly: .*collection/
+      ),
     ]);
   });
 

@@ -8,7 +8,9 @@ import type {
   PageMetadataResolver,
   PluginContext,
 } from "@nextlyhq/plugin-sdk";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
+
+import { siteView } from "../../__tests__/site-view";
 
 import {
   cardLocale,
@@ -18,9 +20,17 @@ import {
 } from "../card";
 
 /** A plugin context on a site whose default language is `language`. */
-const siteIn = (language: string) =>
+/**
+ * A site whose default language is `language`, and whose deploy names
+ * `productionAddresses` to core.
+ */
+const siteIn = (
+  language: string,
+  productionAddresses: readonly string[] = []
+) =>
   ({
     publicAddresses: { defaultLanguage: async () => language },
+    site: siteView({ productionAddresses }),
   }) as unknown as PluginContext;
 
 const STORED = {
@@ -150,22 +160,16 @@ describe("cardLocale", () => {
 });
 
 describe("socialCardRulesFromOptions", () => {
-  afterEach(() => {
-    vi.unstubAllEnvs();
-  });
-
-  it("reads the site's origin from its production addresses where baseUrl is not set", async () => {
-    vi.stubEnv(
-      "NEXTLY_PRODUCTION_ADDRESSES",
-      "https://www.example.com, https://fr.example.com"
-    );
+  it("reads the site's origin from core's production addresses where baseUrl is not set", async () => {
+    const deploy = ["https://www.example.com", "https://fr.example.com"];
     const read = socialCardRulesFromOptions(undefined, {});
-    expect((await read(siteIn("en"), undefined)).origin).toBe(
+    expect((await read(siteIn("en", deploy), undefined)).origin).toBe(
       "https://www.example.com"
     );
+    expect((await read(siteIn("en"), undefined)).origin).toBeUndefined();
     // baseUrl, where it is set, is the site's own word for its origin.
     const set = socialCardRulesFromOptions("https://example.com", {});
-    expect((await set(siteIn("en"), undefined)).origin).toBe(
+    expect((await set(siteIn("en", deploy), undefined)).origin).toBe(
       "https://example.com"
     );
   });

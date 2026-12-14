@@ -138,7 +138,9 @@ const FILES = "contracts";
  * - `personal`: it changes only the caller's own view (pins, a layout, a
  *   notice read), which no one else sees;
  * - `transient`: a claim that lapses on its own (an advisory lock);
- * - `own-suite`: it records, and `suite` holds it to that.
+ * - `own-suite`: it records, and `suite` holds it to that;
+ * - `machine-only`: it changes a file on the machine that runs it, never the
+ *   site's database, so there is no site state to record.
  */
 const EXEMPT_CATEGORIES = [
   "read-only",
@@ -146,6 +148,7 @@ const EXEMPT_CATEGORIES = [
   "personal",
   "transient",
   "own-suite",
+  "machine-only",
 ] as const;
 
 type ExemptCategory = (typeof EXEMPT_CATEGORIES)[number];
@@ -763,6 +766,20 @@ const LEDGER: Record<string, Entry> = {
   "dashboard.*": exempt(
     "personal",
     "Pins, the widget layout and the setup card are the person's own view."
+  ),
+  // Telemetry is this machine's own setting, kept in a file beside the
+  // project, and its operations open no database.
+  "telemetry.enable": exempt(
+    "machine-only",
+    "Turns on usage data for this machine, in a file; the site's database is never opened."
+  ),
+  "telemetry.disable": exempt(
+    "machine-only",
+    "Turns off usage data for this machine, in a file; the site's database is never opened."
+  ),
+  "telemetry.reset": exempt(
+    "machine-only",
+    "Replaces this machine's anonymous ID, in a file; the site's database is never opened."
   ),
   "documentLock.*": exempt(
     "transient",
