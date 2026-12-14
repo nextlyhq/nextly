@@ -169,6 +169,79 @@ describe("what a copy's content needs of the target's schema", () => {
     ]);
   });
 
+  it("reads a field's field groups under every spelling a stored definition uses", () => {
+    const copy = schema({
+      collections: [
+        entity("posts", [
+          { name: "card", type: "fieldGroup", fieldGroup: "card" },
+          { name: "quotes", type: "component", fieldGroups: ["quote"] },
+          { name: "cta", type: "component", componentSlug: "cta" },
+        ]),
+      ],
+      fieldGroups: [
+        entity("card", [TITLE]),
+        entity("quote", [TITLE]),
+        entity("cta", [TITLE]),
+      ],
+    });
+    const target = schema({
+      collections: [copy.collections[0]],
+      fieldGroups: [],
+    });
+    expect(schemaGaps({ copy, target, carried: POSTS_ONLY })).toEqual([
+      { kind: "field group", slug: "card" },
+      { kind: "field group", slug: "quote" },
+      { kind: "field group", slug: "cta" },
+    ]);
+    // The control: a target with the three field groups fits.
+    expect(schemaGaps({ copy, target: copy, carried: POSTS_ONLY })).toEqual([]);
+  });
+
+  it("names a field of field groups whose target takes fewer of them, though every group exists there", () => {
+    const groups = [entity("hero", [TITLE]), entity("cta", [TITLE])];
+    const layout = (components: string[]) =>
+      schema({
+        collections: [
+          entity("posts", [{ name: "layout", type: "component", components }]),
+        ],
+        fieldGroups: groups,
+      });
+    const copy = layout(["hero", "cta"]);
+    expect(
+      schemaGaps({ copy, target: layout(["cta"]), carried: POSTS_ONLY })
+    ).toEqual([
+      {
+        kind: "collection",
+        slug: "posts",
+        field: "layout",
+        fieldGroups: ["hero"],
+      },
+    ]);
+    expect(() =>
+      assertSchemaFits({ copy, target: layout(["cta"]), carried: POSTS_ONLY })
+    ).toThrow(/doesn't take the field group "hero" here/);
+    // The control: a target taking the same groups, in another order, fits.
+    expect(
+      schemaGaps({ copy, target: layout(["cta", "hero"]), carried: POSTS_ONLY })
+    ).toEqual([]);
+  });
+
+  it("refuses an archive that carries content its own schema doesn't describe", () => {
+    let refusal: unknown;
+    try {
+      schemaGaps({
+        copy: schema({ collections: [entity("posts", [TITLE])] }),
+        target: schema({}),
+        carried: { collections: ["ghosts"], singles: [] },
+      });
+    } catch (error) {
+      refusal = error;
+    }
+    expect(NextlyError.isCode(refusal, "INVALID_INPUT")).toBe(true);
+    // The file's own names stay out of the message.
+    expect((refusal as NextlyError).publicMessage).not.toContain("ghosts");
+  });
+
   it("is refused before anything is written, naming each gap and saying to deploy the schema first", () => {
     const args = {
       copy: schema({ collections: [entity("posts", [TITLE, SUBTITLE])] }),

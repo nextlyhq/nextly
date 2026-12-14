@@ -9,10 +9,26 @@
 import { describe, expect, it } from "vitest";
 
 import { NextlyError } from "../../../errors/nextly-error";
+import { richText } from "../../../collections/fields/helpers";
+import { rewriteContentReferences } from "../../data/references/content-references";
 import {
-  copyAddressPairs,
+  copyReferenceMap,
   rewriteSettingAddresses,
+  type CopiedMedia,
+  type CopyOrigins,
 } from "../moves/address-pairs";
+
+/** The exact address pairs of a copy's map. */
+function addressesOf(
+  media: CopiedMedia[],
+  origins: CopyOrigins
+): Map<string, string> {
+  return new Map(copyReferenceMap(media, origins).addresses ?? []);
+}
+
+/** Media ids as each site makes them; a route names an item by one. */
+const PROD_ID = "0b3f6a52-6c1e-4f7a-9a51-2d0e8c4b7a10";
+const STAGING_ID = "7d2c91e4-3a58-4b0f-8e6d-5f1a2b3c4d5e";
 
 const ORIGINS = {
   source: "https://harborcafe.com",
@@ -21,7 +37,7 @@ const ORIGINS = {
 
 describe("the addresses a copy moves", () => {
   it("moves a file the source keeps at a path, and its full address on the source's site", () => {
-    const pairs = copyAddressPairs(
+    const pairs = addressesOf(
       [
         {
           source: { url: "/uploads/logo.png" },
@@ -38,7 +54,7 @@ describe("the addresses a copy moves", () => {
   });
 
   it("answers a full address with a full one on the target's site, and a path as the target's record holds it", () => {
-    const pairs = copyAddressPairs(
+    const pairs = addressesOf(
       [
         {
           source: { url: "https://bucket.example/prod/logo.png" },
@@ -61,7 +77,7 @@ describe("the addresses a copy moves", () => {
   });
 
   it("moves each thumbnail to the target's, or to the target's original where it has none yet", () => {
-    const pairs = copyAddressPairs(
+    const pairs = addressesOf(
       [
         {
           source: {
@@ -86,17 +102,17 @@ describe("the addresses a copy moves", () => {
   });
 
   it("moves the item's own route address on the source's site to the target's item", () => {
-    const pairs = copyAddressPairs(
+    const pairs = addressesOf(
       [
         {
-          source: { id: "m-prod", url: "/uploads/a.png" },
-          target: { id: "m-staging", url: "/uploads/a.png" },
+          source: { id: PROD_ID, url: "/uploads/a.png" },
+          target: { id: STAGING_ID, url: "/uploads/a.png" },
         },
       ],
       ORIGINS
     );
-    expect(pairs.get("https://harborcafe.com/api/media/m-prod/raw")).toBe(
-      "https://staging.harborcafe.com/api/media/m-staging/raw"
+    expect(pairs.get(`https://harborcafe.com/api/media/${PROD_ID}/raw`)).toBe(
+      `https://staging.harborcafe.com/api/media/${STAGING_ID}/raw`
     );
     // The same path on both sites stays as it is: nothing moves it.
     expect(pairs.has("/uploads/a.png")).toBe(false);
@@ -105,8 +121,78 @@ describe("the addresses a copy moves", () => {
     );
   });
 
+  it("pairs the two sites and each copied item's id, beside the addresses", () => {
+    const map = copyReferenceMap(
+      [
+        {
+          source: { id: PROD_ID, url: "/uploads/a.png" },
+          target: { id: STAGING_ID, url: "/uploads/a.png" },
+        },
+      ],
+      ORIGINS
+    );
+    expect(Object.fromEntries(map.origins ?? [])).toEqual({
+      "https://harborcafe.com": "https://staging.harborcafe.com",
+    });
+    expect(Object.fromEntries(map.ids?.get("media") ?? [])).toEqual({
+      [PROD_ID]: STAGING_ID,
+    });
+    // Without both sites' addresses there is no site to move.
+    expect(
+      copyReferenceMap([], { source: ORIGINS.source, target: null }).origins
+    ).toBeUndefined();
+  });
+
+  it("moves any address on the source's site in content, a route asked with a version among them, and leaves a page link and another site's file", () => {
+    const map = copyReferenceMap(
+      [
+        {
+          source: { id: PROD_ID, url: "/uploads/a.png" },
+          target: { id: STAGING_ID, url: "https://cdn.example/a.png" },
+        },
+      ],
+      ORIGINS
+    );
+    const body = (srcs: string[], link: string) => ({
+      root: {
+        type: "root",
+        children: [
+          ...srcs.map(src => ({ type: "image", src })),
+          { type: "link", url: link, children: [] },
+        ],
+      },
+    });
+    const stored = {
+      body: body(
+        [
+          `https://harborcafe.com/api/media/${PROD_ID}/raw?v=3f2a`,
+          `https://harborcafe.com/api/media/${PROD_ID}/copy/320?v=3f2a`,
+          "https://harborcafe.com/uploads/a.png",
+          `https://elsewhere.example/api/media/${PROD_ID}/raw?v=3f2a`,
+          // Another site whose address only begins like the source's.
+          "https://harborcafe.com.evil.example/uploads/a.png",
+        ],
+        "https://harborcafe.com/blog/hello"
+      ),
+    };
+    expect(
+      rewriteContentReferences([richText({ name: "body" })], stored, map)
+    ).toEqual({
+      body: body(
+        [
+          `https://staging.harborcafe.com/api/media/${STAGING_ID}/raw?v=3f2a`,
+          `https://staging.harborcafe.com/api/media/${STAGING_ID}/copy/320?v=3f2a`,
+          "https://cdn.example/a.png",
+          `https://elsewhere.example/api/media/${PROD_ID}/raw?v=3f2a`,
+          "https://harborcafe.com.evil.example/uploads/a.png",
+        ],
+        "https://harborcafe.com/blog/hello"
+      ),
+    });
+  });
+
   it("pairs only what the records hold when neither site's address is known", () => {
-    const pairs = copyAddressPairs(
+    const pairs = addressesOf(
       [
         {
           source: { id: "m1", url: "/uploads/a.png" },
@@ -121,7 +207,7 @@ describe("the addresses a copy moves", () => {
   });
 
   it("keeps the first answer for an address two records hold", () => {
-    const pairs = copyAddressPairs(
+    const pairs = addressesOf(
       [
         { source: { url: "/uploads/a.png" }, target: { url: "/m/a.png" } },
         { source: { url: "/uploads/a.png" }, target: { url: "/m/a-1.png" } },
@@ -135,7 +221,7 @@ describe("the addresses a copy moves", () => {
     for (const source of ["harborcafe.com", "ftp://harborcafe.com"]) {
       let refusal: unknown;
       try {
-        copyAddressPairs([], { source, target: null });
+        addressesOf([], { source, target: null });
       } catch (error) {
         refusal = error;
       }
@@ -145,11 +231,14 @@ describe("the addresses a copy moves", () => {
 });
 
 describe("content settings rewritten by a copy's addresses", () => {
-  const pairs = copyAddressPairs(
+  const map = copyReferenceMap(
     [
       {
-        source: { url: "/uploads/logo.png" },
-        target: { url: "https://cdn.example/staging/logo.png" },
+        source: { id: PROD_ID, url: "/uploads/logo.png" },
+        target: {
+          id: STAGING_ID,
+          url: "https://cdn.example/staging/logo.png",
+        },
       },
     ],
     ORIGINS
@@ -175,7 +264,7 @@ describe("content settings rewritten by a copy's addresses", () => {
           { id: "t2", blocks: JSON.stringify(blocks) },
         ],
       },
-      pairs
+      map
     );
     const moved = {
       ...blocks,
@@ -202,6 +291,29 @@ describe("content settings rewritten by a copy's addresses", () => {
     });
   });
 
+  it("move a logo given as the item's route on the source's site, asked with a version", () => {
+    expect(
+      rewriteSettingAddresses(
+        {
+          site_settings: [
+            {
+              id: "default",
+              logo_url: `https://harborcafe.com/api/media/${PROD_ID}/raw?v=9c1d`,
+            },
+          ],
+        },
+        map
+      )
+    ).toEqual({
+      site_settings: [
+        {
+          id: "default",
+          logo_url: `https://staging.harborcafe.com/api/media/${STAGING_ID}/raw?v=9c1d`,
+        },
+      ],
+    });
+  });
+
   it("keep every other value, a moved address written inside other text among them", () => {
     const rows = {
       site_settings: [
@@ -213,6 +325,6 @@ describe("content settings rewritten by a copy's addresses", () => {
         },
       ],
     };
-    expect(rewriteSettingAddresses(rows, pairs)).toEqual(rows);
+    expect(rewriteSettingAddresses(rows, map)).toEqual(rows);
   });
 });

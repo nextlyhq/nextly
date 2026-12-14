@@ -17,7 +17,7 @@
  *   own, under another address, and is written as an import writes: the
  *   entries first, still naming the source's addresses, then the content
  *   settings the copy may apply, then every reference rewritten by the
- *   copy's address pairs. After it, no value the target keeps as content or
+ *   copy's reference map. After it, no value the target keeps as content or
  *   settings names the source's site or storage, and the logo and both
  *   images name the target's file. The control: before the rewrite, the
  *   same search finds the source's addresses.
@@ -70,7 +70,7 @@ import { CORE_LABELS } from "../../data/secrets/core-labels";
 import { findSeededSecrets } from "../../data/secrets/scan";
 import { getActiveExtensionSchema } from "../../schema/extension/active-schema";
 import {
-  copyAddressPairs,
+  copyReferenceMap,
   rewriteSettingAddresses,
   type MediaAddresses,
 } from "../moves/address-pairs";
@@ -451,6 +451,12 @@ describeEachDialect("a copy between two sites", dialect => {
         children: [
           { type: "image", src: sourcePath, altText: "Logo" },
           { type: "image", src: sourceFull, altText: "Logo again" },
+          // The item's route on the source's site, asked with a version.
+          {
+            type: "image",
+            src: `${SOURCE_ORIGIN}/api/media/${uploaded.id}/raw?v=1a2b`,
+            altText: "Logo by its route",
+          },
         ],
       },
     };
@@ -493,14 +499,14 @@ describeEachDialect("a copy between two sites", dialect => {
       await createPost(target, post.values as Row);
     }
     const applied = contentSettingsToApply(settings.tables, { dialect });
-    const pairs = copyAddressPairs(
+    const map = copyReferenceMap(
       [{ source: record, target: { ...targetRecord, id: stored.id } }],
       { source: SOURCE_ORIGIN, target: TARGET_ORIGIN }
     );
     // Written over the target's own row column by column, as an import
     // writes settings, or as its row where it has none yet.
     const [own] = (await target.adapter.select("site_settings", {})) as Row[];
-    for (const row of rewriteSettingAddresses(applied, pairs).site_settings ??
+    for (const row of rewriteSettingAddresses(applied, map).site_settings ??
       []) {
       // The archive holds values as JSON; an import converts each for its
       // database, which here is only the time of the write.
@@ -538,10 +544,8 @@ describeEachDialect("a copy between two sites", dialect => {
           site,
           maxParamsPerQuery: target.adapter.getCapabilities().maxParamsPerQuery,
         },
-        {
-          addresses: pairs,
-          ids: new Map([["media", new Map([[record.id ?? "", stored.id]])]]),
-        }
+        // The copy's map carries the media ids, as the import's would.
+        map
       )
     );
 
@@ -560,5 +564,8 @@ describeEachDialect("a copy between two sites", dialect => {
     const postsTable = site.collections.find(c => c.slug === "posts")?.table;
     const postRows = (await everyRow(target)).get(String(postsTable)) ?? "";
     expect(postRows.split(targetRecord.url).length - 1).toBe(2);
+    expect(postRows).toContain(
+      `${TARGET_ORIGIN}/api/media/${stored.id}/raw?v=1a2b`
+    );
   });
 });

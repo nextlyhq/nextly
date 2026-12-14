@@ -427,7 +427,7 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
   // The shape of people's accounts is schema, which reaches a site through
   // its deploy, never through a copy of another site's content.
   user_field_definitions: ofThisSite(
-    "the extra fields people's accounts have",
+    "the extra fields people's accounts have: the schema of this site's accounts, which reaches a site through its deploy and never moves",
     "settings",
     [
       "id",
@@ -604,7 +604,7 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
   // What admins set for a workflow on this site: each stage's default
   // reviewer, a person or a role of this site, beside its labels and emails.
   nextly_workflow_settings: ofThisSite(
-    "how each workflow is set up on this site, its reviewers among it",
+    "how each workflow is set up on this site: its stages' default reviewers are this site's own user and role ids",
     "settings",
     [
       "id",

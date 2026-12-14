@@ -6,6 +6,8 @@
  * @module domains/data/references/reference-map
  */
 
+import { mediaIdOfRouteAddress } from "../../media/media-route-address";
+
 /** The collection media items are stored in, and an upload's default. */
 export const MEDIA_COLLECTION = "media";
 
@@ -50,6 +52,16 @@ export interface ReferenceMap {
   readonly ids?: ReadonlyMap<string, ReadonlyMap<string, string>>;
   /** The new address, by the address stored now. */
   readonly addresses?: ReadonlyMap<string, string>;
+  /**
+   * The new site, by the site an address names by its full form now, each as
+   * an origin (`https://example.com`). An address on such a site that the
+   * map does not name exactly is read as the path it names there, moved as
+   * that path is (by its exact address, or its media route's id), and
+   * answered on the new site; a path moved to a full address is answered by
+   * that address. So every address on a site the map moves, a query or a
+   * version included, leaves it.
+   */
+  readonly origins?: ReadonlyMap<string, string>;
 }
 
 /** The id that replaces `id` in `collection`, or `undefined` to keep it. */
@@ -64,9 +76,54 @@ export function mappedId(
 }
 
 /**
+ * The site `url` is on, when the map moves that site, with the path it names
+ * there (`/uploads/a.png?v=2`, `/` for the site itself); `undefined` for any
+ * other address. Matched on the origin's own spelling followed by the end of
+ * it, so `https://example.com.evil` is not on `https://example.com`.
+ */
+function onMovedOrigin(
+  map: ReferenceMap,
+  url: string
+): { readonly to: string; readonly path: string } | undefined {
+  for (const [from, to] of map.origins ?? []) {
+    if (!url.startsWith(from)) continue;
+    const rest = url.slice(from.length);
+    if (rest === "") return { to, path: "/" };
+    if (/^[/?#]/.test(rest)) {
+      return { to, path: rest.startsWith("/") ? rest : `/${rest}` };
+    }
+  }
+  return undefined;
+}
+
+/** Whether an address is a path on its own site rather than a full address. */
+function isSitePath(address: string): boolean {
+  return address.startsWith("/") && !address.startsWith("//");
+}
+
+/**
+ * The address that replaces `url`, an address on a site the map moves: the
+ * path it names there moved as a path on the site is, its route's id
+ * included, since on a moved site the route names that site's own item, and
+ * answered on the new site, or by the full address the path moved to.
+ */
+function mappedOnOrigin(
+  map: ReferenceMap,
+  url: string,
+  moved: { readonly to: string; readonly path: string }
+): string | undefined {
+  const path =
+    mappedAddress(map, moved.path, mediaIdOfRouteAddress(moved.path)) ??
+    moved.path;
+  const answered = isSitePath(path) ? `${moved.to}${path}` : path;
+  return answered === url ? undefined : answered;
+}
+
+/**
  * The address that replaces `url`, or `undefined` to keep it: the one the
- * map gives it, else, for an address naming a media item by its route, the
- * same route naming the item's new id.
+ * map gives it, else, for an address on a site the map moves, the path it
+ * names moved and answered on the new site, else, for an address naming a
+ * media item by its route, the same route naming the item's new id.
  */
 function mappedAddress(
   map: ReferenceMap,
@@ -77,6 +134,8 @@ function mappedAddress(
   // itself is kept, whatever the media item's own id does.
   const direct = map.addresses?.get(url);
   if (direct !== undefined) return direct === url ? undefined : direct;
+  const moved = onMovedOrigin(map, url);
+  if (moved !== undefined) return mappedOnOrigin(map, url, moved);
   if (mediaId === undefined) return undefined;
   const nextId = mappedId(map, MEDIA_COLLECTION, mediaId);
   if (nextId === undefined) return undefined;

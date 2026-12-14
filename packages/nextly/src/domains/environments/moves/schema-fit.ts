@@ -13,10 +13,14 @@
  * Only what the copy carries counts: a collection or Single with content in
  * the archive, and the field groups their fields use. A field the target has
  * and the copy lacks is not a gap: the copy simply has no value for it. A
- * field both have under another type is one, since its values would not fit.
+ * field both have under another type is one, since its values would not fit,
+ * and so is a field of field groups whose target takes fewer groups than the
+ * copy's, since the target drops an instance of a group its field does not
+ * take.
  *
  * Pure: it reads the two descriptions and writes nothing, so an import that
- * calls it first refuses before any write.
+ * calls it first refuses before any write. An archive carrying content its
+ * own schema part does not describe is refused as damaged.
  *
  * @module domains/environments/moves/schema-fit
  * @experimental
@@ -25,8 +29,13 @@
 import type { z } from "zod";
 
 import { NextlyError } from "../../../errors/nextly-error";
+import { STORAGE_FORMAT } from "../../../schemas/storage-format";
 import type { ArchiveManifest } from "../../data/archive/schemas/manifest";
 import type { schemaPartSchema } from "../../data/archive/schemas/parts";
+import {
+  fieldGroupSlugList,
+  isFieldGroupFieldType,
+} from "../../field-groups/storage/field-group-field-type";
 
 /** A schema as an archive's schema part describes it. */
 export type DescribedSchema = z.infer<typeof schemaPartSchema>;
@@ -49,6 +58,11 @@ export interface SchemaGap {
   readonly field?: string;
   /** For a field both have under another type: the copy's and the target's. */
   readonly types?: { readonly copy: string; readonly target: string };
+  /**
+   * For a field of field groups both have: the field groups the copy's takes
+   * and the target's does not, whose instances the target would drop.
+   */
+  readonly fieldGroups?: readonly string[];
 }
 
 /** The collections and Singles a copy carries content for. */
@@ -91,26 +105,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /**
  * The parts of a field definition this check reads, or `undefined` for a
- * value that is not one. `component` and `fieldGroup` are one type under its
- * older and newer spelling.
+ * value that is not one. A field of field groups is read by the one resolver
+ * every stored spelling goes through (`component`, `components`,
+ * `fieldGroup`, `fieldGroups`, `componentSlug`), and its type under any
+ * spelling is the one type.
  */
 function shapeOf(value: unknown): FieldShape | undefined {
   if (!isRecord(value) || typeof value.type !== "string") return undefined;
-  const fieldGroups = [
-    ...(typeof value.component === "string" ? [value.component] : []),
-    ...(Array.isArray(value.components)
-      ? value.components.filter(
-          (each): each is string => typeof each === "string"
-        )
-      : []),
-  ];
+  const ofFieldGroups = isFieldGroupFieldType(value.type);
   return {
     ...(typeof value.name === "string" && value.name !== ""
       ? { name: value.name }
       : {}),
-    type: value.type === "fieldGroup" ? "component" : value.type,
+    type: ofFieldGroups ? STORAGE_FORMAT.fieldType : value.type,
     fields: Array.isArray(value.fields) ? value.fields : [],
-    fieldGroups,
+    fieldGroups: ofFieldGroups ? fieldGroupSlugList(value) : [],
   };
 }
 
@@ -167,6 +176,14 @@ function compareFields(
       });
       continue;
     }
+    // A field of field groups takes instances of the groups it names alone,
+    // and the target drops one of a group its own field does not name.
+    const taken = new Set(own.fieldGroups);
+    const refused = field.fieldGroups.filter(slug => !taken.has(slug));
+    if (refused.length > 0) {
+      into.gaps.push({ ...where, field: path, fieldGroups: refused });
+      continue;
+    }
     compareFields(where, field.fields, own.fields, path, into);
   }
 }
@@ -180,10 +197,17 @@ function compareEntity(
   into: Comparison
 ): void {
   const described = copy.get(slug);
-  // An entity the archive carries content for but does not describe is the
-  // archive's fault, not the target's: the reader refuses a damaged file
-  // before this runs, so only its own description is compared.
-  if (described === undefined) return;
+  if (described === undefined) {
+    // Content the archive's own schema does not describe cannot be checked
+    // against the target, so the file is refused rather than trusted: the
+    // reader checks each part against the manifest, not one part against
+    // another. The file's names go to the log, never into the message.
+    throw NextlyError.invalidInput({
+      message:
+        "This archive is damaged: it holds content its schema doesn't describe.",
+      logContext: { kind, slug },
+    });
+  }
   const own = target.get(slug);
   if (own === undefined) {
     into.gaps.push({ kind, slug });
@@ -242,9 +266,15 @@ function describeGap(gap: SchemaGap): string {
   const owner = `the ${gap.kind} ${JSON.stringify(gap.slug)}`;
   if (gap.field === undefined) return owner;
   const field = `the field ${JSON.stringify(gap.field)} of ${owner}`;
-  return gap.types === undefined
-    ? field
-    : `${field}, a ${gap.types.target} here and a ${gap.types.copy} in the copy`;
+  if (gap.types !== undefined) {
+    return `${field}, a ${gap.types.target} here and a ${gap.types.copy} in the copy`;
+  }
+  if (gap.fieldGroups !== undefined) {
+    const names = gap.fieldGroups.map(slug => JSON.stringify(slug)).join(", ");
+    const groups = gap.fieldGroups.length > 1 ? "field groups" : "field group";
+    return `${field}, which doesn't take the ${groups} ${names} here`;
+  }
+  return field;
 }
 
 /** How many gaps the refusal names before it counts the rest. */
