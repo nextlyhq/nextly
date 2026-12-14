@@ -18,7 +18,7 @@ import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import { STORAGE_FORMAT } from "../../schemas/storage-format";
 import type {
-  IncomingSourceKind,
+  IncomingSource,
   KeptIncoming,
   TrashedEntry,
 } from "../../schemas/trash";
@@ -153,10 +153,13 @@ export function clearGone(
   return cleared;
 }
 
-/** The fields of an entity, as its definition is now; undefined where gone. */
+/**
+ * The fields of the entity a kept reference came from, as its definition is
+ * now: found by its registry id where the reference kept one, so a rename
+ * since still finds it, and by its slug otherwise; undefined where gone.
+ */
 export type EntityFieldsOf = (
-  kind: IncomingSourceKind,
-  slug: string
+  source: IncomingSource
 ) => Promise<readonly CapturedField[] | undefined>;
 
 /**
@@ -182,12 +185,20 @@ export async function incomingStillHolding(
   fieldsOf: EntityFieldsOf
 ): Promise<(kept: KeptIncoming) => boolean> {
   const holding = new Set<string>();
+  // Each source entity read once, however many references it kept.
+  const read = new Map<string, Promise<readonly CapturedField[] | undefined>>();
+  const fieldsOfSource = (source: IncomingSource) => {
+    const key = `${source.kind}\u0000${source.id ?? ""}\u0000${source.slug}`;
+    const known = read.get(key) ?? fieldsOf(source);
+    read.set(key, known);
+    return known;
+  };
   for (const kept of incoming) {
     if (kept.source === undefined) {
       holding.add(incomingKey(kept));
       continue;
     }
-    const fields = await fieldsOf(kept.source.kind, kept.source.slug);
+    const fields = await fieldsOfSource(kept.source);
     const field = fieldsStoredOnRow(fields ?? []).find(
       each => each.name === kept.source?.field
     );

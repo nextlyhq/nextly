@@ -665,6 +665,12 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
     why: "which parts each history event touched",
   },
   nextly_preview_links: RUNTIME("live preview links and who opened them"),
+  // Each record keeps every value its entry held, hidden and password fields
+  // included, in one JSON column no column label can reach: it stays with
+  // the site rather than leave in an export.
+  nextly_trash: RUNTIME(
+    "deleted entries waiting to be restored or removed for good, each kept whole"
+  ),
   nextly_languages: {
     why: "the site's languages",
     columns: each("settings", [

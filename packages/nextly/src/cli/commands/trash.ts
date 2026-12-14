@@ -1,11 +1,20 @@
 /**
  * `nextly trash list`, `nextly trash restore` and `nextly trash empty`.
  *
- * Each starts the application from its `nextly.config.ts`, in this process,
- * and goes through the Direct API's `trash` namespace as trusted local code,
- * so a restore puts an entry back exactly as the admin's would: its rows in
- * every language, its history event, and the site's created event marked as
- * a restore. The application is shut down when the command ends.
+ * Each runs only against a database on this machine: one that is not is
+ * refused before anything is read, as the run path refuses it
+ * (`operations/run/cli.ts`), exit 2. It starts the application from its
+ * `nextly.config.ts`, in this process, on the connection where the command
+ * line's gate settled who it acts as (the local owner), and goes through the
+ * Direct API's `trash` namespace as that person, never as trusted code. So it
+ * is held to exactly the checks REST makes (`domains/trash/trash-service`):
+ * the list shows only the collections whose deleted entries the person may
+ * read; a restore reads the record, then needs `restore-<collection>` before
+ * it writes; emptying needs `empty-<collection>`. A refusal names the
+ * permission, changes nothing, and ends with exit 2. A restore puts an entry
+ * back exactly as the admin's would: its rows in every language, its history
+ * event, and the site's created event marked as a restore. The application is
+ * shut down when the command ends.
  *
  * A restore that finds a unique value taken since (another entry took the
  * slug) names it, writes nothing, and ends saying to free it and run the
@@ -18,21 +27,39 @@
  * @example
  * ```bash
  * nextly trash list
+ * nextly trash list --limit 20 --after <cursor>
  * nextly trash restore 6f1c…
  * nextly trash empty --collection posts
  * ```
  */
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { Command } from "commander";
 
+import { buildUserContext } from "../../auth/user-context";
 import type { Nextly } from "../../direct-api/nextly";
+import type { UserContext } from "../../domains/collections/services/collection-types";
 import type {
   NotPutBack,
   TrashConflict,
 } from "../../domains/trash/restore-entry";
 import { NextlyError } from "../../errors/nextly-error";
+import { databaseText } from "../database-target";
 import { reportDryRun, type DryRunChange } from "../dry-run";
+import { runDatabaseTarget } from "../environment";
 import { CliError, exitWithError, failWithError } from "../errors";
+import {
+  actingPersonNotPermitted,
+  localOwnerExitStatus,
+} from "../errors/areas/local-owner";
+import {
+  operationLiveDatabaseRefused,
+  operationNeedsPerson,
+} from "../errors/areas/operations";
+import type { ResolvedPerson } from "../local-owner/person";
+import { runGateAnswer } from "../local-owner/setup-only";
 import { createContext, type CommandContext } from "../program";
+import { createCliAdapter } from "../utils/adapter";
+import { databaseEnvOrThrow } from "../utils/command-prerequisites";
 import { loadConfig } from "../utils/config-loader";
 
 /** The longest stored value a line of output shows. */
@@ -69,38 +96,175 @@ function asText(value: unknown): string {
   return JSON.stringify(value) ?? "";
 }
 
-/** Start the application from its configuration, run `work`, then stop it. */
-async function withNextly<T>(
+/** A trash command, by the words that name it after `nextly`. */
+type TrashCommand = "trash list" | "trash restore" | "trash empty";
+
+/**
+ * Refuses a run whose database is not on this machine, before anything is
+ * read: the run path's own rule, read from the same reading of the run's
+ * database, and its own refusal. On this machine a command acts as its local
+ * owner; a live site's trash is reached through its admin or REST, as the
+ * person signed in there.
+ */
+function refuseLiveDatabase(command: TrashCommand): void {
+  const database = runDatabaseTarget();
+  if (
+    database !== undefined &&
+    database.kind !== "none" &&
+    database.place === "live"
+  ) {
+    throw operationLiveDatabaseRefused(
+      command.split(" "),
+      databaseText(database),
+      false
+    );
+  }
+}
+
+/**
+ * The person the command line's gate settled for this run. Any other answer
+ * is refused rather than run as trusted code: before any administrator
+ * exists the gate has already refused a command on the site's data, and a
+ * gate that did not run has settled no one.
+ */
+function actingPerson(command: TrashCommand): ResolvedPerson {
+  const gate = runGateAnswer();
+  if (gate.kind === "person") return gate.person;
+  throw operationNeedsPerson(command.split(" "));
+}
+
+/**
+ * `person` as the trash judges a caller, built as REST builds a signed-in
+ * caller (`buildUserContext`), with their role slugs, so a code-defined rule
+ * judges them as it judges their request in the admin.
+ */
+async function callerOf(person: ResolvedPerson): Promise<UserContext> {
+  const { resolveRoleSlugs } = await import("../../services/lib/permissions");
+  const roles = await resolveRoleSlugs({
+    userId: person.userId,
+    roles: [],
+    authMethod: "session",
+  });
+  return buildUserContext({
+    id: person.userId,
+    name: person.name,
+    email: person.email,
+    roles,
+  });
+}
+
+/**
+ * `error`, where the trash refused the person for want of a permission it
+ * names, as the command line's refusal naming it (exit 2); any other error
+ * as it is.
+ */
+function namingPermission(
+  error: unknown,
+  person: ResolvedPerson,
+  command: TrashCommand
+): unknown {
+  if (!NextlyError.is(error) || error.code !== "FORBIDDEN") return error;
+  const data = error.publicData as { permission?: unknown } | undefined;
+  return typeof data?.permission === "string"
+    ? actingPersonNotPermitted(person.name, command, [data.permission])
+    : error;
+}
+
+/** The trash, as the person a command acts as reaches it. */
+interface TrashAsPerson {
+  /** The Direct API, checked as the person. */
+  nextly: Nextly;
+  /** The person, as every call names its caller. */
+  user: UserContext;
+}
+
+/**
+ * Start the application from its configuration on the connection where the
+ * command line's gate settled who the run acts as, run `work` as that person,
+ * then stop it. A database not on this machine is refused before anything is
+ * read. A dry run starts plan-only, writing nothing of its own.
+ */
+async function withTrashAs<T>(
   context: CommandContext,
-  work: (nextly: Nextly) => Promise<T>
+  command: TrashCommand,
+  dryRun: boolean,
+  work: (trash: TrashAsPerson) => Promise<T>
 ): Promise<T> {
-  // Started from the config as the app wrote it (`appConfig`): the boot runs
-  // every plugin transformer and fold itself, so the loaded `config`, which
-  // already holds their result, would fold each a second time. Migrations
-  // stay off at this boot, as every command that starts the runtime keeps
-  // them: a trash command changes no schema.
-  const { appConfig, pluginConsent } = await loadConfig({
+  refuseLiveDatabase(command);
+  const loaded = await loadConfig({
     // Reads the app's entities: with no configuration file it refuses rather
     // than act on none.
     missing: "refuse",
     configPath: context.options.config,
     cwd: context.options.cwd,
   });
-  const { getNextly } = await import("../../init");
-  const nextly = await getNextly({
-    config: {
-      ...appConfig,
-      db: { ...appConfig.db, runMigrationsOnBoot: false },
-    },
-    pluginConsent,
-  });
+  const database = databaseEnvOrThrow();
+  // The gate settles who the run acts as at this first connection, or ends
+  // the run with its refusal.
+  const adapter = (await createCliAdapter({
+    dialect: database.dialect,
+    databaseUrl: database.databaseUrl,
+  })) as unknown as DrizzleAdapter;
   try {
-    return await work(nextly as unknown as Nextly);
+    const person = actingPerson(command);
+    const [{ withBootedPlugins }, { getEventBus }, { LOCAL_SITE }] =
+      await Promise.all([
+        import("./plugin-hook-boot"),
+        import("../../events/event-bus"),
+        import("../../operations/run/local-site"),
+      ]);
+    const cause = Symbol(command);
+    try {
+      // Started from the config as the app wrote it (`appConfig`), with
+      // migrations off, as every command that starts the runtime keeps them:
+      // a trash command changes no schema.
+      const { value } = await withBootedPlugins(
+        {
+          appConfig: loaded.appConfig,
+          pluginConsent: loaded.pluginConsent,
+          adapter,
+          logger: context.logger,
+          projectRoot: loaded.projectRoot,
+          mode: dryRun ? "plan-only" : "full",
+          running: { name: `\`nextly ${command}\``, logContext: { command } },
+        },
+        cause,
+        () =>
+          getEventBus().runCaused(cause, async () =>
+            work({
+              // The run path's own handle for a person: checked, never
+              // trusted.
+              nextly: LOCAL_SITE.forAccess({
+                kind: "person",
+                person: { id: person.userId, name: person.name },
+              }).nextly,
+              user: await callerOf(person),
+            })
+          )
+      );
+      return value;
+    } catch (error) {
+      throw namingPermission(error, person, command);
+    }
   } finally {
-    await (
-      nextly as unknown as { shutdown?: () => Promise<void> }
-    ).shutdown?.();
+    await adapter.disconnect().catch(() => {});
   }
+}
+
+/**
+ * The exit status a trash command ends `error` with: 2 for a refusal that
+ * names something to fix first (a database not on this machine, no person
+ * to act as, the gate's refusals, a permission the person lacks), else 1.
+ */
+function exitStatusOf(error: unknown): 1 | 2 {
+  if (
+    error instanceof CliError &&
+    (error.code === "OPERATION_LIVE_DATABASE_REFUSED" ||
+      error.code === "OPERATION_NEEDS_PERSON")
+  ) {
+    return 2;
+  }
+  return localOwnerExitStatus(error);
 }
 
 /** Who deleted an item, as a line names them. */
@@ -138,23 +302,43 @@ function wholeNumber(
   return number;
 }
 
+/** The options `nextly trash list` takes. */
+interface TrashListOptions {
+  collection?: string;
+  limit?: string;
+  after?: string;
+}
+
+/**
+ * `nextly trash list` as typed again for its next page: its words, then the
+ * options given but `--after`, so the line can be run as it is.
+ */
+function nextPageLine(options: TrashListOptions, next: string): string {
+  const words = ["nextly", "trash", "list"];
+  if (options.collection !== undefined) {
+    words.push("--collection", printable(options.collection));
+  }
+  if (options.limit !== undefined) words.push("--limit", options.limit);
+  return `${words.join(" ")} --after ${next}`;
+}
+
 /** Execute `nextly trash list`. */
 export async function runTrashListCommand(
-  options: { collection?: string; limit?: string; page?: string },
+  options: TrashListOptions,
   context: CommandContext
 ): Promise<void> {
   const { logger } = context;
   logger.header("Deleted entries");
-  await withNextly(context, async nextly => {
+  await withTrashAs(context, "trash list", false, async ({ nextly, user }) => {
     const page = await nextly.trash.list({
-      overrideAccess: true,
+      user,
       ...(options.collection === undefined
         ? {}
         : { collection: options.collection }),
-      limit: wholeNumber("limit", options.limit, 25),
-      page: wholeNumber("page", options.page, 1),
+      limit: wholeNumber("limit", options.limit, 20),
+      ...(options.after === undefined ? {} : { after: options.after }),
     });
-    if (page.items.length === 0) {
+    if (page.items.length === 0 && options.after === undefined) {
       logger.info("The trash is empty.");
       return;
     }
@@ -176,8 +360,13 @@ export async function runTrashListCommand(
         item.purgeAt.toISOString(),
       ])
     );
+    // How many of how many, and the command for the next page where there
+    // is one, as every list from the operation list ends.
+    const shown = `${page.items.length} of ${page.meta.total}.`;
     logger.info(
-      `Page ${page.meta.page} of ${page.meta.totalPages}, ${page.meta.total} in all. Bring one back with \`nextly trash restore <id>\`.`
+      page.next === null
+        ? `${shown} Bring one back with \`nextly trash restore <id>\`.`
+        : `${shown} Next page: \`${nextPageLine(options, page.next)}\``
     );
   });
 }
@@ -230,22 +419,26 @@ interface ListedItem {
   label: string | null;
 }
 
-/** Every trashed item, or every one of `collection`, page by page. */
+/**
+ * Every trashed item the person may see, or every one of `collection`, page
+ * after page by the list's own cursor.
+ */
 async function everyTrashed(
-  nextly: Nextly,
+  { nextly, user }: TrashAsPerson,
   collection: string | undefined
 ): Promise<ListedItem[]> {
   const items: ListedItem[] = [];
-  for (let page = 1; ; page += 1) {
+  for (let after: string | null | undefined; after !== null; ) {
     const listed = await nextly.trash.list({
-      overrideAccess: true,
+      user,
       ...(collection === undefined ? {} : { collection }),
       limit: PAGE_SIZE,
-      page,
+      ...(after === undefined ? {} : { after }),
     });
     items.push(...listed.items);
-    if (page >= listed.meta.totalPages) return items;
+    after = listed.next;
   }
+  return items;
 }
 
 /** A trashed item as a dry run's line names it. */
@@ -260,12 +453,12 @@ function itemTarget(item: ListedItem): string {
  * real run, which names it and writes nothing.
  */
 async function dryRunRestore(
-  nextly: Nextly,
+  trash: TrashAsPerson,
   id: string,
   collection: string | undefined,
   logger: CommandContext["logger"]
 ): Promise<void> {
-  const found = (await everyTrashed(nextly, collection)).filter(
+  const found = (await everyTrashed(trash, collection)).filter(
     item => item.itemId === id
   );
   // Ambiguous only across collections, as the real restore judges it: an
@@ -301,13 +494,16 @@ export async function runTrashRestoreCommand(
 ): Promise<void> {
   const { logger } = context;
   logger.header("Restore a deleted entry");
-  await withNextly(context, async nextly => {
-    if (options.dryRun === true) {
-      await dryRunRestore(nextly, id, options.collection, logger);
+  const dryRun = options.dryRun === true;
+  await withTrashAs(context, "trash restore", dryRun, async trash => {
+    if (dryRun) {
+      await dryRunRestore(trash, id, options.collection, logger);
       return;
     }
-    const { item: result } = await nextly.trash.restore({
-      overrideAccess: true,
+    // The record is read first, as the person may see it; then
+    // `restore-<collection>` is asked, before anything is written.
+    const { item: result } = await trash.nextly.trash.restore({
+      user: trash.user,
       id,
       ...(options.collection === undefined
         ? {}
@@ -346,10 +542,11 @@ export async function runTrashEmptyCommand(
 ): Promise<void> {
   const { logger } = context;
   logger.header("Empty the trash");
-  await withNextly(context, async nextly => {
-    if (options.dryRun === true) {
+  const dryRun = options.dryRun === true;
+  await withTrashAs(context, "trash empty", dryRun, async trash => {
+    if (dryRun) {
       const changes: DryRunChange[] = (
-        await everyTrashed(nextly, options.collection)
+        await everyTrashed(trash, options.collection)
       ).map(item => ({
         action: "remove",
         target: `${itemTarget(item)} for good`,
@@ -359,8 +556,8 @@ export async function runTrashEmptyCommand(
     }
     const {
       item: { removed },
-    } = await nextly.trash.empty({
-      overrideAccess: true,
+    } = await trash.nextly.trash.empty({
+      user: trash.user,
       ...(options.collection === undefined
         ? {}
         : { collection: options.collection }),
@@ -375,14 +572,14 @@ export async function runTrashEmptyCommand(
 
 /** The action of `nextly trash list`, loaded when it runs. */
 export async function trashListAction(
-  options: { collection?: string; limit?: string; page?: string },
+  options: TrashListOptions,
   cmd: Command
 ): Promise<void> {
   const context = createContext(cmd.optsWithGlobals());
   try {
     await runTrashListCommand(options, context);
   } catch (error) {
-    exitWithError(context.logger, error);
+    exitWithError(context.logger, error, exitStatusOf(error));
   }
 }
 
@@ -396,7 +593,7 @@ export async function trashRestoreAction(
   try {
     await runTrashRestoreCommand(id, options, context);
   } catch (error) {
-    exitWithError(context.logger, error);
+    exitWithError(context.logger, error, exitStatusOf(error));
   }
 }
 
@@ -409,6 +606,6 @@ export async function trashEmptyAction(
   try {
     await runTrashEmptyCommand(options, context);
   } catch (error) {
-    exitWithError(context.logger, error);
+    exitWithError(context.logger, error, exitStatusOf(error));
   }
 }

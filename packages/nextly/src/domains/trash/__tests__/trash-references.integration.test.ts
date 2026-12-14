@@ -61,8 +61,18 @@ import {
 import type { WebhookEvent } from "../../webhooks/types";
 import type { CollectionsHandler } from "../../../services/collections-handler";
 import type { CollectionEntryService } from "../../../services/collections/collection-entry-service";
+import type { Logger } from "../../../shared/types";
+import { DynamicCollectionRegistryService } from "../../dynamic-collections/services/dynamic-collection-registry-service";
 
 perLanguageStorageSuite();
+
+/** A logger that says nothing, for the registry a test renames through. */
+const SILENT = {
+  debug: () => {},
+  info: () => {},
+  warn: () => {},
+  error: () => {},
+} as unknown as Logger;
 
 /** A restore's result, unwrapped from its mutation envelope. */
 const restoreOf = async (
@@ -1619,3 +1629,97 @@ describe.each(getConfiguredTestDialects())("many-to-many on %s", dialect => {
     expect(await tagsOf(t, post)).toEqual([tag]);
   });
 });
+
+describe.each(getConfiguredTestDialects())(
+  "a referring collection renamed since, on %s",
+  dialect => {
+    const RTAGS = "trashref_rtags";
+    const RPOSTS = "trashref_rposts";
+    const RENAMED = "trashref_rjournal";
+
+    /**
+     * Two Schema Builder collections, made as development makes them: posts
+     * with a relation to one tag, kept in a column of the post's row; a tag,
+     * and a post pointing at it.
+     */
+    async function pointing() {
+      const t = await createTestNextly({ dialect });
+      current = t;
+      const handler = t.getService(
+        "collectionsHandler" as never
+      ) as unknown as {
+        createCollection(data: Record<string, unknown>): Promise<{
+          success: boolean;
+        }>;
+      };
+      vi.stubEnv("NODE_ENV", "development");
+      try {
+        const made = [
+          await handler.createCollection({
+            name: RTAGS,
+            label: "Tag",
+            fields: [{ name: "label", type: "text" }],
+          }),
+          await handler.createCollection({
+            name: RPOSTS,
+            label: "Post",
+            fields: [
+              {
+                name: "tag",
+                type: "relationship",
+                options: { relationType: "manyToOne", target: RTAGS },
+              },
+            ],
+          }),
+        ];
+        expect(made.map(result => result.success)).toEqual([true, true]);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+      const tag = String(
+        (await t.nextly.create({ collection: RTAGS, data: { label: "kept" } }))
+          .item.id
+      );
+      const post = String(
+        (await t.nextly.create({ collection: RPOSTS, data: { tag } })).item.id
+      );
+      return { t, tag, post };
+    }
+
+    /** The tag `post` points at, read from the collection as it is named now. */
+    async function tagOf(
+      t: TestNextly,
+      collection: string,
+      post: string
+    ): Promise<unknown> {
+      const read = (await t.nextly.findByID({
+        collection,
+        id: post,
+        depth: 0,
+      })) as unknown as { tag?: unknown };
+      const tag = read.tag;
+      return typeof tag === "object" && tag !== null
+        ? String((tag as { id: unknown }).id)
+        : (tag ?? null);
+    }
+
+    it("puts back the reference of a post whose collection was renamed while the tag was in the trash", async () => {
+      const { t, tag, post } = await pointing();
+      await t.nextly.delete({ collection: RTAGS, id: tag });
+      expect(await tagOf(t, RPOSTS, post)).toBeNull();
+
+      // The posts' collection renamed in the Schema Builder: its registry
+      // row keeps its id and its table, and takes the new slug, so the
+      // reference the trash kept is found by that id, not by the slug it had.
+      await new DynamicCollectionRegistryService(
+        t.adapter,
+        SILENT
+      ).updateCollectionMetadata(RPOSTS, { slug: RENAMED });
+
+      expect(await restoreOf(t, { id: tag })).toMatchObject({
+        restored: true,
+      });
+      expect(await tagOf(t, RENAMED, post)).toBe(tag);
+    });
+  }
+);

@@ -1,0 +1,185 @@
+/**
+ * A restore puts a kept value back as it was, even where the field's rules
+ * have changed since so that a write would not take it now, as a select whose
+ * option was removed: a schema change does not ask the rows about such a
+ * rule, so a live entry can hold the same value. The entry comes back as a
+ * draft, and publishing it judges the whole document against the rules as
+ * they are now, so the value is named there and never goes live, as it is
+ * for a live entry that holds it.
+ *
+ * @module domains/trash/__tests__/restore-current-rules.integration.test
+ */
+process.env.NEXTLY_SECRET =
+  process.env.NEXTLY_SECRET ??
+  "test-secret-must-be-at-least-32-characters-long!!";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
+import { defineCollection, select, text } from "../../../config";
+import { NextlyError } from "../../../errors/nextly-error";
+import {
+  createTestNextly,
+  getConfiguredTestDialects,
+  type TestDialect,
+  type TestNextly,
+} from "../../../plugins/test-nextly";
+import { TRASH_TABLE, type TrashedEntry } from "../../../schemas/trash";
+
+perLanguageStorageSuite();
+
+// Integration files share fixed system-table names, so this file keeps its
+// own slug.
+const POSTS = "trashrules_posts";
+/** A value the field's options do not hold, as one removed since would. */
+const RETIRED = "retired";
+
+let current: TestNextly | undefined;
+afterEach(async () => {
+  await current?.destroy();
+  current = undefined;
+});
+
+async function boot(dialect: TestDialect): Promise<TestNextly> {
+  current = await createTestNextly({
+    dialect,
+    collections: [
+      defineCollection({
+        slug: POSTS,
+        status: true,
+        fields: [
+          text({ name: "title" }),
+          select({
+            name: "tone",
+            options: [
+              { label: "Calm", value: "calm" },
+              { label: "Loud", value: "loud" },
+            ],
+          }),
+        ],
+      }),
+    ],
+  });
+  return current;
+}
+
+/**
+ * The entry's own row as the trash kept it, with `tone` set to `value`;
+ * answers the entry's own table, as the trash kept its name.
+ */
+async function keepToneAs(
+  t: TestNextly,
+  id: string,
+  value: string
+): Promise<string> {
+  const [row] = await t.adapter.select<{ id: string; stored: unknown }>(
+    TRASH_TABLE,
+    { where: { and: [{ column: "itemId", op: "=", value: id }] } }
+  );
+  const stored = (
+    typeof row.stored === "string" ? JSON.parse(row.stored) : row.stored
+  ) as TrashedEntry;
+  const [own, ...rest] = stored.tables;
+  const next: TrashedEntry = {
+    ...stored,
+    tables: [
+      // Kept as the trash keeps every value: tagged with how to give it back.
+      {
+        ...own,
+        rows: own.rows.map(kept => ({
+          ...kept,
+          tone: { t: "value", v: value },
+        })),
+      },
+      ...rest,
+    ],
+    document: { ...stored.document, tone: value },
+  };
+  await t.adapter.update(
+    TRASH_TABLE,
+    { stored: next },
+    { and: [{ column: "id", op: "=", value: row.id }] }
+  );
+  return own.table;
+}
+
+/** How a publish of `id` ended: published, or the fields it was refused for. */
+async function publishOf(t: TestNextly, id: string): Promise<unknown> {
+  // The whole entry, over whatever is stored: the test asks about the rules
+  // the document is judged by, not about its version.
+  return t.nextly
+    .publish({
+      collection: POSTS,
+      id,
+      locales: "all",
+      data: { _overwrite: true },
+    })
+    .then(
+      () => "published",
+      (error: unknown) =>
+        NextlyError.is(error)
+          ? {
+              status: error.statusCode,
+              fields: (
+                (
+                  error.publicData as
+                    | { errors?: { path?: string }[] }
+                    | undefined
+                )?.errors ?? []
+              ).map(issue => issue.path),
+            }
+          : error
+    );
+}
+
+describe.each(getConfiguredTestDialects())(
+  "a kept value the field's rules no longer take, on %s",
+  dialect => {
+    it("is restored as a draft, and its publish is refused naming the field, as a live entry's is", async () => {
+      const t = await boot(dialect);
+      const made = await t.nextly.create({
+        collection: POSTS,
+        data: { title: "Kept", tone: "loud", status: "published" },
+      });
+      const id = String(made.item.id);
+      await t.nextly.delete({ collection: POSTS, id });
+      const table = await keepToneAs(t, id, RETIRED);
+
+      const restored = (await t.nextly.trash.restore({ id })).item;
+
+      expect(restored).toMatchObject({ restored: true });
+      const read = (await t.nextly.findByID({
+        collection: POSTS,
+        id,
+        depth: 0,
+        draft: true,
+      } as never)) as unknown as Record<string, unknown>;
+      expect(read).toMatchObject({ status: "draft", tone: RETIRED });
+      expect(await publishOf(t, id)).toEqual({
+        status: 400,
+        fields: ["tone"],
+      });
+
+      // A live entry holding the same value is judged the same way.
+      const live = String(
+        (
+          await t.nextly.create({
+            collection: POSTS,
+            data: { title: "Live", tone: "calm" },
+          })
+        ).item.id
+      );
+      // Written straight to its row, as a removed option leaves a live
+      // entry's value: a schema change does not ask the rows.
+      await t.adapter.update(
+        table,
+        { tone: RETIRED },
+        { and: [{ column: "id", op: "=", value: live }] }
+      );
+      expect(await publishOf(t, live)).toEqual({
+        status: 400,
+        fields: ["tone"],
+      });
+    });
+  }
+);

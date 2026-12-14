@@ -44,12 +44,19 @@ const OWN: Record<string, string[]> = {
       "media orphans",
       "media reindex-usage",
       "media remove-sizes",
+      "trash empty",
+      "trash list",
+      "trash restore",
       "webhooks:prune",
       "workflow:move-stranded",
       "workflow:stranded",
     ].map(name => [
       name,
       [
+        // The trash commands' own refusal, before the local owner rule's.
+        ...(name.startsWith("trash ")
+          ? ["2 refused: a database not on this machine"]
+          : []),
         "2 refused on a database on this machine: no administrator yet, or the person it acts as can no longer act or may not do this",
       ],
     ])
@@ -146,6 +153,9 @@ const MAY_CONNECT = new Set([
   "prune",
   "repair-columns",
   "setup-token",
+  "trash empty",
+  "trash list",
+  "trash restore",
   "users create",
   "users create-admin",
   "users:clear-plaintext-passwords",

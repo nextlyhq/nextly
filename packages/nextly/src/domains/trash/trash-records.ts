@@ -159,17 +159,55 @@ function selectsNothing(selection: TrashSelection): boolean {
   );
 }
 
-/** A page of the trash, newest first, with how many records it holds. */
+/**
+ * A place in the list's order (`trashedAt` newest first, then `id`): the
+ * record a page ended on, which the next page starts after.
+ */
+export interface TrashPosition {
+  trashedAt: Date;
+  id: string;
+}
+
+/**
+ * The records strictly after `position` in the list's order. Spelled as the
+ * two-branch disjunction rather than a row comparison, which is not portable
+ * across the three dialects.
+ */
+function afterPosition(position: TrashPosition): WhereClause {
+  return {
+    or: [
+      { and: [{ column: "trashedAt", op: "<", value: position.trashedAt }] },
+      {
+        and: [
+          { column: "trashedAt", op: "=", value: position.trashedAt },
+          { column: "id", op: ">", value: position.id },
+        ],
+      },
+    ],
+  };
+}
+
+/**
+ * A page of the trash, newest first, with how many records it holds: from
+ * `offset`, or after `after`, the record the page before ended on. The total
+ * counts the whole selection, whichever page this is.
+ */
 export async function listTrash(
   db: Pick<DrizzleAdapter, "select" | "count">,
   selection: TrashSelection,
-  page: { limit: number; offset: number }
+  page: { limit: number; offset: number; after?: TrashPosition }
 ): Promise<{ items: TrashListItem[]; total: number }> {
   if (selectsNothing(selection)) return { items: [], total: 0 };
   const where = whereOf(selection);
+  const rowsWhere =
+    page.after === undefined
+      ? where
+      : where === undefined
+        ? afterPosition(page.after)
+        : { and: [where, afterPosition(page.after)] };
   const rows = await db.select<Record<string, unknown>>(TRASH_TABLE, {
     columns: [...LIST_COLUMNS],
-    ...(where === undefined ? {} : { where }),
+    ...(rowsWhere === undefined ? {} : { where: rowsWhere }),
     orderBy: [
       { column: "trashedAt", direction: "desc" },
       { column: "id", direction: "asc" },

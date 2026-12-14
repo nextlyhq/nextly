@@ -417,44 +417,53 @@ function groupChains(
 }
 
 /**
- * Whether another entry holds `value` in `name` where `place` would put it
- * back: on another row of the entry's table, or on another entry's row in
+ * Whether another use of a field group holds `value` in `name` where `place`
+ * would put it back: the column is unique across every entry's use of the
+ * group, so another row of the group's table, or, on its row per language,
+ * another row in the same language. Named by its path, without its value: a
+ * field inside a group can carry a read rule of its own.
+ */
+async function groupConflictAt(
+  tx: TransactionContext,
+  place: UniquePlace,
+  group: NonNullable<UniquePlace["group"]>,
+  name: string,
+  value: unknown
+): Promise<TrashConflict | undefined> {
+  const notThisRow: NonNullable<WhereClause["and"]> =
+    place.locale === undefined
+      ? [{ column: "id", op: "!=", value: group.key.id }]
+      : [
+          { column: "_locale", op: "=", value: place.locale },
+          {
+            column: COMPANION_PARENT_COLUMN,
+            op: "!=",
+            value: group.key[COMPANION_PARENT_COLUMN],
+          },
+        ];
+  const taken = await valueTaken(tx, place.table, [
+    { column: name, op: "=", value: asParam(value) },
+    ...notThisRow,
+  ]);
+  if (!taken) return undefined;
+  return {
+    field: `${group.path}.${name}`,
+    ...(place.locale === undefined ? {} : { locale: place.locale }),
+  };
+}
+
+/**
+ * Whether another entry holds `value` in `name` on the entry's own table:
+ * another row of it, or, on its rows per language, another entry's row in
  * the same language.
  */
-async function conflictAt(
+async function rowConflictAt(
   tx: TransactionContext,
   place: UniquePlace,
   name: string,
   value: unknown,
   itemId: string
 ): Promise<TrashConflict | undefined> {
-  if (value === undefined || value === null) return undefined;
-  if (place.group !== undefined) {
-    // Another row of the group's table: the column is unique across every
-    // entry's use of the group. Named by its path, without its value: a
-    // field inside a group can carry a read rule of its own.
-    // On its row per language, in the same language on another row.
-    const notThisRow: NonNullable<WhereClause["and"]> =
-      place.locale === undefined
-        ? [{ column: "id", op: "!=", value: place.group.key.id }]
-        : [
-            { column: "_locale", op: "=", value: place.locale },
-            {
-              column: COMPANION_PARENT_COLUMN,
-              op: "!=",
-              value: place.group.key[COMPANION_PARENT_COLUMN],
-            },
-          ];
-    const taken = await valueTaken(tx, place.table, [
-      { column: name, op: "=", value: asParam(value) },
-      ...notThisRow,
-    ]);
-    if (!taken) return undefined;
-    return {
-      field: `${place.group.path}.${name}`,
-      ...(place.locale === undefined ? {} : { locale: place.locale }),
-    };
-  }
   const where: NonNullable<WhereClause["and"]> =
     place.locale === undefined
       ? [
@@ -470,6 +479,24 @@ async function conflictAt(
   return place.locale === undefined
     ? { field: name, value }
     : { field: name, value, locale: place.locale };
+}
+
+/**
+ * Whether another entry holds `value` in `name` where `place` would put it
+ * back: in a field group's rows (`groupConflictAt`), or on the entry's own
+ * table (`rowConflictAt`). Nothing held is never taken.
+ */
+async function conflictAt(
+  tx: TransactionContext,
+  place: UniquePlace,
+  name: string,
+  value: unknown,
+  itemId: string
+): Promise<TrashConflict | undefined> {
+  if (value === undefined || value === null) return undefined;
+  return place.group === undefined
+    ? rowConflictAt(tx, place, name, value, itemId)
+    : groupConflictAt(tx, place, place.group, name, value);
 }
 
 /**

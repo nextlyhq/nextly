@@ -65,6 +65,8 @@ interface RegistryRow {
   slug: string;
   tableName: string;
   fields: unknown;
+  /** The registry id of a collection or Single; a field group has none here. */
+  id?: unknown;
 }
 
 /** A registry row's stored fields, from either form a driver returns. */
@@ -125,7 +127,7 @@ async function entitiesOn(
   const entities: RegistryRow[] = [];
   for (const registry of REGISTRIES) {
     const rows = await tx.select<Omit<RegistryRow, "kind">>(registry.table, {
-      columns: ["slug", "tableName", "fields"],
+      columns: ["id", "slug", "tableName", "fields"],
     });
     for (const row of rows) entities.push({ ...row, kind: registry.kind });
   }
@@ -137,7 +139,14 @@ async function entitiesOn(
 
 /** Where a kept reference came from: the entity and its field. */
 function sourceOf(source: RegistryRow, field: string): IncomingSource {
-  return { kind: source.kind, slug: source.slug, field };
+  return {
+    kind: source.kind,
+    slug: source.slug,
+    field,
+    // Kept so a restore finds the entity again after a rename, which keeps
+    // its id and moves its slug.
+    ...(typeof source.id === "string" ? { id: source.id } : {}),
+  };
 }
 
 /** The junction rows from other entries of `source` to the entry. */

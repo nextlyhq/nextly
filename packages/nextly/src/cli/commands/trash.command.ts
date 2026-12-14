@@ -9,6 +9,7 @@ import type { Command } from "commander";
 import { withDryRun } from "../dry-run";
 import { DATABASE_LINE, declareFirstLine } from "../first-line";
 import { lazyAction } from "../lazy-action";
+import { FLAG_HELP } from "../render/flags";
 
 /** Register the `nextly trash` command group. */
 export function registerTrashCommand(program: Command): void {
@@ -25,8 +26,10 @@ export function registerTrashCommand(program: Command): void {
         "List deleted entries, newest first, with who deleted each and when"
       )
       .option("--collection <slug>", "Only this collection's entries")
-      .option("--limit <n>", "At most this many (1 to 100)", "25")
-      .option("--page <n>", "This page of the list", "1")
+      // A page of 20 and a cursor to the next, as every list from the
+      // operation list pages, in the same flags' words.
+      .option("--limit <n>", `${FLAG_HELP.limit} (1 to 100)`, "20")
+      .option("--after <cursor>", FLAG_HELP.after)
       .action(
         lazyAction(async () => (await import("./trash")).trashListAction)
       ),

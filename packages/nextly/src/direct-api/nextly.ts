@@ -349,14 +349,14 @@ export class Nextly implements NextlyContext {
   public readonly versions: VersionsNamespace;
   /** A subject's content events: a document's or a release's. */
   public readonly contentEvents: ContentEventsNamespace;
-  /** @experimental Deleted entries: list, restore, empty. */
-  public readonly trash: TrashNamespace;
   /** Review state under a workflow: read it, take steps, assign, what waits. */
   public readonly workflows: WorkflowsNamespace;
   /** @experimental Recognising a plugin's kind of signed-in person. */
   public readonly principals: NextlyPrincipals;
   /** @experimental A collection's private files: the checked download. */
   public readonly files: FilesNamespace;
+  /** @experimental Deleted entries: list, restore, empty. */
+  public readonly trash: TrashNamespace;
 
   /**
    * Create a new Nextly instance.

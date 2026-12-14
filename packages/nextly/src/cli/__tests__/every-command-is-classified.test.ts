@@ -53,6 +53,9 @@ describe("the local owner rule's classification", () => {
         "media orphans",
         "media reindex-usage",
         "media remove-sizes",
+        "trash empty",
+        "trash list",
+        "trash restore",
         "webhooks:prune",
         "workflow:move-stranded",
         "workflow:stranded",
@@ -75,17 +78,17 @@ describe("the local owner rule's classification", () => {
   });
 
   it("takes a command it does not know to need a person", () => {
-    expect(kindOf("trash restore")).toBe("person");
+    expect(kindOf("reports export")).toBe("person");
   });
 
   it("says what each command acting as a person needs it to hold, and nothing of setup work", () => {
     expect(Object.keys(COMMAND_NEEDS).sort()).toEqual(
       paths.filter(name => kindOf(name) === "person").sort()
     );
-    // A command that deletes or rewrites data needs a permission of its own; the workflow
-    // commands judge each collection and Single themselves.
+    // A command that deletes or rewrites data needs a permission of its own; the workflow and
+    // trash commands judge each collection and Single themselves.
     for (const [name, needs] of Object.entries(COMMAND_NEEDS)) {
-      if (name.startsWith("workflow:")) continue;
+      if (name.startsWith("workflow:") || name.startsWith("trash ")) continue;
       expect(needs({ collection: "posts" }, {}), name).not.toEqual([]);
     }
   });

@@ -96,10 +96,16 @@ A restore that meets a taken value answers **200** with `item: { restored: false
 ## CLI
 
 ```bash
-nextly trash list [--collection posts] [--limit 25] [--page 1]
+nextly trash list [--collection posts] [--limit 20] [--after <cursor>]
 nextly trash restore <id> [--collection posts] [--dry-run]
 nextly trash empty [--collection posts] [--dry-run]
 ```
+
+The commands run against a database on your machine, as the person `nextly whoami` names, with the same permissions the admin and REST check:
+
+- `list` shows only the collections whose deleted entries that person may read, 20 at a time. When there are more, its last line prints the command for the next page, with `--after <cursor>`.
+- `restore` needs `restore-<collection>`, and `empty` needs `empty-<collection>`. Without it, the command names the permission, changes nothing, and ends with exit code 2.
+- A database that is not on your machine is refused with exit code 2 before anything is read. Use the admin or REST for a live site's trash.
 
 `restore` needs `--collection` only where two collections each have a trashed entry with that id.
 

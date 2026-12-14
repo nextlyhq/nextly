@@ -16,6 +16,7 @@
  * @module domains/trash/trash-service
  */
 import type { WhereClause } from "@nextlyhq/adapter-drizzle/types";
+import { z } from "zod";
 
 import type { AuthenticatedScope } from "../../auth/authenticated-scope";
 import {
@@ -37,7 +38,7 @@ import { permissionSlug } from "../../schemas/_zod/rbac";
 import { STORAGE_FORMAT } from "../../schemas/storage-format";
 import {
   TRASH_TABLE,
-  type IncomingSourceKind,
+  type IncomingSource,
   type KeptIncoming,
 } from "../../schemas/trash";
 import { readableSlugAllowlist } from "../../services/lib/readable-slug-allowlist";
@@ -62,6 +63,7 @@ import {
   readTrashRecord,
   removeFromTrash,
   type TrashListItem,
+  type TrashPosition,
   type TrashRecord,
   type TrashSelection,
 } from "./trash-records";
@@ -88,8 +90,56 @@ export interface TrashListQuery {
   collection?: string;
   /** 1 to 100; 25 when left out. */
   limit?: number;
-  /** From 1; 1 when left out. */
+  /** From 1; 1 when left out. Not read where `after` is given. */
   page?: number;
+  /**
+   * The cursor a page before gave as its `next`: this page starts after the
+   * record that page ended on, so a record trashed or removed between the two
+   * pages neither repeats one nor skips one.
+   */
+  after?: string;
+}
+
+/** A cursor as `trashCursorOf` writes it: the record's trash time and id. */
+const TrashCursor = z.tuple([z.string().datetime(), z.string().min(1)]);
+
+/**
+ * The cursor naming where a page that ended on `item` stops: opaque to its
+ * caller, who hands it back as `after`. It carries the record's place in the
+ * list's order, not a count, so it stays right as the trash changes.
+ */
+function trashCursorOf(item: Pick<TrashListItem, "trashedAt" | "id">): string {
+  return Buffer.from(
+    JSON.stringify([item.trashedAt.toISOString(), item.id])
+  ).toString("base64url");
+}
+
+/**
+ * The place `cursor` names, parsed rather than trusted; one this list did
+ * not write is refused naming `after`.
+ */
+function positionOfCursor(cursor: string): TrashPosition {
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
+  } catch {
+    decoded = undefined;
+  }
+  const parsed = TrashCursor.safeParse(decoded);
+  if (!parsed.success) {
+    throw NextlyError.validation({
+      errors: [
+        {
+          path: "after",
+          code: "invalid",
+          message:
+            "`after` takes the cursor a page of the trash gave for its next page.",
+        },
+      ],
+    });
+  }
+  const [trashedAt, id] = parsed.data;
+  return { trashedAt: new Date(trashedAt), id };
 }
 
 const DEFAULT_PAGE_SIZE = 25;
@@ -225,20 +275,36 @@ export async function listTrashFor(
   total: number;
   page: number;
   limit: number;
+  /** The cursor of the next page, to hand back as `after`; null on the last. */
+  next: string | null;
 }> {
   await requireTrash();
   const limit = Math.min(
     Math.max(Math.trunc(query.limit ?? DEFAULT_PAGE_SIZE), 1),
     MAX_PAGE_SIZE
   );
-  const page = Math.max(Math.trunc(query.page ?? 1), 1);
+  // Read before anything else: a cursor this list did not write is refused
+  // whoever asks.
+  const after =
+    query.after === undefined ? undefined : positionOfCursor(query.after);
+  const page =
+    after === undefined ? Math.max(Math.trunc(query.page ?? 1), 1) : 1;
   const collections = await visibleCollections(caller, query.collection);
-  const { items, total } = await listTrash(
+  // One record past the page, read to know whether another page follows.
+  const { items: read, total } = await listTrash(
     adapter(),
     await ofCollectionsNow(caller, collections),
-    { limit, offset: (page - 1) * limit }
+    {
+      limit: limit + 1,
+      offset: after === undefined ? (page - 1) * limit : 0,
+      ...(after === undefined ? {} : { after }),
+    }
   );
-  return { items, total, page, limit };
+  const items = read.slice(0, limit);
+  const last = items.at(-1);
+  const next =
+    read.length > limit && last !== undefined ? trashCursorOf(last) : null;
+  return { items, total, page, limit, next };
 }
 
 /** The collection `slug` as a restore reads it now; undefined where gone. */
@@ -457,28 +523,7 @@ async function invalidateTouchedSources(
   try {
     const intents: RevalidationIntent[] = [];
     for (const source of await touchedSources(incoming)) {
-      if (source.kind === "single") {
-        const record = await getService(
-          "singleRegistryService"
-        ).getSingleBySlug(source.slug);
-        const intent = buildSingleRevalidationIntent(
-          source.slug,
-          readRevalidateConfig(record ?? {})
-        );
-        if (intent !== undefined) intents.push(intent);
-        continue;
-      }
-      const record = await getService(
-        "collectionRegistryService"
-      ).getCollectionBySlug(source.slug);
-      for (const id of new Set(source.ids)) {
-        const intent = buildEntryRevalidationIntent(
-          source.slug,
-          readRevalidateConfig(record ?? {}),
-          { id }
-        );
-        if (intent !== undefined) intents.push(intent);
-      }
+      intents.push(...(await intentsOf(source)));
     }
     if (intents.length === 0) return;
     await getService("collectionsHandler")
@@ -487,6 +532,32 @@ async function invalidateTouchedSources(
   } catch {
     // Best-effort, as the restored entry's own invalidation is.
   }
+}
+
+/**
+ * The invalidations of one entity a restore wrote a reference back into, as
+ * its own write would make them: a Single as a whole, a collection's entries
+ * each by id. None where it opted out of revalidation.
+ */
+async function intentsOf(source: TouchedSource): Promise<RevalidationIntent[]> {
+  if (source.kind === "single") {
+    const record = await getService("singleRegistryService").getSingleBySlug(
+      source.slug
+    );
+    const intent = buildSingleRevalidationIntent(
+      source.slug,
+      readRevalidateConfig(record ?? {})
+    );
+    return intent === undefined ? [] : [intent];
+  }
+  const record = await getService(
+    "collectionRegistryService"
+  ).getCollectionBySlug(source.slug);
+  const config = readRevalidateConfig(record ?? {});
+  return [...new Set(source.ids)].flatMap(id => {
+    const intent = buildEntryRevalidationIntent(source.slug, config, { id });
+    return intent === undefined ? [] : [intent];
+  });
 }
 
 /**
@@ -552,20 +623,45 @@ async function fieldGroups(): Promise<
   }));
 }
 
-/** A collection's, Single's or field group's fields, as its registry holds them now. */
+/**
+ * The registry record of the entity a kept reference came from, as its
+ * registry holds it now. A collection or Single is found by the registry id
+ * the reference kept, where it kept one: a rename since moves the slug and
+ * keeps the id, and a collection made again under the slug has another id.
+ * A field group, and a reference kept without an id, are found by slug.
+ */
+async function sourceRecordOf(
+  source: IncomingSource
+): Promise<{ fields?: RestoreCollection["fields"] | null } | undefined> {
+  if (source.kind === "collection") {
+    const registry = getService("collectionRegistryService");
+    return source.id === undefined
+      ? ((await registry.getCollectionBySlug(source.slug)) ?? undefined)
+      : (await registry.getAllCollections()).find(
+          record => record.id === source.id
+        );
+  }
+  if (source.kind === "single") {
+    const registry = getService("singleRegistryService");
+    return source.id === undefined
+      ? ((await registry.getSingleBySlug(source.slug)) ?? undefined)
+      : (await registry.getAllSingles()).find(
+          record => record.id === source.id
+        );
+  }
+  return (
+    (await getService("fieldGroupRegistryService").getComponentBySlug(
+      source.slug
+    )) ?? undefined
+  );
+}
+
+/** A kept reference's source entity's fields, as its registry holds them now. */
 async function entityFieldsOf(
-  kind: IncomingSourceKind,
-  slug: string
+  source: IncomingSource
 ): Promise<RestoreCollection["fields"] | undefined> {
-  const record =
-    kind === "collection"
-      ? await getService("collectionRegistryService").getCollectionBySlug(slug)
-      : kind === "single"
-        ? await getService("singleRegistryService").getSingleBySlug(slug)
-        : await getService("fieldGroupRegistryService").getComponentBySlug(
-            slug
-          );
-  return record === null ? undefined : (record.fields ?? []);
+  const record = await sourceRecordOf(source);
+  return record === undefined ? undefined : (record.fields ?? []);
 }
 
 /** What a restore names: a trash record, or a trashed entry by its id. */
@@ -617,46 +713,67 @@ async function recordFor(
     caller,
     "collection" in ref ? ref.collection : undefined
   );
-  if ("trashId" in ref) {
-    const record = await readTrashRecord(adapter(), ref.trashId);
-    if (
-      record !== undefined &&
-      (visible === undefined ||
-        (visible.includes(record.scopeSlug) &&
-          (caller.overrideAccess === true ||
-            (await keptByCollectionNow(record)))))
-    ) {
-      return record;
-    }
-  } else {
-    const selection = {
-      itemIds: [ref.itemId],
-      ...(await ofCollectionsNow(caller, visible)),
-    };
-    // Every collection holding a trashed entry of this id, however many
-    // times one of them trashed it: two collections make it ambiguous.
-    const kinds = await collectionsHoldingItem(adapter(), selection);
-    if (kinds.size > 1) {
-      throw NextlyError.validation({
-        errors: [
-          {
-            path: "collection",
-            code: "ambiguous",
-            message: `More than one collection has a trashed entry "${ref.itemId}"; name the collection.`,
-          },
-        ],
-        logContext: { itemId: ref.itemId },
-      });
-    }
-    const { items } = await listTrash(adapter(), selection, {
-      limit: 1,
-      offset: 0,
-    });
-    if (items[0] !== undefined) return items[0];
-  }
+  const record =
+    "trashId" in ref
+      ? await recordByTrashId(caller, visible, ref.trashId)
+      : await latestRecordOfItem(caller, visible, ref);
+  if (record !== undefined) return record;
   throw NextlyError.notFound({
     logContext: { ref, reason: "trash-item-not-found" },
   });
+}
+
+/**
+ * The trash record `trashId`, where it is one of `visible`'s collections and
+ * was trashed by the collection its slug names now; undefined otherwise.
+ * Trusted server code (`visible` undefined) sees every record.
+ */
+async function recordByTrashId(
+  caller: TrashCaller,
+  visible: readonly string[] | undefined,
+  trashId: string
+): Promise<TrashListItem | undefined> {
+  const record = await readTrashRecord(adapter(), trashId);
+  if (record === undefined || visible === undefined) return record;
+  if (!visible.includes(record.scopeSlug)) return undefined;
+  if (caller.overrideAccess === true) return record;
+  return (await keptByCollectionNow(record)) ? record : undefined;
+}
+
+/**
+ * The latest trash record of the entry `ref` names, in `visible`'s
+ * collections as they are now. An id trashed by two collections is refused
+ * as ambiguous until the call names one.
+ */
+async function latestRecordOfItem(
+  caller: TrashCaller,
+  visible: readonly string[] | undefined,
+  ref: { itemId: string }
+): Promise<TrashListItem | undefined> {
+  const selection = {
+    itemIds: [ref.itemId],
+    ...(await ofCollectionsNow(caller, visible)),
+  };
+  // Every collection holding a trashed entry of this id, however many
+  // times one of them trashed it: two collections make it ambiguous.
+  const kinds = await collectionsHoldingItem(adapter(), selection);
+  if (kinds.size > 1) {
+    throw NextlyError.validation({
+      errors: [
+        {
+          path: "collection",
+          code: "ambiguous",
+          message: `More than one collection has a trashed entry "${ref.itemId}"; name the collection.`,
+        },
+      ],
+      logContext: { itemId: ref.itemId },
+    });
+  }
+  const { items } = await listTrash(adapter(), selection, {
+    limit: 1,
+    offset: 0,
+  });
+  return items[0];
 }
 
 /**
@@ -708,6 +825,12 @@ export async function restoreFor(
   const record = await recordFor(caller, ref);
   if (!(await holds(caller, RESTORE_ACTION, record.scopeSlug))) {
     throw NextlyError.forbidden({
+      // The caller may read this deleted entry, so naming what they lack
+      // tells them nothing they may not know.
+      publicData: {
+        reason: "no-permission",
+        permission: permissionSlug(RESTORE_ACTION, record.scopeSlug),
+      },
       logContext: {
         reason: "restore-not-granted",
         collection: record.scopeSlug,
@@ -814,6 +937,12 @@ async function collectionsToEmpty(
     });
   }
   throw NextlyError.forbidden({
+    // The caller may see this collection's trash, so naming what they lack
+    // tells them nothing they may not know.
+    publicData: {
+      reason: "no-permission",
+      permission: permissionSlug(EMPTY_ACTION, named),
+    },
     logContext: { reason: "empty-not-granted", collection: named },
   });
 }

@@ -89,6 +89,13 @@ export interface IncomingSource {
   kind: IncomingSourceKind;
   slug: string;
   field: string;
+  /**
+   * The collection's or Single's registry id. A restore finds the entity by
+   * it, so a rename since the delete, which keeps the id and moves the slug,
+   * still finds it. Absent for a field group, and on a reference kept before
+   * it was recorded, where the slug finds it.
+   */
+  id?: string;
 }
 
 /**
