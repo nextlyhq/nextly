@@ -24,7 +24,10 @@ import {
   select,
   text,
 } from "../../../config";
+import { superAdminUser } from "../../../__tests__/fixtures/permission-holders";
 import { NextlyError } from "../../../errors/nextly-error";
+import type { CollectionEntryService } from "../../../services/collections/collection-entry-service";
+import type { CollectionsHandler } from "../../../services/collections-handler";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -33,6 +36,8 @@ import {
 } from "../../../plugins/test-nextly";
 
 let current: TestNextly | undefined;
+/** Run once by the next save of a race, between its gate and its write. */
+let racedBy: (() => Promise<unknown>) | null = null;
 
 afterEach(async () => {
   await current?.destroy();
@@ -77,6 +82,36 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
         slug: "guides",
         status: true,
         fields: requiredFields(),
+      }),
+      // Written in a caller's transaction, by a super admin, so the batch
+      // writes are judged on the content rules alone.
+      defineCollection({
+        slug: "batches",
+        status: true,
+        fields: [
+          text({ name: "title" }),
+          text({ name: "summary", required: true }),
+        ],
+      }),
+      // A hook that lets another write run between a save's gate and its
+      // transaction, as a concurrent request would.
+      defineCollection({
+        slug: "racers",
+        status: true,
+        hooks: {
+          beforeChange: [
+            async ({ data }: { data?: Record<string, unknown> }) => {
+              const race = racedBy;
+              racedBy = null;
+              if (race) await race();
+              return data;
+            },
+          ],
+        },
+        fields: [
+          text({ name: "title" }),
+          text({ name: "summary", required: true }),
+        ],
       }),
       // A hook that publishes every create: the draft the gate judged goes
       // live in the same write.
@@ -319,6 +354,83 @@ describe.each(getConfiguredTestDialects())(
       expect(notice.status).toBe("published");
     });
 
+    it("refuses a draft's save that the entry's publishing overtook, keeping the live entry whole", async () => {
+      const t = await boot(dialect);
+      const racer = (
+        await t.nextly.create({
+          collection: "racers",
+          data: { title: "Racer", summary: "Complete" },
+          overrideAccess: true,
+        })
+      ).item as { id: string };
+      // Published by another write after this save's gate judged a draft.
+      racedBy = () =>
+        t.nextly.update({
+          collection: "racers",
+          id: racer.id,
+          data: { status: "published", _overwrite: true },
+          overrideAccess: true,
+        });
+      await expect(
+        t.nextly.update({
+          collection: "racers",
+          id: racer.id,
+          data: { summary: "", _overwrite: true },
+          overrideAccess: true,
+        })
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(racedBy).toBeNull();
+      expect(
+        await t.nextly.findByID({
+          collection: "racers",
+          id: racer.id,
+          overrideAccess: true,
+        })
+      ).toMatchObject({ status: "published", summary: "Complete" });
+    });
+
+    it("judges a write inside a caller's transaction the same way", async () => {
+      const t = await boot(dialect);
+      const entries = (
+        t.getService("collectionsHandler") as CollectionsHandler
+      ).getEntryService() as CollectionEntryService;
+      const caller = {
+        collectionName: "batches",
+        user: { id: await superAdminUser(t, "writer") },
+      };
+
+      const created = await t.adapter.transaction(tx =>
+        entries.createEntriesInTransaction(tx, caller, [{ title: "Draft" }])
+      );
+      expect(created, JSON.stringify(created.errors)).toMatchObject({
+        successful: 1,
+        failed: 0,
+      });
+      const id = created.ids[0];
+
+      const cleared = await t.adapter.transaction(tx =>
+        entries.updateEntriesInTransaction(tx, caller, [
+          { id, data: { summary: "", _overwrite: true } },
+        ])
+      );
+      expect(cleared).toMatchObject({ successful: 1, failed: 0 });
+
+      const published = await t.adapter.transaction(tx =>
+        entries.updateEntriesInTransaction(tx, caller, [
+          { id, data: { status: "published", _overwrite: true } },
+        ])
+      );
+      expect(published).toMatchObject({ successful: 0, failed: 1 });
+      expect(published.errors[0]).toMatchObject({ code: "VALIDATION_ERROR" });
+
+      const live = await t.adapter.transaction(tx =>
+        entries.createEntriesInTransaction(tx, caller, [
+          { title: "Live", status: "published" },
+        ])
+      );
+      expect(live).toMatchObject({ successful: 0, failed: 1 });
+    });
+
     it("still refuses a draft's wrong type, failed pattern and duplicate unique value", async () => {
       const t = await boot(dialect);
       expect(
@@ -348,6 +460,13 @@ describe.each(getConfiguredTestDialects())(
           overrideAccess: true,
         })
       ).rejects.toBeInstanceOf(NextlyError);
+      // Refused, not stored: the one draft holding the value is the first.
+      const holding = await t.nextly.find({
+        collection: "guides",
+        where: { code: { equals: "ONE" } },
+        overrideAccess: true,
+      });
+      expect(holding.items.map(item => item.title)).toEqual(["First"]);
     });
 
     it("refuses an empty required field on every save of a collection without drafts", async () => {

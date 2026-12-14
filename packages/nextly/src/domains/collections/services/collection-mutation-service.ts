@@ -1938,6 +1938,27 @@ export function relationsGoingLive(args: {
 }
 
 /**
+ * Refuse a save the gate judged as a draft's when the row, read under its lock,
+ * has gone live since: the gate let `required` wait for publishing, and the
+ * entry was published by another write in between, so this save would change
+ * a live entry unjudged by `required`. Saved again, it is judged as a save of
+ * a live entry.
+ */
+function refuseIfWentLive(judgedAsDraft: boolean, lockedRow: unknown): void {
+  if (!judgedAsDraft) return;
+  const status =
+    typeof lockedRow === "object" && lockedRow !== null
+      ? (lockedRow as { status?: unknown }).status
+      : undefined;
+  if (status !== "published") return;
+  throw NextlyError.conflict({
+    reason: "state",
+    message:
+      "This entry was published while your changes were being saved. Save them again.",
+  });
+}
+
+/**
  * Whether a judgement lets `required` wait for publishing: the write keeps a
  * draft (`EntryValidationArgs.draft`) and the document is not going live.
  */
@@ -19249,6 +19270,19 @@ export class CollectionMutationService extends BaseService {
         return sent;
       });
 
+      // An entry that is a draft, and stays one, may be saved with a required
+      // field emptied; a write that publishes is judged whole as it goes live,
+      // below, and the row is read again under its lock (`refuseIfWentLive`).
+      const updatesDraft = await this.writeKeepsDraft(
+        collection,
+        finalData.status,
+        () =>
+          this.storedLiveStatus(
+            params.collectionName,
+            params.entryId,
+            existingEntry as Record<string, unknown>
+          )
+      );
       {
         // i18n M5b: on update only fields present in the patch are checked (required cannot be
         // blanked). `required` on a localized field is enforced only for the default-locale write;
@@ -19270,16 +19304,7 @@ export class CollectionMutationService extends BaseService {
             : { writeLocale: params.locale }),
           id: params.entryId,
           storedProvenancePaths: storedPaths,
-          // An entry that is a draft, and stays one, may be saved with a
-          // required field emptied; a write that publishes is judged whole
-          // as it goes live, below.
-          draft: await this.writeKeepsDraft(collection, finalData.status, () =>
-            this.storedLiveStatus(
-              params.collectionName,
-              params.entryId,
-              existingEntry as Record<string, unknown>
-            )
-          ),
+          draft: updatesDraft,
         });
       }
 
@@ -19982,6 +20007,8 @@ export class CollectionMutationService extends BaseService {
               writeFilters
             )
           );
+          // A draft's save that the entry's publishing overtook.
+          refuseIfWentLive(updatesDraft, preUpdateRow);
           // The publish gate's verdict on a save that names a status, on this transaction now the
           // entry is locked: judged on the status its hooks left, of what is live as this lock reads
           // it. A part held back refuses the save before anything is written; what the verdict
