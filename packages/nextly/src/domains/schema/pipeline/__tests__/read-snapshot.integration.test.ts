@@ -79,15 +79,20 @@ describe.each(LOCK_DIALECTS)("inReadSnapshot on %s", dialect => {
   it.skipIf(dialect === "sqlite")(
     "is repeatable read and read only, and a write in it is refused",
     async () => {
-      const [mode] = await inReadSnapshot(reader, reads =>
-        dialect === "postgresql"
-          ? reads.queryStatement<{ level: string; ro: string }>(
-              sql`SELECT current_setting('transaction_isolation') AS ${sql.identifier("level")}, current_setting('transaction_read_only') AS ${sql.identifier("ro")}`
-            )
-          : reads.queryStatement<{ level: string; ro: unknown }>(
-              sql`SELECT @@transaction_isolation AS ${sql.identifier("level")}, @@transaction_read_only AS ${sql.identifier("ro")}`
-            )
-      );
+      // The open transaction's own isolation and access mode. MySQL's `@@transaction_*` variables
+      // are the session's, which `SET TRANSACTION` for the next transaction leaves as they were, so
+      // there InnoDB's record of the running transaction is asked, once a read has started it.
+      const [mode] = await inReadSnapshot(reader, async reads => {
+        if (dialect === "postgresql") {
+          return reads.queryStatement<{ level: string; ro: string }>(
+            sql`SELECT current_setting('transaction_isolation') AS ${sql.identifier("level")}, current_setting('transaction_read_only') AS ${sql.identifier("ro")}`
+          );
+        }
+        await count(reads, `${T}_rows`);
+        return reads.queryStatement<{ level: string; ro: unknown }>(
+          sql`SELECT trx_isolation_level AS ${sql.identifier("level")}, trx_is_read_only AS ${sql.identifier("ro")} FROM information_schema.innodb_trx WHERE trx_mysql_thread_id = CONNECTION_ID()`
+        );
+      });
       // The write in a snapshot of its own: PostgreSQL ends a transaction a statement failed in
       // with a rollback, so the snapshot itself then fails too, carrying the write's refusal.
       let refused: unknown;

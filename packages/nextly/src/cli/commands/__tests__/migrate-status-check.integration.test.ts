@@ -55,7 +55,7 @@ import { _resetEnvCache } from "../../../shared/lib/env";
 import type { CommandContext } from "../../program";
 import { createLogger } from "../../utils/logger";
 import { migrateCore } from "../migrate";
-import { runMigrateStatus } from "../migrate-status";
+import { migrateStatusAction, runMigrateStatus } from "../migrate-status";
 import { recordRollbackFailed } from "../plugin-module-rollback";
 
 /** The configuration the loader hands the command: the migrations folder alone. */
@@ -164,8 +164,11 @@ describe.each(LOCK_DIALECTS)("migrate:status --check on %s", dialect => {
     });
   }
 
-  /** `nextly migrate:status --check`, as the CLI runs it, against this database. */
-  async function check(): Promise<Checked> {
+  /**
+   * `nextly migrate:status --check` against this database: its core, or, with `"command"`, the
+   * whole command, whose action ends an error the core throws as the CLI does.
+   */
+  async function check(how: "core" | "command" = "core"): Promise<Checked> {
     const said: string[] = [];
     const capture = (message: unknown) => {
       said.push(String(message));
@@ -192,7 +195,15 @@ describe.each(LOCK_DIALECTS)("migrate:status --check on %s", dialect => {
     });
     const started = Date.now();
     try {
-      await runMigrateStatus({ check: true, cwd: migrationsDir }, context);
+      if (how === "command") {
+        // The command reads its global options (here, only the folder it runs in) from Commander.
+        const command = {
+          optsWithGlobals: () => ({ cwd: migrationsDir }),
+        } as unknown as Parameters<typeof migrateStatusAction>[1];
+        await migrateStatusAction({ check: true }, command);
+      } else {
+        await runMigrateStatus({ check: true, cwd: migrationsDir }, context);
+      }
       return {
         code: Number(process.exitCode ?? 0),
         said: said.join("\n"),
@@ -494,15 +505,17 @@ describe.each(LOCK_DIALECTS)("migrate:status --check on %s", dialect => {
           }
           return marks.call(this);
         });
+      // As the CLI runs it: the read's failure ends the command, which is the action's to end.
       let checked: Checked;
       try {
-        checked = await check();
+        checked = await check("command");
       } finally {
         firstLedgerRead.mockRestore();
       }
 
       expect(rebuilt).toBe(true);
       expect(checked.code).toBe(1);
+      expect(checked.said).toContain("Table definition has changed");
       expect(checked.said).not.toContain(
         "Every migration in the folder is applied here"
       );
