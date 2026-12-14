@@ -37,6 +37,10 @@ import {
   fieldGroupSlugList,
   isFieldGroupFieldType,
 } from "../../field-groups/storage/field-group-field-type";
+import {
+  numberFieldStoresFractions,
+  relationStorageShape,
+} from "../../schema/services/field-column-descriptor";
 
 /** A schema as an archive's schema part describes it. */
 export type DescribedSchema = z.infer<typeof schemaPartSchema>;
@@ -64,6 +68,12 @@ export interface SchemaGap {
    * and the target's does not, whose instances the target would drop.
    */
   readonly fieldGroups?: readonly string[];
+  /**
+   * For a relationship or upload both have: the collections the copy's
+   * points at and the target's does not, whose references the target
+   * cannot hold.
+   */
+  readonly collections?: readonly string[];
   /**
    * For a field both have holding one value on one side and many on the
    * other (`hasMany`, a repeatable field group): each side's. A value of one
@@ -112,8 +122,32 @@ interface FieldShape {
   readonly fieldGroups: readonly string[];
   /** Whether it holds a list: `hasMany`, or a repeatable field group. */
   readonly cardinality: Cardinality;
-  /** A number field stored as an exact decimal, which may hold fractions. */
-  readonly decimal: boolean;
+  /** A number field whose storage holds fractions (a decimal, a float). */
+  readonly fractions: boolean;
+  /** How a relationship's or upload's column stores it; else `undefined`. */
+  readonly relation: RelationShape | undefined;
+  /** The collections a relationship or upload points at. */
+  readonly relationTo: readonly string[];
+}
+
+/** How a relation column stores its value, as the column descriptor says. */
+type RelationShape = NonNullable<ReturnType<typeof relationStorageShape>>;
+
+/** Each relation shape in words, for a refusal. */
+const RELATION_SHAPES: Readonly<Record<RelationShape, string>> = {
+  one: "relation holding one id",
+  list: "relation holding a list of ids",
+  targets: "relation holding a reference to one of several collections",
+  targetList: "relation holding a list of references to several collections",
+};
+
+/** The collections a relation points at, one or several. */
+function relationTargets(value: Record<string, unknown>): string[] {
+  const to = value.relationTo;
+  if (typeof to === "string") return [to];
+  return Array.isArray(to)
+    ? to.filter((each): each is string => typeof each === "string")
+    : [];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -139,7 +173,11 @@ function shapeOf(value: unknown): FieldShape | undefined {
     fieldGroups: ofFieldGroups ? fieldGroupSlugList(value) : [],
     cardinality:
       value.hasMany === true || value.repeatable === true ? "many" : "one",
-    decimal: value.type === "number" && value.dbType === "decimal",
+    // Both answered by the column descriptor, which builds the column from
+    // the same declaration, so this check and the column cannot disagree.
+    fractions: value.type === "number" && numberFieldStoresFractions(value),
+    relation: relationStorageShape(value),
+    relationTo: relationTargets(value),
   };
 }
 
@@ -183,16 +221,30 @@ function fieldMismatch(
   if (own.type !== field.type) {
     return { types: { copy: field.type, target: own.type } };
   }
-  // A decimal holds fractions a whole-number field refuses; a whole number
-  // fits a decimal, so only that way round is a gap.
-  if (field.decimal && !own.decimal) {
-    return { types: { copy: "decimal number", target: "whole number" } };
+  // Fractions a whole-number field refuses; a whole number fits a field that
+  // holds fractions, so only that way round is a gap.
+  if (field.fractions && !own.fractions) {
+    return { types: { copy: "fractional number", target: "whole number" } };
   }
   if (own.cardinality !== field.cardinality) {
     return {
       cardinality: { copy: field.cardinality, target: own.cardinality },
     };
   }
+  // A reference naming its collection cannot be made from a bare id, nor
+  // turned back into one, so a relation stored another way is a gap.
+  if (field.relation !== undefined && field.relation !== own.relation) {
+    return {
+      types: {
+        copy: RELATION_SHAPES[field.relation],
+        target:
+          own.relation === undefined ? own.type : RELATION_SHAPES[own.relation],
+      },
+    };
+  }
+  const pointedAt = new Set(own.relationTo);
+  const elsewhere = field.relationTo.filter(slug => !pointedAt.has(slug));
+  if (elsewhere.length > 0) return { collections: elsewhere };
   // A field of field groups takes instances of the groups it names alone,
   // and the target drops one of a group its own field does not name.
   const taken = new Set(own.fieldGroups);
@@ -310,6 +362,11 @@ function describeGap(gap: SchemaGap): string {
   if (gap.cardinality !== undefined) {
     const { copy, target } = gap.cardinality;
     return `${field}, which holds ${target} value${target === "many" ? "s" : ""} here and ${copy} in the copy`;
+  }
+  if (gap.collections !== undefined) {
+    const names = gap.collections.map(slug => JSON.stringify(slug)).join(", ");
+    const what = gap.collections.length > 1 ? "collections" : "collection";
+    return `${field}, which doesn't point at the ${what} ${names} here`;
   }
   if (gap.fieldGroups !== undefined) {
     const names = gap.fieldGroups.map(slug => JSON.stringify(slug)).join(", ");

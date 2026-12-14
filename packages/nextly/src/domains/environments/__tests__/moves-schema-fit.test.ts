@@ -269,40 +269,104 @@ describe("what a copy's content needs of the target's schema", () => {
     ).toEqual([]);
   });
 
-  it("names a decimal number copied into a whole-number one, and lets a whole number into a decimal", () => {
-    const price = (dbType?: "decimal") =>
+  it("names a number that holds fractions copied into a whole-number one, and lets a whole number into one that holds them", () => {
+    const price = (storage: Record<string, unknown> = {}) =>
+      schema({
+        collections: [
+          entity("posts", [{ name: "price", type: "number", ...storage }]),
+        ],
+      });
+    const decimal = { dbType: "decimal" };
+    // A field made in the admin stores fractions as a float.
+    const float = { options: { format: "float" } };
+    for (const fractional of [decimal, float]) {
+      expect(
+        schemaGaps({
+          copy: price(fractional),
+          target: price(),
+          carried: POSTS_ONLY,
+        }),
+        JSON.stringify(fractional)
+      ).toEqual([
+        {
+          kind: "collection",
+          slug: "posts",
+          field: "price",
+          types: { copy: "fractional number", target: "whole number" },
+        },
+      ]);
+      expect(
+        schemaGaps({
+          copy: price(),
+          target: price(fractional),
+          carried: POSTS_ONLY,
+        })
+      ).toEqual([]);
+    }
+    expect(
+      schemaGaps({
+        copy: price(decimal),
+        target: price(float),
+        carried: POSTS_ONLY,
+      })
+    ).toEqual([]);
+  });
+
+  it("names a relation stored another way, or pointing at a collection the target's does not", () => {
+    const author = (relationTo: string | string[]) =>
       schema({
         collections: [
           entity("posts", [
-            { name: "price", type: "number", ...(dbType ? { dbType } : {}) },
+            { name: "author", type: "relationship", relationTo },
           ]),
         ],
       });
+    // One collection's id against a reference naming one of several.
     expect(
       schemaGaps({
-        copy: price("decimal"),
-        target: price(),
+        copy: author(["authors"]),
+        target: author("authors"),
         carried: POSTS_ONLY,
       })
     ).toEqual([
       {
         kind: "collection",
         slug: "posts",
-        field: "price",
-        types: { copy: "decimal number", target: "whole number" },
+        field: "author",
+        types: {
+          copy: "relation holding a reference to one of several collections",
+          target: "relation holding one id",
+        },
       },
     ]);
-    expect(
-      schemaGaps({
-        copy: price(),
-        target: price("decimal"),
+    expect(() =>
+      assertSchemaFits({
+        copy: author(["authors", "guests"]),
+        target: author(["authors"]),
         carried: POSTS_ONLY,
       })
-    ).toEqual([]);
+    ).toThrow(
+      /the field "author" of the collection "posts", which doesn't point at the collection "guests" here/
+    );
     expect(
       schemaGaps({
-        copy: price("decimal"),
-        target: price("decimal"),
+        copy: author("authors"),
+        target: author("people"),
+        carried: POSTS_ONLY,
+      })
+    ).toEqual([
+      {
+        kind: "collection",
+        slug: "posts",
+        field: "author",
+        collections: ["authors"],
+      },
+    ]);
+    // The control: a target pointing at the same collections, and more, fits.
+    expect(
+      schemaGaps({
+        copy: author(["authors"]),
+        target: author(["authors", "guests"]),
         carried: POSTS_ONLY,
       })
     ).toEqual([]);
