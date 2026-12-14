@@ -398,6 +398,11 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
   nextly_cli_credentials: CREDENTIALS(
     "each row is a command-line or agent sign-in"
   ),
+  // Its secrets are hashes, but a row is a sign-in in progress: labelled as the
+  // sign-ins it becomes, so it never leaves the site with an export or copy.
+  nextly_cli_sign_in_requests: CREDENTIALS(
+    "each row is a command-line sign-in waiting to be approved, for ten minutes"
+  ),
   nextly_cache_tag_expiries: RUNTIME("cache invalidation marks"),
   nextly_spent_challenges: RUNTIME("sign-in challenges already used"),
   nextly_schema_owners: RUNTIME(
