@@ -2096,3 +2096,79 @@ describe("buildPluginAdminMeta — where each item and page is placed", () => {
     expect(meta.landing).toBe(IMPORT);
   });
 });
+
+describe("buildPluginAdminMeta: the tile's tint and where setup lives", () => {
+  const OVERVIEW = "/admin/plugins/acme-p/overview";
+  const handler = () => new Response(null);
+
+  /** A plugin with an Overview page and a route that reports its setup. */
+  function setupPlugin(admin: Record<string, unknown>, enabled = true) {
+    return {
+      ...base,
+      enabled,
+      admin,
+      contributes: {
+        admin: {
+          pages: [{ path: "overview", component: "@acme/p/admin#Overview" }],
+        },
+        routes: [
+          { method: "GET", path: "/setup-progress", handler },
+          { method: "POST", path: "/setup-step", handler },
+        ],
+      },
+    };
+  }
+
+  const metaOf = (plugin: unknown, overrides?: never) =>
+    buildPluginAdminMeta(asPlugins([plugin]), overrides)[0];
+
+  it("serves a tint from the palette with the appearance", () => {
+    const meta = metaOf(
+      setupPlugin({ appearance: { icon: "Search", tint: "blue" } })
+    );
+    expect(meta?.appearance).toEqual({ icon: "Search", tint: "blue" });
+  });
+
+  it("leaves out a tint outside the palette, so the tile draws slate", () => {
+    // A plugin written in JavaScript is not held to the type.
+    const meta = metaOf(
+      setupPlugin({ appearance: { icon: "Search", tint: "#ff0000" } })
+    );
+    expect(meta?.appearance).toEqual({ icon: "Search" });
+  });
+
+  it("serves the setup page and the address of the route that reports progress, never a count", () => {
+    const meta = metaOf(
+      setupPlugin({ setup: { page: OVERVIEW, progress: "/setup-progress" } })
+    );
+    expect(meta?.setup).toEqual({
+      page: OVERVIEW,
+      progress: {
+        method: "GET",
+        path: "/setup-progress",
+        fullPath: "/plugins/@acme/p/setup-progress",
+      },
+    });
+  });
+
+  it("serves the setup page alone when the progress route is not a GET it serves", () => {
+    for (const progress of [undefined, "/setup-step", "/missing"]) {
+      const meta = metaOf(setupPlugin({ setup: { page: OVERVIEW, progress } }));
+      expect(meta?.setup).toEqual({ page: OVERVIEW });
+    }
+  });
+
+  it("serves no setup for a page the plugin does not register, or a disabled plugin", () => {
+    expect(
+      metaOf(setupPlugin({ setup: { page: "/admin/plugins/acme-p/setup" } }))
+        ?.setup
+    ).toBeUndefined();
+    expect(
+      metaOf(setupPlugin({ setup: { page: "/admin/collections/notes" } }))
+        ?.setup
+    ).toBeUndefined();
+    expect(
+      metaOf(setupPlugin({ setup: { page: OVERVIEW } }, false))?.setup
+    ).toBeUndefined();
+  });
+});

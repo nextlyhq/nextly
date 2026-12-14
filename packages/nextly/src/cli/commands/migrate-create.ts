@@ -2054,5 +2054,3 @@ export async function migrateCreateAction(
     exitWithError(context.logger, error);
   }
 }
-
-export { registerMigrateCreateCommand } from "./migrate-create.command";
