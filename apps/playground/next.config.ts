@@ -167,6 +167,10 @@ const nextConfig: NextConfig = {
     "esbuild",
     "bundle-require",
     "nodemailer",
+    // The command line's keychain, a native binding: nextly's source is
+    // bundled here in dev, so a reach of it must load it from node_modules
+    // rather than fail the bundle (as withNextly lists it for apps).
+    "@napi-rs/keyring",
     // DB adapters are dynamically imported by nextly at
     // runtime, so they MUST be external in both dev and prod (see the
     // comment on NEXTLY_DYNAMIC_PACKAGES above).

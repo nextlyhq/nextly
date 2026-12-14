@@ -9,10 +9,7 @@ import { withDryRun } from "../dry-run";
 import { DATABASE_LINE, declareFirstLine } from "../first-line";
 import { lazyAction } from "../lazy-action";
 
-export const CREATE_ADMIN_COMMAND = "users:create-admin";
-
-/** Where the password is read from when no prompt can ask for it. */
-export const ADMIN_PASSWORD_ENV = "NEXTLY_ADMIN_PASSWORD";
+import { ADMIN_PASSWORD_ENV, CREATE_ADMIN_COMMAND } from "./command-words";
 
 /** Register `nextly users:create-admin`. */
 export function registerCreateAdminCommand(

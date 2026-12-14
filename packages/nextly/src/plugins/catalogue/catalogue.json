@@ -44,7 +44,25 @@
         ],
         "singles": ["seo-settings"],
         "extends": [{ "every": ["collection", "single"] }],
-        "steps": { "install": true, "uninstall": true }
+        "steps": { "install": true, "uninstall": true },
+        "admin": {
+          "pages": [
+            { "path": "overview", "place": "standalone" },
+            { "path": "pages", "place": "standalone" },
+            { "path": "pages/import", "place": "standalone" },
+            { "path": "pages/inspect", "place": "standalone" },
+            { "path": "problems", "place": "standalone" },
+            { "path": "redirects", "place": "standalone" },
+            { "path": "settings", "place": "standalone" },
+            { "path": "bulk", "place": "standalone" },
+            { "path": "received", "place": "standalone" }
+          ],
+          "main": "overview",
+          "settings": "settings",
+          "setup": "overview",
+          "icon": "Search",
+          "tint": "blue"
+        }
       }
     },
     {
@@ -68,7 +86,12 @@
           "form-submission-resends"
         ],
         "singles": ["form-visitor-words"],
-        "sendsEmail": { "reason": "your forms send email" }
+        "sendsEmail": { "reason": "your forms send email" },
+        "admin": {
+          "pages": [{ "path": "visitor-words", "place": "standalone" }],
+          "icon": "FileText",
+          "tint": "green"
+        }
       }
     },
     {
@@ -115,7 +138,17 @@
           "page-builder-settings",
           "page-builder-site-code"
         ],
-        "steps": { "install": true, "uninstall": false }
+        "steps": { "install": true, "uninstall": false },
+        "admin": {
+          "pages": [
+            { "path": "overview", "place": "standalone" },
+            { "path": "bindings-to-fix", "place": "standalone" },
+            { "path": "fonts", "place": "standalone" }
+          ],
+          "main": "overview",
+          "icon": "Layout",
+          "tint": "violet"
+        }
       }
     },
     {
@@ -126,7 +159,8 @@
         "format": 1,
         "core": ">=0.0.2-alpha.65",
         "databases": ["postgresql", "mysql", "sqlite"],
-        "plugin": { "export": "mcpPlugin", "call": true }
+        "plugin": { "export": "mcpPlugin", "call": true },
+        "admin": { "tint": "teal" }
       }
     },
     {

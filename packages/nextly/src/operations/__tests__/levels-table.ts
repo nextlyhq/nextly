@@ -136,6 +136,7 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     effects: PLAIN,
     doors: ["local"],
     chatExposed: false,
+    personOnly: false,
   },
   // Turn this machine's usage data on or off: the other one puts it back.
   "telemetry.enable": {
