@@ -73,8 +73,17 @@ function sources(args: {
           ? ids
           : ids.filter(id => args.publishedComponents?.includes(id))
       ),
-    pagesChoosing: async () => ({
-      pages: args.pages ?? [],
+    // Narrowed as the real source narrows: every page when a default draws
+    // one of the components, else the pages naming one of the Layouts, or
+    // naming one of the components for a part.
+    pagesChoosing: async (layoutIds, includeDefault, components) => ({
+      pages: (args.pages ?? []).filter(
+        page =>
+          includeDefault ||
+          (page.layout !== null && layoutIds.includes(page.layout)) ||
+          (page.header != null && components.includes(page.header)) ||
+          (page.footer != null && components.includes(page.footer))
+      ),
       complete: args.pagesComplete ?? true,
     }),
   };

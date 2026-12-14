@@ -31,7 +31,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { COMPONENTS_SLUG } from "../collections/components";
 import { LAYOUTS_SLUG } from "../collections/layouts";
 import { effectivePartsFor } from "../default-layout/effective-parts";
-import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
+import {
+  PAGE_BUILDER_SETTINGS_SLUG,
+  SETTINGS_WRITE_REFUSAL,
+} from "../default-layout/settings-single";
 import {
   readLayoutSettings,
   writeSitePartDefault,
@@ -252,13 +255,19 @@ describe.each(getConfiguredTestDialects())(
     });
 
     it("refuses a write to the site's part defaults that does not come through the marked write", async () => {
+      const before = (await readLayoutSettings(t.nextly, SLUGS)).parts;
+      // The Single's own guard, with its sentence: not any failure on the way.
       await expect(
         t.nextly.updateSingle({
           slug: PAGE_BUILDER_SETTINGS_SLUG,
-          data: { defaultHeader: ids.promoHeader },
+          // Past the version check, so the refusal is the Single's own.
+          data: { defaultHeader: ids.promoHeader, _overwrite: true },
           overrideAccess: true,
         })
-      ).rejects.toThrow();
+      ).rejects.toThrow(SETTINGS_WRITE_REFUSAL);
+      // And nothing was stored.
+      expect((await readLayoutSettings(t.nextly, SLUGS)).parts).toEqual(before);
+      expect(before.defaultHeader).not.toBe(ids.promoHeader);
     });
   }
 );

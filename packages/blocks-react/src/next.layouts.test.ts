@@ -237,9 +237,18 @@ function siteReader(site: Site) {
   };
 }
 
+/** Where these pages store each part's choice, as the plugin names them. */
+const PART_FIELDS = {
+  header: "header",
+  noHeader: "noHeader",
+  footer: "footer",
+  noFooter: "noFooter",
+};
+
 function provider(
   defaultLayout: string | null,
-  parts?: Record<string, unknown>
+  parts?: Record<string, unknown>,
+  partFields: false | typeof PART_FIELDS = PART_FIELDS
 ) {
   return {
     readDefault: vi.fn(async () => defaultLayout),
@@ -247,6 +256,7 @@ function provider(
       ? {}
       : { readPartDefaults: vi.fn(async () => parts) }),
     singles: [SETTINGS],
+    ...(partFields === false ? {} : { pageFields: partFields }),
   };
 }
 
@@ -258,6 +268,8 @@ async function render(
     defaultLayout?: string | null;
     /** What the provider says each part's default is. */
     parts?: Record<string, unknown>;
+    /** `false`: a provider that names no part fields, as a custom one may. */
+    partFields?: false;
     layouts?: false;
     extra?: Record<string, unknown>;
   } = {}
@@ -268,7 +280,8 @@ async function render(
   const r = siteReader(site);
   const layouts = provider(
     options.defaultLayout === undefined ? "main" : options.defaultLayout,
-    options.parts
+    options.parts,
+    options.partFields
   );
   const route = createBlocksPage({
     collections: ["pages"],
@@ -764,12 +777,15 @@ describe("a page that chooses its header and its footer separately", () => {
   });
 
   it("draws the site's new default footer on a page that chose its own header", async () => {
-    const { html } = await render(
+    const { html, tags } = await render(
       { page: { content: PAGE_BODY, header: "promo-header" } },
       { parts: { defaultFooter: "new-footer" } }
     );
     expect(headerOf(html)).toContain("Promo header");
     expect(footerOf(html)).toContain("New footer");
+    // The footer came from the settings, so a later change of the default
+    // footer must reach this cached page through the settings' tag.
+    for (const tag of nextlySingleTags(SETTINGS)) expect(tags).toContain(tag);
   });
 
   it("draws no footer for a page that chose None for it, and keeps the site's header", async () => {
@@ -791,12 +807,14 @@ describe("a page that chooses its header and its footer separately", () => {
   });
 
   it("falls back to the site's header for a page naming one that is not published", async () => {
-    const { html } = await render({
+    const { html, tags } = await render({
       page: { content: PAGE_BODY, header: "promo-header" },
       draftOnly: ["promo-header"],
     });
     expect(headerOf(html)).toContain("Main header");
     expect(html).not.toContain("Promo header");
+    // Publishing the Promo header later must refresh this page.
+    expect(tags).toContain(entryIdTag("components", "promo-header"));
   });
 
   it("reads nothing about the default for a page that chose both parts, and carries no settings tag", async () => {
@@ -813,6 +831,25 @@ describe("a page that chooses its header and its footer separately", () => {
     for (const tag of nextlySingleTags(SETTINGS))
       expect(tags).not.toContain(tag);
     expect(tags).toContain(entryIdTag("components", "promo-header"));
+  });
+
+  it("reads no part off an entry for a provider that names no part fields", async () => {
+    // A collection of someone else's may mean something else by these common
+    // names (a `header` image, a `noFooter` checkbox of its own): unnamed,
+    // they are not read, and the entry draws the site's parts as before.
+    const { html, calls } = await render(
+      { page: { content: PAGE_BODY, header: "promo-header", noFooter: true } },
+      { partFields: false }
+    );
+    expect(headerOf(html)).toContain("Main header");
+    expect(footerOf(html)).toContain("Main footer");
+    expect(
+      calls.some(
+        call =>
+          (call as { collection?: string }).collection === "components" &&
+          JSON.stringify(call).includes("promo-header")
+      )
+    ).toBe(false);
   });
 
   it("lets a part the page chose win over the Layout it still names", async () => {
