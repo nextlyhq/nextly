@@ -104,6 +104,7 @@ const template = (
   title: label,
   collection,
   collectionLabel: label,
+  alternate: false,
   published: true,
   document: { formatVersion: 1, kind: "template", nodes: [] },
   use: { entries: 10, total: 10, own: 0 },
@@ -240,14 +241,20 @@ describe("the Collection templates group", () => {
     expect(navigated).toEqual(["/admin/collections/templates/t1/builder"]);
   });
 
-  it("offers a new template only for collections with none, asked for in the dialog, and opens it once made", async () => {
+  it("offers a first template for collections with none, asked for in the dialog, and opens it once made", async () => {
     const { rerender } = render(<CollectionTemplatesGroup folds={folds} />);
     await userEvent.click(
       screen.getByRole("button", { name: /New collection template/ })
     );
+    // A first template for Products, then another for each collection
+    // that has its default.
     expect(
       screen.getAllByRole("menuitem").map(entry => entry.textContent)
-    ).toEqual(["Products"]);
+    ).toEqual([
+      "Products",
+      "Another template for events…",
+      "Another template for blog posts…",
+    ]);
     await userEvent.click(screen.getByRole("menuitem", { name: "Products" }));
     // The dialog, named for one product; nothing is made until it is confirmed.
     const dialog = await screen.findByRole("dialog", {
@@ -288,7 +295,7 @@ describe("the Collection templates group", () => {
     ).toBeTruthy();
   });
 
-  it("offers no new template to an author who may not make one, or when every collection has one", () => {
+  it("offers no new template to an author who may not make one", () => {
     choices = { error: Object.assign(new Error("No"), { status: 403 }) };
     render(<CollectionTemplatesGroup folds={folds} />);
     expect(
@@ -301,10 +308,105 @@ describe("the Collection templates group", () => {
         meta: {},
       },
     };
+    mayCreate = false;
+    panel = {
+      data: {
+        items: [template("t1", "posts", "Blog post")],
+        meta: {
+          templatesCollection: "templates",
+          canCreateTemplates: false,
+          definitions: {},
+          withPages: [
+            { collection: "posts", label: "Blog post", address: "/blog" },
+          ],
+        },
+      },
+    };
     render(<CollectionTemplatesGroup folds={folds} />);
     expect(
       screen.queryByRole("button", { name: /New collection template/ })
     ).toBeNull();
+  });
+
+  it("lists a collection's alternates after its default, by their own names, the default marked", () => {
+    panel = {
+      data: {
+        items: [
+          template("t1", "posts", "Blog post", { title: "Blog post" }),
+          template("a1", "posts", "Blog post", {
+            title: "Blog post · Featured",
+            alternate: true,
+            use: { entries: 3, total: 10, own: 0, picked: 0 },
+          }),
+          template("t2", "events", "Event"),
+        ],
+        meta: {
+          templatesCollection: "templates",
+          canCreateTemplates: true,
+          definitions: {},
+          withPages: [],
+        },
+      },
+    };
+    render(<CollectionTemplatesGroup folds={folds} />);
+    expect(rows().map(row => row.textContent)).toEqual([
+      expect.stringContaining("Blog postDefault · Used by 10 entries"),
+      expect.stringContaining("Blog post · FeaturedUsed by 3 entries"),
+      // A collection with its default alone is not marked.
+      expect.stringMatching(/EventUsed by 10 entries(?!.*Default)/),
+    ]);
+  });
+
+  it("asks another template's name in the dialog, with no address, and makes it under that name", async () => {
+    panel = {
+      data: {
+        items: [template("t1", "posts", "Blog post", { title: "Blog post" })],
+        meta: {
+          templatesCollection: "templates",
+          canCreateTemplates: true,
+          definitions: {},
+          withPages: [
+            { collection: "posts", label: "Blog post", address: "/blog" },
+          ],
+        },
+      },
+    };
+    choices = {
+      data: {
+        items: [{ slug: "posts", label: "Blog posts", singular: "Blog post" }],
+        meta: {},
+      },
+    };
+    render(<CollectionTemplatesGroup folds={folds} />);
+    await userEvent.click(
+      screen.getByRole("button", { name: /New collection template/ })
+    );
+    await userEvent.click(
+      screen.getByRole("menuitem", { name: "Another template for blog posts…" })
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Another template for blog posts",
+    });
+    expect(
+      within(dialog).queryByRole("textbox", { name: "Address" })
+    ).toBeNull();
+    // Nothing to make until it is named.
+    expect(
+      within(dialog)
+        .getByRole("button", { name: "Create and open builder" })
+        .hasAttribute("disabled")
+    ).toBe(true);
+    await userEvent.type(
+      within(dialog).getByRole("textbox", { name: "Name" }),
+      "Blog post · Featured"
+    );
+    await userEvent.click(await createButton(dialog));
+    expect(actions.run).toHaveBeenCalledWith({
+      kind: "create-template",
+      collection: "posts",
+      start: "article",
+      title: "Blog post · Featured",
+    });
   });
 
   it("offers no new template to an author who may change templates but not create one", () => {
@@ -553,7 +655,7 @@ describe("the Collection templates group", () => {
       within(menu)
         .getAllByRole("menuitem")
         .map(entry => entry.textContent)
-    ).toEqual(["Articles", "Stories"]);
+    ).toEqual(["Articles", "Stories", "Another template for blog posts…"]);
     // No second list of the collections a template is not meant for.
     expect(within(menu).queryByRole("group")).toBeNull();
     expect(within(menu).queryByText("Other collections")).toBeNull();
@@ -570,7 +672,7 @@ describe("the Collection templates group", () => {
     expect(actions.run).not.toHaveBeenCalled();
   });
 
-  it("offers no new template where every collection without one has no address", () => {
+  it("offers no first template where every collection without one has no address, only another for the one with its default", async () => {
     panel = {
       data: {
         items: [template("t1", "posts", "Blog post")],
@@ -596,9 +698,12 @@ describe("the Collection templates group", () => {
     render(<CollectionTemplatesGroup folds={folds} />);
     // The template's own row is there, so the group is drawn.
     expect(screen.getByText("Blog post")).toBeTruthy();
+    await userEvent.click(
+      screen.getByRole("button", { name: /New collection template/ })
+    );
     expect(
-      screen.queryByRole("button", { name: /New collection template/ })
-    ).toBeNull();
+      screen.getAllByRole("menuitem").map(entry => entry.textContent)
+    ).toEqual(["Another template for blog posts…"]);
   });
 
   it("is hidden from an author who may not read templates", () => {

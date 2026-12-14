@@ -78,6 +78,11 @@ function reads(
   rows: {
     base?: Record<string, unknown>[];
     designs?: Record<string, unknown>[];
+    alternates?: Record<string, unknown>[];
+    /** Which alternate each entry picked, by entry id, as stored. */
+    picks?: Record<string, string>;
+    /** The entries the caller may update; every one when absent. */
+    writable?: readonly string[];
   } = {},
   /** The entries the caller may read; every one when absent. */
   readable?: readonly string[],
@@ -94,9 +99,29 @@ function reads(
   const templates = vi.fn<EntryDesignsReads["templates"]>(args =>
     Promise.resolve({
       rows:
-        "collection" in args.where ? (rows.base ?? []) : (rows.designs ?? []),
+        "collection" in args.where
+          ? (rows.base ?? [])
+          : "alternateOf" in args.where
+            ? (rows.alternates ?? [])
+            : (rows.designs ?? []),
       hasNext: false,
     })
+  );
+  const picks = vi.fn<EntryDesignsReads["picks"]>((_collection, ids) =>
+    Promise.resolve(
+      new Map(
+        Object.entries(rows.picks ?? {}).filter(([entry]) =>
+          ids.includes(entry)
+        )
+      )
+    )
+  );
+  const mayPick = vi.fn<EntryDesignsReads["mayPick"]>((_collection, entry) =>
+    Promise.resolve(
+      entry === undefined
+        ? rights["update-posts"] === true
+        : rows.writable === undefined || rows.writable.includes(entry)
+    )
   );
   const readableEntries = vi.fn<EntryDesignsReads["readableEntries"]>(
     (_collection, ids) =>
@@ -140,9 +165,13 @@ function reads(
     entryAddress,
     entryRow,
     addressHolder,
+    picks,
+    mayPick,
   };
   return {
     injected,
+    picks,
+    mayPick,
     templates,
     readableEntries,
     typesWithoutAddress,
@@ -164,7 +193,7 @@ function pagedReads(count: number, readable: (index: number) => boolean) {
   );
   const injected = reads(ALL_RIGHTS).injected;
   const templates = vi.fn<EntryDesignsReads["templates"]>(args => {
-    if ("collection" in args.where) {
+    if ("collection" in args.where || "alternateOf" in args.where) {
       return Promise.resolve({ rows: [], hasNext: false });
     }
     const start = ((args.page ?? 1) - 1) * args.limit;
@@ -182,7 +211,10 @@ function pagedReads(count: number, readable: (index: number) => boolean) {
     designPages: () =>
       templates.mock.calls
         .map(([args]) => args)
-        .filter(args => !("collection" in args.where))
+        .filter(
+          args =>
+            !("collection" in args.where) && !("alternateOf" in args.where)
+        )
         .map(args => args.page),
   };
 }
@@ -214,7 +246,10 @@ describe("readEntryDesigns", () => {
       template: null,
       templateReadable: false,
       mayCreateTemplate: false,
-      mayGiveDesign: false,
+      alternates: [],
+      picks: {},
+      mayPick: false,
+      mayMakeTemplate: false,
     });
   });
 
@@ -308,7 +343,7 @@ describe("readEntryDesigns", () => {
     );
   });
 
-  it("answers the template, and offers an own design only while it is published", async () => {
+  it("answers the default template, and offers a first one only while there is none", async () => {
     const { setup } = guard();
     const published = reads(ALL_RIGHTS, {
       base: [{ id: 5, title: "Blog post", status: "published" }],
@@ -317,22 +352,130 @@ describe("readEntryDesigns", () => {
     expect(live.meta).toMatchObject({
       template: { id: "5", title: "Blog post", status: "published" },
       templateReadable: true,
-      mayGiveDesign: true,
-      // There is one already, so another is not offered.
+      // There is one already, so another first one is not offered.
       mayCreateTemplate: false,
     });
-
-    const draft = reads(ALL_RIGHTS, {
-      base: [{ id: 5, title: "Blog post", status: "draft" }],
-    });
-    const notLive = await readEntryDesigns(POSTS_ASK, setup, draft.injected);
-    expect(notLive.meta.mayGiveDesign).toBe(false);
-    expect(notLive.meta.mayCreateTemplate).toBe(false);
 
     const none = reads(ALL_RIGHTS);
     const empty = await readEntryDesigns(POSTS_ASK, setup, none.injected);
     expect(empty.meta.mayCreateTemplate).toBe(true);
-    expect(empty.meta.mayGiveDesign).toBe(false);
+  });
+
+  it("lists the alternates by name, whatever order they are read in", async () => {
+    const { setup } = guard();
+    const { injected, templates } = reads(ALL_RIGHTS, {
+      base: [{ id: 5, title: "Jobs", status: "published" }],
+      alternates: [
+        { id: "a2", title: "Jobs · Internship", status: "draft" },
+        { id: "a1", title: "jobs · Featured", status: "published" },
+      ],
+    });
+    const answer = await readEntryDesigns(POSTS_ASK, setup, injected);
+
+    expect(answer.meta.template?.id).toBe("5");
+    expect(answer.meta.alternates).toEqual([
+      { id: "a1", title: "jobs · Featured", status: "published" },
+      { id: "a2", title: "Jobs · Internship", status: "draft" },
+    ]);
+    expect(templates).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { alternateOf: { equals: "posts" } } })
+    );
+  });
+
+  it("answers the asked entry's pick, only of an alternate listed, and none for the collection's list", async () => {
+    const { setup } = guard();
+    const rows = {
+      base: [{ id: 5, title: "Jobs", status: "published" }],
+      alternates: [{ id: "a1", title: "Jobs · Featured", status: "published" }],
+      picks: { p1: "a1", p2: "gone" },
+    };
+    const one = reads(ALL_RIGHTS, rows);
+    const entry = await readEntryDesigns(
+      { collection: "posts", entry: "p1" },
+      setup,
+      one.injected
+    );
+    expect(entry.meta.picks).toEqual({ p1: "a1" });
+    expect(one.picks).toHaveBeenCalledWith("posts", ["p1"]);
+
+    // A pick naming an alternate deleted since is no pick: the default draws.
+    const gone = reads(ALL_RIGHTS, rows);
+    const second = await readEntryDesigns(
+      { collection: "posts", entry: "p2" },
+      setup,
+      gone.injected
+    );
+    expect(second.meta.picks).toEqual({});
+
+    const list = reads(ALL_RIGHTS, rows);
+    const listed = await readEntryDesigns(POSTS_ASK, setup, list.injected);
+    expect(listed.meta.picks).toEqual({});
+    expect(list.picks).not.toHaveBeenCalled();
+  });
+
+  it("answers the picks of the entries asked about that the caller may read", async () => {
+    const { setup } = guard();
+    const { injected } = reads(
+      ALL_RIGHTS,
+      {
+        base: [{ id: 5, title: "Jobs", status: "published" }],
+        alternates: [
+          { id: "a1", title: "Jobs · Featured", status: "published" },
+        ],
+        picks: { p1: "a1", p2: "a1" },
+      },
+      ["p2"]
+    );
+    const answer = await readEntryDesigns(
+      { collection: "posts", entries: ["p1", "p2"] },
+      setup,
+      injected
+    );
+    expect(answer.meta.picks).toEqual({ p2: "a1" });
+  });
+
+  it("lets pick the entry's template only a caller who may update it, and only once there is a default", async () => {
+    const { setup } = guard();
+    const base = [{ id: 5, title: "Jobs", status: "published" }];
+    const writable = reads(ALL_RIGHTS, { base, writable: ["p1"] });
+    const mine = await readEntryDesigns(
+      { collection: "posts", entry: "p1" },
+      setup,
+      writable.injected
+    );
+    expect(mine.meta.mayPick).toBe(true);
+    expect(writable.mayPick).toHaveBeenCalledWith("posts", "p1");
+
+    const theirs = await readEntryDesigns(
+      { collection: "posts", entry: "p2" },
+      setup,
+      reads(ALL_RIGHTS, { base, writable: ["p1"] }).injected
+    );
+    expect(theirs.meta.mayPick).toBe(false);
+
+    const noDefault = await readEntryDesigns(
+      { collection: "posts", entry: "p1" },
+      setup,
+      reads(ALL_RIGHTS, { writable: ["p1"] }).injected
+    );
+    expect(noDefault.meta.mayPick).toBe(false);
+  });
+
+  it("offers to make an own design a template only to a caller who may create and update templates", async () => {
+    const { setup } = guard();
+    const base = [{ id: 5, title: "Jobs", status: "published" }];
+    const both = await readEntryDesigns(
+      POSTS_ASK,
+      setup,
+      reads({ ...ALL_RIGHTS, "update-templates": true }, { base }).injected
+    );
+    expect(both.meta.mayMakeTemplate).toBe(true);
+    const createOnly = await readEntryDesigns(
+      POSTS_ASK,
+      setup,
+      reads(ALL_RIGHTS, { base }).injected
+    );
+    expect(createOnly.meta.mayMakeTemplate).toBe(false);
   });
 
   it("says the site's own route shows a collection the page builder has no address for", async () => {
@@ -676,7 +819,9 @@ describe("the own designs of some entries", () => {
     expect(answer.meta.hasNext).toBe(false);
     const designReads = templates.mock.calls
       .map(([args]) => args)
-      .filter(args => !("collection" in args.where));
+      .filter(
+        args => !("collection" in args.where) && !("alternateOf" in args.where)
+      );
     expect(designReads).toEqual([
       expect.objectContaining({
         where: { entry: { in: ["posts/p7", "posts/p8", "posts/p9"] } },

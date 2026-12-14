@@ -80,6 +80,8 @@ describe("the Design card and the Pages panel", () => {
       template: async () => null,
       templates: async () => ({ rows: [], hasNext: false }),
       readableEntries: async () => new Set(),
+      picks: async () => new Map(),
+      mayPick: async () => false,
       typesWithoutAddress,
       entryAddress: async () => null,
     };

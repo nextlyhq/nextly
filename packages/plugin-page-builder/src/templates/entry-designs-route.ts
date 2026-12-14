@@ -512,9 +512,11 @@ async function readablePicks(
 ): Promise<Readonly<Record<string, string>>> {
   const ids = ask.entry !== undefined ? [ask.entry] : [...(ask.entries ?? [])];
   if (ids.length === 0) return {};
-  const [picked, readable] = await Promise.all([
-    reads.picks(ask.collection, ids),
-    reads.readableEntries(ask.collection, ids),
+  const picked = await reads.picks(ask.collection, ids);
+  // Asked only of the entries with a pick: most pick none.
+  if (picked.size === 0) return {};
+  const readable = await reads.readableEntries(ask.collection, [
+    ...picked.keys(),
   ]);
   return Object.fromEntries(
     [...picked].filter(([entry]) => readable.has(entry))

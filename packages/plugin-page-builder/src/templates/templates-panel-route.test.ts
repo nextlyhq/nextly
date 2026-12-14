@@ -44,6 +44,7 @@ function reads(over: Partial<TemplatesPanelReads> = {}): TemplatesPanelReads {
         collection: "posts",
         status: "published",
         address: "/blog",
+        alternate: false,
       },
       {
         id: "t2",
@@ -51,11 +52,13 @@ function reads(over: Partial<TemplatesPanelReads> = {}): TemplatesPanelReads {
         collection: "events",
         status: "draft",
         address: null,
+        alternate: false,
       },
     ]),
     publishedDocuments: vi.fn(async () => new Map([["t1", doc("n1")]])),
     entryCount: vi.fn(async (slug: string) => (slug === "posts" ? 12 : 3)),
     ownDesignCount: vi.fn(async (slug: string) => (slug === "posts" ? 2 : 0)),
+    pickCount: vi.fn(async () => 0),
     definitions: vi.fn(async () => ({ logo: doc("l") })),
     mayCreateTemplates: vi.fn(async () => true),
     typesWithoutAddress: vi.fn(async () => []),
@@ -72,9 +75,10 @@ describe("the Pages panel's templates read", () => {
         title: "Blog post",
         collection: "posts",
         collectionLabel: "Blog posts",
+        alternate: false,
         published: true,
         document: doc("n1"),
-        use: { entries: 10, total: 12, own: 2 },
+        use: { entries: 10, total: 12, own: 2, picked: 0 },
         address: "/blog",
       },
       {
@@ -82,9 +86,10 @@ describe("the Pages panel's templates read", () => {
         title: "Event",
         collection: "events",
         collectionLabel: "Events",
+        alternate: false,
         published: false,
         document: null,
-        use: { entries: 3, total: 3, own: 0 },
+        use: { entries: 3, total: 3, own: 0, picked: 0 },
         address: null,
       },
     ]);
@@ -96,6 +101,59 @@ describe("the Pages panel's templates read", () => {
         { collection: "posts", label: "Blog posts", address: "/blog" },
         { collection: "events", label: "Events", address: null },
       ],
+    });
+  });
+
+  it("lists a collection's alternates after its default by name, each used by the entries that picked it, and the default by the rest", async () => {
+    const pickCount = vi.fn(async (ids: readonly string[]) =>
+      ids.includes("a1") ? 3 : ids.includes("a2") ? 1 : 0
+    );
+    const answer = await readTemplatesPanel(
+      reads({
+        templates: vi.fn(async () => [
+          {
+            id: "a2",
+            title: "Jobs · Internship",
+            collection: "posts",
+            status: "draft",
+            address: null,
+            alternate: true,
+          },
+          {
+            id: "a1",
+            title: "Jobs · Featured",
+            collection: "posts",
+            status: "published",
+            address: null,
+            alternate: true,
+          },
+          {
+            id: "t1",
+            title: "Jobs",
+            collection: "posts",
+            status: "published",
+            address: "/jobs",
+            alternate: false,
+          },
+        ]),
+        pickCount,
+      })
+    );
+    expect(
+      answer.items.map(item => [item.id, item.alternate, item.use])
+    ).toEqual([
+      // 12 entries, 2 with their own design, 3 that picked the published
+      // alternate; the draft alternate's pick still draws the default.
+      ["t1", false, { entries: 7, total: 12, own: 2, picked: 3 }],
+      ["a1", true, { entries: 3, total: 12, own: 0, picked: 0 }],
+      ["a2", true, { entries: 1, total: 12, own: 0, picked: 0 }],
+    ]);
+    expect(pickCount).toHaveBeenCalledWith(["a1"]);
+    // The address is the default's: an alternate stores none.
+    expect(answer.meta.withPages).toContainEqual({
+      collection: "posts",
+      label: "Blog posts",
+      address: "/jobs",
     });
   });
 
