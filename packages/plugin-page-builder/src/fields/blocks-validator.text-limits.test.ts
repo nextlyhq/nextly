@@ -151,6 +151,50 @@ describe("the save's limits on a block's short texts", () => {
     ]);
   });
 
+  it("holds a text as deep in lists as the editor draws it, and no deeper", () => {
+    // Lists of records nested four deep: the editor draws the texts of the
+    // fourth list's records, and no list inside them.
+    const level = (inner: Record<string, unknown>) => ({
+      type: "array",
+      of: "object",
+      item: inner,
+    });
+    const note = { type: "text", label: "Note", maxLength: 10 };
+    blocks.register(
+      [
+        {
+          name: "acme/nested",
+          version: 1,
+          description: "Lists in lists.",
+          example: { props: {} },
+          editor: { label: "Nested" },
+          props: {
+            a: level({
+              b: level({
+                c: level({ d: level({ note, e: level({ note }) }) }),
+              }),
+            }),
+          },
+          render: () => null,
+        },
+      ] as never,
+      { source: "acme" }
+    );
+    const deep = (value: Record<string, unknown>) => ({
+      id: "55555555-5555-4555-8555-555555555555",
+      type: "acme/nested",
+      version: 1,
+      props: { a: [{ b: [{ c: [{ d: [value] }] }] }] },
+    });
+    expect(
+      judged(page(deep({ note: letters(11) }))).map(issue => issue.message)
+    ).toEqual([
+      "Content: the Nested block's a 1, b 1, c 1, d 1, Note must be 10 characters or less.",
+    ]);
+    // A list one level past what the editor draws is the document's alone.
+    expect(judged(page(deep({ e: [{ note: letters(11) }] })))).toEqual([]);
+  });
+
   it("limits no text the block declares no limit on", () => {
     // A field's sent name declares none: the document's own caps hold it.
     expect(

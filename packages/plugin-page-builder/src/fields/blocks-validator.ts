@@ -504,6 +504,9 @@ function limitedTexts(
       continue;
     }
     if (schema.type !== "array" || !Array.isArray(value)) continue;
+    // A list as deep as the editor draws lists, and no deeper: one this many
+    // lists down is not drawn, so its texts are the document's alone.
+    if (depth >= ITEM_SCHEMA_MAX_DEPTH) continue;
     value.forEach((item: unknown, index) => {
       const place = `${said} ${String(index + 1)}`;
       if (typeof item === "string") {
@@ -516,7 +519,6 @@ function limitedTexts(
       const itemSchemas = recordOf(schema.item) as Readonly<
         Record<string, PropSchema | undefined>
       >;
-      if (depth + 1 >= ITEM_SCHEMA_MAX_DEPTH) return;
       found.push(
         ...limitedTexts(
           record,
