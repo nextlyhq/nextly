@@ -451,17 +451,18 @@ export class NextlyError extends Error {
   }): NextlyError {
     const thing = opts.kind === "single" ? "Single" : "collection";
     const its = opts.kind === "single" ? "it" : "its entries";
+    // A plugin's entity names no retiring step: its data is kept until someone
+    // chooses to drop it, and the way to change it is the plugin coming back.
     return new NextlyError({
       code: "ENTITY_REMOVED_FROM_CODE",
       publicMessage:
-        (opts.plugin === undefined
-          ? `The ${thing} "${opts.slug}" was removed from code, so ${its} `
-          : `The ${thing} "${opts.slug}" comes from the plugin "${opts.plugin}", which no longer declares it in the configuration, so ${its} `) +
-        `can't be changed. To retire it, run \`nextly migrate:create\` and ` +
-        `then \`nextly migrate\`. ` +
-        (opts.plugin === undefined
-          ? `To keep it, declare it again in nextly.config.ts.`
-          : `To change it, put the plugin back in nextly.config.ts.`),
+        opts.plugin === undefined
+          ? `The ${thing} "${opts.slug}" was removed from code, so ${its} ` +
+            `can't be changed. To retire it, run \`nextly migrate:create\` and ` +
+            `then \`nextly migrate\`. To keep it, declare it again in nextly.config.ts.`
+          : `The ${thing} "${opts.slug}" comes from the plugin "${opts.plugin}", ` +
+            `which is no longer in nextly.config.ts, so ${its} can't be changed. ` +
+            `Its data is kept. To change it, add the plugin back to nextly.config.ts.`,
       publicData: { kind: opts.kind, slug: opts.slug },
       logContext: { kind: opts.kind, slug: opts.slug, ...opts.logContext },
     });

@@ -185,7 +185,7 @@ function migrationsLine(
 
 /**
  * The collection the media library's uploads are routed by: storage picks a
- * collection's own adapter (S3, Vercel Blob, UploadThing) by it, and falls back
+ * collection's own adapter (S3, Vercel Blob) by it, and falls back
  * to local disk for any other.
  */
 const MEDIA_COLLECTION = "media";

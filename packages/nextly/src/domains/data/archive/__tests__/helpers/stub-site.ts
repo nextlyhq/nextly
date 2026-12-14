@@ -385,7 +385,7 @@ export function stubSite(
         ),
     },
     mediaStorage: {
-      // Read whole, as the local and UploadThing adapters read: refused past
+      // Read whole, as the local and Vercel Blob adapters read: refused past
       // the cap asked for, or the default cap for a fetched response.
       read: (path, readOptions) => {
         if (path !== "logo-1.png" && path !== "logo-2.png") {

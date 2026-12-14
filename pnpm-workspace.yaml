@@ -86,7 +86,12 @@ overrides:
   # 4.3.3 is the first 4.x past GHSA-2xrw-5p2q-h55j, a denial of service
   # through YAML aliases; the root dependency pins the same version.
   "js-yaml": "^4.3.3"
-  "minimatch": "^10.2.6"
+  # 11.0.8 is the first past GHSA-g3hv-75wg-m249 (a denial of service through
+  # globparts amplification) and GHSA-c859-jr93-m5j4 (`escape()` output that
+  # matches more or less than its input); no 10.x carries either fix. Every
+  # consumer in the tree (ESLint 10, @eslint/config-array,
+  # eslint-plugin-import-x 4.20 and glob 15) declares a range that admits 11.
+  "minimatch": "^11.0.8"
   "picomatch@<3": "^2.3.2"
   "picomatch@>=3": "^4.0.4"
   "@codemirror/state": "6.6.0"
@@ -97,14 +102,6 @@ overrides:
   "@lezer/highlight": "1.2.3"
   "rollup": "^4.59.0"
   "yaml": "^2.8.3"
-  # 3.22.1 is the first past GHSA-7589-6fvf-x4pw, a ReDoS in
-  # Schema.TemplateLiteral, for the copy uploadthing pins at 3.17.7. Held to
-  # 3.x, the line uploadthing is written against.
-  "effect": "^3.22.5"
-  # 0.97.1 is the first past GHSA-chp3-j5qr-2vfr, a cookie attribute injection
-  # in makeCookie(), for the copy uploadthing pins at 0.90.3. Each 0.97
-  # release peers on an effect 3.22.x, which the floor above meets.
-  "@effect/platform": "^0.97.1"
   # 5.0.12 is the first past GHSA-qhr7-859c-m2p7, GHSA-6j4f-fj2g-mc7p and
   # GHSA-q2hr-2g5m-vwhr, each a denial of service on crafted patterns.
   "brace-expansion": "^5.0.12"

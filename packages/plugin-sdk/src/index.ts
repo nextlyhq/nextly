@@ -1007,7 +1007,9 @@ export type {
  * @experimental The site a plugin runs in, to read and never to set:
  * `ctx.site` (`PluginSiteView`), whose `read()` answers the site's environment
  * and whether it is held (`PluginSiteReading`), the environment being one of
- * `local`, `staging` and `production` (`SiteEnvironment`). A plugin holds its
+ * `local`, `staging` and `production` (`SiteEnvironment`), and whose
+ * `productionAddresses` are the origins the deploy names in
+ * `NEXTLY_PRODUCTION_ADDRESSES`, read with no database. A plugin holds its
  * own outgoing side effects outside `production` and while the site is held. Read
  * off the context's own type, so these cannot drift from what core hands a
  * plugin. Experimental until held mode and adopting a copy are finished: the
