@@ -897,6 +897,28 @@ describe("a page that chooses its header and its footer separately", () => {
     expect(headerOf(fallsBack.html)).toContain("Main header");
     expect(footerOf(fallsBack.html)).toContain("New footer");
     expect(layoutReads(fallsBack.calls)).not.toEqual([]);
+    // Answered by the ordinary reads: the bounded re-read, which reads the
+    // site's defaults a second time, was not needed.
+    expect(fallsBack.readDefault).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads no default Layout on the bounded re-read for a part the page already draws", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    // The site's chosen footer is a draft, so the footer has no usable
+    // default and the bounded re-read runs; the page's own header is drawn
+    // whatever the default Layout holds, so nothing reads the Layout.
+    const { html, calls, readDefault } = await render(
+      {
+        page: { content: PAGE_BODY, header: "promo-header" },
+        draftOnly: ["new-footer"],
+      },
+      { parts: { defaultFooter: "new-footer" } }
+    );
+    expect(headerOf(html)).toContain("Promo header");
+    expect(html).not.toContain('data-nextly-region="footer"');
+    expect(readDefault).toHaveBeenCalledTimes(2);
+    expect(layoutReads(calls)).toEqual([]);
+    expect(warn).toHaveBeenCalled();
   });
 
   it("reads no part off an entry for a provider that names no part fields", async () => {

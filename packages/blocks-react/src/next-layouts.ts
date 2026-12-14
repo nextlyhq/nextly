@@ -400,19 +400,20 @@ export async function regionsFor(
     const own = sitePartDefaults(stored, null);
     await readPublished(partComponentIds(choices(), own), options);
     const before = resolve(own);
-    // The default Layout answers only a part the site left to it and that
-    // still has no answer: a page drawing its own published header does not
-    // spend a read on the Layout's header. The bounded re-read below reads it
-    // for every part the site left to it, as it re-reads everything it relies
-    // on, so the page's own Layout, when it is also the default, follows that
-    // answer too.
-    const waiting = PAGE_PARTS.some(part =>
-      options === undefined
-        ? own[part] === null &&
-          before[part].kind === "none" &&
-          before[part].reason === "no-default"
-        : !chose(own[part])
-    );
+    // The default Layout is read only for a part the site left to it whose
+    // answer depends on it: one that still has no answer, or one drawn from
+    // the page's own Layout when that is the default too, so a bounded re-read
+    // of the default reaches that part as well. A page drawing its own
+    // published header does not spend a read on the Layout's header. On the
+    // ordinary pass the page's own Layout was already read, and is not read
+    // twice.
+    const waiting = PAGE_PARTS.some(part => {
+      if (own[part] !== null) return false;
+      const answer = before[part];
+      return answer.kind === "none"
+        ? answer.reason === "no-default"
+        : layout !== null && answer.set === layout;
+    });
     if (layout === null || !waiting) return before;
     if (options === undefined) await read(layout);
     else await fetchRow(layout, options);
