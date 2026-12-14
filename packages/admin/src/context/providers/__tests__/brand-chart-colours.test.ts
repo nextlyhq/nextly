@@ -120,6 +120,25 @@ describe("the brand's stylesheet", () => {
     );
     expect(brandingCss({})).toBeUndefined();
   });
+
+  it("writes the primary button's hover the server chose, as the server's sheet does", () => {
+    // The hover's direction depends on the label chosen for the brand, so it
+    // is sent as a value; without it the theme would mix the brand toward its
+    // own label, which a mid-tone brand cannot afford.
+    const serverSheet = getBrandingCss({ colors: { primary: "#6366f1" } })!;
+    const sent = (token: string) =>
+      new RegExp(`--nx-${token}: ([^;]+);`).exec(serverSheet)![1]!;
+    const css = brandingCss({
+      primary: sent("primary"),
+      primaryForeground: sent("primary-foreground"),
+      primaryHover: sent("primary-hover"),
+    });
+    expect(css).toContain(`--nx-primary-hover: ${sent("primary-hover")};`);
+    // Not sent, it is not written, and the theme's own stays in force.
+    expect(brandingCss({ primary: sent("primary") })).not.toContain(
+      "--nx-primary-hover"
+    );
+  });
 });
 
 /** One declaration of a property, with the class-only selectors it is declared under. */
