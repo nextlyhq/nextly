@@ -18,10 +18,16 @@
 import { AI_ACCESS_META_PREFIX } from "../command-door/ai-access-level";
 
 /**
- * The prefixes of the site's own keys: the usage data's, and the AI access
- * setting's, so a copy from a site at Full never opens the site it lands on.
+ * The prefixes of the site's own keys: its usage data; the bulk and scheduled
+ * sends it holds (`environments/bulk-sends`), which are this site's to release
+ * or discard and never another's; and the AI access setting's, so a copy from
+ * a site at Full never opens the site it lands on.
  */
-const SITE_OWN_META_PREFIXES = ["usage.", AI_ACCESS_META_PREFIX] as const;
+const SITE_OWN_META_PREFIXES = [
+  "usage.",
+  "held-send.",
+  AI_ACCESS_META_PREFIX,
+] as const;
 
 /**
  * Whether `key` is one of the site's own `nextly_meta` keys, which exports,

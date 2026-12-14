@@ -340,8 +340,10 @@ export class VideoNode extends DecoratorNode<React.JSX.Element> {
   // Serialization
   exportJSON(): SerializedVideoNode {
     return {
-      type: "video",
-      version: 1,
+      // `type` and `version` from the base class rather than written here:
+      // Lexical deprecated `version` (nothing reads it), and the base still
+      // writes it as 1 for older readers, so the stored JSON is unchanged.
+      ...super.exportJSON(),
       url: this.__url,
       provider: this.__provider,
       videoId: this.__videoId,

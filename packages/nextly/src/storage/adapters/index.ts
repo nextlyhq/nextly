@@ -2,7 +2,7 @@
  * Storage Adapters
  *
  * Storage adapters are available as plugins:
- * - @nextlyhq/storage-s3: AWS S3, Cloudflare R2, MinIO
+ * - @nextlyhq/storage-s3: AWS S3 and S3-compatible services (Cloudflare R2, self-hosted servers)
  * - @nextlyhq/storage-vercel-blob: Vercel Blob Storage
  *
  * @example Using S3 storage

@@ -215,7 +215,8 @@ const PAGES_DIR = `${path.join(__dirname, "src", "pages")}${path.sep}`;
  * loaded page, `<name>-<hash>.mjs` for anything else.
  *
  * A Lexical module resolved through the `production` condition is a
- * `<Name>.prod.mjs` file, so its chunk would be named `<Name>.prod`. The
+ * `<Name>.prod.js` file (`.prod.mjs` before Lexical 0.51), so its chunk would
+ * be named `<Name>.prod`. The
  * suffix is dropped: the bundle budgets pin each lazy chunk by its name, and
  * which of Lexical's builds was resolved does not make it another route.
  */
