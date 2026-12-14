@@ -84,7 +84,6 @@
     "src/dispatcher/handlers/__tests__/list-content-menu-groups-dispatch.test.ts",
     "src/dispatcher/handlers/__tests__/list-owner-dispatch.test.ts",
     "src/dispatcher/handlers/__tests__/single-dispatcher-ddl.test.ts",
-    "src/dispatcher/handlers/__tests__/single-dispatcher-delete.test.ts",
     "src/dispatcher/handlers/__tests__/single-dispatcher-shapes.test.ts",
     "src/dispatcher/handlers/__tests__/single-dispatcher-update-ddl.test.ts",
     "src/dispatcher/handlers/__tests__/versions-dispatch.test.ts",
