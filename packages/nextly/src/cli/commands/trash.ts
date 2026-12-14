@@ -43,6 +43,7 @@ import type {
   TrashConflict,
 } from "../../domains/trash/restore-entry";
 import { NextlyError } from "../../errors/nextly-error";
+import { createContext, type CommandContext } from "../context";
 import { databaseText } from "../database-target";
 import { reportDryRun, type DryRunChange } from "../dry-run";
 import { runDatabaseTarget } from "../environment";
@@ -58,7 +59,6 @@ import {
 } from "../errors/areas/operations";
 import type { ResolvedPerson } from "../local-owner/person";
 import { runGateAnswer } from "../local-owner/setup-only";
-import { createContext, type CommandContext } from "../program";
 import { projectOutsideRun } from "../project-folder";
 import { createCliAdapter } from "../utils/adapter";
 import { databaseEnvOrThrow } from "../utils/command-prerequisites";
