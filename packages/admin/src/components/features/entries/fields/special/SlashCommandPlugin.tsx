@@ -12,13 +12,16 @@
  */
 
 import { $createCodeNode } from "@lexical/code-core";
+// From `@lexical/extension`, where the rule's node and command now live; the
+// `@lexical/react/LexicalHorizontalRuleNode` module only re-exports it beside
+// the React node Lexical deprecated.
+import { INSERT_HORIZONTAL_RULE_COMMAND } from "@lexical/extension";
 import {
   INSERT_CHECK_LIST_COMMAND,
   INSERT_ORDERED_LIST_COMMAND,
   INSERT_UNORDERED_LIST_COMMAND,
 } from "@lexical/list";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
-import { INSERT_HORIZONTAL_RULE_COMMAND } from "@lexical/react/LexicalHorizontalRuleNode";
 import {
   LexicalTypeaheadMenuPlugin,
   MenuOption,
