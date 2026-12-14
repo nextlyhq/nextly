@@ -119,8 +119,10 @@ describe("an entry's pick", () => {
       entry: "p1",
       template: "a2",
     });
+    // Written over what is stored, as a pick has no versions to be stale
+    // against.
     expect(rows["template-picks"]).toEqual([
-      { id: "k1", entry: "posts/p1", template: "a2" },
+      { id: "k1", entry: "posts/p1", template: "a2", _overwrite: true },
     ]);
   });
 

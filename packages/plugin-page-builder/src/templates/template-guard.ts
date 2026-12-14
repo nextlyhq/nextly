@@ -339,8 +339,8 @@ export async function secondTemplateRefusal(
   return NextlyError.conflict({
     reason: "state",
     message:
-      `The collection "${collection}" already has a template: ${named}. ` +
-      "A collection has one template; change that one, or delete it first.",
+      `The collection "${collection}" already has a default template: ${named}. ` +
+      "A collection has one default template; change that one, or make this one an alternate of it.",
     logContext: {
       reason: "second-collection-template",
       collection,

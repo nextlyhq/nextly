@@ -278,7 +278,11 @@ describe.each(getConfiguredTestDialects())(
       await publishedTemplate(t, cookie);
       const hello = await entry(t, "Hello world");
 
-      const given = await ownDesign(t, hello);
+      const given = await act(cookie, {
+        kind: "give-entry-design",
+        collection: "posts",
+        entry: hello,
+      });
       expect(given.status).toBe(400);
       expect(await designs(t)).toEqual([]);
     });

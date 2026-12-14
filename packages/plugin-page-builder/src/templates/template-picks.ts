@@ -25,6 +25,7 @@
 import { NextlyError } from "@nextlyhq/plugin-sdk";
 
 import { entryDesignKey } from "../collections/templates";
+import { asOverwrite } from "../document-version";
 
 import { isAlternate } from "./entry-designs";
 import {
@@ -157,7 +158,12 @@ export async function writePick<Tx>(
     return;
   }
   if (heldId !== undefined) {
-    await services.update(tx, heldId, { [PICK_TEMPLATE_FIELD]: pick.template });
+    // Overwrites what is stored: a pick has no versions to be stale against.
+    await services.update(
+      tx,
+      heldId,
+      asOverwrite({ [PICK_TEMPLATE_FIELD]: pick.template })
+    );
     return;
   }
   await services.create(tx, {

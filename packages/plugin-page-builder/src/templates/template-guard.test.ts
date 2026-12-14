@@ -95,8 +95,8 @@ describe("a new template", () => {
     );
     expect(NextlyError.isConflict(error)).toBe(true);
     expect(error.publicMessage).toBe(
-      'The collection "posts" already has a template: "Post page" (t1). ' +
-        "A collection has one template; change that one, or delete it first."
+      'The collection "posts" already has a default template: "Post page" (t1). ' +
+        "A collection has one default template; change that one, or make this one an alternate of it."
     );
     // Asked as the writer, so the title is shown only to someone who may read it.
     expect(findByID).toHaveBeenCalledWith(
