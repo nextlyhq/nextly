@@ -37,13 +37,19 @@ const DISCOVERY_PATH = "/command/discovery";
 /**
  * The headers every call the command line makes to a site's command door
  * carries: the protocol version it speaks.
+ *
+ * @experimental
  */
-function doorHeaders(): Record<string, string> {
+export function doorHeaders(): Record<string, string> {
   return { [PROTOCOL_VERSION_HEADER]: String(CURRENT_PROTOCOL_VERSION) };
 }
 
-/** `fetch` as a real run meets it. */
-const realFetch: SiteFetch = (url, init) => fetch(url, init);
+/**
+ * `fetch` as a real run meets it.
+ *
+ * @experimental
+ */
+export const realFetch: SiteFetch = (url, init) => fetch(url, init);
 
 /**
  * The discovery document of the site at `origin` (an https origin, or http

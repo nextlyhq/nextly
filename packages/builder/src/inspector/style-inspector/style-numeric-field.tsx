@@ -771,11 +771,13 @@ function useNumericLabelScrub({
 
 /**
  * A field's hint while it shows its unit: what an unset value IS where the
- * property's initial value is a word ("Auto" for a width, a height or an
- * inset, "None" for a max size), so the hint never reads like a real default;
- * letter spacing's "0", which is what an unset one adds; otherwise nothing,
- * never an example number. Margin allows `auto` but
- * starts at 0, so it shows nothing.
+ * property's initial value is a word ("Auto" for a width or a height, "None"
+ * for a max size), so the hint never reads like a real default; letter
+ * spacing's "0", which is what an unset one adds; otherwise nothing, never an
+ * example number. Margin allows `auto` but starts at 0, so it shows nothing.
+ * A position's offset shows nothing either: `auto` is a value an author sets
+ * there on purpose (to undo a pin), and an "Auto" hint on an offset left
+ * unset read as that value.
  */
 function bareNumberHint(control: StyleControl): string {
   const { leaf } = control;
@@ -784,7 +786,7 @@ function bareNumberHint(control: StyleControl): string {
   // Unset, letter spacing is the font's own, none added: "0 em".
   if (css === "letter-spacing") return "0";
   if (keywords.includes("none") && /^max-/.test(css)) return "None";
-  if (keywords.includes("auto") && !/^(margin|padding)/.test(css)) {
+  if (keywords.includes("auto") && !/^(margin|padding|inset)/.test(css)) {
     return "Auto";
   }
   return "";
