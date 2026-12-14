@@ -271,6 +271,16 @@ describe.each(DIALECTS)(
         },
         {
           dialect,
+          // Each one labelled as a setting that moves, so only the secret
+          // holds it.
+          pluginSettings: {
+            "@acme/payments": {
+              apiKey: "settings",
+              connection: "settings",
+              theme: "settings",
+            },
+            "@acme/vault": { anything: "settings" },
+          },
           secretSettings: {
             // A key, a path inside a key, and every key at once.
             "@acme/payments": ["apiKey", "connection.token"],
@@ -293,13 +303,59 @@ describe.each(DIALECTS)(
       };
       const applied = contentSettingsToApply(
         { nextly_plugin_settings: [row] },
-        { dialect, secretSettings: { "@acme/payments": ["apiKey"] } }
+        {
+          dialect,
+          // Labelled as the row spells it, so it moves unless it is held.
+          pluginSettings: { "@ACME/payments": { APIKEY: "settings" } },
+          secretSettings: { "@acme/payments": ["apiKey"] },
+        }
       );
       // MySQL stores `APIKEY` over `apiKey`, so there the row is held; the
       // other two keep the two apart, so there it is another setting.
       expect(applied).toEqual(
         dialect === "mysql" ? {} : { nextly_plugin_settings: [row] }
       );
+    });
+
+    it("take a plugin's setting only where the plugin labels it one that moves", () => {
+      const setting = (owner: string, key: string, isSecret = false) => ({
+        owner,
+        key,
+        value: JSON.stringify(`${owner}:${key}`),
+        is_secret: isSecret,
+        updated_at: NOW,
+      });
+      const applied = contentSettingsToApply(
+        {
+          nextly_plugin_settings: [
+            setting("@acme/menus", "title"),
+            setting("@acme/menus", "report"),
+            setting("@acme/menus", "productionUrl"),
+            setting("@acme/menus", "unsaid"),
+            setting("@acme/menus", "apiKey", true),
+            setting("@acme/quiet", "anything"),
+          ],
+        },
+        {
+          dialect,
+          pluginSettings: {
+            "@acme/menus": {
+              title: "settings",
+              report: "runtime",
+              productionUrl: { label: "runtime", keptInBackups: true },
+              // A secret stays a secret, whatever its plugin labels it.
+              apiKey: "settings",
+            },
+          },
+          secretSettings: {},
+        }
+      );
+      // A key its plugin says nothing of, and every key of a plugin that
+      // labels none, stays on the target, as a runtime one and one of this
+      // site alone do.
+      expect(applied).toEqual({
+        nextly_plugin_settings: [setting("@acme/menus", "title")],
+      });
     });
 
     it("never take a table the settings part does not carry, whatever its labels let leave", () => {
