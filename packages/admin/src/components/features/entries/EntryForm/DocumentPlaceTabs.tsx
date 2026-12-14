@@ -33,18 +33,26 @@
 import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { useForm, type FieldValues, type UseFormReturn } from "react-hook-form";
 
+import {
+  EntryLocaleProvider,
+  useEntryLocale,
+} from "@admin/components/features/entries/EntryLocaleContext";
 import { useDocumentHistory } from "@admin/components/features/versions/document-history-context";
 import {
   changesCountText,
   type VersionChanges,
 } from "@admin/components/features/versions/version-changes";
-import type { ViewedVersionChanges } from "@admin/components/features/versions/viewed-version-host";
+import {
+  snapshotLocaleContext,
+  type ViewedVersionChanges,
+} from "@admin/components/features/versions/viewed-version-host";
 import {
   PlaceTabs,
   type PlaceTabBadge,
   type PlaceTabProps,
 } from "@admin/components/shared/target-slot";
 import { usePlaceContributions } from "@admin/components/shared/target-slot/usePlaceContributions";
+import { useLocalization } from "@admin/hooks/useLocalization";
 import { useT } from "@admin/lib/i18n/I18nProvider";
 import type { DocumentTabProps } from "@admin/lib/plugins/component-registry";
 import {
@@ -133,22 +141,40 @@ type PastVersionDocumentTab = Extract<
  * version's values, its content held, so the document hooks a tab calls
  * (`useDocumentValues`, `useDocumentField`) answer with the version and
  * write nothing, never with the live form the editor's own content edits.
- * Made whatever the editor shows, as hooks must be; drawn only around a
- * past version's tab panels.
+ * The panel is also wrapped in the version's own locale, as the content
+ * view is, so a tab's preview describes the version's language rather than
+ * the live editor's. Made whatever the editor shows, as hooks must be;
+ * drawn only around a past version's tab panels.
  */
 function usePastVersionFrame(
-  values: Readonly<Record<string, unknown>> | undefined
+  values: Readonly<Record<string, unknown>> | undefined,
+  versionLocale: string | null
 ): (panel: ReactNode) => ReactNode {
   const form = useForm<Record<string, unknown>>({
     values: { ...(values ?? {}) },
   });
+  const outerLocale = useEntryLocale();
+  const { getLocale, defaultLocale } = useLocalization();
   return useCallback(
-    (panel: ReactNode) => (
-      <DocumentFormSource form={form} contentHeld>
-        {panel}
-      </DocumentFormSource>
+    panel => (
+      <EntryLocaleProvider
+        value={
+          versionLocale === null
+            ? outerLocale
+            : snapshotLocaleContext(
+                outerLocale,
+                versionLocale,
+                defaultLocale,
+                getLocale
+              )
+        }
+      >
+        <DocumentFormSource form={form} contentHeld>
+          {panel}
+        </DocumentFormSource>
+      </EntryLocaleProvider>
     ),
-    [form]
+    [form, versionLocale, outerLocale, defaultLocale, getLocale]
   );
 }
 
@@ -336,7 +362,10 @@ export function DocumentPlaceTabs({
     viewing !== null &&
     viewing.snapshot === undefined &&
     viewing.error === null;
-  const pastVersionFrame = usePastVersionFrame(versionValues);
+  const pastVersionFrame = usePastVersionFrame(
+    versionValues,
+    viewing?.locale ?? null
+  );
   const tabProps = useMemo(
     () =>
       viewingPastVersion

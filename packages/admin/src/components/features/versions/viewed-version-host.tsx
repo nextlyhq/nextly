@@ -152,8 +152,12 @@ export function mayRecordRecovery(
  * switching, translation mode, the inline source hint and copy-from-language,
  * because reading a version must not be able to write to the document that is
  * temporarily not on screen.
+ *
+ * The version's tab panels are wrapped in it as well, so a plugin's preview
+ * (the SEO tab's levels among them) describes the version's language rather
+ * than the live editor's.
  */
-function snapshotLocaleContext(
+export function snapshotLocaleContext(
   outer: EntryLocaleContextValue,
   locale: string,
   defaultLocale: string | undefined,
