@@ -65,8 +65,9 @@ export function RenameField({
       setRefused(PAGE_TITLE_WORDS.needed);
       return;
     }
-    // One save at a time: Enter, then the blur as the row closes, keep once.
-    if (saving.current) return;
+    // One save at a time: Enter, then the blur as the row closes, keep once;
+    // and a title the save refused is not sent again until it is changed.
+    if (saving.current || refused !== undefined) return;
     saving.current = true;
     void Promise.resolve(onDone(next)).then(answer => {
       saving.current = false;

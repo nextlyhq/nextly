@@ -353,6 +353,15 @@ describe("a page's title is text, judged by the one title rule", () => {
     });
   });
 
+  it("counts a title as it reads, without the spaces around it", () => {
+    const judge = titleHook();
+    expect(
+      refusalOf(() =>
+        judge({ operation: "create", data: { title: ` ${"t".repeat(200)} ` } })
+      )
+    ).toBe(undefined);
+  });
+
   it("leaves a write that sends no title alone", () => {
     expect(
       refusalOf(() => titleHook()({ operation: "update", data: { slug: "a" } }))

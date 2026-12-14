@@ -250,7 +250,8 @@ function TitleRow({
     typeof field.value === "string";
   const judged = limited && typed && !fixed;
   const value = titleText(field.value);
-  const limit = useTitleLimit(value);
+  // Counted as it reads, as the save counts it: without surrounding spaces.
+  const limit = useTitleLimit(value, text => text.trim());
   const form = useFormState({ control, name: TITLE_FIELD });
   const problem = judged
     ? titleProblem(

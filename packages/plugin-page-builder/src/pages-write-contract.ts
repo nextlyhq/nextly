@@ -74,10 +74,19 @@ export const PAGE_TITLE_WORDS = {
 export function pageTitleProblem(title: string): string | undefined {
   if (isInvisibleText(title)) return PAGE_TITLE_WORDS.needed;
   if (title.length > PAGE_TITLE_READ_MAX) return PAGE_TITLE_WORDS.tooLong;
-  return countCharacters(title) > PAGE_TITLE_MAX
+  // Counted as it reads: spaces around a title are no part of it, which is
+  // how New page and Rename store it.
+  return countCharacters(title.trim()) > PAGE_TITLE_MAX
     ? PAGE_TITLE_WORDS.tooLong
     : undefined;
 }
+
+/**
+ * The most code points a title column holds wherever one is bounded: a
+ * code-first text column is `varchar(255)` on MySQL. A title the server
+ * makes (a copy's) is kept within it, so it is stored on every database.
+ */
+export const PAGE_TITLE_STORED_MAX = 255;
 
 /**
  * What creates a page: the collection it goes in and its title, and what the

@@ -875,6 +875,9 @@ describe("a row's actions", () => {
     );
     expect(field.parentElement?.contains(problem)).toBe(true);
     expect(screen.queryByText(/Couldn't rename/)).toBeNull();
+    // Leaving the field sends the refused title no second time.
+    await userEvent.tab();
+    expect(client.renamePage).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("textbox", { name: "Page title" })).toBeTruthy();
   });
 

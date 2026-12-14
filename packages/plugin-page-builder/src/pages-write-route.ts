@@ -34,13 +34,14 @@
  *
  * @module pages-write-route
  */
-import { firstCharacters } from "@nextlyhq/blocks-engine";
+import { charactersOf, firstCharacters } from "@nextlyhq/blocks-engine";
 import {
   NextlyError,
   respondMutation,
   type PluginRouteContext,
 } from "@nextlyhq/plugin-sdk";
 import { slugAsStored } from "nextly";
+import { textLength } from "nextly/config";
 import { readPublicSiteSettings, requireNextly } from "nextly/runtime";
 import { z } from "nextly/zod";
 
@@ -76,6 +77,7 @@ import {
   PAGE_SLUG_MAX,
   PAGE_TITLE_MAX,
   PAGE_TITLE_READ_MAX,
+  PAGE_TITLE_STORED_MAX,
   PAGES_ROUTE_PATH,
   pageSlugOfTitle,
   pageTitleProblem,
@@ -795,6 +797,22 @@ async function siteAddress(): Promise<string | null> {
 }
 
 /**
+ * A copy's title, "Copy of" its source's, shortened where it would pass the
+ * limit (200 characters as people see them) or what a title column holds
+ * (255 code points), always at a whole character, never inside one.
+ */
+function copyTitle(source: string): string {
+  const parts = charactersOf(
+    firstCharacters(`${COPY_PREFIX}${source}`, PAGE_TITLE_MAX)
+  );
+  let codePoints = textLength(parts.join(""));
+  while (codePoints > PAGE_TITLE_STORED_MAX && parts.length > 0) {
+    codePoints -= textLength(parts.pop() ?? "");
+  }
+  return parts.join("");
+}
+
+/**
  * Duplicate a page through core's own duplicate, titled "Copy of" its title,
  * with a slug of its own and as a draft.
  *
@@ -831,11 +849,7 @@ export async function duplicatePage(
       "Pages of this kind hold a value that must be unique, so they can't be copied here."
     );
   }
-  // Shortened at a whole character as people see them, never inside one.
-  const copy = firstCharacters(
-    `${COPY_PREFIX}${original.title}`,
-    PAGE_TITLE_MAX
-  );
+  const copy = copyTitle(original.title);
   const row = await writeWithSlug(
     source,
     copy,

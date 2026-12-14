@@ -19,6 +19,7 @@ import { usageBackfillStateCollection } from "../collections/usage-backfill-stat
 import { pageBuilderSettingsSingle } from "../default-layout/settings-single";
 import { hostFetchPolicy } from "../host-policy";
 import { layoutFenceFloor } from "../layout-removal/page-reference-guard";
+import { PAGE_TITLE_STORED_MAX } from "../pages-write-contract";
 import { siteCodeSingle } from "../site-code/storage";
 import { firstTokensOf } from "../site-style-starter";
 import { siteStyleSingle } from "../site-style-storage";
@@ -26,9 +27,6 @@ import { siteStyleSingle } from "../site-style-storage";
 import type { BreakpointRemovalParts } from "./breakpoints";
 import { componentStoreOf, pagesOptions, storeIsOwn } from "./options";
 import type { Definition } from "./state";
-
-/** What a code-first text column holds on MySQL, in characters. */
-const MYSQL_TEXT_COLUMN_CHARACTERS = 255;
 
 /** Every built-in preset role, by slug. */
 const PRESET_ROLES = ["admin", "editor", "author", "viewer"] as const;
@@ -62,7 +60,7 @@ export function pluginCollections(
       // text column is `varchar(255)` on MySQL, and unbounded elsewhere.
       titleColumnHolds: () =>
         state.bindingReportCtx?.dialect === "mysql"
-          ? MYSQL_TEXT_COLUMN_CHARACTERS
+          ? PAGE_TITLE_STORED_MAX
           : undefined,
     }),
     patternsCollection(),

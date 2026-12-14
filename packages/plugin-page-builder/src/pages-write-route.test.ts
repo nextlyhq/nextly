@@ -431,6 +431,25 @@ describe("duplicating a page", () => {
     );
   });
 
+  it("keeps a copy's title within what a title column holds, 255 code points, at a whole character", async () => {
+    // 125 letters, each with its mark: 250 code points, 125 characters.
+    const title = "\u06A9\u0650".repeat(125);
+    const find = vi.fn(async (args: { where?: unknown }) =>
+      JSON.stringify(args.where).includes('"equals"')
+        ? page([{ id: "p1", title }])
+        : page([])
+    );
+    const writes = writesOver([PAGES], { find });
+
+    await duplicatePage({ collection: "pages", id: "p1" }, writes);
+
+    const copy =
+      (writes.duplicate.mock.calls[0]?.[2] as { title: string } | undefined)
+        ?.title ?? "";
+    // "Copy of " and 123 whole letters with their marks: 254 code points.
+    expect(copy).toBe(`Copy of ${"\u06A9\u0650".repeat(123)}`);
+  });
+
   it("answers not found, duplicating nothing, for a page the caller cannot read", async () => {
     const writes = writesOver();
 
