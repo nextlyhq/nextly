@@ -27,8 +27,8 @@ import { z } from "zod";
 
 import type { DiscoveryDocument } from "../../api/command-door/discovery/document";
 import { RISK_LEVELS } from "../../operations/definition";
-import { isOperationJob, type OperationJob } from "../../operations/long/job";
 import { getCoreVersion } from "../../plugins/core-version";
+import { DATA_RUN_STATES } from "../../schemas/data-runs/types";
 import { freshSignIn } from "../commands/login-renew";
 import {
   callSite,
@@ -312,6 +312,24 @@ export function liveLine(site: Pick<ReachedSite, "saved" | "caller">): string {
 }
 
 /**
+ * The parts of a started run's job this command line reads, bounded as every other answer from a
+ * site is, and nothing more: a site's other job fields are dropped unread. Its ID is a UUID, as the
+ * site's run record makes every run ID, so nothing in it reaches a terminal as anything but text;
+ * the state is one of the run states, and progress is counts.
+ */
+const SiteJobSchema = z.object({
+  id: z.string().uuid(),
+  state: z.enum(DATA_RUN_STATES),
+  progress: z
+    .object({
+      stage: z.string().max(200).optional(),
+      done: z.number().int().min(0).optional(),
+      total: z.number().int().min(0).optional(),
+    })
+    .optional(),
+});
+
+/**
  * A run's answer from the door, for a run that went ahead, was planned, is held, or started a
  * long operation's background run, whose job it hands back.
  */
@@ -345,7 +363,7 @@ const RunAnswerSchema = z
         state: z.literal("waiting"),
       })
       .optional(),
-    job: z.custom<OperationJob>(isOperationJob).optional(),
+    job: SiteJobSchema.optional(),
   })
   // A started run is followed by its ID, so its answer always carries its job.
   .refine(answer => answer.status !== "started" || answer.job !== undefined);

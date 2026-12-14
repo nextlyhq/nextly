@@ -282,7 +282,9 @@ function documentPlanOf(plan: ShownPlan): DocumentPlan {
 }
 
 /** A background run as the JSON document carries it: its ID, its state and how far along it is. */
-function documentJobOf(job: OperationJob): DocumentJob {
+function documentJobOf(
+  job: Pick<OperationJob, "id" | "state" | "progress">
+): DocumentJob {
   return { id: job.id, state: job.state, progress: progressFraction(job) };
 }
 

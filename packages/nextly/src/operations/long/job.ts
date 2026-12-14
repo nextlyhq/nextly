@@ -105,7 +105,9 @@ function progressOf(
  * How far along `job` is, from 0 to 1, or null where it can't tell: its summed done of its summed
  * total, and 1 once it is done. Derived from `progress`, so every door's progress agrees.
  */
-export function progressFraction(job: OperationJob): number | null {
+export function progressFraction(
+  job: Pick<OperationJob, "state" | "progress">
+): number | null {
   if (job.state === "done") return 1;
   const { done, total } = job.progress ?? {};
   if (done === undefined || total === undefined || total <= 0) return null;

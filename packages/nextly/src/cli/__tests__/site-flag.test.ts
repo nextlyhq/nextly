@@ -82,6 +82,9 @@ const POSTS_EXPORT = readOperation({
 });
 const OPERATIONS = [POSTS_LIST, LOCAL_ONLY, POSTS_EXPORT];
 
+/** A run ID as a site's run record makes one. */
+const RUN_ID = "0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39";
+
 /** The access token kept for the site: never to be printed. */
 const TOKEN = "eyJfixture.access-token-d41d8cd98f00.signature";
 
@@ -405,8 +408,11 @@ describe("a command run on a saved site", () => {
         ],
       },
     };
-    // The job as the site's door makes it.
-    const job = await jobOf(queuedStubRun(), undefined, "site");
+    // The job as the site's door makes it, under a run ID as the site's run record makes one.
+    const job = {
+      ...(await jobOf(queuedStubRun(), undefined, "site")),
+      id: RUN_ID,
+    };
     site.routes.set("POST /command", () => ({
       status: 202,
       body: {
@@ -422,13 +428,31 @@ describe("a command run on a saved site", () => {
     expect(json.code).toBe(0);
     expect(documentOf(json.stdout)).toMatchObject({
       ok: true,
-      job: { id: "run-1", state: "queued" },
+      job: { id: RUN_ID, state: "queued" },
     });
 
     const text = await nextly("posts", "export", "--site", "live");
     expect(text.code).toBe(0);
-    expect(text.stdout).toContain("Runs in the background as run-1.");
-    expect(text.stdout).toContain("nextly jobs get run-1 --site live");
+    expect(text.stdout).toContain(`Runs in the background as ${RUN_ID}.`);
+    expect(text.stdout).toContain(`nextly jobs get ${RUN_ID} --site live`);
+
+    // A run ID no run record makes, carrying a terminal escape: the answer is refused unread,
+    // and nothing of the ID reaches the terminal.
+    site.routes.set("POST /command", () => ({
+      status: 202,
+      body: {
+        message: "`nextly posts export` runs in the background.",
+        operation: "posts.export",
+        status: "started",
+        exitCode: 0,
+        job: { ...job, id: "run-1\u001b]0;owned\u0007\u001b[2J" },
+      },
+    }));
+    const hostile = await nextly("posts", "export", "--site", "live");
+    expect(hostile.code).toBe(1);
+    expect(hostile.stderr).toContain("not one this command line can read");
+    expect(hostile.stdout + hostile.stderr).not.toContain("\u001b");
+    expect(hostile.stdout + hostile.stderr).not.toContain("owned");
   });
 
   it("refuses, under NEXTLY_SITE, a command its door does not run, sending nothing", async () => {
