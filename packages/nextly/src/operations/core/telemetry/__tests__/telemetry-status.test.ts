@@ -1,8 +1,10 @@
 /**
  * `nextly telemetry status` says whether usage data is on for a command run
- * here, and which rule decided, in text and as the one JSON document: each
- * rule, and on. The machine's setting is the test's own (HOME and every
- * platform's base moved), so nothing here reads or writes this machine's.
+ * here, and which rule decided, in text and as the one JSON document
+ * (`nextly.telemetry.status/1`): each rule, and on. Run through the real
+ * program, as the operation the list builds it from. The machine's setting is
+ * the test's own (HOME and every platform's base moved), so nothing here reads
+ * or writes this machine's.
  */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,10 +13,9 @@ import { join } from "node:path";
 import { saveMachineUsageOff } from "@nextlyhq/telemetry";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { telemetryStatusAction } from "../telemetry";
+import { runProgram } from "../../__tests__/run-program";
 
 let home: string;
-let printed: string[];
 
 /** No rule on: every off variable, CI and deploy marker the runner may set, removed. */
 const CLEAR = {
@@ -38,10 +39,6 @@ beforeEach(() => {
   })) {
     vi.stubEnv(name, value);
   }
-  printed = [];
-  vi.spyOn(console, "log").mockImplementation((...parts: unknown[]) => {
-    printed.push(parts.map(String).join(" "));
-  });
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -105,18 +102,24 @@ const CASES = [
   },
 ];
 
+/** The lines `nextly <args>` wrote to standard output. */
+async function printed(args: readonly string[]): Promise<string[]> {
+  const run = await runProgram(args);
+  expect(run.code).toBe(0);
+  return run.stdout.split("\n").filter(line => line !== "");
+}
+
 describe("nextly telemetry status", () => {
-  it.each(CASES)("$rule, in text", ({ set, text }) => {
+  it.each(CASES)("$rule, in text", async ({ set, text }) => {
     set();
-    telemetryStatusAction({});
-    expect(printed).toEqual([text]);
+    expect(await printed(["telemetry", "status"])).toEqual([text]);
   });
 
-  it.each(CASES)("$rule, as JSON", ({ set, result }) => {
+  it.each(CASES)("$rule, as JSON", async ({ set, result }) => {
     set();
-    telemetryStatusAction({ json: true });
-    expect(printed).toHaveLength(1);
-    expect(JSON.parse(printed[0] ?? "")).toMatchObject({
+    const lines = await printed(["telemetry", "status", "--json"]);
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0] ?? "")).toMatchObject({
       schema: "nextly.telemetry.status/1",
       command: "telemetry status",
       ok: true,
@@ -126,18 +129,19 @@ describe("nextly telemetry status", () => {
     });
   });
 
-  it("answers as JSON under NEXTLY_OUTPUT=json too", () => {
+  it("answers as JSON under NEXTLY_OUTPUT=json too", async () => {
     vi.stubEnv("NEXTLY_OUTPUT", "json");
-    telemetryStatusAction({});
-    expect(JSON.parse(printed[0] ?? "")).toMatchObject({
+    const lines = await printed(["telemetry", "status"]);
+    expect(JSON.parse(lines[0] ?? "")).toMatchObject({
       result: { on: true },
     });
   });
 
-  it("names a person's rule before where the run is", () => {
+  it("names a person's rule before where the run is", async () => {
     vi.stubEnv("CI", "1");
     vi.stubEnv("DO_NOT_TRACK", "1");
-    telemetryStatusAction({});
-    expect(printed).toEqual(["Telemetry is off: DO_NOT_TRACK is set."]);
+    expect(await printed(["telemetry", "status"])).toEqual([
+      "Telemetry is off: DO_NOT_TRACK is set.",
+    ]);
   });
 });

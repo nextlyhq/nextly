@@ -20,6 +20,11 @@
 
 import type { JsonValue } from "../../direct-api/types/jobs";
 import {
+  prepareReferenceShape,
+  type PluginReferenceShapes,
+  type PreparedReferenceShape,
+} from "../../domains/data/references/plugin-reference-shapes";
+import {
   mappedId,
   mappedReference,
   type ReferenceMap,
@@ -36,6 +41,7 @@ import {
   type CollectedPluginArchive,
   type PluginArchives,
 } from "./collect";
+import type { DeclaredReferenceShape } from "./labels";
 import type {
   PluginArchiveIds,
   PluginArchivePage,
@@ -146,11 +152,19 @@ function byColumnName(
 export async function exportPluginRows(args: {
   readonly archive: CollectedPluginArchive;
   readonly table: CollectedArchiveTable;
-  readonly page: PluginArchivePage;
+  /** Where the page starts and how long it may be. */
+  readonly page: Omit<PluginArchivePage, "profile">;
   readonly contextOf: PluginContextOf;
+  /** The filter the archive's rows go through, built for its profile. */
   readonly filter: OutgoingFilter;
 }): Promise<ExportedPluginRows> {
-  const { archive, table, page } = args;
+  const { archive, table } = args;
+  // The hook is told the profile the filter applies, so the two cannot
+  // disagree about where the rows are going.
+  const page: PluginArchivePage = {
+    ...args.page,
+    profile: args.filter.profile,
+  };
   const plugin = archive.plugin;
   if (!Number.isInteger(page.limit) || page.limit < 1) {
     throw refuse(plugin, table.name, "archive-page-limit-invalid", {
@@ -346,6 +360,77 @@ function failureReason(error: unknown): string {
   } catch {
     return "the rebuild failed with a value that is not an error";
   }
+}
+
+/** The shapes a run's walk reads, each made ready for that run. */
+export interface PreparedReferences {
+  /** By the field type a plugin adds. */
+  readonly fieldTypes: PluginReferenceShapes;
+  /** By slug on this site, then by field name. */
+  readonly fields: {
+    readonly collections: ReadonlyMap<string, PluginReferenceShapes>;
+    readonly singles: ReadonlyMap<string, PluginReferenceShapes>;
+  };
+}
+
+/** One declared shape made ready, its plugin's context asked for only when it prepares. */
+function prepareOne(
+  declared: DeclaredReferenceShape,
+  contextOf: PluginContextOf
+): Promise<PreparedReferenceShape> {
+  return prepareReferenceShape(declared.shape, () =>
+    contextFor(contextOf, declared.plugin, "references")
+  );
+}
+
+/** Each declared shape of a map made ready, by the same key. */
+async function prepareAll(
+  shapes: ReadonlyMap<string, DeclaredReferenceShape>,
+  contextOf: PluginContextOf
+): Promise<Map<string, PreparedReferenceShape>> {
+  const prepared = new Map<string, PreparedReferenceShape>();
+  for (const [key, declared] of shapes) {
+    prepared.set(key, await prepareOne(declared, contextOf));
+  }
+  return prepared;
+}
+
+/** Each entity's field shapes made ready, by slug. */
+async function prepareEntities(
+  entities: ReadonlyMap<string, ReadonlyMap<string, DeclaredReferenceShape>>,
+  contextOf: PluginContextOf
+): Promise<Map<string, PluginReferenceShapes>> {
+  const prepared = new Map<string, PluginReferenceShapes>();
+  for (const [slug, fields] of entities) {
+    prepared.set(slug, await prepareAll(fields, contextOf));
+  }
+  return prepared;
+}
+
+/**
+ * Make every reference shape plugins declare ready for one run's walk: each
+ * `prepare` is called here, once, with its plugin's context, before any value
+ * is visited, and its answer handed to every visit. A run calls this once
+ * and walks with what it answers; a shape with no `prepare` needs no context.
+ */
+export async function prepareReferenceShapes(args: {
+  readonly archives: PluginArchives;
+  readonly contextOf: PluginContextOf;
+}): Promise<PreparedReferences> {
+  const { archives, contextOf } = args;
+  return {
+    fieldTypes: await prepareAll(archives.referenceShapes, contextOf),
+    fields: {
+      collections: await prepareEntities(
+        archives.fieldReferences.collections,
+        contextOf
+      ),
+      singles: await prepareEntities(
+        archives.fieldReferences.singles,
+        contextOf
+      ),
+    },
+  };
 }
 
 /** How the plugins' rebuilds went. */

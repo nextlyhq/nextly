@@ -11,11 +11,18 @@
  *    refused (exit 2). All of this before anything is read;
  * 2. the input, from the command's input flags (`cli/render/input-flags.ts`);
  * 3. the project's configuration, then the database: the command line's gate settles who the
- *    run acts as at that first connection, or ends the run with its refusal;
+ *    run acts as at that first connection, or ends the run with its refusal. Project work, which
+ *    reaches no site data, skips this step and every database check of step 1: it runs as no one
+ *    on the person's machine, with no configuration loaded and no database named or opened;
  * 4. the run path (`runOperation`, through the list's `run`) as that person, with the site's data
  *    reached through the Direct API booted on the same connection, checked as the person;
- * 5. the outcome written as the JSON document or as text, and the run ends with its exit code
- *    from the one table (`RUN_EXIT_CODES`).
+ * 5. the outcome written as the JSON document or as text (the operation's own `text` where it
+ *    gives one), and the run ends with its exit code from the one table (`RUN_EXIT_CODES`).
+ *
+ * The operation's own code may ask a question at the person's terminal, through the prompts that
+ * ask `canPrompt` first: off for `--non-interactive` and for a detected agent, so such a run stops
+ * and names the flag instead. Under `--json` a question goes to standard error, with everything
+ * else the run says on its way.
  *
  * Who the run acts as comes only from the gate's own answer (`runGateAnswer`): no one only where
  * the gate answered that the database has no administrator yet.
@@ -35,6 +42,7 @@ import type { Command } from "commander";
 import { withBootedPlugins } from "../../cli/commands/plugin-hook-boot";
 import { createContext, type GlobalOptions } from "../../cli/context";
 import { databaseText } from "../../cli/database-target";
+import { DRY_RUN_DONE } from "../../cli/dry-run";
 import { runDatabaseTarget } from "../../cli/environment";
 import { connectionFailure } from "../../cli/errors/areas/database";
 import {
@@ -59,6 +67,7 @@ import type {
 import { documentTargetOf } from "../../cli/render/json-document";
 import {
   runOperationCommand,
+  type TextRun,
   type TextStyle,
 } from "../../cli/render/run-operation";
 import { exitRun } from "../../cli/usage-data/exit";
@@ -68,6 +77,7 @@ import { loadConfig } from "../../cli/utils/config-loader";
 import { getEventBus } from "../../events/event-bus";
 import type { Door, OperationDefinition, OperationPlan } from "../definition";
 import { assembleOperationList, type OperationList } from "../list";
+import { mayWrite } from "../start-up-checks";
 
 import { SITE_ACTIVITY_LOG } from "./activity";
 import { LOCAL_AND_DEPLOY_APPROVALS } from "./approval";
@@ -198,19 +208,19 @@ function outsideProject(
 }
 
 /**
- * The run's database, opened as a run of its kind opens it: a dry run's read-only, creating
- * nothing (no SQLite file or folder, no PostgreSQL schema), and refused as not there where it is
- * not; any other run's as every command opens it.
+ * The run's database, opened as a run of its kind opens it: a run that changes nothing (a dry
+ * run, a plain read) read-only, creating nothing (no SQLite file or folder, no PostgreSQL schema),
+ * and refused as not there where it is not; any other run's as every command opens it.
  */
 async function openFor(
   database: ReturnType<typeof databaseEnvOrThrow>,
-  dryRun: boolean
+  readOnly: boolean
 ): Promise<DrizzleAdapter> {
   const connection = {
     dialect: database.dialect,
     databaseUrl: database.databaseUrl,
   };
-  if (!dryRun) {
+  if (!readOnly) {
     return (await createCliAdapter(connection)) as unknown as DrizzleAdapter;
   }
   const opened = await openDryRunAdapter(connection);
@@ -264,67 +274,18 @@ async function commandOutcome(
   keepPlan: (plan: OperationPlan) => void
 ): Promise<RunOutcome<unknown>> {
   const globals = command.optsWithGlobals<GlobalOptions & { site?: string }>();
+  // Project work reaches no site data, so it takes none of what reaching it needs: no database
+  // setting, no configuration, no connection, no gate, no boot.
+  if (operation.permission.kind === "project") {
+    return projectOutcome(list, operation, command, keepPlan);
+  }
   const outside = outsideProject(operation, globals.cwd);
   if (outside !== undefined) return outside;
   const found = doorOf(operation, globals.site);
   if ("outcome" in found) return found.outcome;
   const { door } = found;
-  const target = (): DocumentTarget =>
-    documentTargetOf(door, runDatabaseTarget());
   try {
-    // Read before anything else is: input that can't be taken ends the run here.
-    const input = commandInput(command);
-    const operations = await list();
-    const loaded = await loadConfig({
-      configPath: globals.config,
-      cwd: globals.cwd,
-      // A run reads the app's entities: with no configuration file it refuses rather than act
-      // on none.
-      missing: "refuse",
-    });
-    const database = databaseEnvOrThrow();
-    // The gate's refusal comes back here, to be written in the run's own outcome.
-    throwGateRefusals();
-    const dryRun = command.opts<{ dryRun?: boolean }>().dryRun === true;
-    // The gate settles who the run acts as at this first connection, or ends the run.
-    const adapter = await openFor(database, dryRun);
-    try {
-      const gate = runGateAnswer();
-      const caller = localCaller(adapter, gate, loaded.config);
-      const actor: DocumentActor = {
-        person: gate.kind === "person" ? gate.person.name : null,
-      };
-      const request = {
-        operation: operation.id,
-        input,
-        door,
-        caller,
-        dryRun,
-      };
-      // The input, the door and the person's permission, before the site's services start:
-      // a full start may write (in development it syncs the schema), and a run refused here
-      // must change nothing.
-      const refused = await operations.check(request);
-      const ask = () =>
-        operations.run(request, {
-          approval: LOCAL_AND_DEPLOY_APPROVALS,
-          site: LOCAL_SITE,
-          activity: SITE_ACTIVITY_LOG,
-        });
-      // A dry run, and a run those checks refuse, start plan-only: they change nothing, and the
-      // refused run still reaches the run path, which refuses it the same way and records it in
-      // the Activity log.
-      const planOnly = dryRun || refused !== undefined;
-      const outcome =
-        operation.permission.kind === "project"
-          ? // Project work reaches no site data, so nothing is booted for it.
-            await ask()
-          : await bootedFor(operation, loaded, adapter, globals, planOnly, ask);
-      if (outcome.plan !== undefined) keepPlan(outcome.plan);
-      return renderedOutcome(outcome, target(), actor);
-    } finally {
-      await adapter.disconnect().catch(() => {});
-    }
+    return await siteOutcome(list, operation, command, door, keepPlan);
   } catch (error) {
     return {
       // The gate refuses until something named is fixed: exit 2, as it ends any other run.
@@ -333,7 +294,129 @@ async function commandOutcome(
         : RUN_EXIT_CODES.failed,
       result: null,
       errors: [error],
-      target: target(),
+      target: runTarget(door),
+    };
+  }
+}
+
+/** The run's target as the document names it: `door`, and the database this run reads. */
+function runTarget(door: Door): DocumentTarget {
+  return documentTargetOf(door, runDatabaseTarget());
+}
+
+/**
+ * Runs `operation`, which works on the site's data, for the parsed `command` through `door`: its
+ * input, the app's configuration, the database opened as a run of its kind opens it (where the
+ * gate settles who the run acts as), and the run path as that person, with the site started on
+ * the same connection. Throws what ends the run before the run path answers, for
+ * `commandOutcome` to write as the run's outcome.
+ */
+async function siteOutcome(
+  list: () => Promise<OperationList>,
+  operation: OperationDefinition,
+  command: Command,
+  door: Door,
+  keepPlan: (plan: OperationPlan) => void
+): Promise<RunOutcome<unknown>> {
+  const globals = command.optsWithGlobals<GlobalOptions & { site?: string }>();
+  // Read before anything else is: input that can't be taken ends the run here.
+  const input = commandInput(command);
+  const operations = await list();
+  const loaded = await loadConfig({
+    configPath: globals.config,
+    cwd: globals.cwd,
+    // A run reads the app's entities: with no configuration file it refuses rather than act
+    // on none.
+    missing: "refuse",
+  });
+  const database = databaseEnvOrThrow();
+  // The gate's refusal comes back here, to be written in the run's own outcome.
+  throwGateRefusals();
+  const dryRun = command.opts<{ dryRun?: boolean }>().dryRun === true;
+  // A run that changes nothing, a dry run or a plain read, opens the database read-only and
+  // starts the site as stored: a full start may write (in development it syncs the schema).
+  const readOnly = dryRun || !mayWrite(operation);
+  // The gate settles who the run acts as at this first connection, or ends the run.
+  const adapter = await openFor(database, readOnly);
+  try {
+    const gate = runGateAnswer();
+    const caller = localCaller(adapter, gate, loaded.config);
+    const actor: DocumentActor = {
+      person: gate.kind === "person" ? gate.person.name : null,
+    };
+    const request = {
+      operation: operation.id,
+      input,
+      door,
+      caller,
+      dryRun,
+    };
+    // The input, the door and the person's permission, before the site's services start:
+    // a full start may write (in development it syncs the schema), and a run refused here
+    // must change nothing.
+    const refused = await operations.check(request);
+    const ask = () =>
+      operations.run(request, {
+        approval: LOCAL_AND_DEPLOY_APPROVALS,
+        site: LOCAL_SITE,
+        activity: SITE_ACTIVITY_LOG,
+      });
+    // A run that changes nothing, and a run those checks refuse, start plan-only: neither
+    // changes anything, and the refused run still reaches the run path, which refuses it the
+    // same way and records it in the Activity log.
+    const planOnly = readOnly || refused !== undefined;
+    const outcome = await bootedFor(
+      operation,
+      loaded,
+      adapter,
+      globals,
+      planOnly,
+      ask
+    );
+    if (outcome.plan !== undefined) keepPlan(outcome.plan);
+    return renderedOutcome(outcome, runTarget(door), actor);
+  } finally {
+    await adapter.disconnect().catch(() => {});
+  }
+}
+
+/**
+ * Runs the project operation `operation` for the parsed `command` on the person's machine: the
+ * work changes only files on this machine and reads or changes no site data, so nothing of the
+ * site is reached for it. No database setting is read and none is opened, so a database named
+ * elsewhere, or none at all, never refuses it; no configuration is loaded, so it runs outside any
+ * project; and no gate is met, since the gate asks who acts on the site's data. It asks as no one:
+ * the run path holds a project operation to the person's own machine and gives it no handle to
+ * the site. Never throws: anything thrown is a run that could not run (exit 1).
+ */
+async function projectOutcome(
+  list: () => Promise<OperationList>,
+  operation: OperationDefinition,
+  command: Command,
+  keepPlan: (plan: OperationPlan) => void
+): Promise<RunOutcome<unknown>> {
+  const target = documentTargetOf("local", undefined);
+  try {
+    const input = commandInput(command);
+    const operations = await list();
+    const outcome = await operations.run(
+      {
+        operation: operation.id,
+        input,
+        door: "local",
+        caller: { kind: "none" },
+        dryRun: command.opts<{ dryRun?: boolean }>().dryRun === true,
+      },
+      { approval: LOCAL_AND_DEPLOY_APPROVALS, activity: SITE_ACTIVITY_LOG }
+    );
+    if (outcome.plan !== undefined) keepPlan(outcome.plan);
+    return renderedOutcome(outcome, target, { person: null });
+  } catch (error) {
+    return {
+      exitCode: RUN_EXIT_CODES.failed,
+      result: null,
+      errors: [error],
+      target,
     };
   }
 }
@@ -359,7 +442,8 @@ async function bootedFor(
       adapter,
       logger: createContext(globals).logger,
       projectRoot: loaded.projectRoot,
-      // A dry run changes nothing, the start included: it serves the schema as stored.
+      // A run that changes nothing changes nothing at its start either: it serves the schema as
+      // stored.
       mode: planOnly ? "plan-only" : "full",
       running: {
         name: `\`nextly ${operation.command.join(" ")}\``,
@@ -385,10 +469,25 @@ function planLines(plan: OperationPlan): string[] {
   ];
 }
 
-/** The result as text: as indented JSON, one line each. */
+/** The result as text, where the operation gives no text of its own: indented JSON, one line each. */
 function resultLines(result: unknown): string[] {
   if (result === null || result === undefined) return [];
   return JSON.stringify(result, null, 2).split("\n");
+}
+
+/**
+ * A done run's result as a person reads it: the operation's own text (`text`), or, where it gives
+ * none, the result as indented JSON.
+ */
+function doneLines(
+  operation: Pick<OperationDefinition, "text">,
+  result: unknown,
+  style: TextStyle,
+  run: TextRun
+): readonly string[] {
+  if (operation.text === undefined) return resultLines(result);
+  if (result === null || result === undefined) return [];
+  return operation.text(result, { color: style.color, again: run.again });
 }
 
 /**
@@ -397,11 +496,16 @@ function resultLines(result: unknown): string[] {
  * result.
  */
 function outcomeText(
+  operation: Pick<OperationDefinition, "text">,
   globals: GlobalOptions,
   dryRun: boolean,
   planOf: () => OperationPlan | undefined
-): (outcome: RunOutcome<unknown>, style: TextStyle) => string[] {
-  return (outcome, style) => {
+): (
+  outcome: RunOutcome<unknown>,
+  style: TextStyle,
+  run: TextRun
+) => readonly string[] {
+  return (outcome, style, run) => {
     for (const error of outcome.errors ?? []) {
       reportCliError(error, {
         verbose: globals.verbose === true,
@@ -417,12 +521,9 @@ function outcomeText(
     }
     if (outcome.exitCode !== 0) return [];
     if (dryRun) {
-      return [
-        "Dry run: nothing was changed.",
-        ...(plan === undefined ? [] : planLines(plan)),
-      ];
+      return [DRY_RUN_DONE, ...(plan === undefined ? [] : planLines(plan))];
     }
-    return resultLines(outcome.result);
+    return doneLines(operation, outcome.result, style, run);
   };
 }
 
@@ -459,6 +560,7 @@ export function operationCommandRunner(
           plan = made;
         }),
       text: outcomeText(
+        operation,
         globals,
         command.opts<{ dryRun?: boolean }>().dryRun === true,
         () => plan

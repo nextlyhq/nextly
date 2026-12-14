@@ -195,7 +195,6 @@ const STORAGE_NAMES: Readonly<Record<string, string>> = {
   local: "the project folder",
   "vercel-blob": "Vercel Blob",
   s3: "S3",
-  uploadthing: "UploadThing",
 };
 
 /** What decides "Check image storage": the storage in use, the host, and the last success. */
