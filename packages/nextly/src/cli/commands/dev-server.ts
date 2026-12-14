@@ -106,6 +106,7 @@ import {
   SingleRegistryService,
   type SyncSingleResult,
 } from "../../services/singles/single-registry-service";
+import type { CommandContext } from "../context";
 import { exitWithError } from "../errors";
 import {
   coreTablesNotCreated,
@@ -114,7 +115,6 @@ import {
   schemaSyncInProduction,
 } from "../errors/areas/commands";
 import type { CliError } from "../errors/cli-error";
-import type { CommandContext } from "../program";
 import type { CLIDatabaseAdapter } from "../utils/adapter";
 import type { LoadConfigResult } from "../utils/config-loader";
 import { formatDuration } from "../utils/logger";

@@ -79,7 +79,7 @@ import {
 } from "../../services/singles/single-registry-service";
 import { UserExtSchemaService } from "../../services/users/user-ext-schema-service";
 import { UserFieldDefinitionService } from "../../services/users/user-field-definition-service";
-import type { CommandContext } from "../program";
+import type { CommandContext } from "../context";
 import type { CLIDatabaseAdapter } from "../utils/adapter";
 import type { LoadConfigResult } from "../utils/config-loader";
 import {
