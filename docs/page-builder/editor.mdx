@@ -1031,36 +1031,29 @@ Opening another page with work not yet saved asks first, as leaving the editor d
 ### New page
 
 **New page** in the Pages panel, and **+ New page** on the Pages list, open one short
-dialog, then take you straight into the builder:
+dialog that asks only for the page's **Title**, then take you straight into the builder.
 
-- **Title**, where you start typing.
-- **Address**: the site's address and the part made from the title, which follows the
-  title as you type. Press the pencil to change it; from then on it's yours and no
-  longer follows the title. Use `/` to put the page beneath another, as in
-  `docs/install`. If the address made from the title is already used by another page,
-  the dialog says which one the page will get instead (`/pricing-2`) before you create
-  it. An address you typed yourself is never changed: if another page uses it, creating
-  is refused with **That address is used by** and that page's title (or **by another
-  page**, where you can't see it), and the dialog stays open with what you typed.
-- **Header & footer**: the same menu as in the page's Settings, starting at the site's
-  default. It's shown only for pages that have this choice.
-- **Start from**: **Blank**, then the starter pages the site offers, each with a
-  picture. It's left out while the site offers none, and the page starts blank.
-- A line saying how the page is saved: **Saved as a draft.**, or, for a kind of page
-  without drafts, **Visitors can see it as soon as it is created.**
+Under **Title**, a hint shows the page's address, made from the title as you type: for
+example **Page URL: /black-friday · change it any time in Page settings**. If that address
+is already used by another page, the dialog says which one the page will get instead
+(`/black-friday-2`) before you create it. The dialog doesn't ask for the address, the
+header and footer, or a starter page: change the address later in Page settings, the page
+shows the site's header and footer as any page that chooses none does, and it opens empty,
+where the site's starter pages are offered, if it has any
+([Starter pages](/docs/page-builder/starter-pages)). For a kind of page without drafts,
+the dialog says **Visitors can see it as soon as it is created.**
 
-**Create and open builder** makes the page and opens it with **Add** open. It stays
-disabled, saying why, until the page has a title. If you may create pages but not
-change them, the button reads **Create** and the page opens as its form. Nothing is
-created until you press it: **Cancel**, <kbd>Escape</kbd> or clicking outside the
-dialog close it with nothing made. <kbd>Enter</kbd> in **Title** or **Address**
-presses the button.
+**Create page** makes the page, as a draft where the kind of page has drafts, and opens it
+in the builder with **Add** open. If the title is
+missing, pressing it says **Give the page a title to create it.** on the Title field and
+makes nothing. If you may create pages but not change them, the page opens as its form.
+Nothing is created until you press it: **Cancel**, <kbd>Escape</kbd> or clicking outside
+the dialog close it with nothing made. <kbd>Enter</kbd> in **Title** presses the button.
 
 Opened from the builder, the page is made in the same collection as the page you're
-editing; where more than one kind of page opens in the builder, **Type** comes first.
-If the page you're editing has unsaved changes, you're asked **Save changes to … first?**
-before anything is made: **Save** saves it, then makes the new page; **Discard** makes
-the new page and drops those changes; **Keep editing** makes nothing.
+editing. If the page you're editing has unsaved changes, you're asked **Save changes to …
+first?** before anything is made: **Save** saves it, then makes the new page; **Discard**
+makes the new page and drops those changes; **Keep editing** makes nothing.
 
 If the kind of page needs another field filled in that the dialog doesn't ask for, the
 dialog names it with the reason, keeps what you typed, and offers **Open the form** to
