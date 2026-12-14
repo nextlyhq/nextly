@@ -156,7 +156,8 @@ export function clearGone(
 /**
  * The fields of the entity a kept reference came from, as its definition is
  * now: found by its registry id where the reference kept one, so a rename
- * since still finds it, and by its slug otherwise; undefined where gone.
+ * since still finds it, and by its slug otherwise; undefined where gone. The
+ * caller looks each entity up once, however many references it kept.
  */
 export type EntityFieldsOf = (
   source: IncomingSource
@@ -185,20 +186,12 @@ export async function incomingStillHolding(
   fieldsOf: EntityFieldsOf
 ): Promise<(kept: KeptIncoming) => boolean> {
   const holding = new Set<string>();
-  // Each source entity read once, however many references it kept.
-  const read = new Map<string, Promise<readonly CapturedField[] | undefined>>();
-  const fieldsOfSource = (source: IncomingSource) => {
-    const key = `${source.kind}\u0000${source.id ?? ""}\u0000${source.slug}`;
-    const known = read.get(key) ?? fieldsOf(source);
-    read.set(key, known);
-    return known;
-  };
   for (const kept of incoming) {
     if (kept.source === undefined) {
       holding.add(incomingKey(kept));
       continue;
     }
-    const fields = await fieldsOfSource(kept.source);
+    const fields = await fieldsOf(kept.source);
     const field = fieldsStoredOnRow(fields ?? []).find(
       each => each.name === kept.source?.field
     );

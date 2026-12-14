@@ -13,8 +13,9 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { superAdminUser } from "../../../__tests__/fixtures/permission-holders";
 import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import { defineCollection, select, text } from "../../../config";
 import { NextlyError } from "../../../errors/nextly-error";
@@ -25,6 +26,7 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import { TRASH_TABLE, type TrashedEntry } from "../../../schemas/trash";
+import { registerFieldFunctions } from "../../../shared/lib/field-level-registry";
 
 perLanguageStorageSuite();
 
@@ -180,6 +182,95 @@ describe.each(getConfiguredTestDialects())(
         status: 400,
         fields: ["tone"],
       });
+    });
+  }
+);
+
+describe.each(getConfiguredTestDialects())(
+  "a trashed entry's label, under the field rules as they are now, on %s",
+  dialect => {
+    /** The labels the trash list answers `caller` with, by entry id. */
+    async function labelsFor(
+      t: TestNextly,
+      caller: { user?: { id: string }; overrideAccess?: boolean }
+    ): Promise<Record<string, string | null>> {
+      const { items } = await t.nextly.trash.list({
+        collection: POSTS,
+        ...caller,
+      });
+      return Object.fromEntries(items.map(item => [item.itemId, item.label]));
+    }
+
+    async function trashedPost(t: TestNextly): Promise<string> {
+      const made = await t.nextly.create({
+        collection: POSTS,
+        data: { title: "Kept title", tone: "calm" },
+      });
+      const id = String(made.item.id);
+      await t.nextly.delete({ collection: POSTS, id });
+      return id;
+    }
+
+    it("is left out once its field has a read rule of its own, which no row is there to judge", async () => {
+      const t = await boot(dialect);
+      const admin = await superAdminUser(t, "trashrules-admin");
+      const asAdmin = { user: { id: admin }, overrideAccess: false };
+      const id = await trashedPost(t);
+      expect(await labelsFor(t, asAdmin)).toEqual({ [id]: "Kept title" });
+
+      // `title` gains a read rule while the entry is in the trash.
+      registerFieldFunctions("collection", POSTS, [
+        { name: "title", type: "text", access: { read: () => false } },
+      ]);
+      try {
+        expect(await labelsFor(t, asAdmin)).toEqual({ [id]: null });
+        // Trusted server code, which no rule limits, still reads it.
+        expect(await labelsFor(t, { overrideAccess: true })).toEqual({
+          [id]: "Kept title",
+        });
+      } finally {
+        registerFieldFunctions("collection", POSTS, []);
+      }
+    });
+
+    it("is left out once its field is hidden", async () => {
+      const t = await boot(dialect);
+      const admin = await superAdminUser(t, "trashrules-admin");
+      const asAdmin = { user: { id: admin }, overrideAccess: false };
+      const id = await trashedPost(t);
+
+      // `title` is made hidden while the entry is in the trash: the registry
+      // answers with its definition as it is now.
+      const registry = t.getService(
+        "collectionRegistryService" as never
+      ) as unknown as {
+        getCollectionBySlug(
+          slug: string
+        ): Promise<{ fields?: unknown[] } | null>;
+      };
+      const read = registry.getCollectionBySlug.bind(registry);
+      const spy = vi
+        .spyOn(registry, "getCollectionBySlug")
+        .mockImplementation(async slug => {
+          const record = await read(slug);
+          if (slug !== POSTS || record === null) return record;
+          return {
+            ...record,
+            fields: (record.fields ?? []).map(field =>
+              (field as { name?: unknown }).name === "title"
+                ? { ...(field as object), hidden: true }
+                : field
+            ),
+          };
+        });
+      try {
+        expect(await labelsFor(t, asAdmin)).toEqual({ [id]: null });
+        expect(await labelsFor(t, { overrideAccess: true })).toEqual({
+          [id]: "Kept title",
+        });
+      } finally {
+        spy.mockRestore();
+      }
     });
   }
 );

@@ -114,6 +114,31 @@ export async function readTrashRecord(
   return { ...listItemOf(row), stored };
 }
 
+/**
+ * The field each of the records `ids` took its list label from, as the
+ * record kept it; a record kept before it was has none. Reads the kept rows
+ * whole, so it is asked only of the few records whose label needs judging.
+ */
+export async function labelFieldsOf(
+  db: TrashReader,
+  ids: readonly string[]
+): Promise<Map<string, string | undefined>> {
+  const fields = new Map<string, string | undefined>();
+  if (ids.length === 0) return fields;
+  const rows = await db.select<{ id: unknown; stored: unknown }>(TRASH_TABLE, {
+    columns: ["id", "stored"],
+    where: { and: [{ column: "id", op: "IN", value: [...ids] }] },
+  });
+  for (const row of rows) {
+    // SQLite keeps the JSON as text.
+    const stored = (
+      typeof row.stored === "string" ? JSON.parse(row.stored) : row.stored
+    ) as TrashedEntry;
+    fields.set(String(row.id), stored.labelField);
+  }
+  return fields;
+}
+
 /** Which records a list or an emptying takes. */
 export interface TrashSelection {
   /** The collections it takes; every collection where left out. */

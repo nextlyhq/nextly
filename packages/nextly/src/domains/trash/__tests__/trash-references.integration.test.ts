@@ -1721,5 +1721,32 @@ describe.each(getConfiguredTestDialects())(
       });
       expect(await tagOf(t, RENAMED, post)).toBe(tag);
     });
+
+    it("invalidates the post's cached reads under the name its collection has now", async () => {
+      const { t, tag, post } = await pointing();
+      await t.nextly.delete({ collection: RTAGS, id: tag });
+      await new DynamicCollectionRegistryService(
+        t.adapter,
+        SILENT
+      ).updateCollectionMetadata(RPOSTS, { slug: RENAMED });
+      // A read of the post under its collection's new name, cached with the
+      // reference empty, is what the restore must invalidate.
+      expect(await tagOf(t, RENAMED, post)).toBeNull();
+      const revalidator = container.get<CacheRevalidator>("cacheRevalidator");
+      const flush = vi.spyOn(revalidator, "flush");
+
+      try {
+        expect(await restoreOf(t, { id: tag })).toMatchObject({
+          restored: true,
+        });
+        const tags = flush.mock.calls.flatMap(call =>
+          (call[0] as { tags: string[] }[]).flatMap(intent => intent.tags)
+        );
+        expect(tags).toContain(`nextly:${RENAMED}:id:${post}`);
+        expect(tags).not.toContain(`nextly:${RPOSTS}:id:${post}`);
+      } finally {
+        flush.mockRestore();
+      }
+    });
   }
 );

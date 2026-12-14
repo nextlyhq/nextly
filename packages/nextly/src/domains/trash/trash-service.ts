@@ -51,7 +51,11 @@ import {
   SYSTEM_RELEASE_EVENT_ACTOR,
 } from "../releases/release-events";
 import { ReleasesRepository } from "../releases/releases-repository";
+import { expandComponentFields } from "../webhooks/expand-component-fields";
+import { sensitiveFieldPaths } from "../webhooks/sensitive-fields";
 
+import { keptValueAnswerable } from "./field-read-rule";
+import { TRASH_LABEL_FIELDS } from "./move-to-trash";
 import {
   restoreTrashedEntry,
   type RestoreCollection,
@@ -59,6 +63,7 @@ import {
 } from "./restore-entry";
 import {
   collectionsHoldingItem,
+  labelFieldsOf,
   listItemOfRecord,
   listTrash,
   readTrashRecord,
@@ -304,7 +309,7 @@ export async function listTrashFor(
   const items = read.slice(0, limit);
   const last = items.at(-1);
   return {
-    items,
+    items: await labelsAnswered(caller, items),
     total,
     limit,
     continued: after !== undefined,
@@ -469,7 +474,8 @@ async function parentsOf(
  * row. A reference kept before its source was recorded is passed over.
  */
 async function touchedSources(
-  incoming: readonly KeptIncoming[]
+  incoming: readonly KeptIncoming[],
+  sources: SourceLookup
 ): Promise<TouchedSource[]> {
   const touched: TouchedSource[] = [];
   let owners:
@@ -483,7 +489,13 @@ async function touchedSources(
         ? [...kept.sourceIds]
         : [...kept.ids, ...(kept.languageRows ?? []).map(row => row.parent)];
     if (source.kind !== "fieldGroup") {
-      touched.push({ kind: source.kind, slug: source.slug, ids });
+      // Under the slug it has now: a rename since the delete moved its
+      // cached reads to the new name, which the restore found it by.
+      touched.push({
+        kind: source.kind,
+        slug: await sources.slugOf(source),
+        ids,
+      });
       continue;
     }
     owners ??= await entityTables();
@@ -525,11 +537,12 @@ async function entityTables(): Promise<
  * never undoes the restore.
  */
 async function invalidateTouchedSources(
-  incoming: readonly KeptIncoming[]
+  incoming: readonly KeptIncoming[],
+  sources: SourceLookup
 ): Promise<void> {
   try {
     const intents: RevalidationIntent[] = [];
-    for (const source of await touchedSources(incoming)) {
+    for (const source of await touchedSources(incoming, sources)) {
       intents.push(...(await intentsOf(source)));
     }
     if (intents.length === 0) return;
@@ -631,6 +644,70 @@ async function fieldGroups(): Promise<
 }
 
 /**
+ * Whether a label kept from a field of `collection` may be answered now,
+ * asked of the collection's definition as it is now, its field groups
+ * expanded, by the one test a kept value is answered by
+ * (`keptValueAnswerable`).
+ */
+async function labelJudgeOf(
+  collection: string
+): Promise<(field: string) => boolean> {
+  const record = await getService(
+    "collectionRegistryService"
+  ).getCollectionBySlug(collection);
+  const fields = (record?.fields ?? []) as RestoreCollection["fields"];
+  const groups = await fieldGroups();
+  const expanded = await expandComponentFields(fields, slug =>
+    Promise.resolve(groups.find(group => group.slug === slug)?.fields ?? null)
+  );
+  const sensitive = new Set(sensitiveFieldPaths(expanded));
+  return field => keptValueAnswerable(collection, field, fields, sensitive);
+}
+
+/**
+ * `items` as the caller is answered: a label is left out where the field it
+ * came from may not be answered under the rules as they are now (a read rule
+ * of its own, or hidden, since the delete). Trusted server code, which no
+ * rule limits, is answered every label. Only a record whose collection now
+ * holds such a field among the label's fields has the field it came from
+ * read; one kept before it was recorded is judged by all of them.
+ */
+async function labelsAnswered(
+  caller: TrashCaller,
+  items: TrashListItem[]
+): Promise<TrashListItem[]> {
+  if (caller.overrideAccess === true) return items;
+  const labelled = items.filter(item => item.label !== null);
+  const judges = new Map<string, (field: string) => boolean>();
+  for (const slug of new Set(labelled.map(item => item.scopeSlug))) {
+    judges.set(slug, await labelJudgeOf(slug));
+  }
+  const answerable = (slug: string, field: string) =>
+    judges.get(slug)?.(field) ?? false;
+  const suspect = labelled.filter(item =>
+    TRASH_LABEL_FIELDS.some(field => !answerable(item.scopeSlug, field))
+  );
+  if (suspect.length === 0) return items;
+  const fieldOf = await labelFieldsOf(
+    adapter(),
+    suspect.map(item => item.id)
+  );
+  const withheld = new Set(
+    suspect
+      .filter(item => {
+        const field = fieldOf.get(item.id);
+        return field === undefined
+          ? TRASH_LABEL_FIELDS.some(each => !answerable(item.scopeSlug, each))
+          : !answerable(item.scopeSlug, field);
+      })
+      .map(item => item.id)
+  );
+  return items.map(item =>
+    withheld.has(item.id) ? { ...item, label: null } : item
+  );
+}
+
+/**
  * The registry record of the entity a kept reference came from, as its
  * registry holds it now. A collection or Single is found by the registry id
  * the reference kept, where it kept one: a rename since moves the slug and
@@ -639,7 +716,9 @@ async function fieldGroups(): Promise<
  */
 async function sourceRecordOf(
   source: IncomingSource
-): Promise<{ fields?: RestoreCollection["fields"] | null } | undefined> {
+): Promise<
+  { slug: string; fields?: RestoreCollection["fields"] | null } | undefined
+> {
   if (source.kind === "collection") {
     const registry = getService("collectionRegistryService");
     return source.id === undefined
@@ -663,12 +742,36 @@ async function sourceRecordOf(
   );
 }
 
-/** A kept reference's source entity's fields, as its registry holds them now. */
-async function entityFieldsOf(
-  source: IncomingSource
-): Promise<RestoreCollection["fields"] | undefined> {
-  const record = await sourceRecordOf(source);
-  return record === undefined ? undefined : (record.fields ?? []);
+/**
+ * The entities one restore's kept references came from, each looked up once
+ * (`sourceRecordOf`): the restore reads their fields from the answer, and
+ * the invalidation after it their slug as it is now, so the two always name
+ * the same entity, a renamed one included.
+ */
+interface SourceLookup {
+  /** The entity's fields as its registry holds them now; undefined where gone. */
+  fieldsOf(
+    source: IncomingSource
+  ): Promise<RestoreCollection["fields"] | undefined>;
+  /** The entity's slug now; the kept one where it is gone. */
+  slugOf(source: IncomingSource): Promise<string>;
+}
+
+function sourceLookup(): SourceLookup {
+  const found = new Map<string, ReturnType<typeof sourceRecordOf>>();
+  const recordOf = (source: IncomingSource) => {
+    const key = `${source.kind}\u0000${source.id ?? ""}\u0000${source.slug}`;
+    const known = found.get(key) ?? sourceRecordOf(source);
+    found.set(key, known);
+    return known;
+  };
+  return {
+    fieldsOf: async source => {
+      const record = await recordOf(source);
+      return record === undefined ? undefined : (record.fields ?? []);
+    },
+    slugOf: async source => (await recordOf(source))?.slug ?? source.slug,
+  };
 }
 
 /** What a restore names: a trash record, or a trashed entry by its id. */
@@ -862,7 +965,10 @@ export async function describeRestoreFor(
   caller: TrashCaller,
   ref: TrashItemRef
 ): Promise<TrashListItem> {
-  return restorableRecordFor(caller, ref);
+  const [record] = await labelsAnswered(caller, [
+    await restorableRecordFor(caller, ref),
+  ]);
+  return record;
 }
 
 /**
@@ -884,12 +990,15 @@ export async function restoreFor(
   // it does with no revalidator wired; the restored entry's own pages are
   // flushed by `afterRestore`, and no other document's release changes.
   const releases = new ReleasesRepository(adapter());
+  // Each entity holding a reference to the entry, looked up once for both
+  // the restore and the invalidation after it.
+  const sources = sourceLookup();
   const result = await restoreTrashedEntry(
     {
       adapter: adapter(),
       collectionOf,
       fieldGroups,
-      entityFieldsOf,
+      entityFieldsOf: source => sources.fieldsOf(source),
       // Each release changed records it as the person, or key, who restored.
       withdrawFromReleases: (tx, entry) =>
         releases.withdrawFromOpenReleasesOn(
@@ -921,7 +1030,7 @@ export async function restoreFor(
       );
     }
     await announceRestored(result.collection, result.id, caller.user);
-    await invalidateTouchedSources(kept?.stored.incoming ?? []);
+    await invalidateTouchedSources(kept?.stored.incoming ?? [], sources);
   }
   return result;
 }
@@ -944,7 +1053,11 @@ export async function emptyTrashFor(
   caller: TrashCaller,
   query: EmptyTrashQuery = {}
 ): Promise<TrashListItem[]> {
-  return removeFromTrash(adapter(), await emptySelectionFor(caller, query));
+  const removed = await removeFromTrash(
+    adapter(),
+    await emptySelectionFor(caller, query)
+  );
+  return labelsAnswered(caller, removed);
 }
 
 /**
@@ -986,7 +1099,9 @@ export async function describeEmptyFor(
     });
     records.push(...items);
     const last = items.at(-1);
-    if (items.length < DESCRIBE_PAGE || last === undefined) return records;
+    if (items.length < DESCRIBE_PAGE || last === undefined) {
+      return labelsAnswered(caller, records);
+    }
     after = { trashedAt: last.trashedAt, id: last.id };
   }
 }

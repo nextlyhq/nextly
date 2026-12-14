@@ -123,6 +123,12 @@ export interface TrashedEntry {
    */
   languageRevisions?: KeptRow[];
   /**
+   * The field the list's label was taken from (`title`, `name` or `slug`),
+   * so a list judges it under the field's rules as they are when it is read.
+   * Absent where there is no label, and on a record kept before it was.
+   */
+  labelField?: string;
+  /**
    * The entry in the shape a read gives it, as its deleted event carried it:
    * what a restore's created event carries.
    */

@@ -177,6 +177,14 @@ function prepareMutationEnvelope(args: RecordMutationEventArgs): {
     return null;
   }
 
+  return {
+    envelope: envelopeOf(args),
+    retentionClass: resolveEventRetentionClass({ auditEnabled, hasEndpoints }),
+  };
+}
+
+/** The envelope `args` records, once the event is to be recorded at all. */
+function envelopeOf(args: RecordMutationEventArgs): WebhookEvent {
   const envelope = buildEnvelope({
     id: (args.newId ?? (() => crypto.randomUUID()))(),
     type: args.type,
@@ -197,10 +205,7 @@ function prepareMutationEnvelope(args: RecordMutationEventArgs): {
   if (args.restoredFrom !== undefined) {
     envelope.restoredFrom = args.restoredFrom;
   }
-  return {
-    envelope,
-    retentionClass: resolveEventRetentionClass({ auditEnabled, hasEndpoints }),
-  };
+  return envelope;
 }
 
 /**

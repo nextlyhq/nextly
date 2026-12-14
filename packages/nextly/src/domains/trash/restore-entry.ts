@@ -55,7 +55,7 @@ import {
   type SensitiveFieldSource,
 } from "../webhooks/sensitive-fields";
 
-import { fieldHasReadRule } from "./field-read-rule";
+import { keptValueAnswerable } from "./field-read-rule";
 import { keptColumn, rowGivenBack } from "./kept-values";
 import { putBackLanguageRevisions } from "./language-revisions";
 import {
@@ -1130,24 +1130,12 @@ function conflictsAnswered(
   sensitive: ReadonlySet<string>
 ): TrashConflict[] {
   return conflicts.map(conflict => {
-    if (
-      !fieldHasReadRule(collection, conflict.field, fields) &&
-      !withinSensitive(conflict.field, sensitive)
-    ) {
+    if (keptValueAnswerable(collection, conflict.field, fields, sensitive)) {
       return conflict;
     }
     const { value: _hidden, ...rest } = conflict;
     return rest;
   });
-}
-
-/**
- * Whether `path` (`meta.code`) is a sensitive path or lies inside one: a
- * hidden group is named once, at its own path, for everything under it.
- */
-function withinSensitive(path: string, sensitive: ReadonlySet<string>) {
-  const parts = path.split(".");
-  return parts.some((_, at) => sensitive.has(parts.slice(0, at + 1).join(".")));
 }
 
 /**

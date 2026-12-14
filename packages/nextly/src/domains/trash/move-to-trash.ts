@@ -36,6 +36,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** The longest a list's label is kept, in characters. */
 const MAX_LABEL = 255;
 
+/** The fields a list's label is taken from, the first with a value. */
+export const TRASH_LABEL_FIELDS = ["title", "name", "slug"] as const;
+
 /** Whether a core table is in the database, asked on a transaction. */
 export interface TrashTableProbe {
   tableExistsThrough(tx: TransactionContext, table: string): Promise<boolean>;
@@ -79,24 +82,29 @@ export type MoveEntryToTrashResult =
 let warnedNoTrash = false;
 
 /**
- * What a list names the item by: its title, else its name, else its slug,
- * as text, cut to the column's length. A field with a read rule of its own
- * is passed over: the list is shown to whoever may read the collection, and
- * the rule cannot be judged for a row that is gone.
+ * What a list names the item by, and the field it came from: its title,
+ * else its name, else its slug, as text, cut to the column's length. A field
+ * with a read rule of its own is passed over: the list is shown to whoever
+ * may read the collection, and the rule cannot be judged for a row that is
+ * gone. The field is kept, so a list judges the label again under the
+ * field's rules as they are when it is read.
  */
 function trashLabelOf(
   collection: string,
   document: Record<string, unknown>,
   fields: readonly CapturedField[]
-): string | null {
-  for (const key of ["title", "name", "slug"]) {
+): { label: string; field: string } | undefined {
+  for (const key of TRASH_LABEL_FIELDS) {
     if (fieldHasReadRule(collection, key, fields)) continue;
     const value = document[key];
     if (typeof value === "string" && value.trim() !== "") {
-      return value.length > MAX_LABEL ? value.slice(0, MAX_LABEL) : value;
+      return {
+        label: value.length > MAX_LABEL ? value.slice(0, MAX_LABEL) : value,
+        field: key,
+      };
     }
   }
-  return null;
+  return undefined;
 }
 
 /**
@@ -147,18 +155,20 @@ export async function moveEntryToTrash(
     data: input.document,
     sensitiveFields: sensitiveFieldPaths(input.sensitiveFields),
   }).data;
+  const labelled = trashLabelOf(input.collection, document, input.fields);
   await tx.insert(TRASH_TABLE, {
     id: trashId,
     kind: "entry",
     scopeSlug: input.collection,
     collectionId: input.collectionId ?? null,
     itemId: input.entryId,
-    label: trashLabelOf(input.collection, document, input.fields),
+    label: labelled?.label ?? null,
     stored: {
       ...captured,
       ...(input.collectionId === undefined
         ? {}
         : { collectionId: input.collectionId }),
+      ...(labelled === undefined ? {} : { labelField: labelled.field }),
       document,
     },
     storageKey: null,
