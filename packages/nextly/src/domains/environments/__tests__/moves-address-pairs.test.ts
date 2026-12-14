@@ -265,6 +265,74 @@ describe("the addresses a copy moves", () => {
     });
   });
 
+  it("moves a file's address asked with a query or a fragment, keeping them, and keeps an odd path on its site", () => {
+    const map = copyReferenceMap(
+      [
+        {
+          source: { id: PROD_ID, url: "/uploads/menu.pdf" },
+          target: { id: STAGING_ID, url: "https://cdn.example/menu.pdf" },
+        },
+      ],
+      ORIGINS
+    );
+    const stored = {
+      body: {
+        root: {
+          type: "root",
+          children: [
+            { type: "image", src: "/uploads/menu.pdf?download=1" },
+            { type: "image", src: "https://harborcafe.com//uploads/logo.png" },
+            {
+              type: "link",
+              url: "https://harborcafe.com/uploads/menu.pdf#page=2",
+              children: [],
+            },
+          ],
+        },
+      },
+    };
+    expect(
+      rewriteContentReferences([richText({ name: "body" })], stored, map)
+    ).toEqual({
+      body: {
+        root: {
+          type: "root",
+          children: [
+            { type: "image", src: "https://cdn.example/menu.pdf?download=1" },
+            // Still a path on the target's site, never another host.
+            {
+              type: "image",
+              src: "https://staging.harborcafe.com//uploads/logo.png",
+            },
+            {
+              type: "link",
+              url: "https://cdn.example/menu.pdf#page=2",
+              children: [],
+            },
+          ],
+        },
+      },
+    });
+    // On one origin, an odd path nothing moves is kept as it is.
+    const local = copyReferenceMap([], {
+      source: "https://example.com",
+      target: "https://example.com",
+    });
+    const odd = {
+      body: {
+        root: {
+          type: "root",
+          children: [
+            { type: "image", src: "https://example.com//uploads/logo.png" },
+          ],
+        },
+      },
+    };
+    expect(
+      rewriteContentReferences([richText({ name: "body" })], odd, local)
+    ).toEqual(odd);
+  });
+
   it("pairs only what the records hold when neither site's address is known", () => {
     const pairs = addressesOf(
       [

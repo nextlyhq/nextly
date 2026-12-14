@@ -283,6 +283,25 @@ describe.each(DIALECTS)(
       });
     });
 
+    it("hold a secret's row by the plugin and key as this database compares them", () => {
+      const row = {
+        owner: "@ACME/payments",
+        key: "APIKEY",
+        value: '"plain"',
+        is_secret: false,
+        updated_at: NOW,
+      };
+      const applied = contentSettingsToApply(
+        { nextly_plugin_settings: [row] },
+        { dialect, secretSettings: { "@acme/payments": ["apiKey"] } }
+      );
+      // MySQL stores `APIKEY` over `apiKey`, so there the row is held; the
+      // other two keep the two apart, so there it is another setting.
+      expect(applied).toEqual(
+        dialect === "mysql" ? {} : { nextly_plugin_settings: [row] }
+      );
+    });
+
     it("never take a table the settings part does not carry, whatever its labels let leave", () => {
       // The collections' registry is labelled as settings, and an export
       // carries it to describe the schema; a copy never applies it, so a

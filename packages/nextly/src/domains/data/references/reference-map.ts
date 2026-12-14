@@ -50,7 +50,11 @@ export type ContentReference = LinkReference | AddressReference;
 export interface ReferenceMap {
   /** The new id, by collection and then by the id stored now. */
   readonly ids?: ReadonlyMap<string, ReadonlyMap<string, string>>;
-  /** The new address, by the address stored now. */
+  /**
+   * The new address, by the address stored now. An address with a query or
+   * a fragment the map does not name itself moves as the address before
+   * them does, and keeps them (`/uploads/menu.pdf#page=2`).
+   */
   readonly addresses?: ReadonlyMap<string, string>;
   /**
    * The new site, by the site an address names by its full form now, each as
@@ -112,11 +116,34 @@ function mappedOnOrigin(
   url: string,
   moved: { readonly to: string; readonly path: string }
 ): string | undefined {
-  const path =
-    mappedAddress(map, moved.path, mediaIdOfRouteAddress(moved.path)) ??
-    moved.path;
-  const answered = isSitePath(path) ? `${moved.to}${path}` : path;
+  const next = mappedAddress(
+    map,
+    moved.path,
+    mediaIdOfRouteAddress(moved.path)
+  );
+  // The path itself, when nothing moves it, stays a path on the new site,
+  // however it is spelled (`//uploads/a.png` included); only an address the
+  // map moved it to may be full in its own right.
+  const answered =
+    next === undefined || isSitePath(next)
+      ? `${moved.to}${next ?? moved.path}`
+      : next;
   return answered === url ? undefined : answered;
+}
+
+/**
+ * The address the map names for `url`: the one it gives `url` itself, else
+ * the one it gives the address before `url`'s query or fragment, with that
+ * part kept (`/uploads/menu.pdf#page=2` moves as `/uploads/menu.pdf` does);
+ * `undefined` when it names neither.
+ */
+function namedAddress(map: ReferenceMap, url: string): string | undefined {
+  const exact = map.addresses?.get(url);
+  if (exact !== undefined) return exact;
+  const at = url.search(/[?#]/);
+  if (at <= 0) return undefined;
+  const base = map.addresses?.get(url.slice(0, at));
+  return base === undefined ? undefined : `${base}${url.slice(at)}`;
 }
 
 /**
@@ -132,7 +159,7 @@ function mappedAddress(
 ): string | undefined {
   // An address the map names is moved where it says, and one it maps to
   // itself is kept, whatever the media item's own id does.
-  const direct = map.addresses?.get(url);
+  const direct = namedAddress(map, url);
   if (direct !== undefined) return direct === url ? undefined : direct;
   const moved = onMovedOrigin(map, url);
   if (moved !== undefined) return mappedOnOrigin(map, url, moved);
@@ -153,19 +180,25 @@ export function movesAddress(map: ReferenceMap, url: string): boolean {
 }
 
 /**
- * Whether `map` moves `url` as a file's address: by its exact address, or,
- * on a site the map moves, as a path naming a media item by its route or a
- * file the map moves by its path. Any other address on a moved site names a
+ * Whether `map` moves `url` as a file's address: by the address it names
+ * (`namedAddress`), or, on a site the map moves, as a path naming a media
+ * item by its route or a file the map names by its path. Any other address on a moved site names a
  * page, so a link holding it is left as written.
  */
 export function movesFileAddress(map: ReferenceMap, url: string): boolean {
-  if (movesAddress(map, url)) return true;
+  if (movesNamedAddress(map, url)) return true;
   const moved = onMovedOrigin(map, url);
   if (moved === undefined) return false;
   return (
     mediaIdOfRouteAddress(moved.path) !== undefined ||
-    movesAddress(map, moved.path)
+    movesNamedAddress(map, moved.path)
   );
+}
+
+/** Whether the map moves the address it names for `url` (`namedAddress`). */
+function movesNamedAddress(map: ReferenceMap, url: string): boolean {
+  const next = namedAddress(map, url);
+  return next !== undefined && next !== url;
 }
 
 /**

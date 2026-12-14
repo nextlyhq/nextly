@@ -33,6 +33,7 @@
  * @experimental
  */
 
+import { comparesIdsWithoutCase } from "../../../database/rows-by-requested-id";
 import { getCoreSchema } from "../../../schemas/core-schema";
 import { PLUGIN_SETTINGS_TABLE } from "../../../schemas/plugin-settings/table-name";
 import { settingsPartTables } from "../../data/archive/site/settings-part";
@@ -63,17 +64,23 @@ export interface ContentSettingsOptions
 
 /**
  * Whether this site holds a plugin's settings row secret: by the paths its
- * plugin declares here, read by the rule its settings are stored by.
+ * plugin declares here, read by the rule its settings are stored by, and
+ * with the plugin and key compared as this site's database compares them. A
+ * database that compares without case stores `APIKEY` over `apiKey`, so on
+ * one the row is held when it differs from a secret only in case.
  */
 function heldSecretHere(
   row: Readonly<Record<string, unknown>>,
-  secretSettings: ContentSettingsOptions["secretSettings"]
+  secretSettings: ContentSettingsOptions["secretSettings"],
+  foldsCase: boolean
 ): boolean {
   const { owner, key } = row;
   if (typeof owner !== "string" || typeof key !== "string") return true;
-  return (
-    Object.hasOwn(secretSettings, owner) &&
-    topLevelKeyHoldsSecret(key, secretSettings[owner])
+  const fold = (name: string) => (foldsCase ? name.toLowerCase() : name);
+  return Object.entries(secretSettings).some(
+    ([plugin, paths]) =>
+      fold(plugin) === fold(owner) &&
+      topLevelKeyHoldsSecret(fold(key), paths.map(fold))
   );
 }
 
@@ -150,7 +157,11 @@ export function contentSettingsToApply(
       // whatever the incoming row's own mark says.
       if (
         table === PLUGIN_SETTINGS_TABLE &&
-        heldSecretHere(passed, secretSettings)
+        heldSecretHere(
+          passed,
+          secretSettings,
+          comparesIdsWithoutCase(options.dialect)
+        )
       ) {
         return [];
       }
