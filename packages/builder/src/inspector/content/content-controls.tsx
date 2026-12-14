@@ -81,6 +81,14 @@ import { MenuPhoneMenuOnControl } from "./menu-phone-control";
 import { useRecentIcons } from "./recent-icons";
 import { RelationControl } from "./relation-control";
 import { RichTextControl } from "./rich-text-control";
+import {
+  ActionLabelAdvice,
+  advisesShorterAction,
+  declaredTextLimit,
+  TextLimitNotes,
+  textLimitIds,
+  useTextLimit,
+} from "./text-limit";
 
 // The host's services and what every control takes, the media controls and
 // the rich text control live in modules of their own beside it; every name
@@ -187,12 +195,27 @@ function TextishControl({
   };
 
   const hint = propHint(prop);
+  const name = label ?? propLabel(prop.name, prop.schema);
+  // The limit the block declares on this text: counted near it, refused
+  // past it, never cut. A number or an address declares none.
+  const max = number ? undefined : declaredTextLimit(prop.schema);
+  const limit = useTextLimit(live.draft, max);
+  const advised = advisesShorterAction(prop.schema, limit.settled);
+  const describedBy = [
+    ...(hint === undefined ? [] : [`${id}-hint`]),
+    ...textLimitIds(id, limit),
+    ...(advised ? [`${id}-advice`] : []),
+  ];
   const shared = {
     id,
     disabled,
     value: live.draft,
     placeholder,
-    ...(hint === undefined ? {} : { "aria-describedby": `${id}-hint` }),
+    ...(describedBy.length === 0
+      ? {}
+      : { "aria-describedby": describedBy.join(" ") }),
+    ...(limit.over ? { "aria-invalid": true } : {}),
+    ...(max === undefined ? {} : limit.composition),
     onBlur: send,
     onChange: (
       event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
@@ -204,7 +227,7 @@ function TextishControl({
       className="nx-inspector__field"
       data-content-control={prop.schema.type}
     >
-      <Label htmlFor={id}>{label ?? propLabel(prop.name, prop.schema)}</Label>
+      <Label htmlFor={id}>{name}</Label>
       {prop.schema.type === "textarea" ? (
         <Textarea {...shared} rows={3} />
       ) : takesLineBreaks(prop.schema) ? (
@@ -236,6 +259,8 @@ function TextishControl({
           {hint}
         </p>
       )}
+      <TextLimitNotes id={id} label={name} max={max} limit={limit} />
+      <ActionLabelAdvice id={id} schema={prop.schema} text={limit.settled} />
     </div>
   );
 }
@@ -843,9 +868,13 @@ function ArrayItems({
                   {fields === undefined ? (
                     <TextishControl
                       id={`${id}-${index}`}
+                      // Each item held to the limit the list declares
+                      // for its texts, as the page's save holds it.
                       prop={itemProp(
                         `${prop.name}.${index}`,
-                        { type: "text" },
+                        prop.schema.maxLength === undefined
+                          ? { type: "text" }
+                          : { type: "text", maxLength: prop.schema.maxLength },
                         item
                       )}
                       label={position(index)}
