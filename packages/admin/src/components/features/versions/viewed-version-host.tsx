@@ -246,7 +246,7 @@ export interface ComparedVersionRead {
  * `enabled: false` (the live document on screen) stands the read on the
  * stand-in version and switches every query off.
  */
-export function useComparedVersion(
+function useComparedVersion(
   viewing: ViewedVersion | null,
   enabled = true
 ): ComparedVersionRead {
@@ -708,7 +708,7 @@ function answerTroubleOf(
  * the shown version (the default), a version by number, or the version a
  * server baseline answered with.
  */
-export function useViewedComparison(
+function useViewedComparison(
   viewing: ViewedVersion,
   compare: ComparisonFrom,
   offered: ReturnType<typeof useOfferedBaselines>,
@@ -781,7 +781,7 @@ export interface ViewedVersionChanges {
  * `enabled: false` turns every read off, for a caller that holds the answer
  * from elsewhere and would otherwise ask a second time behind its own key.
  */
-export function useViewedChanges(
+function useViewedChanges(
   viewing: ViewedVersion,
   comparison: ViewedComparison,
   enabled = true
