@@ -639,6 +639,66 @@ describe("restorePlan, another language's version in this editor", () => {
     });
   });
 
+  it("holds back a component whose translated text sits inside a layout row", () => {
+    // A row inside a component's fields only lays them out, as anywhere
+    // else: the walker must read through it, or the component's heading
+    // beneath is never examined and the restore would put the other
+    // language's text into this editor.
+    const laidOutBanner = {
+      name: "banner",
+      type: "component",
+      label: "Banner",
+      componentFields: [
+        { type: "row", fields: [{ name: "heading", type: "text" }] },
+      ],
+    };
+    const rows = restorePlan(
+      input({
+        fields: [laidOutBanner] as unknown as FieldConfig[],
+        snapshot: { banner: { heading: "Hola" } },
+        current: { banner: { heading: "Hello" } },
+        translatable: new Set(),
+        versionLocale: "es",
+        editorLocale: "en",
+      })
+    );
+
+    expect(rows.find(row => row.name === "banner")).toMatchObject({
+      chosen: false,
+      disabled: "other-language",
+    });
+  });
+
+  it("holds back a dynamic zone's component whose text sits inside a layout row", () => {
+    const laidOutZone = {
+      name: "zone",
+      type: "component",
+      label: "Zone",
+      componentSchemas: {
+        hero: {
+          fields: [
+            { type: "row", fields: [{ name: "heading", type: "text" }] },
+          ],
+        },
+      },
+    };
+    const rows = restorePlan(
+      input({
+        fields: [laidOutZone] as unknown as FieldConfig[],
+        snapshot: { zone: { __type: "hero", heading: "Hola" } },
+        current: { zone: { __type: "hero", heading: "Hello" } },
+        translatable: new Set(),
+        versionLocale: "es",
+        editorLocale: "en",
+      })
+    );
+
+    expect(rows.find(row => row.name === "zone")).toMatchObject({
+      chosen: false,
+      disabled: "other-language",
+    });
+  });
+
   it("restores a version of the editor's own language in full", () => {
     const rows = restorePlan(
       input({

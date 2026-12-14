@@ -239,6 +239,7 @@ function withoutRowIdentity(field: FieldConfig): FieldConfig {
   const own = field as {
     fields?: unknown;
     componentFields?: unknown;
+    componentSchemas?: unknown;
     type: string;
   };
   if (own.type === "repeater" && Array.isArray(own.fields)) {
@@ -257,11 +258,35 @@ function withoutRowIdentity(field: FieldConfig): FieldConfig {
   }
   if (Array.isArray(own.componentFields)) {
     const kept = (own.componentFields as unknown[]).map(child =>
-      withoutRowIdentity(child as FieldConfig)
+      withoutRowIdentity(asGroupForTheWalk(child as FieldConfig))
     );
     return { ...field, componentFields: kept } as unknown as FieldConfig;
   }
+  if (isRecord(own.componentSchemas)) {
+    const schemas = Object.fromEntries(
+      Object.entries(own.componentSchemas).map(([type, schema]) => {
+        if (!isRecord(schema) || !Array.isArray(schema.fields)) {
+          return [type, schema];
+        }
+        return [
+          type,
+          {
+            ...schema,
+            fields: (schema.fields as unknown[]).map(child =>
+              withoutRowIdentity(asGroupForTheWalk(child as FieldConfig))
+            ),
+          },
+        ];
+      })
+    );
+    return { ...field, componentSchemas: schemas } as unknown as FieldConfig;
+  }
   return field;
+}
+
+/** An unnamed record wrapper around unknown data. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** Whether an unknown child is a named field, for the row key's exclusion. */
