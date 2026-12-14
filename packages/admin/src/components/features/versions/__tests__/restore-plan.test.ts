@@ -639,6 +639,73 @@ describe("restorePlan, another language's version in this editor", () => {
     });
   });
 
+  it("does not hold back a repeater whose row key sits inside a layout row", () => {
+    // The row key is the key storage files each row's translations under,
+    // wherever the type lays it out: inside a row it is the same key, not
+    // text, so the repeater's shared values stay restorable.
+    const laidOutSteps = {
+      name: "steps",
+      type: "repeater",
+      label: "Steps",
+      fields: [
+        {
+          type: "row",
+          fields: [
+            { name: "id", type: "text" },
+            { name: "position", type: "number" },
+          ],
+        },
+      ],
+    };
+    const rows = restorePlan(
+      input({
+        fields: [laidOutSteps] as unknown as FieldConfig[],
+        snapshot: { steps: [{ id: "a", position: 1 }] },
+        current: { steps: [{ id: "a", position: 2 }] },
+        translatable: new Set(),
+        versionLocale: "es",
+        editorLocale: "en",
+      })
+    );
+
+    expect(rows.find(row => row.name === "steps")).toMatchObject({
+      chosen: true,
+    });
+  });
+
+  it("does not hold back a repeater whose row key sits inside an unnamed layout group", () => {
+    // The same key under a group that only lays fields out: offered for
+    // restore, as when the repeater declares it directly.
+    const groupedSteps = {
+      name: "steps",
+      type: "repeater",
+      label: "Steps",
+      fields: [
+        {
+          type: "group",
+          fields: [
+            { name: "id", type: "text" },
+            { name: "position", type: "number" },
+          ],
+        },
+      ],
+    };
+    const rows = restorePlan(
+      input({
+        fields: [groupedSteps] as unknown as FieldConfig[],
+        snapshot: { steps: [{ id: "a", position: 1 }] },
+        current: { steps: [{ id: "a", position: 2 }] },
+        translatable: new Set(),
+        versionLocale: "es",
+        editorLocale: "en",
+      })
+    );
+
+    expect(rows.find(row => row.name === "steps")).toMatchObject({
+      chosen: true,
+    });
+  });
+
   it("holds back a component whose translated text sits inside a layout row", () => {
     // A row inside a component's fields only lays them out, as anywhere
     // else: the walker must read through it, or the component's heading

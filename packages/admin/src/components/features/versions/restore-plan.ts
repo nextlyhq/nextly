@@ -234,6 +234,25 @@ function asGroupForTheWalk(wrapper: FieldConfig): FieldConfig {
   return wrapper;
 }
 
+/**
+ * A repeater's child with the row `id` left out through the unnamed
+ * wrappers that lay it out: a named child that is one is the row key, and
+ * one under an unnamed wrapper is the same key, so moving it under a row
+ * must not make the repeater's shared fields read as translated text. A
+ * named wrapper is left alone: an `id` inside it is its own field.
+ */
+function withoutRowKey(field: FieldConfig): FieldConfig {
+  if (isNamedField(field)) return field;
+  const own = field as { fields?: unknown };
+  if (!Array.isArray(own.fields)) return field;
+  return {
+    ...field,
+    fields: (own.fields as unknown[])
+      .filter(child => !isNamedField(child) || child.name !== "id")
+      .map(child => withoutRowKey(asGroupForTheWalk(child as FieldConfig))),
+  };
+}
+
 /** `field` with every repeater's row `id` left out, down the tree. */
 function withoutRowIdentity(field: FieldConfig): FieldConfig {
   const own = field as {
@@ -246,7 +265,9 @@ function withoutRowIdentity(field: FieldConfig): FieldConfig {
     const kept = (own.fields as unknown[])
       .filter(child => !isNamedField(child) || child.name !== "id")
       .map(child =>
-        withoutRowIdentity(asGroupForTheWalk(child as FieldConfig))
+        withoutRowIdentity(
+          withoutRowKey(asGroupForTheWalk(child as FieldConfig))
+        )
       );
     return { ...field, fields: kept } as FieldConfig;
   }
