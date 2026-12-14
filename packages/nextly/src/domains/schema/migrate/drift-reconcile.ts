@@ -540,6 +540,10 @@ const DRIFT_ITEMS: DriftItemOf = {
     kind: "?",
     detail: `${op.tableName}.${op.columnName} defaults to ${op.toDefault ?? "nothing"} in DB, not ${op.fromDefault ?? "nothing"}`,
   }),
+  change_column_collation: op => ({
+    kind: "?",
+    detail: `${op.tableName}.${op.columnName} compares by ${op.toCollation || "the table's default"} in DB, not ${op.fromCollation || "the table's default"}`,
+  }),
   add_index: op => ({
     kind: "+",
     detail: `index '${op.index.name}' on '${op.tableName}' present in DB`,

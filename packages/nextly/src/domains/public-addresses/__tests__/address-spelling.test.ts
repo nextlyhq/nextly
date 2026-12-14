@@ -58,7 +58,7 @@ describe("every writer of an address spells it by the one serialiser", () => {
       fillPublicAddress(
         "/{slug}",
         { slug: `docs/${DECOMPOSED}` },
-        { pathFields: new Set(["slug"]) }
+        { pathFields: ["slug"] }
       )
     ).toBe("/docs/caf%C3%A9");
   });

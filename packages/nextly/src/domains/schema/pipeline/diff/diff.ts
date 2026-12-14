@@ -50,6 +50,7 @@ import { normalizeDefault } from "./normalize-default";
 import type {
   AddColumnOp,
   AddTableOp,
+  ChangeColumnCollationOp,
   ChangeColumnDefaultOp,
   ChangeColumnNullableOp,
   ChangeColumnTypeOp,
@@ -713,6 +714,32 @@ function isJsonColumnType(type: string): boolean {
   return t === "json" || t === "jsonb";
 }
 
+/**
+ * The collation change between two states of one column, where there is one.
+ * Only where both sides state a collation: the desired side states one only
+ * for a column that must compare exactly, and a side that states none (a
+ * snapshot written before collations were recorded, or a column the
+ * configuration says nothing about) is no claim to compare.
+ */
+function collationChanged(
+  tableName: string,
+  prevC: ColumnSpec,
+  curC: ColumnSpec
+): ChangeColumnCollationOp[] {
+  if (prevC.collation === undefined || curC.collation === undefined) return [];
+  if (prevC.collation === curC.collation) return [];
+  return [
+    {
+      type: "change_column_collation",
+      tableName,
+      columnName: curC.name,
+      column: curC,
+      fromCollation: prevC.collation,
+      toCollation: curC.collation,
+    },
+  ];
+}
+
 function diffColumns(
   tableName: string,
   prev: ColumnSpec[],
@@ -729,6 +756,7 @@ function diffColumns(
   const typeChanges: ChangeColumnTypeOp[] = [];
   const nullableChanges: ChangeColumnNullableOp[] = [];
   const defaultChanges: ChangeColumnDefaultOp[] = [];
+  const collationChanges: ChangeColumnCollationOp[] = [];
 
   const allColumnNames = [
     ...new Set([...prevByName.keys(), ...curByName.keys()]),
@@ -832,6 +860,8 @@ function diffColumns(
           toDefault: curC.default,
         });
       }
+
+      collationChanges.push(...collationChanged(tableName, prevC, curC));
     }
   }
 
@@ -841,5 +871,6 @@ function diffColumns(
     ...typeChanges,
     ...nullableChanges,
     ...defaultChanges,
+    ...collationChanges,
   ];
 }

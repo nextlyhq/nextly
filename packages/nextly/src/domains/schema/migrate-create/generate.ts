@@ -236,6 +236,7 @@ import {
   scopedStream,
   type GenerateScope,
 } from "./scope";
+import { withUnrecordedCollations } from "./snapshot-collations";
 import {
   EMPTY_SNAPSHOT,
   loadLatestSnapshot,
@@ -1157,8 +1158,13 @@ export async function planRun(requested: GenerateArgs) {
     desiredSnapshot
   );
 
-  // 3. Diff.
-  let operations = diffSnapshots(previousSnapshot, desiredSnapshot);
+  // 3. Diff. A snapshot written before collations were recorded is read as
+  // holding the table's default, so a column that must now compare exactly
+  // (MySQL's slug) is moved by the first file after the upgrade.
+  let operations = diffSnapshots(
+    withUnrecordedCollations(previousSnapshot, desiredSnapshot),
+    desiredSnapshot
+  );
   // The drops a companion file makes are stripped below; the refusal of an undeclared language
   // names them as the moves they are, so it reads the diff as it stands here.
   const diffed = operations;

@@ -142,6 +142,15 @@ function invertOne(op: Operation, prev: NextlySchemaSnapshot): Operation {
         tableName: op.tableName,
         foreignKey: op.foreignKey,
       };
+    case "change_column_collation":
+      // Back to the collation it had. Moving from an exact collation to one
+      // that ignores accents or case can find two stored values equal, which
+      // a unique index then refuses: the DOWN fails rather than merging them.
+      return {
+        ...op,
+        fromCollation: op.toCollation,
+        toCollation: op.fromCollation,
+      };
     default: {
       const _exhaustive: never = op;
       throw new Error(`down-generator: unhandled op ${String(_exhaustive)}`);

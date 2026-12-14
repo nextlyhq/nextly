@@ -100,6 +100,15 @@ export interface ColumnSpec {
   // Recorded so a consumer that legitimately needs the width can ask for it
   // without re-deriving it from a string the strip has already flattened.
   typeModifier?: string;
+  // The collation a MySQL text column compares by, where it matters: the
+  // desired side states it only for a column that must compare exactly (a
+  // collection's `slug`, `utf8mb4_bin`), and MySQL introspection reports the
+  // live one for every text column. `""` stands for "the table's default",
+  // for a snapshot written before collations were recorded. The diff plans a
+  // change only where both sides state one and they differ, so a column the
+  // desired side says nothing about is never moved, and a live side compared
+  // with a snapshot that recorded none reports no drift.
+  collation?: string;
 }
 
 export interface IndexSpec {
@@ -261,6 +270,7 @@ export type Operation =
   | ChangeColumnTypeOp
   | ChangeColumnNullableOp
   | ChangeColumnDefaultOp
+  | ChangeColumnCollationOp
   | AddIndexOp
   | DropIndexOp
   | AddCheckOp
@@ -385,6 +395,21 @@ export interface ChangeColumnDefaultOp {
   columnName: string;
   fromDefault: string | undefined;
   toDefault: string | undefined;
+}
+
+/**
+ * A MySQL column moved to another collation, its values unchanged: `MODIFY
+ * COLUMN` restates the whole column, so the desired `column` is carried.
+ * Moving to a stricter collation (`utf8mb4_bin`) can never make two stored
+ * values equal, so a unique index over the column always rebuilds.
+ */
+export interface ChangeColumnCollationOp {
+  type: "change_column_collation";
+  tableName: string;
+  columnName: string;
+  column: ColumnSpec;
+  fromCollation: string;
+  toCollation: string;
 }
 
 export interface AddIndexOp {
@@ -513,6 +538,9 @@ export interface ChangeForeignKeyActionOp {
 export const PRE_RESOLUTION_OP_TYPES: ReadonlyArray<Operation["type"]> = [
   "rename_column",
   "rename_table",
+  // Run as core's own statement on either route: drizzle-kit reads no
+  // collation, so it would neither plan nor keep one.
+  "change_column_collation",
   "drop_index",
   "drop_column",
   "drop_table",

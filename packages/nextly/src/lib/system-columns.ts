@@ -100,6 +100,15 @@ export type SystemColumnDefault =
   | { kind: "literal"; value: string }
   | { kind: "number"; value: number };
 
+/**
+ * The collation a MySQL `slug` column compares by: byte for byte, as
+ * PostgreSQL and SQLite compare text, so `café` and `cafe` (or `About` and
+ * `about`) are two addresses rather than one. `utf8mb4_bin` rather than
+ * `utf8mb4_0900_bin` because MySQL 8, MariaDB and TiDB all have it; its
+ * PAD SPACE reading never matters, since no address ends in a space.
+ */
+export const SLUG_COLLATION_MYSQL = "utf8mb4_bin";
+
 /** The physical column, for one dialect. */
 export interface SystemColumnShape {
   kind: SystemColumnKind;
@@ -108,6 +117,13 @@ export interface SystemColumnShape {
   nullable: boolean;
   primaryKey?: boolean;
   default?: SystemColumnDefault;
+  /**
+   * The collation the column compares by, where it must not be the table's
+   * default: MySQL's `slug`, compared byte for byte (`utf8mb4_bin`) so two
+   * addresses that differ only in accent marks or case are two addresses, as
+   * on PostgreSQL and SQLite. MySQL only.
+   */
+  collation?: string;
 }
 
 /**
@@ -276,7 +292,12 @@ export const SYSTEM_COLUMNS: readonly SystemColumnDeclaration[] = [
     reservedIn: ["builder"],
     shape: {
       postgresql: { kind: "text", nullable: false },
-      mysql: { kind: "varchar", length: 255, nullable: false },
+      mysql: {
+        kind: "varchar",
+        length: 255,
+        nullable: false,
+        collation: SLUG_COLLATION_MYSQL,
+      },
       sqlite: { kind: "text", nullable: false },
     },
   },

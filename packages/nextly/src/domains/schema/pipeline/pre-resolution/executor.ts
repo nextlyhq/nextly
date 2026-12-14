@@ -438,6 +438,10 @@ function orderForExecution(ops: Operation[]): Operation[] {
     ...ops.filter(
       op => op.type === "change_column_type" && !isReferenceConversion(op)
     ),
+    // After every type change, whose MODIFY restates a column without its
+    // collation: a column that must compare exactly is set to compare so
+    // last, by the name every rename has left it.
+    ...ops.filter(op => op.type === "change_column_collation"),
   ];
 }
 
