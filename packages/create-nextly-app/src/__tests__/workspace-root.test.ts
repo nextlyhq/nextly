@@ -7,16 +7,38 @@
  * with no `packages` (the build allowlist a scaffold writes into a new
  * project) lists nothing; reading either as the app's switched the manager.
  */
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 
 import { approveNativeBuilds } from "../installers/native-build-approvals";
+import type { DatabaseConfig, PackageManager, ProjectType } from "../types";
 import { detectAppPackageManager, detectProject } from "../utils/detect";
-import { NEXTLY_NATIVE_BUILD_DEPENDENCIES } from "../utils/template";
+import {
+  NEXTLY_NATIVE_BUILD_DEPENDENCIES,
+  copyTemplate,
+} from "../utils/template";
+
+import { ui } from "./clack-recorder";
+import {
+  HERMETIC,
+  TEMPLATES,
+  USER_AGENTS,
+  captureConsole,
+  installFakeManagers,
+  runCli,
+} from "./scaffold-harness";
+
+vi.mock("@clack/prompts", async () =>
+  (await import("./clack-recorder")).clack()
+);
+vi.mock("@nextlyhq/telemetry", async () =>
+  (await import("./clack-recorder")).telemetry()
+);
 
 let repo: string;
 const originalUserAgent = process.env.npm_config_user_agent;
@@ -207,5 +229,117 @@ describe("where an app's build approvals go", () => {
         NEXTLY_NATIVE_BUILD_DEPENDENCIES.map(dep => [dep, true])
       ),
     });
+  });
+});
+
+describe("a new project's pnpm-workspace.yaml", () => {
+  const sqlite: DatabaseConfig = {
+    type: "sqlite",
+    adapter: "@nextlyhq/adapter-sqlite",
+    databaseDriver: "better-sqlite3",
+    connectionUrl: "file:./data/nextly.db",
+    envExample: "file:./data/nextly.db",
+  };
+
+  async function scaffold(
+    relative: string,
+    packageManager: PackageManager,
+    start: ProjectType = "blank"
+  ): Promise<string> {
+    const target = join(repo, relative);
+    await copyTemplate({
+      projectName: "new-site",
+      projectType: start,
+      targetDir: target,
+      database: sqlite,
+      packageManager,
+      templateSource: {
+        basePath: join(TEMPLATES, "base"),
+        templatePath: join(TEMPLATES, start),
+      },
+    });
+    // The scaffold ran, so a missing file below is the rule, not a failed copy.
+    expect(existsSync(join(target, "package.json"))).toBe(true);
+    return target;
+  }
+
+  it.each(["blank", "plugin"] as const)(
+    "is written for a %s project pnpm installs, with the build allowlist",
+    async start => {
+      const target = await scaffold("new-site", "pnpm", start);
+
+      const written: unknown = parse(
+        await readFile(join(target, "pnpm-workspace.yaml"), "utf8")
+      );
+      expect(written).toMatchObject({
+        allowBuilds: Object.fromEntries(
+          NEXTLY_NATIVE_BUILD_DEPENDENCIES.map(dep => [dep, true])
+        ),
+      });
+    }
+  );
+
+  // npm, Yarn and Bun never read it.
+  it.each([
+    ["npm", "blank"],
+    ["yarn", "blank"],
+    ["bun", "blank"],
+    ["npm", "plugin"],
+  ] as const)("is not written for a %s %s project", async (manager, start) => {
+    const target = await scaffold("new-site", manager, start);
+
+    expect(existsSync(join(target, "pnpm-workspace.yaml"))).toBe(false);
+  });
+
+  it.each([
+    ["pnpm-workspace.yaml", "packages:\n  - apps/*\n"],
+    ["package.json", '{"private":true,"workspaces":["apps/*"]}'],
+  ])(
+    "is not written inside a workspace declared by %s, nor its .npmrc",
+    async (workspaceFile, content) => {
+      await file(workspaceFile, content);
+
+      const target = await scaffold("apps/new-site", "pnpm");
+
+      expect(existsSync(join(target, "pnpm-workspace.yaml"))).toBe(false);
+      // The .npmrc only undoes a side effect of the project's own file.
+      expect(existsSync(join(target, ".npmrc"))).toBe(false);
+    }
+  );
+
+  it("is not written inside a pnpm workspace, and the installer says how to join it", async () => {
+    await file("pnpm-workspace.yaml", "packages:\n  - packages/*\n");
+    const work = await app("sites");
+    ui.reset();
+    captureConsole();
+    await installFakeManagers(join(repo, ".fakes"));
+    vi.stubEnv("npm_config_user_agent", USER_AGENTS.pnpm);
+    try {
+      const code = await runCli(
+        [
+          "new-site",
+          "--yes",
+          "--start",
+          "blank",
+          "--db",
+          "sqlite",
+          ...HERMETIC,
+        ],
+        { cwd: work }
+      );
+
+      expect(code).toBe(0);
+      const target = join(work, "new-site");
+      expect(existsSync(join(target, "package.json"))).toBe(true);
+      expect(existsSync(join(target, "pnpm-workspace.yaml"))).toBe(false);
+      const said = ui.out.join("\n");
+      // Names the workspace's file, the folder to add, and the builds to allow.
+      expect(said).toContain(join(repo, "pnpm-workspace.yaml"));
+      expect(said).toContain("sites/new-site");
+      expect(said).toContain("better-sqlite3");
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllEnvs();
+    }
   });
 });

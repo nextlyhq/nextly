@@ -95,7 +95,15 @@ import {
 import { emptyDirectory, isDirectoryNotEmpty } from "./utils/fs";
 import { scriptRunner } from "./utils/package-manager-commands";
 import { pluginNodeRefusal } from "./utils/plugin-node";
-import { copyTemplate, resolveTemplatePath } from "./utils/template";
+import {
+  NATIVE_BUILD_DEPENDENCIES,
+  copyTemplate,
+  resolveTemplatePath,
+} from "./utils/template";
+import {
+  findEnclosingWorkspace,
+  workspaceJoinMessage,
+} from "./utils/workspace";
 
 /**
  * Pick a safe project name when the user has chosen "install in cwd".
@@ -878,6 +886,24 @@ export async function createNextly(
       if (!installInCwd) cwd = targetDir;
 
       s.stop("Project scaffolded");
+
+      // A pnpm project inside another workspace got no workspace file of its
+      // own (see copyTemplate), so the person is told how to join that one.
+      // A failure to look only loses the advice, never the scaffold.
+      if (scaffoldPackageManager === "pnpm") {
+        const enclosing = await findEnclosingWorkspace(targetDir).catch(
+          () => undefined
+        );
+        if (enclosing) {
+          p.log.info(
+            workspaceJoinMessage(
+              targetDir,
+              enclosing,
+              NATIVE_BUILD_DEPENDENCIES
+            )
+          );
+        }
+      }
     } catch (error) {
       s.stop("Scaffolding failed");
       // Roll back only when this CLI run created the target subdirectory
@@ -1081,11 +1107,13 @@ export async function createNextly(
         const envDatabase = databaseUrl
           ? { ...database, connectionUrl: databaseUrl }
           : database;
-        // With this install's usage-data lines, which stay out of git.
+        // With this install's usage-data lines, which stay out of git, and
+        // where the site runs, which decides the example file's site role.
         envResult = await generateEnv(
           cwd,
           envDatabase,
-          activeInstall()?.envLines()
+          activeInstall()?.envLines(),
+          options.host
         );
       }
       if (agentSkills.length > 0) {
