@@ -448,6 +448,16 @@ export const SLUG_COLUMNS: readonly SlugColumn[] = [
     },
   },
   {
+    // What a data run's writes of the entity's documents hold until the run
+    // ends. A row follows its document, so the run's end counts it under the
+    // entity's new slug; the cached reads it names are kept as they were
+    // written, under the slug they were read by.
+    table: "nextly_held_writes",
+    slugColumn: "scope_slug",
+    kind: { column: "scope_kind", values: SCOPE_KINDS },
+    onRename: "follow",
+  },
+  {
     // The schema changes recorded against the entity.
     table: "nextly_schema_events",
     slugColumn: "scope_slug",

@@ -271,3 +271,12 @@ export function aiLockSourceOfBoot(): AILockSourceName | null {
 export function aiTurnedOff(): boolean {
   return aiLockSourceOfBoot() !== null;
 }
+
+/**
+ * Whether a boot has recorded the lock ({@link recordAILock}): until one has,
+ * {@link aiTurnedOff} knows only the environment, and the config's
+ * `ai: "off"` is not read yet.
+ */
+export function aiLockRecorded(): boolean {
+  return globalForAILock.__nextly_aiLockSource !== undefined;
+}
