@@ -562,6 +562,29 @@ export const LIST_ITEM_WORDS = {
 } as const;
 
 /**
+ * A block's short text held to its declared limit (a button's words, a form
+ * field's label): how many characters are left once it nears the limit, why
+ * it is refused past it, and the advice for a button's words too long for
+ * one line. In the words the page title fields use for the same count, so
+ * the admin counts one way everywhere.
+ */
+export const TEXT_LIMIT_WORDS = {
+  /** The count under a field, once it nears its limit or passes it. */
+  left: (left: number): string => {
+    const count = Math.abs(left);
+    const noun = count === 1 ? "character" : "characters";
+    return left >= 0
+      ? `${count.toLocaleString("en-US")} ${noun} left`
+      : `${count.toLocaleString("en-US")} ${noun} over the limit`;
+  },
+  /** Why a text over its limit is refused: on the field, and by the save. */
+  tooLong: (label: string, max: number): string =>
+    `${label} must be ${max.toLocaleString("en-US")} characters or less.`,
+  shorterAction:
+    "Consider a shorter action label. Put extra details beside the button.",
+} as const;
+
+/**
  * Design's font pickers and weight menus: the sections every font picker
  * lists after "Your site's own font" (`FONT_ROLE_WORDS.ownFont`), and what
  * a weight menu says of a weight the chosen font has no file for.

@@ -16,6 +16,7 @@
  *
  * @module form-fields-control
  */
+import type { PropSchema } from "@nextlyhq/blocks-engine";
 import { FORM_MAX_FIELDS, formFields } from "@nextlyhq/blocks-react";
 import {
   Button,
@@ -33,6 +34,8 @@ import * as React from "react";
 
 import { useStoredDraft } from "../../store/stored-draft";
 
+import { declaredTextLimit, useLimitedField } from "./text-limit";
+
 /** One field as stored, as this control reads and writes it. */
 export interface FormFieldSpec {
   label?: string;
@@ -46,6 +49,34 @@ export interface FormFieldSpec {
 export interface FieldTypeChoice {
   readonly value: string;
   readonly words: string;
+}
+
+/**
+ * The limits the block declares on a field's texts, read from the Fields
+ * prop's item schema: its Label and each of its Options.
+ */
+export interface FieldTextLimits {
+  readonly label?: number | undefined;
+  readonly option?: number | undefined;
+}
+
+/** A field's text limits, as the Fields prop declares them. */
+export function fieldTextLimits(
+  schema: PropSchema | undefined
+): FieldTextLimits {
+  const item = schema?.item;
+  if (typeof item !== "object" || item === null || Array.isArray(item)) {
+    return {};
+  }
+  const fields = item as Readonly<Record<string, PropSchema | undefined>>;
+  return {
+    label: declaredTextLimit(fields.label),
+    // A list of texts declares the limit each of its texts is held to.
+    option:
+      fields.options === undefined
+        ? undefined
+        : declaredTextLimit({ ...fields.options, type: "text" }),
+  };
 }
 
 /** The types that take a list of options. */
@@ -112,13 +143,19 @@ export function moved<T>(list: readonly T[], from: number, to: number): T[] {
   return next;
 }
 
-/** A text box that commits its draft on blur and on Enter. */
+/**
+ * A text box that commits its draft on blur and on Enter. Given a limit, it
+ * counts the draft near it and says under the box when it is over, cutting
+ * nothing: the field's own refusal, before the page's save makes it.
+ */
 function DraftInput({
   id,
   value,
   placeholder,
   disabled,
   label,
+  max,
+  name,
   onCommit,
 }: {
   id: string;
@@ -127,28 +164,43 @@ function DraftInput({
   disabled: boolean;
   /** Its accessible name, where no visible label names it. */
   label?: string;
+  /** The most characters the text may hold, when the block declares one. */
+  max?: number | undefined;
+  /** What the refusal calls the text: its visible label or its name. */
+  name?: string;
   onCommit: (next: string) => void;
 }): React.JSX.Element {
   const [draft, setDraft] = useStoredDraft(value);
+  // The field's text held to its limit, read as the panel reads a prop's.
+  const limited = useLimitedField({
+    id,
+    name: name ?? label ?? "",
+    schema: max === undefined ? undefined : { type: "text", maxLength: max },
+    text: draft,
+  });
   const send = () => {
     if (draft !== value) onCommit(draft);
   };
   return (
-    <Input
-      id={id}
-      value={draft}
-      disabled={disabled}
-      {...(placeholder === undefined ? {} : { placeholder })}
-      {...(label === undefined ? {} : { "aria-label": label })}
-      onChange={event => setDraft(event.target.value)}
-      onBlur={send}
-      onKeyDown={event => {
-        if (event.key === "Enter") {
-          event.preventDefault();
-          send();
-        }
-      }}
-    />
+    <>
+      <Input
+        id={id}
+        value={draft}
+        disabled={disabled}
+        {...(placeholder === undefined ? {} : { placeholder })}
+        {...(label === undefined ? {} : { "aria-label": label })}
+        {...limited.inputProps}
+        onChange={event => setDraft(event.target.value)}
+        onBlur={send}
+        onKeyDown={event => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            send();
+          }
+        }}
+      />
+      {limited.notes}
+    </>
   );
 }
 
@@ -157,11 +209,14 @@ function OptionsEditor({
   id,
   options,
   disabled,
+  max,
   onChange,
 }: {
   id: string;
   options: readonly string[];
   disabled: boolean;
+  /** The most characters each option may hold, when the block declares one. */
+  max: number | undefined;
   onChange: (next: string[]) => void;
 }): React.JSX.Element {
   return (
@@ -175,15 +230,21 @@ function OptionsEditor({
       </p>
       {options.map((option, index) => (
         <div key={index} className="nx-form-fields__option">
-          <DraftInput
-            id={`${id}-${index}`}
-            value={option}
-            disabled={disabled}
-            label={`Option ${index + 1}`}
-            onCommit={next =>
-              onChange(options.map((each, at) => (at === index ? next : each)))
-            }
-          />
+          {/* The box and its count stacked, beside the option's Remove. */}
+          <div className="nx-form-fields__option-text">
+            <DraftInput
+              id={`${id}-${index}`}
+              value={option}
+              disabled={disabled}
+              label={`Option ${index + 1}`}
+              max={max}
+              onCommit={next =>
+                onChange(
+                  options.map((each, at) => (at === index ? next : each))
+                )
+              }
+            />
+          </div>
           <Button
             type="button"
             size="icon-sm"
@@ -216,12 +277,14 @@ function FieldEditor({
   field,
   sentName,
   types,
+  limits,
   disabled,
   onChange,
 }: {
   id: string;
   field: FormFieldSpec;
   types: readonly FieldTypeChoice[];
+  limits: FieldTextLimits;
   /** The name its answer is sent under now, made or written. */
   sentName: string;
   disabled: boolean;
@@ -243,6 +306,8 @@ function FieldEditor({
           id={`${id}-label`}
           value={field.label ?? ""}
           disabled={disabled}
+          max={limits.label}
+          name="Label"
           onCommit={label => set({ label })}
         />
       </div>
@@ -287,6 +352,7 @@ function FieldEditor({
           id={`${id}-options`}
           options={field.options ?? []}
           disabled={disabled}
+          max={limits.option}
           onChange={options => set({ options })}
         />
       ) : null}
@@ -325,6 +391,7 @@ export function FormFieldsControl({
   id,
   value,
   types,
+  limits = {},
   disabled,
   onCommit,
 }: {
@@ -332,6 +399,8 @@ export function FormFieldsControl({
   value: unknown;
   /** The field types the block offers, read from its declaration. */
   types: readonly FieldTypeChoice[];
+  /** The limits the block declares on a field's Label and Options. */
+  limits?: FieldTextLimits;
   disabled: boolean;
   onCommit: (next: FormFieldSpec[]) => void;
 }): React.JSX.Element {
@@ -458,6 +527,7 @@ export function FormFieldsControl({
                     field={field}
                     sentName={names[index] ?? ""}
                     types={types}
+                    limits={limits}
                     disabled={disabled}
                     onChange={next =>
                       onCommit(
