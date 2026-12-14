@@ -9,6 +9,10 @@
  * command line can't reach yet (`OPERATION_DOOR_NOT_AVAILABLE`), which ends with 1: nothing the
  * person can change makes it run.
  *
+ * The background-run codes say how a long operation's run ended while the command line waited for
+ * it (failed or cancelled: exit 1; stopped, paused or waiting for approval: 1 or 5), and refuse a
+ * run the person may not follow with exit 2, the same as one that does not exist.
+ *
  * @module cli/errors/areas/operations
  * @experimental
  */
@@ -67,6 +71,22 @@ export const OPERATION_CODES = defineCodes({
   OPERATION_DOOR_NOT_AVAILABLE: {
     cause:
       "The operation runs through a door this version of Nextly can't reach from the command line yet, so nothing was read or changed.",
+  },
+  BACKGROUND_RUN_NOT_FOUND: {
+    cause:
+      "No background run has the ID given, or the person asking may not follow the one that has it, so nothing was read or changed.",
+  },
+  BACKGROUND_RUN_FAILED: {
+    cause:
+      "A background run the command was waiting for failed at a step; what its earlier steps did is kept, and it can be resumed from where it stopped.",
+  },
+  BACKGROUND_RUN_CANCELLED: {
+    cause:
+      "A background run the command was waiting for was cancelled before it ended; what it had done is kept.",
+  },
+  BACKGROUND_RUN_STOPPED: {
+    cause:
+      "A background run the command was waiting for stopped before it ended, paused or waiting for a person's approval, so the command stopped waiting and the run keeps what it did.",
   },
 });
 
@@ -152,13 +172,19 @@ export function approvalsNotAvailable(
   });
 }
 
-/** `command` declares it runs without access checks, and is not in Nextly's fixed set. */
+/**
+ * `command` declares it runs without access checks, or is judged on the background run it reads
+ * (`background-run`), and is not in Nextly's fixed set for that kind.
+ */
 export function operationNotTrusted(
   command: readonly string[],
-  kind: "maintenance" | "project"
+  kind: "maintenance" | "project" | "background-run"
 ): CliError {
   return new CliError("OPERATION_NOT_TRUSTED", {
-    what: `\`${commandLine(command)}\` declares that it runs without access checks (${kind}), and only Nextly's own ${kind} operations may. Nothing was read or changed.`,
+    what:
+      kind === "background-run"
+        ? `\`${commandLine(command)}\` declares that it is judged on the background run it reads or steers (${kind}), and only Nextly's own jobs operations may. Nothing was read or changed.`
+        : `\`${commandLine(command)}\` declares that it runs without access checks (${kind}), and only Nextly's own ${kind} operations may. Nothing was read or changed.`,
     why: "Access checks are never off except for Nextly's fixed set of schema upkeep and project operations; any other operation runs as a person, held to their permissions.",
     next: "If a plugin declares this operation, update the plugin or remove it from `plugins` in `nextly.config.ts`.",
     context: { kind },
@@ -254,5 +280,62 @@ export function operationOutsideProject(
     why: "The run's database settings were read from the folder it was run in, so with --cwd naming another project it would read that project's configuration and work on this folder's database.",
     next: `Run \`${line}\` from ${project}, without --cwd.`,
     context: { project, ranIn },
+  });
+}
+
+/**
+ * No background run has `id`, or the person may not follow the one that has: the two read the
+ * same, so a refusal never tells someone a run they may not follow exists.
+ */
+export function backgroundRunNotFound(
+  command: readonly string[],
+  id: string
+): CliError {
+  return new CliError("BACKGROUND_RUN_NOT_FOUND", {
+    what: `\`${commandLine(command)}\` found no background run ${id} that you may follow. Nothing was read or changed.`,
+    why: "A person follows a run started by an operation whose permission they hold, or any run with manage-background-jobs; a run with no such ID reads the same.",
+    next: "Run `nextly jobs list` for the runs you may follow, and check the ID.",
+    context: { id },
+  });
+}
+
+/** The background run `id` failed at a step with `error` while the command waited for it. */
+export function backgroundRunFailed(id: string, error: string): CliError {
+  return new CliError("BACKGROUND_RUN_FAILED", {
+    what: `Background run ${id} failed: ${error}`,
+    why: "A step of the run failed. What its earlier steps did is kept, and the run is kept at the step that failed.",
+    next: `Fix what the failure names, then run \`nextly jobs resume ${id}\` to go on from where it stopped.`,
+    context: { id },
+  });
+}
+
+/** The background run `id` was cancelled before it ended, while the command waited for it. */
+export function backgroundRunCancelled(id: string): CliError {
+  return new CliError("BACKGROUND_RUN_CANCELLED", {
+    what: `Background run ${id} was cancelled before it ended. What it had done is kept.`,
+    why: "Someone cancelled the run while this command was waiting for it; a cancelled run stops at the end of its current step and never goes on.",
+    next: `Run \`nextly jobs get ${id}\` to see how far it got, and start the operation again if it is still wanted.`,
+    context: { id },
+  });
+}
+
+/**
+ * The background run `id` stopped before it ended, in `state` (paused, or waiting for a person's
+ * approval), while the command waited for it.
+ */
+export function backgroundRunStopped(
+  id: string,
+  state: "paused" | "waiting_for_approval"
+): CliError {
+  const waiting = state === "waiting_for_approval";
+  return new CliError("BACKGROUND_RUN_STOPPED", {
+    what: `Background run ${id} ${waiting ? "is waiting for a person's approval" : "was paused"}, so this command stopped waiting. The run keeps what it did.`,
+    why: waiting
+      ? "The run reached work a person has to approve before it goes on."
+      : "The run was paused, which keeps it where it is until it is resumed.",
+    next: waiting
+      ? `Ask someone who may approve it to do so, then run \`nextly jobs get ${id}\` to follow it.`
+      : `Run \`nextly jobs resume ${id}\` to go on from where it stopped.`,
+    context: { id, state },
   });
 }

@@ -193,18 +193,26 @@ function isObject(value: unknown): value is object {
 }
 
 /**
- * Whether a run of `op` may change anything: a level above `read`, or a rule that raises its level.
- * A plain read changes nothing, so it has no plan and no dry run of its own, and the command line
- * opens its database read-only. The one answer the list's checks and the command line's runner
- * both read.
+ * Whether a run of `op` may change anything: a level above `read`, a rule that raises its level,
+ * or a long operation, whose every run records a background run. A plain read changes nothing, so
+ * it has no plan and no dry run of its own, and the command line opens its database read-only.
+ * The one answer the list's checks and the command line's runner both read.
  */
 export function mayWrite(
-  op: Pick<OperationDefinition, "level" | "raise">
+  op: Pick<OperationDefinition, "level" | "raise" | "long">
 ): boolean {
   return (
-    op.level !== "read" || (Array.isArray(op.raise) && op.raise.some(isObject))
+    op.long === true ||
+    op.level !== "read" ||
+    (Array.isArray(op.raise) && op.raise.some(isObject))
   );
 }
+
+/**
+ * The start of the ID every operation that may declare the `background-run` permission has: core's
+ * own operations that read and steer background runs, and no other.
+ */
+export const BACKGROUND_RUN_OPERATIONS_PREFIX = "jobs.";
 
 /** Core, or a plugin with a name: nothing else may register an operation. */
 function isSource(value: unknown): value is OperationSource {
@@ -448,6 +456,23 @@ function ownDataProblems(op: OperationDefinition): string[] {
   return problems;
 }
 
+/**
+ * An operation judged on the run it reads or steers: only core's own `jobs.` operations, which
+ * read and steer the one run record, are judged that way.
+ */
+function backgroundRunProblems(op: OperationDefinition): string[] {
+  if (
+    op.source?.kind === "core" &&
+    typeof op.id === "string" &&
+    op.id.startsWith(BACKGROUND_RUN_OPERATIONS_PREFIX)
+  ) {
+    return [];
+  }
+  return [
+    `it is judged on the background run it reads or steers (background-run), which only core's own ${BACKGROUND_RUN_OPERATIONS_PREFIX}* operations may be`,
+  ];
+}
+
 /** A project or maintenance operation stays on the doors it is safe on. */
 function unpermittedDoorProblems(
   op: OperationDefinition,
@@ -483,7 +508,8 @@ const permissionProblems: DefinitionCheck = op => {
   if (
     permission.kind !== "project" &&
     permission.kind !== "maintenance" &&
-    permission.kind !== "own-data"
+    permission.kind !== "own-data" &&
+    permission.kind !== "background-run"
   ) {
     return ["it does not say which permission it needs, or why it needs none"];
   }
@@ -492,6 +518,9 @@ const permissionProblems: DefinitionCheck = op => {
     : [`it needs no permission (${permission.kind}) but gives no reason`];
   if (permission.kind === "own-data") {
     return problems.concat(ownDataProblems(op));
+  }
+  if (permission.kind === "background-run") {
+    return problems.concat(backgroundRunProblems(op));
   }
   if (!mayRunWithoutPermission(op, permission.kind)) {
     problems.push(

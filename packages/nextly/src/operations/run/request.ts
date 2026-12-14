@@ -14,6 +14,8 @@ import type {
   OperationSite,
   RunPerson,
 } from "../definition";
+import type { OperationJob } from "../long/job";
+import type { OperationRunsDependency } from "../long/runs";
 
 import type { OperationRunActivity } from "./activity";
 import type { ApprovalDecider, ApprovalRequestRef } from "./approval";
@@ -83,6 +85,14 @@ export interface OperationRunDependencies {
    * work. Left out by a door that gives an operation's code no data.
    */
   readonly site?: SiteHandles;
+  /**
+   * The site's background runs, and the door's operations among which each
+   * run's long operation: where a long operation's run is recorded, and what
+   * the jobs operations read and steer. Left out by a door that keeps no
+   * runs, where a long operation can't start and a jobs operation is
+   * followed only with `manage-background-jobs`.
+   */
+  readonly runs?: OperationRunsDependency;
 }
 
 /**
@@ -99,6 +109,8 @@ export interface SiteHandles {
 /**
  * How a run ended:
  * - `done`: it ran.
+ * - `started`: a long operation's background run was recorded, and its
+ *   `job` comes back at once; its result comes later, through `jobs get`.
  * - `planned`: a dry run, which returns the plan.
  * - `invalid`: what was asked for could not be run as asked (bad input).
  * - `refused`: refused until something named is fixed or allowed (the
@@ -110,6 +122,7 @@ export interface SiteHandles {
  */
 export type OperationRunStatus =
   | "done"
+  | "started"
   | "planned"
   | "invalid"
   | "refused"
@@ -124,6 +137,7 @@ export type OperationRunStatus =
 export const RUN_EXIT_CODES: Readonly<Record<OperationRunStatus, number>> =
   Object.freeze({
     done: 0,
+    started: 0,
     planned: 0,
     invalid: 1,
     failed: 1,
@@ -151,4 +165,26 @@ export interface OperationRunOutcome {
   readonly approval?: ApprovalRequestRef;
   /** Why it did not run: a refusal names what to fix. */
   readonly error?: unknown;
+  /**
+   * The background run this outcome is about: the one a long operation
+   * started (`started`), or the one `jobs get`, `jobs cancel` or `jobs resume`
+   * read or steered.
+   */
+  readonly job?: OperationJob;
+  /** For a list: where its page ended, from the `meta` of its `{ items, meta }` result. */
+  readonly page?: OperationRunPage;
+}
+
+/**
+ * Where a list's page ended: the most it holds, the cursor for the next page
+ * (null on the last), the whole list's size where it was counted, and whether
+ * a byte cap cut the page short.
+ *
+ * @experimental
+ */
+export interface OperationRunPage {
+  readonly limit: number;
+  readonly next: string | null;
+  readonly total: number | null;
+  readonly truncated: boolean;
 }

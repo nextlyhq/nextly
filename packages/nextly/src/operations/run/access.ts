@@ -9,6 +9,15 @@
  * - a `project` operation, which changes only files in the project on the
  *   person's machine, and is given no way to reach the site's data at all.
  *
+ * One kind of operation is judged on the run it reads or steers rather than on
+ * one stored permission: core's own `jobs.` operations (`background-run`). A
+ * person may follow a background run when they hold `manage-background-jobs`,
+ * or the permission of the long operation that started it (the run's kind is
+ * that operation's ID). Decided here, with the same `holds` every other
+ * operation's permission is asked through, from one read of the run's kind,
+ * before the operation's own code is called: a run the person may not follow
+ * is refused exactly as one that does not exist.
+ *
  * Both exceptions are core's fixed set by operation ID
  * (`OPERATIONS_WITHOUT_PERMISSION`). Every other operation needs a person,
  * and a stored permission unless it is a plugin's read of its own data. The
@@ -26,6 +35,7 @@ import {
   localOwnerNotSuperAdmin,
 } from "../../cli/errors/areas/local-owner";
 import {
+  backgroundRunNotFound,
   operationDoorRefused,
   operationNeedsPerson,
   operationNotTrusted,
@@ -33,7 +43,9 @@ import {
 import type { CliError } from "../../cli/errors/cli-error";
 import type { Door, OperationAccess } from "../definition";
 import type { ListedOperation } from "../list";
+import { longOperationOf, type FollowedRuns } from "../long/runs";
 import {
+  BACKGROUND_RUN_OPERATIONS_PREFIX,
   DOORS_WITHOUT_PERMISSION,
   mayRunWithoutPermission,
 } from "../start-up-checks";
@@ -59,9 +71,37 @@ function pairedWithDoor(caller: RunCaller, door: Door): boolean {
   return caller.kind === "person";
 }
 
-/** How the run may reach the site's data, or why it may not run. */
+/** The stored permission that lets a person follow every background run. */
+const MANAGE_BACKGROUND_JOBS = "manage-background-jobs";
+
+/**
+ * What the access step may read to judge a `background-run` operation: a run's kind, and the
+ * door's operations, among which the long operation each kind names. Narrow on purpose: the step
+ * reads one column and can write nothing.
+ *
+ * @experimental
+ */
+export interface AccessRunReads {
+  kindOf(id: string): Promise<string | null>;
+  readonly operations: readonly ListedOperation[];
+}
+
+/** What a run asks, beyond the operation, the door and who asks: its parsed input, and what it may read. */
+export interface AccessSubject {
+  readonly input: unknown;
+  readonly runs?: AccessRunReads;
+}
+
+/**
+ * How the run may reach the site's data, or why it may not run. A `background-run` operation's
+ * answer also says which runs the person may follow.
+ */
 export type AccessAnswer =
-  | { readonly kind: "allowed"; readonly access: OperationAccess }
+  | {
+      readonly kind: "allowed";
+      readonly access: OperationAccess;
+      readonly follows?: FollowedRuns;
+    }
   | { readonly kind: "refused"; readonly error: CliError };
 
 function refused(error: CliError): AccessAnswer {
@@ -75,7 +115,8 @@ function refused(error: CliError): AccessAnswer {
 export async function accessFor(
   op: Accessed,
   door: Door,
-  caller: RunCaller
+  caller: RunCaller,
+  subject: AccessSubject = { input: undefined }
 ): Promise<AccessAnswer> {
   if (!pairedWithDoor(caller, door)) {
     return refused(operationNeedsPerson(op.command));
@@ -98,6 +139,8 @@ export async function accessFor(
         access: { kind: "person", person: caller.person },
       };
     }
+    case "background-run":
+      return backgroundRunAccess(op, caller, subject);
     case "own-data":
       // A plugin reading its own data needs no stored permission, but it
       // still runs as a person, never as no one.
@@ -137,6 +180,94 @@ export async function accessFor(
       // never trusted, should one reach here another way.
       return refused(operationNeedsPerson(op.command));
   }
+}
+
+/** The run ID the input names, or undefined for input that names none (a list of runs). */
+function runIdOf(input: unknown): string | undefined {
+  if (typeof input !== "object" || input === null) return undefined;
+  const id = (input as Record<string, unknown>).id;
+  return typeof id === "string" ? id : undefined;
+}
+
+/**
+ * Whether `caller` may run `long`, and so follow its runs: a person holding its stored permission.
+ * A long operation of any other kind is followed only with `manage-background-jobs`.
+ */
+async function mayRun(
+  long: ListedOperation,
+  caller: Extract<RunCaller, { kind: "person" }>
+): Promise<boolean> {
+  return (
+    long.permission.kind === "permission" &&
+    (await caller.holds(long.permission.name))
+  );
+}
+
+/**
+ * The access of a `background-run` operation, core's own `jobs.` operations alone: a person who
+ * holds `manage-background-jobs` follows every run; anyone else follows the runs of the long
+ * operations they may run. For the run the input names, its kind is read and judged; for a list,
+ * the kinds the person may follow are worked out. Either way through `holds`, as every stored
+ * permission is asked.
+ */
+async function backgroundRunAccess(
+  op: Accessed,
+  caller: RunCaller,
+  subject: AccessSubject
+): Promise<AccessAnswer> {
+  if (
+    op.source?.kind !== "core" ||
+    !op.id.startsWith(BACKGROUND_RUN_OPERATIONS_PREFIX)
+  ) {
+    return refused(operationNotTrusted(op.command, "background-run"));
+  }
+  if (caller.kind !== "person") {
+    return refused(operationNeedsPerson(op.command));
+  }
+  const access: OperationAccess = { kind: "person", person: caller.person };
+  if (await caller.holds(MANAGE_BACKGROUND_JOBS)) {
+    return { kind: "allowed", access, follows: "all" };
+  }
+  const id = runIdOf(subject.input);
+  const follows =
+    subject.runs === undefined
+      ? []
+      : id === undefined
+        ? await kindsFollowed(subject.runs, caller)
+        : await runFollowed(subject.runs, caller, id);
+  if (follows.length > 0) return { kind: "allowed", access, follows };
+  // A run the person may not follow reads as one that does not exist.
+  return refused(
+    id === undefined
+      ? actingPersonNotPermitted(caller.person.name, op.command.join(" "), [
+          MANAGE_BACKGROUND_JOBS,
+        ])
+      : backgroundRunNotFound(op.command, id)
+  );
+}
+
+/** The kinds of run `caller` may follow: the IDs of the long operations they may run. */
+async function kindsFollowed(
+  runs: AccessRunReads,
+  caller: Extract<RunCaller, { kind: "person" }>
+): Promise<string[]> {
+  const follows: string[] = [];
+  for (const long of runs.operations.filter(each => each.long)) {
+    if (await mayRun(long, caller)) follows.push(long.id);
+  }
+  return follows;
+}
+
+/** The run `id`'s kind, where `caller` may follow it, or none where they may not or it is not there. */
+async function runFollowed(
+  runs: AccessRunReads,
+  caller: Extract<RunCaller, { kind: "person" }>,
+  id: string
+): Promise<string[]> {
+  const kind = await runs.kindOf(id);
+  const long =
+    kind === null ? undefined : longOperationOf(runs.operations, kind);
+  return long !== undefined && (await mayRun(long, caller)) ? [long.id] : [];
 }
 
 /**

@@ -23,8 +23,9 @@
  *   run, which changes nothing.
  *
  * The outcome is answered in the canonical envelopes: a run that went ahead
- * or a dry run's plan as an action's answer (`{ message, ... }`), and every
- * other ending as the error it ended with.
+ * or a dry run's plan as an action's answer (`{ message, ... }`), a held run
+ * and a long operation's started background run as accepted (`job` carries
+ * the run's ID), and every other ending as the error it ended with.
  *
  * @module api/command-door/run
  * @experimental
@@ -209,6 +210,12 @@ function answerOf(op: ListedOperation, outcome: OperationRunOutcome): Response {
       return respondAccepted(`${words} waits for a person's approval.`, {
         ...ended,
         approval: outcome.approval,
+      });
+    case "started":
+      // Accepted and under way: a long operation's background run, followed by its ID.
+      return respondAccepted(`${words} runs in the background.`, {
+        ...ended,
+        job: outcome.job,
       });
     case "refused":
       throw refusalOf(outcome.error);

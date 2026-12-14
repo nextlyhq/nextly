@@ -19,6 +19,12 @@
  * 5. the outcome written as the JSON document or as text (the operation's own `text` where it
  *    gives one), and the run ends with its exit code from the one table (`RUN_EXIT_CODES`).
  *
+ * A long operation's run starts in the background (`started`). Unless given `--no-wait`, the
+ * command line then waits for it, driving its passes from this process (`operations/long/drive`)
+ * with its progress on standard error, and ends as the run does; `nextly jobs resume` waits the
+ * same way. Ctrl+C stops the wait, never the run: the two commands that check and cancel it are
+ * printed, and the command ends with 130.
+ *
  * The operation's own code may ask a question at the person's terminal, through the prompts that
  * ask `canPrompt` first: off for `--non-interactive` and for a detected agent, so such a run stops
  * and names the flag instead. Under `--json` a question goes to standard error, with everything
@@ -46,6 +52,9 @@ import { DRY_RUN_DONE } from "../../cli/dry-run";
 import { runDatabaseTarget } from "../../cli/environment";
 import { connectionFailure } from "../../cli/errors/areas/database";
 import {
+  backgroundRunCancelled,
+  backgroundRunFailed,
+  backgroundRunStopped,
   operationDoorNotAvailable,
   operationDoorRefused,
   operationLiveDatabaseRefused,
@@ -60,6 +69,7 @@ import {
 import { commandInput } from "../../cli/render/input-flags";
 import type {
   DocumentActor,
+  DocumentJob,
   DocumentPlan,
   DocumentTarget,
   RunOutcome,
@@ -70,13 +80,32 @@ import {
   type TextRun,
   type TextStyle,
 } from "../../cli/render/run-operation";
+import {
+  detachedLines,
+  DETACHED_EXIT_CODE,
+  interruptibleWait,
+  progressLine,
+} from "../../cli/render/wait";
 import { exitRun } from "../../cli/usage-data/exit";
 import { createCliAdapter, openDryRunAdapter } from "../../cli/utils/adapter";
 import { databaseEnvOrThrow } from "../../cli/utils/command-prerequisites";
 import { loadConfig } from "../../cli/utils/config-loader";
+import { container } from "../../di/container";
+import { getService } from "../../di/service-access";
+import { RunsRepository } from "../../domains/data/runs/runs-repository";
+import type { JobRegistry } from "../../domains/jobs/job-registry";
 import { getEventBus } from "../../events/event-bus";
+import { JOBS_OPERATION_IDS } from "../core/jobs";
 import type { Door, OperationDefinition, OperationPlan } from "../definition";
 import { assembleOperationList, type OperationList } from "../list";
+import { passesRunHere } from "../long/drive";
+import { followRun, type FollowEnd } from "../long/follow";
+import { progressFraction, type OperationJob } from "../long/job";
+import {
+  longOperationOf,
+  type OperationRunReads,
+  type OperationRunsDependency,
+} from "../long/runs";
 import { mayWrite } from "../start-up-checks";
 
 import { SITE_ACTIVITY_LOG } from "./activity";
@@ -240,16 +269,86 @@ function documentPlanOf(plan: OperationPlan): DocumentPlan {
   };
 }
 
-/** The run path's outcome as the command line writes it. */
+/** A background run as the JSON document carries it: its ID, its state and how far along it is. */
+function documentJobOf(job: OperationJob): DocumentJob {
+  return { id: job.id, state: job.state, progress: progressFraction(job) };
+}
+
+/** What a run of a built command answered: the run path's outcome, and how following its run ended. */
+interface Asked {
+  readonly outcome: OperationRunOutcome;
+  readonly followed?: FollowEnd;
+}
+
+/**
+ * How a command that waited for a background run ends, from how following it ended: as the run
+ * did (done 0; failed or cancelled 1; paused 1; waiting for approval 5), or with 130 where the
+ * person stopped waiting. `resumed` says the command was `jobs resume`, whose result is the run
+ * itself; a long operation's is its own output, once its run is done.
+ */
+function followedEnding(
+  followed: FollowEnd,
+  resumed: boolean
+): Pick<RunOutcome<unknown>, "exitCode" | "result" | "errors"> {
+  const { job } = followed;
+  const result = resumed ? job : job.state === "done" ? job.result : null;
+  if (followed.kind === "detached") {
+    return { exitCode: DETACHED_EXIT_CODE, result: null, errors: [] };
+  }
+  switch (job.state) {
+    case "done":
+      return { exitCode: RUN_EXIT_CODES.done, result, errors: [] };
+    case "failed":
+      return {
+        exitCode: RUN_EXIT_CODES.failed,
+        result,
+        errors: [
+          backgroundRunFailed(
+            job.id,
+            job.failure?.message ?? "the run failed at a step"
+          ),
+        ],
+      };
+    case "cancelled":
+      return {
+        exitCode: RUN_EXIT_CODES.failed,
+        result,
+        errors: [backgroundRunCancelled(job.id)],
+      };
+    case "waiting_for_approval":
+      return {
+        exitCode: RUN_EXIT_CODES.held,
+        result,
+        errors: [backgroundRunStopped(job.id, "waiting_for_approval")],
+      };
+    default:
+      return {
+        exitCode: RUN_EXIT_CODES.failed,
+        result,
+        errors: [backgroundRunStopped(job.id, "paused")],
+      };
+  }
+}
+
+/** The run path's outcome as the command line writes it, ended as its followed run did where it waited. */
 function renderedOutcome(
-  outcome: OperationRunOutcome,
+  asked: Asked,
   target: DocumentTarget,
-  actor: DocumentActor
+  actor: DocumentActor,
+  operation: Pick<OperationDefinition, "id">
 ): RunOutcome<unknown> {
+  const { outcome, followed } = asked;
+  const job = followed?.job ?? outcome.job;
+  const ending =
+    followed === undefined
+      ? {
+          exitCode: outcome.exitCode,
+          result: outcome.status === "done" ? outcome.result : null,
+          errors: outcome.error === undefined ? [] : [outcome.error],
+        }
+      : followedEnding(followed, operation.id === JOBS_OPERATION_IDS.resume);
   return {
-    exitCode: outcome.exitCode,
-    result: outcome.status === "done" ? outcome.result : null,
-    errors: outcome.error === undefined ? [] : [outcome.error],
+    ...ending,
     target,
     actor,
     ...(outcome.plan === undefined
@@ -258,7 +357,66 @@ function renderedOutcome(
     ...(outcome.approval === undefined
       ? {}
       : { approval: { ...outcome.approval } }),
+    ...(job === undefined ? {} : { job: documentJobOf(job) }),
+    ...(outcome.page === undefined ? {} : { page: { ...outcome.page } }),
   };
+}
+
+/**
+ * The background run a run of `operation` leaves the command line to wait for: a long
+ * operation's started run unless `--no-wait` was given, and the run `jobs resume` resumed on this
+ * machine, which nothing else may be running. None for any other outcome.
+ */
+function runToFollow(
+  operation: Pick<OperationDefinition, "id">,
+  outcome: OperationRunOutcome,
+  door: Door,
+  noWait: boolean
+): OperationJob | undefined {
+  if (outcome.job === undefined) return undefined;
+  if (outcome.status === "started") return noWait ? undefined : outcome.job;
+  const resumedHere =
+    operation.id === JOBS_OPERATION_IDS.resume &&
+    outcome.status === "done" &&
+    door === "local";
+  return resumedHere ? outcome.job : undefined;
+}
+
+/**
+ * Follows `job` from this process until it ends, it stops, or the person presses Ctrl+C, its
+ * passes run here on `adapter` by the site's own job registry, and its progress written to
+ * standard error. Ctrl+C prints the two commands that check and cancel the run, and cancels
+ * nothing.
+ */
+async function followHere(
+  adapter: DrizzleAdapter,
+  runs: OperationRunsDependency,
+  job: OperationJob
+): Promise<FollowEnd> {
+  const wait = interruptibleWait();
+  try {
+    const followed = await followRun(
+      {
+        record: runs.record,
+        runPass: passesRunHere(
+          adapter,
+          container.get<JobRegistry>("jobRegistry")
+        ),
+      },
+      job.id,
+      longOperationOf(runs.operations, job.operation),
+      {
+        signal: wait.signal,
+        onRun: run => process.stderr.write(`${progressLine(run)}\n`),
+      }
+    );
+    if (followed.kind === "detached") {
+      process.stderr.write(`${detachedLines(followed.job.id).join("\n")}\n`);
+    }
+    return followed;
+  } finally {
+    wait.release();
+  }
 }
 
 /**
@@ -351,21 +509,39 @@ async function siteOutcome(
       caller,
       dryRun,
     };
+    // Who may follow a background run is decided from the run's kind, read here on the same
+    // connection, before the site's services start.
+    const reads: OperationRunReads = {
+      record: new RunsRepository(adapter),
+      operations: operations.operations,
+    };
     // The input, the door and the person's permission, before the site's services start:
     // a full start may write (in development it syncs the schema), and a run refused here
     // must change nothing.
-    const refused = await operations.check(request);
-    const ask = () =>
-      operations.run(request, {
+    const refused = await operations.check(request, reads);
+    const noWait = command.opts<{ wait?: boolean }>().wait === false;
+    const ask = async (): Promise<Asked> => {
+      // The site's one run record, once its services have started.
+      const runs: OperationRunsDependency = {
+        record: getService("dataRuns"),
+        operations: operations.operations,
+      };
+      const outcome = await operations.run(request, {
         approval: LOCAL_AND_DEPLOY_APPROVALS,
         site: LOCAL_SITE,
         activity: SITE_ACTIVITY_LOG,
+        runs,
       });
+      const job = runToFollow(operation, outcome, door, noWait);
+      return job === undefined
+        ? { outcome }
+        : { outcome, followed: await followHere(adapter, runs, job) };
+    };
     // A run that changes nothing, and a run those checks refuse, start plan-only: neither
     // changes anything, and the refused run still reaches the run path, which refuses it the
     // same way and records it in the Activity log.
     const planOnly = readOnly || refused !== undefined;
-    const outcome = await bootedFor(
+    const asked = await bootedFor(
       operation,
       loaded,
       adapter,
@@ -373,8 +549,8 @@ async function siteOutcome(
       planOnly,
       ask
     );
-    if (outcome.plan !== undefined) keepPlan(outcome.plan);
-    return renderedOutcome(outcome, runTarget(door), actor);
+    if (asked.outcome.plan !== undefined) keepPlan(asked.outcome.plan);
+    return renderedOutcome(asked, runTarget(door), actor, operation);
   } finally {
     await adapter.disconnect().catch(() => {});
   }
@@ -410,7 +586,7 @@ async function projectOutcome(
       { approval: LOCAL_AND_DEPLOY_APPROVALS, activity: SITE_ACTIVITY_LOG }
     );
     if (outcome.plan !== undefined) keepPlan(outcome.plan);
-    return renderedOutcome(outcome, target, { person: null });
+    return renderedOutcome({ outcome }, target, { person: null }, operation);
   } catch (error) {
     return {
       exitCode: RUN_EXIT_CODES.failed,
@@ -426,14 +602,14 @@ async function projectOutcome(
  * the event handlers the run set off have finished or had their time. A `planOnly` start (a dry
  * run's, a refused run's) serves the schema as stored and writes none of its own.
  */
-async function bootedFor(
+async function bootedFor<T>(
   operation: OperationDefinition,
   loaded: Awaited<ReturnType<typeof loadConfig>>,
   adapter: DrizzleAdapter,
   globals: GlobalOptions,
   planOnly: boolean,
-  ask: () => Promise<OperationRunOutcome>
-): Promise<OperationRunOutcome> {
+  ask: () => Promise<T>
+): Promise<T> {
   const cause = Symbol(operation.id);
   const { value } = await withBootedPlugins(
     {
@@ -454,6 +630,15 @@ async function bootedFor(
     () => getEventBus().runCaused(cause, ask)
   );
   return value;
+}
+
+/** What a person reads of a background run started and not waited for: its ID, and how to follow it. */
+function startedLines(id: string): string[] {
+  return [
+    `Runs in the background as ${id}.`,
+    `  Check it:  nextly jobs get ${id}`,
+    `  Cancel it: nextly jobs cancel ${id}`,
+  ];
 }
 
 /** The lines a plan shows as text: its ID and level, what it would do and what it sets off. */
@@ -522,6 +707,10 @@ function outcomeText(
     if (outcome.exitCode !== 0) return [];
     if (dryRun) {
       return [DRY_RUN_DONE, ...(plan === undefined ? [] : planLines(plan))];
+    }
+    if (outcome.job !== undefined && outcome.result === null) {
+      // Started and not waited for (`--no-wait`): how to follow it, since there is no result yet.
+      return startedLines(outcome.job.id);
     }
     return doneLines(operation, outcome.result, style, run);
   };

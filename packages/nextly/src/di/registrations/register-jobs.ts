@@ -24,6 +24,8 @@ import { createApiKeyExpiryAlertsJob } from "../../domains/auth/api-key-expiry-a
 import { heldRunEffects } from "../../domains/data/held-effects/end-held-run";
 import { createHeldReleaseJob } from "../../domains/data/held-effects/release-job";
 import { coreRunKinds, createDataRunJob } from "../../domains/data/runs";
+import { DataRuns } from "../../domains/data/runs/data-runs";
+import type { RunKindRegistry } from "../../domains/data/runs/run-kinds";
 import {
   createDocumentLockSweepJob,
   type DocumentLockService,
@@ -225,6 +227,24 @@ export function registerJobServices(ctx: RegistrationContext): void {
     () => new JobsRepository(adapter)
   );
 
+  // The run kinds and the run record, one of each per site: the pass job that
+  // takes a run's steps reads this registry, and every door that starts,
+  // reads or steers a run uses this record, so a kind registered once runs
+  // everywhere and a cancel from any door releases the run's held side
+  // effects the same way.
+  container.registerSingleton<RunKindRegistry>("dataRunKinds", () =>
+    coreRunKinds()
+  );
+  container.registerSingleton<DataRuns>(
+    "dataRuns",
+    () =>
+      new DataRuns({
+        adapter,
+        kinds: container.get<RunKindRegistry>("dataRunKinds"),
+        heldEffects: heldRunEffects,
+      })
+  );
+
   container.registerSingleton<JobRegistry>("jobRegistry", () => {
     const registry = new JobRegistry();
 
@@ -424,7 +444,7 @@ export function registerJobServices(ctx: RegistrationContext): void {
     registry.register(
       createDataRunJob({
         db: () => adapter,
-        kinds: coreRunKinds(),
+        kinds: container.get<RunKindRegistry>("dataRunKinds"),
         heldEffects: heldRunEffects,
       })
     );

@@ -33,6 +33,39 @@ const PLAIN = {
 
 /** Core's rows, by operation ID. */
 export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
+  // Read background runs: the list, and one run's state, progress and result. Agents follow the
+  // runs their long tools started, so both are on the chat door.
+  "jobs.list": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local", "site", "chat"],
+    chatExposed: true,
+  },
+  "jobs.get": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local", "site", "chat"],
+    chatExposed: true,
+  },
+  // Stopping a run keeps what it did, and a stopped run's work can be started again, so it is a
+  // change, not critical; ending it releases what its writes held back, its webhooks included.
+  "jobs.cancel": {
+    level: "change",
+    raises: [],
+    effects: { ...PLAIN, outside: true },
+    doors: ["local", "site", "chat"],
+    chatExposed: true,
+  },
+  // Going on from where a run stopped redoes nothing; agents don't resume runs.
+  "jobs.resume": {
+    level: "change",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local", "site"],
+    chatExposed: false,
+  },
   // Says whether this machine sends usage data: reads only the environment and its setting.
   "telemetry.status": {
     level: "read",
