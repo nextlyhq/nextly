@@ -374,6 +374,8 @@ export interface ChangeColumnTypeOp {
    * (MySQL's slug): `MODIFY COLUMN` resets a collation it does not restate.
    */
   collation?: string;
+  /** The collation the column had before, which the inverse restates. */
+  fromCollation?: string;
   /**
    * The same two facts about the column BEFORE the change.
    *

@@ -7,6 +7,7 @@
 // reverse order of the forward ops.
 
 import type {
+  ChangeColumnTypeOp,
   ColumnSpec,
   NextlySchemaSnapshot,
   Operation,
@@ -85,6 +86,8 @@ function invertOne(op: Operation, prev: NextlySchemaSnapshot): Operation {
         columnDefault: op.fromColumnDefault,
         fromNullable: op.nullable,
         fromColumnDefault: op.columnDefault,
+        // And the collation, for the same reason (`collationsBack`).
+        ...collationsBack(op),
         // A reference conversion is undone by its own way back (`INVERSE_CONVERSION`).
         ...(op.conversion === undefined
           ? {}
@@ -182,4 +185,18 @@ export function buildInverseOperations(
   const isGuard = (op: Operation) =>
     op.type === "change_column_type" && op.conversion === "requireEmpty";
   return [...inverse.filter(isGuard), ...inverse.filter(op => !isGuard(op))];
+}
+
+/**
+ * A type change's collations, swapped for its inverse: MODIFY resets a
+ * collation it does not restate, which would leave a slug comparing accent-
+ * and case-blind after the DOWN.
+ */
+function collationsBack(
+  op: Pick<ChangeColumnTypeOp, "collation" | "fromCollation">
+): Pick<ChangeColumnTypeOp, "collation" | "fromCollation"> {
+  return {
+    ...(op.fromCollation ? { collation: op.fromCollation } : {}),
+    ...(op.collation ? { fromCollation: op.collation } : {}),
+  };
 }

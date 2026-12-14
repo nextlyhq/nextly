@@ -27,10 +27,12 @@
 // It keeps this module framework-agnostic either way: the routing entry reaches
 // `next/navigation` and `next/cache` through a lazy `createRequire` precisely so
 // importing it never loads `next`, so the package's zero-`next` guarantee holds.
-import { slugToStaticParam } from "@nextlyhq/plugin-sdk/routing";
-// The one spelling of an address in a URL, from core's leaf route-path entry,
-// so a `<loc>` names a page exactly as its links and canonical tag do.
-import { addressSegments } from "nextly/route-path";
+// `addressSegments` is the one spelling of an address in a URL, so a `<loc>`
+// names a page exactly as its links and canonical tag do.
+import {
+  addressSegments,
+  slugToStaticParam,
+} from "@nextlyhq/plugin-sdk/routing";
 
 import { productionAddressesOf, typedCanonical } from "./canonical";
 import type { CollectionReads } from "./collection-reads";

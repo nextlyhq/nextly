@@ -26,6 +26,7 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import { resolveContent } from "../../../runtime/routing/resolve-content";
+import type { CollectionsHandler } from "../../../services/collections-handler";
 import { TRUSTS_EVERY_COLLECTION } from "../../../services/collections/trust-grant";
 
 const PAGES = defineCollection({
@@ -209,6 +210,18 @@ describe.each(getConfiguredTestDialects())(
       expect(accented.slug).toBe("cafe-menu");
       const urdu = await create("addr_latin", { title: "ہمارے بارے میں" });
       expect(urdu.slug).toMatch(/^entry-\d+-[a-z0-9]+$/);
+    });
+
+    it("tells the admin's entry form which letters each collection's addresses keep", async () => {
+      const handler = t.getService("collectionsHandler") as CollectionsHandler;
+      const latin = (
+        await handler.getCollection({ collectionName: "addr_latin" })
+      ).data as { slugLetters?: unknown } | null;
+      const posts = (
+        await handler.getCollection({ collectionName: "addr_posts" })
+      ).data as { slugLetters?: unknown } | null;
+      expect(latin?.slugLetters).toBe("latin");
+      expect(posts?.slugLetters).toBe("any");
     });
   }
 );

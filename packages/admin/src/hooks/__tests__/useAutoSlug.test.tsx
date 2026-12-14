@@ -25,6 +25,7 @@ interface DriverOptions {
   slugFieldName: string;
   enabled?: boolean;
   frozen?: boolean;
+  letters?: "any" | "latin";
 }
 
 function useDriver({
@@ -33,9 +34,17 @@ function useDriver({
   slugFieldName,
   enabled,
   frozen,
+  letters,
 }: DriverOptions) {
   const form = useForm<FormShape>({ defaultValues });
-  useAutoSlug({ form, titleFieldName, slugFieldName, enabled, frozen });
+  useAutoSlug({
+    form,
+    titleFieldName,
+    slugFieldName,
+    enabled,
+    frozen,
+    letters,
+  });
   return form;
 }
 
@@ -262,6 +271,22 @@ describe("useAutoSlug", () => {
     });
 
     expect(result.current.getValues("slug")).toBe("a-deliberate-url");
+  });
+
+  it("makes the address by the collection's own letters where it is set to Latin-only", () => {
+    const { result } = renderHook(() =>
+      useDriver({
+        defaultValues: { title: "", slug: "" },
+        titleFieldName: "title",
+        slugFieldName: "slug",
+        letters: "latin",
+      })
+    );
+    act(() => {
+      result.current.setValue("title", "Café & menu");
+    });
+    // As the server makes it for that collection, not `café-menu`.
+    expect(result.current.getValues("slug")).toBe("cafe-menu");
   });
 
   it("keeps following the title until the address is first saved", () => {

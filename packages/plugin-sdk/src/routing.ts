@@ -61,3 +61,12 @@ export { slugToStaticParam } from "nextly/route-path";
  * @experimental Settles with list pagination.
  */
 export { LIST_PAGE_SEGMENT, listPageNumber } from "nextly/route-path";
+/**
+ * The one spelling of an address in a URL: each segment composed (NFC) and
+ * percent-encoded as UTF-8, as the content route, links, canonical tags and
+ * redirects write it, so a plugin writing an address (a sitemap, a canonical)
+ * names a page exactly as they do. From the same leaf, for the same reason.
+ *
+ * @experimental Settles with addresses in every script.
+ */
+export { addressSegment, addressSegments } from "nextly/route-path";

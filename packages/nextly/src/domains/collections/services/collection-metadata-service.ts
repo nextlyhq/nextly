@@ -64,6 +64,7 @@ import { loadUiSchema } from "../../schema/ui-schema/loader";
 import { withSystemTextFields } from "../system-text-fields";
 
 import type { ConfirmedEntries } from "./collection-entry-counts";
+import { collectionDbOptions } from "./collection-id";
 import { collectionSaveIssuesDdl } from "./collection-save-issues-ddl";
 import { collectionTableName } from "./collection-utils";
 import type { TeardownAdapter } from "./teardown-adapter-in-transaction";
@@ -97,6 +98,17 @@ const loadSchemaApply = () =>
   import("../../schema/services/collection-schema-apply");
 
 /** Result shape returned by metadata service methods. */
+/**
+ * Which letters `slug`'s new addresses keep (`db.slugLetters`): `"latin"`
+ * where the collection says so, every script's (`"any"`) otherwise.
+ */
+function slugLettersOf(slug: unknown): "any" | "latin" {
+  return typeof slug === "string" &&
+    collectionDbOptions(slug).slugLetters === "latin"
+    ? "latin"
+    : "any";
+}
+
 export interface MetadataServiceResult {
   success: boolean;
   statusCode: number;
@@ -1272,6 +1284,9 @@ export class CollectionMetadataService extends BaseService {
         schemaDefinition: {
           fields,
         },
+        // Which letters the collection's new addresses keep, so the entry
+        // form makes an address as the server would.
+        slugLetters: slugLettersOf(collection.slug),
       };
 
       this.logger.info(

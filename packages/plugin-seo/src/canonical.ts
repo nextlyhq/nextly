@@ -12,8 +12,8 @@
  */
 
 import type { PluginSiteView } from "@nextlyhq/plugin-sdk";
-// The one spelling of an address in a URL, from core's leaf route-path entry.
-import { addressSegment } from "nextly/route-path";
+// The one spelling of an address in a URL, through the SDK's routing entry.
+import { addressSegment } from "@nextlyhq/plugin-sdk/routing";
 
 import { originOf } from "./origin";
 

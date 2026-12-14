@@ -314,9 +314,10 @@ function unicodeSlug(value: string, from: "title" | "typed"): string {
       // Composed again: a dropped invisible character can leave a letter
       // and its mark side by side, uncomposed.
       .normalize("NFC")
-      .replace(/-{2,}/g, "-")
-      // A mark that begins a word has no letter to sit on.
+      // A mark that begins a word has no letter to sit on. Removed before
+      // the hyphens are joined, so `a-\u0301-b` is `a-b`, not `a--b`.
       .replace(/(^|[-_])\p{M}+/gu, "$1")
+      .replace(/-{2,}/g, "-")
       .replace(/^-+|-+$/g, "")
   );
 }

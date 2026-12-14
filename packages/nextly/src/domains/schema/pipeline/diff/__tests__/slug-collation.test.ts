@@ -164,6 +164,12 @@ describe("the slug column's collation", () => {
     expect(change && generateSQL(change, "mysql")).toContain(
       "varchar(255) COLLATE utf8mb4_bin"
     );
+
+    // And its DOWN returns the column to the collation it had.
+    const [down] = buildInverseOperations(ops, { tables: [narrower] });
+    expect(generateSQL(down, "mysql")).toContain(
+      "varchar(191) COLLATE utf8mb4_bin"
+    );
   });
 
   it("is written into a table created new, by the pipeline and by the Schema Builder", () => {

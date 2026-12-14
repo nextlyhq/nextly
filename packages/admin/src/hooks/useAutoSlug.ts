@@ -32,7 +32,7 @@
  * @since 1.0.0
  */
 
-import { slugify } from "nextly/slugify";
+import { slugify, type SlugLetters } from "nextly/slugify";
 import { useEffect, useRef } from "react";
 import {
   useWatch,
@@ -93,6 +93,14 @@ export interface UseAutoSlugOptions<TValues extends FieldValues = FieldValues> {
    * a slug the person did not choose stays the one they had.
    */
   restore?: Pick<EditorRestore, "holds">;
+  /**
+   * Which letters the collection's addresses keep (its `db.slugLetters`), so
+   * the form makes the address the server would: every script's by default,
+   * `a` to `z` where the collection is set to Latin-only addresses.
+   *
+   * @default "any"
+   */
+  letters?: SlugLetters;
 }
 
 /**
@@ -120,6 +128,7 @@ export function useAutoSlug<TValues extends FieldValues = FieldValues>({
   enabled = true,
   frozen = false,
   restore,
+  letters = "any",
 }: UseAutoSlugOptions<TValues>): void {
   const titleValue = useWatch({
     control: form.control,
@@ -156,7 +165,7 @@ export function useAutoSlug<TValues extends FieldValues = FieldValues>({
     // (would yield "[object Object]" otherwise — meaningless slug).
     const currentTitle = typeof titleValue === "string" ? titleValue : "";
     const currentSlug = typeof slugValue === "string" ? slugValue : "";
-    const generatedSlug = slugify(currentTitle);
+    const generatedSlug = slugify(currentTitle, { letters });
 
     if (!initializedRef.current) {
       // First pass on mount. Seed the ref so manual-edit detection has
@@ -205,5 +214,6 @@ export function useAutoSlug<TValues extends FieldValues = FieldValues>({
     titleValue,
     slugValue,
     restore,
+    letters,
   ]);
 }

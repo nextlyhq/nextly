@@ -125,6 +125,13 @@ describe("core's slug rule", () => {
     expect(slugify("🚀 Launch", { fallback: "page" })).toBe("launch");
   });
 
+  it("joins words with one hyphen once a mark with no letter is gone", () => {
+    expect(slugify("a-\u0301-b")).toBe("a-b");
+    expect(slugify("a \u0301 b")).toBe("a-b");
+    expect(slugPart("a-\u0301-b")).toBe("a-b");
+    expect(slugPart(slugify("a-\u0301-b"))).toBe(slugify("a-\u0301-b"));
+  });
+
   it("composes again once an invisible character between a letter and its mark is gone", () => {
     // U+034F between `a` and a combining acute: removed, the two compose.
     expect(slugify("a\u034F\u0301")).toBe("\u00E1");
