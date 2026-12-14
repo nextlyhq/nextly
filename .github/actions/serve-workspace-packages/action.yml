@@ -11,6 +11,55 @@ description: >-
 runs:
   using: composite
   steps:
+    # The registry is started FIRST, in the background, and waited for only once the
+    # packages are packed. `verdaccio` is not a repository dependency, so `npx` fetches
+    # and installs it on every run before it can listen: about 9 seconds on Linux, and
+    # 64 to 77 seconds on the Windows runner, measured on five passing runs of the
+    # Windows first deploy, where the serve step allows 90. Started after the pack,
+    # that fetch ran alone and was all the 90 seconds measured, so a slow Windows
+    # fetch failed the leg with "the local registry never came up" and an empty
+    # server log (verdaccio had not started yet). Started here, it overlaps the build
+    # and the pack (70 to 111 seconds on Windows over the same runs), and the wait
+    # below still fails a registry that never answers.
+    #
+    # `nextly` and `@nextlyhq/*` are served with NO uplink, so a copy already on npm can
+    # never answer for them. Everything else proxies, because the scaffold still installs
+    # react, next and the rest the way a user would.
+    #
+    # STARTED BEFORE the redirect in the serve step, and the order is load-bearing: a
+    # redirect written first would point this fetch at a port nothing is listening on
+    # yet. It currently survives only because this step runs from the repository root,
+    # whose own `.npmrc` names npmjs and outranks the user-level file the serve step
+    # writes — a working directory away from failing.
+    - name: Start the registry the packed packages are served from
+      shell: bash
+      run: |
+        mkdir -p /tmp/local-registry/storage
+
+        cat > /tmp/local-registry/config.yaml <<'YAML'
+        storage: ./storage
+        uplinks:
+          npmjs:
+            url: https://registry.npmjs.org/
+        packages:
+          'nextly':
+            access: $all
+            publish: $all
+            unpublish: $all
+          '@nextlyhq/*':
+            access: $all
+            publish: $all
+            unpublish: $all
+          '**':
+            access: $all
+            publish: $all
+            proxy: npmjs
+        log: { type: stdout, format: pretty, level: warn }
+        YAML
+
+        npx --yes verdaccio@6 --config /tmp/local-registry/config.yaml --listen 4873 \
+          > /tmp/local-registry/server.log 2>&1 &
+
     # Every scaffold job installs these rather than what npm has. The CLI under test
     # is this commit's, so its generator and templates are this commit's too, and a
     # project pairing them with the last release's `nextly` is a combination no user
@@ -136,46 +185,14 @@ runs:
     - name: Serve the packed packages from a registry in this job
       shell: bash
       run: |
-        mkdir -p /tmp/local-registry/storage
-
-        # `nextly` and `@nextlyhq/*` are served with NO uplink, so a copy already on npm can
-        # never answer for them. Everything else proxies, because the scaffold still installs
-        # react, next and the rest the way a user would.
-        cat > /tmp/local-registry/config.yaml <<'YAML'
-        storage: ./storage
-        uplinks:
-          npmjs:
-            url: https://registry.npmjs.org/
-        packages:
-          'nextly':
-            access: $all
-            publish: $all
-            unpublish: $all
-          '@nextlyhq/*':
-            access: $all
-            publish: $all
-            unpublish: $all
-          '**':
-            access: $all
-            publish: $all
-            proxy: npmjs
-        log: { type: stdout, format: pretty, level: warn }
-        YAML
-
+        # The registry was started by the first step of this action, before the pack.
+        #
         # Written to the runner's home rather than passed as a flag, because the scaffold's
         # install is run by the CLI rather than by this step, and pnpm and npm both read it.
         #
         # The scope line is not redundant with the registry line. A `@scope:registry` entry
         # outranks even an explicit `--registry` argument, so without it every `@nextlyhq`
         # request goes to npmjs and the leg silently tests the last release.
-        # STARTED BEFORE the redirect below, and the order is load-bearing. `verdaccio` is not a
-        # repository dependency, so this fetches it, and a redirect written first would point that
-        # fetch at a port nothing is listening on yet. It currently survives only because this
-        # step runs from the repository root, whose own `.npmrc` names npmjs and outranks the
-        # user-level file being written below — a working directory away from failing.
-        npx --yes verdaccio@6 --config /tmp/local-registry/config.yaml --listen 4873 \
-          > /tmp/local-registry/server.log 2>&1 &
-
         {
           echo "registry=http://localhost:4873/"
           echo "@nextlyhq:registry=http://localhost:4873/"

@@ -1,5 +1,5 @@
 /**
- * An AI plugin stopped at the start while AI is locked off, on postgresql. The suite is
+ * An AI plugin kept quiet at the start while AI is turned off, on postgresql. The suite is
  * `ai-lock-at-start-suite.ts`: its header says what is pinned.
  */
 // Set before the harness boots (env validation reads it once).

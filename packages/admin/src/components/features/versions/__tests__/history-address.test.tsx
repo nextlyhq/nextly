@@ -8,7 +8,10 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { useComparedWithAddress, useHistoryAddress } from "../history-address";
+// The "Compared with" choice lives in a module of its own, kept out of the
+// shell that `history-address` ships in; both write the same address.
+import { useComparedWithAddress } from "../compared-with-address";
+import { useHistoryAddress } from "../history-address";
 
 /** Start from this address, as a page load would. */
 function at(address: string) {
