@@ -145,6 +145,12 @@ describe("the list refuses to start, naming the plugin", () => {
     ["a core group not on the list yet", ["migrations", "export"]],
     ["a core group's singular", ["migration", "export"]],
     ["the content group", ["content", "export"]],
+    [
+      "a top-level alias of a command core registers by hand",
+      ["sync", "audit"],
+    ],
+    ["a command core registers by hand", ["codemods", "audit"]],
+    ["a lasting form of a core command", ["types", "audit"]],
   ])("on a core noun: %s", async (_case, command) => {
     const problems = await refusal([
       pagesPlugin([exportWith({ id: "pages.leak", command })]),
@@ -310,6 +316,42 @@ describe("the list refuses to start, naming the plugin", () => {
       ]),
     ]);
     expect(list.byId("pages.export")?.permission.kind).toBe("own-data");
+  });
+});
+
+describe("a plugin whose collection the site renames", () => {
+  /** `plugin` with its `pages` collection served as `articles`, as a site renames it. */
+  function asArticles(plugin: PluginDefinition): PluginDefinition {
+    if (plugin.rename === undefined)
+      throw new Error("the plugin has no rename");
+    return plugin.rename({ pages: "articles" });
+  }
+
+  it("starts, each operation needing its collection's permission under the served slug", async () => {
+    const list = await listOf([asArticles(pagesPlugin())]);
+    expect(list.byId("pages.export")?.permission).toEqual({
+      kind: "permission",
+      name: "read-articles",
+    });
+    expect(list.byId("pages.import")?.permission).toEqual({
+      kind: "permission",
+      name: "create-articles",
+    });
+  });
+
+  it("keeps a permission the plugin declares itself as declared (control)", async () => {
+    const plugin = pagesPlugin([
+      exportWith({ permission: { kind: "permission", name: "export-pages" } }),
+    ]);
+    plugin.contributes = {
+      ...plugin.contributes,
+      permissions: [{ action: "export", resource: "pages" }],
+    };
+    const list = await listOf([asArticles(plugin)]);
+    expect(list.byId("pages.export")?.permission).toEqual({
+      kind: "permission",
+      name: "export-pages",
+    });
   });
 });
 

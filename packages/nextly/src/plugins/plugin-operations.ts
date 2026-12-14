@@ -21,6 +21,7 @@ import { permissionSlug } from "../schemas/_zod/rbac";
 
 import type { PluginDefinition } from "./plugin-context";
 import { pluginEntitySlugs } from "./plugin-entity-slugs";
+import { parsePermissionSlug } from "./routes/permission-slug";
 import { renamedSlug } from "./served-collection-slug";
 
 /**
@@ -93,15 +94,63 @@ function ownershipOf(plugin: PluginDefinition): PluginOwnership {
 }
 
 /**
- * Each operation `plugin` lists, said to come from it. A source the plugin
- * wrote itself is kept, so the list refuses one naming another plugin; an
- * entry that is not an object is passed on as it is, for the list to refuse.
+ * The permission `name` as the site stores it once the host's renames apply:
+ * one on a collection or Single the plugin defines (`read-pages`) takes the
+ * slug that entity is served under (`read-articles`), keeping its action. A
+ * permission the plugin declares itself is stored as declared, so it is
+ * left alone, as is any other name.
+ */
+function servedPermission(plugin: PluginDefinition, name: string): string {
+  const declared = (plugin.contributes?.permissions ?? []).map(permission =>
+    permissionSlug(permission.action, permission.resource)
+  );
+  if (declared.includes(name)) return name;
+  const { action, resource } = parsePermissionSlug(name);
+  const ownEntities = [
+    ...(plugin.contributes?.collections ?? []),
+    ...(plugin.collections ?? []),
+    ...(plugin.contributes?.singles ?? []),
+  ].map(entity => entity.slug);
+  if (!ownEntities.includes(resource)) return name;
+  return permissionSlug(action, renamedSlug(plugin.renameMap ?? {}, resource));
+}
+
+/**
+ * `op` with its permission named as the site stores it (`servedPermission`),
+ * or as given when it names none.
+ */
+function withServedPermission(plugin: PluginDefinition, op: object): object {
+  const permission: unknown = "permission" in op ? op.permission : undefined;
+  if (
+    typeof permission !== "object" ||
+    permission === null ||
+    !("kind" in permission) ||
+    permission.kind !== "permission" ||
+    !("name" in permission) ||
+    typeof permission.name !== "string"
+  ) {
+    return op;
+  }
+  const name = servedPermission(plugin, permission.name);
+  return name === permission.name
+    ? op
+    : { ...op, permission: { ...permission, name } };
+}
+
+/**
+ * Each operation `plugin` lists, said to come from it, with its permission
+ * named as the site stores it. A source the plugin wrote itself is kept, so
+ * the list refuses one naming another plugin; an entry that is not an object
+ * is passed on as it is, for the list to refuse.
  */
 function fromPlugin(plugin: PluginDefinition, operations: unknown): unknown {
   if (!Array.isArray(operations)) return operations;
   return operations.map((op: unknown) =>
     typeof op === "object" && op !== null
-      ? { source: { kind: "plugin", name: plugin.name }, ...op }
+      ? withServedPermission(plugin, {
+          source: { kind: "plugin", name: plugin.name },
+          ...op,
+        })
       : op
   );
 }
