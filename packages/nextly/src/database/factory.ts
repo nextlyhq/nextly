@@ -67,6 +67,13 @@ export interface AdapterConfig extends BaseAdapterConfig {
    * connect either way.
    */
   readOnly?: boolean;
+
+  /**
+   * SQLite only: whether the connect switches the file to WAL. Unset, it does,
+   * as an application's own adapter does. `false` leaves the file in the
+   * journal mode it is in. PostgreSQL and MySQL have no journal mode to keep.
+   */
+  wal?: boolean;
 }
 
 /**
