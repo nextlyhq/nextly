@@ -574,7 +574,11 @@ export function BlockToolbar({
       if (focusSlot.current === stop) focusSlot.current = null;
     };
   }, [focusSlot]);
-  const [placement, setPlacement] = React.useState<BarPlacement | null>(null);
+  // Where the bar is drawn, with its size, so the paste notice drawn beside
+  // it can keep clear of it.
+  const [placement, setPlacement] = React.useState<
+    (BarPlacement & { readonly width: number; readonly height: number }) | null
+  >(null);
   // Where the bar is drawn, posted to the board the canvas's tabs are placed
   // by (`canvas-tab-places.ts`): a tab or badge on the selected block's top
   // edge, or a neighbour's, takes its next place rather than sit under the
@@ -750,7 +754,7 @@ export function BlockToolbar({
       tabs: [],
       taken: [{ x: placed.x, y: placed.y, ...size }],
     });
-    setPlacement(placed);
+    setPlacement({ ...placed, ...size });
   }, [selectedId, selectedIds, postBox, served]);
 
   /*
@@ -977,6 +981,13 @@ export function BlockToolbar({
   // verb than the palette and the context menu, which is the drift the
   // exhaustiveness was added to prevent, one level up.
   const perform = React.useMemo(() => blockActionRunners(verbs), [verbs]);
+  // The runners of the render last drawn, for a verb run once the words are
+  // written (`runAfterEdit`): verbs that hold their render's page would
+  // otherwise act on the page from before the words.
+  const latestPerform = React.useRef(perform);
+  React.useLayoutEffect(() => {
+    latestPerform.current = perform;
+  }, [perform]);
 
   const run = React.useCallback(
     (action: ToolbarAction) => {
@@ -989,8 +1000,9 @@ export function BlockToolbar({
    * A block action chosen under the ⋯ while text is edited: the words are
    * written first, as leaving them does, and the action runs once that has
    * been drawn, so it acts on the page holding the words rather than on the
-   * one from before them. Words that could not be written keep the edit
-   * open, and then nothing runs.
+   * one from before them: the runners are read when it runs, from the render
+   * that drew that page, not from the one the choice was made in. Words that
+   * could not be written keep the edit open, and then nothing runs.
    */
   const runAfterEdit = React.useCallback(
     (action: ToolbarAction) => {
@@ -1000,10 +1012,10 @@ export function BlockToolbar({
       const view = bar.current?.ownerDocument.defaultView ?? window;
       view.setTimeout(() => {
         if (formatBar.get().target === served) return;
-        perform[action.id]();
+        latestPerform.current[action.id]();
       }, 0);
     },
-    [served, perform]
+    [served]
   );
 
   /*
@@ -1047,7 +1059,7 @@ export function BlockToolbar({
 
   return (
     <>
-      <FormatNotice />
+      <FormatNotice clearOf={served === null ? null : placement} />
       <div
         ref={bar}
         className={BLOCK_TOOLBAR_CLASS}

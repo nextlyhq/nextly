@@ -36,10 +36,12 @@
 
 import * as React from "react";
 
+import type { Rect } from "../geometry";
 import { BlockActionsContext } from "../shell/block-actions-context";
 
 import { CANVAS_ROOT_CLASS, CHROME_ATTRIBUTE } from "./canvas";
 import { watchCanvasFor } from "./canvas-geometry-watch";
+import { overlaps } from "./canvas-tab-places";
 import { isElement } from "./dom-kind";
 import {
   BLOCK_BUTTON_FACES,
@@ -499,11 +501,15 @@ function DroppedNotice({
   );
 }
 
-/** The notice's place: just under the passage, in the overlay. */
+/**
+ * The notice's place: just under the passage, in the overlay, and under the
+ * toolbar (`clearOf`) where that is where the toolbar is drawn.
+ */
 function useNoticePlace(
   notice: React.RefObject<HTMLDivElement | null>,
   target: FormatTarget | null,
-  shown: boolean
+  shown: boolean,
+  clearOf: Rect | null
 ): Placed | null {
   const [place, setPlace] = React.useState<Placed | null>(null);
   const measure = React.useCallback(() => {
@@ -511,9 +517,9 @@ function useNoticePlace(
     setPlace(
       !shown || element === null || target === null
         ? null
-        : placeUnder(element, target)
+        : placeUnder(element, target, clearOf)
     );
-  }, [notice, target, shown]);
+  }, [notice, target, shown, clearOf]);
   React.useLayoutEffect(measure, [measure]);
   React.useEffect(() => {
     if (!shown) return;
@@ -522,12 +528,23 @@ function useNoticePlace(
   return place;
 }
 
-/** Just under the passage, in the overlay; `null` outside this canvas. */
-function placeUnder(element: HTMLElement, target: FormatTarget): Placed | null {
+/**
+ * Just under the passage, in the overlay; `null` outside this canvas. Where
+ * the toolbar is drawn there, as it is below a Text's block, the notice goes
+ * under the toolbar instead, so it never covers the text buttons.
+ */
+function placeUnder(
+  element: HTMLElement,
+  target: FormatTarget,
+  clearOf: Rect | null
+): Placed | null {
   const space = overlaySpaceOf(element, CANVAS_ROOT_CLASS);
   if (space === null || !space.root.contains(target.element)) return null;
   const box = space.place(canvasContentRect(target.element, space.root));
-  return { x: box.x, y: box.y + box.height + GAP_PX };
+  const under = { x: box.x, y: box.y + box.height + GAP_PX };
+  if (clearOf === null) return under;
+  if (!overlaps({ ...under, ...space.sizeOf(element) }, clearOf)) return under;
+  return { x: under.x, y: clearOf.y + clearOf.height + GAP_PX };
 }
 
 /**
@@ -606,7 +623,8 @@ export type TextStop = (index: number) => {
  * The text half of the block toolbar while a passage is edited: its buttons,
  * or the address field while a link is being made, or the "Turn into"
  * choices while they are open, each in place of the buttons. Drawn inside the
- * toolbar, which keeps one tab stop for all its buttons (`stopAt`).
+ * toolbar, which keeps one tab stop for all its buttons (`stopAt`). While
+ * drawn it tells the store so (`FormatBarStore.drawn`).
  */
 export function TextControls({
   state,
@@ -619,6 +637,9 @@ export function TextControls({
   text: TextActions;
   stopAt: TextStop;
 }): React.JSX.Element {
+  // Drawn, so the address field and the choices may open for this passage.
+  const passage = target.element;
+  React.useLayoutEffect(() => formatBar.drawn(passage), [passage]);
   if (state.linking) return <LinkField state={state} target={target} />;
   if (state.turning && text.turnInto !== undefined) {
     return <TurnChoices target={target} turnInto={text.turnInto} />;
@@ -644,12 +665,17 @@ export function TextControls({
 
 /**
  * The notice a paste that lost formatting leaves under the passage being
- * edited, drawn in the canvas overlay; nothing while there is none.
+ * edited, drawn in the canvas overlay; nothing while there is none. Kept
+ * clear of the toolbar's box, `clearOf`, where one is drawn.
  */
-export function FormatNotice(): React.JSX.Element | null {
+export function FormatNotice({
+  clearOf = null,
+}: {
+  clearOf?: Rect | null;
+}): React.JSX.Element | null {
   const state = useFormatBarState();
   if (state.target === null || !state.dropped) return null;
-  return <NoticeLayer target={state.target} />;
+  return <NoticeLayer target={state.target} clearOf={clearOf} />;
 }
 
 /** A placed layer's style: kept out of sight until it has a place. */
@@ -662,9 +688,15 @@ function placedStyle(placed: Placed | null): React.CSSProperties {
 }
 
 /** The paste notice's layer, just under the passage. */
-function NoticeLayer({ target }: { target: FormatTarget }): React.JSX.Element {
+function NoticeLayer({
+  target,
+  clearOf,
+}: {
+  target: FormatTarget;
+  clearOf: Rect | null;
+}): React.JSX.Element {
   const notice = React.useRef<HTMLDivElement>(null);
-  const place = useNoticePlace(notice, target, true);
+  const place = useNoticePlace(notice, target, true, clearOf);
   return (
     <div
       ref={notice}

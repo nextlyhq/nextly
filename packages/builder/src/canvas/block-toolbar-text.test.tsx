@@ -14,12 +14,15 @@
  * @module block-toolbar-text.test
  */
 import {
+  applyOp,
   clearBlocks,
   hasBlock,
   registerBlocks,
   type BlockDocument,
   type BlockNode,
+  type BuilderOp,
 } from "@nextlyhq/blocks-engine";
+import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 import {
   act,
   cleanup,
@@ -37,6 +40,7 @@ import type { EditorState } from "../store/editor-state";
 
 import { BlockToolbar } from "./block-toolbar";
 import { Canvas } from "./canvas";
+import { FORMAT_BAR_WORDS } from "./format-bar";
 import {
   formatBar,
   RICH_TEXT_FORMAT_ACTIONS,
@@ -104,13 +108,78 @@ function editorSpy(doc: BlockDocument, selectedId: string) {
   };
 }
 
+/** A page of one Text, `a`, holding `words`, and a leaf after it. */
+function textPage(words: string): BlockDocument {
+  return {
+    formatVersion: 1,
+    kind: "page",
+    nodes: [
+      {
+        id: "a",
+        type: "core/text",
+        version: 2,
+        props: {
+          text: {
+            root: {
+              type: "root",
+              children: [
+                {
+                  type: "paragraph",
+                  children: [{ type: "text", text: words, format: 0 }],
+                },
+              ],
+            },
+          },
+        },
+      } as BlockNode,
+    ],
+  } as BlockDocument;
+}
+
+/** What a test reads and writes of a {@link LivePage}'s page. */
+interface LiveHandle {
+  document?: () => BlockDocument;
+  write?: (page: BlockDocument) => void;
+}
+
+/**
+ * The host's page as state, `a` selected: an edit applied, or a page
+ * written, is a new page the host draws again, so every verb is handed the
+ * render that holds it, as in the editor.
+ */
+function LivePage({
+  start,
+  live,
+}: {
+  start: BlockDocument;
+  live: LiveHandle;
+}): React.JSX.Element {
+  const [page, setPage] = React.useState(start);
+  const latest = React.useRef(page);
+  const write = React.useCallback((next: BlockDocument) => {
+    latest.current = next;
+    setPage(next);
+  }, []);
+  live.document = () => latest.current;
+  live.write = write;
+  const editor = React.useMemo(() => {
+    const spy = editorSpy(page, "a");
+    spy.apply = vi.fn((op: BuilderOp) => {
+      const next = applyOp(latest.current, op).document;
+      write(next);
+      return next;
+    }) as never;
+    return spy;
+  }, [page, write]);
+  return <HostPage editor={editor} />;
+}
+
 /**
  * The page a host draws: the canvas, with the block bar in its overlay,
  * inside a scroller 900px tall.
  */
-function mount(editor: EditorState) {
-  register();
-  return render(
+function HostPage({ editor }: { editor: EditorState }): React.JSX.Element {
+  return (
     <div data-scroller="" style={{ overflowY: "auto" }}>
       <ShortcutProvider>
         <BlockKeyboardActions onSaveAsPattern={() => undefined} editor={editor}>
@@ -127,10 +196,16 @@ function mount(editor: EditorState) {
   );
 }
 
+function mount(editor: EditorState) {
+  register();
+  return render(<HostPage editor={editor} />);
+}
+
 /**
  * The boxes of a page whose first block, `a`, is at the very top of a 900px
  * screen and 60px tall: the block bar has no room above it and is drawn
- * inside it, over its first line, while no text is edited.
+ * inside it, over its first line, while no text is edited. A paste notice
+ * is 300 by 30.
  */
 function topBlockBoxes() {
   return vi
@@ -143,6 +218,7 @@ function topBlockBoxes() {
       if (this.matches('[data-nx-node="a"]')) return box(0, 1000, 60);
       if (this.matches('[data-nx-node="b"]')) return box(60, 1000, 60);
       if (this.matches(".nx-block-toolbar")) return box(0, 200, 40);
+      if (this.matches(".nx-format-notice__place")) return box(0, 300, 30);
       return box(0, 0, 0);
     });
 }
@@ -309,6 +385,38 @@ describe("the block bar while text is edited", () => {
     );
   });
 
+  it("turns the block the words were written into, not the page from before them", async () => {
+    registerBlocks(coreBlocks as never, { source: "core" });
+    const live: LiveHandle = {};
+    render(<LivePage start={textPage("Hello")} live={live} />);
+    const { element } = editWords();
+    // Finishing writes the words typed, as leaving them does: a NEW page.
+    const finish = vi.fn(() => {
+      element.removeAttribute(EDITING_ATTRIBUTE);
+      formatBar.close(element);
+      live.write?.(textPage("Hello today"));
+    });
+    const open = formatBar.get().target;
+    if (open === null) throw new Error("no passage served");
+    act(() => formatBar.open({ ...open, finish }));
+
+    fireEvent.keyDown(screen.getByRole("button", { name: "Block actions" }), {
+      key: "Enter",
+    });
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: /^Turn into Heading/ })
+    );
+
+    expect(finish).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(live.document?.().nodes[0]?.type).toBe("core/heading")
+    );
+    // The heading holds the words typed before the turn.
+    expect(JSON.stringify(live.document?.().nodes[0]?.props)).toContain(
+      "Hello today"
+    );
+  });
+
   it("runs nothing under its ⋯ when the words could not be written", async () => {
     const editor = editorSpy(pair(), "a");
     mount(editor);
@@ -348,6 +456,41 @@ describe("the block bar while text is edited", () => {
     expect(
       namesIn(screen.getByRole("toolbar", { name: "Block actions" }))
     ).toEqual(blockBarNames(editor));
+  });
+});
+
+describe("the address field, while text is edited", () => {
+  it("is not opened for words in a block that is not selected, nor drawn once that block is", () => {
+    const view = mount(editorSpy(pair(), "b"));
+    editWords();
+    // ⌘K's ask, made while no bar holds the text buttons for these words.
+    act(() => formatBar.setLinking(true));
+    expect(formatBar.get().linking).toBe(false);
+
+    view.rerender(<HostPage editor={editorSpy(pair(), "a")} />);
+    // The control: the bar now holds the text buttons for the words.
+    expect(screen.getByRole("button", { name: "Bold" })).toBeTruthy();
+    expect(
+      screen.queryByRole("textbox", { name: FORMAT_BAR_WORDS.address })
+    ).toBeNull();
+  });
+
+  it("is closed when the bar stops holding the words' buttons, and not drawn again when it holds them again", () => {
+    const view = mount(editorSpy(pair(), "a"));
+    editWords();
+    fireEvent.click(screen.getByRole("button", { name: "Link" }));
+    // The control: the field is drawn while the block is selected.
+    expect(
+      screen.getByRole("textbox", { name: FORMAT_BAR_WORDS.address })
+    ).toBeTruthy();
+
+    view.rerender(<HostPage editor={editorSpy(pair(), "b")} />);
+    expect(formatBar.get().linking).toBe(false);
+    view.rerender(<HostPage editor={editorSpy(pair(), "a")} />);
+    expect(
+      screen.queryByRole("textbox", { name: FORMAT_BAR_WORDS.address })
+    ).toBeNull();
+    expect(screen.getByRole("button", { name: "Bold" })).toBeTruthy();
   });
 });
 
@@ -454,6 +597,28 @@ describe("where the bar is drawn while text is edited", () => {
       // it holds the text buttons, and covers nothing being edited.
       fireEvent.keyDown(element, { key: "h" });
       expect(bar.hasAttribute("data-typing")).toBe(false);
+    } finally {
+      boxes.mockRestore();
+    }
+  });
+
+  it("draws the paste notice clear of the bar below the block, never over its buttons", () => {
+    const boxes = topBlockBoxes();
+    try {
+      mount(editorSpy(pair(), "a"));
+      editWords();
+      act(() => formatBar.setDropped(true));
+      const bar = screen.getByRole("toolbar", { name: "Text formatting" });
+      // The control: the bar is below the block, where the notice would go
+      // under the words.
+      expect(bar.getAttribute("data-side")).toBe("below");
+      const notice = document.querySelector(".nx-format-notice__place");
+      if (!(notice instanceof HTMLElement)) throw new Error("no notice");
+      expect(notice.style.visibility).not.toBe("hidden");
+      const barTop = Number.parseFloat(bar.style.top);
+      const noticeTop = Number.parseFloat(notice.style.top);
+      // The bar is 40 tall; the notice starts below it.
+      expect(noticeTop).toBeGreaterThanOrEqual(barTop + 40);
     } finally {
       boxes.mockRestore();
     }
