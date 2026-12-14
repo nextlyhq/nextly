@@ -13,9 +13,10 @@
  *   - a block document (in a `json` field or a plugin's) lists the media it
  *     uses in `assets.mediaIds` and names files by `src` or `url` in its
  *     nodes; any other JSON value names files by `src` or `url`;
+ *   - a field type a plugin adds holds what its declared shape says, after
+ *     what core reads in a block document when its value is one;
  *   - a group, a repeater, a nameless group's fields on the row, and a field
- *     group's instances hold any of these inside them;
- *   - a field type a plugin adds holds what its declared shape says.
+ *     group's instances hold any of these inside them.
  *
  * Which of these a field type uses comes from one table
  * (`field-reference-kinds`). Listing and rewriting are the same walk with a
@@ -52,7 +53,8 @@ import type {
 import {
   mappedReference,
   MEDIA_COLLECTION,
-  movesAddress,
+  movesFileAddress,
+  type AddressReference,
   type ContentReference,
   type ReferenceMap,
 } from "./reference-map";
@@ -102,9 +104,9 @@ interface Walk {
   fields: ReadonlyMap<string, PreparedReferenceShape>;
   answer: Answer;
   /**
-   * Whether the map moves this exact address, which makes a rich-text link
-   * holding it a file's link though no route says so. A listing has no map,
-   * so it says no.
+   * Whether the map moves this address as a file's (`movesFileAddress`),
+   * which makes a rich-text link holding it a file's link though no route on
+   * this site says so. A listing has no map, so it says no.
    */
   movesAddress: (url: string) => boolean;
   overlay: boolean;
@@ -180,9 +182,10 @@ function withKey(
 /**
  * The collections a relationship or upload field points at: `relationTo`, or
  * the Schema Builder's `options.target`. An upload naming none points at
- * media.
+ * media. Exported so every reader of a field's targets (the schema check a
+ * copy runs among them) reads them by this one policy.
  */
-function linkTargets(declared: FieldConfig): string[] {
+export function linkTargets(declared: FieldConfig): string[] {
   // A many-to-many names its target in `options.target`, which it prefers to
   // any `relationTo` beside it; read as the row-backed field it is, the target
   // is the one in `relationTo`.
@@ -288,25 +291,35 @@ function walkLinkValue(
     : value;
 }
 
+/**
+ * A stored address as a reference, as the walk reads every one: naming the
+ * media item its route names when it is a path. Only a path names one of
+ * this site's media items: a full address may be on any host, and the same
+ * route on another site names that site's item. Exported so a check of what
+ * a rewrite stores asks the question the walk asks.
+ */
+export function addressReferenceOf(
+  url: string,
+  fieldPath: string
+): AddressReference {
+  const mediaId = mediaIdOfCopySource({ url });
+  return {
+    kind: "address",
+    fieldPath,
+    url,
+    ...(mediaId === undefined ? {} : { mediaId }),
+  };
+}
+
 function visitAddress(url: string, fieldPath: string, walk: Walk): string {
   if (url === "") return url;
-  // Only a path names one of this site's media items: a full address may be
-  // on any host, and the same route on another site names that site's item.
-  const mediaId = mediaIdOfCopySource({ url });
-  return (
-    walk.answer({
-      kind: "address",
-      fieldPath,
-      url,
-      ...(mediaId === undefined ? {} : { mediaId }),
-    }) ?? url
-  );
+  return walk.answer(addressReferenceOf(url, fieldPath)) ?? url;
 }
 
 /**
  * Every `src` in a rich-text tree, at any depth (image and gallery nodes),
  * and every link `url` that names a media item by its route or that the map
- * moves by its exact address; any other link names a page, not a file.
+ * moves as a file's address; any other link names a page, not a file.
  */
 function isFileLink(url: string, walk: Walk): boolean {
   return mediaIdOfCopySource({ url }) !== undefined || walk.movesAddress(url);
@@ -754,6 +767,15 @@ function everyTypesFields(
   return fields.length > 0 ? fields : undefined;
 }
 
+/**
+ * A value of a field type a plugin adds. With no declared shape it is read
+ * as any JSON. With one, a block document, core's own format wherever it is
+ * kept, is first read for what core knows in one (its nodes' addresses and
+ * links to entries, a binding's fallback, the page's social image and styles,
+ * the media its index lists), then by the shape for what only the plugin can
+ * tell. Any other value is the shape's alone: a string there that looks like
+ * an address may not be one.
+ */
 function walkPluginValue(
   type: string,
   value: unknown,
@@ -762,7 +784,10 @@ function walkPluginValue(
 ): unknown {
   const shape = walk.plugins.get(type);
   if (!shape) return walkJson(value, fieldPath, walk);
-  return walkShape(shape, value, fieldPath, walk);
+  const read = isBlockDocument(value)
+    ? walkBlockDocument(value, fieldPath, walk)
+    : value;
+  return walkShape(shape, read, fieldPath, walk);
 }
 
 /** A value read by a declared shape, a field type's or a field's own. */
@@ -997,7 +1022,7 @@ export function rewriteContentReferences(
     walkOf(
       context,
       reference => mappedReference(map, reference),
-      url => movesAddress(map, url)
+      url => movesFileAddress(map, url)
     )
   );
 }

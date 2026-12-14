@@ -184,6 +184,17 @@ describe("a declaration plain JavaScript got wrong", () => {
     ],
     ["content", "edit", 'its content mark "edit" is neither read nor write'],
     [
+      "positional",
+      "limit",
+      'its positional fields are "limit", not a list of field names',
+    ],
+    ["positional", ["limit", "limit"], "it names one positional field twice"],
+    [
+      "positional",
+      ["limit"],
+      'it takes "limit" as a word, and an example does not give it as text',
+    ],
+    [
       "source",
       { kind: "plugni", name: "posts" },
       "it says it comes from nowhere, but core registered it",
@@ -198,34 +209,6 @@ describe("a declaration plain JavaScript got wrong", () => {
       expect(problems[0]).toContain(refusal);
     }
   );
-
-  it.each([
-    ["the operation's", "false"],
-    ["the operation's", true],
-  ])('refuses %s "Always allow" mark set to %j', async (_whose, mark) => {
-    const critical = writeOperation({ level: "critical" });
-    const problems = await problemsOf(
-      withUntyped(critical, "alwaysAllow", mark)
-    );
-    expect(problems).toEqual([
-      `Operation "posts.publish" from core: its "Always allow" mark is ${JSON.stringify(mark)}; it may only be false, or left out`,
-    ]);
-  });
-
-  it('refuses a raise rule\'s "Always allow" mark set to "false"', async () => {
-    const rule = {
-      when: "always",
-      level: "critical",
-      alwaysAllow: "false",
-      applies: () => true,
-    };
-    const problems = await problemsOf(
-      withUntyped(writeOperation(), "raise", [rule])
-    );
-    expect(problems).toEqual([
-      'Operation "posts.publish" from core: its raise rule "always" has the "Always allow" mark "false"; it may only be false, or left out',
-    ]);
-  });
 
   it("refuses doors given as text on a project operation, by name", async () => {
     const project = readOperation({

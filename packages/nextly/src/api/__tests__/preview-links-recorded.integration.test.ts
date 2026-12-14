@@ -43,6 +43,7 @@ import {
   type TestNextly,
 } from "../../plugins/test-nextly";
 import { createDynamicHandlers } from "../../routeHandler";
+import { _resetEnvCache } from "../../shared/lib/env";
 import {
   createPreviewRoute,
   PREVIEW_SCOPE_COOKIE,
@@ -142,7 +143,12 @@ interface Install {
   single: Doc;
 }
 
-async function boot(dialect: TestDialect): Promise<Install> {
+async function boot(
+  dialect: TestDialect,
+  // `null` leaves the Site URL setting unset, for the cases about a site
+  // with no address configured.
+  options: { siteUrl?: string | null } = {}
+): Promise<Install> {
   const t = await createTestNextly({
     ...(dialect === "sqlite" ? {} : { dialect }),
     collections: [posts()],
@@ -154,7 +160,11 @@ async function boot(dialect: TestDialect): Promise<Install> {
   const settings = t.getService("generalSettingsService") as unknown as {
     updateSettings: (data: Record<string, unknown>) => Promise<unknown>;
   };
-  await settings.updateSettings({ siteUrl: "https://site.example" });
+  if (options.siteUrl !== null) {
+    await settings.updateSettings({
+      siteUrl: options.siteUrl ?? "https://site.example",
+    });
+  }
 
   // The install's first account is made its administrator, whom no rule
   // binds. Made first so that none of the accounts below is.
@@ -306,7 +316,12 @@ async function call(
   caller: Caller,
   method: "GET" | "POST",
   segments: string[],
-  options: { body?: unknown; query?: Record<string, string> } = {}
+  options: {
+    body?: unknown;
+    query?: Record<string, string>;
+    /** The `Host` the request is sent with, as a browser or a forger sets it. */
+    host?: string;
+  } = {}
 ): Promise<Response> {
   const query = options.query
     ? `?${new URLSearchParams(options.query).toString()}`
@@ -315,6 +330,7 @@ async function call(
     "session" in caller
       ? { cookie: await sessionCookie(caller.session) }
       : { authorization: `Bearer ${caller.key}` };
+  if (options.host !== undefined) headers.host = options.host;
   if (options.body !== undefined) headers["content-type"] = "application/json";
   const request = new Request(
     `http://localhost/api/${segments.join("/")}${query}`,
@@ -509,6 +525,59 @@ async function snapshot(install: Install): Promise<string> {
 describe.each(getConfiguredTestDialects())(
   "preview links recorded one by one (%s)",
   dialect => {
+    /**
+     * With neither the Site URL setting nor NEXT_PUBLIC_APP_URL, a link takes
+     * the address the editor's request came in on, but only one the site has
+     * said is its own. The link is handed to someone else, so a forged Host
+     * never becomes its address.
+     */
+    describe("a link with no site address set", () => {
+      afterEach(() => {
+        vi.unstubAllEnvs();
+        _resetEnvCache();
+      });
+
+      async function bootWithNoAddress() {
+        vi.stubEnv("NEXT_PUBLIC_APP_URL", undefined);
+        _resetEnvCache();
+        return boot(dialect, { siteUrl: null });
+      }
+
+      async function mintAt(install: Install, host: string) {
+        const res = await call(
+          { session: install.editor },
+          "POST",
+          ["preview-links"],
+          { body: install.post, host }
+        );
+        return {
+          status: res.status,
+          body: (await res.json()) as { item?: { url?: string | null } },
+        };
+      }
+
+      it("names the port the editor's request came in on, in development", async () => {
+        const install = await bootWithNoAddress();
+        vi.stubEnv("NODE_ENV", "development");
+
+        const minted = await mintAt(install, "localhost:3001");
+
+        expect(minted.status).toBe(200);
+        expect(minted.body.item?.url).toMatch(/^http:\/\/localhost:3001\//);
+      });
+
+      it("gives no link to a forged Host in production", async () => {
+        const install = await bootWithNoAddress();
+        // After boot: the boot validates the environment once.
+        vi.stubEnv("NODE_ENV", "production");
+
+        const minted = await mintAt(install, "evil.com");
+
+        expect(JSON.stringify(minted.body)).not.toContain("evil.com");
+        expect(minted.body.item?.url ?? null).toBeNull();
+      });
+    });
+
     describe("a link shared for a set time", () => {
       it("works until its lifetime ends, and is refused after", async () => {
         vi.useFakeTimers({ toFake: ["Date"] });

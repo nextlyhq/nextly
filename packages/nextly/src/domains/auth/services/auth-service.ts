@@ -634,6 +634,9 @@ export class AuthService extends BaseService {
     // Normalize email to ensure consistent matching with verifyCredentials
     const normalizedEmail = email.trim().toLowerCase();
 
+    // The address the link will name, before any account is looked up.
+    this.settleLinkAddress(disableEmail);
+
     try {
       const rawToken = randomBytes(32).toString("hex");
       const tokenHash = createHash("sha256").update(rawToken).digest("hex");
@@ -878,6 +881,17 @@ export class AuthService extends BaseService {
   }
 
   /**
+   * Settle the address an emailed link will name, or refuse, before any
+   * account is looked up. A refusal found only while building the email would
+   * come only for an account that exists, and the answer would tell a
+   * stranger which addresses have accounts; asked first, every address gets
+   * the same one. Nothing to settle when no email will be sent.
+   */
+  private settleLinkAddress(disableEmail: boolean | undefined): void {
+    if (!disableEmail) this.emailService?.linkOrigin();
+  }
+
+  /**
    * Send email verification token.
    *
    * @returns `{}` on success when the email service handled delivery, or
@@ -895,6 +909,9 @@ export class AuthService extends BaseService {
     // account a lookup names, and any future change to how legacy rows are
     // resolved lands in one place.
     const queryService = new UserQueryService(this.adapter, this.logger);
+
+    // Before the lookup, as for a reset link (`settleLinkAddress`).
+    this.settleLinkAddress(options?.disableEmail);
 
     try {
       const user = await queryService.findByEmail(email);

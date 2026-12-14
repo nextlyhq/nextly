@@ -13,7 +13,7 @@ import {
 export const SCHEMA_PREFIX = "ai";
 
 /** Bumped with every migration, so a production start knows it is current. */
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 /** A person's or a role's id, as core stores them. */
 const PERSON_ID = 36;
@@ -247,10 +247,47 @@ const cache: TableDefinition<"cache", CacheColumns> = defineTable<
   }
 );
 
+type KeysColumns = Id & {
+  readonly provider: ColumnBuilder<string, false, false>;
+  readonly sealedKey: ColumnBuilder<string, false, false>;
+  readonly lastFour: ColumnBuilder<string, false, false>;
+  readonly setBy: ColumnBuilder<string, true, false>;
+  readonly setAt: ColumnBuilder<Date, false, false>;
+};
+
 /**
- * Every table the package owns, in the order a migration creates them. Only
- * `settings` is exported on its own: the others are reached through this list
- * until a folder reads or writes one, and that folder's work exports it.
+ * Provider keys saved in the AI settings, one row per provider: the key
+ * sealed under the site's secret (never the key itself), its last four
+ * characters for the screen to show, and who saved it and when. A key in the
+ * server's environment is never stored here, and wins over a saved one.
+ *
+ * The sealed value is bound to its provider's row, so one copied to another
+ * provider's row doesn't open. The table stays with the site: no export,
+ * backup or copy to another site carries it.
+ */
+export const keys: TableDefinition<"keys", KeysColumns> = defineTable<
+  "keys",
+  KeysColumns
+>(
+  "keys",
+  {
+    id: col.id(),
+    provider: col.varchar(PROVIDER_ID),
+    // Unbounded: a sealed key is longer than the key, and a provider's key
+    // has no published length limit.
+    sealedKey: col.longText(),
+    lastFour: col.varchar(4),
+    setBy: col.varchar(PERSON_ID, { nullable: true }),
+    setAt: col.timestamp(),
+  },
+  { indexes: [{ columns: ["provider"], unique: true }] }
+);
+
+/**
+ * Every table the package owns, in the order a migration creates them.
+ * `settings` and `keys` are exported on their own, for the folders that
+ * read and write them; the others are reached through this list until a
+ * folder does.
  */
 export const AI_TABLES: readonly TableDefinition[] = [
   settings,
@@ -258,4 +295,5 @@ export const AI_TABLES: readonly TableDefinition[] = [
   usageMonthly,
   suggestions,
   cache,
+  keys,
 ];

@@ -24,7 +24,8 @@ import { IconField } from "./icon-picker";
 
 beforeAll(() => {
   // The grid renders only the rows in view, sized from a ResizeObserver and
-  // the scroll box's offset size, neither of which jsdom provides. Without
+  // the scroll box's client size (what @tanstack/virtual-core 3.20 measures),
+  // neither of which jsdom provides. Without
   // them the window is empty and every assertion on a cell passes against
   // nothing, so the observer reports once on observe, as a real one does.
   globalThis.ResizeObserver = class {
@@ -43,13 +44,13 @@ beforeAll(() => {
     unobserve() {}
     disconnect() {}
   } as unknown as typeof ResizeObserver;
-  Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+  Object.defineProperty(HTMLElement.prototype, "clientHeight", {
     configurable: true,
     get() {
       return 320;
     },
   });
-  Object.defineProperty(HTMLElement.prototype, "offsetWidth", {
+  Object.defineProperty(HTMLElement.prototype, "clientWidth", {
     configurable: true,
     get() {
       return 360;

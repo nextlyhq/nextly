@@ -1985,9 +1985,7 @@ export class FieldGroupQueryService extends BaseService {
       return null;
     }
     const table = this.instanceTables.getTable(tableName);
-    const columns = Object.values(getColumns(table as never)) as {
-      name: string;
-    }[];
+    const columns = Object.values<{ name: string }>(getColumns(table as never));
     const column = (name: string) => columns.find(c => c.name === name);
     const conditions = Object.entries(key).map(([name, value]) => {
       const found = column(name);
