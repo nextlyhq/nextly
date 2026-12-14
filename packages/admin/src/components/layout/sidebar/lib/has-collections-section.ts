@@ -10,9 +10,10 @@ export type CollectionPlacement = (
  * Whether a collection would appear in the rail's Collections section.
  *
  * Hidden collections never do. A PLUGIN-owned collection appears there only
- * when its placement says so or says nothing — a plugin that claims a placement
- * of its own has moved its collection out of this section, and counting it here
- * would offer a section whose destinations have all gone elsewhere.
+ * when its plugin placed it there: one placed elsewhere has moved out of this
+ * section, and one placed nowhere (or by a retired place, or by none at all)
+ * is listed in no panel, so counting either here would offer a section whose
+ * destinations are not in it.
  *
  * Placement arrives as a function rather than as resolved values because the
  * caller memoises it over this render's plugin metadata, for the reason
@@ -25,8 +26,7 @@ export function belongsInCollectionsSection(
 ): boolean {
   if (collection.admin?.hidden) return false;
   if (!collection.admin?.isPlugin) return true;
-  const placement = placementOf(collection);
-  return placement === "collections" || !placement;
+  return placementOf(collection) === "collections";
 }
 
 interface CollectionsSectionInputs {
@@ -43,12 +43,10 @@ interface CollectionsSectionInputs {
  * Whether the Collections entry appears in the primary rail.
  *
  * Shown while the answer is still unknown — permissions loading, collections
- * loading, or the collections query having FAILED. That last arm is deliberate
- * and is the opposite of the rule in `has-plugins-section` beside it: a failed
- * query here means the rail cannot tell whether this reader has collections,
- * and hiding the section would remove their only route to content they are
- * allowed to see. The plugins panel has a second destination for a settings
- * manager, so it can afford to decide; this one cannot.
+ * loading, or the collections query having FAILED. That last arm is deliberate:
+ * a failed query here means the rail cannot tell whether this reader has
+ * collections, and hiding the section would remove their only route to content
+ * they are allowed to see.
  *
  * @module components/layout/sidebar/lib/has-collections-section
  */

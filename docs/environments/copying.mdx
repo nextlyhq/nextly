@@ -75,8 +75,9 @@ rich text to one of the source's pages is left as its author wrote it.
 
 Schema never moves with a copy. Before writing anything, the target checks that it has every
 collection, Single, field group and field the copied content needs, with the same type, holding one
-value or a list as the source's does, and keeping a value in each language wherever the source's
-does. If it lacks one, the copy is refused and names it:
+value or a list as the source's does, keeping a value in each language wherever the source's does,
+and storing it: a field the target declares virtual stores nothing. If it lacks one, the copy is
+refused and names it:
 
 ```text
 This site's schema doesn't have what the copied content needs: the field "subtitle" of the

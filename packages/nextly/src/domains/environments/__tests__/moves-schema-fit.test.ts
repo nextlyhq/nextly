@@ -559,6 +559,56 @@ describe("what a copy's content needs of the target's schema", () => {
     }
   });
 
+  it("names a field the copy stores that the target declares virtual, and lets two virtual ones fit", () => {
+    const PRICE = { name: "price", type: "number" };
+    const posts = (price: Record<string, unknown>) =>
+      schema({ collections: [entity("posts", [TITLE, price])] });
+    const gap = {
+      kind: "collection",
+      slug: "posts",
+      field: "price",
+      virtual: true,
+    };
+    // A virtual field stores nothing, under either spelling of the flag, so
+    // the target would drop every value the copy holds of it.
+    for (const virtualPrice of [
+      { ...PRICE, virtual: true },
+      { ...PRICE, options: { virtual: true } },
+    ]) {
+      expect(
+        schemaGaps({
+          copy: posts(PRICE),
+          target: posts(virtualPrice),
+          carried: POSTS_ONLY,
+        })
+      ).toEqual([gap]);
+    }
+    expect(() =>
+      assertSchemaFits({
+        copy: posts(PRICE),
+        target: posts({ ...PRICE, virtual: true }),
+        carried: POSTS_ONLY,
+      })
+    ).toThrow(
+      'the field "price" of the collection "posts", which stores nothing here and holds values in the copy'
+    );
+    // The controls: two virtual fields fit, as do two stored ones.
+    expect(
+      schemaGaps({
+        copy: posts({ ...PRICE, virtual: true }),
+        target: posts({ ...PRICE, virtual: true }),
+        carried: POSTS_ONLY,
+      })
+    ).toEqual([]);
+    expect(
+      schemaGaps({
+        copy: posts(PRICE),
+        target: posts(PRICE),
+        carried: POSTS_ONLY,
+      })
+    ).toEqual([]);
+  });
+
   it("refuses an archive that carries content its own schema doesn't describe", () => {
     let refusal: unknown;
     try {

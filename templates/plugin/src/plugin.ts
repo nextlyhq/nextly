@@ -18,6 +18,10 @@ export const myPlugin = (opts: MyPluginOptions = {}) =>
     version: "0.1.0",
     nextly: "{{nextlyRange}}",
     enabled: opts.enabled,
+    // Where the plugin is drawn in the admin: its own entry in the main menu,
+    // listing its collections and menu items. A plugin that names no place
+    // is listed in no menu, and a development start warns about it.
+    admin: { placement: "standalone" },
     contributes: {
       collections: [Examples],
       permissions: [

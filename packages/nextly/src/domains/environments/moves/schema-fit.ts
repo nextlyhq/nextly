@@ -18,7 +18,9 @@
  * so is a field of field groups whose target takes fewer groups than the
  * copy's, since the target drops an instance of a group its field does not
  * take, and so is a field the copy keeps in each language and the target
- * keeps once, since the target would keep one language's value of it.
+ * keeps once, since the target would keep one language's value of it, and
+ * a field the copy stores that the target declares virtual, which stores
+ * nothing.
  *
  * Pure: it reads the two descriptions and writes nothing, so an import that
  * calls it first refuses before any write. An archive carrying content its
@@ -31,6 +33,7 @@
 import type { z } from "zod";
 
 import type { FieldConfig } from "../../../collections/fields/types";
+import { isVirtualField } from "../../../collections/fields/virtual";
 import { NextlyError } from "../../../errors/nextly-error";
 import { STORAGE_FORMAT } from "../../../schemas/storage-format";
 import type { ArchiveManifest } from "../../data/archive/schemas/manifest";
@@ -103,6 +106,11 @@ export interface SchemaGap {
     readonly copy: LanguageLayout;
     readonly target: LanguageLayout;
   };
+  /**
+   * For a field the copy stores and the target declares virtual: the target
+   * stores nothing of it, so it would drop every value the copy holds.
+   */
+  readonly virtual?: true;
 }
 
 /** Whether a field holds one value or a list of them. */
@@ -151,6 +159,8 @@ interface FieldShape {
   readonly relation: RelationShape | undefined;
   /** The collections a relationship or upload points at. */
   readonly relationTo: readonly string[];
+  /** Whether it stores nothing (`isVirtualField`, either spelling). */
+  readonly virtual: boolean;
   /** Whether its entity keeps its value in each language. */
   readonly perLanguage: boolean;
   /** For a group or repeater, what its entity keeps per language inside it. */
@@ -306,6 +316,7 @@ function shapeOf(
     fractions: value.type === "number" && numberFieldStoresFractions(value),
     relation: relationStorageShape(value, inFieldGroup),
     relationTo: targetsOf(value),
+    virtual: isVirtualField(value),
   };
 }
 
@@ -341,14 +352,18 @@ interface Comparison {
 
 /**
  * What makes a field the target has unable to take the copy's values, or
- * `undefined` when it can: another type, a decimal into a whole number, one
- * value against a list, collections or field groups the target's field does
- * not take, or a value in each language the target keeps once.
+ * `undefined` when it can: no storage for them (a virtual field), another
+ * type, a decimal into a whole number, one value against a list,
+ * collections or field groups the target's field does not take, or a value
+ * in each language the target keeps once.
  */
 function fieldMismatch(
   field: FieldShape,
   own: FieldShape
 ): Omit<SchemaGap, "kind" | "slug" | "field"> | undefined {
+  // A virtual field stores nothing, so the target keeps no value of one the
+  // copy stores; a virtual one in the copy holds none to keep.
+  if (own.virtual && !field.virtual) return { virtual: true };
   if (own.type !== field.type) {
     return { types: { copy: field.type, target: own.type } };
   }
@@ -541,6 +556,9 @@ function describeGap(gap: SchemaGap): string {
   }
   if (gap.languages !== undefined) {
     return `${field}, which keeps one value for every language here and a value per language in the copy`;
+  }
+  if (gap.virtual === true) {
+    return `${field}, which stores nothing here and holds values in the copy`;
   }
   return field;
 }

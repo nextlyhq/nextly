@@ -124,6 +124,7 @@ import {
   readBuilderDefinitions,
 } from "../../domains/schema/ui-schema/builder-definitions";
 import { addressRefusalsError } from "../../shared/address-rule";
+import { createContext, type CommandContext } from "../context";
 import {
   type CliError,
   configDeclarationError,
@@ -139,7 +140,6 @@ import {
   settingsChangeWithoutMigration,
   snapshotWithoutMigration,
 } from "../errors/areas/migrations";
-import { createContext, type CommandContext } from "../program";
 import type { SupportedDialect } from "../utils/adapter";
 import { loadDeclaredConfigOrExit } from "../utils/command-prerequisites";
 import type { LoadConfigResult } from "../utils/config-loader";
