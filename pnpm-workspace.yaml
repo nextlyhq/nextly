@@ -89,7 +89,12 @@ overrides:
   # 4.3.3 is the first 4.x past GHSA-2xrw-5p2q-h55j, a denial of service
   # through YAML aliases; the root dependency pins the same version.
   "js-yaml": "^4.3.3"
-  "minimatch": "^10.2.6"
+  # 11.0.8 is the first past GHSA-g3hv-75wg-m249 (a denial of service through
+  # globparts amplification) and GHSA-c859-jr93-m5j4 (`escape()` output that
+  # matches more or less than its input); no 10.x carries either fix. Every
+  # consumer in the tree (ESLint 10, @eslint/config-array,
+  # eslint-plugin-import-x 4.20 and glob 15) declares a range that admits 11.
+  "minimatch": "^11.0.8"
   "picomatch@<3": "^2.3.2"
   "picomatch@>=3": "^4.0.4"
   # One copy of each CodeMirror and Lezer core package. The editor checks

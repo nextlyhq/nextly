@@ -27,10 +27,10 @@
     "generate": "node scripts/sdk-stability.mjs"
   },
   "peerDependencies": {
-    "eslint": ">=9.0.0"
+    "eslint": "^9.0.0 || ^10.0.0"
   },
   "devDependencies": {
-    "eslint": "^9.39.1",
+    "eslint": "^10.17.0",
     "oxc-parser": "^0.155.0",
     "oxlint": "1.97.0",
     "vitest": "^5.1.2"

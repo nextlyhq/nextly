@@ -867,6 +867,12 @@ export function siteStyleSingle(
     // version, a version diff and the autosave recovery point all resolve to
     // `read` on this slug. None of those is emitted into a public page.
     admin: {
+      // Kept out of the admin's Content menu and table: its form shows these
+      // settings as JSON text, and they are edited in the builder's Design
+      // panel and Settings instead. Hidden only from navigation; the Single
+      // keeps its route, its API and its permissions, as the plugin's other
+      // two Singles do.
+      hidden: true,
       icon: "Palette",
       description:
         "Site-wide variables, fonts, shared styles and screen sizes for pages built from blocks.",
