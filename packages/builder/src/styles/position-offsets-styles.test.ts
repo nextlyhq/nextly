@@ -100,4 +100,28 @@ describe("a position's offsets", () => {
       )
     ).toContain("min-width: calc(3ch + 0.75rem)");
   });
+
+  it('put "From Desktop" under the field, never the field over its label', () => {
+    const jumping =
+      '.nx-style-inspector .nx-position__offsets > .nx-inspector__field:has(> [data-action="jump"])';
+    expect(
+      ruleBody(`${jumping} > :not(label, [data-action="reset"])`)
+    ).toContain("grid-row: auto");
+    expect(ruleBody(`${jumping} > [data-action="reset"]`)).toContain(
+      "grid-row: 1"
+    );
+  });
+
+  it("name a value's source on the label's line, not in the number's box", () => {
+    expect(
+      ruleBody(
+        ".nx-style-inspector .nx-position__offsets .nx-style-inspector__numeric > .nx-style-inspector__in-field-tag"
+      )
+    ).toContain("display: none");
+    expect(
+      ruleBody(
+        ".nx-style-inspector .nx-position__offsets > .nx-inspector__field:has(.nx-style-inspector__in-field-tag) > label .nx-style-inspector__source-tag"
+      )
+    ).toContain("clip-path: none");
+  });
 });

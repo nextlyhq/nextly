@@ -190,7 +190,6 @@ const KEYWORD_LABELS: Readonly<
   cursor: {
     default: "Arrow",
     pointer: "Pointing hand",
-    none: "Hidden",
     wait: "Busy",
     progress: "Busy, still usable",
     alias: "Shortcut",

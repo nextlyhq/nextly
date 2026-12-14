@@ -328,7 +328,6 @@ describe("Cursor", () => {
   const CURSOR_KEYWORDS = [
     "auto",
     "default",
-    "none",
     "context-menu",
     "help",
     "pointer",
@@ -412,7 +411,7 @@ describe("Cursor", () => {
     );
   });
 
-  it("takes CSS's cursor keywords only: no image, no direction", () => {
+  it("takes CSS's cursor keywords only: no image, no hiding, no compass point", () => {
     const row = addableRows(arranged().extras, new Set()).find(
       each => each.id === "cursor"
     );

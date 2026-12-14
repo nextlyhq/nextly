@@ -929,6 +929,25 @@ describe("Absolute in a block style", () => {
     );
   });
 
+  /** The offsets the style's Position draws, by their labels. */
+  function styleOffsets(): string[] {
+    return [
+      ...group().querySelectorAll<HTMLElement>(
+        ".nx-inspector__field[data-control='length'] .nx-style-inspector__field-label-text"
+      ),
+    ].map(label => label.textContent ?? "");
+  }
+
+  it("draws no offsets while the style sets no position", () => {
+    mountLook({});
+    expect(styleOffsets()).toEqual([]);
+  });
+
+  it("draws the four offsets once the style positions its blocks", () => {
+    mountLook({ position: { type: "relative" } });
+    expect(styleOffsets()).toEqual(["Top", "Right", "Bottom", "Left"]);
+  });
+
   it("changes no parent when Absolute is chosen there", () => {
     const { writeStyles, applyAll } = mountLook({});
     chooseScheme("Absolute");

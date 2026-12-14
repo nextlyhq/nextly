@@ -1103,6 +1103,49 @@
 }
 
 /*
+ * A value reaching an offset from elsewhere names its source on the label's
+ * line, which has the room, rather than in the number's box, which at half
+ * the panel's width has none: there the tag would be hidden and still keep
+ * its place, cutting the value it belongs to ("au" for auto).
+ */
+.nx-style-inspector
+  .nx-position__offsets
+  .nx-style-inspector__numeric
+  > .nx-style-inspector__in-field-tag {
+  display: none;
+}
+
+.nx-style-inspector
+  .nx-position__offsets
+  > .nx-inspector__field:has(.nx-style-inspector__in-field-tag)
+  > label
+  .nx-style-inspector__source-tag {
+  position: static;
+  width: auto;
+  height: auto;
+  clip-path: none;
+}
+
+/*
+ * A field whose value comes from another screen size: "From Desktop" goes
+ * under its field, where the row beside a label would lay the field over
+ * both lines, and over its own label in a cell this narrow.
+ */
+.nx-style-inspector
+  .nx-position__offsets
+  > .nx-inspector__field:has(> [data-action="jump"])
+  > :not(label, [data-action="reset"]) {
+  grid-row: auto;
+}
+
+.nx-style-inspector
+  .nx-position__offsets
+  > .nx-inspector__field:has(> [data-action="jump"])
+  > [data-action="reset"] {
+  grid-row: 1;
+}
+
+/*
  * A value set on four sides as one (a border's width, a radius): its field,
  * or the row that says the sides differ, with the link toggle at its end.
  * The toggle is a square the height of the controls beside it, outlined like

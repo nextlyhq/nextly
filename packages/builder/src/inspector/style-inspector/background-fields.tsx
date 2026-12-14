@@ -138,7 +138,11 @@ export function BackgroundRepeatFrom({
 /**
  * A layer's entry the page's compile writes in front of a background
  * longhand, so its list lines up with the overlay laid over the image:
- * an empty-fallback `var()` (`var(--nx-pb-overlay-repeat,) no-repeat`).
+ * an empty-fallback `var()` (`var(--nx-pb-overlay-repeat,) no-repeat`). The
+ * format is the engine's (`alignedWithOverlay` in blocks-engine's
+ * `style/overlay.ts`), which it doesn't export; a change there shows here as
+ * a shared style's Cover reading Custom, which `background-size-repeat.test`
+ * holds.
  */
 const LAYER_ENTRY = /^var\(\s*--[\w-]+\s*,\s*\)\s+/i;
 

@@ -230,9 +230,10 @@ an overlay set at one device covers an image set at another.
 | `transition`   |      | css value                                                                                                       | custom, duration | `transition`                                                       | always       |
 | `appear`       |      | composite: `effect` (keyword), `duration` and `delay` (whole milliseconds, 0–10000), `start` (`scroll`, `load`) |                  | `--nx-pb-appear-effect` …, and the block's `animation-*` longhands | always       |
 
-`cursor` takes CSS's keywords only: no image (`url()`), and none naming a
-physical edge or corner (`e-resize`, `nwse-resize`), so one document serves
-both writing directions. `col-resize` and `row-resize` name the two axes.
+`cursor` takes CSS's keywords only, less three kinds: an image (`url()`);
+`none`, which hides the pointer; and the resize arrows named by compass point
+(`n-resize` to `nwse-resize`), since the catalog says directions as start and
+end. `col-resize` and `row-resize` say the two axes.
 
 Nothing is transitioned automatically. A transition happens because an author
 asked for one.

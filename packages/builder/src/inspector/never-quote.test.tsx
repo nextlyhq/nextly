@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 
 /**
- * "Leave this text out of Google's search snippets" in the Advanced tab: offered on every
- * container, a switch that marks the block so its root carries
- * `data-nosnippet`, stored only while on, and a note where the block's tag is
- * one Google does not read the mark on.
+ * "Leave this text out of Google's search snippets" in the Advanced tab:
+ * offered on every container, a switch that marks the block so its root
+ * carries `data-nosnippet`, stored only while on, and a note where the
+ * block's tag is one Google does not read the mark on.
  *
  * @module never-quote.test
  */

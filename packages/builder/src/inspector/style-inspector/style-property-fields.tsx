@@ -54,6 +54,7 @@ import {
 import {
   PositionExtras,
   PositionFrame,
+  useSchemeInForce,
   type FrameNote,
 } from "./position-controls";
 import { SideBoxFrame } from "./spacing-box-fields";
@@ -169,11 +170,10 @@ export function StylePropertyFields({
   // Position draws, under its scheme, what the scheme does and "Pin to",
   // and its scheme field says which parent an edit made the block's frame.
   const position = property.property === "position";
-  // Its offsets, drawn as one row of their own, and only those that do
-  // something or hold a value.
+  // Its offsets, drawn as one row of their own below the rest.
   const offsets = position
-    ? positionOffsets(property, box.controls, orientation)
-    : NO_OFFSETS;
+    ? box.controls.filter(control => control.path[0] === "inset")
+    : [];
   const drawn = (framed: FrameNote | undefined): React.JSX.Element => (
     <div
       className="nx-style-inspector__property"
@@ -245,7 +245,7 @@ export function StylePropertyFields({
         >
           <SideBoxFrame box={box}>
             {box.controls
-              .filter(control => !offsets.all.includes(control))
+              .filter(control => !offsets.includes(control))
               .map(control => (
                 <React.Fragment
                   // The ADDRESS, not just the position: a host switching state or
@@ -288,30 +288,14 @@ export function StylePropertyFields({
                   ) : null}
                 </React.Fragment>
               ))}
-            {offsets.shown.length === 0 ? null : (
-              // The offsets as one row, Top, Right, Bottom and Left: four
-              // across where they fit, two by two where they don't.
-              <div
-                className="nx-position__offsets"
-                data-offsets={offsets.shown.length}
-              >
-                {offsets.shown.map(control => (
-                  <PropertyField
-                    key={[
-                      state,
-                      breakpoint,
-                      property.property,
-                      ...control.path,
-                    ].join(".")}
-                    control={control}
-                    property={property}
-                    labels={words?.labels}
-                    box={box}
-                    allOverCorners={allOverCorners}
-                    surroundings={surroundings}
-                  />
-                ))}
-              </div>
+            {offsets.length === 0 ? null : (
+              <PositionOffsetsRow
+                offsets={offsets}
+                property={property}
+                labels={words?.labels}
+                box={box}
+                surroundings={surroundings}
+              />
             )}
           </SideBoxFrame>
         </FoldedUnion.Provider>
@@ -346,37 +330,55 @@ export function StylePropertyFields({
   );
 }
 
-/** A position's offsets: every one it has, and the ones drawn. */
-interface PositionOffsets {
-  readonly all: readonly StyleControl[];
-  readonly shown: readonly StyleControl[];
-}
-
-const NO_OFFSETS: PositionOffsets = { all: [], shown: [] };
-
 /** Where each side reads in the offsets row: Top, Right, Bottom, Left. */
 const PHYSICAL_ORDER = ["top", "right", "bottom", "left"] as const;
 
 /**
- * A position's four offsets, and which of them are drawn: all four while the
- * position in force moves the block (Relative, Absolute, Fixed or Sticky,
- * set here, by a shared style or on another screen size, as the engine's
- * `applies` reads it), and otherwise only one holding a value here, so it can
- * still be cleared. They read Top, Right, Bottom, Left, as the block's own
- * axes place each side, and in the logical sides' order until the canvas has
- * said which way the block runs.
+ * A position's offsets as one row: all four while the scheme in force moves
+ * the block (Relative, Absolute, Fixed or Sticky, set here, by a shared style
+ * or on a wider device: the same reading the group's line says), and
+ * otherwise only one holding a value here, so it can still be cleared. They
+ * read Top, Right, Bottom, Left where the canvas has measured a horizontal
+ * block's axes, and in the logical sides' order (with their logical names)
+ * otherwise: before it has, and in a vertical writing mode. Four across where
+ * they fit, two by two where they don't, which the stylesheet decides.
  */
-function positionOffsets(
-  property: InspectedStyleProperty,
-  controls: readonly StyleControl[],
-  orientation: SideOrientation | undefined
-): PositionOffsets {
-  const all = controls.filter(control => control.path[0] === "inset");
-  const moves = property.fieldApplies?.inset ?? property.applies;
-  const shown = all
+function PositionOffsetsRow({
+  offsets,
+  property,
+  labels,
+  box,
+  surroundings,
+}: {
+  offsets: readonly StyleControl[];
+  property: InspectedStyleProperty;
+  labels: Readonly<Record<string, string>> | undefined;
+  box: SideBox;
+  surroundings: StyleFieldSurroundings;
+}): React.JSX.Element | null {
+  const { orientation, state, breakpoint } = surroundings;
+  const moves = useSchemeInForce(surroundings) !== "static";
+  const shown = offsets
     .filter(control => moves || holdsValue(property.value, control.path))
     .sort((a, b) => offsetRank(a, orientation) - offsetRank(b, orientation));
-  return { all, shown };
+  if (shown.length === 0) return null;
+  return (
+    <div className="nx-position__offsets" data-offsets={shown.length}>
+      {shown.map(control => (
+        <PropertyField
+          key={[state, breakpoint, property.property, ...control.path].join(
+            "."
+          )}
+          control={control}
+          property={property}
+          labels={labels}
+          box={box}
+          allOverCorners={undefined}
+          surroundings={surroundings}
+        />
+      ))}
+    </div>
+  );
 }
 
 /** Where one offset reads in the row: by its plain side where it has one. */

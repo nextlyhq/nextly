@@ -4,10 +4,9 @@
  * "Leave this text out of Google's search snippets" in the Advanced tab: one
  * switch that marks a container so its root element carries `data-nosnippet`,
  * which keeps its text out of search snippets, Google's AI Overviews and AI
- * Mode among them, while visitors still see it. Named for what it does,
- * rather than the "search previews" it was first called, which said neither
- * whose previews nor that the page stays in search. A Page Builder setting about the block's own
- * HTML, so it works with or without an SEO plugin.
+ * Mode among them, while visitors still see it and the page stays in search.
+ * A Page Builder setting about the block's own HTML, so it works with or
+ * without an SEO plugin.
  *
  * Offered on every container: a block that holds other blocks and renders a
  * root element of the tag its author picks. Google reads the mark on `span`,

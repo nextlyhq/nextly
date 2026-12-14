@@ -1132,14 +1132,15 @@ export const STYLE_CATALOG: readonly StyleProperty[] = [
     group: "effects",
     // The pointer's shape over the element, which any element can set.
     appliesWhen: ["always"],
-    // CSS's keywords, with no image (`url()`) and none naming a physical
-    // edge or corner (`e-resize`, `nwse-resize` and the rest), which the
-    // catalog keeps out so one document serves both writing directions:
-    // `col-resize` and `row-resize` name the two axes instead.
+    // CSS's keywords, less three kinds: an image (`url()`); `none`, which
+    // hides the pointer, over the canvas while editing as well, and leaves a
+    // visitor unable to see where they are pointing; and the resize arrows
+    // named by compass point (`n-resize` to `nwse-resize`), since the catalog
+    // says directions as start and end, never as screen directions.
+    // `col-resize` and `row-resize` say the two axes in its own terms.
     shape: keyword("cursor", [
       "auto",
       "default",
-      "none",
       "context-menu",
       "help",
       "pointer",
