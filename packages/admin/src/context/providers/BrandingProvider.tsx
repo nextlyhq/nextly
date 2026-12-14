@@ -233,6 +233,11 @@ export function brandingCss(
     if (colors.primaryForeground) {
       rules.push(`--nx-primary-foreground: ${colors.primaryForeground};`);
     }
+    // The hover fill the server chose with that label. When a server sends
+    // none, the fill itself: the theme's own hover mixes toward the label,
+    // which a mid-tone brand cannot afford, so no hover shade is safer than
+    // that one.
+    rules.push(`--nx-primary-hover: ${colors.primaryHover ?? primaryHsl};`);
     // Derived tokens that reference --nx-primary HSL triplet
     rules.push(`--nx-ring: ${primaryHsl};`);
     rules.push(`--nx-focus-ring: ${primaryHsl};`);

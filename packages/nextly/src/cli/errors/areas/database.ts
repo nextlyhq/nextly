@@ -132,7 +132,7 @@ export function databaseEnvError(validation: DatabaseEnvValidation): CliError {
     default:
       return new CliError("DATABASE_URL_MISSING", {
         what: "`DATABASE_URL` is not set, so there is no database to use.",
-        why: "The command reads the database from `DATABASE_URL`, in the environment or the project's `.env` file.",
+        why: "The command reads the database from `DATABASE_URL` (on PostgreSQL, `POSTGRES_URL` where that is unset), in the environment or the project's `.env` file.",
         next: "Set `DATABASE_URL` in `.env`, for example `DATABASE_URL=postgres://user:password@localhost:5432/app`.",
       });
   }

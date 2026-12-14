@@ -83,6 +83,7 @@ import {
 } from "../../schemas/dynamic-field-groups/types";
 import type { FieldGroupRegistryService } from "../../services/field-groups/field-group-registry-service";
 import { assertAddressAllowed } from "../../shared/address-rule";
+import { appDatabaseUrl } from "../../shared/lib/database-url";
 import type { Logger } from "../../shared/types";
 import {
   registryInFileTransaction,
@@ -937,7 +938,7 @@ export const COMPONENTS_METHODS: Record<
           const db = adapter.getDrizzle();
           const databaseName =
             dialect === "mysql"
-              ? extractDatabaseNameFromUrl(process.env.DATABASE_URL)
+              ? extractDatabaseNameFromUrl(appDatabaseUrl(process.env)?.url)
               : undefined;
 
           // A Required or Unique field leaving translation is pushed without its setting first,

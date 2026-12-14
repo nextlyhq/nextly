@@ -1040,6 +1040,18 @@ export function useEntryForm({
   const ownSave = useRef<OwnWrites>({
     inFlight: false,
   });
+  // A submission runs from validation through its write, and a copy of the
+  // same entry and language arriving meanwhile is not read until it settles:
+  // React Hook Form abandons a submit whose form is reset while it validates,
+  // and leaves it unsubmitted when reset during its callback. Read whole once
+  // the submission settles, as if it arrived then, the copy neither resets the
+  // values being written nor moves the version they are written over, so a
+  // newer version from elsewhere still meets the write's conflict check. The
+  // write's own optimistic copy, a failed one's rollback and its stored echo
+  // are read that way too.
+  const submitting = useRef(false);
+  const arrivedWhileSubmitting = useRef(false);
+  const [settledSubmissions, setSettledSubmissions] = useState(0);
   // The submit guard's synchronous half, the form as a refused publish's way
   // out reaches it, which takes the same latch, and the version every write
   // carries.
@@ -1062,6 +1074,12 @@ export function useEntryForm({
   useEffect(() => {
     if (!entry || mode !== "edit") return;
     const next = entryIdentity(entry, locale, readDraft);
+    // Another entry or language is shown at once, abandoning a submission
+    // for the one left.
+    if (submitting.current && resetKey.current?.scope === next.scope) {
+      arrivedWhileSubmitting.current = true;
+      return;
+    }
     if (holdsRead(entry, next)) return;
     const decision = resetDecision(resetKey.current, next, ownSave.current);
     // Taken in once: a later newer version is someone else's again.
@@ -1080,7 +1098,18 @@ export function useEntryForm({
     // nothing a copy put into it; one keeping unsaved work keeps its copies with it.
     if (decision === "full") copiedValuesFor(form.control).clear();
     setAwaitingEntry(false);
-  }, [entry, mode, defaultValues, form, locale, readDraft, holdsRead, resetBy]);
+    // `settledSubmissions` reads a copy that arrived while a submission ran.
+  }, [
+    entry,
+    mode,
+    defaultValues,
+    form,
+    locale,
+    readDraft,
+    holdsRead,
+    resetBy,
+    settledSubmissions,
+  ]);
 
   // Mutations - pass setError to enable server error mapping to form fields
   const createMutation = useCreateEntry({
@@ -1195,6 +1224,7 @@ export function useEntryForm({
       // The entry and language this submission is for.
       const startedIn = scopeNow.current;
       try {
+        submitting.current = true;
         const outcome = await submitDocument({
           form,
           event: e,
@@ -1268,7 +1298,14 @@ export function useEntryForm({
         if (outcome.ok && savedRow !== undefined) onSuccess?.(savedRow);
         return outcome;
       } finally {
+        submitting.current = false;
         submissionLatch.current = false;
+        // A copy of this entry that arrived while the submission ran is read
+        // now, the latest one the page holds.
+        if (arrivedWhileSubmitting.current) {
+          arrivedWhileSubmitting.current = false;
+          setSettledSubmissions(count => count + 1);
+        }
       }
     },
     [

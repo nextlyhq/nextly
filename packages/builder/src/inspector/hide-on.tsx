@@ -31,6 +31,7 @@ import type { EditorState } from "../store/editor-state";
 import { useChoiceLine } from "./choice-line";
 import { hideOnWrites } from "./code-hints";
 import { CssHint } from "./css-hint";
+import { FieldRow } from "./field-row";
 import { withSectionFold } from "./panel-folds";
 import { usePanelFolds } from "./panel-folds-context";
 import { useFilterState } from "./settings-filter";
@@ -103,10 +104,11 @@ export function HideOn({
   // control is, and until the site's breakpoints are known.
   const held = status !== "ready" || heldBy !== undefined;
   return (
-    <div className="nx-inspector__field" {...{ [HIDE_ON_ATTRIBUTE]: "" }}>
-      <p className="nx-inspector__field-name" id={labelId}>
-        Hide on
-      </p>
+    <FieldRow
+      label="Hide on"
+      labelId={labelId}
+      {...{ [HIDE_ON_ATTRIBUTE]: "" }}
+    >
       <div
         className="nx-hide-on"
         role="group"
@@ -156,7 +158,7 @@ export function HideOn({
             ? ONLY_THOSE_PICKED
             : null}
       </p>
-    </div>
+    </FieldRow>
   );
 }
 

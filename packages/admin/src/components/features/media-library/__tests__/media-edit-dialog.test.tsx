@@ -167,3 +167,30 @@ describe("the media edit dialog's layout", () => {
     expect(panels).toHaveClass("flex-col", "sm:flex-row");
   });
 });
+
+// The field's own `maxLength` stops typing past the limit, and the dialog
+// draws no field messages, so the schema's bound shows only as a save that
+// does not happen, for a value set past the limit without typing.
+describe("the media edit dialog's alt text limit", () => {
+  it("saves alt text at the limit", async () => {
+    const { onSave } = renderDialog();
+    fireEvent.change(screen.getByLabelText(/Alt text/), {
+      target: { value: "a".repeat(500) },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await vi.waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+  });
+
+  it("saves nothing past it", async () => {
+    const { onSave } = renderDialog();
+    fireEvent.change(screen.getByLabelText(/Alt text/), {
+      target: { value: "a".repeat(501) },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    // Give a save every chance to happen.
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(onSave).not.toHaveBeenCalled();
+  });
+});

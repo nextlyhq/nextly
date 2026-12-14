@@ -29,6 +29,7 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import { dataLossConsentHonoured } from "../../domains/schema/migrate/data-loss-consent-check";
 import { isSuperAdminOrRefuse } from "../../services/lib/permissions";
+import { schemaDatabaseUrl } from "../../shared/lib/database-url";
 import { runDatabaseTarget } from "../environment";
 import {
   actingPersonNotPermitted,
@@ -62,7 +63,10 @@ type HeldRun = NonNullable<ReturnType<typeof runToHold>>;
 
 /** Whether the run's database is one on this machine the gate holds a command to. */
 function onThisMachine(): boolean {
-  return heldOnThisMachine(runDatabaseTarget(), process.env.DATABASE_URL);
+  return heldOnThisMachine(
+    runDatabaseTarget(),
+    schemaDatabaseUrl(process.env)?.url
+  );
 }
 
 /**

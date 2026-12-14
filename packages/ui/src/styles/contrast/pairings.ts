@@ -108,6 +108,12 @@ const BASE_TEXT: Pairing[] = [
     label: "primary on-color",
   },
   {
+    fg: "--nx-primary-foreground",
+    bg: "--nx-primary-hover",
+    kind: "text",
+    label: "primary on-color (hovered fill)",
+  },
+  {
     fg: "--nx-secondary-foreground",
     bg: "--nx-secondary",
     kind: "text",
