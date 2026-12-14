@@ -12,6 +12,8 @@
  */
 
 import type { PluginSiteView } from "@nextlyhq/plugin-sdk";
+// The one spelling of an address in a URL, from core's leaf route-path entry.
+import { addressSegment } from "nextly/route-path";
 
 import { originOf } from "./origin";
 
@@ -25,8 +27,31 @@ export function usableCanonical(
 ): string | undefined {
   const typed = value?.trim();
   if (typed === undefined || typed === "") return undefined;
-  if (typed.startsWith("/")) return onTheSite(typed) ? typed : undefined;
+  if (typed.startsWith("/")) {
+    return onTheSite(typed) ? spelledPath(typed) : undefined;
+  }
   return originOf(typed) === undefined ? undefined : typed;
+}
+
+/**
+ * A path from the root as every address is written: each segment by core's
+ * one serialiser (composed and percent-encoded), whether it was typed plainly
+ * or already escaped, so a canonical names a page exactly as its links and
+ * the sitemap do. A query or fragment is kept as typed.
+ */
+function spelledPath(path: string): string {
+  const end = path.search(/[?#]/);
+  const pathname = end === -1 ? path : path.slice(0, end);
+  const rest = end === -1 ? "" : path.slice(end);
+  const segments = pathname.split("/").map(segment => {
+    try {
+      return addressSegment(decodeURIComponent(segment));
+    } catch {
+      // A stray `%` that is no escape: written as the text it is.
+      return addressSegment(segment);
+    }
+  });
+  return `${segments.join("/")}${rest}`;
 }
 
 /**
