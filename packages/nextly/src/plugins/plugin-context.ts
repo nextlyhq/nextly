@@ -163,6 +163,7 @@ import { type PluginConfig, pluginConfigView } from "./plugin-config-view";
 import {
   bootNameOf,
   NO_PLUGIN_GRANTS,
+  privateHostsFor,
   type PluginGrants,
 } from "./plugin-consent";
 import { currentDependencies } from "./plugin-dependencies";
@@ -3174,8 +3175,16 @@ export function createPluginContext(
   });
 
   // Built once per context rather than per call: it closes over the
-  // allowlist, and nothing about it changes between requests.
-  const pluginFetch = plugin ? createPluginFetchFor(plugin) : undefined;
+  // allowlist, and nothing about it changes between requests. The owner's
+  // private hosts come from the consent read before any `setup` ran, under
+  // the name the boot resolved, never from `config.security`, which a
+  // transformer may have rewritten.
+  const pluginFetch = plugin
+    ? createPluginFetchFor(
+        plugin,
+        privateHostsFor(config.pluginConsent, bootNameOf(plugin))
+      )
+    : undefined;
   const pluginPrincipals = plugin ? createPluginPrincipals(plugin) : undefined;
   const pluginLimits = plugin ? createPluginLimits(plugin) : undefined;
   // Whose secrets and webhook types this context reaches: the plugin's, or
