@@ -21,7 +21,7 @@ export function registerLoginCommands(program: Command): void {
       )
       .argument(
         "<site>",
-        "The site's https address, for example https://example.com"
+        "The site's https address, for example https://example.com, or the name this project saves it under"
       )
       .option(
         "--device",
@@ -36,7 +36,10 @@ export function registerLoginCommands(program: Command): void {
       .description(
         "Sign this command line out of a site: revoked on the site and removed from this machine (experimental)"
       )
-      .argument("<site>", "The site's https address, as it was signed in to")
+      .argument(
+        "<site>",
+        "The site's https address, as it was signed in to, or the name this project saves it under"
+      )
       .action(lazyAction(async () => (await import("./logout")).logoutAction)),
     startLine("Signing out of the site...", "no database")
   );

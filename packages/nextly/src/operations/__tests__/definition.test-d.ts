@@ -55,6 +55,7 @@ expectTypeOf<OptionalKeys<OperationDefinition>>().toEqualTypeOf<
   | "printsSecret"
   | "personOnly"
   | "content"
+  | "positional"
   | "plan"
   | "text"
 >();

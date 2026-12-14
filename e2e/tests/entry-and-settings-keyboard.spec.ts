@@ -138,17 +138,11 @@ test("creates a page from the Pages list by keyboard alone", async ({
 
   const dialog = page.getByRole("dialog", { name: "New page" });
   await expect(dialog.getByRole("textbox", { name: "Title" })).toBeFocused();
-  // The Header & footer menu takes focus once its choices have arrived.
-  await expect(
-    dialog.getByRole("combobox", { name: "Header & footer" })
-  ).toBeEnabled();
   await page.keyboard.type(title);
-  // The address is made from the title as it is typed.
+  // The page URL is made from the title as it is typed.
   await expect(dialog).toContainText(`/keyboard-page-${RUN}`);
 
-  const create = dialog.getByRole("button", {
-    name: "Create and open builder",
-  });
+  const create = dialog.getByRole("button", { name: "Create page" });
   await tabTo(page, create);
   await page.keyboard.press("Enter");
 

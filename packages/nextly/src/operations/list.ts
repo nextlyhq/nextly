@@ -14,6 +14,11 @@ import { NextlyError } from "../errors/nextly-error";
 
 import type { OperationDefinition } from "./definition";
 import {
+  pluginClaimProblems,
+  type PluginClaims,
+  type PluginOwnership,
+} from "./plugin-claims";
+import {
   RUN_EXIT_CODES,
   type OperationRunDependencies,
   type OperationRunOutcome,
@@ -77,12 +82,16 @@ export interface OperationList {
   check(request: OperationRunRequest): Promise<OperationRunOutcome | undefined>;
 }
 
-/** What the list is made from: core's operations, then each plugin's. */
+/**
+ * What the list is made from: core's operations, then each plugin's, with
+ * what the plugin owns that its operations may name (`plugin-claims.ts`).
+ */
 export interface OperationListSources {
   readonly core: readonly OperationDefinition[];
   readonly plugins?: readonly {
     readonly name: string;
     readonly operations: readonly OperationDefinition[];
+    readonly owns: PluginOwnership;
   }[];
 }
 
@@ -215,16 +224,21 @@ function copyOperations(operations: unknown): OperationDefinition[] {
  */
 function pluginContributions(plugins: unknown): {
   contributions: OperationContribution[];
+  claims: PluginClaims[];
   problems: string[];
 } {
-  if (plugins === undefined) return { contributions: [], problems: [] };
+  if (plugins === undefined) {
+    return { contributions: [], claims: [], problems: [] };
+  }
   if (!Array.isArray(plugins)) {
     return {
       contributions: [],
+      claims: [],
       problems: ["The plugins given are not a list"],
     };
   }
   const contributions: OperationContribution[] = [];
+  const claims: PluginClaims[] = [];
   const problems: string[] = [];
   Array.from(plugins).forEach((plugin: unknown, index) => {
     if (typeof plugin !== "object" || plugin === null) {
@@ -234,13 +248,48 @@ function pluginContributions(plugins: unknown): {
     const name: unknown = "name" in plugin ? plugin.name : undefined;
     const operations: unknown =
       "operations" in plugin ? plugin.operations : undefined;
+    const copied = copyOperations(operations);
     contributions.push({
       // A name that is not text is refused by the checks, by name.
       source: { kind: "plugin", name: name as string },
-      operations: copyOperations(operations),
+      operations: copied,
     });
+    // A plugin with no name is refused as a whole; it claims nothing.
+    if (
+      typeof name === "string" &&
+      name.trim().length > 0 &&
+      Array.isArray(copied)
+    ) {
+      claims.push({
+        name,
+        operations: copied,
+        owns: ownershipOf("owns" in plugin ? plugin.owns : undefined),
+      });
+    }
   });
-  return { contributions, problems };
+  return { contributions, claims, problems };
+}
+
+/** The text entries of `value`, or none when it is not a list. */
+function textsOf(value: unknown): readonly string[] {
+  return Array.isArray(value)
+    ? Object.freeze(value.filter(entry => typeof entry === "string"))
+    : [];
+}
+
+/**
+ * What a plugin entry says it owns, as plain JavaScript may have given it: a
+ * value that is not a list owns nothing, so every name it would allow is
+ * refused rather than let through.
+ */
+function ownershipOf(owns: unknown): PluginOwnership {
+  const given = (
+    typeof owns === "object" && owns !== null ? owns : {}
+  ) as Partial<Record<keyof PluginOwnership, unknown>>;
+  return {
+    collections: textsOf(given.collections),
+    permissions: textsOf(given.permissions),
+  };
 }
 
 /**
@@ -281,13 +330,17 @@ export async function assembleOperationList(
   sources: OperationListSources
 ): Promise<OperationList> {
   const plugins = pluginContributions(sources.plugins);
+  const core = copyOperations(sources.core);
   const contributions: OperationContribution[] = [
-    { source: { kind: "core" }, operations: copyOperations(sources.core) },
+    { source: { kind: "core" }, operations: core },
     ...plugins.contributions,
   ];
   const declared = [
     ...plugins.problems,
     ...(await operationListProblems(contributions)),
+    // What each plugin's operations claim: their nouns, beside core's and
+    // the other plugins', and the permissions they need.
+    ...pluginClaimProblems(Array.isArray(core) ? core : [], plugins.claims),
   ];
   // Agent tool names are judged across the whole list, so two operations that
   // would answer to one name are refused, naming both. They are judged once

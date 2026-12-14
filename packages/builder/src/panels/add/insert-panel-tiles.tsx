@@ -781,6 +781,8 @@ export function beginEntryDrag(
       blockName: COMPONENT_INSTANCE_TYPE,
       makeNode: () => nodeForComponentEntry(entry),
       onInserted: drag.onInserted,
+      // The tile's name and mark, drawn at the pointer while it aims.
+      shown: { label: entry.label, icon: entry.icon },
     });
     return;
   }
@@ -795,6 +797,8 @@ export function beginEntryDrag(
     // The same notification the click path sends, so a host cannot see one
     // kind of insert and miss the other.
     onInserted: drag.onInserted,
+    // The tile's name and mark, drawn at the pointer while it aims.
+    shown: { label: entry.label, icon: entry.icon },
   });
 }
 

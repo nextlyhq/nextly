@@ -256,7 +256,7 @@ export function InsertPanel({
   const searched = searchEntries(tabEntries, query);
   const groups = paletteGroups(searched.entries, categoryOrder, blockOrder);
   // Whether the tab's whole library is one group, before a search leaves
-  // fewer: the Saved sections tab then draws its list under no heading.
+  // fewer: the Sections tab then draws its list under no heading.
   const oneGroup =
     paletteGroups(tabEntries, categoryOrder, blockOrder).length === 1;
 

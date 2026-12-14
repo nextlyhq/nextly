@@ -7,6 +7,11 @@
 export const NEXTLY_ERROR_STATUS = {
   VALIDATION_ERROR: 400,
   INVALID_INPUT: 400,
+  // A call to the command door naming a protocol version the site does not
+  // serve, or none. Separate from INVALID_INPUT: the call itself may be
+  // sound, and what fixes it is upgrading the command line or the site,
+  // which the message names.
+  PROTOCOL_VERSION_UNSUPPORTED: 400,
   AUTH_REQUIRED: 401,
   AUTH_INVALID_CREDENTIALS: 401,
   TOKEN_EXPIRED: 401,

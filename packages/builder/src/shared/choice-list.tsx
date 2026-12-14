@@ -37,6 +37,12 @@ export interface ChoiceGroup {
   readonly group: string;
   readonly heading: string;
   /**
+   * The heading is a name an author typed (a colour group's), drawn exactly
+   * as typed; without it the heading is the list's own label, in the small
+   * capitals the panel's own labels take.
+   */
+  readonly typed?: boolean;
+  /**
    * Set to start the group folded: drawn as one row, `label`, which opens
    * it in place, under `heading`, which folded groups listed together share
    * ("Singles · Site"). A search shows a folded group's matching entries.
@@ -178,20 +184,32 @@ function drawnRows<C extends ListedChoice>(
 function drawnSections(
   groups: ReadonlyArray<ChoiceGroup>,
   isFolded: (group: ChoiceGroup) => boolean
-): ReadonlyArray<{ readonly heading: string; readonly groups: ChoiceGroup[] }> {
-  const sections: { heading: string; groups: ChoiceGroup[] }[] = [];
+): ReadonlyArray<{
+  readonly heading: string;
+  readonly typed: boolean;
+  readonly groups: ChoiceGroup[];
+}> {
+  const sections: { heading: string; typed: boolean; groups: ChoiceGroup[] }[] =
+    [];
   for (const group of groups) {
     const last = sections.at(-1);
     if (isFolded(group) && last !== undefined && isFolded(last.groups[0])) {
       last.groups.push(group);
       continue;
     }
-    sections.push({ heading: group.heading, groups: [group] });
+    sections.push({
+      heading: group.heading,
+      typed: group.typed === true,
+      groups: [group],
+    });
   }
+  // Folded groups share the list's own heading for them ("Singles · Site"),
+  // never a typed name.
   return sections.map(section =>
     isFolded(section.groups[0])
       ? {
           ...section,
+          typed: false,
           heading: [
             ...new Set(section.groups.map(group => group.fold!.heading)),
           ].join(" · "),
@@ -460,37 +478,39 @@ export function ChoiceList<C extends ListedChoice>({
         ) : null}
         {groups === undefined
           ? shown.map(option)
-          : drawnSections(groups, isFolded).map(({ heading, groups: held }) => {
-              const members = shown.filter(row =>
-                held.some(group =>
-                  row.kind === "fold"
-                    ? row.group.group === group.group
-                    : row.choice.group === group.group
-                )
-              );
-              if (members.length === 0) return null;
-              return (
-                <li key={held[0].group} role="presentation">
-                  {/* A group with no heading leads the list unnamed: one
+          : drawnSections(groups, isFolded).map(
+              ({ heading, typed, groups: held }) => {
+                const members = shown.filter(row =>
+                  held.some(group =>
+                    row.kind === "fold"
+                      ? row.group.group === group.group
+                      : row.choice.group === group.group
+                  )
+                );
+                if (members.length === 0) return null;
+                return (
+                  <li key={held[0].group} role="presentation">
+                    {/* A group with no heading leads the list unnamed: one
                       entry standing apart from the groups under it. */}
-                  {heading === "" ? null : (
-                    <span
-                      className="nx-vars__group-name nx-font-pick__heading"
-                      aria-hidden="true"
+                    {heading === "" ? null : (
+                      <span
+                        className={`nx-vars__group-name${typed ? " nx-vars__group-name--typed" : ""} nx-font-pick__heading`}
+                        aria-hidden="true"
+                      >
+                        {heading}
+                      </span>
+                    )}
+                    <ul
+                      role="group"
+                      aria-label={heading === "" ? undefined : heading}
+                      className="nx-font-pick__group"
                     >
-                      {heading}
-                    </span>
-                  )}
-                  <ul
-                    role="group"
-                    aria-label={heading === "" ? undefined : heading}
-                    className="nx-font-pick__group"
-                  >
-                    {members.map(option)}
-                  </ul>
-                </li>
-              );
-            })}
+                      {members.map(option)}
+                    </ul>
+                  </li>
+                );
+              }
+            )}
       </ul>
       {/* Each folded row's description, outside the list, so it is read as
           the row's description and never as a row or part of its name. */}

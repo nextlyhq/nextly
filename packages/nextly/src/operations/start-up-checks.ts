@@ -105,9 +105,17 @@ export const OPERATIONS_WITHOUT_PERMISSION: Readonly<
   "repair.plaintext-passwords": "maintenance",
   "repair.zoned-dates": "maintenance",
   "schema.prune": "maintenance",
+  // The discovery commands: they read the project's configuration and Nextly's own declarations,
+  // never a site's data, and write nothing.
+  "commands.list": "project",
+  info: "project",
   "migrations.create": "project",
   "plugins.add": "project",
   "schema.pull": "project",
+  // The project's saved-sites file: read or changed with no site data reached.
+  "sites.add": "project",
+  "sites.list": "project",
+  "sites.remove": "project",
   // This machine's own usage-data setting: read or changed with no site data reached.
   "telemetry.disable": "project",
   "telemetry.enable": "project",
@@ -770,6 +778,54 @@ const contentMarkProblems: DefinitionCheck = op => {
   return [];
 };
 
+/**
+ * The fields its command takes as words: a list of field names, each once, and each a text field
+ * of the input, which every example gives as text. A field a word can't carry would be refused by
+ * the input schema on every run that gave it.
+ */
+const positionalProblems: DefinitionCheck = op => {
+  if (op.positional === undefined) return [];
+  if (
+    !Array.isArray(op.positional) ||
+    !op.positional.every(name => isNonEmptyText(name))
+  ) {
+    return [
+      `its positional fields are ${quoted(op.positional)}, not a list of field names`,
+    ];
+  }
+  if (new Set(op.positional).size !== op.positional.length) {
+    return ["it names one positional field twice"];
+  }
+  const examples: readonly unknown[] = Array.isArray(op.examples)
+    ? op.examples
+    : [];
+  const last = op.positional.at(-1);
+  return op.positional
+    .filter(field =>
+      examples.some(example => {
+        const input = (example as { input?: unknown } | null)?.input;
+        if (typeof input !== "object" || input === null) return true;
+        const value = (input as Record<string, unknown>)[field];
+        // The last may take every word left: a list of text, or none given.
+        if (field === last && (value === undefined || isTextList(value))) {
+          return false;
+        }
+        return typeof value !== "string";
+      })
+    )
+    .map(
+      field =>
+        `it takes ${quoted(field)} as a word, and an example does not give it as text`
+    );
+};
+
+/** Whether `value` is a list of text. */
+function isTextList(value: unknown): boolean {
+  return (
+    Array.isArray(value) && value.every(entry => typeof entry === "string")
+  );
+}
+
 /** Every rule a declaration keeps on its own, in the order a refusal lists them. */
 const DEFINITION_CHECKS: readonly DefinitionCheck[] = [
   sourceProblems,
@@ -788,6 +844,7 @@ const DEFINITION_CHECKS: readonly DefinitionCheck[] = [
   secretMarkProblems,
   personOnlyMarkProblems,
   contentMarkProblems,
+  positionalProblems,
   exampleShapeProblems,
   exitCodesProblems,
   versionProblems,

@@ -91,6 +91,10 @@ import {
 import { CLI_CREDENTIALS_TABLE } from "../../schemas/cli-credentials";
 import { consoleLogger } from "../../shared/types";
 import { createCliSignInHandlers, dispatchCliSignIn } from "../cli-sign-in";
+import {
+  CURRENT_PROTOCOL_VERSION,
+  PROTOCOL_VERSION_HEADER,
+} from "../command-door/discovery/protocol";
 import { siteActorFor } from "../command-door/site-actor";
 import { createCommandDoor } from "../command-door/route";
 
@@ -238,6 +242,7 @@ for (const dialect of getConfiguredTestDialects()) {
           headers: {
             authorization: `Bearer ${token}`,
             "content-type": "application/json",
+            [PROTOCOL_VERSION_HEADER]: String(CURRENT_PROTOCOL_VERSION),
           },
           body: JSON.stringify(body),
         }),
@@ -349,6 +354,7 @@ for (const dialect of getConfiguredTestDialects()) {
           }),
           operations: () => Promise.resolve(list),
           actorFor: siteActorFor(t.adapter),
+          phoneSignInAllowed: () => true,
         })
       );
     }, 180_000);

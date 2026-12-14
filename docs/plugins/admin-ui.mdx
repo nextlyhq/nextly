@@ -1006,7 +1006,7 @@ Startup is refused, naming the plugins involved, when a view's `path`:
 #### Where an entry opens
 
 > **Experimental.** `opensFirst` and a collection's or Single's `admin.opensIn`
-> may change before they are marked stable.
+> and `admin.mainField` may change before they are marked stable.
 
 Every admin link meant to open an entry opens it in the same place: a list
 row, the row menu's Edit and a row's language dots; the dashboard's Continue,
@@ -1015,10 +1015,12 @@ documents a media item is used in. The place is chosen by one rule:
 
 1. The collection's `admin.opensIn`, when it declares one: `"form"`, or the
    path of a document view the collection has.
-2. Otherwise, a field-type view that declares `opensFirst: "mainField"`, when
-   the collection's main field is of that view's type. The main field is the
-   first top-level field (reading into unnamed groups, as the form lays them
-   out) that is not hidden, not the title field and not `slug`.
+2. Otherwise, a field-type view that declares `opensFirst: "mainField"`, on
+   the collection's main field. The main field is its one top-level field
+   (reading into unnamed groups, as the form lays them out) that is not hidden
+   and whose type such a view opens first for, wherever it sits: first, last
+   or in between. A collection with several such fields names the one its
+   entries open on with `admin.mainField`.
 3. Otherwise, the form.
 
 ```ts
@@ -1038,7 +1040,9 @@ its plugin is switched off, opens the form too. The form's own address,
 bookmarks keep working, and nothing is remembered per person: the same click
 always opens the same place. A view opened this way is addressed on the field it
 edits (`?field=<main field>`). Collections made in the Schema Builder can't
-declare `opensIn`, so they follow steps 2 and 3, as their fields are now.
+declare `opensIn` or `mainField`, so they follow steps 2 and 3, as their fields
+are now; one with several such fields opens in the view with no field named,
+and the view asks which one to edit.
 
 A Single follows the same rule, read from its own fields and its own
 `admin.opensIn`, from the sidebar, the Content screen, the dashboard's cards
@@ -1049,9 +1053,11 @@ Single's, even one with the same slug.
 
 Startup, and every CLI command, is refused, naming the collection or Single and
 the view, when its `opensIn` names a view it doesn't have, or a field-type view
-whose field type isn't among its top-level fields. Every plugin's views
-count, switched-off ones included, so switching a plugin off never stops a
-start. Startup is also refused when `opensFirst` is declared on a view scoped to
+whose field type isn't among its top-level fields. It is refused too, naming
+the fields, when it has several fields a view opens first for and names none
+of them with `admin.mainField`, or names a field that isn't one of them. Every
+plugin's views count, switched-off ones included, so switching a plugin off
+never stops a start. Startup is also refused when `opensFirst` is declared on a view scoped to
 a collection, takes a value other than `"mainField"`, or is declared by two
 views on one field type.
 

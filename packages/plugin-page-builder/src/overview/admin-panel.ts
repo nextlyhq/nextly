@@ -147,7 +147,7 @@ function libraryItem(
  * page give one number, and none at all while nothing needs fixing.
  */
 export const PAGE_BUILDER_MENU: PluginMenuItem[] = [
-  libraryItem("Saved sections", PATTERNS_SLUG, "LayoutTemplate"),
+  libraryItem("Sections", PATTERNS_SLUG, "LayoutTemplate"),
   libraryItem("Components", COMPONENTS_SLUG, "Component"),
   // A frame beside the content: the framed page with a header row is the
   // admin's icon for a Single.
