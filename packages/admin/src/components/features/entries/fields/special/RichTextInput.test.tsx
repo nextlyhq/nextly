@@ -24,6 +24,7 @@ import {
   COMMAND_PRIORITY_CRITICAL,
   defineExtension,
   DRAGOVER_COMMAND,
+  HISTORY_PUSH_TAG,
   PASTE_COMMAND,
   type AnyLexicalCommand,
   type Klass,
@@ -499,7 +500,17 @@ describe("RichTextInput — undo and redo", () => {
     expect(undo).toBeDisabled();
     expect(redo).toBeDisabled();
 
-    typeText(editor, "Edited copy");
+    // Tagged as its own undo step: the history merges an edit made within a
+    // second of the change before it (here, the load) into that change, so
+    // an untagged edit this soon after mounting leaves nothing to undo.
+    editor.update(
+      () => {
+        const paragraph = $createParagraphNode();
+        paragraph.append($createTextNode("Edited copy"));
+        $getRoot().clear().append(paragraph);
+      },
+      { discrete: true, tag: HISTORY_PUSH_TAG }
+    );
     await waitFor(() => expect(undo).toBeEnabled());
     expect(redo).toBeDisabled();
 
@@ -609,9 +620,30 @@ describe("RichTextInput — text dragged into the editor", () => {
     const editable = await screen.findByLabelText("body");
     const editor = editorOn(editable);
 
-    // The positive control: proof the event reaches Lexical's drag handling,
-    // so an uncancelled event below cannot come from one nothing listened to.
-    // It returns false, leaving the event to the editor's own handlers.
+    // jsdom has no DragEvent, and Lexical reads a drag's transfer only from an
+    // event whose class is named `DragEvent`: given anything else, its handler
+    // throws before it decides whether to cancel, and this test would pass for
+    // that reason alone. So the drag is a MouseEvent of that name, carrying a
+    // transfer whose types say text, not files, as a selection dragged from
+    // another page or application arrives.
+    const DragEventForTest = class DragEvent extends MouseEvent {
+      readonly dataTransfer: {
+        types: string[];
+        files: File[];
+        items: DataTransferItem[];
+      };
+      constructor(type: string, init: MouseEventInit) {
+        super(type, init);
+        this.dataTransfer = { types: ["text/plain"], files: [], items: [] };
+      }
+    };
+    vi.stubGlobal("DragEvent", DragEventForTest);
+    const reported = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    // The positive controls: the event reaches Lexical's drag handling, so an
+    // uncancelled event cannot come from one nothing listened to, and the
+    // editor reports no error, so it cannot come from a handler that threw.
+    // The watcher returns false, leaving the event to the editor's handlers.
     let reachedEditor = false;
     const stopWatching = editor.registerCommand(
       DRAGOVER_COMMAND,
@@ -621,18 +653,27 @@ describe("RichTextInput — text dragged into the editor", () => {
       },
       COMMAND_PRIORITY_CRITICAL
     );
-
-    // A drag carrying text, as a selection dragged from another page or
-    // application arrives: its types say text, not files. jsdom has no
-    // DragEvent, so the transfer is attached to a plain cancelable event.
-    const dragover = new Event("dragover", { bubbles: true, cancelable: true });
-    Object.defineProperty(dragover, "dataTransfer", {
-      value: { types: ["text/plain"], files: [], items: [] },
+    const dragover = new DragEventForTest("dragover", {
+      bubbles: true,
+      cancelable: true,
     });
-    editable.dispatchEvent(dragover);
-    stopWatching();
+    // The editor's `onError` logs with this prefix; React's own warnings,
+    // which also go to console.error, are not what this control is about.
+    // Read before the spy is restored, which clears what it recorded.
+    let editorErrors: unknown[][] = [];
+    try {
+      editable.dispatchEvent(dragover);
+      editorErrors = reported.mock.calls.filter(([first]) =>
+        String(first).startsWith("[RichTextInput] Lexical error")
+      );
+    } finally {
+      stopWatching();
+      reported.mockRestore();
+      vi.unstubAllGlobals();
+    }
 
     expect(reachedEditor).toBe(true);
+    expect(editorErrors).toEqual([]);
     // Cancelling dragover tells the browser the page handles the drop itself,
     // so it skips its own editable drop (`beforeinput` `insertFromDrop`),
     // which is what inserts text dragged in from outside a Lexical editor:
