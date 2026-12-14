@@ -24,7 +24,7 @@
 // rewriting them to satisfy a rule they predate would put churn in front of
 // every reader of the eventual changelog for no gain.
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -348,6 +348,41 @@ export function pathsToCheck(argv, stdinText) {
 }
 
 /**
+ * The paths left once every changeset a prerelease has already consumed is set
+ * aside, given `.changeset/pre.json`'s text, or null where there is none.
+ *
+ * In pre mode `changeset version` keeps each changeset it applies and lists its
+ * id in `pre.json`; the next prerelease reads only those not listed. A listed
+ * changeset's frontmatter therefore decides nothing any more, and its
+ * changelog entries are already written. Yet a branch that merges the default
+ * branch after a change rewrote the backlog's frontmatter (a package leaving
+ * the group, say) stages every one of them, and checking them against a group
+ * that has since grown refuses the merge over files no release will read for
+ * their packages again.
+ *
+ * The same set aside `@changesets/assemble-release-plan` makes when it picks
+ * the changesets a release reads: the ids `pre.json` lists, except while
+ * leaving pre mode (`exit`), when the stable release is built from every
+ * changeset, listed or not, so there each one is checked as before.
+ */
+export function unreleasedOnly(paths, preText) {
+  if (preText === null) return paths;
+  const pre = JSON.parse(preText);
+  if (pre.mode === "exit" || !Array.isArray(pre.changesets)) return paths;
+  const consumed = new Set(pre.changesets);
+  return paths.filter(path => {
+    const name = path.slice(path.lastIndexOf("/") + 1);
+    return !consumed.has(name.slice(0, -".md".length));
+  });
+}
+
+/** `.changeset/pre.json`'s text, or null outside pre mode, where it is absent. */
+function readPreState() {
+  const file = resolve(REPO_ROOT, ".changeset", "pre.json");
+  return existsSync(file) ? readFileSync(file, "utf8") : null;
+}
+
+/**
  * Everything piped in, as text.
  *
  * Streamed rather than read with `readFileSync(0)`. A pipe can be open and
@@ -367,7 +402,10 @@ async function readStdin() {
 }
 
 async function main(argv) {
-  const paths = pathsToCheck(argv, await readStdin());
+  const paths = unreleasedOnly(
+    pathsToCheck(argv, await readStdin()),
+    readPreState()
+  );
   // No early return on an empty list. The group's own integrity still has to be
   // checked, and the pull request that adds a package is often the one that
   // touches no changeset at all.

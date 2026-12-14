@@ -8,6 +8,7 @@ import {
   lockstepPackages,
   pathsToCheck,
   problemsWith,
+  unreleasedOnly,
 } from "./check-changesets.mjs";
 
 /** A lockstep group small enough to read, shaped like the real one. */
@@ -478,5 +479,60 @@ describe("what the check is pointed at", () => {
     // The ordinary PR touches no changeset — a test-only or docs-only one gets
     // none at all — and that must not be a failure.
     expect(checkChangesets([], () => "", CONFIG, WORKSPACE)).toEqual([]);
+  });
+});
+
+describe("changesets a prerelease has already consumed", () => {
+  /** A `pre.json` in the given mode, listing the given changeset ids as used. */
+  const preState = (mode, changesets) =>
+    JSON.stringify({ mode, tag: "alpha", initialVersions: {}, changesets });
+
+  const PATHS = [
+    ".changeset/released-before-the-group-grew.md",
+    ".changeset/written-today.md",
+  ];
+
+  it("sets aside the ones pre.json lists, by id, and keeps the rest", () => {
+    expect(
+      unreleasedOnly(PATHS, preState("pre", ["released-before-the-group-grew"]))
+    ).toEqual([".changeset/written-today.md"]);
+  });
+
+  it("matches the whole id, not a name it begins or ends with", () => {
+    expect(
+      unreleasedOnly(
+        [".changeset/written-today-too.md", ".changeset/not-written-today.md"],
+        preState("pre", ["written-today"])
+      )
+    ).toEqual([
+      ".changeset/written-today-too.md",
+      ".changeset/not-written-today.md",
+    ]);
+  });
+
+  it("checks every one while leaving pre mode, which reads them all", () => {
+    expect(
+      unreleasedOnly(
+        PATHS,
+        preState("exit", ["released-before-the-group-grew"])
+      )
+    ).toEqual(PATHS);
+  });
+
+  it("checks every one outside pre mode, where there is no pre.json", () => {
+    expect(unreleasedOnly(PATHS, null)).toEqual(PATHS);
+  });
+
+  it("still refuses a short changeset that no prerelease has used", () => {
+    const short = changeset([["nextly", "patch"]]);
+    const kept = unreleasedOnly(
+      PATHS,
+      preState("pre", ["released-before-the-group-grew"])
+    );
+    const problems = checkChangesets(kept, () => short, CONFIG, WORKSPACE);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain(
+      ".changeset/written-today.md: missing 2 of 3"
+    );
   });
 });
