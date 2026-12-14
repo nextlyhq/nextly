@@ -402,10 +402,14 @@ async function readStdin() {
 }
 
 async function main(argv) {
-  const paths = unreleasedOnly(
-    pathsToCheck(argv, await readStdin()),
-    readPreState()
-  );
+  // Stdin is read only when no argument names a file. A caller passing files
+  // (the commit hook does) may leave stdin open and never write to it, as a
+  // background shell does, and waiting for its end there never returns.
+  const listed =
+    argv.length > 0
+      ? pathsToCheck(argv, "")
+      : pathsToCheck([], await readStdin());
+  const paths = unreleasedOnly(listed, readPreState());
   // No early return on an empty list. The group's own integrity still has to be
   // checked, and the pull request that adds a package is often the one that
   // touches no changeset at all.

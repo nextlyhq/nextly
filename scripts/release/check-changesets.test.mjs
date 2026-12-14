@@ -1,3 +1,6 @@
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
 import { describe, expect, it } from "vitest";
 
 import {
@@ -535,4 +538,60 @@ describe("changesets a prerelease has already consumed", () => {
       ".changeset/written-today.md: missing 2 of 3"
     );
   });
+});
+
+describe("running the script", () => {
+  const SCRIPT = fileURLToPath(
+    new URL("./check-changesets.mjs", import.meta.url)
+  );
+
+  /**
+   * Runs the script with `args`, its stdin a pipe that is written `input` and
+   * ended only when `endStdin` says so, and answers how it ended, or "still
+   * running" when it has not within `waitMs`.
+   */
+  function run(args, { endStdin, input = "", waitMs = 15_000 }) {
+    return new Promise(resolve => {
+      const child = spawn(process.execPath, [SCRIPT, ...args], {
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", chunk => (stdout += chunk));
+      child.stderr.on("data", chunk => (stderr += chunk));
+      const timer = setTimeout(() => {
+        child.kill();
+        resolve("still running");
+      }, waitMs);
+      child.on("exit", code => {
+        clearTimeout(timer);
+        resolve({ code, stdout, stderr });
+      });
+      if (input !== "") child.stdin.write(input);
+      if (endStdin) child.stdin.end();
+    });
+  }
+
+  it("ends with files as arguments while stdin stays open and silent", async () => {
+    // As the commit hook calls it from a background shell: arguments name the
+    // files, and stdin is a pipe nobody writes to or closes.
+    const result = await run(["package.json"], { endStdin: false });
+    expect(result).toMatchObject({
+      code: 0,
+      stdout: expect.stringContaining("No changesets added or edited"),
+    });
+  }, 20_000);
+
+  it("still reads the list from stdin when no argument is given", async () => {
+    // As CI calls it: the list piped in, then the pipe closed. The one path
+    // piped names no file, so only a script that read it fails, naming it.
+    const result = await run([], {
+      endStdin: true,
+      input: ".changeset/piped-in-and-never-written.md\n",
+    });
+    expect(result).toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining("piped-in-and-never-written.md"),
+    });
+  }, 20_000);
 });
