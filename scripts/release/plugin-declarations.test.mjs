@@ -56,9 +56,19 @@ function repository(version = "0.0.2-alpha.89") {
     name: "@nextlyhq/plugin-seo",
     version,
     description: "SEO",
-    nextly: declared(">=0.0.2-alpha.88", {
-      worksWith: { "@nextlyhq/plugin-page-builder": ">=0.0.2-alpha.88" },
-    }),
+    nextly: {
+      ...declared(">=0.0.2-alpha.88", {
+        worksWith: { "@nextlyhq/plugin-page-builder": ">=0.0.2-alpha.88" },
+      }),
+      // Where it shows in the admin: no range in it, so a stamp leaves it as written.
+      admin: {
+        pages: [{ path: "overview", place: "standalone" }],
+        main: "overview",
+        setup: "overview",
+        icon: "Search",
+        tint: "blue",
+      },
+    },
   });
   plugin("plugin-page-builder", {
     name: "@nextlyhq/plugin-page-builder",

@@ -62,7 +62,8 @@ import { registerWorkflowStrandedCommands } from "./commands/workflow-stranded.c
 import { createContext, type CommandContext } from "./context";
 import { CLI_MODES, setModeLineWriter } from "./environment";
 import { addExitCodesHelp } from "./exit-codes";
-import { declareFirstLine, ownLine, printFirstLine } from "./first-line";
+import { declareFirstLine, ownLine } from "./first-line";
+import { printFirstLine } from "./first-line-print";
 import { beginLocalOwnerRun } from "./local-owner/setup-only";
 import { addOperationCommands } from "./render/build";
 import { outputModeOf } from "./render/output-mode";

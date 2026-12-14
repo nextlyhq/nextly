@@ -278,7 +278,7 @@ export const pageBuilder = (
       // shown where the form builder shows "Forms". `Layout` is the feature's
       // own mark rather than any one menu entry's, so the plugins list and the
       // sidebar heading draw the same feature the same way.
-      appearance: { icon: "Layout", label: "Page Builder" },
+      appearance: { icon: "Layout", label: "Page Builder", tint: "violet" },
       description:
         "Build pages visually from blocks with drag-and-drop editing",
       // Its own rail item after Forms, opening the overview: see

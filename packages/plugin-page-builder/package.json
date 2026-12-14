@@ -1,6 +1,6 @@
 {
   "name": "@nextlyhq/plugin-page-builder",
-  "version": "0.0.2-alpha.88",
+  "version": "0.0.2-alpha.89",
   "description": "Visual page builder plugin for Nextly (blocks, drag-and-drop, server-first rendering)",
   "license": "MIT",
   "type": "module",
@@ -102,6 +102,30 @@
     "steps": {
       "install": true,
       "uninstall": false
+    },
+    "admin": {
+      "pages": [
+        {
+          "path": "overview",
+          "place": "standalone"
+        },
+        {
+          "path": "bindings-to-fix",
+          "place": "standalone"
+        },
+        {
+          "path": "fonts",
+          "place": "standalone"
+        },
+        {
+          "path": "settings",
+          "place": "standalone"
+        }
+      ],
+      "main": "overview",
+      "settings": "settings",
+      "icon": "Layout",
+      "tint": "violet"
     }
   },
   "scripts": {

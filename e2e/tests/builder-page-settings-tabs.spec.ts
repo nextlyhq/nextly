@@ -111,7 +111,10 @@ test.describe("Page settings", () => {
       address.getByRole("button", { name: "Edit address" })
     ).toBeVisible();
     await expect(
-      dialog.getByRole("combobox", { name: "Header & footer" })
+      dialog.getByRole("combobox", { name: "Header", exact: true })
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole("combobox", { name: "Footer", exact: true })
     ).toBeVisible();
     await expect(
       dialog.getByText("Saved with the page when you Save or Publish.")
