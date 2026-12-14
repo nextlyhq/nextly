@@ -225,6 +225,46 @@ describe("a popup that edits a block", () => {
     expect(padding(current())).toBe("120");
   });
 
+  it("is one step again when reopened during its closing animation, as the same element", async () => {
+    render(<Harness />);
+    await openPopup();
+    fireEvent.click(screen.getByRole("button", { name: "Preset 80" }));
+    // The popover keeps its element through the closing animation and
+    // takes it back if opened again before it ends: only its state turns.
+    const content = field().closest("[data-state]");
+    if (content === null) throw new Error("no popup content");
+    await act(async () => {
+      content.setAttribute("data-state", "closed");
+      await Promise.resolve();
+      content.setAttribute("data-state", "open");
+      await Promise.resolve();
+    });
+    typeIn(field(), "96");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    typeIn(field(), "120");
+    act(() => {
+      fireEvent.pointerDown(document.body);
+    });
+    expect(padding(current())).toBe("120");
+    act(() => {
+      void current().undo();
+    });
+    expect(padding(current())).toBe("80");
+  });
+
+  it("keeps what Escape puts back through an Enter that only ends a composition", async () => {
+    render(<Harness />);
+    await openPopup();
+    const search = screen.getByRole("combobox", { name: "Search" });
+    typeIn(search as HTMLInputElement, "hero");
+    // An input method's Enter confirms the composed letters; it doesn't
+    // finish the typing, so the text from before is still what goes back.
+    fireEvent.keyDown(search, { key: "Enter", isComposing: true });
+    pressEscape(search);
+    expect(isOpen()).toBe(true);
+    expect((search as HTMLInputElement).value).toBe("");
+  });
+
   it("puts typed text back on Escape, and stays open until the next one", async () => {
     render(<Harness />);
     await openPopup();

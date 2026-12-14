@@ -156,6 +156,8 @@ const WRITES = [
   "i18n:convert-zoned-dates",
   "i18n:restore",
   "init",
+  "login",
+  "logout",
   "media make-thumbnails",
   "media move-uploads",
   "media reindex-usage",

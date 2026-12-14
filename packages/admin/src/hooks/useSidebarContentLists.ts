@@ -9,9 +9,9 @@
  *
  * @module hooks/useSidebarContentLists
  */
-import { useBranding } from "@admin/context/providers/BrandingProvider";
 import {
   useContentMenuCollections,
+  useContentMenuGroups,
   useContentMenuSingles,
 } from "@admin/hooks/queries/useContentMenu";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
@@ -38,18 +38,23 @@ export function useSidebarCollectionPins(): ReturnType<typeof useSidebarPins> {
 /** The collections the sidebar lists, before any search, with their pins. */
 export function useSidebarCollectionList() {
   const { capabilities } = useCurrentUserPermissions();
-  const branding = useBranding();
   // The reader's content types, whole, from the one read every listing place
   // shares, so the panel never lists a type the Content page or the palette
-  // leaves out.
+  // leaves out; and the menu's headings from the same answer, which decide
+  // which of them Content lists.
   const query = useContentMenuCollections();
+  const groups = useContentMenuGroups();
   const pins = useSidebarCollectionPins();
 
   // The filter and sort the Content overview's tables read too, so the
   // panel and the overview list the same collections in the same order.
   const items: ApiCollection[] = getSidebarCollectionsForLanding(
     query.data ?? [],
-    { branding, capabilities, pinnedCollections: pins.pinned }
+    {
+      groups: groups.data ?? [],
+      capabilities,
+      pinnedCollections: pins.pinned,
+    }
   );
 
   return {
@@ -73,12 +78,12 @@ export function useSidebarCollectionList() {
  */
 export function useEveryListedCollection() {
   const { capabilities } = useCurrentUserPermissions();
-  const branding = useBranding();
   const query = useContentMenuCollections();
+  const groups = useContentMenuGroups();
   const pins = useSidebarCollectionPins();
   return {
     items: getSidebarCollectionsForLanding(query.data ?? [], {
-      branding,
+      groups: groups.data ?? [],
       capabilities,
       pinnedCollections: pins.pinned,
     }),
@@ -102,12 +107,14 @@ export function useSidebarSingleList({
 } = {}) {
   // The reader's Singles, whole, from the same read as the collections.
   const query = useContentMenuSingles({ enabled });
+  const groups = useContentMenuGroups({ enabled });
 
   const { capabilities } = useCurrentUserPermissions();
   const pins = useSidebarPins({ storageKey: PINNED_SINGLES_STORAGE_KEY });
 
   // The filter and sort the Content overview's Singles table reads too.
   const items = getSidebarSinglesForLanding(query.data ?? [], {
+    groups: groups.data ?? [],
     capabilities,
     pinnedSingles: pins.pinned,
   });
