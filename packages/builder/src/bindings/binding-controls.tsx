@@ -57,7 +57,7 @@ import {
 } from "../glossary/words";
 import type { ContentServices } from "../inspector/content/content-controls";
 import { propLabel, type EditableProp } from "../inspector/inspector";
-import { BuilderPopoverContent } from "../popups/builder-popover";
+import { BlockPopoverContent } from "../popups/block-popover";
 
 import {
   boundField,
@@ -215,7 +215,7 @@ function BindButton({
           <Database aria-hidden="true" size={14} />
         </button>
       </PopoverTrigger>
-      <BuilderPopoverContent
+      <BlockPopoverContent
         align="end"
         className="nx-binding-popover"
         // The bound chip replaces this button, so focus is handed to it once
@@ -260,7 +260,7 @@ function BindButton({
             onBound();
           }}
         />
-      </BuilderPopoverContent>
+      </BlockPopoverContent>
     </Popover>
   );
 }
@@ -740,7 +740,7 @@ function ChipWithMenu({
           />
         </DropdownMenuContent>
       </DropdownMenu>
-      <BuilderPopoverContent
+      <BlockPopoverContent
         align="end"
         className="nx-binding-popover"
         // Anchored, not triggered, so Radix has no trigger to give focus back
@@ -753,7 +753,7 @@ function ChipWithMenu({
         }}
       >
         {picker(() => setChanging(false))}
-      </BuilderPopoverContent>
+      </BlockPopoverContent>
     </Popover>
   );
 }

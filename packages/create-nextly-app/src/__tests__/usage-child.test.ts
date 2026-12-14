@@ -52,15 +52,17 @@ afterEach(async () => {
   await removeWorkdir(dir);
 });
 
-const DEBUG = "nextly usage data (debug, not sent): ";
+/** The start of each line debug mode prints, whichever project it names. */
+const DEBUG =
+  /^nextly usage data \(debug, not sent, project (?:test|production)\): /;
 const YES = ["my-site", "--yes", "--start", "blank", ...HERMETIC];
 
 /** The events debug mode printed, in order. */
 function printedEvents(stderr: string): string[] {
   return stderr
     .split("\n")
-    .filter(line => line.startsWith(DEBUG))
-    .map(line => line.slice(DEBUG.length).split(" ")[0] ?? "");
+    .filter(line => DEBUG.test(line))
+    .map(line => line.replace(DEBUG, "").split(" ")[0] ?? "");
 }
 
 describe("with no terminal", () => {
@@ -71,7 +73,7 @@ describe("with no terminal", () => {
     const notice = lines.indexOf(
       "Nextly sends anonymous usage data. Turn it off: --no-telemetry or NEXTLY_TELEMETRY_DISABLED=1"
     );
-    const firstEvent = lines.findIndex(line => line.startsWith(DEBUG));
+    const firstEvent = lines.findIndex(line => DEBUG.test(line));
     expect(notice).toBeGreaterThanOrEqual(0);
     expect(firstEvent).toBeGreaterThan(notice);
     expect(printedEvents(result.stderr)).toEqual([
@@ -94,7 +96,7 @@ describe("with no terminal", () => {
       env,
     });
     expect(result.code, result.stderr).toBe(0);
-    expect(result.stderr).not.toContain(DEBUG);
+    expect(result.stderr).not.toMatch(/nextly usage data \(debug/);
     expect(result.stderr).toContain(
       "Usage data is off, and saved off on this machine."
     );
@@ -109,9 +111,11 @@ describe("with no terminal", () => {
 function failedProperties(stderr: string): Record<string, unknown> {
   const failed = stderr
     .split("\n")
-    .filter(line => line.startsWith(`${DEBUG}install_failed `));
+    .filter(line => DEBUG.test(line))
+    .map(line => line.replace(DEBUG, ""))
+    .filter(event => event.startsWith("install_failed "));
   expect(failed, stderr).toHaveLength(1);
-  const json = (failed[0] ?? "").slice(`${DEBUG}install_failed `.length);
+  const json = (failed[0] ?? "").slice("install_failed ".length);
   return JSON.parse(json) as Record<string, unknown>;
 }
 
@@ -149,30 +153,42 @@ describe("a stop with no terminal", () => {
 });
 
 describe("Ctrl+C while the dependencies install", () => {
-  it("records the cancel at that step, then exits with 130", async () => {
-    let interrupted = false;
-    const result = await runChild(
-      ["my-site", "--yes", "--start", "blank", ...HERMETIC],
-      {
-        cwd: work,
-        env: { ...env, FAKE_PM_HANG_MS: "8000" },
-        onOutput: (text, child) => {
-          if (!interrupted && text.includes("Installing dependencies")) {
-            interrupted = true;
-            child.kill("SIGINT");
-          }
-        },
-      }
-    );
-    expect(interrupted).toBe(true);
-    expect(result.code).toBe(130);
-    const failed = result.stderr
-      .split("\n")
-      .find(line => line.startsWith(`${DEBUG}install_failed`));
-    expect(failed).toContain('"step":"install_dependencies"');
-    expect(failed).toContain('"error_code":"cancelled"');
-    expect(printedEvents(result.stderr)).not.toContain("install_completed");
-  }, 60_000);
+  // Node cannot send a child SIGINT on Windows: `child.kill("SIGINT")` there
+  // ends the process at once, as SIGKILL would, so the installer's own Ctrl+C
+  // handler never runs and the process has no exit code to report. This runs
+  // only where a signal reaches that handler.
+  it.skipIf(process.platform === "win32")(
+    "records the cancel at that step, then exits with 130",
+    async () => {
+      let interrupted = false;
+      const result = await runChild(
+        ["my-site", "--yes", "--start", "blank", ...HERMETIC],
+        {
+          cwd: work,
+          env: { ...env, FAKE_PM_HANG_MS: "8000" },
+          onOutput: (text, child) => {
+            if (!interrupted && text.includes("Installing dependencies")) {
+              interrupted = true;
+              child.kill("SIGINT");
+            }
+          },
+        }
+      );
+      expect(interrupted).toBe(true);
+      expect(result.code).toBe(130);
+      const failed = result.stderr
+        .split("\n")
+        .find(
+          line =>
+            DEBUG.test(line) &&
+            line.replace(DEBUG, "").startsWith("install_failed")
+        );
+      expect(failed).toContain('"step":"install_dependencies"');
+      expect(failed).toContain('"error_code":"cancelled"');
+      expect(printedEvents(result.stderr)).not.toContain("install_completed");
+    },
+    60_000
+  );
 });
 
 /**
@@ -194,52 +210,57 @@ globalThis.fetch = (url, init) => {
 `;
 
 describe("Ctrl+C while the dependencies install, sending for real", () => {
-  it("the cancel reaches the address before the process exits with 130", async () => {
-    const receiver = await startReceiver();
-    try {
-      let interrupted = false;
-      const { NEXTLY_TELEMETRY_DEBUG: _debug, ...sending } = env;
-      const result = await runChild(
-        ["my-site", "--yes", "--start", "blank", ...HERMETIC],
-        {
-          cwd: work,
-          env: {
-            ...sending,
-            NEXTLY_TELEMETRY_DEBUG: "",
-            NEXTLY_TEST_RECEIVER: receiver.endpoint,
-            FAKE_PM_HANG_MS: "8000",
-          },
-          preload: TO_RECEIVER,
-          onOutput: (text, child) => {
-            if (!interrupted && text.includes("Installing dependencies")) {
-              interrupted = true;
-              child.kill("SIGINT");
-            }
-          },
-        }
-      );
-      const exitedAt = Date.now();
-      expect(interrupted).toBe(true);
-      expect(result.code).toBe(130);
-      expect(result.stderr).not.toContain(DEBUG);
-      const failed = receiver
-        .arrivals()
-        .find(({ event }) => event === "install_failed");
-      expect(failed?.at).toBeLessThanOrEqual(exitedAt);
-      expect(
-        receiver.events().find(sent => sent.event === "install_failed")
-          ?.properties
-      ).toMatchObject({
-        step: "install_dependencies",
-        error_code: "cancelled",
-      });
-      expect(receiver.events().map(sent => sent.event)).not.toContain(
-        "install_completed"
-      );
-    } finally {
-      await receiver.close();
-    }
-  }, 60_000);
+  // Not on Windows, for the reason given in the Ctrl+C run above.
+  it.skipIf(process.platform === "win32")(
+    "the cancel reaches the address before the process exits with 130",
+    async () => {
+      const receiver = await startReceiver();
+      try {
+        let interrupted = false;
+        const { NEXTLY_TELEMETRY_DEBUG: _debug, ...sending } = env;
+        const result = await runChild(
+          ["my-site", "--yes", "--start", "blank", ...HERMETIC],
+          {
+            cwd: work,
+            env: {
+              ...sending,
+              NEXTLY_TELEMETRY_DEBUG: "",
+              NEXTLY_TEST_RECEIVER: receiver.endpoint,
+              FAKE_PM_HANG_MS: "8000",
+            },
+            preload: TO_RECEIVER,
+            onOutput: (text, child) => {
+              if (!interrupted && text.includes("Installing dependencies")) {
+                interrupted = true;
+                child.kill("SIGINT");
+              }
+            },
+          }
+        );
+        const exitedAt = Date.now();
+        expect(interrupted).toBe(true);
+        expect(result.code).toBe(130);
+        expect(result.stderr).not.toMatch(/nextly usage data \(debug/);
+        const failed = receiver
+          .arrivals()
+          .find(({ event }) => event === "install_failed");
+        expect(failed?.at).toBeLessThanOrEqual(exitedAt);
+        expect(
+          receiver.events().find(sent => sent.event === "install_failed")
+            ?.properties
+        ).toMatchObject({
+          step: "install_dependencies",
+          error_code: "cancelled",
+        });
+        expect(receiver.events().map(sent => sent.event)).not.toContain(
+          "install_completed"
+        );
+      } finally {
+        await receiver.close();
+      }
+    },
+    60_000
+  );
 });
 
 describe("a receiver that never answers, sending for real", () => {

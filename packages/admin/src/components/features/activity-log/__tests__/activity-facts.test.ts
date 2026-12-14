@@ -202,6 +202,21 @@ describe("valueChangeLines", () => {
     ]);
   });
 
+  it("names a webhook's staging switch as its page does", () => {
+    expect(
+      valueChangeLines({
+        values: { sendFromStaging: { before: false, after: true } },
+      })
+    ).toEqual([
+      {
+        field: "sendFromStaging",
+        label: "Send from this staging site",
+        before: { text: "Off", unset: false },
+        after: { text: "On", unset: false },
+      },
+    ]);
+  });
+
   it("draws nothing for a side that is not plain, or for no pairs", () => {
     expect(
       valueChangeLines({

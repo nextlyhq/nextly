@@ -22,7 +22,11 @@ import {
   AI_LOCK_OFF,
   AI_SERVICE,
 } from "../domains/ai/ai-contract";
-import { forgetAILock, recordAILock } from "../domains/ai/ai-switch";
+import {
+  forgetAILock,
+  recordAILock,
+  type AILockSources,
+} from "../domains/ai/ai-switch";
 import { SCHEMA_VERSION_SHAPE } from "../domains/schema/migrate/plugin/schema-version-shape";
 import {
   PAGE_METADATA_CAPABILITY,
@@ -693,6 +697,13 @@ export function permissionKey(permission: {
 export interface CapabilitySettings {
   /** The config's AI setting, as written: only `"off"` locks AI off. */
   ai?: unknown;
+  /**
+   * The lock's sources as the start copied them before any plugin's `setup`
+   * ran (`aiLockSnapshot`). Given, the lock is recorded from them, so nothing
+   * a `setup` or `init` did to the environment or the config since can lift
+   * it; without them, from `ai` and the environment as they are now.
+   */
+  aiLock?: AILockSources;
 }
 
 /**
@@ -764,13 +775,16 @@ export function recordCapabilityProviders(
   );
   globalForCapabilityProviders.__nextly_capabilityProviders = provided;
   // The AI lock is decided by the same boot step, once, so the answer every
-  // AI check reads is this boot's and cannot change under a running site.
+  // AI check reads is this boot's and cannot change under a running site:
+  // from the start's copy taken before any plugin ran, when it hands one in.
   // The config's `ai: "off"` locks it too; the environment's `off` locks it
   // whatever the config says, and no config value lifts it.
-  recordAILock({
-    environment: process.env,
-    configuration: settings.ai === AI_LOCK_OFF,
-  });
+  recordAILock(
+    settings.aiLock ?? {
+      environment: process.env,
+      configuration: settings.ai === AI_LOCK_OFF,
+    }
+  );
 }
 
 /**

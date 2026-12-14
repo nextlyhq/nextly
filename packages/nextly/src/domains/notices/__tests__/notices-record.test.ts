@@ -97,6 +97,8 @@ describe("recording a notice inside the caller's transaction", () => {
       upsert: upsert as unknown as NoticesWriter["upsert"],
       select: async () => [],
       updateCount: async () => 0,
+      // These kinds are not summed up, so nothing is queued on it.
+      insert: vi.fn(async () => []) as unknown as NoticesWriter["insert"],
     };
     return { svc, tableExists, tx, upsert };
   }
@@ -198,6 +200,89 @@ describe("a repeat of a notice already recorded", () => {
   });
 });
 
+describe("a changed repeat of a summed-up notice", () => {
+  const hourly = defineNoticeKind({
+    key: "test.hourly",
+    intent: "activity",
+    label: "Hourly",
+    subjectType: "thing",
+    data: z.object({ n: z.number() }),
+    render: data => ({ title: `Thing ${data.n}` }),
+    channels: { inApp: true, email: true, emailTiming: "hourly" },
+  });
+
+  afterEach(() => vi.useRealTimers());
+
+  // Proves a repeat reported anew queues the summary of the window its
+  // WRITTEN time is in, not the window of the moment it was reported. A row
+  // last written at an hour's last millisecond, repeated at that same
+  // instant, is written 1 ms later, in the next hour: queued on the
+  // reporting moment it would sit in the 11:00 window's notices with no job
+  // for that window, and in the 10:00 window's job, which no longer reads it.
+  it("queues the summary of the hour its written time is in, when that is past the hour it was reported in", async () => {
+    const lastMs = new Date("2030-03-04T10:59:59.999Z");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(lastMs);
+    registerNoticeKind(hourly);
+    const updateCount = vi.fn(async () => 1);
+    const insert = vi.fn(async () => []);
+    const db = {
+      dialect: "sqlite",
+      tableExists: async () => true,
+      upsert: async () => ({ id: "earlier" }),
+      // The standing row, read by id; any other read (no earlier notice in
+      // the hour, the table's columns) finds nothing.
+      select: async (
+        _table: string,
+        options?: { where?: { and?: Array<{ column: string; op: string }> } }
+      ) => {
+        const first = options?.where?.and?.[0];
+        return first?.column === "id" && first.op === "="
+          ? [{ data: { n: 1 }, updatedAt: lastMs, resolvedAt: null }]
+          : [];
+      },
+      count: async () => 0,
+      delete: async () => 0,
+      updateCount,
+      insert,
+      transaction: async <T>(work: (tx: unknown) => Promise<T>): Promise<T> =>
+        work(db),
+    };
+    const svc = new NoticesService({ db: db as never });
+
+    const result = await svc.record({
+      ...notice,
+      kind: hourly,
+      data: { n: 2 },
+    });
+    expect(result).toEqual({ created: false, id: "earlier", replaced: true });
+
+    // Written 1 ms past the stored time, which is not before now.
+    const [, written] = updateCount.mock.calls[0] as unknown as [
+      string,
+      Record<string, unknown>,
+    ];
+    expect(written.updatedAt).toEqual(new Date("2030-03-04T11:00:00.000Z"));
+
+    // One job, for the 11:00 hour.
+    expect(insert).toHaveBeenCalledTimes(1);
+    const [table, row] = insert.mock.calls[0] as unknown as [
+      string,
+      Record<string, unknown>,
+    ];
+    expect(table).toBe("nextly_jobs");
+    expect(row.input).toEqual({
+      userId: "u1",
+      kind: "test.hourly",
+      windowStart: "2030-03-04T11:00:00.000Z",
+      windowEnd: "2030-03-04T12:00:00.000Z",
+      zone: null,
+      utcFallback: false,
+    });
+    expect(row.run_at).toEqual(new Date("2030-03-04T12:01:00.000Z"));
+  });
+});
+
 describe("who a notice is written for", () => {
   it("is never the person whose own act it reports", async () => {
     const upsert = vi.fn(async () => ({ id: "x" }));
@@ -256,6 +341,8 @@ describe("a notices table from before the Inbox's columns", () => {
       upsert: txUpsert as unknown as NoticesWriter["upsert"],
       select: async () => [],
       updateCount: async () => 0,
+      // These kinds are not summed up, so nothing is queued on it.
+      insert: vi.fn(async () => []) as unknown as NoticesWriter["insert"],
     };
     return { svc, upsert, tx, txUpsert };
   }

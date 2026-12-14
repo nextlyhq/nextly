@@ -17,11 +17,18 @@
  * };
  * ```
  *
- * It imports only the handler registry and the Next.js loader at load, and
- * starts Nextly on the first request that needs it, so a site whose plugins
- * contribute no handler does nothing more than ask whether any exist. A
- * request only a handler can answer (`claims`) waits for that start, up to a
- * limit; every other request goes on to its page at once.
+ * It imports only the handler registry, the Next.js loader and the rule that
+ * reads the site's environment from its deploy at load, and starts Nextly on
+ * the first request that needs it, so a site whose plugins contribute no
+ * handler does nothing more than ask whether any exist. A request only a
+ * handler can answer (`claims`) waits for that start, up to a limit; every
+ * other request goes on to its page at once.
+ *
+ * Off production (a `local` or `staging` site) every answer it gives, a
+ * page's, a prerendered page's, a handler's and its own, carries
+ * `X-Robots-Tag: noindex`, so no copy of the site but the real one is
+ * indexed. The environment is read from the deploy alone
+ * (`environments/deploy`), so this needs no start.
  *
  * @module runtime/proxy
  * @experimental
@@ -30,6 +37,7 @@ import { isVercelFunction } from "@nextlyhq/adapter-drizzle/serverless";
 import type { PoolConfig, PoolStats } from "@nextlyhq/adapter-drizzle/types";
 
 import type { SanitizedNextlyConfig } from "../collections/config/define-config";
+import { deploySearchDefault } from "../domains/environments/deploy";
 import { NextlyError } from "../errors/nextly-error";
 import {
   answerProxyRequest,
@@ -438,6 +446,32 @@ function decisionOf(answer: CombinedProxyAnswer): ProxyDecision {
   };
 }
 
+/** The header that asks search engines to leave an answer out of their index. */
+const ROBOTS_HEADER = "x-robots-tag";
+
+/**
+ * `decision` with `X-Robots-Tag: noindex` on whatever it answers: on a
+ * handler's response, beside the headers a page or a rewrite is served with,
+ * and on a request that would have gone through as it came. It replaces a
+ * handler's own value for the header, since off production the environment's
+ * default decides it.
+ */
+function keptOutOfIndex(
+  decision: ProxyDecision
+): Exclude<ProxyDecision, undefined> {
+  const noindex = { [ROBOTS_HEADER]: "noindex" };
+  if (decision === undefined) {
+    return { kind: "continue", headers: noindex, requestHeaders: {} };
+  }
+  if (decision.kind === "answer") {
+    return {
+      kind: "answer",
+      response: withHeaders(decision.response, noindex),
+    };
+  }
+  return { ...decision, headers: { ...decision.headers, ...noindex } };
+}
+
 /** The pool statistics of a started instance's adapter, where it has a pool. */
 function poolStatsOf(instance: unknown): PoolStats | null {
   if (typeof instance !== "object" || instance === null) return null;
@@ -530,18 +564,35 @@ export type NextlyProxy = (
  * plugin's proxy handlers about each request and answers, adds headers, or
  * lets the request through untouched (`undefined`). A start that fails, or
  * no handler at all, lets every request through, so the Proxy never takes
- * the site down. Next.js's `event` is optional: where it has `waitUntil`, a
- * start the request does not wait for is kept running after the answer, and
- * in a serverless function the pool's connections are closed before the
- * function is suspended.
+ * the site down. Off production every answer also carries
+ * `X-Robots-Tag: noindex`, so there no request goes through untouched.
+ * Next.js's `event` is optional: where it has `waitUntil`, a start the
+ * request does not wait for is kept running after the answer, and in a
+ * serverless function the pool's connections are closed before the function
+ * is suspended.
  */
 export function createNextlyProxy(
   config: SanitizedNextlyConfig,
   deps: NextlyProxyDeps = defaultDeps
 ): NextlyProxy {
   const release = releaseFor(deps);
+  // Whether the site's answers are kept out of search, read from its deploy
+  // at the first request and kept: a deploy's variables do not change while
+  // its process runs.
+  let offProduction: boolean | undefined;
+  const keptOutOfSearch = (): boolean =>
+    (offProduction ??= deploySearchDefault() !== "normal");
 
   async function decide(
+    request: Request,
+    event?: NextlyProxyEvent
+  ): Promise<ProxyDecision> {
+    const decision = await handlersDecide(request, event);
+    return keptOutOfSearch() ? keptOutOfIndex(decision) : decision;
+  }
+
+  /** What the plugins' handlers decide for `request`, before the site's environment adds to it. */
+  async function handlersDecide(
     request: Request,
     event?: NextlyProxyEvent
   ): Promise<ProxyDecision> {
@@ -708,8 +759,9 @@ function requestHeadersAdded(
  * site (a rewrite, as a plain-text copy is), that answer is sent and the
  * site's Proxy is not called. Otherwise the site's Proxy is called with the
  * request and the event, and its answer is sent with Nextly's headers added
- * where it sets none of its own (`X-Robots-Tag` on a staging host, the
- * request headers a page's not-found log reads); with no answer from the
+ * where it sets none of its own (`X-Robots-Tag: noindex` off production, the
+ * request headers a page's not-found log reads): a site's Proxy that sets
+ * `X-Robots-Tag` itself keeps its own value. With no answer from the
  * site, Nextly's own is sent. Next.js's `event` reaches both, so work either
  * keeps running past the answer (`waitUntil`) is kept.
  *

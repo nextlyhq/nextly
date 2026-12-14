@@ -5,6 +5,7 @@ import { e2eDatabase } from "./support/e2e-database.mjs";
 import { startFontCatalogue } from "./support/font-catalogue-server.mjs";
 import { removeOwedMigrations } from "./support/owed-migrations.mjs";
 import { dropServerDatabase } from "./support/server-database.mjs";
+import { judgeStrays, STRAYS_ENV } from "./support/usage-strays.mjs";
 import { signIn, STORAGE_STATE } from "./tests/support/session.mjs";
 
 export { STORAGE_STATE } from "./tests/support/session.mjs";
@@ -51,6 +52,11 @@ async function globalSetup(config: FullConfig): Promise<() => Promise<void>> {
     } finally {
       if (database.dialect !== "sqlite") await dropServerDatabase(database);
     }
+    // Last, once every test has run: a request any server of the run
+    // made to the usage-data ingest fails a run that is a test run by the
+    // site's own rules.
+    const strays = process.env[STRAYS_ENV];
+    if (strays) await judgeStrays(strays);
   };
 }
 

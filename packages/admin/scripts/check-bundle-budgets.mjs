@@ -69,7 +69,14 @@ export const BUDGETS = {
   // its export, background jobs' retry, cancel and run controls, notification settings, and the
   // entry editor's review, translation and publish steps (its route's own code is 33 KB larger).
   // 1,590 is the 1% rule.
-  totalGzipKB: 1590,
+  // Measured again at 1,627.7 KB on 2026-12-14 with Lexical 0.54, against 1,588.2 KB for `dev`
+  // with Lexical 0.47 the same day: the 39.5 KB is Lexical's own growth. Its core alone went from
+  // 55.3 to 74.1 KB gzipped (0.51 generates serialization code and a schema for every built-in
+  // node), and its list, Markdown, table, rich-text, code, link and HTML packages grew with it;
+  // moving the editors to its extension composer and history signals is about 1.6 KB of it. All of
+  // it is in the lazily loaded rich-text routes, whose pins moved with it; the shell is unchanged.
+  // 1,650 is the 1% rule.
+  totalGzipKB: 1650,
   // The shared shell, measured at 140.3 KB gzipped on 2026-11-13 once the
   // root entry exported only what an application mounts (it was 331 KB), the
   // form library and zod's classic API left it, and the packages
@@ -359,6 +366,17 @@ export const KEPT_OUT_OF_SHELL = [
   "src/components/features/media-library/MediaPickerDialog",
   "src/components/field-ui/",
   "src/components/ui/table/data-table/",
+  // How a past version is paired for comparison, and the versions API it
+  // asks: the history panel and the comparison page load them. The shell
+  // reads only the history panel's address keys (`history-address.ts`),
+  // which import neither.
+  "src/components/features/versions/version-pairing",
+  "src/services/versionApi",
+  // What the held banner says, and its reading of the server's answer: the
+  // banner fetches them once the site is held. The shell keeps only the
+  // question (`useHeldSite.ts`) and the fetch (`HeldBanner.tsx`).
+  "src/components/features/environments/held-words",
+  "src/components/features/environments/held-banner-model",
 ];
 
 /**

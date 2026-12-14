@@ -197,6 +197,10 @@ async function storeDerivedFile(
           filename: file.filename,
           mimeType: file.mimeType,
           collection: "media",
+          // A derived file gets a new key each time it is made (a Replace
+          // makes new ones), so its address never names other bytes and the
+          // storage may tell browsers to keep it for a year.
+          immutable: true,
         }),
       {
         maxAttempts: 3,

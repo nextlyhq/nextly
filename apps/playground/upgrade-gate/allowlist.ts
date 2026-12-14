@@ -124,6 +124,10 @@ const INBOX_COLUMN_ADDED =
 const INBOX_INDEX_ADDED =
   "Two indexes on the notices table back reading one person's open alerts and one tab of their Inbox, newest first. Building an index changes no row; the table's existing indexes stay.";
 
+/** Why the version history's imported-run column is safe. */
+const IMPORT_RUN =
+  "A version a restore or import records for an entry names the run that recorded it. The column is new and nullable with no default, so every existing version reads as recorded by no run and keeps every value it had.";
+
 /**
  * Why the jobs table gains a person's marks: a running job's cancel mark and
  * the list of who retried or cancelled it.
@@ -163,6 +167,10 @@ const FORM_VISITOR_WORDS_KEPT =
 const NOTICE_SETTINGS_KEPT =
   "Each person can choose how each kind of notice reaches them, in the app and by email, and a row is kept only where they changed a kind's default. The table is new, so nothing an installation held lives in it, and everyone follows each kind's default until they change it.";
 
+/** Why long data work gets a table of runs (#5598). */
+const DATA_RUNS_KEPT =
+  "Long data work (a backup, an import, a restore) is recorded as a run that shows its progress and can be cancelled and picked up again, one row per run. The table is new, so nothing an installation held lives in it, and it stays empty until the first run starts.";
+
 /**
  * Why the webhooks table gains its failure-run and switch-off columns: how
  * many deliveries in a row failed for good and since when, and when and why
@@ -198,7 +206,50 @@ const INVITE_SENDER_ADDED =
 const MEDIA_ADMIN_THUMBNAILS_ADDED =
   "A media record gains the URLs of its two admin-only thumbnails and the picture's main color, made at upload and on Replace. Each column is new and nullable, so every record an installation holds keeps every value it had and reads as having none, and the library keeps loading its 480 px thumbnail for it.";
 
+/** Why the webhooks table gains each address's prefix. */
+const WEBHOOK_URL_PREFIX_ADDED =
+  "The webhooks table gains a nullable column for the start of each endpoint's address (scheme, host and at most its path's first word), which screens, alerts and logs name it by now that the address itself is stored sealed. It is new, and the same `nextly migrate` fills it and seals each stored address with NEXTLY_SECRET, which opens back to the address it held, so no address is lost.";
+
+/** Why the webhooks table gains each endpoint's staging switch. */
+const WEBHOOK_STAGING_SWITCH_ADDED =
+  "The webhooks table gains each endpoint's “Send from this staging site” switch, a flag that is not null and defaults to off. Adding it gives every endpoint an installation holds the value off and changes no value it had; a production site sends as it did, and a staging site sends a webhook only once a person switches it on there.";
+
 export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
+  {
+    operation:
+      "add column nextly_webhooks.send_from_staging: boolean not null default false",
+    dialects: ["postgresql"],
+    reason: WEBHOOK_STAGING_SWITCH_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_webhooks.send_from_staging: tinyint(1) not null default 0",
+    dialects: ["mysql"],
+    reason: WEBHOOK_STAGING_SWITCH_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_webhooks.send_from_staging: integer not null default false",
+    dialects: ["sqlite"],
+    reason: WEBHOOK_STAGING_SWITCH_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_webhooks.url_prefix: character varying(300) null",
+    dialects: ["postgresql"],
+    reason: WEBHOOK_URL_PREFIX_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_webhooks.url_prefix: varchar(300) null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: WEBHOOK_URL_PREFIX_ADDED,
+  },
+  {
+    operation: "add column nextly_webhooks.url_prefix: text null",
+    dialects: ["sqlite"],
+    reason: WEBHOOK_URL_PREFIX_ADDED,
+  },
   ...["dynamic_collections", "dynamic_singles"].flatMap(table => [
     {
       operation: `add column ${table}.workflow: text null`,
@@ -403,6 +454,22 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
     operation: "add column nextly_webhooks.switched_off_until: integer null",
     dialects: ["sqlite"],
     reason: WEBHOOK_SWITCH_OFF_COLUMN_ADDED,
+  },
+  {
+    operation: "add column nextly_versions.import_run_id: text null",
+    dialects: ["sqlite"],
+    reason: IMPORT_RUN,
+  },
+  {
+    operation: "add column nextly_versions.import_run_id: text null",
+    dialects: ["postgresql"],
+    reason: IMPORT_RUN,
+  },
+  {
+    operation:
+      "add column nextly_versions.import_run_id: varchar(191) null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: IMPORT_RUN,
   },
   {
     operation: "add column dc_forms_locales.settings: jsonb null",
@@ -1484,5 +1551,9 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
   {
     operation: "create table nextly_notice_settings",
     reason: NOTICE_SETTINGS_KEPT,
+  },
+  {
+    operation: "create table nextly_data_runs",
+    reason: DATA_RUNS_KEPT,
   },
 ];

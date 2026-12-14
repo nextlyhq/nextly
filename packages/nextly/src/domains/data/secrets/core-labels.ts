@@ -33,6 +33,7 @@
 import { SETUP_CLAIM_META_KEY } from "../../../auth/setup-token/setup-gate";
 import { SETUP_TOKEN_META_KEY } from "../../../auth/setup-token/setup-token";
 import { digestKeyMetaKey } from "../../../plugins/security/keyed-digest";
+import { STORAGE_FORMAT } from "../../../schemas/storage-format";
 import { PRINCIPAL_DIGEST_KEY_META_KEY } from "../../audit/principal-digest";
 
 import type { DataLabel, HomeLabel } from "./labels";
@@ -298,7 +299,7 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
       decidedBy: "key",
       labelFor: key => (isSecretMetaKey(key) ? "secret" : undefined),
     },
-    why: "the site's own markers, beside the setup token, the setup claim, the audit digest key and each plugin's digest key, which are secrets",
+    why: "the site's own markers and settings that never move, such as its environment's stamp and the catch-all address a staging site sends email to, beside the setup token, the setup claim, the audit digest key and each plugin's digest key, which are secrets",
   },
   nextly_field_group_lock: RUNTIME("a migration's lock row"),
   nextly_schema_lock: RUNTIME("the schema change lock row"),
@@ -382,7 +383,9 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
       "workflow",
     ]),
   },
-  dynamic_components: {
+  // Named through the storage catalog, which owns the registry's on-disk
+  // spelling, so a later rename of that table moves this label with it.
+  [STORAGE_FORMAT.registryTable]: {
     why: "the field groups' schema, which an import checks against",
     columns: each("settings", [...REGISTRY_SHARED, "label"]),
   },
@@ -548,6 +551,8 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
       "field_sources",
       "changed_locales",
       "shared_changed",
+      // The restore or import run that recorded the version, read with it.
+      "import_run_id",
     ]),
   },
   nextly_version_views: RUNTIME("which version each person last looked at"),
@@ -713,12 +718,19 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
   nextly_jobs: RUNTIME(
     "background jobs, with what each was given and its handler's own error text"
   ),
+  nextly_data_runs: RUNTIME(
+    "long data runs, with what each was given, where it stands and a step's own error text"
+  ),
   nextly_events: RUNTIME(
     "the event outbox, with plugins' own payloads, which core cannot read"
   ),
+  // Every column stays home, the staging switch ("Send from this staging
+  // site") among them: it belongs to the staging site that set it, so no
+  // export or copy to another site carries it. This site's own backup keeps
+  // it with the rest of the row, for a restore of this site to put back.
   nextly_webhooks: {
     rest: "secret",
-    why: "where this site sends webhooks: the address often carries the receiver's key, the headers its credentials, beside the signing secrets",
+    why: "where this site sends webhooks: the address often carries the receiver's key, the headers its credentials, beside the signing secrets and whether this staging site sends each one",
   },
   nextly_webhook_deliveries: RUNTIME(
     "webhook deliveries, with transport errors and the receiver's own reply"

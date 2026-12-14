@@ -23,6 +23,7 @@ import {
   webhookHost,
   webhooksNoLongerDelivering,
 } from "../delivery-failed-notice";
+import { webhookUrlPrefix } from "../address";
 import type { VersionsSelectOptions } from "../../versions/db-api";
 
 /** When a delivery in these cases failed. */
@@ -213,7 +214,9 @@ describe("what the delivery engine's calls record", () => {
     await deliveryFailureAlerts(undefined).failed({
       id: "d1",
       webhookId: "w1",
-      url: "https://hooks.example.com/in/s3cret?token=abc",
+      urlPrefix: webhookUrlPrefix(
+        "https://hooks.example.com/in/s3cret?token=abc"
+      ),
       problem: "rejected",
       status: 403,
       failedAt: FAILED_AT,
@@ -235,7 +238,7 @@ describe("what the delivery engine's calls record", () => {
     await deliveryFailureAlerts(undefined).failed({
       id: "d2",
       webhookId: "w1",
-      url: "https://hooks.example.com/in",
+      urlPrefix: webhookUrlPrefix("https://hooks.example.com/in"),
       problem: "no-signing-secret",
       failedAt: FAILED_AT,
     });
@@ -286,7 +289,7 @@ describe("what the delivery engine's calls record", () => {
       alerts.failed({
         id: "d1",
         webhookId: "w1",
-        url: "https://h/",
+        urlPrefix: webhookUrlPrefix("https://h/"),
         problem: "exhausted",
         failedAt: FAILED_AT,
       })
@@ -309,7 +312,7 @@ describe("what the delivery engine's calls record", () => {
       alerts.failed({
         id: "d1",
         webhookId: "w1",
-        url: "https://h/",
+        urlPrefix: webhookUrlPrefix("https://h/"),
         problem: "exhausted",
         failedAt: FAILED_AT,
       })
@@ -331,7 +334,7 @@ describe("a notices service the container cannot build", () => {
       alerts.failed({
         id: "d1",
         webhookId: "w1",
-        url: "https://h/",
+        urlPrefix: webhookUrlPrefix("https://h/"),
         problem: "exhausted",
         failedAt: FAILED_AT,
       })
@@ -464,7 +467,7 @@ describe("a failure recorded after a delivery to its webhook arrived", () => {
     await deliveryFailureAlerts({ warn }).failed({
       id: "d1",
       webhookId: "w1",
-      url: "https://hooks.example.com/in",
+      urlPrefix: webhookUrlPrefix("https://hooks.example.com/in"),
       problem: "rejected",
       status: 410,
       failedAt,

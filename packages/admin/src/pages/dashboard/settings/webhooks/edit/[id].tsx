@@ -74,6 +74,9 @@ const EditWebhookContent: React.FC<{ id: string }> = ({ id }) => {
   const canDeleteWebhooks = useCan("delete-webhooks");
   const canManageWebhooks = useCan("update-webhooks");
   const canDelete = canDeleteWebhooks || canManageWebhooks;
+  // "Send from this staging site" is a safety setting of the site as well
+  // as a change to the webhook: the server asks both permissions for it.
+  const canChangeSettings = useCan("update-settings");
 
   // Answers the form with the endpoint as saved, which the form resets to, so
   // a save that keeps the page open leaves nothing unsaved; `null` when
@@ -177,6 +180,8 @@ const EditWebhookContent: React.FC<{ id: string }> = ({ id }) => {
             existingHeaderNames={
               webhook.headers ? Object.keys(webhook.headers) : []
             }
+            savedUrlPrefix={webhook.urlPrefix}
+            canChangeStagingSwitch={canManageWebhooks && canChangeSettings}
             onSubmit={handleSubmit}
             isPending={isPending}
             submitLabel="Save changes"

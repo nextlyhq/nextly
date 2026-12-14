@@ -101,12 +101,25 @@ export function servedFileHeaders(type: string | undefined): Headers {
 // ============================================================
 
 /**
- * A generated key names bytes written once (see `isGeneratedStorageKey`),
- * so a year and `immutable` is true of it. Anything else in the folder can
- * change under the same name, so it is revalidated on every use.
+ * How a stored file may be kept, in `scope`: who may keep it (`public`, any
+ * cache; `private`, the browser alone). A generated key names bytes written
+ * once (see `isGeneratedStorageKey`), so a year and `immutable` is true of
+ * it. Anything else in the folder can change under the same name, so it is
+ * revalidated on every use. The one rule for every route that sends a stored
+ * file by its key.
+ *
+ * @param storedPath - The canonical stored path of the file sent
+ * @param scope - Whether a shared cache may keep it, or the browser alone
+ * @experimental
  */
-const IMMUTABLE = "public, max-age=31536000, immutable";
-const REVALIDATE = "public, max-age=0, must-revalidate";
+export function storedFileCacheControl(
+  storedPath: string,
+  scope: "public" | "private"
+): string {
+  return isGeneratedStorageKey(storedPath)
+    ? `${scope}, max-age=31536000, immutable`
+    : `${scope}, max-age=0, must-revalidate`;
+}
 
 /**
  * A validator from the descriptor's own size and modification time, as
@@ -222,7 +235,7 @@ function fileHeaders(
   headers.set("Last-Modified", file.modified.toUTCString());
   headers.set(
     "Cache-Control",
-    cacheControl ?? (isGeneratedStorageKey(storedPath) ? IMMUTABLE : REVALIDATE)
+    cacheControl ?? storedFileCacheControl(storedPath, "public")
   );
   return headers;
 }
@@ -275,10 +288,11 @@ export interface StoredFileAnswerOptions {
   /** False for HEAD, which states the headers and sends nothing. */
   withBody: boolean;
   /**
-   * How a copy may be kept, where the address decides it rather than the
-   * stored key: an address that names an item by id goes on answering
-   * after the item's file is replaced, so its answer is not kept as if it
-   * could not change.
+   * How a copy may be kept, in place of the public rule by the stored key
+   * (`storedFileCacheControl(storedPath, "public")`): where the address
+   * decides it, as an address naming an item by id does (it goes on
+   * answering after the item's file is replaced, so its answer is not kept
+   * as if it could not change), or where the answer is the caller's alone.
    */
   cacheControl?: string;
 }

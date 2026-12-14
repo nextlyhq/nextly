@@ -51,6 +51,8 @@ import { cn } from "@admin/lib/utils";
 import type { VersionDiff, VersionScope } from "@admin/services/versionApi";
 
 import { ChangeMoveStatus } from "./ChangeNav";
+// The choice's own module, not `history-address`: that one ships in the shell.
+import { useComparedWithAddress } from "./compared-with-address";
 import {
   ChangesLayoutProvider,
   ChangesLayoutToggle,
@@ -66,7 +68,6 @@ import {
   type RestoreAffordance,
   type ViewedVersion,
 } from "./document-history-context";
-import { useComparedWithAddress } from "./history-address";
 import { restoreIntoEditor } from "./restore-into-editor";
 import {
   removedFieldsOf,
@@ -1109,6 +1110,7 @@ function ViewedVersionFrame({
   actionsDisabled,
   bannerSlot,
   compared,
+  lifecycle,
 }: {
   viewing: ViewedVersion;
   fields: FieldConfig[];
@@ -1117,6 +1119,7 @@ function ViewedVersionFrame({
   bannerSlot: HTMLElement | null;
   /** The comparison read, resolved by the host above this frame. */
   compared: ComparedVersionRead;
+  lifecycle: boolean | undefined;
 }) {
   const { restore, editor } = useDocumentHistory();
   const actions = useVersionActions(actionsDisabled);
@@ -1189,6 +1192,7 @@ function ViewedVersionFrame({
               }
               versionNo={viewing.versionNo}
               about={viewing.about}
+              lifecycle={lifecycle}
               comparedWith={compared.comparison.comparedWith}
               pair={pair}
               compare={{
@@ -1289,11 +1293,17 @@ export function ViewedVersionBody({
   actionsDisabled,
   bannerSlot = null,
   compared: comparedFromEditor,
+  lifecycle,
   children,
 }: {
   fields: FieldConfig[];
   values?: Record<string, unknown>;
   actionsDisabled: boolean;
+  /**
+   * Whether the document has the Draft/Published lifecycle; the version's
+   * label names its state by it. True where the caller cannot say.
+   */
+  lifecycle?: boolean;
   /**
    * Where the host draws its document banners, for the version's comparison
    * bar to be drawn among them; null draws it at the top of the version.
@@ -1341,6 +1351,7 @@ export function ViewedVersionBody({
           actionsDisabled={actionsDisabled}
           bannerSlot={bannerSlot}
           compared={compared}
+          lifecycle={lifecycle}
         />
       ) : null}
     </>

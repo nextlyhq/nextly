@@ -589,6 +589,7 @@ function singleResetKey(document: SingleDocumentData, locale: unknown): string {
 function SingleFormFieldsPanel({
   compared,
   document,
+  hasStatus,
   historicalFields,
   historicalValues,
   isSubmitting,
@@ -602,6 +603,8 @@ function SingleFormFieldsPanel({
   compared: ComparedVersionRead | null;
   /** The document as loaded, which the form's place hands its blocks. */
   document: SingleDocumentData;
+  /** Whether the single has the Draft/Published lifecycle. */
+  hasStatus: boolean;
   historicalFields: FieldConfig[] | null;
   historicalValues: Record<string, unknown> | null;
   isSubmitting: boolean;
@@ -620,6 +623,7 @@ function SingleFormFieldsPanel({
       values={historicalValues ?? undefined}
       actionsDisabled={versionActionsHeld}
       bannerSlot={versionBannerSlot}
+      lifecycle={hasStatus}
     >
       <EntryFormPlace
         kind="single"
@@ -2237,6 +2241,7 @@ export function SingleForm({
                                       compared={compared}
                                       document={document}
                                       singleSlug={schema.slug}
+                                      hasStatus={hasStatus}
                                       historicalFields={shownHistoricalFields}
                                       historicalValues={historicalValues}
                                       isSubmitting={isSubmitting}

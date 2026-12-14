@@ -108,9 +108,26 @@ export type SiteUsageSession = UsageSession<
   SiteDecision
 >;
 
-/** The line debug mode prints for one event. */
-function debugLine(event: string, properties: object): string {
-  return `nextly usage data (debug, not sent): ${event} ${JSON.stringify(properties)}`;
+/**
+ * The line debug mode prints for one event, naming the project it would go
+ * to, so the run's mark can be checked where it is printed.
+ */
+function debugLine(
+  project: UsageProject,
+  event: string,
+  properties: object
+): string {
+  return `nextly usage data (debug, not sent, project ${project}): ${event} ${JSON.stringify(properties)}`;
+}
+
+/**
+ * Whether the run is in debug mode, which prints what it would send and
+ * sends nothing.
+ *
+ * @experimental
+ */
+export function usageDebug(env: Env): boolean {
+  return isSwitchedOn(env.NEXTLY_TELEMETRY_DEBUG);
 }
 
 /**
@@ -144,7 +161,7 @@ function inertSession<D>(decision: D): UsageSession<never, D> {
  * one so it cannot send by mistake.
  */
 function senderFor(env: Env, opts: CommonOptions): Sender | null {
-  if (isSwitchedOn(env.NEXTLY_TELEMETRY_DEBUG)) return null;
+  if (usageDebug(env)) return null;
   return createSender({
     project: usageProject(env),
     ...(opts.endpoint ? { endpoint: opts.endpoint } : {}),
@@ -184,7 +201,9 @@ function liveSession<E extends string, D>(
   opts: CommonOptions,
   defaultDebugWrite: (line: string) => void
 ): UsageSession<E, D> {
-  const sender = senderFor(opts.env ?? process.env, opts);
+  const env = opts.env ?? process.env;
+  const sender = senderFor(env, opts);
+  const project = usageProject(env);
   const debugWrite = opts.debugWrite ?? defaultDebugWrite;
   const now = opts.now ?? (() => new Date());
   const validId = isSourceId(source, distinctId);
@@ -206,7 +225,7 @@ function liveSession<E extends string, D>(
       const checked = checkEvent(source, event, { ...own, ...base });
       if (!checked) return;
       if (!sender) {
-        debugWrite(debugLine(event, checked));
+        debugWrite(debugLine(project, event, checked));
         return;
       }
       const wire: WireEvent = {

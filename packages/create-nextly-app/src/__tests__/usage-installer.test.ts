@@ -446,8 +446,8 @@ describe("each rule that turns usage data off opens no connection", () => {
         const debug = name.startsWith("NEXTLY_TELEMETRY_DEBUG");
         expect(documentOf(result).result?.usageData).toBe(debug ? "on" : "off");
         if (debug) {
-          expect(result.stderr).toContain(
-            "nextly usage data (debug, not sent): install_completed"
+          expect(result.stderr).toMatch(
+            /nextly usage data \(debug, not sent, project \w+\): install_completed/
           );
         }
       } finally {

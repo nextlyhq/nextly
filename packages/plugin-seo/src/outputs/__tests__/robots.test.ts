@@ -116,14 +116,15 @@ describe("robots.txt for each AI crawler choice", () => {
     expect(file).toContain("User-agent: GPTBot\nDisallow: /\n");
   });
 
-  it("keeps crawlers out of the paths nextlyRobots keeps them out of, read from one list", () => {
+  it("keeps crawlers out of the paths nextlyRobots keeps them out of, read from one list", async () => {
     const file = robotsTxt({ aiCrawlers: "all" });
     const kept = file
       .split("\n")
       .filter(line => line.startsWith("Disallow: "))
       .map(line => line.slice("Disallow: ".length));
     expect(kept).toEqual([...FRAMEWORK_CRAWL_EXCLUSIONS]);
-    expect(nextlyRobots()().rules).toMatchObject({
+    // `nextlyRobots`'s file is answered at the request, so it is awaited.
+    expect((await nextlyRobots()()).rules).toMatchObject({
       disallow: [...FRAMEWORK_CRAWL_EXCLUSIONS],
     });
   });
