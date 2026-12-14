@@ -53,11 +53,17 @@ vi.mock("../../cli/utils/config-loader", async importOriginal => ({
   },
 }));
 
+// Both ways the runner opens a database count: a run that changes nothing (a read, a dry run)
+// opens it read-only, any other run as every command does.
 vi.mock("../../cli/utils/adapter", async importOriginal => ({
   ...(await importOriginal<typeof import("../../cli/utils/adapter")>()),
   createCliAdapter: () => {
     reached.database += 1;
     return Promise.reject(new Error("a database was opened"));
+  },
+  openDryRunAdapter: () => {
+    reached.database += 1;
+    return Promise.reject(new Error("a database was opened read-only"));
   },
 }));
 
@@ -130,7 +136,21 @@ const STATUS = readOperation({
   doors: ["local", "deploy"],
   permission: { kind: "maintenance", reason: "Reads the schema's state" },
 });
-const OPERATIONS: OperationDefinition[] = [LIST, CREATE, REMOTE, STATUS];
+/** Project work: a read of nothing but this machine, run with no site data reached. */
+const PROJECT = readOperation({
+  id: "schema.pull",
+  command: ["schema", "pull"],
+  doors: ["local"],
+  permission: { kind: "project", reason: "Writes files in the project" },
+  run: () => Promise.resolve({ items: [{ id: "written" }] }),
+});
+const OPERATIONS: OperationDefinition[] = [
+  LIST,
+  CREATE,
+  REMOTE,
+  STATUS,
+  PROJECT,
+];
 
 beforeEach(() => {
   reached.config = 0;
@@ -144,15 +164,22 @@ afterEach(() => {
   _resetEnvCache();
 });
 
-/** `nextly <args> --json` against `database`: its exit code and its one document. */
+/**
+ * `nextly <args> --json` against `database`, or with no database setting at all where it is
+ * null: its exit code and its one document.
+ */
 async function nextly(
   args: string[],
-  database: string = LOCAL_DATABASE
+  database: string | null = LOCAL_DATABASE
 ): Promise<{ code: number; document: JsonDocument<unknown> }> {
-  vi.stubEnv("DATABASE_URL", database);
+  vi.stubEnv("DATABASE_URL", database ?? undefined);
   vi.stubEnv(
     "DB_DIALECT",
-    database.startsWith("file:") ? "sqlite" : "postgresql"
+    database === null
+      ? undefined
+      : database.startsWith("file:")
+        ? "sqlite"
+        : "postgresql"
   );
   _resetEnvCache();
   const stdout: string[] = [];
@@ -270,6 +297,37 @@ describe("the runner's door", () => {
     // The stand-in loader refuses, so the run ends as one that could not run.
     expect(code).toBe(1);
     expect(reached.config).toBe(1);
+  });
+});
+
+describe("the runner's project work", () => {
+  it("runs with no database setting and no configuration, reading neither", async () => {
+    const { code, document } = await nextly(["schema", "pull"], null);
+    expect(code).toBe(0);
+    expect(document).toMatchObject({
+      ok: true,
+      operation: "schema.pull",
+      result: { items: [{ id: "written" }] },
+      target: { door: "local" },
+      actor: { person: null },
+    });
+    readNothing();
+  });
+
+  it("runs beside a live database setting, which it never reaches", async () => {
+    const { code, document } = await nextly(["schema", "pull"], LIVE_DATABASE);
+    expect(code).toBe(0);
+    expect(document.target).toEqual({ door: "local" });
+    readNothing();
+  });
+
+  it("still refuses work on the site's data with no database setting (the control)", async () => {
+    const { code, document } = await nextly(["widgets", "list"], null);
+    expect(code).toBe(1);
+    expect(document.ok).toBe(false);
+    // The configuration is the first thing such a run reads; the stand-in loader refuses.
+    expect(reached.config).toBe(1);
+    expect(reached.database).toBe(0);
   });
 });
 

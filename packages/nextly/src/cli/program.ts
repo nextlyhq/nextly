@@ -34,6 +34,7 @@ import { registerGenerateWidgetCommand } from "./commands/generate-widget.comman
 import { registerI18nConvertZonedDatesCommand } from "./commands/i18n-convert-zoned-dates.command";
 import { registerI18nRestoreCommand } from "./commands/i18n-restore.command";
 import { registerInitCommand } from "./commands/init.command";
+import { registerLoginCommands } from "./commands/login.command";
 import { createMediaCommand } from "./commands/media.command";
 import { registerMigrateBaselineCommand } from "./commands/migrate-baseline.command";
 import { registerMigrateCheckCommand } from "./commands/migrate-check.command";
@@ -52,7 +53,6 @@ import { registerPluginsCommand } from "./commands/plugins.command";
 import { registerPruneCommand } from "./commands/prune.command";
 import { registerRepairColumnsCommand } from "./commands/repair-columns.command";
 import { registerSetupTokenCommand } from "./commands/setup-token.command";
-import { registerTelemetryCommand } from "./commands/telemetry.command";
 import { registerUpgradeCommand } from "./commands/upgrade.command";
 import { createUsersCommand } from "./commands/users-create.command";
 import { registerWebhooksPruneCommand } from "./commands/webhooks-prune.command";
@@ -324,11 +324,11 @@ function registerCommands(program: Command): void {
   // Plugin introspection (D48) — `nextly plugins list` / `info`.
   registerPluginsCommand(program);
 
-  // Telemetry sub-command (status/enable/disable/reset)
-  registerTelemetryCommand(program);
-
   // Who the command line acts as on this project's database, and choosing them (experimental).
   registerWhoamiCommand(program);
+
+  // Signing this command line in to a live site, and out (experimental).
+  registerLoginCommands(program);
 }
 
 /**

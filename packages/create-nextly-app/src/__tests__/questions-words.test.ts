@@ -164,7 +164,6 @@ describe("a Website run", () => {
         "› ● This project’s folder",
         "  ○ Vercel Blob",
         "  ○ Amazon S3",
-        "  ○ UploadThing",
         "  ○ Decide later  kept in the project folder for now",
         "enter Continue · esc Back · tab Skip to review",
       ].join("\n")

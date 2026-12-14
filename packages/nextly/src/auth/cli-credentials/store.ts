@@ -70,6 +70,17 @@ export interface CliCredentialStore {
   /** A person's credentials not revoked yet, in no particular order. */
   findUnrevokedFor(userId: string): Promise<CliCredentialRow[]>;
   /**
+   * One page of a person's credentials that still stand at `now`, newest
+   * first, with how many stand in all: not revoked, made at their session
+   * epoch, and before both their end and their idle end. Filtered, ordered
+   * and paged in the database, so a person's list costs the same however
+   * many ended rows they have.
+   */
+  findStandingFor(
+    userId: string,
+    query: { sessionEpoch: number; now: number; limit: number; offset: number }
+  ): Promise<{ rows: CliCredentialRow[]; total: number }>;
+  /**
    * Whether the person is active and at which session epoch, read from
    * their user row as the admin's sessions read it; null when there is no
    * such person.
@@ -212,6 +223,37 @@ export function cliCredentialStore(
         },
       });
       return rows.flatMap(raw => rowFrom(raw) ?? []);
+    },
+
+    async findStandingFor(userId, { sessionEpoch, now, limit, offset }) {
+      const where = {
+        and: [
+          { column: "userId", op: "=" as const, value: userId },
+          { column: "revokedAt", op: "IS NULL" as const },
+          { column: "sessionEpoch", op: "=" as const, value: sessionEpoch },
+          { column: "endsAt", op: ">" as const, value: now },
+          {
+            or: [
+              { column: "idleEndsAt", op: "IS NULL" as const },
+              { column: "idleEndsAt", op: ">" as const, value: now },
+            ],
+          },
+        ],
+      };
+      const [rows, total] = await Promise.all([
+        adapter.select<RawRow>(CLI_CREDENTIALS_TABLE, {
+          columns: [...COLUMNS],
+          where,
+          orderBy: [
+            { column: "createdAt", direction: "desc" },
+            { column: "id", direction: "desc" },
+          ],
+          limit,
+          offset,
+        }),
+        adapter.count(CLI_CREDENTIALS_TABLE, { where }),
+      ]);
+      return { rows: rows.flatMap(raw => rowFrom(raw) ?? []), total };
     },
 
     async standingOf(userId) {

@@ -47,6 +47,22 @@ export function memoryCliCredentialStore(): MemoryCliCredentialStore {
         .filter(row => row.userId === userId && row.revokedAt === null)
         .map(row => ({ ...row }));
     },
+    async findStandingFor(userId, { sessionEpoch, now, limit, offset }) {
+      const standing = [...rows.values()]
+        .filter(
+          row =>
+            row.userId === userId &&
+            row.revokedAt === null &&
+            row.sessionEpoch === sessionEpoch &&
+            row.endsAt > now &&
+            (row.idleEndsAt === null || row.idleEndsAt > now)
+        )
+        .sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : -1));
+      return {
+        rows: standing.slice(offset, offset + limit).map(row => ({ ...row })),
+        total: standing.length,
+      };
+    },
     async rotate(change) {
       const row = rows.get(change.id);
       if (
