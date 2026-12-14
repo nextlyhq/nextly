@@ -470,6 +470,42 @@ export class NextlyError extends Error {
   }
 
   /**
+   * A restore or an emptying of a collection whose trash permission's name
+   * (`restore-<collection>` or `empty-<collection>`) another permission holds:
+   * one the trash's own seeding did not make, such as one made by hand
+   * through the permissions API or by a review workflow's step. That row
+   * keeps its grants, and the trash does not take it for its own, so it
+   * refuses that collection until the permission is renamed or deleted,
+   * which the admin has no control for: a super admin does it through the
+   * REST permissions API. The message names the permission and those calls;
+   * `publicData` carries both names.
+   */
+  static trashPermissionHeldByAnother(opts: {
+    permission: string;
+    collection: string;
+  }): NextlyError {
+    return new NextlyError({
+      code: "TRASH_PERMISSION_HELD_BY_ANOTHER",
+      publicMessage:
+        `The permission \`${opts.permission}\` was not made by the trash, so the ` +
+        `trash does not use it, and deleted entries of "${opts.collection}" cannot ` +
+        `be restored or removed for good. As a super admin, rename it with ` +
+        `\`PATCH /admin/api/permissions/{id}\`, or delete it with ` +
+        `\`DELETE /admin/api/permissions/{id}\` once no role holds it: the next ` +
+        `start makes the trash's own.`,
+      publicData: {
+        permission: opts.permission,
+        collection: opts.collection,
+      },
+      logContext: {
+        permission: opts.permission,
+        collection: opts.collection,
+        reason: "trash-permission-held-by-another",
+      },
+    });
+  }
+
+  /**
    * A read or write of a collection or Single the database has not been
    * migrated for: the column of one of its declared fields is missing, its
    * table is missing, or this running instance never registered it (an

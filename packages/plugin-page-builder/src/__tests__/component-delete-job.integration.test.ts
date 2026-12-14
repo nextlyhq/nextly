@@ -53,6 +53,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { COMPONENTS_SLUG } from "../collections/components";
 import { LAYOUTS_SLUG } from "../collections/layouts";
 import { asDocument } from "../component-store-source";
+import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
+import {
+  readLayoutSettings,
+  writeSitePartDefault,
+} from "../default-layout/store";
 import {
   DELETE_BUSY_REASON,
   type ComponentDeleteResult,
@@ -880,6 +885,43 @@ describe.each(getConfiguredTestDialects())(
       expect(await exists(t, cardId)).toBe(true);
       // The fence came down again.
       await expect(addsACopy(t, cardId)).resolves.toEqual(expect.any(String));
+    });
+
+    it("refuses before converting anything while the site uses it as its default header", async () => {
+      const { t, cookie } = await boot();
+      const cardId = await card(t);
+      const spare = await card(t, "Spare");
+      const id = await note(t, "Holding", [
+        copyOf("i1", cardId),
+        copyOf("i2", spare),
+      ]);
+      const slugs = {
+        layouts: LAYOUTS_SLUG,
+        settings: PAGE_BUILDER_SETTINGS_SLUG,
+      };
+      await writeSitePartDefault(
+        t.nextly,
+        slugs,
+        await readLayoutSettings(t.nextly, slugs),
+        "header",
+        { kind: "component", id: cardId }
+      );
+
+      const plan = await dryRunToTheEnd(cookie, cardId);
+      const started = await call(cookie, cardId, "POST", {});
+
+      expect(plan.item.status, JSON.stringify(plan.body)).toBe("refused");
+      expect(plan.item.left?.map(left => left.reason)).toContain(
+        "site-default"
+      );
+      expect(started.item.status, JSON.stringify(started.body)).toBe("refused");
+      // The page's copy is still a copy: nothing was converted.
+      expect(copies(await nodesOf(t, NOTES, id), cardId)).toBe(1);
+      expect(await exists(t, cardId)).toBe(true);
+      // CONTROL: a component the site does not use as a default still goes.
+      const done = await deleteToTheEnd(cookie, spare);
+      expect(done.item.status, JSON.stringify(done.body)).toBe("done");
+      expect(copies(await nodesOf(t, NOTES, id), spare)).toBe(0);
     });
 
     it("refuses before converting anything when one copy can't be converted", async () => {

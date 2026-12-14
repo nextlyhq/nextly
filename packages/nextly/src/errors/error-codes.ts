@@ -60,6 +60,12 @@ export const NEXTLY_ERROR_STATUS = {
   // ENTITY_REMOVED_FROM_CODE gives: retrying cannot change it, and
   // `nextly migrate` does.
   ENTITY_NOT_MIGRATED: 409,
+  // A restore or an emptying of a collection whose `restore-<collection>` or
+  // `empty-<collection>` a review workflow's step made first: that row is the
+  // workflow's, with its grants, so the trash will not take it for its own.
+  // 409 for the reason ENTITY_REMOVED_FROM_CODE gives: retrying cannot change
+  // it, and renaming the step's permission does.
+  TRASH_PERMISSION_HELD_BY_ANOTHER: 409,
   // The path exists and this verb is not one it serves. Distinct from NOT_FOUND, which would
   // tell the caller the address is wrong when only the method is; the response carries `Allow`.
   METHOD_NOT_ALLOWED: 405,
