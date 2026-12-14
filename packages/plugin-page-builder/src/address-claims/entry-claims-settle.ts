@@ -11,6 +11,12 @@
  */
 import { NextlyError } from "@nextlyhq/plugin-sdk";
 
+import { TEMPLATE_ALTERNATE_OF_FIELD } from "../collections/templates";
+import {
+  PICK_ENTRY_COLLECTION_FIELD,
+  PICK_ENTRY_ID_FIELD,
+} from "../templates/template-picks-contract";
+
 import {
   holdersIn,
   lockCollection,
@@ -95,6 +101,12 @@ export async function settleTemplateClaims(
     await settleDesignClaims(deps, write, designed, data, before);
     return;
   }
+  const alternateOf =
+    alternateCollectionOf(data) ?? alternateCollectionOf(before);
+  if (alternateOf !== null) {
+    await settleAlternateClaims(deps, write, alternateOf, { data, before });
+    return;
+  }
   if (write.operation !== "delete") judgeStoredAddress(deps, data, before);
   const tx = write.transaction;
   for (const change of servingChanges(write.operation, data, before, deps)) {
@@ -111,6 +123,102 @@ export async function settleTemplateClaims(
         : null;
     await settleUnserved(deps, tx, change.collection, address);
   }
+}
+
+/** The collection `row` is an alternate template of, or null. */
+function alternateCollectionOf(row: Row | null): string | null {
+  const collection = row?.[TEMPLATE_ALTERNATE_OF_FIELD];
+  return typeof collection === "string" && collection !== ""
+    ? collection
+    : null;
+}
+
+/**
+ * Settle the entries that picked an alternate whose write starts or stops
+ * it drawing a list split into pages: its publish or unpublish, a repaging
+ * while published, or its delete. An alternate moves no address: the
+ * entries keep being served where their collection serves them, and only
+ * their later pages follow the design drawing them. A write that changes
+ * neither changes no entry.
+ */
+async function settleAlternateClaims(
+  deps: EntryClaimsDeps,
+  write: HostWrite,
+  collection: string,
+  rows: { readonly data: Row; readonly before: Row | null }
+): Promise<void> {
+  const paged = (row: Row | null, live: boolean) =>
+    live && row?.status === "published" && splitsList(row?.content);
+  const was = paged(rows.before, write.operation !== "create");
+  const now = paged(rows.data, write.operation !== "delete");
+  if (
+    was === now ||
+    (typeof write.id !== "string" && typeof write.id !== "number")
+  ) {
+    return;
+  }
+  const tx = write.transaction;
+  await settlePickedEntries(
+    deps,
+    tx,
+    collection,
+    await deps.pickersOf(collection, String(write.id), tx)
+  );
+}
+
+/**
+ * Settle the one entry whose pick a write makes, changes or deletes: the
+ * design drawing it may split a list into pages where the one before did
+ * not, or the other way round.
+ */
+export async function settlePickClaims(
+  write: HostWrite,
+  deps: EntryClaimsDeps
+): Promise<void> {
+  const row =
+    recordOf(write.data) ??
+    (write.operation === "delete" ? null : recordOf(write.originalData));
+  const collection = row?.[PICK_ENTRY_COLLECTION_FIELD];
+  const id = row?.[PICK_ENTRY_ID_FIELD];
+  if (typeof collection !== "string" || typeof id !== "string") return;
+  joinPending(write);
+  await settlePickedEntries(deps, write.transaction, collection, [id]);
+}
+
+/**
+ * Bring each of `ids` (entries of `collection` whose pick, or picked
+ * alternate, changed) to what it holds now, under the collection's lock as
+ * an entry's save takes it. Only while the collection's default is
+ * published: otherwise an entry is served only through its own published
+ * design, which draws it whatever it picked.
+ */
+async function settlePickedEntries(
+  deps: EntryClaimsDeps,
+  tx: Tx,
+  collection: string,
+  ids: readonly string[]
+): Promise<void> {
+  if (ids.length === 0) return;
+  const template = await templateUnderLock(deps, tx, collection);
+  const serving = collectionServing(deps, collection, template);
+  if (
+    serving === undefined ||
+    !serving.templatePublished ||
+    serving.address === null ||
+    !(await servable(deps, collection, tx))
+  ) {
+    return;
+  }
+  await settleDesigned(
+    deps,
+    tx,
+    {
+      collection,
+      address: serving.address,
+      designs: drawingDesigns(deps, tx, collection),
+    },
+    ids
+  );
 }
 
 /**
@@ -156,7 +264,7 @@ async function settleDesignClaims(
   const from = await servedAt({ ...serving, ownDesignPublished: () => was });
   const to = await servedAt({ ...serving, ownDesignPublished: () => now });
   const designs = drawingDesigns(deps, tx, collection);
-  const change = { from, to, was, now, before, data };
+  const change = { from, to, was, now, before, data, id };
   if (!(await entryRedrawn(change, designs))) return;
   await settleDesigned(deps, tx, { collection, address: to, designs }, [id]);
 }
@@ -193,13 +301,19 @@ async function entryRedrawn(
     readonly now: boolean;
     readonly before: Row | null;
     readonly data: Row;
+    readonly id: string;
   },
   designs: DrawingDesigns
 ): Promise<boolean> {
   if (!sameAddress(change.from, change.to)) return true;
   if (change.to === null) return false;
-  const paged = (published: boolean, row: Row | null) =>
-    published ? splitsList(row?.content) : designs.templatePaginates();
+  // Without its own design, the entry is drawn by the alternate it picked,
+  // else by the default.
+  const paged = async (published: boolean, row: Row | null) =>
+    published
+      ? splitsList(row?.content)
+      : ((await designs.picked(change.id))?.paginates ??
+        (await designs.templatePaginates()));
   return (
     (await paged(change.was, change.before)) !==
     (await paged(change.now, change.data))
@@ -527,7 +641,8 @@ export async function settleEntries(
     deps,
     tx,
     collection,
-    await deps.publishedDesigns(collection, tx)
+    await deps.publishedDesigns(collection, tx),
+    await deps.publishedPicks(collection, tx)
   );
   const served = await servedContext(deps, tx, collection, address, designs);
   for (let page = 1; ; page += 1) {

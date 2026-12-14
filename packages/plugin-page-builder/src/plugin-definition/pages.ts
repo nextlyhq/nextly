@@ -47,7 +47,7 @@ import { mayBeTemplated } from "../collection-reach";
 import { ADDRESS_CLAIMS_SLUG } from "../collections/address-claims";
 import { PAGES_SLUG } from "../collections/pages";
 import { pagesAddressWarning } from "../collections/pages-address";
-import { TEMPLATES_SLUG } from "../collections/templates";
+import { TEMPLATE_PICKS_SLUG, TEMPLATES_SLUG } from "../collections/templates";
 import { entriesRoute } from "../entries-route";
 import { homePageRoutes } from "../home-page/route";
 import { rootPageIn } from "../home-page/service";
@@ -273,6 +273,8 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
   // the collection's template are published, in the save's transaction,
   // beside the pages, so an entry and a page never share an address.
   const templatesSlug = ctx.self.collections[TEMPLATES_SLUG] ?? TEMPLATES_SLUG;
+  const picksSlug =
+    ctx.self.collections[TEMPLATE_PICKS_SLUG] ?? TEMPLATE_PICKS_SLUG;
   // Named as a page's save names the document in its way.
   const describeHolder = (tx: Tx) =>
     describeFor({ pages: pagesSlug, readPage }, tx);
@@ -386,6 +388,7 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
     claims: claimsStore,
     addresses: templateAddresses,
     templates: templatesSlug,
+    picks: picksSlug,
     locales: siteLocales,
     describe: describeHolder,
     pages: pagesSlug,
@@ -457,7 +460,7 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
     },
     // The entry's own design and the collection's template, judged for a
     // list split into pages, on the write's own transaction.
-    ...entryDesignReads(ctx.services.ownCollections, templatesSlug),
+    ...entryDesignReads(ctx.services.ownCollections, templatesSlug, picksSlug),
     // The host's collection, read as the system, as a template's walk
     // reads it, but on the write's own transaction: a write holding the
     // pool's last connection never waits for a second one. One read

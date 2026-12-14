@@ -15,6 +15,7 @@ import { NextlyError } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it } from "vitest";
 
 import { judgeTemplateInTransaction } from "./entry-design-write";
+import { MAKE_TEMPLATE_CONTEXT } from "./entry-designs";
 import {
   GUARDED_COLLECTIONS_CONTEXT,
   registerTemplateGuard,
@@ -545,5 +546,96 @@ describe("the template a write links its row to, in its transaction", () => {
 
     expect(refused.code).toBe("VALIDATION_ERROR");
     expect(held).toEqual([[TX, "templates", "t1"]]);
+  });
+});
+
+describe("a new alternate, in its transaction", () => {
+  /** The handler with a default-hold answering `hasDefault`, recording it. */
+  function withDefault(hasDefault: boolean) {
+    const asked: [unknown, string][] = [];
+    const handler = judgeTemplateInTransaction<typeof TX>(
+      async () => true,
+      "templates",
+      async (tx, collection) => {
+        asked.push([tx, collection]);
+        return hasDefault;
+      }
+    );
+    return { handler, asked };
+  }
+  const alternate = { title: "Posts · Featured", alternateOf: "posts" };
+
+  it("holds its collection's default on the write's transaction, and goes through while it is there", async () => {
+    const { handler, asked } = withDefault(true);
+    await handler({
+      operation: "create",
+      data: alternate,
+      context: guarded({
+        collection: null,
+        entryCollection: null,
+        alternateOf: "posts",
+      }),
+      transaction: TX,
+    });
+    expect(asked).toEqual([[TX, "posts"]]);
+  });
+
+  it("is refused once the default is gone, made new or turned from an own design", async () => {
+    const { handler } = withDefault(false);
+    const made = await refusalOf(() =>
+      handler({
+        operation: "create",
+        data: alternate,
+        context: guarded({
+          collection: null,
+          entryCollection: null,
+          alternateOf: "posts",
+        }),
+        transaction: TX,
+      })
+    );
+    expect(JSON.stringify(made.publicData)).toContain(
+      "Give it its default template first"
+    );
+    const turned = await refusalOf(() =>
+      handler({
+        operation: "update",
+        data: {
+          ...alternate,
+          entry: null,
+          entryCollection: null,
+          entryId: null,
+        },
+        originalData: {
+          title: "Hello",
+          entry: "posts/p1",
+          entryCollection: "posts",
+          entryId: "p1",
+        },
+        context: {
+          ...guarded({
+            collection: null,
+            entryCollection: null,
+            alternateOf: "posts",
+          }),
+          [MAKE_TEMPLATE_CONTEXT]: true,
+        },
+        transaction: TX,
+      })
+    );
+    expect(JSON.stringify(turned.publicData)).toContain(
+      "Give it its default template first"
+    );
+  });
+
+  it("holds nothing for an alternate saved again under its collection", async () => {
+    const { handler, asked } = withDefault(false);
+    await handler({
+      operation: "update",
+      data: { ...alternate, title: "Renamed" },
+      originalData: alternate,
+      transaction: TX,
+    });
+    expect(asked).toEqual([]);
   });
 });

@@ -204,6 +204,16 @@ describe("deleting an alternate template", () => {
     ).toBeTruthy();
   });
 
+  it("claims no count once the dry run refuses the delete", async () => {
+    designs = withAlternate();
+    dryRunAnswer = () => judged(["This can't go."]);
+    open("a1");
+    const dialog = screen.getByRole("alertdialog");
+    expect(await within(dialog).findByText("This can't go.")).toBeTruthy();
+    expect(within(dialog).queryByText(/Checking how many/)).toBeNull();
+    expect(within(dialog).queryByText(/Used by/)).toBeNull();
+  });
+
   it("says why a default with alternates is not deleted, and offers no delete", async () => {
     designs = withAlternate();
     dryRunAnswer = () =>

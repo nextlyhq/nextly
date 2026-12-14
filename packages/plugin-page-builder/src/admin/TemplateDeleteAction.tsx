@@ -361,15 +361,16 @@ function AlternateWords({
   const { meta } = answer;
   const uses = verdict.kind === "allowed" ? verdict.result.uses : undefined;
   const fallback = meta.template?.title ?? "";
+  // Counting while the dry run is out; a refused or failed one says why
+  // below, and the heading claims no number it does not have.
+  const says =
+    uses !== undefined
+      ? `${TEMPLATE_DELETE_WORDS.usedBy(uses, meta.names.singular, meta.names.plural)} ${TEMPLATE_DELETE_WORDS.fallBack(uses, fallback)}`
+      : verdict.kind === "judging"
+        ? TEMPLATE_DELETE_WORDS.countingUses(meta.names.plural)
+        : TEMPLATE_DELETE_WORDS.plainSays;
   return (
-    <Heading
-      title={TEMPLATE_DELETE_WORDS.deleteNamed(title)}
-      says={
-        uses === undefined
-          ? TEMPLATE_DELETE_WORDS.countingUses(meta.names.plural)
-          : `${TEMPLATE_DELETE_WORDS.usedBy(uses, meta.names.singular, meta.names.plural)} ${TEMPLATE_DELETE_WORDS.fallBack(uses, fallback)}`
-      }
-    />
+    <Heading title={TEMPLATE_DELETE_WORDS.deleteNamed(title)} says={says} />
   );
 }
 

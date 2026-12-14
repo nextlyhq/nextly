@@ -825,6 +825,7 @@ async function judgeDefault(
   const address = retargetAddressOf(data, original);
   refuseRetarget(await retargetVerdict(before, address, reads), address);
   if (reads === null) return;
+  await refuseRetargetWithAlternates(setup, before);
   const id = original?.id;
   await judgeCollection(
     setup,
@@ -856,6 +857,24 @@ async function judgedAsOneEntrysOrAlternate(
   if (!isEntryDesign(row)) return false;
   if (creating) await judgeEntryDesign(setup, context, row);
   return true;
+}
+
+/**
+ * Refuse pointing a default at another collection while the collection it
+ * drew has alternates: they, and the entries' picks of them, stay with that
+ * collection, and would be left with no default to be alternates to.
+ */
+async function refuseRetargetWithAlternates(
+  setup: TemplateGuardSetup,
+  before: unknown
+): Promise<void> {
+  if (typeof before !== "string" || before === "") return;
+  const templates = await setup.templatesOf(before);
+  if (templates.some(template => !template.isDefault)) {
+    throw templateCollectionRefusal(
+      `The collection "${before}" has other templates beside this one. Delete them before pointing this template at another collection.`
+    );
+  }
 }
 
 /**

@@ -739,8 +739,8 @@ plugin's collections passes `templatePicksCollection` beside `templatesCollectio
 
 #### An entry's list split into pages
 
-Where the design drawing an entry (its published own design, else its collection's
-published template) splits a Collection list into pages, the entry holds that list's
+Where the design drawing an entry (its published own design, else the published alternate
+template it picked, else its collection's published default) splits a Collection list into pages, the entry holds that list's
 later pages beside its address, as a page does: `/blog/hello/page/2`,
 `/blog/hello/page/3` and on, as one claim, and the route serves each by drawing the
 entry with that page of the list. `/blog/hello/page/1` redirects to `/blog/hello`,
@@ -752,7 +752,9 @@ its list shows one page, linking to no later page, until the page frees the addr
 then pages without the entry being saved. An entry left waiting for its own address,
 because another document holds it, waits for its later pages as well, and is given both
 together once that document frees the address. Turning Split into pages off, unpublishing the paged design, or
-removing it frees the later pages and keeps the entry's address. Later pages are not
+removing it frees the later pages and keeps the entry's address. Picking another template, or
+publishing, unpublishing or deleting an alternate, settles the later pages of the entries
+that picked it the same way. Later pages are not
 pre-rendered by `createPublicContentPage`; each renders on its first request.
 
 An entry keeps its address while its own design is published, even when its

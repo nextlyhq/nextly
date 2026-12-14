@@ -265,6 +265,30 @@ describe("a saved template", () => {
     expect(NextlyError.isConflict(taken)).toBe(true);
     expect(taken.publicMessage).toContain("(t2)");
 
+    // Nor while the collection it drew has alternates: they would be left
+    // with no default, and the entries' picks of them with them.
+    const alternated = await refusalOf(() =>
+      guardWrite(
+        setup({
+          templatesOf: async collection =>
+            collection === "old-posts"
+              ? [
+                  { id: "t1", title: "Post page", isDefault: true },
+                  { id: "a1", title: "Post page · Featured", isDefault: false },
+                ]
+              : [],
+        }),
+        {
+          operation: "update",
+          data: { collection: "posts" },
+          originalData: { id: "t1", collection: "old-posts" },
+        }
+      )
+    );
+    expect(messagesOf(alternated)).toEqual([
+      'The collection "old-posts" has other templates beside this one. Delete them before pointing this template at another collection.',
+    ]);
+
     // And it may not be pointed at one that cannot have a template.
     const refused = await refusalOf(() =>
       guardWrite(setup(), {

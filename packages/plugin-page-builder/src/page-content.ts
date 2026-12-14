@@ -170,6 +170,14 @@ export interface PageBuilderContentProvider {
       id: string,
       locale: string | undefined
     ) => Promise<PageBuilderContentTemplate | null>;
+    /**
+     * The collections besides the templates whose writes change what
+     * `readFor` answers: where entries' picks are kept, so a pick refreshes
+     * the entry's cached page.
+     *
+     * @experimental Settles when collection templates ship.
+     */
+    readonly readForCollections: readonly string[];
   };
 }
 
@@ -307,6 +315,7 @@ export function pageBuilderContent(
     ),
     templates: {
       collection: templates,
+      readForCollections: [picks],
       read: async (collection, locale) => {
         const { items } = await (
           await nextly()

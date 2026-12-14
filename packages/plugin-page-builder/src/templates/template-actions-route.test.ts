@@ -188,6 +188,15 @@ describe("pick-entry-template", () => {
     expect(answer.item.refusals).toEqual([
       'That is not one of the templates of "posts". Pick one of its templates, or its default.',
     ]);
+    // Named back as asked, never as stored: the caller may edit the entry,
+    // not read the template it named.
+    expect(answer.item.template).toEqual({
+      id: "e1",
+      title: "",
+      collection: "posts",
+      entry: "p1",
+      status: "draft",
+    });
     const refused = await runTemplateAction(ctx, pick("e1"), setup).catch(
       (error: unknown) => error
     );

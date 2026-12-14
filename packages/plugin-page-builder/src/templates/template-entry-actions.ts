@@ -97,19 +97,22 @@ export async function pickEntryTemplate(
           { id: { equals: action.template } },
           "all"
         );
-  const asked: TemplateSummary = summaryOf(picked, {
-    ...(action.template === null ? {} : { id: action.template }),
-    title: "",
-    collection: action.collection,
-    entry: action.entry,
-    status: "draft",
-  });
   const refusal =
     action.template !== null &&
     (picked === null ||
       picked[TEMPLATE_ALTERNATE_OF_FIELD] !== action.collection)
       ? notAnAlternate(action.collection)
       : null;
+  const bare: TemplateSummary = {
+    ...(action.template === null ? {} : { id: action.template }),
+    title: "",
+    collection: action.collection,
+    entry: action.entry,
+    status: "draft",
+  };
+  // A template that is none of the collection's is named back as asked,
+  // never as stored: the caller may edit this entry, not read any template.
+  const asked = refusal === null ? summaryOf(picked, bare) : bare;
   if (refusal !== null) {
     if (!dryRun) throw refusal;
     return dryRunAnswer(
@@ -194,6 +197,12 @@ export async function makeEntryDesignATemplate(
     ],
     { anyEntry: true }
   );
+  // The entry's pick changes with it, so this entry's own update gate too.
+  if (!(await mayPickFor(ctx, action.collection, action.entry))) {
+    throw NextlyError.forbidden({
+      logContext: { reason: "make-template-not-granted" },
+    });
+  }
   const title = await designTitle(ctx, action);
   const { held, id } = await heldDesign(templates, action);
   const asked: TemplateSummary = {

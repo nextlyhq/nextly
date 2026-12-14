@@ -367,7 +367,10 @@ alternate deletes every pick naming it, so those entries are drawn with the defa
 An alternate is a `templates` document whose `collection` is empty and whose
 `alternateOf` names its collection. Its name is its `title`. It has no address of its
 own. The default stays the default: it cannot become an alternate, nor an alternate the
-default.
+default, and a default whose collection has alternates cannot be pointed at another
+collection. One name per collection is checked before each write, not held by the
+database, so two templates written at the same moment under one name can both be kept;
+rename one.
 
 `delete-template` on an alternate answers, in its dry run too, `uses`: how many entries
 picked it, all of which are drawn with the default after the delete. A default is not
