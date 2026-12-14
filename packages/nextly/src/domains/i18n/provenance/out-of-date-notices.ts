@@ -335,6 +335,30 @@ async function peopleToTell(
 }
 
 /**
+ * Who the change left behind, by language, with the changed language's live values their digests
+ * are made of; null where nobody is, or the changed language is not published.
+ */
+async function translatorsBehind(
+  change: TranslationChange,
+  overview: () => Promise<TranslationOverview>
+): Promise<{
+  behind: BehindByLanguage;
+  sources: Map<string, SourceValue>;
+} | null> {
+  const adapter = container.get<DrizzleAdapter>("adapter");
+  const records = await outOfDateRecordsOf(
+    adapter.getDrizzle<never>(),
+    adapter.dialect,
+    change.document
+  );
+  const behind = translatorsByLanguage(change, records);
+  if (behind.size === 0 || !changeIsPublished(change, await overview())) {
+    return null;
+  }
+  return { behind, sources: await sourceValuesOf(adapter, change) };
+}
+
+/**
  * Give each translator of a language the change left behind their item, where their account is
  * active and they may still update that language of the document, as their own save would be
  * judged, and only once the changed language is published. The person who made the change is not
@@ -345,17 +369,9 @@ async function tellTranslators(
   change: TranslationChange,
   overview: () => Promise<TranslationOverview>
 ): Promise<void> {
-  const adapter = container.get<DrizzleAdapter>("adapter");
-  const records = await outOfDateRecordsOf(
-    adapter.getDrizzle<never>(),
-    adapter.dialect,
-    change.document
-  );
-  const behind = translatorsByLanguage(change, records);
-  if (behind.size === 0 || !changeIsPublished(change, await overview())) {
-    return;
-  }
-  const sources = await sourceValuesOf(adapter, change);
+  const found = await translatorsBehind(change, overview);
+  if (found === null) return;
+  const { behind, sources } = found;
   const actor =
     change.changedBy?.type === "user" ? (change.changedBy.id ?? null) : null;
   for (const [locale, people] of behind) {
@@ -367,26 +383,37 @@ async function tellTranslators(
     )) {
       if (userId === actor) continue;
       try {
-        if (!(await mayStillTranslate(userId, change.document, locale))) {
-          continue;
-        }
-        await notices.record({
-          kind: TRANSLATION_OUT_OF_DATE_NOTICE,
-          userId,
-          subjectId: translationSubjectId(change.document, locale),
-          occurrence: TRANSLATION_OUT_OF_DATE_OCCURRENCE,
-          data: {
-            locale,
-            source: change.locale,
-            behind: behindDigest(change, sources, paths),
-          },
-          actor,
-        });
+        await tellOne(notices, change, { userId, locale, actor }, () =>
+          behindDigest(change, sources, paths)
+        );
       } catch (error) {
         logFailure("tell-person", error);
       }
     }
   }
+}
+
+/**
+ * Give one translator their item about one language, where they may still update it, with the
+ * digest of what their text is behind.
+ */
+async function tellOne(
+  notices: NoticesService,
+  change: TranslationChange,
+  to: { userId: string; locale: string; actor: string | null },
+  behind: () => string
+): Promise<void> {
+  if (!(await mayStillTranslate(to.userId, change.document, to.locale))) {
+    return;
+  }
+  await notices.record({
+    kind: TRANSLATION_OUT_OF_DATE_NOTICE,
+    userId: to.userId,
+    subjectId: translationSubjectId(change.document, to.locale),
+    occurrence: TRANSLATION_OUT_OF_DATE_OCCURRENCE,
+    data: { locale: to.locale, source: change.locale, behind: behind() },
+    actor: to.actor,
+  });
 }
 
 /**
