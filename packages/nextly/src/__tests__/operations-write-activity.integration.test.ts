@@ -764,6 +764,10 @@ const LEDGER: Record<string, Entry> = {
     "personal",
     "Pins, the widget layout and the setup card are the person's own view."
   ),
+  "mePreferences.*": exempt(
+    "personal",
+    "Folded groups, the last list opened and the editor panel are the person's own view."
+  ),
   "documentLock.*": exempt(
     "transient",
     "An advisory claim on a document that lapses on its own and refuses no write."

@@ -169,6 +169,29 @@ function parseMeRoutes(
     };
   }
 
+  // GET or PATCH /api/me/preferences → the signed-in person's own interface
+  // preferences. Its handler signs the person in, refuses an API key and
+  // reads its own body. Nothing may follow, as for capabilities.
+  if (
+    subresource === "preferences" &&
+    !hasMoreSegments &&
+    (httpMethod === "GET" || httpMethod === "PATCH")
+  ) {
+    return httpMethod === "GET"
+      ? {
+          service: "mePreferences",
+          operation: "single",
+          method: "getMyPreferences",
+          routeParams,
+        }
+      : {
+          service: "mePreferences",
+          operation: "update",
+          method: "patchMyPreferences",
+          routeParams,
+        };
+  }
+
   // Sub-resource routes that don't match above → not found
   if (subresource) {
     return null;

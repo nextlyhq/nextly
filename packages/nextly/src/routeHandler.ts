@@ -483,6 +483,8 @@ export const DIRECT_DISPATCH_SERVICES: ReadonlySet<string> = new Set<string>([
   "scheduledWork",
   "activityLogRead",
   "rolesScreen",
+  // The signed-in person's own preferences (`/api/me/preferences`).
+  "mePreferences",
   // The Email hub's Activity reads (`/api/email-deliveries`).
   "email",
 ]);
@@ -2014,6 +2016,16 @@ async function serveServiceRequest(
       : getRolesScreen(req);
   }
 
+  // ==================== MY PREFERENCES DIRECT DISPATCH ====================
+  // The handler signs the person in and refuses an API key itself, and the
+  // change reads its own bounded body, so it intercepts before `req.text()`
+  // and before the `/me` routes' gate, as the roles screen does.
+  if (service === "mePreferences") {
+    return method === "patchMyPreferences"
+      ? patchMyPreferences(req)
+      : getMyPreferences(req);
+  }
+
   // ==================== AUTHENTICATION & AUTHORIZATION ====================
   // Check if endpoint is public
   const isPublic = isPublicEndpoint(service, method);
@@ -2994,9 +3006,6 @@ async function handleGet(req: Request, params: string[]): Promise<Response> {
   ) {
     return withinBuiltInLimit(() => getContentMenu(req));
   }
-  if (isMyPreferencesPath(params)) {
-    return withinBuiltInLimit(() => getMyPreferences(req));
-  }
   if (params[0] === "admin-meta") {
     return withinBuiltInLimit(() => handleAdminMetaRequest());
   }
@@ -3007,17 +3016,6 @@ async function handleGet(req: Request, params: string[]): Promise<Response> {
     return withinBuiltInLimit(() => widgetPreviewsRead(req));
   }
   return handleServiceRequest(req, params, "GET");
-}
-
-/**
- * Whether the path is exactly `/me/preferences`, the signed-in person's own
- * preferences. Answered by its own handler, which signs the person in and
- * refuses an API key itself, before the `/me` routes' parser.
- */
-function isMyPreferencesPath(params: string[]): boolean {
-  return (
-    params.length === 2 && params[0] === "me" && params[1] === "preferences"
-  );
 }
 
 /**
@@ -3099,9 +3097,6 @@ async function handlePut(req: Request, params: string[]) {
 async function handlePatch(req: Request, params: string[]) {
   if (params[0] === "admin-meta" && params[1] === "sidebar-groups") {
     return withinBuiltInLimit(() => handleAdminMetaSidebarGroups(req));
-  }
-  if (isMyPreferencesPath(params)) {
-    return withinBuiltInLimit(() => patchMyPreferences(req));
   }
   return handleServiceRequest(req, params, "PATCH");
 }
