@@ -10,81 +10,28 @@
  * colour. A person who may adopt is offered it in the banner's action place
  * (`action`), which adopting fills.
  *
+ * Only the question is in the shell every page shares (`useHeldSite`). The
+ * banner itself, its words and the reading of the answer
+ * (`HeldBannerView.tsx`) are fetched once the server says the site is held,
+ * since most sites never are. A fetch that fails is said in the console and
+ * tried again the next time the answer is counted, each minute, as an answer
+ * that could not be read draws no banner until it can.
+ *
  * @module components/features/environments/HeldBanner
  */
 
 import type React from "react";
+import { useEffect, useState, type ComponentType } from "react";
 
-import { OctagonAlert } from "@admin/components/icons";
+import { retryableModule } from "@admin/lib/retryable-module";
 
-import type { HeldWords } from "./held-words";
-import { useHeldSite, type HeldBannerModel } from "./useHeldSite";
+import type { HeldBannerBodyProps } from "./HeldBannerView";
+import { useHeldSite } from "./useHeldSite";
 
-/** A sentence, with each setting or command it names shown as code. */
-function Words({ words }: { words: HeldWords }): React.JSX.Element {
-  return (
-    <>
-      {words.map((part, index) =>
-        typeof part === "string" ? (
-          part
-        ) : (
-          // The parts never reorder, so their place is their key.
-          <code key={index} className="font-mono text-[0.92em]">
-            {part.code}
-          </code>
-        )
-      )}
-    </>
-  );
-}
-
-/** The banner as drawn from its model: the part a test renders directly. */
-export function HeldBannerView({
-  model,
-  action,
-}: {
-  model: HeldBannerModel;
-  /** Offered to a person who may adopt: the adopt action. */
-  action?: React.ReactNode;
-}): React.JSX.Element {
-  const offered = model.mayAdopt && action !== undefined ? action : null;
-  return (
-    <div
-      data-held-banner=""
-      className="relative z-[8] flex flex-none items-start gap-3 border-b border-danger-border bg-danger-surface px-4 py-3 text-sm text-foreground lg:px-5"
-    >
-      <OctagonAlert
-        aria-hidden="true"
-        focusable="false"
-        className="mt-0.5 size-[18px] flex-none text-danger-text"
-      />
-      <div className="grid min-w-0 flex-1 gap-[3px]">
-        {/* The warning is the alert; what waits changes as it is counted
-            again, so it is announced politely, on its own, without
-            repeating the warning. */}
-        <div role="alert" className="grid gap-[3px]">
-          <div className="font-semibold tracking-[-0.01em]">{model.title}</div>
-          <div>
-            <Words words={model.sentence} />
-          </div>
-        </div>
-        <div role="status" className="text-[13px] text-muted-foreground">
-          {model.waiting}
-        </div>
-        {model.notes.map(note => (
-          <div key={note} className="text-[13px] text-muted-foreground">
-            {note}
-          </div>
-        ))}
-      </div>
-      {offered !== null && (
-        <div className="flex flex-none flex-wrap items-center gap-2">
-          {offered}
-        </div>
-      )}
-    </div>
-  );
-}
+/** The banner's own code, fetched once the site is held. */
+const heldBannerBody = retryableModule(() =>
+  import("./HeldBannerView").then(m => m.HeldBannerBody)
+);
 
 /**
  * The held banner for the signed-in person: nothing while the site is not
@@ -98,7 +45,34 @@ export function HeldBanner({
   action?: React.ReactNode;
   asked?: boolean;
 }): React.JSX.Element | null {
-  const { data } = useHeldSite(asked);
-  if (!data) return null;
-  return <HeldBannerView model={data} action={action} />;
+  const { data, dataUpdatedAt } = useHeldSite(asked);
+  const held = data !== null && data !== undefined;
+  // A component held in state, so its setter takes it through a function.
+  const [Body, setBody] = useState<ComponentType<HeldBannerBodyProps> | null>(
+    () => heldBannerBody.loaded()
+  );
+
+  // `dataUpdatedAt` moves with each count of the answer, so a fetch that
+  // failed is made again then; once the code has arrived nothing is fetched.
+  useEffect(() => {
+    if (!held || Body !== null) return;
+    let live = true;
+    heldBannerBody.load().then(
+      loaded => {
+        if (live) setBody(() => loaded);
+      },
+      (error: unknown) => {
+        console.error(
+          "[admin] The held banner's code could not be loaded:",
+          error
+        );
+      }
+    );
+    return () => {
+      live = false;
+    };
+  }, [held, dataUpdatedAt, Body]);
+
+  if (!held || Body === null) return null;
+  return <Body answer={data} action={action} />;
 }

@@ -83,7 +83,7 @@ import {
   type ReleaseRunHistory,
 } from "./release-events";
 import { releaseMemberKey } from "./release-member-key";
-import { enqueueReleaseNoticeEmail } from "./release-notice-email";
+import type { enqueueReleaseNoticeEmail } from "./release-notice-email";
 import { RELEASE_OVERDUE_NOTICE } from "./release-overdue-notice";
 import {
   asJson,
@@ -316,6 +316,19 @@ async function existingUsers(
     for (const row of rows) found.add(String(row.id));
   }
   return found;
+}
+
+/**
+ * Queue the email of a notice just recorded on `tx` (`release-notice-email`), loading that module
+ * here rather than at import. It brings the notices' email job and the email queue, which the
+ * request and dispatcher paths that import this repository without recording a notice never run;
+ * a started process has it loaded already, since the job registry registers its job at boot.
+ */
+async function queueReleaseNoticeEmail(
+  ...args: Parameters<typeof enqueueReleaseNoticeEmail>
+): Promise<void> {
+  const email = await import("./release-notice-email");
+  await email.enqueueReleaseNoticeEmail(...args);
 }
 
 /** One release to stop, with the instant the pass planned against. */
@@ -2142,7 +2155,7 @@ export class ReleasesRepository {
       tx
     );
     if (recorded.created && recorded.id !== null) {
-      await enqueueReleaseNoticeEmail(tx, notice.kind, recorded.id, new Date());
+      await queueReleaseNoticeEmail(tx, notice.kind, recorded.id, new Date());
     }
   }
 
@@ -2291,7 +2304,7 @@ export class ReleasesRepository {
         tx
       );
       if (!recorded.created || recorded.id === null) continue;
-      await enqueueReleaseNoticeEmail(tx, kind, recorded.id, new Date());
+      await queueReleaseNoticeEmail(tx, kind, recorded.id, new Date());
       created += 1;
     }
     return created;
