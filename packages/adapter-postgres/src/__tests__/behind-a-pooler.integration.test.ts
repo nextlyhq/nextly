@@ -39,7 +39,9 @@ describe.skipIf(!DIRECT_URL || !POOLER_URL)(
   "connect through a transaction-mode PgBouncer",
   () => {
     const admin = new pg.Client({ connectionString: DIRECT_URL });
-    const pooledUrl = onDatabase(POOLER_URL ?? "", DATABASE);
+    // Read in `beforeAll`, not here: Vitest runs a skipped suite's body while
+    // it collects the file, and an absent URL does not parse.
+    let pooledUrl = "";
     let direct: pg.Client;
     const opened: PostgresAdapter[] = [];
 
@@ -77,6 +79,7 @@ describe.skipIf(!DIRECT_URL || !POOLER_URL)(
     }
 
     beforeAll(async () => {
+      pooledUrl = onDatabase(POOLER_URL ?? "", DATABASE);
       await admin.connect();
       await admin.query(`DROP DATABASE IF EXISTS ${DATABASE} WITH (FORCE)`);
       await admin.query(`CREATE DATABASE ${DATABASE}`);
