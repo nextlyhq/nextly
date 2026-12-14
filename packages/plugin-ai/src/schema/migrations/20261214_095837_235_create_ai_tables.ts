@@ -5,14 +5,13 @@
 import type { PluginMigration } from "@nextlyhq/plugin-sdk/schema";
 
 export default {
-  name: "20261204_091557_028_create_ai_tables",
+  name: "20261214_095837_235_create_ai_tables",
   schemaVersion: 1,
-  checksum: "d68d8d49c80ba31bf896eee4b68519ea9fc1e4ad98b914342fe635e5fe61c863",
+  checksum: "db705d7485a84101829a706946b1e6cb3ba8fd890cdc7200435cc6e85f093c46",
   dialects: {
     postgresql: {
       up: [
         'CREATE TABLE "ai__cache" (\n  "id" text PRIMARY KEY NOT NULL,\n  "cache_key" bpchar(64) NOT NULL,\n  "task_owner" text NOT NULL,\n  "task_name" text NOT NULL,\n  "output" jsonb NOT NULL,\n  "last_used_at" timestamp NOT NULL,\n  "created_at" timestamp NOT NULL DEFAULT now(),\n  "updated_at" timestamp NOT NULL DEFAULT now()\n);\nCREATE UNIQUE INDEX IF NOT EXISTS "uq_ai__cache_cache_key" ON "ai__cache" ("cache_key");\nCREATE INDEX IF NOT EXISTS "idx_ai__cache_task_owner_task_name_09lmtq5" ON "ai__cache" ("task_owner", "task_name");\nCREATE INDEX IF NOT EXISTS "idx_ai__cache_last_used_at" ON "ai__cache" ("last_used_at")',
-        'CREATE TABLE "ai__keys" (\n  "id" text PRIMARY KEY NOT NULL,\n  "provider" text NOT NULL,\n  "encrypted_value" text NOT NULL,\n  "last_four" text NOT NULL,\n  "set_by" text,\n  "set_at" timestamp NOT NULL\n);\nCREATE UNIQUE INDEX IF NOT EXISTS "uq_ai__keys_provider" ON "ai__keys" ("provider")',
         'CREATE TABLE "ai__settings" (\n  "id" text PRIMARY KEY NOT NULL,\n  "key" text NOT NULL,\n  "value" jsonb NOT NULL,\n  "updated_by" text,\n  "created_at" timestamp NOT NULL DEFAULT now(),\n  "updated_at" timestamp NOT NULL DEFAULT now()\n);\nCREATE UNIQUE INDEX IF NOT EXISTS "uq_ai__settings_key" ON "ai__settings" ("key")',
         'CREATE TABLE "ai__suggestions" (\n  "id" text PRIMARY KEY NOT NULL,\n  "collection" text NOT NULL,\n  "entry_id" text NOT NULL,\n  "field" text NOT NULL,\n  "language" text,\n  "proposed_value" jsonb NOT NULL,\n  "content_hash" text NOT NULL,\n  "task_owner" text NOT NULL,\n  "task_name" text NOT NULL,\n  "run_id" text,\n  "state" text NOT NULL,\n  "reviewer_id" text,\n  "reviewed_at" timestamp,\n  "created_at" timestamp NOT NULL DEFAULT now(),\n  "updated_at" timestamp NOT NULL DEFAULT now()\n);\nCREATE INDEX IF NOT EXISTS "idx_ai__suggestions_collection_entry_id_18w0uij" ON "ai__suggestions" ("collection", "entry_id");\nCREATE INDEX IF NOT EXISTS "idx_ai__suggestions_state_created_at_01aqx1a" ON "ai__suggestions" ("state", "created_at")',
         'CREATE TABLE "ai__usage" (\n  "id" text PRIMARY KEY NOT NULL,\n  "at" timestamp NOT NULL,\n  "month" text NOT NULL,\n  "task_owner" text NOT NULL,\n  "task_name" text NOT NULL,\n  "task_version" int4,\n  "provider" text,\n  "model" text,\n  "role" text NOT NULL,\n  "tokens_in" int4 NOT NULL,\n  "tokens_out" int4 NOT NULL,\n  "cost_micro_usd" int8,\n  "person_id" text,\n  "agent_id" text,\n  "started_by" text NOT NULL,\n  "job_id" text,\n  "result" text NOT NULL\n);\nCREATE INDEX IF NOT EXISTS "idx_ai__usage_month_person_id_033ti2y" ON "ai__usage" ("month", "person_id");\nCREATE INDEX IF NOT EXISTS "idx_ai__usage_month_task_owner_task_name_04b02vf" ON "ai__usage" ("month", "task_owner", "task_name");\nCREATE INDEX IF NOT EXISTS "idx_ai__usage_at" ON "ai__usage" ("at")',
@@ -23,14 +22,12 @@ export default {
         'DROP TABLE "ai__usage" CASCADE',
         'DROP TABLE "ai__suggestions" CASCADE',
         'DROP TABLE "ai__settings" CASCADE',
-        'DROP TABLE "ai__keys" CASCADE',
         'DROP TABLE "ai__cache" CASCADE',
       ],
     },
     mysql: {
       up: [
         "CREATE TABLE `ai__cache` (\n  `id` varchar(36) PRIMARY KEY NOT NULL,\n  `cache_key` char(64) NOT NULL,\n  `task_owner` varchar(214) NOT NULL,\n  `task_name` varchar(100) NOT NULL,\n  `output` json NOT NULL,\n  `last_used_at` timestamp NOT NULL,\n  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,\n  `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP\n);\nCREATE UNIQUE INDEX `uq_ai__cache_cache_key` ON `ai__cache` (`cache_key`);\nCREATE INDEX `idx_ai__cache_task_owner_task_name_09lmtq5` ON `ai__cache` (`task_owner`, `task_name`);\nCREATE INDEX `idx_ai__cache_last_used_at` ON `ai__cache` (`last_used_at`)",
-        "CREATE TABLE `ai__keys` (\n  `id` varchar(36) PRIMARY KEY NOT NULL,\n  `provider` varchar(40) NOT NULL,\n  `encrypted_value` text NOT NULL,\n  `last_four` varchar(4) NOT NULL,\n  `set_by` varchar(36),\n  `set_at` timestamp NOT NULL\n);\nCREATE UNIQUE INDEX `uq_ai__keys_provider` ON `ai__keys` (`provider`)",
         "CREATE TABLE `ai__settings` (\n  `id` varchar(36) PRIMARY KEY NOT NULL,\n  `key` varchar(100) NOT NULL,\n  `value` json NOT NULL,\n  `updated_by` varchar(36),\n  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,\n  `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP\n);\nCREATE UNIQUE INDEX `uq_ai__settings_key` ON `ai__settings` (`key`)",
         "CREATE TABLE `ai__suggestions` (\n  `id` varchar(36) PRIMARY KEY NOT NULL,\n  `collection` varchar(100) NOT NULL,\n  `entry_id` varchar(64) NOT NULL,\n  `field` varchar(200) NOT NULL,\n  `language` varchar(35),\n  `proposed_value` json NOT NULL,\n  `content_hash` varchar(64) NOT NULL,\n  `task_owner` varchar(214) NOT NULL,\n  `task_name` varchar(100) NOT NULL,\n  `run_id` varchar(36),\n  `state` varchar(20) NOT NULL,\n  `reviewer_id` varchar(36),\n  `reviewed_at` timestamp,\n  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,\n  `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP\n);\nCREATE INDEX `idx_ai__suggestions_collection_entry_id_18w0uij` ON `ai__suggestions` (`collection`, `entry_id`);\nCREATE INDEX `idx_ai__suggestions_state_created_at_01aqx1a` ON `ai__suggestions` (`state`, `created_at`)",
         "CREATE TABLE `ai__usage` (\n  `id` varchar(36) PRIMARY KEY NOT NULL,\n  `at` timestamp NOT NULL,\n  `month` varchar(7) NOT NULL,\n  `task_owner` varchar(214) NOT NULL,\n  `task_name` varchar(100) NOT NULL,\n  `task_version` int,\n  `provider` varchar(40),\n  `model` varchar(200),\n  `role` varchar(20) NOT NULL,\n  `tokens_in` int NOT NULL,\n  `tokens_out` int NOT NULL,\n  `cost_micro_usd` bigint,\n  `person_id` varchar(36),\n  `agent_id` varchar(64),\n  `started_by` varchar(20) NOT NULL,\n  `job_id` varchar(64),\n  `result` varchar(20) NOT NULL\n);\nCREATE INDEX `idx_ai__usage_month_person_id_033ti2y` ON `ai__usage` (`month`, `person_id`);\nCREATE INDEX `idx_ai__usage_month_task_owner_task_name_04b02vf` ON `ai__usage` (`month`, `task_owner`, `task_name`);\nCREATE INDEX `idx_ai__usage_at` ON `ai__usage` (`at`)",
@@ -41,14 +38,12 @@ export default {
         "DROP TABLE `ai__usage`",
         "DROP TABLE `ai__suggestions`",
         "DROP TABLE `ai__settings`",
-        "DROP TABLE `ai__keys`",
         "DROP TABLE `ai__cache`",
       ],
     },
     sqlite: {
       up: [
         'CREATE TABLE "ai__cache" (\n  "id" text PRIMARY KEY NOT NULL,\n  "cache_key" text NOT NULL,\n  "task_owner" text NOT NULL,\n  "task_name" text NOT NULL,\n  "output" text NOT NULL,\n  "last_used_at" integer NOT NULL,\n  "created_at" integer NOT NULL DEFAULT (strftime(\'%s\', \'now\')),\n  "updated_at" integer NOT NULL DEFAULT (strftime(\'%s\', \'now\'))\n);\nCREATE UNIQUE INDEX IF NOT EXISTS "uq_ai__cache_cache_key" ON "ai__cache" ("cache_key");\nCREATE INDEX IF NOT EXISTS "idx_ai__cache_task_owner_task_name_09lmtq5" ON "ai__cache" ("task_owner", "task_name");\nCREATE INDEX IF NOT EXISTS "idx_ai__cache_last_used_at" ON "ai__cache" ("last_used_at")',
-        'CREATE TABLE "ai__keys" (\n  "id" text PRIMARY KEY NOT NULL,\n  "provider" text NOT NULL,\n  "encrypted_value" text NOT NULL,\n  "last_four" text NOT NULL,\n  "set_by" text,\n  "set_at" integer NOT NULL\n);\nCREATE UNIQUE INDEX IF NOT EXISTS "uq_ai__keys_provider" ON "ai__keys" ("provider")',
         'CREATE TABLE "ai__settings" (\n  "id" text PRIMARY KEY NOT NULL,\n  "key" text NOT NULL,\n  "value" text NOT NULL,\n  "updated_by" text,\n  "created_at" integer NOT NULL DEFAULT (strftime(\'%s\', \'now\')),\n  "updated_at" integer NOT NULL DEFAULT (strftime(\'%s\', \'now\'))\n);\nCREATE UNIQUE INDEX IF NOT EXISTS "uq_ai__settings_key" ON "ai__settings" ("key")',
         'CREATE TABLE "ai__suggestions" (\n  "id" text PRIMARY KEY NOT NULL,\n  "collection" text NOT NULL,\n  "entry_id" text NOT NULL,\n  "field" text NOT NULL,\n  "language" text,\n  "proposed_value" text NOT NULL,\n  "content_hash" text NOT NULL,\n  "task_owner" text NOT NULL,\n  "task_name" text NOT NULL,\n  "run_id" text,\n  "state" text NOT NULL,\n  "reviewer_id" text,\n  "reviewed_at" integer,\n  "created_at" integer NOT NULL DEFAULT (strftime(\'%s\', \'now\')),\n  "updated_at" integer NOT NULL DEFAULT (strftime(\'%s\', \'now\'))\n);\nCREATE INDEX IF NOT EXISTS "idx_ai__suggestions_collection_entry_id_18w0uij" ON "ai__suggestions" ("collection", "entry_id");\nCREATE INDEX IF NOT EXISTS "idx_ai__suggestions_state_created_at_01aqx1a" ON "ai__suggestions" ("state", "created_at")',
         'CREATE TABLE "ai__usage" (\n  "id" text PRIMARY KEY NOT NULL,\n  "at" integer NOT NULL,\n  "month" text NOT NULL,\n  "task_owner" text NOT NULL,\n  "task_name" text NOT NULL,\n  "task_version" integer,\n  "provider" text,\n  "model" text,\n  "role" text NOT NULL,\n  "tokens_in" integer NOT NULL,\n  "tokens_out" integer NOT NULL,\n  "cost_micro_usd" integer,\n  "person_id" text,\n  "agent_id" text,\n  "started_by" text NOT NULL,\n  "job_id" text,\n  "result" text NOT NULL\n);\nCREATE INDEX IF NOT EXISTS "idx_ai__usage_month_person_id_033ti2y" ON "ai__usage" ("month", "person_id");\nCREATE INDEX IF NOT EXISTS "idx_ai__usage_month_task_owner_task_name_04b02vf" ON "ai__usage" ("month", "task_owner", "task_name");\nCREATE INDEX IF NOT EXISTS "idx_ai__usage_at" ON "ai__usage" ("at")',
@@ -59,7 +54,6 @@ export default {
         'DROP TABLE "ai__usage"',
         'DROP TABLE "ai__suggestions"',
         'DROP TABLE "ai__settings"',
-        'DROP TABLE "ai__keys"',
         'DROP TABLE "ai__cache"',
       ],
     },
@@ -108,51 +102,6 @@ export default {
             {
               name: "uq_ai__settings_key",
               columns: ["key"],
-              unique: true,
-            },
-          ],
-          foreignKeys: [],
-          checks: [],
-        },
-        {
-          name: "ai__keys",
-          columns: [
-            {
-              name: "id",
-              type: "text",
-              nullable: false,
-              primaryKey: true,
-            },
-            {
-              name: "provider",
-              type: "text",
-              nullable: false,
-            },
-            {
-              name: "encrypted_value",
-              type: "text",
-              nullable: false,
-            },
-            {
-              name: "last_four",
-              type: "text",
-              nullable: false,
-            },
-            {
-              name: "set_by",
-              type: "text",
-              nullable: true,
-            },
-            {
-              name: "set_at",
-              type: "timestamp",
-              nullable: false,
-            },
-          ],
-          indexes: [
-            {
-              name: "uq_ai__keys_provider",
-              columns: ["provider"],
               unique: true,
             },
           ],
@@ -561,51 +510,6 @@ export default {
           checks: [],
         },
         {
-          name: "ai__keys",
-          columns: [
-            {
-              name: "id",
-              type: "varchar(36)",
-              nullable: false,
-              primaryKey: true,
-            },
-            {
-              name: "provider",
-              type: "varchar(40)",
-              nullable: false,
-            },
-            {
-              name: "encrypted_value",
-              type: "text",
-              nullable: false,
-            },
-            {
-              name: "last_four",
-              type: "varchar(4)",
-              nullable: false,
-            },
-            {
-              name: "set_by",
-              type: "varchar(36)",
-              nullable: true,
-            },
-            {
-              name: "set_at",
-              type: "timestamp",
-              nullable: false,
-            },
-          ],
-          indexes: [
-            {
-              name: "uq_ai__keys_provider",
-              columns: ["provider"],
-              unique: true,
-            },
-          ],
-          foreignKeys: [],
-          checks: [],
-        },
-        {
           name: "ai__usage",
           columns: [
             {
@@ -999,51 +903,6 @@ export default {
             {
               name: "uq_ai__settings_key",
               columns: ["key"],
-              unique: true,
-            },
-          ],
-          foreignKeys: [],
-          checks: [],
-        },
-        {
-          name: "ai__keys",
-          columns: [
-            {
-              name: "id",
-              type: "text",
-              nullable: false,
-              primaryKey: true,
-            },
-            {
-              name: "provider",
-              type: "text",
-              nullable: false,
-            },
-            {
-              name: "encrypted_value",
-              type: "text",
-              nullable: false,
-            },
-            {
-              name: "last_four",
-              type: "text",
-              nullable: false,
-            },
-            {
-              name: "set_by",
-              type: "text",
-              nullable: true,
-            },
-            {
-              name: "set_at",
-              type: "integer",
-              nullable: false,
-            },
-          ],
-          indexes: [
-            {
-              name: "uq_ai__keys_provider",
-              columns: ["provider"],
               unique: true,
             },
           ],

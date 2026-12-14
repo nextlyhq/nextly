@@ -9,6 +9,8 @@ import type { AddressInfo } from "node:net";
 /** One request a stub model server received. */
 export interface StubRequest {
   path: string;
+  /** The `Authorization` header, which carries the provider's key. */
+  authorization: string | undefined;
   body: { model?: string; messages?: unknown };
 }
 
@@ -61,7 +63,11 @@ export async function startStubModelServer(
   ) => {
     void bodyOf(request).then(text => {
       const body = JSON.parse(text || "{}") as StubRequest["body"];
-      requests.push({ path: request.url ?? "", body });
+      requests.push({
+        path: request.url ?? "",
+        authorization: request.headers.authorization,
+        body,
+      });
       response.setHeader("content-type", "application/json");
       response.end(
         JSON.stringify({

@@ -28,7 +28,7 @@ import { z } from "zod";
 import { ai, type AIOptions } from "./index";
 import { aiPlugin } from "./plugin";
 import { directRunner } from "./provider";
-import { keys, settings } from "./schema/tables";
+import { settings } from "./schema/tables";
 import {
   installNetworkGuard,
   startStubModelServer,
@@ -558,31 +558,75 @@ describe.each(getConfiguredTestDialects())(
     );
 
     it(
-      "stores a sealed provider key of a real key's length in its keys table",
+      "keeps no provider key in the database: a run carries the key from the environment alone",
       async () => {
-        // A provider key sealed for storage is longer than the key: about 60
-        // characters of envelope plus four thirds of the key, so a 164-character
-        // OpenAI project key seals to about 280. This stores well past that, and
-        // reads it back whole.
-        const sealed = `v2:k1:${"A".repeat(1_000)}`;
-        let ctx: PluginContext | undefined;
-        const site = await boot(dialect, [
-          capturing(ai(oneStubProvider("http://localhost:9/v1")), started => {
-            ctx = started;
-          }),
-        ]);
+        const server = await startStubModelServer({ alt: "A red bicycle." });
+        const options = {
+          providers: [
+            {
+              kind: "openai-compatible" as const,
+              id: "stub",
+              baseURL: server.baseURL,
+              apiKeyEnv: "AI_STUB_KEY",
+            },
+          ],
+          roles: { fast: { provider: "stub", model: "small" } },
+        };
         try {
-          if (ctx === undefined) throw new Error("the package never started");
-          await ctx.db.insert(keys, {
-            provider: "openai",
-            encryptedValue: sealed,
-            lastFour: "abcd",
-            setAt: new Date(),
-          });
-          const stored = await ctx.db.select(keys).first();
-          expect(stored?.encryptedValue).toBe(sealed);
+          vi.stubEnv("AI_STUB_KEY", "sk-from-the-environment");
+          const site = await boot(dialect, [
+            mediaTasks(),
+            aiPlugin(options, directRunner),
+          ]);
+          try {
+            // No table to keep a key in: the package's tables are the five it
+            // declares, and none of them is one.
+            expect(await site.adapter.tableExists("ai__keys")).toBe(false);
+            expect(await site.adapter.tableExists("ai__settings")).toBe(true);
+
+            await site.nextly.ai.run({
+              ...trusted,
+              task: { owner: "@test/media", name: "alt-text" },
+              input: { image: "red-bicycle.jpg" },
+            });
+            expect(server.requests.map(r => r.authorization)).toEqual([
+              "Bearer sk-from-the-environment",
+            ]);
+          } finally {
+            await site.destroy();
+          }
+
+          // The control: with the variable unset, the run is refused naming
+          // it, and nothing reaches the provider; no other place holds a key.
+          vi.stubEnv("AI_STUB_KEY", undefined);
+          const unset = await boot(dialect, [
+            mediaTasks(),
+            aiPlugin(options, directRunner),
+          ]);
+          try {
+            const refused = await unset.nextly.ai
+              .run({
+                ...trusted,
+                task: { owner: "@test/media", name: "alt-text" },
+                input: { image: "red-bicycle.jpg" },
+              })
+              .then(
+                () => undefined,
+                (error: unknown) => error
+              );
+            expect(
+              NextlyError.is(refused) ? refused.logContext : undefined
+            ).toMatchObject({
+              reason: "ai-provider-key-missing",
+              variable: "AI_STUB_KEY",
+            });
+            expect(server.requests).toHaveLength(1);
+          } finally {
+            await unset.destroy();
+          }
         } finally {
-          await site.destroy();
+          vi.unstubAllEnvs();
+          await server.close();
         }
       },
       SLOW

@@ -6,7 +6,7 @@ import {
 } from "@nextlyhq/plugin-sdk/schema";
 
 /**
- * The prefix of the package's tables: `ai__settings`, `ai__keys` and the rest.
+ * The prefix of the package's tables: `ai__settings`, `ai__usage` and the rest.
  * They are the package's own and arrive through `nextly migrate` when it is
  * added; removing the package keeps them and their rows.
  */
@@ -61,37 +61,6 @@ export const settings: TableDefinition<"settings", SettingsColumns> =
     },
     { indexes: [{ columns: ["key"], unique: true }] }
   );
-
-type KeysColumns = Id & {
-  readonly provider: ColumnBuilder<string, false, false>;
-  readonly encryptedValue: ColumnBuilder<string, false, false>;
-  readonly lastFour: ColumnBuilder<string, false, false>;
-  readonly setBy: ColumnBuilder<string, true, false>;
-  readonly setAt: ColumnBuilder<Date, false, false>;
-};
-
-/**
- * Provider keys an owner saves in the AI settings rather than the environment:
- * the key encrypted under the site's secret, its last four characters (all
- * that is ever shown again), who set it and when. One per provider.
- */
-export const keys: TableDefinition<"keys", KeysColumns> = defineTable<
-  "keys",
-  KeysColumns
->(
-  "keys",
-  {
-    id: col.id(),
-    provider: col.varchar(PROVIDER_ID),
-    // Unbounded: a sealed key is longer than the key, about 280 characters
-    // for a 164-character key today, and `text` is `varchar(255)` on MySQL.
-    encryptedValue: col.longText(),
-    lastFour: col.varchar(4),
-    setBy: col.varchar(PERSON_ID, { nullable: true }),
-    setAt: col.timestamp(),
-  },
-  { indexes: [{ columns: ["provider"], unique: true }] }
-);
 
 type UsageColumns = Id & {
   readonly at: ColumnBuilder<Date, false, false>;
@@ -295,7 +264,6 @@ export const cache: TableDefinition<"cache", CacheColumns> = defineTable<
 /** Every table the package owns, in the order a migration creates them. */
 export const AI_TABLES: readonly TableDefinition[] = [
   settings,
-  keys,
   usage,
   usageMonthly,
   suggestions,

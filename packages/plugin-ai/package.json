@@ -41,7 +41,6 @@
     },
     "tables": [
       "settings",
-      "keys",
       "usage",
       "usage_monthly",
       "suggestions",
