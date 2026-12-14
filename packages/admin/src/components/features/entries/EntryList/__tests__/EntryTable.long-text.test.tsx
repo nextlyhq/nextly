@@ -125,6 +125,15 @@ describe("a long text cell", () => {
   });
 });
 
+describe("a short text cell", () => {
+  it("holds its whole text in its tooltip too, since wide letters can be cut sooner", () => {
+    // Seventy capitals are wider than seventy zeros, the 80ch cap's measure.
+    const summary = "W".repeat(70);
+    const rows = table([{ id: "p1", title: "Home", slug: "home", summary }]);
+    expect(rows.getByText(summary).getAttribute("title")).toBe(summary);
+  });
+});
+
 describe("a capped cell's tooltip", () => {
   it("follows the title drawn, when the title changes", () => {
     const rows = table([{ id: "p1", title: "Home", slug: "home" }]);

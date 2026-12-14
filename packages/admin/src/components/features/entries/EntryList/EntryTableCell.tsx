@@ -138,22 +138,35 @@ function getRelationshipLabel(value: unknown): string {
 // Cell Renderer Components
 // ============================================================================
 
-/** Past this many characters a text value may be cut, and gets a tooltip. */
-const TEXT_CELL_LENGTH = 80;
+/**
+ * The field types a list draws as one line of text (`TextCell`). The one
+ * answer to "is this cell text": the cell below draws by it, and the list
+ * caps a title or address column only where it holds.
+ */
+const TEXT_CELL_FIELD_TYPES: ReadonlySet<string> = new Set([
+  "text",
+  "textarea",
+  "email",
+  "password",
+]);
+
+/** Whether a list draws a field of `fieldType` as one line of text. */
+export function drawsAsText(fieldType: string): boolean {
+  return TEXT_CELL_FIELD_TYPES.has(fieldType);
+}
 
 /**
  * A text value, drawn whole and cut by the browser with "…" at about 80
- * characters, or sooner where its column is capped; past that length the
- * whole of it is in the tooltip. Drawn whole, so a capped column around it
- * (the title) reads the whole text for its own tooltip.
+ * characters, or sooner where its column is capped. The whole of it is
+ * always in the tooltip: how many characters fit depends on how wide they
+ * are, so a count can't tell where the browser will cut. Drawn whole, so a
+ * capped column around it (the title) reads the whole text for its own
+ * tooltip.
  */
 function TextCell({ value }: { value: string }) {
   const text = String(value);
   return (
-    <span
-      title={text.length > TEXT_CELL_LENGTH ? text : undefined}
-      className="block max-w-[80ch] truncate"
-    >
+    <span title={text} className="block max-w-[80ch] truncate">
       {text}
     </span>
   );
@@ -451,16 +464,12 @@ export function EntryTableCell({
 
   // Cast to string to allow legacy "string" type which isn't in the FieldConfig union
   const fieldType = field.type as string;
+  // Text-based fields, by the one list of them.
+  if (drawsAsText(fieldType)) {
+    // eslint-disable-next-line @typescript-eslint/no-base-to-string
+    return renderContent(<TextCell value={String(value)} />);
+  }
   switch (fieldType) {
-    // Text-based fields
-    case "text":
-    case "textarea":
-    case "email":
-    case "password": {
-      // eslint-disable-next-line @typescript-eslint/no-base-to-string
-      return renderContent(<TextCell value={String(value)} />);
-    }
-
     case "code": {
       // Monospace for technical fields
       // eslint-disable-next-line @typescript-eslint/no-base-to-string

@@ -68,6 +68,7 @@ import {
 } from "@admin/lib/plugins/action-holds";
 
 import { BulkActionBar } from "./BulkActionBar";
+import { drawsAsText } from "./EntryTableCell";
 import {
   buildEntryColumns,
   getEntryTitleField,
@@ -332,23 +333,15 @@ function CappedText({
 }
 
 /**
- * The field types a list draws as a line of text. A title or address column
- * of another type (a checkbox, chips, an image) is left as it is: a capped
- * box would clip what it draws and move a centred checkbox, and its tooltip
+ * Whether a column's cells are a line of text, which a cap can cut: as the
+ * list's cell draws its field (`drawsAsText`). A title or address column of
+ * another type (a checkbox, chips, an image) is left as it is: a capped box
+ * would clip what it draws and move a centred checkbox, and its tooltip
  * would read nothing useful. The built-in title and address columns name no
  * field type: they are text.
  */
-const TEXT_FIELD_TYPES: ReadonlySet<string> = new Set([
-  "text",
-  "textarea",
-  "email",
-]);
-
-/** Whether a column's cells are a line of text, which a cap can cut. */
 function drawsText(column: NextlyColumn<Record<string, unknown>>): boolean {
-  return (
-    column.fieldType === undefined || TEXT_FIELD_TYPES.has(column.fieldType)
-  );
+  return column.fieldType === undefined || drawsAsText(column.fieldType);
 }
 
 /**
