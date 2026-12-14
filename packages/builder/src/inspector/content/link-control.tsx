@@ -1082,7 +1082,12 @@ function OptionGroupList({
 }): React.JSX.Element {
   return (
     <li role="presentation">
-      <span id={id} className="nx-vars__group-name nx-link-pick__heading">
+      {/* The collection's name as the site named it, never set in the
+          capitals of the picker's own labels. */}
+      <span
+        id={id}
+        className="nx-vars__group-name nx-vars__group-name--typed nx-link-pick__heading"
+      >
         {group.name}
       </span>
       <ul role="group" aria-labelledby={id} className="nx-link-pick__group">
