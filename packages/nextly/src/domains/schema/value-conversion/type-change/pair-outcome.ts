@@ -265,25 +265,36 @@ function outcomeOver(
     ({ value }) => judgeValue(from, from, value).outcome === "kept"
   );
   if (held.length === 0) return "may-lose";
-  let converts = false;
-  let lost = false;
-  for (const { value, stored } of held) {
-    const verdict = judgeValue(from, to, value);
-    if (verdict.outcome === "lost" || verdict.outcome === "blocked") {
-      lost = true;
-    } else if (
-      read !== undefined &&
-      stored !== undefined &&
-      verdict.readsAs !== undefined &&
-      !read.value(stored, verdict.readsAs, verdict.outcome)
-    ) {
-      lost = true;
-    } else if (verdict.outcome === "changed") {
-      converts = true;
-    }
+  // Every held value is judged, then the pair takes the worst mark any of them earns.
+  const marks = held.map(one => markOfValue(from, to, one, read));
+  if (marks.includes("may-lose")) return "may-lose";
+  return marks.includes("converts") ? "converts" : "keeps";
+}
+
+/**
+ * The mark of one value `from` holds, on becoming `to`: may-lose where the rules lose or block it,
+ * or, with `read`, where its stored writing is not what `to` reads it as; converts where they change
+ * it; keeps otherwise. Kept apart from `outcomeOver` so one value's judgement reads on its own.
+ */
+function markOfValue(
+  from: FieldTypeOnDialect,
+  to: FieldTypeOnDialect,
+  { value, stored }: { value: OldValue; stored?: string },
+  read?: StoredAsRead
+): PairOutcome {
+  const verdict = judgeValue(from, to, value);
+  if (verdict.outcome === "lost" || verdict.outcome === "blocked") {
+    return "may-lose";
   }
-  if (lost) return "may-lose";
-  return converts ? "converts" : "keeps";
+  if (
+    read !== undefined &&
+    stored !== undefined &&
+    verdict.readsAs !== undefined &&
+    !read.value(stored, verdict.readsAs, verdict.outcome)
+  ) {
+    return "may-lose";
+  }
+  return verdict.outcome === "changed" ? "converts" : "keeps";
 }
 
 /**
@@ -305,11 +316,15 @@ function asHeldInJson(value: OldValue): unknown {
     case "json":
     case "document":
       return value.value;
-    case "list": {
-      const items = value.items.map(asHeldInJson);
-      return items.includes(undefined) ? undefined : items;
-    }
+    case "list":
+      return listAsHeldInJson(value.items);
     default:
       return undefined;
   }
+}
+
+/** A list as a container's JSON would hold it: each item as held, or none where any item is not. */
+function listAsHeldInJson(values: readonly OldValue[]): unknown {
+  const items = values.map(asHeldInJson);
+  return items.includes(undefined) ? undefined : items;
 }
