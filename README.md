@@ -165,7 +165,7 @@ Nextly has a plugin SDK, in alpha: pin exact versions. The Visual Page Builder i
 
 | Tool       | Minimum                                                                                                        |
 | ---------- | -------------------------------------------------------------------------------------------------------------- |
-| Node.js    | 22.12+ or 24+ (not 23; Node 24 LTS recommended)                                                                |
+| Node.js    | `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0` (not 23 or 25; Node 24 LTS recommended)                                 |
 | pnpm       | 9+ recommended; npm, yarn, and bun also supported                                                              |
 | Next.js    | [Supported versions](https://nextlyhq.com/docs/getting-started/installation#requirements), App Router required |
 | React      | [Supported versions](https://nextlyhq.com/docs/getting-started/installation#requirements)                      |
