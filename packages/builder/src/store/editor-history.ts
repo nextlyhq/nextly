@@ -16,6 +16,12 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import type { BuilderOp } from "../op-vocabulary";
 
 import {
+  joinedSince,
+  markOf,
+  type JoinedSteps,
+  type StepsMark,
+} from "./joined-steps";
+import {
   joinsTyping,
   typingEpoch,
   typingRunNow,
@@ -120,6 +126,11 @@ export function useHistoryStacks(seed?: HistorySeed): {
   clear: () => void;
   /** What a later mount may start from (`KeptHistory`), as it stands now. */
   keep: () => KeptHistory;
+  /**
+   * Mark the history, and join the steps since a mark into one
+   * (`joined-steps.ts`).
+   */
+  steps: JoinedSteps;
 } {
   // Started from `seed` where an earlier mount kept one, else empty. Read on
   // the first render only, as every initial value is.
@@ -290,7 +301,7 @@ export function useHistoryStacks(seed?: HistorySeed): {
   );
   // The ones that read or reset the stacks without replaying anything, made
   // together: each reads only the refs and `sync`, so all keep one identity.
-  const { clear, withdrawTyping, keep } = useMemo(
+  const { clear, withdrawTyping, keep, steps } = useMemo(
     () => ({
       clear: () => {
         generation.current += 1;
@@ -313,6 +324,23 @@ export function useHistoryStacks(seed?: HistorySeed): {
         redo: redoStack.current.filter(isDocumentEntry),
         forgotten: forgotten.current,
       }),
+      steps: {
+        mark: () => markOf(undoStack.current, forgotten.current),
+        joinSince: (mark: StepsMark) => {
+          const joined = joinedSince(
+            undoStack.current,
+            mark,
+            forgotten.current
+          );
+          if (joined === undefined) return false;
+          undoStack.current = joined;
+          // The newest step is now the joined one, which a later write of a
+          // run of typing begun inside it must not widen as its own.
+          typing.current = null;
+          sync();
+          return true;
+        },
+      },
     }),
     [sync]
   );
@@ -326,6 +354,7 @@ export function useHistoryStacks(seed?: HistorySeed): {
     settle,
     clear,
     keep,
+    steps,
   };
 }
 

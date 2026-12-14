@@ -69,20 +69,22 @@ export async function readCatchAllAddress(
  * Set the site's catch-all address, or remove it with null or an empty
  * value, on `executor` where given (a transaction's own handle, so the
  * change commits with whatever else the transaction records). Surrounding
- * whitespace is dropped.
+ * whitespace is dropped. A removal keeps the row, holding nothing, which
+ * reads as no address: the row is what a change locks to take its turn, so
+ * it never goes once made.
  *
  * @returns The address now set, or null for none
  * @throws NextlyError (validation) when the value is not one mailbox
  * @experimental
  */
 export async function setCatchAllAddress(
-  meta: Pick<MetaService, "upsert" | "delete">,
+  meta: Pick<MetaService, "upsert">,
   value: string | null,
   executor?: unknown
 ): Promise<string | null> {
   const address = value?.trim() ?? "";
   if (address === "") {
-    await meta.delete(CATCH_ALL_KEY, executor);
+    await meta.upsert(CATCH_ALL_KEY, null, executor);
     return null;
   }
   if (!isCatchAllAddress(address)) {

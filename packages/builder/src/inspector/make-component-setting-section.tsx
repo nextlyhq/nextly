@@ -25,7 +25,7 @@ import {
   settingCandidates,
   type SettingCandidate,
 } from "../make-component-setting";
-import { BuilderPopoverContent } from "../popups/builder-popover";
+import { BlockPopoverContent } from "../popups/block-popover";
 
 import type { ContentServices } from "./content/content-controls";
 
@@ -222,7 +222,7 @@ function CandidateRow({
             <Database aria-hidden="true" size={14} />
           </button>
         </PopoverTrigger>
-        <BuilderPopoverContent align="end" className="nx-binding-popover">
+        <BlockPopoverContent align="end" className="nx-binding-popover">
           <BindingPicker
             prop={{
               name: `${candidate.nodeId}.${candidate.propPath}`,
@@ -244,7 +244,7 @@ function CandidateRow({
               void make(picked);
             }}
           />
-        </BuilderPopoverContent>
+        </BlockPopoverContent>
       </Popover>
     </div>
   );
