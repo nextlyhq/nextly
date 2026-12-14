@@ -15,16 +15,17 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { aiPlugin } from "../plugin";
 import { directRunner } from "../provider";
+import { startContext } from "../test-support/start-context";
 
 import type { FetchFunction } from "./catalog";
 
-/** The plugin's start, given a context holding only `fetch`, as core hands it over. */
+/** The plugin's start, given the transport, as core hands it over. */
 async function started(
   plugin: PluginDefinition,
   fetch: FetchFunction = () =>
     Promise.reject(new Error("no request is sent at a start"))
 ): Promise<void> {
-  await plugin.init?.({ fetch } as unknown as PluginContext);
+  await plugin.init?.(startContext(fetch));
 }
 
 /** The plugin with one OpenAI-compatible provider at `baseURL`, serving the writer role. */
