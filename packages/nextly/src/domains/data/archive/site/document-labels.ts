@@ -5,7 +5,8 @@
  *
  * A document's own values (its id, dates, status, maker) are core's, labelled
  * as its collection's or Single's label says, or content where it has none:
- * they decide whether the document leaves at all. Its values in every
+ * they decide whether the document leaves at all, and leave whole when it
+ * does, whatever a field of the same name is labelled. Its values in every
  * language, and in each pending change or version, are labelled field by
  * field (`OutgoingFilter.entry`). A collection or Single nobody labelled, an
  * app's own among them, leaves whole.
@@ -34,18 +35,17 @@ function labelledSnapshot(
 
 /**
  * A pending change's or a version's line as the labels let it leave, or
- * `null` when its document does not: its own values decide, as a document's
- * do, and its snapshot is labelled field by field.
+ * `null` when its document does not. Its own values (who made it, when, its
+ * language and status) go whole with it; its snapshot is labelled field by
+ * field.
  */
-export function labelledLine(
+export function labelledLine<T extends { readonly snapshot: unknown }>(
   filter: OutgoingFilter,
   entity: OutgoingEntity,
-  line: { readonly snapshot: unknown }
-): Record<string, unknown> | null {
-  const { snapshot, ...own } = line;
-  const kept = filter.entry(entity, own);
-  if (kept === null) return null;
-  return { ...kept, snapshot: labelledSnapshot(filter, entity, snapshot) };
+  line: T
+): T | null {
+  if (!filter.entryLeaves(entity)) return null;
+  return { ...line, snapshot: labelledSnapshot(filter, entity, line.snapshot) };
 }
 
 /**
@@ -57,13 +57,12 @@ export function labelledDocument(
   entity: OutgoingEntity,
   document: ArchiveDocument
 ): Record<string, unknown> | null {
+  if (!filter.entryLeaves(entity)) return null;
   const { values, languages, workingDrafts, ...own } = document;
-  const kept = filter.entry(entity, own);
-  if (kept === null) return null;
   const valuesOf = (each: Record<string, unknown>) =>
     filter.entry(entity, each) ?? {};
   return {
-    ...kept,
+    ...own,
     values: valuesOf(values),
     languages: Object.fromEntries(
       Object.entries(languages).map(([code, language]) => [

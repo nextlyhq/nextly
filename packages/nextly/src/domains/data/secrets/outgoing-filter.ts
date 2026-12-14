@@ -127,6 +127,13 @@ export interface OutgoingFilter {
     entity: OutgoingEntity,
     values: OutgoingRow
   ): Record<string, unknown> | null;
+  /**
+   * Whether an entry of the collection or Single leaves at all: what its own
+   * values (its id, dates, status, maker) take, the entity's label or content
+   * where it has none. Judged by that label alone, never a field's, so a
+   * field named like one of those values cannot hold the entry back.
+   */
+  entryLeaves(entity: OutgoingEntity): boolean;
   /** Each table, column, row and field kept home for want of a label, once each. */
   warnings(): UnlabelledWarning[];
 }
@@ -456,10 +463,21 @@ export function createOutgoingFilter(
     return kept.length === 0 ? null : Object.fromEntries(kept);
   }
 
+  function entryLeaves(entity: OutgoingEntity): boolean {
+    const labels = entityLabels(entity);
+    if (labels === undefined) return true;
+    return labelLeaves(
+      labels.label ?? "content",
+      profile,
+      labels.keptInBackups === true
+    );
+  }
+
   return {
     profile,
     row,
     entry,
+    entryLeaves,
     rows(table, input) {
       const out: Record<string, unknown>[] = [];
       for (const each of input) {
