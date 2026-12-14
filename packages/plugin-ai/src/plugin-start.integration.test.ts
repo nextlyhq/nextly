@@ -646,7 +646,7 @@ describe.each(getConfiguredTestDialects())(
     );
 
     it(
-      "keeps no provider key in the database: a run carries the key from the environment alone",
+      "stores no key from the environment: a run carries the server's key, read where the site runs",
       async () => {
         const server = await startStubModelServer({ alt: "A red bicycle." });
         const options = {
@@ -670,10 +670,9 @@ describe.each(getConfiguredTestDialects())(
             }),
           ]);
           try {
-            // No table to keep a key in: the package's tables are the five it
-            // declares, and none of them is one.
-            expect(await site.adapter.tableExists("ai__keys")).toBe(false);
-            expect(await site.adapter.tableExists("ai__settings")).toBe(true);
+            // The keys table holds keys saved in the AI settings only; a key
+            // on the server is never copied into it.
+            expect(await site.adapter.tableExists("ai__keys")).toBe(true);
 
             await site.nextly.ai.run({
               ...trusted,
