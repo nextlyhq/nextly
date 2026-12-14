@@ -635,7 +635,8 @@ function ArrayControl({
 /**
  * How long a moved item stays highlighted at its new place: long enough to
  * find it after the list redraws, short enough to be gone before the next
- * edit. Its fade in and out is the editor's opt-in motion (`base.css`).
+ * edit. Its wash fades in and out with the editor's opt-in motion
+ * (`base.css`); its edge comes and goes at once.
  */
 const MOVED_HIGHLIGHT_MS = 1200;
 
@@ -648,6 +649,12 @@ const ITEM_DRAG_TYPE = "application/x-nextly-list-item";
 /** The item last moved: where it is now, and which button moved it. */
 interface MovedItem {
   readonly index: number;
+  /**
+   * The list the move wrote. The highlight shows only while the list drawn
+   * is that one: an undo, or a change from the canvas, puts another item at
+   * `index`, and the highlight would then mark the wrong one.
+   */
+  readonly list: readonly unknown[];
   /** Counts moves, so a second move to the same place starts its moment afresh. */
   readonly turn: number;
   /** The button that moved it, which keeps focus on the item; none for a drag. */
@@ -658,6 +665,18 @@ interface MovedItem {
 interface MoveButtons {
   up: HTMLButtonElement | null;
   down: HTMLButtonElement | null;
+}
+
+/** Whether two lists hold the same items in the same order. */
+function sameItems(a: readonly unknown[], b: readonly unknown[]): boolean {
+  if (a === b) return true;
+  return (
+    a.length === b.length &&
+    a.every(
+      (item, at) =>
+        Object.is(item, b[at]) || JSON.stringify(item) === JSON.stringify(b[at])
+    )
+  );
 }
 
 /**
@@ -737,9 +756,14 @@ function ArrayItems({
     // A refused move moved nothing, so nothing is highlighted or said.
     if (store(next) === null) return;
     turns.current += 1;
-    setMoved({ index: to, turn: turns.current, by });
+    setMoved({ index: to, list: next, turn: turns.current, by });
     setSaid({ words: LIST_ITEM_WORDS.movedTo(to + 1), turn: turns.current });
   };
+
+  // The place of the item to highlight: the one moved, while the list drawn
+  // is still the one its move wrote.
+  const highlighted =
+    moved !== null && sameItems(moved.list, list) ? moved.index : undefined;
 
   // Focus stays with the item a button moved, on the same button at its new
   // place, so pressing again moves it on; at an end, where that button is
@@ -783,7 +807,7 @@ function ArrayItems({
                 role="group"
                 aria-label={position(index)}
                 data-builder-animates=""
-                data-moved={moved?.index === index ? "" : undefined}
+                data-moved={highlighted === index ? "" : undefined}
                 data-dragged={dragged === index ? "" : undefined}
                 onDragOver={event => {
                   // Only a drag from this list's own handles is taken.

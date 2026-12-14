@@ -562,7 +562,8 @@
 /*
  * The item just moved, for a moment at its new place: the accent's edge and
  * soft wash, as a highlighted choice is drawn, so a swap of two items that
- * look alike can be seen. It fades in and out with the editor's opt-in motion.
+ * look alike can be seen. The wash fades in and out with the editor's opt-in
+ * motion; the edge comes and goes at once.
  */
 .nx-inspector__array-item[data-moved] {
   border-color: var(--nx-primary);

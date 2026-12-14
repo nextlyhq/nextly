@@ -106,4 +106,22 @@ describe("the Design panel's group headings", () => {
     expect(own.length).toBeGreaterThan(0);
     for (const label of own) expect(caseOf(label)).toBe("uppercase");
   });
+
+  it("keep the capitals of the Colors tab's own heading while no colour has a group", () => {
+    // With no colours, the tab heads its empty list with its own label, which
+    // is the panel's, not a name an author typed.
+    const none: SiteTokenSet = { tokens: [] };
+    render(
+      <TokensPanel
+        tokens={none}
+        currentTokens={() => none}
+        readOnly={false}
+        groups={["colours"]}
+        onChange={() => undefined}
+      />
+    );
+    const own = screen.getAllByRole("heading", { level: 3 });
+    expect(own.length).toBeGreaterThan(0);
+    for (const label of own) expect(caseOf(label)).toBe("uppercase");
+  });
 });

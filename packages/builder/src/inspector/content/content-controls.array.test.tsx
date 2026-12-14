@@ -443,6 +443,65 @@ describe("moving an item", () => {
     expect(highlighted()).toEqual([]);
   });
 
+  it("lets the highlight go when the move is undone, rather than mark another item", () => {
+    register();
+    const { rerender } = render(
+      <InspectorPanel editor={editorFor({ items: ["A", "B", "C"] })} />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Move Item 1 down" }));
+    rerender(<InspectorPanel editor={editorFor({ items: ["B", "A", "C"] })} />);
+    expect(highlighted()).toEqual(["Item 2"]);
+    // Undo puts the list back: "B" now sits where the moved "A" was.
+    rerender(<InspectorPanel editor={editorFor({ items: ["A", "B", "C"] })} />);
+    expect(highlighted()).toEqual([]);
+  });
+
+  it("takes no drop dragged from another list's handle", () => {
+    registerBlocks(
+      [
+        {
+          name: "acme/two-lists",
+          version: 1,
+          description: "Two lists.",
+          example: { props: {} },
+          editor: { label: "Two lists" },
+          props: {
+            first: { role: "content", type: "array", of: "text" },
+            second: { role: "content", type: "array", of: "text" },
+          },
+          render: () => null,
+        },
+      ] as never,
+      { source: "content-controls-array-test" }
+    );
+    const editor = editorFor({});
+    (editor as { document: BlockDocument }).document = {
+      formatVersion: DOCUMENT_FORMAT_VERSION,
+      kind: "page",
+      nodes: [
+        {
+          id: "a",
+          type: "acme/two-lists",
+          version: 1,
+          props: { first: ["One", "Two"], second: ["Three", "Four"] },
+        } as BlockNode,
+      ],
+    } as BlockDocument;
+    render(<InspectorPanel editor={editor} />);
+    const first = screen.getByRole("group", { name: "First" });
+    const second = screen.getByRole("group", { name: "Second" });
+    const dataTransfer = dragData();
+    fireEvent.dragStart(
+      first.querySelector(".nx-inspector__array-grip") as Element,
+      { dataTransfer }
+    );
+    const target = within(second).getByRole("group", { name: "Item 2" });
+    fireEvent.dragOver(target, { dataTransfer });
+    fireEvent.drop(target, { dataTransfer });
+    expect(editor.apply).not.toHaveBeenCalled();
+    expect(within(second).getByRole("status").textContent).toBe("");
+  });
+
   it("says a second move to the same place again, as a new announcement", () => {
     register();
     render(<Live items={["A", "B", "C"]} />);
