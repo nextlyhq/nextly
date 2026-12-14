@@ -29,8 +29,11 @@ vi.mock("@admin/lib/api/fetcher", async () => {
   };
 });
 
-import { HeldBanner, HeldBannerView } from "../HeldBanner";
-import { heldBannerModel } from "../useHeldSite";
+// The banner's view and the reading of the answer are fetched by `HeldBanner`
+// once the site is held, so each is imported from its own module.
+import { HeldBanner } from "../HeldBanner";
+import { heldBannerModel } from "../held-banner-model";
+import { HeldBannerView } from "../HeldBannerView";
 
 /** The server's answer for a production copy started as staging. */
 function stagingCopy(adopt: { may: boolean; ask: string[] }): unknown {
