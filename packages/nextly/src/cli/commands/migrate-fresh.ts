@@ -870,8 +870,6 @@ export async function migrateFreshAction(
   }
 }
 
-export { registerMigrateFreshCommand } from "./migrate-fresh.command";
-
 // ============================================================================
 // Seeding
 // ============================================================================

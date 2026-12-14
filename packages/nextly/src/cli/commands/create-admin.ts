@@ -131,16 +131,8 @@ import { databaseEnvOrThrow } from "../utils/command-prerequisites";
 import { loadConfig } from "../utils/config-loader";
 import { answered } from "../utils/prompt-cancelled";
 
-import {
-  ADMIN_PASSWORD_ENV,
-  CREATE_ADMIN_COMMAND,
-} from "./create-admin.command";
-
-export {
-  ADMIN_PASSWORD_ENV,
-  CREATE_ADMIN_COMMAND,
-  registerCreateAdminCommand,
-} from "./create-admin.command";
+// The words only, never the registration: see `command-words`.
+import { ADMIN_PASSWORD_ENV, CREATE_ADMIN_COMMAND } from "./command-words";
 
 /**
  * The first administrator's details, the password among them: `null` for an
