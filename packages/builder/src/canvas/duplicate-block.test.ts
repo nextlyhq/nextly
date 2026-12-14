@@ -200,6 +200,15 @@ describe("blockDuplication", () => {
     );
   });
 
+  it("leaves no stray space where a copy suffix came off", () => {
+    register();
+    const document = documentOf([
+      node("a", "acme/heading", { name: "help  copy" }),
+    ]);
+
+    expect(blockDuplication(document, "a")?.node.name).toBe("help copy");
+  });
+
   it("keeps a name that only happens to end in a number", () => {
     // "Step 2" is the author's name, not a count this editor added.
     register();

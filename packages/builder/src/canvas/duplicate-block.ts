@@ -88,18 +88,21 @@ const MAX_COPIES = 999;
  * suffix off the name it copies, so "copy" never repeats ("help copy copy").
  *
  * Suffixed only when the author gave a name. The names are the page's as it
- * is now, nested blocks included, compared as Layers shows them. Past the
+ * is now, nested blocks included, compared as Layers shows them, and any
+ * named in `alsoTaken`: the copies planned beside this one. Past the
  * last count every name is taken, which no page reaches, and the copy is
  * named with the last count anyway: a copy always gets a name.
  */
 function copyName(
   node: BlockNode,
-  document: BlockDocument
+  document: BlockDocument,
+  alsoTaken: ReadonlySet<string>
 ): string | undefined {
   const named = node.name?.trim();
   if (named === undefined || named === "") return undefined;
-  const base = named.replace(COUNTED_COPY, "");
-  const taken = new Set<string>();
+  // Trimmed again, so "help  copy" comes back as "help", not "help ".
+  const base = named.replace(COUNTED_COPY, "").trimEnd();
+  const taken = new Set<string>(alsoTaken);
   walkNodes(document.nodes, each => {
     const name = each.name?.trim();
     if (name !== undefined && name !== "") taken.add(name);
@@ -119,10 +122,14 @@ function copyName(
  * a template holds one of, and for a node whose parent has no named slot,
  * because that is a position the op vocabulary cannot express and therefore one
  * an insert could not be undone from.
+ *
+ * `alsoTaken` names the copies already planned beside this one, when several
+ * blocks are copied at once, so no two copies share a name.
  */
 export function blockDuplication(
   document: BlockDocument,
-  selectedId: string | null
+  selectedId: string | null,
+  alsoTaken: ReadonlySet<string> = new Set()
 ): BlockDuplication | null {
   if (selectedId === null) return null;
 
@@ -148,7 +155,7 @@ export function blockDuplication(
   }
 
   const copy = reidSubtree(original);
-  const name = copyName(original, document);
+  const name = copyName(original, document, alsoTaken);
   return {
     node: name === undefined ? copy : { ...copy, name },
     at,

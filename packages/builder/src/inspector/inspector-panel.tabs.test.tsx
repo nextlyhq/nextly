@@ -178,7 +178,7 @@ describe("the tab a block just added from Add opens on", () => {
   }
 
   it("is Content, whichever tab the last block was shown on", () => {
-    const view = render(panel("button", 0));
+    const view = render(panel("button"));
     choose("Advanced");
     expect(shownTabName()).toBe("Advanced");
 
@@ -199,13 +199,34 @@ describe("the tab a block just added from Add opens on", () => {
     expect(shownTabName()).toBe("Advanced");
   });
 
-  it("is the block's first tab where it has no Content", () => {
+  it("is the block's first tab where it has no Content, kept as the chosen tab", () => {
     const view = render(panel("button", 0));
     choose("Advanced");
 
     view.rerender(panel("section", 1));
+    expect(shownTabName()).toBe("Style");
+
+    // The tab the author saw is the one kept: the next block opens on Style
+    // too, not on a Content tab they were never shown.
+    view.rerender(panel("button", 1));
+    expect(shownTabName()).toBe("Style");
+  });
+
+  it("is no new add when the panel mounts again under the same count", () => {
+    // A panel remounted after an add (a header's card shown in between, say)
+    // opens as any panel does: here on Style, for the hover state the host
+    // restored, which is kept rather than dropped by a move to Content.
+    const onChange = vi.fn();
+    render(
+      <InspectorPanel
+        editor={editorFor("button", LISTED)}
+        styleState={{ state: "hover", onChange }}
+        added={3}
+      />
+    );
 
     expect(shownTabName()).toBe("Style");
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it("moves once per add, so the author's next choice stands", () => {

@@ -29,6 +29,7 @@ import { BlockIconMark } from "../shared/block-icon";
 
 import { CANVAS_ROOT_CLASS } from "./canvas";
 import type { DragSubject, InsertDragPreview } from "./canvas-drag-types";
+import { useCanvasFrame } from "./canvas-frame-context";
 import type { DropTarget } from "./drop-targets";
 import { overlaySpaceOf } from "./geometry-dom";
 
@@ -72,6 +73,9 @@ export function DragPreview({
 }): React.JSX.Element | null {
   const chip = React.useRef<HTMLDivElement | null>(null);
   const at = preview?.at;
+  // A zoom, or the frame's page arriving, moves the pointer's place on
+  // screen while the point stays where it was, as it moves the line.
+  const canvasFrame = useCanvasFrame();
   useIsomorphicLayoutEffect(() => {
     const element = chip.current;
     if (element === null || at === undefined) return;
@@ -86,7 +90,7 @@ export function DragPreview({
       before ? point.x - DRAG_PREVIEW_OFFSET_PX - width : after
     )}px`;
     element.style.top = `${String(point.y + DRAG_PREVIEW_OFFSET_PX)}px`;
-  }, [at?.x, at?.y]);
+  }, [at?.x, at?.y, canvasFrame]);
 
   if (preview === null || preview === undefined) return null;
   return (

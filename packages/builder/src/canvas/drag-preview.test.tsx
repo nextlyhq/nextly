@@ -232,6 +232,26 @@ describe("the preview at the pointer during a drag from a palette", () => {
     release(200, 50);
   });
 
+  it("is hidden as soon as the pointer crosses into a refusing place, while the line is still held", () => {
+    // The switch rule holds the line after the first heading for a few
+    // pixels past the card's edge; the card refuses the linked heading this
+    // row builds, and the preview goes at once, as the refusal's notice
+    // comes at once.
+    buildsProps = { link: "/go" };
+    const { container, getByTestId } = mount(
+      [node("a", "test/heading"), node("card", "test/card")],
+      { a: 100, card: 100 }
+    );
+    pressRow(getByTestId("palette-row"));
+    moveTo(200, 95);
+    expect(previewIn(container)?.textContent).toBe("Heading");
+
+    moveTo(200, 101);
+    expect(container.querySelector(".nx-drop-indicator")).not.toBeNull();
+    expect(previewIn(container)).toBeNull();
+    release(200, 101);
+  });
+
   it("is drawn over the same place when the block may go there", () => {
     // The control for the case above: the same aim with a plain heading,
     // which the card takes, draws the preview.

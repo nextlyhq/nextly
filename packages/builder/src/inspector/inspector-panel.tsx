@@ -437,15 +437,16 @@ function editedLook(
  * than on every render: a mount, or a render that reasserts the same tab, is
  * no leaving, and a host that restored a state deliberately keeps it.
  *
- * @param styleState - the state the host restored, and its setter
  * A block just added from Add opens on Content too, once per add, the way a
  * list's sort asked for from the canvas does: what a new block says is the
  * first thing an author sets, and the tab used on the last block (Advanced,
- * say) would greet it with settings that are not. Content then stays the
- * chosen tab, as after a sort ask, so the next selection keeps it: the tab
- * the author sees is the tab that is kept. A block with no Content tab
- * shows its first (`shownTab`).
+ * say) would greet it with settings that are not. A block with no Content
+ * tab opens on its first. That tab then stays the chosen one, so the next
+ * selection keeps it: the tab the author sees is the tab that is kept. Only
+ * an add after the panel mounted counts; a panel mounting again under the
+ * same count is no new add.
  *
+ * @param styleState - the state the host restored, and its setter
  * @param asked - the count of the latest ask to fix a list's sort, which is
  *   on the Content tab
  * @param added - the count of blocks added from Add, the newest selected
@@ -462,9 +463,22 @@ function useInspectorTab(
   // A list's sort asked for from its canvas note is on the Content tab, so
   // the author is taken there, once per ask, from wherever they were.
   // Each ask moves the tab once: a new style-state setter is no new ask.
-  useContentOnce(asked, setTab);
-  // And a block just added from Add, once per add.
-  useContentOnce(added, setTab);
+  useContentOnce(asked, () => {
+    setTab("content");
+  });
+  // And a block just added from Add, once per add after the mount: Content,
+  // or the new block's first tab where it has none, kept as the chosen tab.
+  const tabsOfAdded =
+    inspection === null ? undefined : inspectorTabsOf(inspection);
+  useContentOnce(
+    added,
+    () => {
+      setTab(
+        tabsOfAdded === undefined ? "content" : shownTab("content", tabsOfAdded)
+      );
+    },
+    { fromMount: true }
+  );
 
   const shown =
     inspection === null ? tab : shownTab(tab, inspectorTabsOf(inspection));
@@ -479,20 +493,29 @@ function useInspectorTab(
 }
 
 /**
- * Show Content once for each new count; a count already answered moves
- * nothing, so a re-render, or a new setter, is no new ask. Held per count
- * rather than per event, so each host only has to count.
+ * Answer each new count once; a count already answered moves nothing, so a
+ * re-render, or a new setter, is no new ask. Held per count rather than per
+ * event, so each host only has to count. `fromMount` takes the count the
+ * panel mounts with as answered, so only a later one moves the tab.
+ *
+ * The answer is read when the count changes, from the render that brought
+ * it, so it sees the block selected with it.
  */
 function useContentOnce(
   count: number | undefined,
-  setTab: (tab: string) => void
+  answer: () => void,
+  { fromMount = false }: { readonly fromMount?: boolean } = {}
 ): void {
-  const answered = React.useRef<number | undefined>(undefined);
+  const answered = React.useRef<number | undefined>(
+    fromMount ? count : undefined
+  );
+  const latest = React.useRef(answer);
+  latest.current = answer;
   React.useEffect(() => {
     if (count === undefined || count === answered.current) return;
     answered.current = count;
-    setTab("content");
-  }, [count, setTab]);
+    latest.current();
+  }, [count]);
 }
 
 /** The tab list: one Tab stop, with arrows, Home and End between the tabs. */
