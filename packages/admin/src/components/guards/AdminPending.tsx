@@ -231,3 +231,30 @@ export function AdminUnavailable({
     </StatusFrame>
   );
 }
+
+/**
+ * The server is up, but Nextly could not start on it, and it said why and
+ * what to run. Only a server outside production says so; a production one
+ * answers as any server that cannot serve, and the admin shows
+ * {@link AdminUnavailable}. The reason is the server's own text, its lines
+ * and indents kept, since each names a command.
+ */
+export function AdminNotStarted({
+  reason,
+  onRetry,
+}: {
+  reason: string;
+  onRetry: () => void;
+}): React.JSX.Element {
+  return (
+    <StatusFrame role="alert">
+      <p className="text-lg font-semibold text-foreground">
+        Nextly couldn&apos;t start.
+      </p>
+      <p className="max-w-2xl whitespace-pre-wrap text-left text-sm text-muted-foreground">
+        {reason}
+      </p>
+      <Button onClick={onRetry}>Try again</Button>
+    </StatusFrame>
+  );
+}
