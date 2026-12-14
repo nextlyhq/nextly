@@ -16,6 +16,8 @@
  *   `/dev-reload`      the development reload stream, from the GET wrapper.
  *   `/_dev/...`        the development endpoints: the schema ones from POST
  *                      and DELETE, and the widget previews read from GET.
+ *   `/command/...`     the command door, from every verb wrapper, before the
+ *                      CORS and REST limit layers.
  *
  * Refused at boot rather than left to fail silently at request time: a plugin
  * author who declares a route and gets no traffic has nothing to look at, and
@@ -59,6 +61,8 @@ const UNREACHABLE_FIRST_SEGMENTS: Readonly<Record<string, string>> = {
   "dev-reload":
     "the development reload stream answers from the GET wrapper before the fallback exists",
   _dev: "the development endpoints answer from the GET, POST and DELETE wrappers before the fallback exists",
+  command:
+    "the command door answers every `/command` request from the verb wrappers, whatever its verb or path, so the fallback this route waits for is never reached",
 };
 
 /**

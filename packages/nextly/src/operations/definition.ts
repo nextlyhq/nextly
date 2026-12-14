@@ -178,8 +178,6 @@ export interface OperationRaise<Input> {
   /** Says in words when the rule applies, for the list's readers. */
   readonly when: string;
   readonly level: RiskLevel;
-  /** Set to `false` when the raised run may never be covered by "Always allow". */
-  readonly alwaysAllow?: false;
   /**
    * Whether this run is such a case. Declared as a method so a list can hold
    * operations whose inputs differ.
@@ -291,8 +289,6 @@ export interface OperationPlan extends OperationPlanDraft {
    */
   readonly fingerprint: string;
   readonly level: RiskLevel;
-  /** Whether "Always allow" may cover this run. */
-  readonly alwaysAllow: boolean;
   readonly effects: OperationEffects;
 }
 
@@ -366,12 +362,6 @@ export interface OperationDefinition<
   /** The shape of the run's result. */
   readonly output: Out;
   readonly level: RiskLevel;
-  /**
-   * Set to `false` on a `critical` operation that may never be covered by
-   * "Always allow": more rights for an agent or key, security or sign-in
-   * settings, deleting the activity log.
-   */
-  readonly alwaysAllow?: false;
   /** The cases that raise this run's level above `level`. */
   readonly raise?: readonly OperationRaise<SchemaOutput<In>>[];
   readonly effects: OperationEffects;
@@ -449,6 +439,20 @@ export interface OperationDefinition<
     context: OperationRunContext,
     input: SchemaOutput<In>
   ): Promise<SchemaOutput<Out>>;
+  /**
+   * The lines a person reads for a run that is done, made from its result: a table with a count,
+   * a sentence saying what changed. `color` says whether they may carry color; `again` is the
+   * command as typed again (its words, then the options given but `--after`), for a line that
+   * names the next page. Left out, a person reads the result as indented JSON. Never asked under
+   * `--json`, where the result goes into the one document as it is.
+   *
+   * @experimental
+   */
+  text?(
+    this: void,
+    result: SchemaOutput<Out>,
+    style: { readonly color: boolean; readonly again: readonly string[] }
+  ): readonly string[];
 }
 
 /**

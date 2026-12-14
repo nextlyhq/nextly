@@ -47,6 +47,7 @@ import {
   prepareRecordMove,
   recordReady,
 } from "./address-record/store";
+import { seoArchive } from "./archive";
 import { BULK_PAGE } from "./bulk/contract";
 import { bulkRoutes } from "./bulk/route";
 import { readCodeListing } from "./code-pages/code-listing";
@@ -1164,6 +1165,7 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
     // The plugin's own tables, for bookkeeping written in one statement:
     // the log of addresses not found.
     schema: seoSchema,
+    archive: seoArchive(problemChecks), // Its data in archives (`archive`).
     // Every page's head, as worked out above, each page built in code
     // recorded as connected as its route asks for its head, and what each
     // entry's or Single's route supplies in code kept for the admin.
@@ -1483,6 +1485,8 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
       // The section opens on its Overview; someone who may not open it
       // lands on the first menu item they may.
       landing: OVERVIEW_PAGE_HREF,
+      // Its settings live on its own Settings page, where "Settings" goes.
+      settingsPage: SETTINGS_PAGE_HREF,
       appearance: { icon: "Search", label: "SEO" },
       description:
         "Add an SEO meta field group to your collections, with title, description and social preview fields",

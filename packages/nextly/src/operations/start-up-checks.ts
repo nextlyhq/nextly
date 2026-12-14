@@ -108,6 +108,11 @@ export const OPERATIONS_WITHOUT_PERMISSION: Readonly<
   "migrations.create": "project",
   "plugins.add": "project",
   "schema.pull": "project",
+  // This machine's own usage-data setting: read or changed with no site data reached.
+  "telemetry.disable": "project",
+  "telemetry.enable": "project",
+  "telemetry.reset": "project",
+  "telemetry.status": "project",
   "types.check": "project",
   "types.generate": "project",
   "widgets.new": "project",
@@ -167,15 +172,6 @@ function quoted(value: unknown): string {
 }
 
 /**
- * Whether an "Always allow" mark is one the list reads as declared: left out,
- * or `false`. Anything else (`"false"`, `true`) would be read as allowing it,
- * which is not what a declarer who wrote it meant to say.
- */
-function isAbsentOrFalse(value: unknown): boolean {
-  return value === undefined || value === false;
-}
-
-/**
  * Whether `name` is spelled as a stored permission: an action, a hyphen,
  * then the slug it acts on, in the one shape a slug takes, no longer than the
  * column that stores it. A spelling such as `posts:read` matches no stored
@@ -196,9 +192,18 @@ function isObject(value: unknown): value is object {
   return typeof value === "object" && value !== null;
 }
 
-/** Whether `op` declares any rule that raises its level. */
-function raises(op: OperationDefinition): boolean {
-  return Array.isArray(op.raise) && op.raise.some(isObject);
+/**
+ * Whether a run of `op` may change anything: a level above `read`, or a rule that raises its level.
+ * A plain read changes nothing, so it has no plan and no dry run of its own, and the command line
+ * opens its database read-only. The one answer the list's checks and the command line's runner
+ * both read.
+ */
+export function mayWrite(
+  op: Pick<OperationDefinition, "level" | "raise">
+): boolean {
+  return (
+    op.level !== "read" || (Array.isArray(op.raise) && op.raise.some(isObject))
+  );
 }
 
 /** Core, or a plugin with a name: nothing else may register an operation. */
@@ -277,21 +282,11 @@ const schemaProblems: DefinitionCheck = op =>
     })
     .map(name => `its ${name} schema is not a Standard Schema`);
 
-/** Its level, and where it refuses "Always allow". */
+/** Its level: one of the known levels. */
 const levelProblems: DefinitionCheck = op => {
   if (!RISK_LEVELS.includes(op.level)) {
     return [
       `its level ${quoted(op.level)} is not one of ${RISK_LEVELS.join(", ")}`,
-    ];
-  }
-  if (!isAbsentOrFalse(op.alwaysAllow)) {
-    return [
-      `its "Always allow" mark is ${quoted(op.alwaysAllow)}; it may only be false, or left out`,
-    ];
-  }
-  if (op.alwaysAllow === false && op.level !== "critical") {
-    return [
-      `it refuses "Always allow" but its level is ${op.level}, not critical`,
     ];
   }
   return [];
@@ -299,7 +294,7 @@ const levelProblems: DefinitionCheck = op => {
 
 /** A raise rule as plain JavaScript may hand it over: any value in any field. */
 type UncheckedRule = Readonly<
-  Partial<Record<"when" | "level" | "alwaysAllow" | "applies", unknown>>
+  Partial<Record<"when" | "level" | "applies", unknown>>
 >;
 
 function isRiskLevel(value: unknown): value is RiskLevel {
@@ -320,16 +315,6 @@ function raiseLevelProblems(
   if (isRiskLevel(op.level) && levelRank(rule.level) < levelRank(op.level)) {
     return [
       `its raise rule "${when}" would lower the level from ${op.level} to ${rule.level}; an input may only raise it`,
-    ];
-  }
-  if (!isAbsentOrFalse(rule.alwaysAllow)) {
-    return [
-      `its raise rule "${when}" has the "Always allow" mark ${quoted(rule.alwaysAllow)}; it may only be false, or left out`,
-    ];
-  }
-  if (rule.alwaysAllow === false && rule.level !== "critical") {
-    return [
-      `its raise rule "${when}" refuses "Always allow" at ${rule.level}, not critical`,
     ];
   }
   return [];
@@ -455,7 +440,7 @@ function ownDataProblems(op: OperationDefinition): string[] {
       "only a plugin's operation may read its own data without a permission"
     );
   }
-  if (op.level !== "read" || raises(op)) {
+  if (mayWrite(op)) {
     problems.push(
       "an operation without a permission for its own data may only read"
     );
@@ -526,7 +511,7 @@ const dryRunProblems: DefinitionCheck = op => {
   }
   // An unknown level is refused on its own; whether it writes is not known.
   if (!RISK_LEVELS.includes(op.level)) return [];
-  const writes = op.level !== "read" || raises(op);
+  const writes = mayWrite(op);
   if (writes && op.permission?.kind !== "project" && !op.dryRun) {
     return ["it writes but offers no dry run"];
   }
@@ -546,7 +531,7 @@ const handlerProblems: DefinitionCheck = op => {
   } else if (
     op.plan === undefined &&
     RISK_LEVELS.includes(op.level) &&
-    (op.level !== "read" || raises(op))
+    mayWrite(op)
   ) {
     problems.push("it may write but has no plan()");
   }
