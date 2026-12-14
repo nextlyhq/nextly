@@ -148,8 +148,14 @@ describe.each(getConfiguredTestDialects())("a new site (%s)", dialect => {
   // A registry lost from a site on the current names is put back under the names the storage
   // migration's marker records. A marker that cannot be read says nothing about which, so the
   // repair fails rather than guess the legacy registry: one created beside a marker that records
-  // the current names leaves storage every later check refuses.
-  for (const how of ["reads", "cannot be read", "is corrupt"] as const) {
+  // the current names leaves storage every later check refuses. A database with no meta table at
+  // all holds no marker, which is the legacy names, as it reads with the table there and no row.
+  for (const how of [
+    "reads",
+    "cannot be read",
+    "is corrupt",
+    "has no table to be in",
+  ] as const) {
     it(`puts a lost registry back only where its marker reads: one that ${how}`, async () => {
       site = await openStorageGenerationSite({
         dialect,
@@ -171,6 +177,10 @@ describe.each(getConfiguredTestDialects())("a new site (%s)", dialect => {
           FIELD_GROUP_MIGRATION_KEY,
           "not a marker"
         );
+      } else if (how === "has no table to be in") {
+        await site.adapter.executeQuery(
+          `DROP TABLE ${dialect === "mysql" ? "`nextly_meta`" : '"nextly_meta"'}`
+        );
       } else if (how === "cannot be read") {
         // A read that fails on its way to the database, for the marker's key alone.
         const realGet = MetaService.prototype.getEntry;
@@ -190,13 +200,15 @@ describe.each(getConfiguredTestDialects())("a new site (%s)", dialect => {
       ).ensureSystemTables();
       vi.restoreAllMocks();
 
-      // The control: a marker that reads has the registry put back under the names it records.
-      const readable = how === "reads";
+      // The control: a marker that reads has the registry put back under the names it records,
+      // and no marker at all has it put back under the legacy ones.
+      const absent = how === "has no table to be in";
+      const readable = how === "reads" || absent;
       expect(result.success, "whether the repair went ahead").toBe(readable);
       if (!readable) expect(result.error).toContain("marker");
-      expect(await hasTable(site.adapter, "dynamic_components")).toBe(false);
+      expect(await hasTable(site.adapter, "dynamic_components")).toBe(absent);
       expect(await hasTable(site.adapter, "dynamic_field_groups")).toBe(
-        readable
+        how === "reads"
       );
     });
   }

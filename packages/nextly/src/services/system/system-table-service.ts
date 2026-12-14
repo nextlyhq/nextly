@@ -677,6 +677,9 @@ export class SystemTableService extends BaseService {
   private async recordedFieldGroupNaming(): Promise<FieldGroupNaming> {
     let state: Awaited<ReturnType<typeof readMigrationState>>;
     try {
+      // A database with no meta table has never recorded a marker: it is on the legacy names, as
+      // one whose table holds no marker row is. Asked first, since reading the table would fail.
+      if (!(await this.adapter.tableExists("nextly_meta"))) return "legacy";
       state = await readMigrationState(
         new MetaService(this.adapter, this.logger)
       );
