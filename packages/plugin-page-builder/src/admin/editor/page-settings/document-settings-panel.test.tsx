@@ -471,13 +471,13 @@ describe("another document's settings in the same place", () => {
     ).toBeNull();
   });
 
-  it("heads a saved section's under Saved section settings", () => {
+  it("heads a saved section's under Section settings", () => {
     mount("pattern");
-    const view = panel("Saved section settings");
+    const view = panel("Section settings");
     expect(within(view).getByRole("textbox", { name: "Title" })).toBeTruthy();
     expect(within(view).queryByRole("textbox", { name: "Address" })).toBeNull();
     expect(
-      within(view).getByRole("button", { name: "All saved section settings…" })
+      within(view).getByRole("button", { name: "All section settings…" })
     ).toBeTruthy();
   });
 

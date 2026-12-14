@@ -789,7 +789,7 @@ describe("Help", () => {
     const dialog = await screen.findByRole("dialog", { name: "Help" });
     // The shell's own region binding, read from the live registry rather than
     // from a list written for Help.
-    expect(dialog.textContent).toContain("Move to the next area of the editor");
+    expect(dialog.textContent).toContain("Move to the next part of the editor");
 
     fireEvent.keyDown(document.activeElement ?? document.body, {
       key: "Escape",

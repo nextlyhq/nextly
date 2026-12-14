@@ -19,7 +19,7 @@ import { test } from "./support/test";
 const OVERVIEW = "/plugins/nextlyhq-plugin-page-builder/overview";
 
 const LIBRARIES = [
-  "Saved sections",
+  "Sections",
   "Components",
   "Header & footer",
   "Collection templates",
@@ -30,7 +30,7 @@ const OVERVIEW_LINES: ReadonlyArray<readonly [string, string, string]> = [
   ["layouts", "Header & footer", "The header and footer around your pages."],
   [
     "patterns",
-    "Saved sections",
+    "Sections",
     "Ready-made parts of a page. Add one, then change it freely.",
   ],
   [
@@ -46,7 +46,7 @@ const OVERVIEW_LINES: ReadonlyArray<readonly [string, string, string]> = [
 ];
 
 /** The names the libraries no longer go by, anywhere an author reads them. */
-const OLD_NAMES = /\b(?:Layouts?|Patterns?|Templates)\b/;
+const OLD_NAMES = /\b(?:Layouts?|Patterns?|Templates|Saved sections?)\b/;
 
 /** The rail's entries, each named by its label. */
 function rail(page: Page): Locator {

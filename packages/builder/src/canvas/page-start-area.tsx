@@ -156,7 +156,7 @@ interface StartAreaProps {
   readonly dragging: boolean;
   /** "＋ Add a block" was pressed; `control` is the button. */
   readonly onStart: (control: HTMLElement) => void;
-  /** "Add a saved section" was pressed; absent, the button is too. */
+  /** "Add a section" was pressed; absent, the button is too. */
   readonly onSavedSection?: (() => void) | undefined;
   /** Starter pages to begin from; absent or empty, no row is drawn. */
   readonly starters?: readonly StarterPage[] | undefined;

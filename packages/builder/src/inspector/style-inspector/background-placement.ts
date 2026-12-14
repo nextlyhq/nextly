@@ -4,7 +4,8 @@
  *
  * Each choice writes `background-size` and `background-repeat` together: CSS
  * repeats a background image by default, so "Fit" (`contain`) would tile the
- * image unless the same choice also stops it repeating. Where the image sits
+ * image unless the same choice also stops it repeating. A choice is read back
+ * from the two together, so any other mix is Custom. Where the image sits
  * is the nine-point position picker's, which the object position already uses.
  *
  * @module background-placement
@@ -48,18 +49,50 @@ export const BACKGROUND_SIZE_CHOICES: readonly BackgroundSizeChoice[] = [
 ];
 
 /**
+ * The repeat in force beside a size, where it is known: the value, or
+ * `undefined` where nothing sets one, which CSS reads as `repeat`.
+ */
+export interface RepeatInForce {
+  readonly value: StyleValue | undefined;
+}
+
+/** What CSS repeats a background by where nothing says otherwise. */
+const INITIAL_REPEAT = "repeat";
+
+/**
+ * A repeat as one keyword where it is one: trimmed, in lower case, and two
+ * axes named alike ("no-repeat no-repeat") read as the one they name;
+ * `undefined` for a value that is not text.
+ */
+function repeatKeyword(repeat: RepeatInForce): string | undefined {
+  const { value } = repeat;
+  if (value === undefined) return INITIAL_REPEAT;
+  if (typeof value !== "string") return undefined;
+  const parts = trimCssWhitespace(value).toLowerCase().split(/\s+/);
+  return parts.length === 2 && parts[0] === parts[1]
+    ? parts[0]
+    : parts.join(" ");
+}
+
+/**
  * The choice a stored `background-size` is, `"custom"` for any other value
- * (`50%`, a variable, two sizes), or `undefined` when none is stored. Read
- * from the size alone, so a size written elsewhere reads the same whatever
- * repeat sits beside it.
+ * (`50%`, a variable, two sizes), or `undefined` when none is stored.
+ *
+ * Each choice is a size AND a repeat, so where the repeat in force beside
+ * the size is known, a size whose repeat isn't its choice's reads as
+ * Custom too: Cover with its Repeat changed on its own is no longer Cover.
+ * Where it isn't known (a size field drawn outside a background), the size
+ * alone is read.
  */
 export function backgroundSizeChoiceOf(
-  stored: StyleValue | undefined
+  stored: StyleValue | undefined,
+  repeat?: RepeatInForce
 ): BackgroundSizeChoice | "custom" | undefined {
   if (stored === undefined) return undefined;
   if (typeof stored !== "string") return "custom";
   const size = trimCssWhitespace(stored).toLowerCase();
-  return (
-    BACKGROUND_SIZE_CHOICES.find(choice => choice.size === size) ?? "custom"
-  );
+  const choice = BACKGROUND_SIZE_CHOICES.find(each => each.size === size);
+  if (choice === undefined) return "custom";
+  if (repeat === undefined) return choice;
+  return repeatKeyword(repeat) === choice.repeat ? choice : "custom";
 }
