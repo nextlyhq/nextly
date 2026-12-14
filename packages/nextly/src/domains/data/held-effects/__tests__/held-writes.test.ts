@@ -129,6 +129,26 @@ describe("held writes", () => {
     });
   });
 
+  it("counts a slug that names a property every object has as its own", async () => {
+    const { tx, db } = memoryTable();
+    for (const scopeSlug of ["constructor", "toString", "hasOwnProperty"]) {
+      await holdWrite(tx, "run-1", {
+        scopeKind: "collection",
+        scopeSlug,
+        entryId: "e1",
+        action: "created",
+        expires: undefined,
+      });
+    }
+    const counts = await heldCounts(db, "run-1");
+    expect(counts.collections).toEqual({
+      constructor: { created: 1, updated: 0 },
+      toString: { created: 1, updated: 0 },
+      hasOwnProperty: { created: 1, updated: 0 },
+    });
+    expect(Object.keys(counts.collections)).toHaveLength(3);
+  });
+
   it("reads every page of a run's expiries back as one intent, past one page", async () => {
     const { tx, db } = memoryTable();
     for (let n = 0; n < 1_200; n += 1) {

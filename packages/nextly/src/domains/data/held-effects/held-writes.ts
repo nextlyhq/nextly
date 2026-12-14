@@ -178,21 +178,30 @@ export async function heldCounts(
   db: HeldReadDb,
   runId: string
 ): Promise<HeldCounts> {
-  const counts: HeldCounts = { collections: {}, singles: {} };
+  // Kept by slug in maps, not in plain objects: a slug may name a property
+  // every object has (`constructor`), which a lookup on an object would find
+  // there instead of the slug's own count.
+  const collections = new Map<string, DataImportedCount>();
+  const singles = new Map<string, DataImportedCount>();
   for await (const rows of heldRows<{
     scopeKind: string;
     scopeSlug: string;
     action: string;
   }>(db, runId, ["scopeKind", "scopeSlug", "action"])) {
     for (const row of rows) {
-      const scope =
-        row.scopeKind === "single" ? counts.singles : counts.collections;
-      const count = (scope[row.scopeSlug] ??= { created: 0, updated: 0 });
+      const scope = row.scopeKind === "single" ? singles : collections;
+      const count = scope.get(row.scopeSlug) ?? { created: 0, updated: 0 };
       if (row.action === "created") count.created += 1;
       else count.updated += 1;
+      scope.set(row.scopeSlug, count);
     }
   }
-  return counts;
+  // `fromEntries` defines each slug as the object's own property, whatever
+  // it is called.
+  return {
+    collections: Object.fromEntries(collections),
+    singles: Object.fromEntries(singles),
+  };
 }
 
 /**
