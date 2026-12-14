@@ -90,19 +90,22 @@ expectTypeOf<
 >().toEqualTypeOf<
   DocumentLockGates & { readOnly: true; actionsDisabled: true }
 >();
-expectTypeOf<
-  PastTabAt<{ single: string }>["documentLock"]
->().toEqualTypeOf<
+expectTypeOf<PastTabAt<{ single: string }>["documentLock"]>().toEqualTypeOf<
   DocumentLockGates & { readOnly: true; actionsDisabled: true }
 >();
 
-// The past version's values arrive read only.
+// The past version's values arrive read only, with whether they are
+// still being read.
 expectTypeOf<
   PastTabAt<{ collection: string; entryId: string | null }>["pastVersion"]
->().toEqualTypeOf<{ values: Readonly<Record<string, unknown>> }>();
-expectTypeOf<
-  PastTabAt<{ single: string }>["pastVersion"]
->().toEqualTypeOf<{ values: Readonly<Record<string, unknown>> }>();
+>().toEqualTypeOf<{
+  values: Readonly<Record<string, unknown>>;
+  loading: boolean;
+}>();
+expectTypeOf<PastTabAt<{ single: string }>["pastVersion"]>().toEqualTypeOf<{
+  values: Readonly<Record<string, unknown>>;
+  loading: boolean;
+}>();
 
 // A tab tells the arms apart by `"pastVersion" in props`, which narrows the
 // union: the past-version arm in the `true` branch, the live arm in the
@@ -115,6 +118,7 @@ if ("pastVersion" in props) {
   expectTypeOf(props.pastVersion.values).toEqualTypeOf<
     Readonly<Record<string, unknown>>
   >();
+  expectTypeOf(props.pastVersion.loading).toEqualTypeOf<boolean>();
 } else {
   expectTypeOf(props).toEqualTypeOf<
     Extract<DocumentTabProps, { control: unknown }>

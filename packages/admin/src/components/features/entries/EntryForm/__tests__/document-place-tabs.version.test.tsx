@@ -42,11 +42,10 @@ import {
 import {
   changesCountText,
   type VersionChanges,
-  type VersionDiff,
 } from "@admin/components/features/versions/version-changes";
 import { PREVIOUS_BASELINE } from "@admin/components/features/versions/version-pairing";
 import { registerComponent } from "@admin/lib/plugins/component-registry";
-import type { FieldDiff } from "@admin/services/versionApi";
+import type { FieldDiff, VersionDiff } from "@admin/services/versionApi";
 
 const SIGNED_IN = "11111111-1111-4111-8111-111111111111";
 
@@ -79,6 +78,14 @@ const viewed = vi.hoisted(() => ({ current: null as ViewedVersion | null }));
 const drawn = vi.hoisted(() => ({
   seo: undefined as Record<string, unknown> | undefined,
   extras: undefined as Record<string, unknown> | undefined,
+  /** What the seo tab's own document hooks answered, as it drew. */
+  seoHooks: undefined as
+    | {
+        values: Readonly<Record<string, unknown>> | null;
+        field: { value: unknown; writable: boolean } | null;
+        wrote: boolean | undefined;
+      }
+    | undefined,
 }));
 const setters = vi.hoisted(() => ({
   seo: undefined as ((badge: unknown) => void) | undefined,
@@ -202,6 +209,7 @@ vi.mock(
   })
 );
 
+import { useDocumentField, useDocumentValues } from "../document-values";
 import { EntryForm } from "../EntryForm";
 
 function Providers({ children }: { children: ReactNode }): ReactElement {
@@ -242,7 +250,28 @@ const SEO_TAB = "@acme/a/admin#SeoTab";
 registerComponent(SEO_TAB, ((props: Record<string, unknown>) => {
   drawn.seo = props;
   setters.seo = props.setBadge as (badge: unknown) => void;
-  return <p data-testid="seo-tab">seo tab</p>;
+  // The public document hooks, as a plugin's tab reads and writes through
+  // them: what they answer here is what the tab is told the document holds.
+  const values = useDocumentValues(["seo"]);
+  const field = useDocumentField("seo");
+  drawn.seoHooks = {
+    values,
+    field:
+      field === null ? null : { value: field.value, writable: field.writable },
+    wrote: drawn.seoHooks?.wrote,
+  };
+  return (
+    <button
+      type="button"
+      data-testid="seo-tab"
+      onClick={() => {
+        if (drawn.seoHooks)
+          drawn.seoHooks.wrote = field?.set("Written") ?? false;
+      }}
+    >
+      seo tab
+    </button>
+  );
 }) as never);
 const EXTRAS_TAB = "@acme/a/admin#ExtrasTab";
 registerComponent(EXTRAS_TAB, ((props: Record<string, unknown>) => {
@@ -362,6 +391,7 @@ beforeEach(() => {
   viewed.current = null;
   drawn.seo = undefined;
   drawn.extras = undefined;
+  drawn.seoHooks = undefined;
   setters.seo = undefined;
   setters.extras = undefined;
   window.localStorage.clear();
@@ -430,11 +460,41 @@ describe("the place tabs on a past version of a document", () => {
     expect(drawn.seo?.control).toBeUndefined();
     expect(drawn.seo?.pastVersion).toEqual({
       values: { title: "Old title", seo: "Old seo", body: "Old body" },
+      loading: false,
     });
     expect(drawn.seo?.documentLock).toEqual({
       readOnly: true,
       actionsDisabled: true,
     });
+  });
+
+  it("answers a tab's document hooks with the version, and takes no write", () => {
+    renderOnVersion();
+
+    // The live form under the version holds "Live seo"; a past version's tab
+    // is told the version's value, through the public hooks too.
+    expect(drawn.seoHooks?.values).toEqual({ seo: "Old seo" });
+    expect(drawn.seoHooks?.field).toEqual({
+      value: "Old seo",
+      writable: false,
+    });
+    act(() => {
+      screen.getByTestId("seo-tab").click();
+    });
+    expect(drawn.seoHooks?.wrote).toBe(false);
+  });
+
+  it("tells a tab while the version is still being read", () => {
+    deliverTabs();
+    meta.changes = readChanges();
+    viewed.current = {
+      ...versionOnScreen(),
+      snapshot: undefined,
+      isLoading: true,
+    };
+    renderEditor();
+
+    expect(drawn.seo?.pastVersion).toMatchObject({ loading: true });
   });
 
   it("shows no count while the comparison has not been read", () => {

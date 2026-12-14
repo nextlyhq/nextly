@@ -144,9 +144,15 @@ function useDisplayFields(): Record<
   };
 }
 
+/** The tab's props on the live document, which writes through the form. */
+type LiveTabProps = Extract<DocumentTabProps, { control: unknown }>;
+
+/** The tab's props while a past version is on screen, read only. */
+type PastVersionTabProps = Extract<DocumentTabProps, { pastVersion: unknown }>;
+
 /** Why each of the panel's values was refused at the last save. */
 function useSeoErrors(
-  control: DocumentTabProps["control"]
+  control: LiveTabProps["control"]
 ): Partial<Record<SeoPanelField, string>> {
   const { errors } = useFormState({ control, name: SEO_GROUP });
   const group: unknown = errors[SEO_GROUP];
@@ -229,7 +235,7 @@ function contentOpener(elsewhere: SeoTabElsewhere): () => void {
  * does not hold yet put at its path.
  */
 export function useTypedDocument(
-  control: DocumentTabProps["control"],
+  control: LiveTabProps["control"],
   unsaved: SeoTabElsewhere["unsaved"],
   // The saved entry, where the caller has one: a result panel that draws
   // only the title and description reads none of its dates.
@@ -244,14 +250,94 @@ export function useTypedDocument(
   }, [typed, entry, path, value]);
 }
 
-export function SeoTab({
+/**
+ * The SEO tab: the live document's, which edits it, or, while a past version
+ * is on screen, that version's, which only reads it.
+ */
+export function SeoTab(props: DocumentTabProps & SeoTabElsewhere): ReactNode {
+  return "pastVersion" in props ? (
+    <PastVersionSeoTab {...props} />
+  ) : (
+    <LiveSeoTab {...props} />
+  );
+}
+
+/**
+ * The tab on a past version: the page's SEO as that version held it, read
+ * only. It sets no count beside its label (the page counts what the version
+ * changed there) and does not tell the side panel's SEO line, which speaks
+ * for the live document beside it.
+ */
+function PastVersionSeoTab({
+  context,
+  entry,
+  pastVersion,
+  ...elsewhere
+}: PastVersionTabProps & SeoTabElsewhere): ReactNode {
+  const document = useMemo(
+    () => judgedDocument(pastVersion.values, entry),
+    [pastVersion.values, entry]
+  );
+  const { target, documentKey } = useTabDocument(context, entry);
+  const { context: levels, status } = useSeoTabContext(target, document);
+  const values: SeoPanelValues = useMemo(() => {
+    const seo = document[SEO_GROUP];
+    return isRecord(seo) ? seo : {};
+  }, [document]);
+  // No way to set the share image: nothing is written to a past version.
+  const images = useShareImages(
+    document,
+    values,
+    levels,
+    documentKey,
+    undefined
+  );
+  const answers = useMemo(
+    () => panelAnswers(levels, values, images.chosenImage),
+    [levels, values, images.chosenImage]
+  );
+  const problems = useMemo(
+    () =>
+      answers === undefined
+        ? []
+        : seoProblems(answers.answer, {
+            structuredData: levels?.structuredData,
+            shareImage: levels?.shareImage,
+          }),
+    [answers, levels]
+  );
+
+  if (target === null) return null;
+  return (
+    <SeoPanel
+      context={levels}
+      // While the version is still being read its values are empty, which
+      // says nothing about what it held: the panel waits, as it waits for
+      // the page's levels.
+      status={pastVersion.loading ? "loading" : status}
+      answers={answers}
+      problems={problems}
+      values={values}
+      chosenImage={images.chosenImage}
+      writable={false}
+      onSet={() => {}}
+      documentKey={documentKey}
+      shownImageFile={images.contentImage}
+      onGoToField={contentOpener(elsewhere)}
+      receivedHref={receivedHrefOf(target.id, levels)}
+    />
+  );
+}
+
+/** The tab on the live document, which edits its SEO through the form. */
+function LiveSeoTab({
   context,
   control,
   documentLock,
   entry,
   setBadge,
   ...elsewhere
-}: DocumentTabProps & SeoTabElsewhere): ReactNode {
+}: LiveTabProps & SeoTabElsewhere): ReactNode {
   const document = useTypedDocument(control, elsewhere.unsaved, entry);
   const fields = useSeoFields();
   const errors = useSeoErrors(control);

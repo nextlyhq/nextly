@@ -105,9 +105,11 @@ export type { DocumentCreateDialogProps } from "@nextlyhq/admin/kit/core";
  *   the tab also holds the document form's `control`, to read what the
  *   author typed and write values the bar's Save stores. While a past
  *   version is on screen it holds a read-only view of that version's values
- *   under `pastVersion.values`, the lock held (`readOnly` and
+ *   under `pastVersion.values` (empty while `pastVersion.loading` says the
+ *   version is still being read), the lock held (`readOnly` and
  *   `actionsDisabled` both `true`), and no `control`, so it neither reads
- *   nor offers actions on the live form. A tab tells the two arms apart by
+ *   nor offers actions on the live form; the document hooks read that
+ *   version there too, and write nothing. A tab tells the two arms apart by
  *   `"pastVersion" in props`. Handed on a saved entry, a new one and a
  *   Single alike.
  *

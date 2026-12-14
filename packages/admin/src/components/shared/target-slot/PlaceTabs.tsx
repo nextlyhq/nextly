@@ -155,6 +155,13 @@ export interface PlaceTabsProps<P extends AdminPlaceId> extends PlaceProps<P> {
    * no badge of its own, so absent it shows none.
    */
   contentCount?: PlaceTabBadge | null;
+  /**
+   * What each contributed tab's panel is drawn inside, where the page hands
+   * its tabs a different document than its own content shows: a past
+   * version's, read only, around the panels alone. The page's own content is
+   * never drawn inside it.
+   */
+  panelFrame?: (panel: ReactNode) => ReactNode;
   /** Told the tab the reader opens, by the same values `openTab` takes. */
   onOpenTabChange?: (tab: string | null) => void;
   /**
@@ -393,6 +400,7 @@ export type UsePlaceTabsOptions<P extends AdminPlaceId> = Pick<
   | "fieldNames"
   | "withheld"
   | "counts"
+  | "panelFrame"
 >;
 
 /**
@@ -409,6 +417,7 @@ export function usePlaceTabs<P extends AdminPlaceId>({
   fieldNames,
   withheld,
   counts,
+  panelFrame,
 }: UsePlaceTabsOptions<P>): readonly PlaceTabEntry[] {
   const t = useT();
   const tabs = useDeliveredTabs(place, context, entry, {
@@ -437,7 +446,8 @@ export function usePlaceTabs<P extends AdminPlaceId>({
         ? {}
         : { accessibleName: accessibleNameOf(tab.label, badge, t) }),
       trigger: <PlaceTabTriggerContent label={tab.label} badge={badge} />,
-      panel: (
+      panel: framed(
+        panelFrame,
         <PlaceTabPanelBody<P>
           component={tab.component}
           props={{
@@ -465,6 +475,7 @@ export function PlaceTabs<P extends AdminPlaceId>({
   withheld,
   counts,
   contentCount,
+  panelFrame,
   children,
 }: PlaceTabsProps<P>): ReactNode {
   const tabs = usePlaceTabs({
@@ -475,6 +486,7 @@ export function PlaceTabs<P extends AdminPlaceId>({
     fieldNames,
     withheld,
     counts,
+    panelFrame,
   });
   // A tab that left itself out is never shown: the page's content is.
   const { shown, choose } = useShownTab(
@@ -500,6 +512,14 @@ export function PlaceTabs<P extends AdminPlaceId>({
       </Activity>
     </>
   );
+}
+
+/** A panel inside the page's frame for it, or as it is where none is given. */
+function framed(
+  frame: ((panel: ReactNode) => ReactNode) | undefined,
+  panel: ReactNode
+): ReactNode {
+  return frame === undefined ? panel : frame(panel);
 }
 
 /**
@@ -561,11 +581,7 @@ function PlaceTabStrip({
             {...(contentBadge === undefined
               ? {}
               : {
-                  "aria-label": accessibleNameOf(
-                    contentLabel,
-                    contentBadge,
-                    t
-                  ),
+                  "aria-label": accessibleNameOf(contentLabel, contentBadge, t),
                 })}
           >
             <PlaceTabTriggerContent label={contentLabel} badge={contentBadge} />

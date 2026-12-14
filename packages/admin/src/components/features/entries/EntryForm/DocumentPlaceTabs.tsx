@@ -31,8 +31,9 @@
  * @module components/entries/EntryForm/DocumentPlaceTabs
  */
 import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
-import type { FieldValues, UseFormReturn } from "react-hook-form";
+import { useForm, type FieldValues, type UseFormReturn } from "react-hook-form";
 
+import { useDocumentHistory } from "@admin/components/features/versions/document-history-context";
 import {
   changesCountText,
   type VersionChanges,
@@ -54,6 +55,7 @@ import {
 import type { DocumentLockGates } from "./document-lock-affordances";
 import type { DocumentPlace } from "./document-place";
 import { useDocumentTabAddress } from "./document-tab-address";
+import { DocumentFormSource } from "./document-values";
 import { DOCUMENT_COLUMN_INSET } from "./DocumentEditorLayout";
 
 /** The parts of the document's form the tabs use. */
@@ -125,6 +127,30 @@ type PastVersionDocumentTab = Extract<
   DocumentTabProps,
   { pastVersion: unknown }
 >;
+
+/**
+ * The document a past version's tabs read: a form of its own over the
+ * version's values, its content held, so the document hooks a tab calls
+ * (`useDocumentValues`, `useDocumentField`) answer with the version and
+ * write nothing, never with the live form the editor's own content edits.
+ * Made whatever the editor shows, as hooks must be; drawn only around a
+ * past version's tab panels.
+ */
+function usePastVersionFrame(
+  values: Readonly<Record<string, unknown>> | undefined
+): (panel: ReactNode) => ReactNode {
+  const form = useForm<Record<string, unknown>>({
+    values: { ...(values ?? {}) },
+  });
+  return useCallback(
+    (panel: ReactNode) => (
+      <DocumentFormSource form={form} contentHeld>
+        {panel}
+      </DocumentFormSource>
+    ),
+    [form]
+  );
+}
 
 /**
  * The badge for the changed fields of one tab's own scope, counted against
@@ -303,18 +329,36 @@ export function DocumentPlaceTabs({
   // tab is promised, besides what every place's tab is handed: the live arm
   // while the live document shows, the past-version arm while a version
   // does, whose values the editor hands over as they land.
+  // Whether the version on screen is still being read: its values are empty
+  // until it lands, which says nothing about what it held.
+  const { viewing } = useDocumentHistory();
+  const versionLoading =
+    viewing !== null &&
+    viewing.snapshot === undefined &&
+    viewing.error === null;
+  const pastVersionFrame = usePastVersionFrame(versionValues);
   const tabProps = useMemo(
     () =>
       viewingPastVersion
         ? ({
-            pastVersion: { values: versionValues ?? {} },
+            pastVersion: {
+              values: versionValues ?? {},
+              loading: versionLoading,
+            },
             documentLock: { readOnly: true, actionsDisabled: true },
           } satisfies Omit<PastVersionDocumentTab, keyof PlaceTabProps>)
         : ({
             control,
             documentLock: { readOnly, actionsDisabled },
           } satisfies Omit<LiveDocumentTab, keyof PlaceTabProps>),
-    [viewingPastVersion, control, readOnly, actionsDisabled, versionValues]
+    [
+      viewingPastVersion,
+      control,
+      readOnly,
+      actionsDisabled,
+      versionValues,
+      versionLoading,
+    ]
   );
   return (
     <PlaceTabs
@@ -328,6 +372,8 @@ export function DocumentPlaceTabs({
         ? {
             counts: versionCounts.counts,
             contentCount: versionCounts.contentCount,
+            // The panels read the version, never the live form above them.
+            panelFrame: pastVersionFrame,
           }
         : { withheld: viewingPastVersion })}
       contentLabel={t("nextly.places.document.content")}

@@ -333,43 +333,53 @@ export type SidebarSectionProps =
  * read-only view of that version's values under `pastVersion.values`, with
  * the lock held, `readOnly` and `actionsDisabled` both `true`, and no
  * `control`, so the tab reads the version and neither reads nor offers
- * actions on the live form.
+ * actions on the live form; `pastVersion.loading` says while that version
+ * is still being read. The document hooks a tab may call
+ * (`useDocumentValues`, `useDocumentField`) read the version there too,
+ * and write nothing.
  */
 export type DocumentTabProps = (
   | PlaceTabProps<"collection.edit">
   | PlaceTabProps<"single.edit">
-) & (
-  | {
-      /**
-       * The document form's control, the one its fields write through and a
-       * document view is handed: read values the author typed and has not
-       * saved, and write values the bar's Save and Publish then store.
-       */
-      control: Control<FieldValues>;
-      /**
-       * What holds the document right now, the answer a side panel section
-       * is given: `readOnly` as the fields are held, when the tab takes no
-       * edits, and `actionsDisabled` as a plugin's own writes are held.
-       */
-      documentLock: DocumentLockGates;
-    }
-  | {
-      /**
-       * The past version's values, read only: what the document held in the
-       * version on screen.
-       */
-      pastVersion: { values: Readonly<Record<string, unknown>> };
-      /**
-       * The lock held for as long as the past version is on screen, both
-       * gates on: `readOnly` as the fields are held, and `actionsDisabled`
-       * as the tab's own writes are held too.
-       */
-      documentLock: DocumentLockGates & {
-        readOnly: true;
-        actionsDisabled: true;
-      };
-    }
-);
+) &
+  (
+    | {
+        /**
+         * The document form's control, the one its fields write through and a
+         * document view is handed: read values the author typed and has not
+         * saved, and write values the bar's Save and Publish then store.
+         */
+        control: Control<FieldValues>;
+        /**
+         * What holds the document right now, the answer a side panel section
+         * is given: `readOnly` as the fields are held, when the tab takes no
+         * edits, and `actionsDisabled` as a plugin's own writes are held.
+         */
+        documentLock: DocumentLockGates;
+      }
+    | {
+        /**
+         * The past version on screen, read only: what the document held in it
+         * (`values`), and whether its read is still on its way (`loading`).
+         * While it loads, `values` is empty and says nothing about what the
+         * version held, so a tab shows that it is loading rather than reading
+         * the empty values as a version that stored none.
+         */
+        pastVersion: {
+          values: Readonly<Record<string, unknown>>;
+          loading: boolean;
+        };
+        /**
+         * The lock held for as long as the past version is on screen, both
+         * gates on: `readOnly` as the fields are held, and `actionsDisabled`
+         * as the tab's own writes are held too.
+         */
+        documentLock: DocumentLockGates & {
+          readOnly: true;
+          actionsDisabled: true;
+        };
+      }
+  );
 
 /**
  * Props passed to injection point components (BeforeListTable, etc.).
