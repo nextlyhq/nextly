@@ -40,6 +40,22 @@ const ENV_NAME = z
   .regex(/^[A-Z_][A-Z0-9_]*$/, "an environment variable's name");
 
 /**
+ * Variables holding the site's own secrets. A provider handed one as its key
+ * would send it to the provider with every request.
+ */
+const SITE_SECRETS = new Set([
+  "NEXTLY_SECRET",
+  "NEXTLY_SECRET_PREVIOUS",
+  "DATABASE_URL",
+]);
+
+/** The variable a provider's key is read from: any but the site's own secrets. */
+const KEY_ENV = ENV_NAME.refine(
+  name => !SITE_SECRETS.has(name),
+  "a variable of its own, not one holding the site's secret or database address"
+);
+
+/**
  * Whether an address names its host rather than giving an IP address. The
  * plugin declares each provider's host for core's transport, which takes host
  * names only: an IP address is not who a provider is, and the transport looks
@@ -63,22 +79,42 @@ const HOST_NAME_MESSAGE =
   "a host name, not an IP address (localhost for this machine)";
 
 /**
- * An OpenAI-compatible service's address, given by the owner: https, or plain
- * http on `localhost`, which is how a model run on the same machine (Ollama,
- * LM Studio) is reached. Core's transport sends plain http to `localhost`
- * alone, and only while the site runs in development or a test.
+ * Whether an address is only an address: no user name or password, which
+ * would be sent along with every request as credentials of its own, and no
+ * query or fragment. A key goes by its environment variable, never in here.
+ */
+function onlyAnAddress(value: string): boolean {
+  const url = parsedURL(value);
+  return (
+    url !== undefined &&
+    url.username === "" &&
+    url.password === "" &&
+    url.search === "" &&
+    url.hash === "" &&
+    !value.includes("?") &&
+    !value.includes("#")
+  );
+}
+
+const ONLY_AN_ADDRESS_MESSAGE =
+  "an address alone, with no user name, password, query or fragment";
+
+/**
+ * An OpenAI-compatible service's address, given by the owner: https or plain
+ * http, which is how a model the owner runs (Ollama, LM Studio) is often
+ * reached. Whether a request may go to it is core's plugin transport's to
+ * decide at each request, with the site owner's own rules for private hosts,
+ * so the options don't refuse an address it could allow.
  */
 const ADDRESS = z
   .string()
   .url()
   .refine(namesItsHost, HOST_NAME_MESSAGE)
+  .refine(onlyAnAddress, ONLY_AN_ADDRESS_MESSAGE)
   .refine(value => {
-    const url = parsedURL(value);
-    return (
-      url?.protocol === "https:" ||
-      (url?.protocol === "http:" && url.hostname === "localhost")
-    );
-  }, "https, or http on localhost for a model on this machine");
+    const protocol = parsedURL(value)?.protocol;
+    return protocol === "https:" || protocol === "http:";
+  }, "an http or https address");
 
 /**
  * A cloud provider's address, given by the owner: https only, since the key
@@ -88,16 +124,32 @@ const SECURE_ADDRESS = z
   .string()
   .url()
   .refine(namesItsHost, HOST_NAME_MESSAGE)
+  .refine(onlyAnAddress, ONLY_AN_ADDRESS_MESSAGE)
   .refine(
     value => parsedURL(value)?.protocol === "https:",
     "https, since the provider's key goes with every request"
   );
 
+/**
+ * The prefixes of AWS regions outside its standard partition (China, the
+ * isolated and sovereign regions), whose Bedrock hosts end in another domain
+ * than `amazonaws.com`. The plugin declares the standard one, so such a region
+ * is refused here rather than called at a host never declared.
+ */
+const OTHER_AWS_PARTITIONS = [
+  "cn-",
+  "us-iso-",
+  "us-isob-",
+  "eu-isoe-",
+  "us-isof-",
+  "eusc-",
+];
+
 const common = {
   /** What a role calls this provider by; defaults to its kind. */
   id: PROVIDER_ID.optional(),
   /** The environment variable holding the key, when not the kind's usual one. */
-  apiKeyEnv: ENV_NAME.optional(),
+  apiKeyEnv: KEY_ENV.optional(),
 };
 
 /** What every provider but Bedrock and an OpenAI-compatible service may say. */
@@ -189,6 +241,11 @@ const PROVIDER: z.ZodType<AIProviderOptions> = z.discriminatedUnion("kind", [
       region: z
         .string()
         .regex(/^[a-z]{2}(-[a-z]+)+-\d$/, "an AWS region such as us-east-1")
+        .refine(
+          region =>
+            !OTHER_AWS_PARTITIONS.some(prefix => region.startsWith(prefix)),
+          "a region in AWS's standard partition; for another, give its Bedrock endpoint as baseURL"
+        )
         .optional(),
       baseURL: SECURE_ADDRESS.optional(),
     })
@@ -205,7 +262,7 @@ const PROVIDER: z.ZodType<AIProviderOptions> = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("openai-compatible"),
     id: PROVIDER_ID,
-    apiKeyEnv: ENV_NAME.optional(),
+    apiKeyEnv: KEY_ENV.optional(),
     baseURL: ADDRESS,
   }),
 ]);

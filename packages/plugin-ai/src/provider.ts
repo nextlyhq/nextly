@@ -1,5 +1,11 @@
 import { NextlyError } from "@nextlyhq/plugin-sdk";
-import { embedMany, generateText, streamText } from "ai";
+import {
+  APICallError,
+  embedMany,
+  generateText,
+  RetryError,
+  streamText,
+} from "ai";
 import {
   AI_MODEL_ROLES,
   type AIProvider,
@@ -9,7 +15,7 @@ import {
 } from "nextly/ai-contract";
 
 import { AI_PERMISSION_REFS } from "./permissions";
-import type { AIRunner, AIRuntime } from "./runtime";
+import type { AIRunner, AIRuntime, RoleTarget } from "./runtime";
 
 /** Retries a provider call gets after its first attempt fails. */
 const MAX_RETRIES = 2;
@@ -43,6 +49,61 @@ function answerOf(text: string): unknown {
   }
 }
 
+/** The HTTP status a provider answered with, when the failure was an answer. */
+function statusOf(error: unknown): number | null {
+  const last = RetryError.isInstance(error) ? error.lastError : error;
+  return APICallError.isInstance(last) && last.statusCode !== undefined
+    ? last.statusCode
+    : null;
+}
+
+/**
+ * A provider call's failure as the plugin's own error, naming the provider and
+ * the status alone. The SDK's error carries the request it sent (the run's
+ * input) and the body it got back, either of which can hold content or a
+ * provider's echo of a key, so neither is kept, not even as the cause. An
+ * error that is already the plugin's or core's (a refused key, a refused
+ * address) is left as it is.
+ */
+function providerFailure(error: unknown, target: RoleTarget): NextlyError {
+  if (NextlyError.is(error)) return error;
+  const status = statusOf(error);
+  return NextlyError.serviceUnavailable({
+    publicMessage: "The AI provider couldn't answer.",
+    logMessage: `@nextlyhq/plugin-ai: the provider "${target.providerId}" failed${status === null ? "" : ` with status ${status}`}.`,
+    logContext: {
+      reason: "ai-provider-failed",
+      provider: target.providerId,
+      status,
+      error: error instanceof Error ? error.name : typeof error,
+    },
+  });
+}
+
+/** `call`'s result, its failure turned into {@link providerFailure}'s. */
+async function calling<T>(
+  target: RoleTarget,
+  call: () => Promise<T>
+): Promise<T> {
+  try {
+    return await call();
+  } catch (error) {
+    throw providerFailure(error, target);
+  }
+}
+
+/** `text`, its failure turned into {@link providerFailure}'s. */
+async function* streamedFrom(
+  target: RoleTarget,
+  text: AsyncIterable<string>
+): AsyncIterable<string> {
+  try {
+    yield* text;
+  } catch (error) {
+    throw providerFailure(error, target);
+  }
+}
+
 /**
  * The model call a run pipeline builds on: it sends a run's input, as JSON, to
  * the model the task's role is mapped to, and hands back the answer and its
@@ -54,11 +115,13 @@ export function directRunner(runtime: AIRuntime): AIRunner {
   return {
     run: async request => {
       const target = runtime.target(request.task.role);
-      const result = await generateText({
-        model: target.source.languageModel(target.model),
-        prompt: JSON.stringify(request.input),
-        maxRetries: MAX_RETRIES,
-      });
+      const result = await calling(target, () =>
+        generateText({
+          model: target.source.languageModel(target.model),
+          prompt: JSON.stringify(request.input),
+          maxRetries: MAX_RETRIES,
+        })
+      );
       return {
         output: answerOf(result.text),
         usage: usageOf(target.model, result.usage),
@@ -75,19 +138,24 @@ export function directRunner(runtime: AIRuntime): AIRunner {
           maxRetries: MAX_RETRIES,
         });
         return {
-          text: result.textStream,
-          usage: Promise.resolve(result.usage).then(usage =>
-            usageOf(target.model, usage)
+          text: streamedFrom(target, result.textStream),
+          usage: Promise.resolve(result.usage).then(
+            usage => usageOf(target.model, usage),
+            (error: unknown) => {
+              throw providerFailure(error, target);
+            }
           ),
         };
       }),
     embed: async request => {
       const target = runtime.target("embedding");
-      const result = await embedMany({
-        model: target.source.embeddingModel(target.model),
-        values: [...request.texts],
-        maxRetries: MAX_RETRIES,
-      });
+      const result = await calling(target, () =>
+        embedMany({
+          model: target.source.embeddingModel(target.model),
+          values: [...request.texts],
+          maxRetries: MAX_RETRIES,
+        })
+      );
       return {
         vectors: result.embeddings,
         usage: {

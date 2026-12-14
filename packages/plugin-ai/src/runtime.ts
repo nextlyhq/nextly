@@ -14,6 +14,7 @@ import {
   type FetchFunction,
   type ModelSource,
 } from "./providers/catalog";
+import { providerFetch } from "./providers/reach";
 
 /**
  * How a run, a stream and an embedding are carried out once core has admitted
@@ -95,7 +96,9 @@ export function createAIRuntime(
         logContext: { reason: "ai-provider-unknown", provider: providerId },
       });
     }
-    const source = buildModelSource(provider, fetch);
+    // Each provider's requests through the transport, a refusal there named
+    // for the provider it was for.
+    const source = buildModelSource(provider, providerFetch(provider, fetch));
     sources.set(providerId, source);
     return source;
   };

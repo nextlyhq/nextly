@@ -51,14 +51,13 @@ Several providers can serve one site, each role (`fast`, `writer`, `vision`,
 providers listed: the package declares their hosts as its outbound hosts, and
 every request goes through Nextly's plugin transport, which reaches no other
 host, follows a redirect only to one of them, and refuses an address inside
-your network. Give an address by its host name, not an IP address. A cloud
-provider's `baseURL` must be `https`.
+your network; a refused request fails naming the provider and its address.
+Give an address by its host name, not an IP address, with no user name,
+password or query in it. A cloud provider's `baseURL` must be `https`.
 
 A model on the same machine (Ollama, LM Studio) works while the site runs in
-development: give it as `http://localhost:<port>/v1`. Outside development and
-tests, and for a name on your own network (`.local`, `.lan`, `.internal`,
-`.home.arpa`), the site doesn't start, and the error names the provider and
-its address.
+development: give it as `http://localhost:<port>/v1`. Bedrock regions outside
+AWS's standard partition, such as `cn-north-1`, aren't supported.
 
 In this version a plugin's AI task can't run yet: its run is refused, saying
 the task pipeline isn't in place, and no model is asked.
@@ -67,10 +66,13 @@ the task pipeline isn't in place, and no model is asked.
 
 Each provider's key is read from its usual environment variable
 (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`,
-`MISTRAL_API_KEY`, `AZURE_API_KEY`, `AI_GATEWAY_API_KEY`, and the AWS variables
-for Bedrock), or from the one its `apiKeyEnv` names. A key is never written in
-the config. A variable named by `apiKeyEnv` and left unset refuses the run,
-rather than falling back to the usual one.
+`MISTRAL_API_KEY`, `AZURE_API_KEY`, `AI_GATEWAY_API_KEY`; for Bedrock,
+`AWS_BEARER_TOKEN_BEDROCK` or `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and
+`AWS_SESSION_TOKEN`, with `AWS_REGION` when a `baseURL` is given without a
+`region`), or from the one its `apiKeyEnv` names, which can't be one of the
+site's own secrets. A key is never written in the config. A variable that is
+unset or empty refuses the run before any request, rather than the provider
+looking for a key anywhere else.
 
 ## Permissions
 

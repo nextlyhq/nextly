@@ -88,19 +88,15 @@ describe("ai(...)'s options", () => {
   });
 
   // The plugin declares each provider's host for core's transport, which takes
-  // host names only and sends plain http to `localhost` alone.
+  // host names only. An address carries no credentials or query of its own:
+  // the key goes by its environment variable, and nothing else rides along.
   it.each([
     ["an IPv4 address", "https://203.0.113.7/v1"],
     ["the loopback IPv4 address", "http://127.0.0.1:1234/v1"],
     ["an IPv6 address", "https://[2001:db8::7]/v1"],
-    [
-      "plain http to a host other than localhost",
-      "http://models.example.com/v1",
-    ],
-    [
-      "plain http to a host on the local network",
-      "http://gpu-box.lan:11434/v1",
-    ],
+    ["a user name and password", "https://user:pass@models.example.com/v1"],
+    ["a query string", "https://models.example.com/v1?key=abc"],
+    ["a fragment", "https://models.example.com/v1#key"],
   ])("refuses %s for an OpenAI-compatible service", (_label, baseURL) => {
     expect(
       reasonOf(() =>
@@ -111,14 +107,72 @@ describe("ai(...)'s options", () => {
     ).toBe("ai-options-invalid");
   });
 
-  it("refuses an IP address for a cloud kind, even over https", () => {
+  it.each([
+    ["an IP address", "https://203.0.113.7/v1"],
+    ["a user name and password", "https://user:pass@proxy.example/v1"],
+    ["a query string", "https://proxy.example/v1?key=abc"],
+  ])("refuses %s for a cloud kind, even over https", (_label, baseURL) => {
     expect(
       reasonOf(() =>
-        resolveOptions({
-          providers: [{ kind: "openai", baseURL: "https://203.0.113.7/v1" }],
-        })
+        resolveOptions({ providers: [{ kind: "openai", baseURL }] })
       )
     ).toBe("ai-options-invalid");
+  });
+
+  // Plain http to a host other than this machine is the transport's to allow
+  // or refuse at each request, as the site's owner has set it, so the options
+  // take it for a self-hosted service.
+  it("takes plain http to a host on the owner's own network for a self-hosted service", () => {
+    const resolved = resolveOptions({
+      providers: [
+        {
+          kind: "openai-compatible",
+          id: "lan",
+          baseURL: "http://gpu-box.lan:11434/v1",
+        },
+      ],
+    });
+    expect(resolved.providers[0]?.baseURL).toBe("http://gpu-box.lan:11434/v1");
+  });
+
+  it.each(["NEXTLY_SECRET", "NEXTLY_SECRET_PREVIOUS", "DATABASE_URL"])(
+    "refuses an apiKeyEnv naming the site's own secret %s",
+    variable => {
+      expect(
+        reasonOf(() =>
+          resolveOptions({
+            providers: [{ kind: "openai", apiKeyEnv: variable }],
+          })
+        )
+      ).toBe("ai-options-invalid");
+    }
+  );
+
+  it.each([
+    "cn-north-1",
+    "us-iso-east-1",
+    "us-isob-east-1",
+    "eu-isoe-west-1",
+    "us-isof-south-1",
+    "eusc-de-east-1",
+  ])(
+    "refuses the Bedrock region %s, outside AWS's standard partition",
+    region => {
+      expect(
+        reasonOf(() =>
+          resolveOptions({ providers: [{ kind: "bedrock", region }] })
+        )
+      ).toBe("ai-options-invalid");
+    }
+  );
+
+  it("takes a Bedrock region in AWS's standard partition", () => {
+    // The control for the refusals above: the check names partitions, not
+    // every region.
+    expect(
+      resolveOptions({ providers: [{ kind: "bedrock", region: "eu-west-1" }] })
+        .providers[0]
+    ).toMatchObject({ region: "eu-west-1" });
   });
 
   it("takes an https address for a cloud kind, and an http one for a self-hosted service", () => {

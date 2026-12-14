@@ -17,7 +17,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -35,6 +35,11 @@ import {
 } from "./test-support/stub-model-server";
 
 const trusted = { overrideAccess: true } as const;
+const FROM_ENVIRONMENT = "read-from-the-environment";
+const PROBE = "stored-by-the-package-7a2e";
+const manifest = JSON.parse(
+  readFileSync(new URL("../package.json", import.meta.url), "utf8")
+) as { nextly?: Record<string, unknown> };
 const AI_PERMISSIONS = ["use-ai", "run-bulk-ai-jobs", "manage-ai-settings"];
 const SLOW = 180_000;
 
@@ -150,6 +155,23 @@ function counted(plugin: PluginDefinition) {
     },
   };
   return { ran, plugin: watched };
+}
+
+/** The package's own tables, named as its declaration lists them. */
+const PACKAGE_TABLES = ((manifest.nextly?.tables ?? []) as string[]).map(
+  table => `ai__${table}`
+);
+
+/**
+ * Every row of the package's tables and every plugin's stored settings, as
+ * one text to search: where a provider key would be if the package kept one.
+ */
+async function storedText(site: TestNextly): Promise<string> {
+  const rows: unknown[] = [];
+  for (const table of [...PACKAGE_TABLES, "nextly_plugin_settings"]) {
+    rows.push(...(await site.adapter.executeQuery(`SELECT * FROM ${table}`)));
+  }
+  return JSON.stringify(rows);
 }
 
 /** One provider on a stub server, serving the fast role. */
@@ -366,6 +388,48 @@ describe.each(getConfiguredTestDialects())(
       SLOW
     );
 
+    it(
+      "fails an embedding core's transport refuses, naming the provider and its address",
+      async () => {
+        // A name on the owner's own network, which core's transport refuses
+        // at the request: the plugin starts with it and leaves the decision
+        // there, so the site owner's own rules for private hosts apply.
+        const site = await boot(dialect, [
+          ai({
+            providers: [
+              {
+                kind: "openai-compatible",
+                id: "own-box",
+                baseURL: "https://ai.internal/v1",
+              },
+            ],
+            roles: { embedding: { provider: "own-box", model: "embed" } },
+          }),
+        ]);
+        const guard = installNetworkGuard([]);
+        try {
+          const refused = await site.nextly.ai
+            .embed({ ...trusted, texts: ["a red bicycle"] })
+            .then(
+              () => undefined,
+              (error: unknown) => error
+            );
+          expect(
+            NextlyError.is(refused) ? refused.logContext : undefined
+          ).toMatchObject({
+            reason: "ai-provider-unreachable",
+            provider: "own-box",
+            address: "https://ai.internal",
+          });
+          expect(guard.requested).toEqual([]);
+        } finally {
+          guard.restore();
+          await site.destroy();
+        }
+      },
+      SLOW
+    );
+
     // SQLite only, and skipped where it does not run, so another dialect's count
     // never includes it.
     it.skipIf(dialect !== "sqlite")(
@@ -441,7 +505,21 @@ describe.each(getConfiguredTestDialects())(
         // No address is allowed: any request sent outside core's transport is
         // recorded here and fails.
         const guard = installNetworkGuard([]);
-        const locked = counted(ai(oneStubProvider(server.baseURL)));
+        // With an embedding role too: an embedding runs no task, so it is
+        // what would reach the provider if anything did.
+        const options = {
+          ...oneStubProvider(server.baseURL),
+          roles: {
+            fast: { provider: "stub", model: "small" },
+            embedding: { provider: "stub", model: "embed" },
+          },
+        };
+        const embed = (site: TestNextly) =>
+          site.nextly.ai.embed({ ...trusted, texts: ["a red bicycle"] }).then(
+            () => undefined,
+            (error: unknown) => error
+          );
+        const locked = counted(ai(options));
         try {
           vi.stubEnv("NEXTLY_AI", "off");
           const site = await boot(dialect, [locked.plugin]);
@@ -450,6 +528,10 @@ describe.each(getConfiguredTestDialects())(
               configured: false,
               reason: "turned-off",
             });
+            const refused = await embed(site);
+            expect(
+              NextlyError.is(refused) ? refused.logContext : undefined
+            ).toMatchObject({ reason: "ai-turned-off" });
           } finally {
             await site.destroy();
           }
@@ -462,10 +544,16 @@ describe.each(getConfiguredTestDialects())(
         }
 
         // The control: the same plugin, counted the same way, starts without the lock.
-        const open = counted(ai(oneStubProvider(server.baseURL)));
+        // The same embedding reaches the provider, so the empty record
+        // above is the lock's doing.
+        const open = counted(ai(options));
         const site = await boot(dialect, [open.plugin]);
         try {
           expect(open.ran).toEqual({ init: 1 });
+          await embed(site);
+          expect(server.requests.map(request => request.path)).toEqual([
+            "/v1/embeddings",
+          ]);
         } finally {
           await site.destroy();
           await server.close();
@@ -573,10 +661,13 @@ describe.each(getConfiguredTestDialects())(
           roles: { fast: { provider: "stub", model: "small" } },
         };
         try {
-          vi.stubEnv("AI_STUB_KEY", "sk-from-the-environment");
+          vi.stubEnv("AI_STUB_KEY", FROM_ENVIRONMENT);
+          let ctx: PluginContext | undefined;
           const site = await boot(dialect, [
             mediaTasks(),
-            aiPlugin(options, directRunner),
+            capturing(aiPlugin(options, directRunner), started => {
+              ctx = started;
+            }),
           ]);
           try {
             // No table to keep a key in: the package's tables are the five it
@@ -590,8 +681,20 @@ describe.each(getConfiguredTestDialects())(
               input: { image: "red-bicycle.jpg" },
             });
             expect(server.requests.map(r => r.authorization)).toEqual([
-              "Bearer sk-from-the-environment",
+              `Bearer ${FROM_ENVIRONMENT}`,
             ]);
+
+            // The control: a value the package does store is found by the
+            // same scan, so the scan reads what the tables hold.
+            if (ctx === undefined) throw new Error("the package never started");
+            await ctx.db.insert(settings, {
+              key: "probe",
+              value: { probe: PROBE },
+            });
+            expect(await storedText(site)).toContain(PROBE);
+            // After a run, no table of the package's and no plugin setting
+            // holds the key.
+            expect(await storedText(site)).not.toContain(FROM_ENVIRONMENT);
           } finally {
             await site.destroy();
           }

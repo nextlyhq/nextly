@@ -14,6 +14,7 @@ import { join } from "node:path";
 
 import { createSqliteAdapter } from "@nextlyhq/adapter-sqlite";
 import {
+  NextlyError,
   type PluginContext,
   type PluginDefinition,
 } from "@nextlyhq/plugin-sdk";
@@ -83,7 +84,12 @@ describe('the config\'s ai: "off" on a start with @nextlyhq/plugin-ai (sqlite)',
           baseURL: server.baseURL,
         },
       ],
-      roles: { fast: { provider: "stub", model: "small" } },
+      // With an embedding role: an embedding runs no task, so it is what
+      // would reach the provider if anything did.
+      roles: {
+        fast: { provider: "stub", model: "small" },
+        embedding: { provider: "stub", model: "embed" },
+      },
     };
     const locked = counted(ai(options));
     const adapter = createSqliteAdapter({ url });
@@ -99,6 +105,15 @@ describe('the config\'s ai: "off" on a start with @nextlyhq/plugin-ai (sqlite)',
         configured: false,
         reason: "turned-off",
       });
+      const refused = await nextly.ai
+        .embed({ overrideAccess: true, texts: ["a red bicycle"] })
+        .then(
+          () => undefined,
+          (error: unknown) => error
+        );
+      expect(
+        NextlyError.is(refused) ? refused.logContext : undefined
+      ).toMatchObject({ reason: "ai-turned-off" });
       expect(locked.ran).toEqual({ init: 0 });
       expect(server.requests).toEqual([]);
       expect(guard.requested).toEqual([]);
@@ -116,6 +131,14 @@ describe('the config\'s ai: "off" on a start with @nextlyhq/plugin-ai (sqlite)',
       expect(await started.ai.status({ overrideAccess: true })).toMatchObject({
         configured: true,
       });
+      // The same embedding reaches the provider, so the empty record above is
+      // the setting's doing.
+      await started.ai
+        .embed({ overrideAccess: true, texts: ["a red bicycle"] })
+        .catch(() => undefined);
+      expect(server.requests.map(request => request.path)).toEqual([
+        "/v1/embeddings",
+      ]);
     } finally {
       guard.restore();
       await shutdownNextly();

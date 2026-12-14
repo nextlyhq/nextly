@@ -29,7 +29,6 @@ import { registerPipeline } from "./pipeline/register";
 import { gatherContributions, type FolderRegister } from "./plugin-builder";
 import { createAIProvider, pipelinePendingRunner } from "./provider";
 import { providerHost, type FetchFunction } from "./providers/catalog";
-import { assertProvidersReachable } from "./providers/reach";
 import { registerRoles } from "./roles/register";
 import { createAIRuntime, type AIRunner, type AIRuntime } from "./runtime";
 import { aiSchema } from "./schema/definition";
@@ -79,11 +78,10 @@ function transportOf(ctx: PluginContext): FetchFunction {
  * `ctx.fetch` the plugin is given at its start: the plugin declares the
  * configured providers' hosts as its outbound hosts and no other, and core
  * resolves each name itself, vets every address it answers with, and sends
- * the request to the address it vetted. A host the owner didn't configure is
- * refused, and so is an address inside the network (a private range, the
- * cloud metadata address), except `localhost` while the site runs in
- * development or a test, where core allows it for a model on the same
- * machine.
+ * the request to the address it vetted. Which addresses may be reached is the
+ * transport's to decide, with the site owner's own rules for private hosts:
+ * the plugin refuses none at its start, and a request the transport refuses
+ * fails naming the provider and its address (`providers/reach.ts`).
  *
  * The plugin provides core's "ai" capability (core refuses a second package
  * offering it, naming both), registers the three AI permissions, owns the
@@ -117,9 +115,6 @@ export function aiPlugin(
     },
     contributes: contributions,
     init: async ctx => {
-      // Before anything starts: a provider the transport would refuse stops
-      // the start, naming it, rather than failing its first run.
-      assertProvidersReachable(resolved.providers);
       runtime.useTransport(transportOf(ctx));
       for (const hook of initHooks) await hook(ctx);
     },
