@@ -26,7 +26,7 @@ import {
 import { registerCachedRead, runRegisteredRead } from "nextly/runtime";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { COMPONENTS_SLUG } from "../collections/components";
 import { LAYOUTS_SLUG } from "../collections/layouts";
@@ -181,13 +181,17 @@ describe.each(getConfiguredTestDialects())(
         "Draft header",
         "draft"
       );
-      await setDefault("header", { kind: "component", id: ids.siteHeader });
-      await setDefault("footer", { kind: "component", id: ids.siteFooter });
-
       await page("about");
       await page("black-friday", { header: ids.promoHeader });
       await page("no-footer", { noFooter: true });
       await page("names-a-draft", { header: ids.draftHeader });
+    });
+
+    // Every test starts from the site's saved header and footer, so none
+    // depends on what an earlier one changed and each can run alone.
+    beforeEach(async () => {
+      await setDefault("header", { kind: "component", id: ids.siteHeader });
+      await setDefault("footer", { kind: "component", id: ids.siteFooter });
     });
 
     afterAll(async () => {
@@ -247,7 +251,7 @@ describe.each(getConfiguredTestDialects())(
       await setDefault("header", { kind: "none" });
       const html = await render("about");
       expect(html).not.toContain('data-nextly-region="header"');
-      expect(regionText(html, "footer")).toContain("New footer");
+      expect(regionText(html, "footer")).toContain("Site footer");
       // A page naming its own header keeps it.
       expect(regionText(await render("black-friday"), "header")).toContain(
         "Promo header"
