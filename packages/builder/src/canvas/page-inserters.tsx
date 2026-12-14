@@ -157,7 +157,17 @@ export interface StartTyping {
    * added and selected, and focus goes to the canvas.
    */
   readonly onEditText?: ((nodeId: string) => boolean) | undefined;
+  /**
+   * Whether the document accepts a block of this type, where the host's
+   * field names the blocks it accepts; absent, every block. Only what it
+   * accepts is added, as the Add panel offers only that, since the save
+   * refuses a page holding any other.
+   */
+  readonly admits?: ((type: string) => boolean) | undefined;
 }
+
+/** Every block, for a document that names no list of the blocks it accepts. */
+const ADMITS_ANY = (): boolean => true;
 
 /** The block "Start typing" heads the page with. */
 const TYPING_HEADING = "core/heading";
@@ -193,6 +203,21 @@ interface TypingStart {
 }
 
 /**
+ * Whether "Start typing" is offered on `document`: an empty page whose field
+ * accepts the text block it puts the cursor in.
+ */
+function offersTyping(
+  document: BlockDocument,
+  admits: (type: string) => boolean
+): boolean {
+  return (
+    document.kind === "page" &&
+    document.nodes.length === 0 &&
+    admits(TYPING_TEXT)
+  );
+}
+
+/**
  * The inserts "Start typing" makes on `document`: the title as a Heading 1,
  * where there is one, then an empty Rich text block, in a Section at the
  * page's top. The Section is the page's band at the site's content width,
@@ -200,27 +225,29 @@ interface TypingStart {
  * against the page's edges; on a site with no Section block, the two go at
  * the top themselves. The text block's own empty value, not the Add panel's
  * example, so the author types into nothing. One insert, so one undo step.
- * `undefined` on a document that is not an empty page, or where the text
- * block is not registered.
+ * Only blocks `admits` accepts: no Section, or no heading, where it accepts
+ * none. `undefined` on a document that is not an empty page, or where the
+ * text block is not registered or not accepted.
  *
  * @param document - the page the blocks are added to
  * @param title - the page's title, which heads it
  */
 function startTypingOps(
   document: BlockDocument,
-  title: string | undefined
+  title: string | undefined,
+  admits: (type: string) => boolean = ADMITS_ANY
 ): TypingStart | undefined {
-  if (document.kind !== "page" || document.nodes.length > 0) return undefined;
+  if (!offersTyping(document, admits)) return undefined;
   const text = newNode(TYPING_TEXT);
   if (text === undefined) return undefined;
   const named = title?.trim() ?? "";
   // The page's title is its one Heading 1, as the Heading's level hint asks.
   const heading =
-    named === ""
+    named === "" || !admits(TYPING_HEADING)
       ? undefined
       : newNode(TYPING_HEADING, { text: named, level: "h1" });
   const nodes = heading === undefined ? [text] : [heading, text];
-  const section = newNode(TYPING_SECTION);
+  const section = admits(TYPING_SECTION) ? newNode(TYPING_SECTION) : undefined;
   const top =
     section === undefined
       ? nodes
@@ -291,10 +318,11 @@ function useStartTyping(
   }, [added, document, onEditText, layer, canvasFrame]);
 
   if (typing === undefined || document === undefined) return undefined;
-  if (document.kind !== "page" || document.nodes.length > 0) return undefined;
+  const admits = typing.admits ?? ADMITS_ANY;
+  if (!offersTyping(document, admits)) return undefined;
   return () => {
     const { editor } = typing;
-    const plan = startTypingOps(editor.document, title);
+    const plan = startTypingOps(editor.document, title, admits);
     // One step: a single Undo empties the page again. A refused one (a
     // lock) changes nothing and opens nothing.
     if (plan === undefined || editor.applyAll(plan.ops) === null) return;

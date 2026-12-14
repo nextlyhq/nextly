@@ -24,7 +24,11 @@
  * - where the host can't open it for typing, focus goes to the canvas
  *   rather than being lost with the start area's button (WCAG 2.4.3);
  * - an insert the editor refuses (a lock) changes nothing and opens
- *   nothing.
+ *   nothing;
+ * - a field that names the blocks it accepts gets only those: no Section
+ *   where it accepts none, no heading where it accepts no Heading, and no
+ *   Start typing where it accepts no Rich text, since the save would refuse
+ *   the page.
  *
  * jsdom has no rich-text editor, so "the cursor in it" is the host's way into
  * typing (`onEditText`) called with the text block once the canvas draws it;
@@ -170,12 +174,14 @@ function Harness({
   initial,
   title,
   refuse,
+  admits,
   onEditor,
   onEditText,
 }: {
   readonly initial: BlockDocument;
   readonly title: string | undefined;
   readonly refuse: boolean;
+  readonly admits: ((type: string) => boolean) | undefined;
   readonly onEditor: (editor: EditorState) => void;
   readonly onEditText: (nodeId: string) => boolean;
 }): React.JSX.Element {
@@ -195,7 +201,11 @@ function Harness({
               ...(title === undefined ? {} : { title }),
               onStart: () => undefined,
               onSavedSection: () => undefined,
-              typing: { editor: typingEditor, onEditText },
+              typing: {
+                editor: typingEditor,
+                onEditText,
+                ...(admits === undefined ? {} : { admits }),
+              },
             }}
             onAddAfter={() => undefined}
           />
@@ -210,6 +220,8 @@ function mount(
     initial?: BlockDocument;
     title?: string;
     refuse?: boolean;
+    /** The blocks the field accepts; absent, every block. */
+    admits?: (type: string) => boolean;
     /** What the host's way into typing answers. */
     opens?: boolean;
     /** The canvas's frame, where focus goes when typing can't begin. */
@@ -229,6 +241,7 @@ function mount(
       initial={options.initial ?? PAGE}
       title={"title" in options ? options.title : "Privacy policy"}
       refuse={options.refuse ?? false}
+      admits={options.admits}
       onEditor={editor => (latest = editor)}
       onEditText={onEditText}
     />
@@ -398,5 +411,47 @@ describe("Start typing on a site with no Section block", () => {
       "core/rich-text",
     ]);
     expect(onEditText).toHaveBeenCalledWith(nodes[1]?.id);
+  });
+});
+
+describe("Start typing in a field that names the blocks it accepts", () => {
+  const only =
+    (...types: string[]) =>
+    (type: string): boolean =>
+      types.includes(type);
+
+  async function press(
+    admits: (type: string) => boolean
+  ): Promise<EditorState> {
+    const { editor } = mount({ admits });
+    await act(async () => undefined);
+    act(() => {
+      fireEvent.click(typingButton() as HTMLElement);
+    });
+    await act(async () => undefined);
+    return editor();
+  }
+
+  it("leaves out the Section where the field accepts none", async () => {
+    const editor = await press(only("core/heading", "core/rich-text"));
+    expect(editor.document.nodes.map(node => node.type)).toEqual([
+      "core/heading",
+      "core/rich-text",
+    ]);
+  });
+
+  it("leaves out the heading where the field accepts no Heading", async () => {
+    const editor = await press(only("core/section", "core/rich-text"));
+    expect(started(editor).section?.type).toBe("core/section");
+    expect(started(editor).inside.map(node => node.type)).toEqual([
+      "core/rich-text",
+    ]);
+  });
+
+  it("is not offered where the field accepts no Rich text", async () => {
+    mount({ admits: only("core/section", "core/heading") });
+    await act(async () => undefined);
+    expect(screen.getByRole("button", { name: "Add a block" })).toBeTruthy();
+    expect(typingButton()).toBeNull();
   });
 });
