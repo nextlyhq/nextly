@@ -1,6 +1,12 @@
 import { TooltipProvider } from "@nextlyhq/ui";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, fireEvent } from "@testing-library/react";
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import { ContentEditable } from "@lexical/react/LexicalContentEditable";
@@ -474,6 +480,33 @@ describe("RichTextInput — links made from addresses in the text", () => {
     expect(linksIn(editor)).toEqual([
       { type: "link", url: "https://example.com/", text: "Hack day" },
     ]);
+  });
+});
+
+describe("RichTextInput — undo and redo", () => {
+  it("offers Undo once there is an edit to take back, then Redo once it is taken back", async () => {
+    render(<Harness initial={doc("Body copy")} />);
+    const editable = await screen.findByLabelText("body");
+    const editor = editorOn(editable);
+    const bar = await screen.findByRole("toolbar", {
+      name: /text formatting/i,
+    });
+    const undo = within(bar).getByRole("button", { name: "Undo" });
+    const redo = within(bar).getByRole("button", { name: "Redo" });
+
+    // The stored value is loaded without an undo step, so there is nothing
+    // to take back yet. The answers come from the editor's history signals.
+    expect(undo).toBeDisabled();
+    expect(redo).toBeDisabled();
+
+    typeText(editor, "Edited copy");
+    await waitFor(() => expect(undo).toBeEnabled());
+    expect(redo).toBeDisabled();
+
+    fireEvent.click(undo);
+    await waitFor(() => expect(redo).toBeEnabled());
+    expect(undo).toBeDisabled();
+    expect(editable.textContent).toBe("Body copy");
   });
 });
 
