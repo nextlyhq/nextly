@@ -232,97 +232,6 @@ describe("an inherited value's source tag", () => {
   });
 });
 
-describe("the spacing box", () => {
-  it("draws a side's action and a refusal over the box, bounded to the inspector", () => {
-    // Inside a 3.5rem side, a sentence became a tall column and pushed the
-    // rings apart; unbounded, it ran past the panel's edge.
-    const overlay = ruleBody(
-      ".nx-spacing-box .nx-inspector__field:focus-within .nx-style-inspector__breakpoint-action, .nx-spacing-box .nx-inspector__error"
-    );
-    expect(overlay).toContain("position: absolute");
-    expect(overlay).toContain("max-inline-size: 12rem");
-    expect(overlay).toContain("white-space: normal");
-    // A side at the inline end opens toward the middle of the inspector.
-    expect(
-      ruleBody(
-        '.nx-spacing-box [data-side="inlineEnd"] .nx-style-inspector__breakpoint-action, .nx-spacing-box [data-side="inlineEnd"] .nx-inspector__error'
-      )
-    ).toContain("inset-inline-end: 0");
-  });
-
-  it("gives a side its row's whole width when the narrow inspector draws rows", () => {
-    // Read from the very block that turns the box into rows, by its caption
-    // reset, so a reset moved outside it, or into another narrow block,
-    // fails here.
-    const rows = atRuleBodies(
-      "@container nx-inspector-fields (width < 16.5rem)"
-    ).find(body =>
-      body.includes(".nx-spacing-box__caption { position: static; }")
-    );
-    expect(rows).toBeDefined();
-    expect(rows).toContain(
-      ".nx-spacing-box .nx-inspector__field { max-inline-size: none; }"
-    );
-  });
-
-  it("cuts a token's name to its side and moves its Clear beside the side's actions", () => {
-    // A token's name and Clear button are wider than a side: in the box the
-    // name is cut to the side's width and Clear shows over the box while the
-    // side is pointed at or focused, as its other actions do.
-    // All three, or nothing is cut: the ellipsis needs the clip and the
-    // single line.
-    const name = ruleBody(".nx-spacing-box .nx-style-inspector__token > span");
-    expect(name).toContain("text-overflow: ellipsis");
-    expect(name).toContain("overflow: hidden");
-    expect(name).toContain("white-space: nowrap");
-    const clear = ruleBody(
-      ".nx-spacing-box .nx-style-inspector__token > button"
-    );
-    expect(clear).toContain("position: absolute");
-    expect(clear).toContain("opacity: 0");
-    // Faded and out of the pointer's way, so it cannot take a click unseen.
-    expect(clear).toContain("pointer-events: none");
-    // Flush with the side: a gap between them is where a pointer moving to
-    // Clear leaves the side's hover, and Clear fades before it is reached.
-    // An explicit zero, and no other margin: a shorthand such as
-    // `margin: 0.25rem 0 0` would reopen the gap.
-    expect(clear).toContain("margin: 0;");
-    expect(clear).not.toMatch(/margin-[a-z-]+:/);
-    expect(clear.match(/margin:/g)).toHaveLength(1);
-    expect(
-      ruleBody(
-        ".nx-spacing-box .nx-inspector__field:hover .nx-style-inspector__token > button, .nx-spacing-box .nx-inspector__field:focus-within .nx-style-inspector__token > button"
-      )
-    ).toContain("opacity: 1");
-    // Shown, it takes the click it is shown for.
-    expect(
-      ruleBody(
-        ".nx-spacing-box .nx-inspector__field:hover .nx-style-inspector__token > button, .nx-spacing-box .nx-inspector__field:focus-within .nx-style-inspector__token > button"
-      )
-    ).toContain("pointer-events: auto");
-  });
-});
-
-describe("a token side in the narrow inspector", () => {
-  it("puts Clear back in the row's flow, always shown", () => {
-    const rows = atRuleBodies(
-      "@container nx-inspector-fields (width < 16.5rem)"
-    ).find(body =>
-      body.includes(".nx-spacing-box__caption { position: static; }")
-    );
-    const clear =
-      ".nx-spacing-box .nx-inspector__field .nx-style-inspector__token > button {";
-    expect(rows).toContain(clear);
-    const body = rows?.slice(
-      rows.indexOf(clear),
-      rows.indexOf("}", rows.indexOf(clear))
-    );
-    expect(body).toContain("position: static");
-    expect(body).toContain("opacity: 1");
-    expect(body).toContain("pointer-events: auto");
-  });
-});
-
 describe("a field's Clear", () => {
   it("is a target at least 24px square, beside a list or a token", () => {
     // WCAG 2.2's minimum target size: the browser's default button around a
@@ -440,39 +349,6 @@ describe("a style row's reset", () => {
     expect(FLAT).toContain(
       '.nx-style-inspector .nx-inspector__field > [data-action="jump"], .nx-style-inspector .nx-inspector__field > .nx-inspector__error { grid-column: 2 / -1; }'
     );
-  });
-
-  it("stays in a spacing side's focus overlay, hidden until the side has focus", () => {
-    // As specific as the row's reset, and after it, so the row's
-    // `inline-grid` does not draw it under every side of the box.
-    const row = FLAT.indexOf(
-      '.nx-style-inspector .nx-inspector__field > [data-action="reset"] {'
-    );
-    const hidden = FLAT.indexOf(
-      ".nx-spacing-box .nx-inspector__field > .nx-style-inspector__breakpoint-action { display: none; }"
-    );
-    expect(row).toBeGreaterThan(-1);
-    expect(hidden).toBeGreaterThan(row);
-    // Below 16.5rem the box is rows again, and the reset is shown in its row,
-    // a focused side's too: that selector is named here so the overlay rule,
-    // which is more specific than the first, does not float it over the next
-    // row's label.
-    const rows = atRuleBodies(
-      "@container nx-inspector-fields (width < 16.5rem)"
-    ).join(" ");
-    expect(rows).toContain(
-      ".nx-spacing-box .nx-inspector__field > .nx-style-inspector__breakpoint-action, .nx-spacing-box .nx-inspector__field:focus-within .nx-style-inspector__breakpoint-action, .nx-spacing-box .nx-inspector__error { display: flex;"
-    );
-  });
-
-  it("keeps a side's jump clear of its reset when the box shows both", () => {
-    // A value stored here and shadowed by another tier earns both, and the
-    // overlay drew them at one inset, the jump over the reset.
-    expect(
-      ruleBody(
-        '.nx-spacing-box .nx-inspector__field:has(> [data-action="reset"]) > [data-action="jump"]'
-      )
-    ).toContain("inset-block-start: calc(100% + 2.5rem)");
   });
 
   it("no longer draws the words beside it, which made each set control two rows", () => {

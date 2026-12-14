@@ -16,8 +16,11 @@ import { z } from "zod";
 
 import type { AuthContext } from "../../auth/middleware";
 import { NextlyError } from "../../errors/nextly-error";
+import type { AITaskRunDeclaration } from "../../plugins/ai-tasks/registry";
+import { consoleLogger } from "../../shared/types";
 
 import {
+  AI_FIELDS_LEFT_OUT_MAX,
   AI_MODEL_ROLES,
   AI_LOCK_OFF,
   AI_LOCK_VARIABLE,
@@ -93,17 +96,13 @@ export interface AIServiceDeps {
   emit(event: AIUsageEvent): Promise<void>;
   now(): Date;
   /**
-   * The shapes a registered task declares, read to check a run at this
-   * boundary: its input before the provider is asked, the provider's output
-   * before it is handed back. Undefined for a task with no declaration.
+   * A registered task's declaration, read once per run: its shapes check the
+   * run at this boundary (its input before the provider is asked, the
+   * provider's output before it is handed back), and the provider is handed
+   * the description of it the start made. Undefined for a task with no
+   * declaration.
    */
-  declaration?(task: AITaskRef): AITaskShapes | undefined;
-}
-
-/** The input and output shapes a task declares, as zod schemas. */
-export interface AITaskShapes {
-  input: z.ZodType;
-  output: z.ZodType;
+  declaration?(task: AITaskRef): AITaskRunDeclaration | undefined;
 }
 
 /** A task named by its owner and name. */
@@ -197,12 +196,40 @@ function noModelError(task: AITaskRef): NextlyError {
  * and never negative, and the cost is whole millionths of a dollar, so one
  * faulty answer cannot corrupt what listeners sum.
  */
-const usageSchema = z.object({
-  model: z.string().max(200).nullable(),
-  tokensIn: z.number().int().nonnegative(),
-  tokensOut: z.number().int().nonnegative(),
-  estimatedCostMicroUsd: z.number().int().nonnegative().nullable(),
-});
+const usageSchema = z
+  .object({
+    model: z.string().max(200).nullable(),
+    tokensIn: z.number().int().nonnegative(),
+    tokensOut: z.number().int().nonnegative(),
+    estimatedCostMicroUsd: z.number().int().nonnegative().nullable(),
+    // A count alone: an object keeps only the keys it declares, so field
+    // names or values a provider reports beside it never reach a listener.
+    // Unlike the tokens and the cost, a bad count is dropped rather than
+    // failing the run: it is a note about the request, and refusing it would
+    // lose what the run was paid for. Logged without the value, which might
+    // be the very names it must not carry.
+    fieldsLeftOut: z
+      .number()
+      .int()
+      .nonnegative()
+      .max(AI_FIELDS_LEFT_OUT_MAX)
+      // -0 passes the checks above; listeners summing or comparing counts
+      // should see a plain 0.
+      .transform(count => (count === 0 ? 0 : count))
+      .optional()
+      .catch(() => {
+        consoleLogger.warn(
+          "An AI provider reported a count of fields left out that isn't a whole number in range; it was dropped.",
+          { reason: "ai-usage-fields-left-out-unreadable" }
+        );
+        return undefined;
+      }),
+  })
+  // A dropped count leaves no `fieldsLeftOut: undefined` behind, so the
+  // usage and its event read the same as when none was reported.
+  .transform(({ fieldsLeftOut, ...usage }) =>
+    fieldsLeftOut === undefined ? usage : { ...usage, fieldsLeftOut }
+  );
 
 /** The provider's status: for each role it names, whether it has a model. */
 const providerStatusSchema = z.object({
@@ -335,15 +362,15 @@ function fixedArgs(args: AIRunArgs): AIRunArgs {
 }
 
 /**
- * An admitted run: its provider, its task, the task's declared shapes (read
- * once, so the answer is checked against the shapes the input was), and the
- * input the provider is handed, parsed by the task's input shape when it
- * declares one.
+ * An admitted run: its provider, its task, the task's declaration (read once,
+ * so the answer is checked against the shapes the input was, and the
+ * provider is told of the same task), and the input the provider is handed,
+ * parsed by the task's input shape when it declares one.
  */
 interface AdmittedTask {
   provider: AIProvider;
   task: AITaskRef;
-  shapes: AITaskShapes | undefined;
+  shapes: AITaskRunDeclaration | undefined;
   input: unknown;
 }
 
@@ -351,7 +378,8 @@ interface AdmittedTask {
  * What the provider is handed for one admitted task run. The input is the
  * admitted one, not the caller's: what the task's shape strips, defaults or
  * transforms is what the provider sees. The task is a copy, so a provider
- * that changes it changes nothing the next run or the status reads.
+ * that changes it changes nothing the next run or the status reads. The
+ * declaration is this task's alone, described and frozen when it was registered.
  */
 function providerRequest(
   caller: AICaller,
@@ -364,6 +392,9 @@ function providerRequest(
     target: args.target ?? null,
     personId: caller?.userId ?? null,
     agent: args.agent ?? null,
+    ...(admitted.shapes === undefined
+      ? {}
+      : { declaration: admitted.shapes.providerDeclaration }),
   };
 }
 
@@ -530,7 +561,7 @@ export function createAIService(deps: AIServiceDeps): AIService {
   /** A run's input parsed by its task's input shape, or refused. */
   async function parsedInput(
     task: AITaskRef,
-    shapes: AITaskShapes,
+    shapes: AITaskRunDeclaration,
     given: unknown
   ): Promise<unknown> {
     const parsed = await shapes.input.safeParseAsync(given);

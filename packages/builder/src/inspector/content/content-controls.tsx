@@ -81,6 +81,7 @@ import { MenuPhoneMenuOnControl } from "./menu-phone-control";
 import { useRecentIcons } from "./recent-icons";
 import { RelationControl } from "./relation-control";
 import { RichTextControl } from "./rich-text-control";
+import { useLimitedField } from "./text-limit";
 
 // The host's services and what every control takes, the media controls and
 // the rich text control live in modules of their own beside it; every name
@@ -187,12 +188,22 @@ function TextishControl({
   };
 
   const hint = propHint(prop);
+  const name = label ?? propLabel(prop.name, prop.schema);
+  // The limit the block declares on this text: counted near it, refused
+  // past it, never cut. Described by the hint too.
+  const limited = useLimitedField({
+    id,
+    name,
+    schema: prop.schema,
+    text: live.draft,
+    hint,
+  });
   const shared = {
     id,
     disabled,
     value: live.draft,
     placeholder,
-    ...(hint === undefined ? {} : { "aria-describedby": `${id}-hint` }),
+    ...limited.inputProps,
     onBlur: send,
     onChange: (
       event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
@@ -202,10 +213,8 @@ function TextishControl({
   return (
     <FieldRow
       type={typedRowType(prop)}
-      label={label ?? propLabel(prop.name, prop.schema)}
+      label={name}
       htmlFor={id}
-      hint={hint}
-      hintId={`${id}-hint`}
       data-content-control={prop.schema.type}
     >
       {prop.schema.type === "textarea" ? (
@@ -234,6 +243,13 @@ function TextishControl({
           }}
         />
       )}
+      {/* The help line, then the limit's count under it. */}
+      {hint === undefined ? null : (
+        <p className="nx-inspector__note" id={`${id}-hint`}>
+          {hint}
+        </p>
+      )}
+      {limited.notes}
     </FieldRow>
   );
 }
@@ -869,9 +885,13 @@ function ArrayItems({
                   {fields === undefined ? (
                     <TextishControl
                       id={`${id}-${index}`}
+                      // Each item held to the limit the list declares
+                      // for its texts, as the page's save holds it.
                       prop={itemProp(
                         `${prop.name}.${index}`,
-                        { type: "text" },
+                        prop.schema.maxLength === undefined
+                          ? { type: "text" }
+                          : { type: "text", maxLength: prop.schema.maxLength },
                         item
                       )}
                       label={position(index)}

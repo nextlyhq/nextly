@@ -47,6 +47,7 @@ import { FoldedBlocksPages } from "./src/collections/folded-blocks-pages";
 import { EntryArticles } from "./src/collections/entry-articles";
 import { ContributionStories } from "./src/collections/contribution-stories";
 import { ListStories } from "./src/collections/list-stories";
+import { SummaryStories } from "./src/collections/summary-stories";
 import { e2eFormSends, e2eRateLimit } from "./src/e2e-rate-limit";
 import { E2E_NAMED_QUERIES } from "./src/named-queries";
 import { E2E_STARTER_PAGES } from "./src/starter-pages";
@@ -487,6 +488,9 @@ export default definePlaygroundConfig({
     // page-built entry holding a public to-many relation; registered for the
     // e2e run only, by the same switch.
     ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1" ? [ListStories] : []),
+    // The browser test of a draft made from its title alone, with a second
+    // required field left for publishing to ask for; by the same switch.
+    ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1" ? [SummaryStories] : []),
     // The one collection the contributions fixture's replacement applies to,
     // for the browser test of a plugin extending a page, by the same switch.
     ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"

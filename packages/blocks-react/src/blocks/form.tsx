@@ -642,7 +642,8 @@ export const form: BlockDefinition<FormProps, PageContext> = defineBlock({
       type: "array",
       of: "object",
       item: {
-        label: { label: "Label", type: "text" },
+        // Room for a question or a consent sentence, in any language.
+        label: { label: "Label", type: "text", maxLength: 500 },
         type: {
           label: "Field type",
           type: "select",
@@ -650,7 +651,13 @@ export const form: BlockDefinition<FormProps, PageContext> = defineBlock({
           optionLabels: FIELD_TYPE_LABELS,
         },
         required: { label: "Required", type: "checkbox" },
-        options: { label: "Options", type: "array", of: "text" },
+        // Each option's words, held to a field label's room.
+        options: {
+          label: "Options",
+          type: "array",
+          of: "text",
+          maxLength: 500,
+        },
         name: { label: "Name sent with the form", type: "text" },
       },
     },
@@ -672,6 +679,8 @@ export const form: BlockDefinition<FormProps, PageContext> = defineBlock({
       section: "After sending",
       role: "content",
       type: "text",
+      // A few sentences of thanks and what happens next, in any language.
+      maxLength: 1000,
     },
     href: { ...LINK_PROPS.href, label: "Page", section: "After sending" },
     entryCollection: {
@@ -680,7 +689,14 @@ export const form: BlockDefinition<FormProps, PageContext> = defineBlock({
     },
     entryId: { ...LINK_PROPS.entryId, section: "After sending" },
     action: { label: "Send to", type: "url" },
-    submitText: { label: "Button text", role: "content", type: "text" },
+    // A button's words: room for any language, with advice past one line.
+    submitText: {
+      label: "Button text",
+      role: "content",
+      type: "text",
+      maxLength: 200,
+      actionLabel: true,
+    },
   },
   // What a new Form starts with: the three fields almost every contact form
   // asks, and a button that says what it does.

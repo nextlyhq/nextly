@@ -266,8 +266,7 @@
   opacity: 0.5;
 }
 
-.nx-pb-pages__noted-note,
-.nx-pb-templates-group__other-heading {
+.nx-pb-pages__noted-note {
   font-size: var(--text-xs);
   line-height: var(--text-xs--line-height);
   color: var(--nx-builder-text-muted);
