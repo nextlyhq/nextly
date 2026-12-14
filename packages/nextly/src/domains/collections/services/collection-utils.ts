@@ -11,6 +11,7 @@ import type { FieldDefinition } from "@nextly/schemas/dynamic-collections";
 import { isReservedPath } from "../../../runtime/routing/reserved-paths";
 import { addressableFields } from "../../../shared/addressable-fields";
 import { storageTypeToken } from "../../../shared/lib/plugin-storage";
+import { type SlugLetters, slugPart } from "../../../slugify";
 import { isFieldLocalized } from "../../i18n/classify-fields";
 import { EVERY_TRANSLATION } from "../../i18n/locale-selector";
 import { decodeEachLanguage } from "../../i18n/read-in-language";
@@ -301,20 +302,17 @@ export function collectionTableName(collection: unknown, slug: string): string {
 }
 
 /**
- * Generate a URL-friendly slug from a string.
- * Converts to lowercase, replaces spaces and special characters with hyphens,
- * and removes consecutive hyphens.
+ * One part of a slug as a collection stores it: core's typed-address rule
+ * (`slugPart`), the letters, numbers and marks of every script with `_` kept,
+ * or, for a collection set to Latin-only addresses, the rule it had before.
+ * Every slug stored under the earlier rule (`a` to `z`, `0` to `9`, `_`, `-`)
+ * passes through it unchanged, so a saved address reads back as it is.
  */
-export function generateSlug(value: string): string {
-  return value
-    .toString()
-    .toLowerCase()
-    .trim()
-    .replace(/\s+/g, "-")
-    .replace(/[^\w-]+/g, "")
-    .replace(/--+/g, "-")
-    .replace(/^-+/, "")
-    .replace(/-+$/, "");
+export function generateSlug(
+  value: string,
+  letters: SlugLetters = "any"
+): string {
+  return slugPart(value.toString().trim(), letters);
 }
 
 /** The longest slug path a collection with `db.slugPaths` stores. */
@@ -336,12 +334,13 @@ const SLUG_PATH_MAX = 255;
  * column cannot hold (more than 255 characters) is refused too.
  */
 export function normalizeSlugPath(
-  value: string
+  value: string,
+  letters: SlugLetters = "any"
 ): { readonly slug: string } | { readonly problem: string } {
   const raw = value.toString().trim();
   const read = raw.includes("/")
-    ? slugSegments(raw)
-    : { slug: generateSlug(raw) };
+    ? slugSegments(raw, letters)
+    : { slug: generateSlug(raw, letters) };
   if ("problem" in read || read.slug === "") return read;
   const { slug } = read;
   if (isReservedPath(`/${slug}`)) {
@@ -349,17 +348,27 @@ export function normalizeSlugPath(
       problem: `The address "/${slug}" is reserved for the site itself (its admin, API or framework files). Choose another.`,
     };
   }
-  if (slug.length > SLUG_PATH_MAX) {
-    return {
-      problem: `The address is ${String(slug.length)} characters long. Keep it to ${String(SLUG_PATH_MAX)}.`,
-    };
-  }
-  return { slug };
+  return slugLengthProblem(slug) ?? { slug };
+}
+
+/**
+ * Why `slug` is longer than the slug column holds, or undefined where it
+ * fits: refused, never cut, since a cut address is not the one typed.
+ */
+export function slugLengthProblem(
+  slug: string
+): { readonly problem: string } | undefined {
+  return slug.length > SLUG_PATH_MAX
+    ? {
+        problem: `The address is ${String(slug.length)} characters long. Keep it to ${String(SLUG_PATH_MAX)}.`,
+      }
+    : undefined;
 }
 
 /** A path of several segments, each normalised, or why it is no path. */
 function slugSegments(
-  raw: string
+  raw: string,
+  letters: SlugLetters
 ): { readonly slug: string } | { readonly problem: string } {
   const trimmed = raw.replace(/^\//, "").replace(/\/$/, "");
   const segments: string[] = [];
@@ -375,7 +384,7 @@ function slugSegments(
         problem: `The address "${raw}" has a "${segment}" part, which a browser removes from an address. Use a name instead.`,
       };
     }
-    const normalised = generateSlug(segment);
+    const normalised = generateSlug(segment, letters);
     if (normalised === "") {
       return {
         problem: `The address part "${segment}" has no letters or numbers to keep. Use letters, numbers or hyphens.`,
