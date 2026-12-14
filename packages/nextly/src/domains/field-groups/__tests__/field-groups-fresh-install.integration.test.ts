@@ -33,6 +33,10 @@ import {
   text,
 } from "../../../config";
 import { getConfiguredTestDialects } from "../../../plugins/test-nextly";
+import { SystemTableService } from "../../../services/system/system-table-service";
+import { MetaService } from "../../meta/services/meta-service";
+import { FIELD_GROUP_MIGRATION_KEY } from "../migration/state";
+import { forgetFieldGroupStorageNames } from "../storage/resolve-storage-names";
 
 import {
   MARKER_COLUMN,
@@ -44,6 +48,7 @@ import {
   hasTable,
   legacyObjects,
   openStorageGenerationSite,
+  recordingLogger,
   registryRowIn,
   type Declared,
   type StorageGenerationSite,
@@ -139,6 +144,62 @@ describe.each(getConfiguredTestDialects())("a new site (%s)", dialect => {
     });
     expect(await legacyObjects(site.adapter, dialect)).toEqual([]);
   });
+
+  // A registry lost from a site on the current names is put back under the names the storage
+  // migration's marker records. A marker that cannot be read says nothing about which, so the
+  // repair fails rather than guess the legacy registry: one created beside a marker that records
+  // the current names leaves storage every later check refuses.
+  for (const how of ["reads", "cannot be read", "is corrupt"] as const) {
+    it(`puts a lost registry back only where its marker reads: one that ${how}`, async () => {
+      site = await openStorageGenerationSite({
+        dialect,
+        loaded,
+        localization: LOCALIZATION,
+      });
+      await site.developmentStart(DECLARED);
+      expect(await site.marker()).toMatchObject({
+        generation: "field-groups-v2",
+      });
+      await site.adapter.executeQuery(
+        `DROP TABLE ${dialect === "mysql" ? "`dynamic_field_groups`" : '"dynamic_field_groups"'}`
+      );
+      // The process's resolution of the registry name predates the drop.
+      forgetFieldGroupStorageNames(site.adapter);
+      const { logger } = recordingLogger();
+      if (how === "is corrupt") {
+        await new MetaService(site.adapter, logger as never).set(
+          FIELD_GROUP_MIGRATION_KEY,
+          "not a marker"
+        );
+      } else if (how === "cannot be read") {
+        // A read that fails on its way to the database, for the marker's key alone.
+        const realGet = MetaService.prototype.getEntry;
+        vi.spyOn(MetaService.prototype, "getEntry").mockImplementation(
+          async function (this: MetaService, key: string, executor?: unknown) {
+            if (key === FIELD_GROUP_MIGRATION_KEY) {
+              throw new Error("connection reset");
+            }
+            return realGet.call(this, key, executor);
+          }
+        );
+      }
+
+      const result = await new SystemTableService(
+        site.adapter,
+        logger as never
+      ).ensureSystemTables();
+      vi.restoreAllMocks();
+
+      // The control: a marker that reads has the registry put back under the names it records.
+      const readable = how === "reads";
+      expect(result.success, "whether the repair went ahead").toBe(readable);
+      if (!readable) expect(result.error).toContain("marker");
+      expect(await hasTable(site.adapter, "dynamic_components")).toBe(false);
+      expect(await hasTable(site.adapter, "dynamic_field_groups")).toBe(
+        readable
+      );
+    });
+  }
 
   it("a later start keeps the current names", async () => {
     site = await openStorageGenerationSite({

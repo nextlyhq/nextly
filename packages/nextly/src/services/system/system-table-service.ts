@@ -50,6 +50,7 @@ import {
   resolveFieldGroupRegistryTable,
 } from "../../domains/field-groups/storage/resolve-storage-names";
 import { MetaService } from "../../domains/meta/services/meta-service";
+import { NextlyError } from "../../errors/nextly-error";
 import { STORAGE_FORMAT } from "../../schemas/storage-format";
 import { BaseService } from "../base-service";
 import type { Logger } from "../shared";
@@ -487,8 +488,13 @@ export class SystemTableService extends BaseService {
 
       return { created, existing, success: true };
     } catch (error) {
+      // A NextlyError's message is its generic public text; its log message says what failed.
       const errorMessage =
-        error instanceof Error ? error.message : String(error);
+        error instanceof NextlyError && error.logMessage !== undefined
+          ? error.logMessage
+          : error instanceof Error
+            ? error.message
+            : String(error);
       this.logger.error("Failed to ensure system tables", {
         error: errorMessage,
       });
@@ -661,19 +667,30 @@ export class SystemTableService extends BaseService {
 
   /**
    * The names this database's field groups are on as the storage migration's marker records them,
-   * legacy where it records nothing or cannot be read.
+   * legacy where it records nothing.
+   *
+   * 🔴 Refused where the marker cannot be read, whether the read fails or the marker is corrupt:
+   * it may record the current names, and a legacy registry created beside such a marker is
+   * storage every later check refuses. The repair fails instead, and is tried again once the
+   * marker reads.
    */
   private async recordedFieldGroupNaming(): Promise<FieldGroupNaming> {
+    let state: Awaited<ReturnType<typeof readMigrationState>>;
     try {
-      const state = await readMigrationState(
+      state = await readMigrationState(
         new MetaService(this.adapter, this.logger)
       );
-      return state.status === "settled" && state.generation !== "legacy"
-        ? "current"
-        : "legacy";
-    } catch {
-      return "legacy";
+    } catch (error) {
+      throw NextlyError.serviceUnavailable({
+        logMessage:
+          "cannot put the field-group registry back: the storage migration's marker, which says which names it goes under, cannot be read",
+        logContext: { reason: "field-group-registry-repair-marker-unreadable" },
+        cause: error instanceof Error ? error : undefined,
+      });
     }
+    return state.status === "settled" && state.generation !== "legacy"
+      ? "current"
+      : "legacy";
   }
 
   private async executeSQL(sql: string): Promise<void> {
