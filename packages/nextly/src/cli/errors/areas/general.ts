@@ -134,8 +134,8 @@ export const GENERAL_CODES = defineCodes({
             typeof data?.collection === "string" ? data.collection : "";
           return {
             what: `The permission \`${permission}\` was not made by the trash, so deleted entries of "${collection}" cannot be restored or removed for good. Nothing was changed.`,
-            why: "The trash asks for `restore-<collection>` and `empty-<collection>`, and uses only the ones it made. A permission of the same name was made another way (by hand in Roles, or by a review workflow's step before the trash existed), and its grants stay its own.",
-            next: "Rename that permission in Roles, or delete it there once no role holds it. The next start makes the trash's own, which no role holds until it is granted.",
+            why: "The trash asks for `restore-<collection>` and `empty-<collection>`, and uses only the ones it made. A permission of the same name was made another way (by hand through the permissions API, or by a review workflow's step before the trash existed), and its grants stay its own.",
+            next: "As a super admin, rename it with `PATCH /admin/api/permissions/{id}` (its grants go with it), or delete it with `DELETE /admin/api/permissions/{id}` once no role holds it. The next start makes the trash's own, which no role holds until it is granted.",
           };
         },
       },

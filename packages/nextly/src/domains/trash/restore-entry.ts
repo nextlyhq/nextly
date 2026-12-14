@@ -208,17 +208,20 @@ function keptRowsOf(stored: TrashedEntry, table: string): KeptRow[] {
 const SLUG = "slug";
 
 /**
- * The names of the fields whose value no two entries may share, by where:
- * on the entry's own row, those declared unique and the slug, whose column
- * there is unique whatever its field declares; in the language rows, those
+ * The fields whose value no two entries may share, by name, each with its
+ * definition, by where: on the entry's own row, those declared unique and
+ * the slug, whose column there is unique whatever its field declares (with
+ * no definition where none declares it); in the language rows, those
  * declared unique. Fields inside a group with no name are stored on the row
- * too.
+ * too, so their definitions are read from the same flattened list.
  */
-function uniqueFieldNames(
+function uniqueFieldsOf(
   fields: readonly RestoreField[],
   onOwnRow: boolean
-): string[] {
-  const names = new Set<string>(onOwnRow ? [SLUG] : []);
+): Map<string, RestoreField | undefined> {
+  const unique = new Map<string, RestoreField | undefined>(
+    onOwnRow ? [[SLUG, undefined]] : []
+  );
   for (const field of fieldsStoredOnRow(fields)) {
     // The rule the column's unique constraint is made by: declared unique,
     // or a one-to-one relation, unique by its kind.
@@ -227,10 +230,10 @@ function uniqueFieldNames(
       typeof field.name === "string" &&
       fieldProducesColumn(field)
     ) {
-      names.add(field.name);
+      unique.set(field.name, field);
     }
   }
-  return [...names];
+  return unique;
 }
 
 /**
@@ -537,24 +540,28 @@ function uniqueValuesAt(
   collection: RestoreCollection,
   dialect: SupportedDialect
 ): { name: string; value: unknown }[] {
-  const fields = place.group?.fields ?? collection.fields;
-  const names =
+  const unique =
     place.group === undefined
-      ? uniqueFieldNames(collection.fields, place.locale === undefined)
-      : uniqueFieldNames(place.group.fields, false);
-  return names
-    .filter(name => name in place.row)
-    .map(name => ({ name, value: keptColumn(place.row, name) }))
+      ? uniqueFieldsOf(collection.fields, place.locale === undefined)
+      : uniqueFieldsOf(place.group.fields, false);
+  return [...unique]
+    .filter(([name]) => name in place.row)
+    .map(([name, field]) => ({
+      name,
+      field,
+      value: keptColumn(place.row, name),
+    }))
     .filter(
-      ({ name, value }) =>
+      ({ field, value }) =>
         place.locale === undefined ||
         !blankInLanguageIndex(
-          fields.find(field => field.name === name),
+          field,
           value,
           dialect,
           place.group === undefined ? "collection" : "fieldGroup"
         )
-    );
+    )
+    .map(({ name, value }) => ({ name, value }));
 }
 
 /**
@@ -1229,53 +1236,76 @@ function documentAsRestored(
   // Each relation whose target is gone emptied, read from the document
   // itself, in its own language: a relation emptied in another language's
   // row only is still held here, and one in a field group is emptied where
-  // the group's row was.
+  // the group's row was, at any depth.
   const ownTargets = restored.columns.get(restored.collection.tableName);
   const clearedOwn =
     ownTargets === undefined
       ? document
       : clearedCopy(document, ownTargets, restored.gone);
-  for (const [name, slot] of groupsHeldIn(restored.collection.fields)) {
-    if (slot.slugs.size === 0) continue;
-    // Each instance by its own group's relations: the slot's one group, or,
-    // where it holds several, the type the instance names, as the field-group
-    // reads decide it. Another type's field of the same name is not touched.
-    const only = slot.slugs.size === 1 ? [...slot.slugs][0] : undefined;
-    const targetsOf = (instance: unknown) => {
-      const slug = only ?? readFieldGroupType(instance);
-      const table =
-        slug === undefined
-          ? undefined
-          : restored.groups.find(group => group.slug === slug)?.tableName;
-      return table === undefined ? undefined : restored.columns.get(table);
-    };
-    const value = clearedOwn[name];
-    clearedOwn[name] = Array.isArray(value)
-      ? value.map(each => withGoneCleared(each, targetsOf(each), restored.gone))
-      : withGoneCleared(value, targetsOf(value), restored.gone);
-  }
-  return clearedOwn;
+  return slotsCleared(clearedOwn, restored.collection.fields, restored);
+}
+
+/** What emptying a restored document's relations to gone targets reads. */
+interface GoneClearing {
+  groups: readonly RestoreFieldGroup[];
+  columns: RelationColumns;
+  gone: ReadonlySet<string>;
 }
 
 /**
- * `value`, an object of a document, with each relation of `targets` (field
- * name to target collection) whose target is gone emptied; anything else, or
- * where there are no such relations, as it is.
+ * `holder` (a document, or a field group instance in it) with each field
+ * group instance its `fields` hold emptied of relations to gone targets, and
+ * the groups those hold in turn. Each instance by its own group's relations:
+ * the slot's one group, or, where it holds several, the type the instance
+ * names, as the field-group reads decide it. Another type's field of the
+ * same name is not touched.
  */
-function withGoneCleared(
-  value: unknown,
-  targets: ReadonlyMap<string, string> | undefined,
-  gone: ReadonlySet<string>
-): unknown {
-  if (
-    targets === undefined ||
-    typeof value !== "object" ||
-    value === null ||
-    Array.isArray(value)
-  ) {
-    return value;
+function slotsCleared(
+  holder: Record<string, unknown>,
+  fields: readonly RestoreField[],
+  clearing: GoneClearing
+): Record<string, unknown> {
+  for (const [name, slot] of groupsHeldIn(fields)) {
+    if (slot.slugs.size === 0 || !(name in holder)) continue;
+    const only = slot.slugs.size === 1 ? [...slot.slugs][0] : undefined;
+    const clearOne = (instance: unknown) => {
+      const slug = only ?? readFieldGroupType(instance);
+      return slug === undefined
+        ? instance
+        : instanceCleared(instance, slug, clearing);
+    };
+    const value = holder[name];
+    holder[name] = Array.isArray(value) ? value.map(clearOne) : clearOne(value);
   }
-  return clearedCopy(value as Record<string, unknown>, targets, gone);
+  return holder;
+}
+
+/**
+ * `instance`, an instance of the field group `slug`, emptied of relations to
+ * gone targets, its own and those of the groups it holds; anything that is
+ * no instance, or of a group gone, as it is.
+ */
+function instanceCleared(
+  instance: unknown,
+  slug: string,
+  clearing: GoneClearing
+): unknown {
+  const group = clearing.groups.find(each => each.slug === slug);
+  if (
+    group === undefined ||
+    typeof instance !== "object" ||
+    instance === null ||
+    Array.isArray(instance)
+  ) {
+    return instance;
+  }
+  const own = instance as Record<string, unknown>;
+  const targets = clearing.columns.get(group.tableName);
+  const cleared =
+    targets === undefined
+      ? { ...own }
+      : clearedCopy(own, targets, clearing.gone);
+  return slotsCleared(cleared, group.fields, clearing);
 }
 
 /** A copy of `record` with each relation of `targets` whose target is gone emptied. */

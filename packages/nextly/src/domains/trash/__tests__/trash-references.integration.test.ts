@@ -2048,3 +2048,69 @@ describe.each(getConfiguredTestDialects())(
     });
   }
 );
+
+describe.each(getConfiguredTestDialects())(
+  "a restored entry's field groups inside field groups, on %s",
+  dialect => {
+    const NTAGS = "trashref_ntags";
+    const NESTED = "trashref_nested";
+    const OUTER = "trashref_nouter";
+    const INNER = "trashref_ninner";
+
+    async function bootNested(): Promise<TestNextly> {
+      current = await createTestNextly({
+        dialect,
+        fieldGroups: [
+          defineFieldGroup({
+            slug: INNER,
+            fields: [relationship({ name: "badge", relationTo: NTAGS })],
+          }),
+          defineFieldGroup({
+            slug: OUTER,
+            fields: [
+              text({ name: "caption" }),
+              fieldGroup({ name: "card", component: INNER }),
+            ],
+          }),
+        ],
+        collections: [
+          defineCollection({ slug: NTAGS, fields: [text({ name: "title" })] }),
+          defineCollection({
+            slug: NESTED,
+            fields: [
+              text({ name: "title" }),
+              fieldGroup({ name: "panel", component: OUTER }),
+            ],
+          }),
+        ],
+      });
+      return current;
+    }
+
+    it("empties a nested group's relation to a target deleted meanwhile, in its created event and its row", async () => {
+      const t = await bootNested();
+      await endpoint(t);
+      const tag = await make(t, NTAGS, { title: "Gone" });
+      const id = await make(t, NESTED, {
+        title: "Nested",
+        panel: { caption: "Kept", card: { badge: tag } },
+      });
+      await t.nextly.delete({ collection: NESTED, id });
+      await t.nextly.delete({ collection: NTAGS, id: tag });
+      await emptyOf(t, { collection: NTAGS });
+
+      await restoreOf(t, { id });
+
+      type Panel = { caption?: unknown; card?: { badge?: unknown } };
+      const [event] = (await recorded(t, "entry.created", id)).filter(
+        e => e.restoredFrom === "trash"
+      );
+      const sent = (event.data as { panel?: Panel }).panel;
+      expect(sent?.caption).toBe("Kept");
+      expect(sent?.card?.badge ?? null).toBeNull();
+      const stored = (await read(t, NESTED, id)).panel as Panel | undefined;
+      expect(stored?.caption).toBe("Kept");
+      expect(stored?.card?.badge ?? null).toBeNull();
+    });
+  }
+);

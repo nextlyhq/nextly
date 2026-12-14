@@ -29,6 +29,8 @@ import {
   userWhoMay,
 } from "../../../__tests__/fixtures/permission-holders";
 import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
+import { buildClaims } from "../../../auth/jwt/claims";
+import { signAccessToken } from "../../../auth/jwt/sign";
 import { defineCollection, text } from "../../../config";
 import { container } from "../../../di/container";
 import { getDialectTables } from "../../../database/index";
@@ -43,12 +45,12 @@ import {
 import { CONTENT_EVENTS_TABLE } from "../../../schemas/content-events";
 import { TRASH_TABLE } from "../../../schemas/trash";
 import { VERSIONS_TABLE } from "../../../schemas/versions/types";
-import { ServiceContainer } from "../../../services/index";
 import { pruneContentEventsSafely } from "../../content-events/prune";
 import { scheduleAsItStands } from "../../releases/__tests__/helpers/release-writes";
 import { ReleasesRepository } from "../../releases/releases-repository";
 import type { WebhookEvent } from "../../webhooks/types";
 import type { CacheRevalidator } from "../../../revalidation/types";
+import { createDynamicHandlers } from "../../../routeHandler";
 import { purgeExpiredTrash } from "../trash-records";
 
 perLanguageStorageSuite();
@@ -260,6 +262,58 @@ async function rolesOfUser(t: TestNextly, userId: string): Promise<string[]> {
     where: { and: [{ column: "userId", op: "=", value: userId }] },
   });
   return rows.map(row => row.roleId);
+}
+
+/**
+ * The site as it stood before the trash: no `restore-<POSTS>` of its own,
+ * nor any grant of it.
+ */
+async function withoutTrashRestore(t: TestNextly): Promise<void> {
+  for (const { id } of await permissionRows(t)) {
+    await t.adapter.delete("role_permissions", {
+      and: [{ column: "permissionId", op: "=", value: id }],
+    });
+    await t.adapter.delete("permissions", {
+      and: [{ column: "id", op: "=", value: id }],
+    });
+  }
+}
+
+/** A REST call as the signed-in user `userId`; its status and JSON body. */
+async function restAs(
+  userId: string,
+  method: "PATCH" | "DELETE",
+  path: string[],
+  body?: unknown
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const token = await signAccessToken(
+    buildClaims({
+      userId,
+      email: `${userId}@example.test`,
+      name: userId,
+      image: null,
+      roleIds: [],
+      sessionEpoch: 0,
+    }),
+    process.env.NEXTLY_SECRET!
+  );
+  const request = new Request(`http://localhost/api/${path.join("/")}`, {
+    method,
+    headers: {
+      origin: "http://localhost",
+      cookie: `nextly_session=${token}`,
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const res = await createDynamicHandlers()[method](request, {
+    params: Promise.resolve({ params: path }),
+  });
+  const text = await res.text();
+  return {
+    status: res.status,
+    body: text === "" ? {} : (JSON.parse(text) as Record<string, unknown>),
+  };
 }
 
 /** What a start's seeding does for POSTS's permissions. */
@@ -852,19 +906,29 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
   });
 
   // A `restore-<collection>` the trash's own seeding did not make, there
-  // before the trash: one made by hand in Roles (no owner, no group), or one
-  // a review workflow's step made (the workflow group). Each is resolved the
-  // way the refusal says: renamed in Roles, keeping its grants, or deleted
-  // there once no role holds it.
+  // before the trash: one made by hand (no owner, no group), or one a review
+  // workflow's step made (the workflow group). Each is resolved the way the
+  // refusal says, through the REST permissions API as a super admin (no
+  // other role can hold a permission on permissions): renamed
+  // (`PATCH /api/permissions/{id}`), keeping its grants, or deleted
+  // (`DELETE /api/permissions/{id}`) once no role holds it.
   it.each([
-    { made: "by hand in Roles", group: null, resolve: "rename" },
+    { made: "by hand", group: null, resolve: "rename" },
     { made: "by a workflow's step", group: "workflow", resolve: "delete" },
   ] as const)(
-    "a restore permission made $made before the trash keeps its grants, the trash refusing until it is resolved ($resolve)",
+    "a restore permission made $made before the trash keeps its grants, the trash refusing until it is resolved through REST ($resolve)",
     async ({ group, resolve }) => {
       const t = await boot(dialect);
-      // The row as it stood before the trash: the boot's own row, made the
-      // other kind, and granted to a reviewer for whatever it was made for.
+      // Before the trash: none of its own, and one made the other way.
+      await withoutTrashRestore(t);
+      await t.nextly.permissions.create({
+        data: {
+          action: "restore",
+          resource: POSTS,
+          name: "Restore posts",
+          slug: `restore-${POSTS}`,
+        },
+      });
       await t.adapter.update(
         "permissions",
         { permissionGroup: group },
@@ -877,9 +941,10 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       await grantTo(t, reviewer, "restore", [POSTS]);
       const asReviewer = { user: { id: reviewer }, overrideAccess: false };
       const holders = await rolesHolding(t, before.id);
+      expect(holders).toHaveLength(1);
 
       // The upgrade's seeding meets it: it is not adopted, and keeps its
-      // grants.
+      // grant.
       await seedPosts(t);
       const [kept, ...others] = await permissionRows(t);
       expect(others).toEqual([]);
@@ -896,25 +961,35 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       });
       expect(await trashed(t, id)).toBe(1);
 
-      // Resolved in Roles as the refusal says, then the next seeding.
-      const permissions = new ServiceContainer(t.adapter).permissions;
+      // Resolved through REST as a super admin, then the next seeding.
+      const admin = await superAdminUser(t, "trashback-admin");
       if (resolve === "rename") {
-        await permissions.updatePermission(before.id, {
-          action: "approve",
-          slug: `approve-${POSTS}`,
-        });
+        const renamed = await restAs(
+          admin,
+          "PATCH",
+          ["permissions", before.id],
+          { action: "approve", slug: `approve-${POSTS}` }
+        );
+        expect(renamed.status).toBe(200);
+        // Its grant goes with it, under the new name.
+        expect(await rolesHolding(t, before.id)).toEqual(holders);
       } else {
-        // No role may hold it as it is deleted: each lets it go.
+        // Refused while a role holds it.
+        expect(
+          (await restAs(admin, "DELETE", ["permissions", before.id])).status
+        ).toBe(422);
         for (const roleId of holders) {
-          const held = await t.nextly.roles.getPermissions({ id: roleId });
-          await t.nextly.roles.setPermissions({
+          const revoked = await restAs(admin, "DELETE", [
+            "roles",
             roleId,
-            permissionIds: held
-              .map(permission => String(permission.id))
-              .filter(each => each !== before.id),
-          });
+            "permissions",
+            before.id,
+          ]);
+          expect(revoked.status).toBe(200);
         }
-        await permissions.deletePermissionById(before.id);
+        expect(
+          (await restAs(admin, "DELETE", ["permissions", before.id])).status
+        ).toBe(200);
       }
       await seedPosts(t);
 

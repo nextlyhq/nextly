@@ -10,9 +10,9 @@
  *
  * The seeder files each one it creates under the trash's own group
  * (`TRASH_PERMISSION_GROUP`), and only a row so filed is the trash's: a row
- * of the same name made any other way (by hand in Roles, or by a review
- * workflow's step before the trash existed) keeps its grants, and the trash
- * refuses that collection until it is renamed or deleted.
+ * of the same name made any other way (by hand through the permissions API,
+ * or by a review workflow's step before the trash existed) keeps its grants,
+ * and the trash refuses that collection until it is renamed or deleted.
  *
  * @module domains/trash/trash-actions
  */

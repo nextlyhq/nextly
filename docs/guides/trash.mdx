@@ -59,7 +59,7 @@ Each collection has two permissions beside `delete`:
 
 The preset roles get them the way they get `delete`: Admin and Editor may, Author and Viewer may not.
 
-The trash uses only the `restore-` and `empty-` permissions it made itself, and a review workflow may not name a step `restore` or `empty`. If a permission of one of those names was there before the trash, made by hand in Roles or by a workflow's step, it keeps its grants, and restoring or emptying that collection is refused with [`TRASH_PERMISSION_HELD_BY_ANOTHER`](/docs/cli/errors/trash-permission-held-by-another). Rename or delete that permission in Roles: the next start makes the trash's own, which no role holds until it is granted.
+The trash uses only the `restore-` and `empty-` permissions it made itself, and a review workflow may not name a step `restore` or `empty`. If a permission of one of those names was there before the trash, made by hand through the permissions API or by a workflow's step, it keeps its grants, and restoring or emptying that collection is refused with [`TRASH_PERMISSION_HELD_BY_ANOTHER`](/docs/cli/errors/trash-permission-held-by-another). The admin screens cannot rename or delete a permission: as a super admin, rename it with `PATCH /admin/api/permissions/{id}` (its grants go with it), or delete it with `DELETE /admin/api/permissions/{id}` once no role holds it. The next start makes the trash's own, which no role holds until it is granted.
 
 A person sees only trashed entries they may read. Some collections' read rule is a function, which needs the entry to judge. For those, only a super admin sees the trashed entries.
 

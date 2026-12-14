@@ -911,10 +911,10 @@ export class PermissionSeedService extends BaseService {
       stored.map(row => permissionKey(String(row.action), String(row.resource)))
     );
     // A trash permission's name a row the trash did not make holds already
-    // (one made by hand in Roles, or by a review workflow's step before the
-    // trash existed): that row is not adopted, so it keeps its grants, and
-    // the trash refuses to act on that collection until it is renamed or
-    // deleted (`trash-service`).
+    // (one made by hand through the permissions API, or by a review
+    // workflow's step before the trash existed): that row is not adopted, so
+    // it keeps its grants, and the trash refuses to act on that collection
+    // until it is renamed or deleted (`trash-service`).
     const heldByAnother = new Set(
       stored
         .filter(

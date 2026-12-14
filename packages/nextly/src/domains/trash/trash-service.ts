@@ -244,11 +244,11 @@ async function holds(
 
 /**
  * Whether the trash's permission `action` on `slug` is a row the trash's own
- * seeding did not make (`isTrashSeededRow`), such as one made by hand in
- * Roles or by a review workflow's step: the seeder leaves such a row as it
- * is, with its grants, and the trash does not take it for its own. No row
- * at all is not another's: the trash's own is then simply not seeded yet,
- * and nobody holds it.
+ * seeding did not make (`isTrashSeededRow`), such as one made by hand
+ * through the permissions API or by a review workflow's step: the seeder
+ * leaves such a row as it is, with its grants, and the trash does not take
+ * it for its own. No row at all is not another's: the trash's own is then
+ * simply not seeded yet, and nobody holds it.
  */
 async function heldByAnother(action: string, slug: string): Promise<boolean> {
   const [row] = await adapter().select<{
