@@ -80,13 +80,16 @@ export type PluginNameReading =
  * name alone.
  */
 export function readPluginName(given: string): PluginNameReading {
-  // A tarball is a file to install, as npm reads one, even with no folder
-  // before its name (`plugin.tgz`); the other locations begin as LOCATION says.
-  if (TARBALL.test(given) || LOCATION.test(given)) {
-    return { kind: "location", location: given };
-  }
   const at = given.indexOf("@", given.startsWith("@") ? 1 : 0);
   const name = at === -1 ? given : given.slice(0, at);
+  // A tarball is a file to install, as npm reads one, even with no folder
+  // before its name (`plugin.tgz`). npm reads the suffix on the part before
+  // any `@`, and never on a scoped name, so `@acme/other.tgz` is a package and
+  // `seo@npm:other.tgz` an alias. The other locations begin as LOCATION says.
+  const tarball = !name.startsWith("@") && TARBALL.test(name);
+  if (tarball || LOCATION.test(given)) {
+    return { kind: "location", location: given };
+  }
   // Nothing after the `@` is no version: npm reads `seo@` as `seo` at any
   // version, so it is read as the name alone, and resolves as `seo` does.
   const after = at === -1 ? "" : given.slice(at + 1);

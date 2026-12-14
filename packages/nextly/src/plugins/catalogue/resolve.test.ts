@@ -137,6 +137,13 @@ describe("reading a name given for a plugin", () => {
       "@nextlyhq/plugin-seo@1.2.0",
       { kind: "package", name: "@nextlyhq/plugin-seo", version: "1.2.0" },
     ],
+    // A scoped name may end like a tarball's file name and is still a
+    // package: npm reads the tarball suffix only on an unscoped name.
+    ["@acme/other.tgz", { kind: "package", name: "@acme/other.tgz" }],
+    [
+      "@acme/other.tgz@1.0.0",
+      { kind: "package", name: "@acme/other.tgz", version: "1.0.0" },
+    ],
   ] as const)("reads %s", (given, read) => {
     expect(readPluginName(given)).toEqual(read);
   });
@@ -155,6 +162,8 @@ describe("reading a name given for a plugin", () => {
     "plugin.tgz",
     "plugin.tar.gz",
     "Plugin.TAR",
+    // npm reads the part before the `@` as the file, so what follows is no version.
+    "plugin.tgz@1",
   ])("reads %s as a location, passed on as given", given => {
     expect(readPluginName(given)).toEqual({
       kind: "location",
@@ -171,6 +180,10 @@ describe("reading a name given for a plugin", () => {
     "seo@github:acme/seo",
     "seo@file:../seo",
     "@acme/seo@npm:other",
+    // An alias whose target ends like a tarball is still an alias: npm reads
+    // the suffix on the name before the `@`, not on what follows it.
+    "seo@npm:@acme/other.tgz",
+    "seo@npm:other.tgz",
     // Neither a name npm reads as a package of ours to look up, nor a
     // folder, git or web address. npm reads `seo!` as the registry package.
     "seo!",

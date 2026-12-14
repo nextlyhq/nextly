@@ -5,6 +5,8 @@ description: "A plugin was named by a short name that is not in the catalogue of
 
 ## Cause
 
+> No command gives this error yet: `nextly plugins add` starts reading plugin names this way in a later release, and `nextly plugins search` arrives with it. Until then, add a plugin by its full package name, such as `@nextlyhq/plugin-seo`.
+
 A plugin was named by a short name that is not in the catalogue of Nextly's own plugins, and a short name is never looked up on npm.
 
 Nextly's own plugins can be named by a short name: `seo`, `forms`, `page-builder` and `mcp`. A short name is a bare word with no scope, with or without a version or a tag after it (`seo`, `seo@1.2.0`). Nextly looks it up only in the catalogue of its own plugins that ships with each release. It never asks npm, so a package someone published under the same word cannot stand in for one of Nextly's plugins.
