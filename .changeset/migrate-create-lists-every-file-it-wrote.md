@@ -27,7 +27,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 `nextly migrate:create` ends a run by listing every file it wrote, each by its path from the project: the migration, its snapshot and every file written beside it, such as a translated collection's per-language table. Under each migration it names the entities the migration captures and what changed in each, a deletion and a settings-only change included, in the words `nextly migrate:check` uses. A run with no pending schema changes says so, writes nothing and exits 0, and `migrate:create --help` now says that too. The paths it prints for `--blank` and `--record-snapshot` are relative to the project as well.
