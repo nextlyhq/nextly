@@ -30,6 +30,8 @@ import type {
   TimeseriesResult,
   CreateArgs,
   CreateFromSourceArgs,
+  CollectionReadRow,
+  ReadStatusOption,
   RowFromCollectionSlug,
   DeleteArgs,
   DeleteResult,
@@ -69,10 +71,13 @@ import { hiddenFieldRead } from "./hidden-fields";
  *
  * @throws {NextlyError} If the operation fails.
  */
-export async function find<TSlug extends CollectionSlug>(
+export async function find<
+  TSlug extends CollectionSlug,
+  TStatus extends ReadStatusOption | undefined = undefined,
+>(
   ctx: NextlyContext,
-  args: FindArgs<TSlug>
-): Promise<ListResult<RowFromCollectionSlug<TSlug>>> {
+  args: FindArgs<TSlug> & { status?: TStatus }
+): Promise<ListResult<CollectionReadRow<TSlug, TStatus>>> {
   const config = mergeConfig(ctx.defaultConfig, args);
   // One per call: the refusal and every row returned read each source's
   // declarations once.
@@ -119,7 +124,9 @@ export async function find<TSlug extends CollectionSlug>(
   // the canonical ListResult envelope (`{ items, meta }`). Default missing
   // pagination fields so this still produces a valid meta block when the
   // service returns a slim payload (some test fixtures omit them).
-  const legacy = result.data as PaginatedResponse<RowFromCollectionSlug<TSlug>>;
+  const legacy = result.data as PaginatedResponse<
+    CollectionReadRow<TSlug, TStatus>
+  >;
   const total = legacy.totalDocs ?? legacy.docs.length;
   const limit = legacy.limit ?? args.limit ?? legacy.docs.length;
   const page = legacy.page ?? args.page ?? 1;
@@ -148,10 +155,14 @@ export async function find<TSlug extends CollectionSlug>(
 /**
  * Find a single document by ID.
  */
-export async function findByID<TSlug extends CollectionSlug>(
+export async function findByID<
+  TSlug extends CollectionSlug,
+  TStatus extends ReadStatusOption | undefined = undefined,
+  TDraft extends boolean | undefined = undefined,
+>(
   ctx: NextlyContext,
-  args: FindByIDArgs<TSlug>
-): Promise<RowFromCollectionSlug<TSlug> | null> {
+  args: FindByIDArgs<TSlug> & { status?: TStatus; draft?: TDraft }
+): Promise<CollectionReadRow<TSlug, TStatus, TDraft> | null> {
   const config = mergeConfig(ctx.defaultConfig, args);
   try {
     const result = await ctx.collectionsHandler.getEntry({
@@ -188,7 +199,7 @@ export async function findByID<TSlug extends CollectionSlug>(
     }
 
     return await hiddenFieldRead(config).without(
-      result.data as RowFromCollectionSlug<TSlug>,
+      result.data as CollectionReadRow<TSlug, TStatus, TDraft>,
       { kind: "collection", slug: args.collection }
     );
   } catch (error) {
