@@ -5,6 +5,7 @@
 "@nextlyhq/adapter-sqlite": patch
 "@nextlyhq/admin": patch
 "@nextlyhq/admin-css": patch
+"@nextlyhq/plugin-ai": patch
 "@nextlyhq/blocks-engine": patch
 "@nextlyhq/blocks-react": patch
 "@nextlyhq/builder": patch
@@ -20,7 +21,6 @@
 "@nextlyhq/plugin-seo": patch
 "@nextlyhq/prettier-config": patch
 "@nextlyhq/storage-s3": patch
-"@nextlyhq/storage-uploadthing": patch
 "@nextlyhq/storage-vercel-blob": patch
 "@nextlyhq/telemetry": patch
 "@nextlyhq/tsconfig": patch

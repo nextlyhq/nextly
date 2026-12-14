@@ -1714,6 +1714,50 @@ describe("dispatchCollections, the removed-from-code mark", () => {
     expect(Object.keys(body).sort()).toEqual(["items", "meta"]);
   });
 
+  /**
+   * A departed plugin's collection is marked with the plugin, which the admin
+   * names with the way on (adding it back), rather than with a retirement
+   * step: its data is kept until someone chooses to drop it, so no migration
+   * state is read for it.
+   */
+  it("listCollections marks a departed plugin's collection with its plugin, reading no retirement state", async () => {
+    const withPlugin = [
+      ...rows,
+      {
+        slug: "orders",
+        name: "orders",
+        source: "plugin:@acme/shop",
+        tableName: "dc_orders",
+      },
+    ];
+    const body = await bodyOf(
+      await dispatchCollections(
+        makeContainer({
+          listCollections: vi.fn().mockResolvedValue({
+            success: true,
+            statusCode: 200,
+            message: "ok",
+            data: withPlugin,
+            meta: { total: 5, page: 1, limit: 10, totalPages: 1 },
+          }),
+        }),
+        "listCollections",
+        {},
+        undefined
+      )
+    );
+    const orders = (body.items as Array<Record<string, unknown>>).find(
+      item => item.slug === "orders"
+    );
+    expect(orders).toMatchObject({
+      removedFromCode: true,
+      removedFromCodeState: { state: "plugin-removed", plugin: "@acme/shop" },
+    });
+    expect(
+      vi.mocked(readRemovedFromCodeStates).mock.calls[0]![0].entities
+    ).toEqual([{ kind: "collection", slug: "pages", tableName: "dc_pages" }]);
+  });
+
   it("getCollection marks the removed collection, and leaves a declared one as it was", async () => {
     expect(
       await bodyOf(

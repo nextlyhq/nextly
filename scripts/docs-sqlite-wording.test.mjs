@@ -356,7 +356,7 @@ describe("docs: how SQLite is described", () => {
     // A fact about SQLite in production, which passes no verdict.
     "In production, SQLite runs migrations in one transaction.",
     // A place named after SQLite is not a verdict carried over to it.
-    "PostgreSQL, MySQL, or SQLite. Local disk by default; S3, Vercel Blob, or UploadThing for storage.",
+    "PostgreSQL, MySQL, or SQLite. Local disk by default; S3 or Vercel Blob for storage.",
     // The agreed sentence wrapped across two lines is still the agreed one.
     "SQLite is great on your own machine and on a single server;\non Vercel, choose PostgreSQL.",
   ])("would leave %s alone", line => {
