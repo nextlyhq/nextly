@@ -102,6 +102,11 @@ interface Site {
   components?: Record<string, unknown>;
   /** Components with no published row: a published read does not find them. */
   draftOnly?: readonly string[];
+  /**
+   * Components and Layouts the first list read finds and every later one does
+   * not: a cached answer gone stale, then the fresh one a bounded read gets.
+   */
+  goneAfterFirstRead?: readonly string[];
 }
 
 const doc = (nodes: unknown[]): BlockDocument => ({
@@ -172,6 +177,14 @@ function siteReader(site: Site) {
   const byId: { collection: string; id: string; draft?: boolean }[] = [];
   const layouts = site.layouts ?? LAYOUT_ROWS;
   const components = site.components ?? COMPONENTS;
+  const listed = new Set<string>();
+  // False for an id in `goneAfterFirstRead` once a list read has found it.
+  const stillThere = (id: string): boolean => {
+    if (!(site.goneAfterFirstRead ?? []).includes(id)) return true;
+    if (listed.has(id)) return false;
+    listed.add(id);
+    return true;
+  };
   return {
     calls,
     byId,
@@ -189,6 +202,7 @@ function siteReader(site: Site) {
                   args.status !== "published" ||
                   !(site.draftOnly ?? []).includes(id)
               )
+              .filter(stillThere)
               .map(id => ({ id, content: components[id] })),
             meta: {},
           };
@@ -200,6 +214,7 @@ function siteReader(site: Site) {
               .filter(
                 id => args.status !== "published" || layouts[id]!.published
               )
+              .filter(stillThere)
               .map(id => ({ id, areas: layouts[id]!.areas })),
             meta: {},
           };
@@ -1046,6 +1061,48 @@ describe("a page with no usable default", () => {
         );
       });
     }
+  });
+
+  // The bounded reads' answer is the one drawn, so a row they no longer find
+  // must not survive from the ordinary read that found it first.
+  it("draws no header a bounded read no longer finds published", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const site = (goneAfterFirstRead: readonly string[]) => ({
+      page: { content: PAGE_BODY, header: "promo-header" },
+      goneAfterFirstRead,
+    });
+    await withRelease(false, async () => {
+      // Control: found by every read, the page's own header is drawn.
+      const kept = await render(site([]), { defaultLayout: null, parts: {} });
+      expect(kept.html).toContain("Promo header");
+      const gone = await render(site(["promo-header"]), {
+        defaultLayout: null,
+        parts: {},
+      });
+      expect(gone.html).not.toContain("Promo header");
+      expect(gone.html).not.toContain('data-nextly-region="header"');
+    });
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it("draws no footer from a default Layout a bounded read no longer finds", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    // The site's own default header is not published, so the header has no
+    // usable default and the bounded reads run; the footer comes from "main".
+    const site = (goneAfterFirstRead: readonly string[]) => ({
+      page: { content: PAGE_BODY },
+      draftOnly: ["promo-header"],
+      goneAfterFirstRead,
+    });
+    const options = { parts: { defaultHeader: "promo-header" } };
+    await withRelease(false, async () => {
+      const kept = await render(site([]), options);
+      expect(kept.html).toContain("Main footer");
+      const gone = await render(site(["main"]), options);
+      expect(gone.html).not.toContain("Main footer");
+      expect(gone.html).not.toContain('data-nextly-region="footer"');
+    });
+    expect(warn).toHaveBeenCalled();
   });
 });
 

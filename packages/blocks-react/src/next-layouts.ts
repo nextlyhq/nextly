@@ -336,6 +336,9 @@ export async function regionsFor(
     id: string,
     options?: { maxLifetime?: number }
   ): Promise<void> => {
+    // A bounded read's answer replaces the ordinary one: a row it no longer
+    // finds must not survive from an earlier, possibly stale, read.
+    if (options !== undefined) rows.delete(id);
     for (const row of await readRows([id], options)) {
       // Filed under the id ASKED for, never under one read off the row: an
       // `afterRead` hook may rewrite the returned id, and a row filed under
@@ -360,6 +363,8 @@ export async function regionsFor(
       options === undefined ? ids.filter(id => !askedComponents.has(id)) : ids;
     if (fresh.length === 0) return;
     for (const id of fresh) askedComponents.add(id);
+    // As for a Layout: what a bounded read no longer finds is not published.
+    if (options !== undefined) for (const id of fresh) published.delete(id);
     for (const row of await readComponents(fresh, options)) {
       const id = layoutRelationId(row);
       if (id !== null && fresh.includes(id)) published.add(id);
