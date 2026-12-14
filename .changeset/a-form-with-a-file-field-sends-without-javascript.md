@@ -27,7 +27,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 A Form block form with a file field can now be sent from a page, with or without JavaScript. Before, the page said "This form needs JavaScript to send a file." and refused every post to such a form, with JavaScript on too. The form now posts its files with its answers as `multipart/form-data`, and names itself in the address it posts to, so the page builder counts the post against the visitor's send limit and reads it only up to what the form's file fields take together; a larger post sends the visitor back to the form, refused, without being read. The Forms plugin judges each file exactly as its upload route does (uploads switched on, the visitor's upload limit, the field's size limit and accepted types, and the media library's check of the file's contents), and deletes every file it stored for a post it then refuses. A post kept as spam for a missing bot-check token stores no file.

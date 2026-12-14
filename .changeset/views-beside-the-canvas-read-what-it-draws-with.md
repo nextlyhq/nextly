@@ -27,7 +27,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 The page editor's views that draw the site's look away from the page read what the canvas draws the page with: the site's sheet, the renderer's inputs, the page and the canvas's root. They draw a style exactly as the canvas would and update as soon as it does, with nothing new for a host to pass.
