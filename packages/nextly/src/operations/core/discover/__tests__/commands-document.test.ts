@@ -250,9 +250,19 @@ describe("a site's command door", () => {
     const { document } = await fixtureDocument();
     const listed = JSON.parse(JSON.stringify(document)) as CommandsDocument;
     expect(served.scope).toEqual({ kind: "site" });
+    // Core's background-run commands are served on a site too, so a run started there can be
+    // followed, stopped and resumed through the same door.
     expect(
       served.commands.map(entry => entry.kind === "operation" && entry.id)
-    ).toEqual(["pages.export", "pages.import", "pages.schedule"]);
+    ).toEqual([
+      "jobs.list",
+      "jobs.get",
+      "jobs.cancel",
+      "jobs.resume",
+      "pages.export",
+      "pages.import",
+      "pages.schedule",
+    ]);
     for (const entry of served.commands) {
       expect(entry).toEqual(
         listed.commands.find(

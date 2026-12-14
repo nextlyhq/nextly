@@ -29,6 +29,9 @@
     "plugin": {
       "export": "mcpPlugin",
       "call": true
+    },
+    "admin": {
+      "tint": "teal"
     }
   },
   "scripts": {

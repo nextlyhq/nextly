@@ -694,6 +694,11 @@ export interface Exclusion {
  */
 export const EXCLUSIONS: Exclusion[] = [
   {
+    token: "--nx-tint-<name>-fg on --nx-tint-<name>-bg (plugin tiles)",
+    reason:
+      "Asserted, but not from this table: `plugin-tile-tints.test.ts` reads every tint the theme declares and holds each tile's glyph to the graphic minimum in both modes. Listing the tints here as well would be a second copy of the palette that could miss one the theme declares.",
+  },
+  {
     token: "--nx-{success,warning,danger,info}-border",
     reason:
       "The edge of an alert drawn on its status surface. The alert is identified by its icon and its words, so the edge is a container boundary, which WCAG 1.4.11 leaves out; holding it to 3:1 would make every alert heavier without making one easier to recognise.",

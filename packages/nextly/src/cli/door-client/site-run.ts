@@ -28,6 +28,7 @@ import { z } from "zod";
 import type { DiscoveryDocument } from "../../api/command-door/discovery/document";
 import { RISK_LEVELS } from "../../operations/definition";
 import { getCoreVersion } from "../../plugins/core-version";
+import { DATA_RUN_STATES } from "../../schemas/data-runs/types";
 import { freshSignIn } from "../commands/login-renew";
 import {
   callSite,
@@ -389,37 +390,72 @@ export function liveLine(site: Pick<ReachedSite, "saved" | "caller">): string {
   return `● LIVE ${host} · ${who}`;
 }
 
-/** A run's answer from the door, for a run that went ahead, was planned or is held. */
-const RunAnswerSchema = z.object({
-  status: z.enum(["done", "planned", "held"]),
-  exitCode: z.number().int().min(0).max(255),
-  result: z.unknown().optional(),
-  plan: z
+/**
+ * The parts of a started run's job this command line reads, bounded as every other answer from a
+ * site is, and nothing more: a site's other job fields are dropped unread. Its ID is a UUID, as the
+ * site's run record makes every run ID, so nothing in it reaches a terminal as anything but text;
+ * the state is one of the run states, and progress is counts.
+ */
+const SiteJobSchema = z.object({
+  id: z.string().uuid(),
+  state: z.enum(DATA_RUN_STATES),
+  progress: z
     .object({
-      id: z.string().max(100),
-      fingerprint: z.string().max(200),
-      level: z.enum(RISK_LEVELS),
-      steps: z.array(z.string().max(2000)).max(500),
-      triggers: z
-        .array(
-          z.object({
-            kind: z.enum(["webhook", "email", "search"]),
-            count: z.number().int().min(0).optional(),
-            detail: z.string().max(500).optional(),
-          })
-        )
-        .max(500),
-    })
-    .optional(),
-  approval: z
-    .object({
-      id: z.string().max(100),
-      link: z.string().max(2048),
-      expiresAt: z.string().max(64),
-      state: z.literal("waiting"),
+      stage: z.string().max(200).optional(),
+      done: z.number().int().min(0).optional(),
+      total: z.number().int().min(0).optional(),
     })
     .optional(),
 });
+
+/**
+ * A run's answer from the door, for a run that went ahead, was planned, is held, or started a
+ * long operation's background run, whose job it hands back.
+ */
+const RunAnswerSchema = z
+  .object({
+    status: z.enum(["done", "planned", "held", "started"]),
+    exitCode: z.number().int().min(0).max(255),
+    result: z.unknown().optional(),
+    plan: z
+      .object({
+        id: z.string().max(100),
+        fingerprint: z.string().max(200),
+        level: z.enum(RISK_LEVELS),
+        steps: z.array(z.string().max(2000)).max(500),
+        triggers: z
+          .array(
+            z.object({
+              kind: z.enum(["webhook", "email", "search"]),
+              count: z.number().int().min(0).optional(),
+              detail: z.string().max(500).optional(),
+            })
+          )
+          .max(500),
+      })
+      .optional(),
+    approval: z
+      .object({
+        id: z.string().max(100),
+        link: z.string().max(2048),
+        expiresAt: z.string().max(64),
+        state: z.literal("waiting"),
+      })
+      .optional(),
+    job: SiteJobSchema.optional(),
+    // A list's page: the cursor goes back to the site as `--after`, so it is bounded like any
+    // other text a site sends.
+    page: z
+      .object({
+        limit: z.number().int().min(0).max(100_000),
+        next: z.string().max(500).nullable(),
+        total: z.number().int().min(0).nullable(),
+        truncated: z.boolean(),
+      })
+      .optional(),
+  })
+  // A started run is followed by its ID, so its answer always carries its job.
+  .refine(answer => answer.status !== "started" || answer.job !== undefined);
 
 /**
  * How a run on a site ended, as the door answered: its exit code, its

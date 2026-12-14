@@ -88,6 +88,51 @@
     "steps": {
       "install": true,
       "uninstall": true
+    },
+    "admin": {
+      "pages": [
+        {
+          "path": "overview",
+          "place": "standalone"
+        },
+        {
+          "path": "pages",
+          "place": "standalone"
+        },
+        {
+          "path": "pages/import",
+          "place": "standalone"
+        },
+        {
+          "path": "pages/inspect",
+          "place": "standalone"
+        },
+        {
+          "path": "problems",
+          "place": "standalone"
+        },
+        {
+          "path": "redirects",
+          "place": "standalone"
+        },
+        {
+          "path": "settings",
+          "place": "standalone"
+        },
+        {
+          "path": "bulk",
+          "place": "standalone"
+        },
+        {
+          "path": "received",
+          "place": "standalone"
+        }
+      ],
+      "main": "overview",
+      "settings": "settings",
+      "setup": "overview",
+      "icon": "Search",
+      "tint": "blue"
     }
   },
   "scripts": {
