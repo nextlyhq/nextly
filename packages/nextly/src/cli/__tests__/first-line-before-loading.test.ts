@@ -198,6 +198,48 @@ describe("every command prints its first line before its code loads", () => {
     ).toBeUndefined();
   });
 
+  it("holds each telemetry command to its own answer, its dry run's and its document's first line", () => {
+    const program = createProgram();
+    const own = {
+      status: "Telemetry is on: no rule turns it off.",
+      enable: "Telemetry enabled. Thanks for helping improve Nextly.",
+      disable: "Telemetry disabled.",
+      reset: "Telemetry consent reset. The first-run notice will show again.",
+    };
+    for (const [verb, line] of Object.entries(own)) {
+      const path = ["telemetry", verb];
+      expect(wrongFirstLine(program, path, line)).toBeUndefined();
+      expect(
+        wrongFirstLine(program, path, `{"schema":"nextly.telemetry.${verb}/1",`)
+      ).toBeUndefined();
+      // Another command's answer, another document, or anything else is not its first line.
+      for (const [other, otherLine] of Object.entries(own)) {
+        if (other === verb) continue;
+        expect(wrongFirstLine(program, path, otherLine)).toBeDefined();
+        expect(
+          wrongFirstLine(
+            program,
+            path,
+            `{"schema":"nextly.telemetry.${other}/1",`
+          )
+        ).toBeDefined();
+      }
+      expect(
+        wrongFirstLine(program, path, "Loading the configuration...")
+      ).toBeDefined();
+    }
+    // The changes offer a dry run, which starts by saying nothing changed; the status has none.
+    for (const verb of ["enable", "disable", "reset"]) {
+      expect(
+        wrongFirstLine(
+          program,
+          ["telemetry", verb],
+          "Dry run: nothing was changed."
+        )
+      ).toBeUndefined();
+    }
+  });
+
   it("prints nothing before the action under --quiet", async () => {
     const seen = await beforeTheAction(
       ["--quiet", "migrate:status"],

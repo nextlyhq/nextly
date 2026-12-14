@@ -1,10 +1,10 @@
 /**
  * Which registry rows describe an entity removed from code.
  *
- * Only a row whose source is the app's code, or for a Single a plugin, for a slug
+ * Only a row whose source is the app's code or a plugin, for a slug
  * the configuration does not declare. A Builder row absent from the
  * configuration is not removed from code, since the Builder's entities never
- * appear there, and nor is a plugin's collection.
+ * appear there.
  */
 import { describe, expect, it } from "vitest";
 
@@ -44,14 +44,14 @@ describe.each(["collection", "single"] as const)(
       );
     });
 
-    it("is for a departed plugin's row true of a Single and false of a collection", () => {
+    it("is true for a departed plugin's row, a collection's as a Single's", () => {
       expect(
         isRemovedFromCode(
           kind,
           { slug: "pages", source: "plugin:acme-seo" },
           declared
         )
-      ).toBe(kind === "single");
+      ).toBe(true);
     });
 
     it("is false for a row without a slug", () => {
@@ -70,7 +70,7 @@ describe("withoutRemovedFromCode", () => {
     ];
     expect(
       withoutRemovedFromCode("collection", rows, new Set(["posts"]))
-    ).toEqual([rows[1], rows[2], rows[3]]);
+    ).toEqual([rows[1], rows[2]]);
     expect(withoutRemovedFromCode("single", rows, new Set(["posts"]))).toEqual([
       rows[1],
       rows[2],
