@@ -64,6 +64,22 @@ function pluginEntities(plugin: PluginDefinition) {
   };
 }
 
+/** The permissions `plugin` declares itself, spelled as stored. */
+function declaredPermissions(plugin: PluginDefinition): string[] {
+  return (plugin.contributes?.permissions ?? []).map(permission =>
+    permissionSlug(permission.action, permission.resource)
+  );
+}
+
+/** The slugs `plugin` declares its collections and Singles under, before any rename. */
+function declaredEntitySlugs(plugin: PluginDefinition): string[] {
+  return [
+    ...(plugin.contributes?.collections ?? []),
+    ...(plugin.collections ?? []),
+    ...(plugin.contributes?.singles ?? []),
+  ].map(entity => entity.slug);
+}
+
 /**
  * What `plugin` owns that its operations may name: its collections and
  * Singles by the slug the site serves them under, and the permissions it
@@ -76,9 +92,7 @@ function ownershipOf(plugin: PluginDefinition): PluginOwnership {
   return {
     collections: [...collections, ...singles],
     permissions: [
-      ...(plugin.contributes?.permissions ?? []).map(permission =>
-        permissionSlug(permission.action, permission.resource)
-      ),
+      ...declaredPermissions(plugin),
       ...entities.collections.flatMap(entity =>
         configuredEntityPermissions("collection", entity).map(each =>
           permissionSlug(each.action, each.resource)
@@ -101,17 +115,9 @@ function ownershipOf(plugin: PluginDefinition): PluginOwnership {
  * left alone, as is any other name.
  */
 function servedPermission(plugin: PluginDefinition, name: string): string {
-  const declared = (plugin.contributes?.permissions ?? []).map(permission =>
-    permissionSlug(permission.action, permission.resource)
-  );
-  if (declared.includes(name)) return name;
+  if (declaredPermissions(plugin).includes(name)) return name;
   const { action, resource } = parsePermissionSlug(name);
-  const ownEntities = [
-    ...(plugin.contributes?.collections ?? []),
-    ...(plugin.collections ?? []),
-    ...(plugin.contributes?.singles ?? []),
-  ].map(entity => entity.slug);
-  if (!ownEntities.includes(resource)) return name;
+  if (!declaredEntitySlugs(plugin).includes(resource)) return name;
   return permissionSlug(action, renamedSlug(plugin.renameMap ?? {}, resource));
 }
 
