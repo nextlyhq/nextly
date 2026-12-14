@@ -57,7 +57,6 @@ async function writeSmallSite() {
     readAs: { overrideAccess: true },
     madeBy: { kind: "agent", id: "agent-1", name: "Content agent" },
     madeFor: { kind: "person", id: "u1", name: "Sara" },
-    site: { siteId: "site-1", environment: "production" },
     now: () => new Date(MADE_AT),
   });
   return { ...written, bytes: await bytesOf(written.stream), db };
@@ -175,7 +174,6 @@ describe("who the archive reads as", () => {
       readAs: { overrideAccess: false, user: { id: "u2" } },
       madeBy: { kind: "person", id: "u2", name: "Editor" },
       madeFor: null,
-      site: { siteId: null, environment: "local" },
       now: () => new Date(MADE_AT),
     });
     const files = await tarFiles(await bytesOf(written.stream));
@@ -201,7 +199,6 @@ describe("who the archive reads as", () => {
       readAs: { overrideAccess: false, user: { id: "u2" } },
       madeBy: { kind: "person", id: "u2", name: "Editor" },
       madeFor: null,
-      site: { siteId: null, environment: "local" },
       now: () => new Date(MADE_AT),
     });
     const files = await tarFiles(await bytesOf(written.stream));
@@ -239,7 +236,6 @@ async function writeStub(site: ReturnType<typeof stubSite>, history = false) {
     readAs: { overrideAccess: true },
     madeBy: null,
     madeFor: null,
-    site: { siteId: null, environment: "local" },
     now: () => new Date(MADE_AT),
   });
   return { manifest: written.manifest, bytes: await bytesOf(written.stream) };
@@ -367,7 +363,6 @@ describe("a media file larger than a fetched response may be", () => {
       readAs: { overrideAccess: true },
       madeBy: null,
       madeFor: null,
-      site: { siteId: null, environment: "local" },
       now: () => new Date(MADE_AT),
     });
     const files = (await tarFiles(await bytesOf(written.stream))).filter(file =>
@@ -407,7 +402,6 @@ describe("columns plugins add to media", () => {
       readAs: { overrideAccess: true },
       madeBy: null,
       madeFor: null,
-      site: { siteId: null, environment: "local" },
       now: () => new Date(MADE_AT),
     });
     await bytesOf(written.stream);
@@ -458,7 +452,6 @@ describe("media tags", () => {
         readAs: { overrideAccess: true },
         madeBy: null,
         madeFor: null,
-        site: { siteId: null, environment: null },
         now: () => new Date(MADE_AT),
       }
     );
@@ -506,7 +499,6 @@ describe("the parts kept for the file", () => {
       readAs: { overrideAccess: true },
       madeBy: null,
       madeFor: null,
-      site: { siteId: null, environment: "local" },
       now: () => new Date(MADE_AT),
       spool: failing,
     });

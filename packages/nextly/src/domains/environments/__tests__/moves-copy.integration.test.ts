@@ -173,7 +173,6 @@ async function copyArchiveOf(
     readAs: { overrideAccess: true },
     madeBy: null,
     madeFor: null,
-    site: { siteId: null, environment: null },
   });
   const bytes = await bytesOf(written.stream);
   const opened = await openArchive(Readable.from([bytes]));
