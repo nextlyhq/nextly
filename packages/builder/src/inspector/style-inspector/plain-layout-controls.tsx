@@ -1397,10 +1397,15 @@ function GapFields({
   const drawn = properties.filter(property =>
     apart ? property.property !== "gap" : property.property === "gap"
   );
-  const provenanceOf = withChildGap(
-    surroundings.provenanceOf,
-    findNode(surroundings.editor.document.nodes, surroundings.nodeId)?.type,
-    tokenPrefix
+  const blockType = findNode(
+    surroundings.editor.document.nodes,
+    surroundings.nodeId
+  )?.type;
+  // One reading for as long as what it reads is the same, so the fields
+  // drawn with it keep theirs.
+  const provenanceOf = React.useMemo(
+    () => withChildGap(surroundings.provenanceOf, blockType, tokenPrefix),
+    [surroundings.provenanceOf, blockType, tokenPrefix]
   );
   if (drawn.length === 0) return null;
   return (

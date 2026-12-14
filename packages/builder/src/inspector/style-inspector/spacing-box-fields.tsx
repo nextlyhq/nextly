@@ -11,12 +11,14 @@
  * @module spacing-box-fields
  */
 import {
+  BASE_BREAKPOINT,
   defaultSiteTokens,
   findNode,
   getBlock,
   isTokenRef,
   PADDING_PRESET_PROP,
   PADDING_PRESETS,
+  type BlockNode,
   type SiteTokenSet,
   type StyleValue,
 } from "@nextlyhq/blocks-engine";
@@ -39,6 +41,8 @@ import {
 import type { StyleControl } from "../../styles/style-controls";
 import { logicalSideGroup, type SideBox } from "../../styles/style-sides";
 import { readStyleValue } from "../../styles/style-values";
+import { withSectionFold } from "../panel-folds";
+import { usePanelFolds } from "../panel-folds-context";
 
 import { SectionHeld } from "./section-held";
 import {
@@ -219,10 +223,9 @@ function nameOf(value: StyleValue | undefined, reading: RowReading): Named {
 function rowText(shown: RowShown, named: Named): string {
   if (shown.kind === "mixed") return SPACING_ROW_WORDS.mixed;
   if (!shown.own) {
-    return spacingInForce(
-      named.name,
-      shown.source ?? SPACING_ROW_WORDS.siteDefault
-    );
+    return shown.source === undefined
+      ? named.name
+      : spacingInForce(named.name, shown.source);
   }
   return named.custom ? customSpacing(named.name) : named.name;
 }
@@ -246,8 +249,8 @@ function stepsFor(
   if (axis !== undefined) {
     for (const step of SECTION_STEPS) {
       if (step.tokens === undefined) continue;
-      own.add(step.tokens.blocks);
-      own.add(step.tokens.sides);
+      // Each variable once: as the step it stands for on this row's axis.
+      own.add(step.tokens[axis]);
       const variable = reading.offered.find(
         each => each.identity === step.tokens?.[axis]
       );
@@ -298,25 +301,29 @@ function sideShownOf(
 ): SideShown {
   if (own !== undefined) return { own: true, value: own, source: undefined };
   const provenance = context.provenanceOf(control.leaf)?.provenance;
-  if (provenance?.kind !== "inherited") {
+  if (provenance === undefined || provenance.kind === "unset") {
     return {
       own: false,
       value: undefined,
       source: SPACING_ROW_WORDS.siteDefault,
     };
   }
+  // A value the cascade can't name a source for: shown, with none named.
+  if (provenance.kind !== "inherited") {
+    return { own: false, value: provenance.entry.value, source: undefined };
+  }
   const { from, entry } = provenance;
-  if (
-    context.preset !== undefined &&
-    from.kind === "blockType" &&
-    from.node === context.nodeId
-  ) {
+  if (from.kind === "blockType" && from.node === context.nodeId) {
+    // The Section's own stored step: set here where it can be reset, on
+    // the block's Normal state on Desktop; elsewhere in force from it.
     const axis = sectionAxisOf(sideOfControl(control));
-    return {
-      own: true,
-      value: { $token: PADDING_PRESETS[context.preset][axis] },
-      source: undefined,
-    };
+    return context.preset === undefined
+      ? { own: false, value: entry.value, source: SPACING_ROW_WORDS.thisBlock }
+      : {
+          own: true,
+          value: { $token: PADDING_PRESETS[context.preset][axis] },
+          source: undefined,
+        };
   }
   const described = describeProvenance(
     provenance,
@@ -345,18 +352,97 @@ function SpacingGroup({
   surroundings: StyleFieldSurroundings;
 }): React.JSX.Element {
   const id = React.useId();
-  const { editor, nodeId, state, breakpoint, policy, orientation } =
-    surroundings;
+  const width = useCanvasWidth();
+  const group = useGroupReading(property, surroundings);
+  const edits = useGroupEdits(group, surroundings);
+  const rows = spacingRows(group.sides, surroundings.orientation, edits.linked)
+    .map(row => readRow(row, group))
+    .filter(each => each.control !== undefined);
+  const growing = rows.find(
+    ({ shown, named }) =>
+      shown.kind === "one" &&
+      named.variable !== undefined &&
+      growthOf(named.variable) !== undefined
+  );
+  const headingId = `${id}-heading`;
+  const toggleWords = edits.linked
+    ? SPACING_ROW_WORDS.setEachSide
+    : SPACING_ROW_WORDS.linkSides;
+  return (
+    <div
+      className="nx-spacing-group"
+      role="group"
+      aria-labelledby={headingId}
+      data-property={property.property}
+      data-linked={edits.linked ? "" : "false"}
+    >
+      <div className="nx-spacing-group__head">
+        <span className="nx-spacing-group__title" id={headingId}>
+          {property.label}
+        </span>
+        <button
+          type="button"
+          className="nx-spacing-group__link"
+          // Splitting writes nothing, so it is offered on a block held
+          // from changes too; linking again writes.
+          disabled={group.readOnly && !edits.linked}
+          onClick={edits.toggle}
+          aria-label={`${toggleWords}: ${property.label}`}
+        >
+          {toggleWords}
+        </button>
+      </div>
+      {rows.map(each => (
+        <GroupRow
+          key={each.row.key}
+          id={`${id}-${each.row.key}`}
+          read={each}
+          property={property}
+          group={group}
+          width={width}
+          tokens={surroundings.tokens}
+          onPick={value => edits.pick(each.row, value)}
+          onReset={() => edits.reset(each.row)}
+        />
+      ))}
+      <GrowthLine named={growing?.named} width={width} />
+      {group.writes.issue === null ? null : (
+        <p className="nx-inspector__error" role="alert">
+          {group.writes.issue}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The Style section the rows are drawn in, by the label its fold is kept under. */
+const SPACING_SECTION = "Spacing";
+
+/** What a property's rows read, written through one field of the property. */
+interface GroupReading {
+  readonly writes: ReturnType<typeof useFieldTarget>;
+  readonly node: BlockNode | undefined;
+  readonly sides: readonly StyleControl[];
+  readonly readOnly: boolean;
+  readonly tokens: SiteTokenSet;
+  readonly mode: ReturnType<typeof useCanvasTokenMode>;
+  /** The Section's own stored step, where it can be released here. */
+  readonly preset: keyof typeof PADDING_PRESETS | undefined;
+  /** What a side holds at the address edited. */
+  readonly ownAt: (control: StyleControl) => StyleValue | undefined;
+  readonly sideShown: (control: StyleControl) => SideShown;
+  readonly readingOf: (row: SpacingRowSpec) => RowReading;
+}
+
+function useGroupReading(
+  property: InspectedStyleProperty,
+  surroundings: StyleFieldSurroundings
+): GroupReading {
+  const { editor, nodeId, state, breakpoint, policy } = surroundings;
   const target = React.useContext(StyleTargetContext);
   const sectionHeld = React.useContext(SectionHeld);
   const tokenPrefix = React.useContext(TokenPrefixContext);
   const mode = useCanvasTokenMode();
-  const width = useCanvasWidth();
-  // Split by the author, for the block, target, device and state it was
-  // split on: another block opens linked.
-  const at = [targetKey(target), nodeId, state, breakpoint].join(" ");
-  const [splitAt, setSplitAt] = React.useState<string | undefined>();
-  const linked = splitAt !== at;
   // The whole property, so a row's sides are written, and cleared, as one.
   const writes = useFieldTarget({
     editor,
@@ -366,24 +452,25 @@ function SpacingGroup({
   });
   const node = findNode(editor.document.nodes, nodeId);
   const sides = logicalSideGroup(property.controls) ?? property.controls;
-  const readOnly =
-    sectionHeld || targetReadOnly(target, editor, nodeId) !== undefined;
   const tokens = surroundings.tokens ?? { tokens: defaultSiteTokens() };
   const first = sides[0];
   const offered =
     first === undefined
       ? []
       : variablesFor(spacingFieldLeaf(first.leaf), tokens, mode);
-  // A Section's padding reads its own steps; its stored step, where the
-  // block itself is edited, reads as set on it.
+  // A Section's padding reads its own steps.
   const section =
     property.property === "padding" &&
-    node !== undefined &&
-    getBlock(node.type)?.props?.[PADDING_PRESET_PROP] !== undefined;
+    getBlock(node?.type ?? "")?.props?.[PADDING_PRESET_PROP] !== undefined;
+  // Where the stored step can be released: one setting of the block, for
+  // every device and state, so on its Normal state on Desktop.
+  const releasable =
+    section &&
+    target.kind === "block" &&
+    state === "base" &&
+    breakpoint === BASE_BREAKPOINT;
   const preset =
-    section && node !== undefined && target.kind === "block"
-      ? heldPreset(node)
-      : undefined;
+    releasable && node !== undefined ? heldPreset(node) : undefined;
   const ownAt = (control: StyleControl) =>
     readStyleValue(writes.styles, {
       state,
@@ -391,42 +478,96 @@ function SpacingGroup({
       property: property.property,
       path: control.path,
     });
-  const sideShown = (control: StyleControl): SideShown =>
-    sideShownOf(control, ownAt(control), {
-      provenanceOf: surroundings.provenanceOf,
-      editing: surroundings.editing,
-      nodeId,
-      preset,
+  return {
+    writes,
+    node,
+    sides,
+    readOnly:
+      sectionHeld || targetReadOnly(target, editor, nodeId) !== undefined,
+    tokens,
+    mode,
+    preset,
+    ownAt,
+    sideShown: control =>
+      sideShownOf(control, ownAt(control), {
+        provenanceOf: surroundings.provenanceOf,
+        editing: surroundings.editing,
+        nodeId,
+        preset,
+        tokenPrefix,
+      }),
+    readingOf: row => ({
+      offered,
       tokenPrefix,
-    });
-  const readingOf = (row: SpacingRowSpec): RowReading => ({
-    offered,
-    tokenPrefix,
-    sectionAxis:
-      section && row.controls[0] !== undefined
-        ? sectionAxisOf(sideOfControl(row.controls[0]))
-        : undefined,
-  });
+      sectionAxis:
+        section && row.controls[0] !== undefined
+          ? sectionAxisOf(sideOfControl(row.controls[0]))
+          : undefined,
+    }),
+  };
+}
+
+/**
+ * A property's edits: a step picked for a row, a row reset, and the sides
+ * split or linked again. Each is one edit, and each keeps the Spacing
+ * section open, which would otherwise close under the row as the last value
+ * it holds goes.
+ */
+function useGroupEdits(
+  group: GroupReading,
+  surroundings: StyleFieldSurroundings
+): {
+  readonly linked: boolean;
+  readonly toggle: () => void;
+  readonly pick: (row: SpacingRowSpec, value: StyleValue) => void;
+  readonly reset: (row: SpacingRowSpec) => void;
+} {
+  const { nodeId, state, breakpoint, editor, orientation } = surroundings;
+  const target = React.useContext(StyleTargetContext);
+  const { change } = usePanelFolds();
+  // Split by the author, for the block, target, device and state it was
+  // split on: another block opens linked.
+  const at = [targetKey(target), nodeId, state, breakpoint].join(" ");
+  const [splitAt, setSplitAt] = React.useState<string | undefined>();
+  const linked = splitAt !== at;
+  const keepOpen = () =>
+    change(folds => withSectionFold(folds, "style", SPACING_SECTION, true));
+  const stored = isRecord(group.writes.stored) ? group.writes.stored : {};
   // The whole property written in one edit: a record of its sides, or
   // nothing once none is left.
-  const writeWhole = (next: Record<string, StyleValue>) =>
-    Object.keys(next).length === 0 ? writes.commit(null) : writes.commit(next);
-  const stored = isRecord(writes.stored) ? writes.stored : {};
+  const writeWhole = (next: Record<string, StyleValue>) => {
+    keepOpen();
+    return Object.keys(next).length === 0
+      ? group.writes.commit(null)
+      : group.writes.commit(next);
+  };
   const reset = (row: SpacingRowSpec) => {
-    if (readOnly) return;
-    const set = row.controls.filter(control => ownAt(control) !== undefined);
+    if (group.readOnly) return;
+    const set = row.controls.filter(
+      control => group.ownAt(control) !== undefined
+    );
     if (set.length > 0) {
       const next = { ...stored };
       for (const control of set) delete next[sideOfControl(control)];
       writeWhole(next);
       return;
     }
-    // The Section's own step: released, the other sides kept as they look.
-    if (node === undefined || preset === undefined) return;
+    // The Section's own step, released: the other sides it gives a value
+    // kept as they look.
+    if (group.node === undefined || group.preset === undefined) return;
     const resetSides = new Set(row.controls.map(sideOfControl));
-    const kept = sides.map(sideOfControl).filter(side => !resetSides.has(side));
-    const op = planPresetRelease(node, kept);
-    if (op !== null) editor.apply(op);
+    const kept = group.sides
+      .filter(
+        control =>
+          !resetSides.has(sideOfControl(control)) &&
+          group.ownAt(control) === undefined &&
+          group.sideShown(control).own
+      )
+      .map(sideOfControl);
+    const op = planPresetRelease(group.node, kept);
+    if (op === null) return;
+    keepOpen();
+    editor.apply(op);
   };
   const toggle = () => {
     if (linked) {
@@ -435,7 +576,7 @@ function SpacingGroup({
     }
     // Linked again: the top's value to the bottom, the left's to the right.
     const next = { ...stored };
-    for (const pair of linkingKeeps(sides, orientation)) {
+    for (const pair of linkingKeeps(group.sides, orientation)) {
       const kept = next[pair.keep];
       if (kept === undefined) delete next[pair.across];
       else next[pair.across] = kept;
@@ -444,92 +585,90 @@ function SpacingGroup({
     if (changed && writeWhole(next) === "refused") return;
     setSplitAt(undefined);
   };
-  const rows = spacingRows(sides, orientation, linked).map(row => {
-    const reading = readingOf(row);
-    const each = row.controls.map(sideShown);
-    const shown = rowShown(each);
-    const named =
-      shown.kind === "one"
-        ? nameOf(shown.value, reading)
-        : nameOf(undefined, reading);
-    return { row, reading, shown, named };
-  });
-  const growing = rows.find(
-    ({ shown, named }) =>
-      shown.kind === "one" &&
-      named.variable !== undefined &&
-      growthOf(named.variable) !== undefined
-  );
-  const headingId = `${id}-heading`;
+  return {
+    linked,
+    toggle,
+    pick: (row, value) => {
+      keepOpen();
+      group.writes.commitSides(
+        row.controls.map(each => each.path),
+        value
+      );
+    },
+    reset,
+  };
+}
+
+/** One row as it reads: its sides, what they show, and how it is named. */
+interface RowRead {
+  readonly row: SpacingRowSpec;
+  readonly control: StyleControl | undefined;
+  readonly reading: RowReading;
+  readonly shown: RowShown;
+  readonly named: Named;
+}
+
+function readRow(row: SpacingRowSpec, group: GroupReading): RowRead {
+  const reading = group.readingOf(row);
+  const shown = rowShown(row.controls.map(group.sideShown));
+  return {
+    row,
+    control: row.controls[0],
+    reading,
+    shown,
+    named: nameOf(shown.kind === "one" ? shown.value : undefined, reading),
+  };
+}
+
+/** A row of a property's group, as its picker draws it. */
+function GroupRow({
+  id,
+  read,
+  property,
+  group,
+  width,
+  tokens,
+  onPick,
+  onReset,
+}: {
+  id: string;
+  read: RowRead;
+  property: InspectedStyleProperty;
+  group: GroupReading;
+  width: number;
+  tokens: SiteTokenSet | undefined;
+  onPick: (value: StyleValue) => void;
+  onReset: () => void;
+}): React.JSX.Element | null {
+  const { row, control, reading, shown, named } = read;
+  if (control === undefined) return null;
+  const own = shown.own;
+  const one = shown.kind === "one" ? shown : undefined;
   return (
-    <div
-      className="nx-spacing-group"
-      role="group"
-      aria-labelledby={headingId}
-      data-property={property.property}
-      data-linked={linked ? "" : "false"}
-    >
-      <div className="nx-spacing-group__head">
-        <span className="nx-spacing-group__title" id={headingId}>
-          {property.label}
-        </span>
-        <button
-          type="button"
-          className="nx-spacing-group__link"
-          disabled={readOnly}
-          onClick={toggle}
-          aria-label={`${
-            linked ? SPACING_ROW_WORDS.setEachSide : SPACING_ROW_WORDS.linkSides
-          }: ${property.label}`}
-        >
-          {linked ? SPACING_ROW_WORDS.setEachSide : SPACING_ROW_WORDS.linkSides}
-        </button>
-      </div>
-      {rows.map(({ row, reading, shown, named }) => {
-        const [control] = row.controls;
-        if (control === undefined) return null;
-        const own = shown.own;
-        return (
-          <SpacingRow
-            key={row.key}
-            id={`${id}-${row.key}`}
-            label={row.label}
-            sides={row.controls.map(sideOfControl).join(" ")}
-            actionName={`${row.label} ${property.label.toLowerCase()}`}
-            text={rowText(shown, named)}
-            own={own}
-            chosen={shown.kind === "one" && own ? named.key : undefined}
-            steps={stepsFor(control, reading, tokens, mode)}
-            control={control}
-            custom={
-              shown.kind === "one" && own && named.custom
-                ? shown.value
-                : undefined
-            }
-            inForce={inForceHint(shown, named, width)}
-            tokens={surroundings.tokens}
-            readOnly={readOnly}
-            resetWords={SPACING_ROW_WORDS.backToDefault}
-            cssNames={row.controls.map(each => each.leaf.cssProperty)}
-            summary={property.summary}
-            source={shown.kind === "one" && !own ? shown.full : undefined}
-            onPick={value =>
-              writes.commitSides(
-                row.controls.map(each => each.path),
-                value
-              )
-            }
-            onReset={() => reset(row)}
-          />
-        );
-      })}
-      <GrowthLine named={growing?.named} width={width} />
-      {writes.issue === null ? null : (
-        <p className="nx-inspector__error" role="alert">
-          {writes.issue}
-        </p>
-      )}
-    </div>
+    <SpacingRow
+      id={id}
+      label={row.label}
+      sides={row.controls.map(sideOfControl).join(" ")}
+      actionName={`${row.label} ${property.label.toLowerCase()}`}
+      text={rowText(shown, named)}
+      own={own}
+      chosen={one !== undefined && own ? named.key : undefined}
+      steps={stepsFor(control, reading, group.tokens, group.mode)}
+      control={control}
+      custom={one !== undefined && own && named.custom ? one.value : undefined}
+      inForce={inForceHint(shown, named, width)}
+      tokens={tokens}
+      readOnly={group.readOnly}
+      resetWords={SPACING_ROW_WORDS.backToDefault}
+      cssNames={row.controls.map(each => each.leaf.cssProperty)}
+      summary={property.summary}
+      source={one !== undefined && !own ? one.full : undefined}
+      onPick={value => {
+        onPick(value);
+        return "applied";
+      }}
+      onReset={onReset}
+    />
   );
 }
 

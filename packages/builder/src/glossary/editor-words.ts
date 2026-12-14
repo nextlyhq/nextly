@@ -347,6 +347,8 @@ export const SPACING_ROW_WORDS = {
   backToDefault: "Back to the site's default",
   // The value in force where nothing else names a source: CSS's own none.
   siteDefault: "site default",
+  // A Section's own stored step, in force on another device or state.
+  thisBlock: "this block",
 } as const;
 
 /** A row holding a number of its own: "Custom · 24 px". */

@@ -18,6 +18,7 @@ import {
   type BlockDocument,
   type BlockNode,
   type NodeStyles,
+  type StyleState,
 } from "@nextlyhq/blocks-engine";
 import { createBlockResolver, pageStyleTrace } from "@nextlyhq/blocks-react";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
@@ -57,6 +58,7 @@ afterEach(() => {
   cleanup();
   clearBlocks();
   cssNamesShown = false;
+  editedState = "base";
 });
 
 /** Whether "Show CSS names" is on for the next mount; off, as by default. */
@@ -95,6 +97,9 @@ const BLOCKS = createBlockResolver(coreBlocks as never);
 const TOKENS = { tokens: defaultSiteTokens() };
 
 /** The panel, over the cascade the canvas compiles for the page as it stands. */
+/** The state the next mount edits: Normal, as by default. */
+let editedState: StyleState = "base";
+
 function Host({ page }: { page: BlockDocument }): React.JSX.Element {
   const state = useEditorState({ initialDocument: page });
   editorRef = state;
@@ -124,6 +129,7 @@ function Host({ page }: { page: BlockDocument }): React.JSX.Element {
         breakpoint={BASE_BREAKPOINT}
         cascade={cascade}
         tokens={TOKENS}
+        styleState={{ state: editedState, onChange: () => {} }}
       />
     </CssNamesContext.Provider>
   );
@@ -307,8 +313,10 @@ describe("a row's steps", () => {
     expect(offered.slice(0, 4)).toEqual(["None", "Compact", "Normal", "Roomy"]);
     expect(offered.at(-1)).toBe("Custom…");
     expect(offered).toContain("Card padding");
-    // Each of the Section's variables is offered once, as its step.
+    // Each of the Section's variables on this axis is offered once, as its
+    // step; the rest of the site's spacing is offered as before.
     expect(offered).not.toContain("Section padding (top and bottom)");
+    expect(offered).toContain("Section padding (sides)");
   });
 
   it("writes a picked step to both sides of the row, as the site's variable", () => {
@@ -534,5 +542,108 @@ describe("the gap's value in force", () => {
     );
     expect(row.querySelector("input")?.value).toBe("12");
     expect(row.querySelector("[data-source-tag]")).toBeNull();
+  });
+});
+
+describe("Custom…'s number", () => {
+  /** Open Custom… on a row, its number focused. */
+  function custom(row: string): HTMLInputElement {
+    choose("Padding", row, /^Custom…/);
+    return within(rowOf("Padding", row)).getByRole("textbox", {
+      name: row,
+    }) as HTMLInputElement;
+  }
+
+  it("writes as it is typed, and the edit is one undo", () => {
+    mount(SECTION());
+    const input = custom("Sides");
+    act(() => input.focus());
+    fireEvent.change(input, { target: { value: "8" } });
+    // On the page before Enter: the canvas follows the typing.
+    expect(stored("padding")).toEqual({ inlineStart: "8px", inlineEnd: "8px" });
+    fireEvent.change(input, { target: { value: "80" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(stored("padding")).toEqual({
+      inlineStart: "80px",
+      inlineEnd: "80px",
+    });
+    act(() => editor().undo());
+    expect(stored("padding")).toBeUndefined();
+  });
+
+  it("puts back what was typed on Escape, still open, and closes on the next", () => {
+    mount(SECTION());
+    const input = custom("Sides");
+    act(() => input.focus());
+    fireEvent.change(input, { target: { value: "80" } });
+    expect(stored("padding")).toEqual({
+      inlineStart: "80px",
+      inlineEnd: "80px",
+    });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(stored("padding")).toBeUndefined();
+    expect(input.isConnected).toBe(true);
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(input.isConnected).toBe(false);
+    expect(document.activeElement).toBe(picker("Padding", "Sides"));
+  });
+
+  it("gives focus back to the picker on Enter", () => {
+    mount(SECTION());
+    const input = custom("Top & bottom");
+    fireEvent.change(input, { target: { value: "24" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(document.activeElement).toBe(picker("Padding", "Top & bottom"));
+  });
+});
+
+describe("a Section's stored step away from its Normal state", () => {
+  it("is in force from the block, with no dot and no Reset, as Hover is edited", () => {
+    editedState = "hover";
+    mount(
+      pageOf(nodeOf("s", "core/section", { props: { paddingPreset: "roomy" } }))
+    );
+    expect(shown("Padding", "Top & bottom")).toBe("Roomy · this block");
+    expect(dotted("Padding", "Top & bottom")).toBe(false);
+    expect(
+      within(rowOf("Padding", "Top & bottom")).queryByRole("button", {
+        name: /^Reset/,
+      })
+    ).toBeNull();
+  });
+});
+
+describe("Reset beside a row, for the keyboard", () => {
+  it("gives focus back to the row's picker", () => {
+    mount(
+      pageOf(
+        nodeOf("s", "core/section", {
+          styles: at({ padding: { inlineStart: "24px", inlineEnd: "24px" } }),
+        })
+      )
+    );
+    fireEvent.click(
+      within(rowOf("Padding", "Sides")).getByRole("button", {
+        name: "Reset Sides padding",
+      })
+    );
+    expect(document.activeElement).toBe(picker("Padding", "Sides"));
+  });
+});
+
+describe("the dot, as a screen reader hears the row", () => {
+  it("is part of the picker's name while the value is set here", () => {
+    mount(SECTION());
+    choose("Padding", "Top & bottom", /^Roomy/);
+    const named = picker("Padding", "Top & bottom")
+      .getAttribute("aria-labelledby")
+      ?.split(" ")
+      .map(
+        id =>
+          document.getElementById(id)?.getAttribute("aria-label") ??
+          document.getElementById(id)?.textContent
+      )
+      .join(" ");
+    expect(named).toBe("Top & bottom Roomy Set on this block");
   });
 });

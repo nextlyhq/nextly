@@ -22,6 +22,7 @@ import * as React from "react";
 import { InheritedFontVariable } from "../../panels/design/font-family-field";
 import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import type { EditorState } from "../../store/editor-state";
+import { fluidReading } from "../../styles/fluid-size";
 import {
   activeTokenMode,
   contrastObscuredAbove,
@@ -34,7 +35,6 @@ import type {
   BreakpointSource,
 } from "../../styles/style-provenance";
 import type { StyleAddress, StylePolicy } from "../../styles/style-values";
-import { variableValueText } from "../../styles/style-variables";
 import { controlWrites } from "../code-hints";
 import { CssHint, CssNamesLine, OptionWrites, FieldNamesId } from "../css-hint";
 
@@ -401,7 +401,9 @@ export function StyleControlField({
   // A variable that grows with the screen by its two ends ("16 → 20 px"),
   // never the CSS it is written as; any other by its value.
   const inheritedValue =
-    variable === undefined ? inherited : variableValueText(variable);
+    variable === undefined
+      ? inherited
+      : (fluidReading(variable.value)?.short ?? variable.value);
   // A colour field names the variable itself ("Primary", grayed, its swatch
   // painted), so its tag says only where the value comes from.
   const namedInField = variable !== undefined && control.leaf.kind === "color";

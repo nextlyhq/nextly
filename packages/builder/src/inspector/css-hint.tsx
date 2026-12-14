@@ -107,6 +107,12 @@ export function CssHint({
   );
 }
 
+/**
+ * Marks a part of a control that shows a tooltip of its own (a spacing
+ * row's Reset), so the control's does not open too: one tooltip at a time.
+ */
+export const OWN_TOOLTIP = "data-own-tooltip";
+
 /** The handlers the trigger's own element passes on, composed below. */
 interface TriggerHandlers {
   onFocus?: (event: React.FocusEvent<HTMLElement>) => void;
@@ -185,9 +191,12 @@ export function keyboardFocus(target: EventTarget): boolean {
  * Escape that should close it. Marked handled, the tooltip leaves them.
  */
 function ownElementsOnly(props: TriggerHandlers): TriggerHandlers {
-  // Outside the control: a portal's, such as a list the control opened.
+  // Outside the control (a portal's, such as a list it opened), or on a
+  // part of it that says its own tooltip.
   const outside = (event: React.SyntheticEvent<HTMLElement>) =>
-    !isElement(event.target) || !event.currentTarget.contains(event.target);
+    !isElement(event.target) ||
+    !event.currentTarget.contains(event.target) ||
+    event.target.closest(`[${OWN_TOOLTIP}]`) !== null;
   return {
     onFocus: event => {
       props.onFocus?.(event);

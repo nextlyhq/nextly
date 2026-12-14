@@ -28,8 +28,9 @@ import * as React from "react";
 import { isElement } from "../../canvas/dom-kind";
 import { SPACING_ROW_WORDS } from "../../glossary/editor-words";
 import { ChromeTooltip } from "../../shared/chrome-tooltip";
+import { escapeFieldEdit } from "../../store/field-edit";
 import type { StyleControl } from "../../styles/style-controls";
-import { CssHint, CssNamesLine } from "../css-hint";
+import { CssHint, CssNamesLine, OWN_TOOLTIP } from "../css-hint";
 import { useCssNames } from "../css-names-context";
 
 import { InheritedValue } from "./inherited-value";
@@ -98,6 +99,15 @@ export function SpacingRow(props: SpacingRowProps): React.JSX.Element {
   const [typing, setTyping] = React.useState(false);
   // The CSS the row writes is said only while CSS names are shown.
   const { shown: cssShown } = useCssNames();
+  // Where focus goes once the number gives way to the picker again, or the
+  // Reset pressed is gone: back to the picker, so the keyboard keeps its
+  // place in the row.
+  const row = React.useRef<HTMLDivElement>(null);
+  const [refocus, setRefocus] = React.useState(0);
+  React.useEffect(() => {
+    if (refocus === 0) return;
+    row.current?.querySelector<HTMLElement>('[role="combobox"]')?.focus();
+  }, [refocus]);
   return (
     // What the setting does, then where the value in force comes from, on
     // hover or keyboard focus anywhere in the row.
@@ -107,6 +117,7 @@ export function SpacingRow(props: SpacingRowProps): React.JSX.Element {
       writes={cssShown ? props.cssNames.join(", ") : undefined}
     >
       <div
+        ref={row}
         className="nx-spacing-row"
         data-own={own ? "" : undefined}
         data-control="spacing-row"
@@ -119,7 +130,13 @@ export function SpacingRow(props: SpacingRowProps): React.JSX.Element {
         </label>
         <div className="nx-spacing-row__line">
           {typing ? (
-            <CustomNumber {...props} onDone={() => setTyping(false)} />
+            <CustomNumber
+              {...props}
+              onDone={backToPicker => {
+                setTyping(false);
+                if (backToPicker) setRefocus(count => count + 1);
+              }}
+            />
           ) : (
             <StepPicker
               {...props}
@@ -131,7 +148,10 @@ export function SpacingRow(props: SpacingRowProps): React.JSX.Element {
             <ResetRow
               name={props.actionName}
               words={props.resetWords}
-              onReset={props.onReset}
+              onReset={() => {
+                props.onReset();
+                setRefocus(count => count + 1);
+              }}
             />
           ) : null}
         </div>
@@ -171,7 +191,10 @@ function StepPicker(
       <SelectTrigger
         id={id}
         className="nx-spacing-row__picker"
-        aria-labelledby={`${props.labelId} ${id}-value`}
+        // The row's name, its value, and whether it is set here.
+        aria-labelledby={[props.labelId, `${id}-value`, own ? `${id}-dot` : ""]
+          .filter(Boolean)
+          .join(" ")}
         aria-describedby={cssShown ? `${id}-css` : undefined}
       >
         <span
@@ -183,6 +206,7 @@ function StepPicker(
         </span>
         {own ? (
           <span
+            id={`${id}-dot`}
             className="nx-spacing-row__dot"
             role="img"
             aria-label={SPACING_ROW_WORDS.setHere}
@@ -231,7 +255,7 @@ function StepItems({
  * edit and brings the picker back, and Escape puts back what was there.
  */
 function CustomNumber(
-  props: SpacingRowProps & { onDone: () => void }
+  props: SpacingRowProps & { onDone: (backToPicker: boolean) => void }
 ): React.JSX.Element {
   const box = React.useRef<HTMLDivElement>(null);
   // Into the number at once: the author asked to type one.
@@ -242,17 +266,26 @@ function CustomNumber(
     <div
       ref={box}
       className="nx-spacing-row__custom"
-      // After the number's own keys have committed or put back its draft.
+      // After the number's own keys have committed its draft. Keys from a
+      // list the number opened (its unit menu) are that list's own.
       onKeyDown={event => {
-        if (event.key === "Enter" || event.key === "Escape") {
+        const at = isElement(event.target) ? event.target : null;
+        if (at === null || !event.currentTarget.contains(at)) return;
+        if (event.key === "Enter") {
           event.preventDefault();
-          props.onDone();
+          props.onDone(true);
+          return;
         }
+        if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+        event.preventDefault();
+        // The first Escape puts back what was typed, the number still open;
+        // the next, or one with nothing typed, closes it.
+        if (escapeFieldEdit(at) !== "put-back") props.onDone(true);
       }}
       onBlur={event => {
         const to = event.relatedTarget;
         if (!isElement(to)) {
-          props.onDone();
+          props.onDone(false);
           return;
         }
         // Leaving for a menu the number opened is not leaving it.
@@ -262,7 +295,7 @@ function CustomNumber(
         ) {
           return;
         }
-        props.onDone();
+        props.onDone(false);
       }}
     >
       <InheritedValue.Provider value={props.inForce}>
@@ -310,6 +343,8 @@ function ResetRow({
           type="button"
           className="nx-spacing-row__reset"
           aria-label={`Reset ${name}`}
+          // Its own tooltip, so the row's does not open over it.
+          {...{ [OWN_TOOLTIP]: "" }}
           onClick={onReset}
         >
           <RotateCcw size={14} aria-hidden="true" />

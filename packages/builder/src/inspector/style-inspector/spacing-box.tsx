@@ -25,7 +25,6 @@ import type { StyleControl } from "../../styles/style-controls";
 import {
   logicalSideGroup,
   physicalSideName,
-  sidesAroundTheBox,
   type LogicalSide,
 } from "../../styles/style-sides";
 import { fieldLabel } from "../inspector";
@@ -89,13 +88,8 @@ export function sideOfControl(control: StyleControl): LogicalSide {
   return control.path[0] as LogicalSide;
 }
 
-/** A side's plain name where the element's axes give it one. */
-function plainName(
-  control: StyleControl,
-  axes: SideOrientation
-): ReturnType<typeof physicalSideName> {
-  return physicalSideName(sideOfControl(control), axes);
-}
+/** Going round the box as an author names the edges. */
+const ROUND = ["top", "right", "bottom", "left"] as const;
 
 /** Words for a side on its own row: "Top", or its logical name. */
 const SIDE_WORDS = {
@@ -122,8 +116,17 @@ export function spacingRows(
   const axes = orientation ?? READ_LEFT_TO_RIGHT;
   const sides = logicalSideGroup(controls) ?? controls;
   if (!linked) {
-    return sidesAroundTheBox(sides, axes).map(control => {
-      const name = plainName(control, axes);
+    const edge = (control: StyleControl) =>
+      edgeOf(sideOfControl(control), axes);
+    const placed = sides.every(control => edge(control) !== undefined);
+    const round = placed
+      ? [...sides].sort(
+          (a, b) =>
+            ROUND.indexOf(edge(a) ?? "top") - ROUND.indexOf(edge(b) ?? "top")
+        )
+      : sides;
+    return round.map(control => {
+      const name = edge(control);
       return {
         key: control.path.join("."),
         label:
@@ -134,8 +137,15 @@ export function spacingRows(
       };
     });
   }
+  // Each pair start first, as the sides are read: top then bottom.
   const onAxis = (axis: "block" | "inline") =>
-    sides.filter(control => sideOfControl(control).startsWith(axis));
+    sides
+      .filter(control => sideOfControl(control).startsWith(axis))
+      .sort(
+        (a, b) =>
+          Number(sideOfControl(a).endsWith("End")) -
+          Number(sideOfControl(b).endsWith("End"))
+      );
   // The block sides are top and bottom where lines run across, and the
   // sides where they run down; "Top & bottom" is listed first either way.
   const across = axes.writingMode === "horizontal-tb";
@@ -153,9 +163,40 @@ export function spacingRows(
 }
 
 /**
- * The side of each pair whose value linking keeps, the top and the left
- * where the element's axes name them, else each pair's start, with the side
- * across from it.
+ * The physical edge a logical side lands on: by `physicalSideName` in a
+ * horizontal writing mode, and in a vertical one by the mode itself, where
+ * the block axis runs across (right to left for `vertical-rl`) and the
+ * inline axis down, or up on a right-to-left page.
+ */
+function edgeOf(
+  side: LogicalSide,
+  axes: SideOrientation
+): "top" | "right" | "bottom" | "left" | undefined {
+  const named = physicalSideName(side, axes);
+  if (named !== undefined) return named;
+  const mode = axes.writingMode;
+  if (!mode.startsWith("vertical") && !mode.startsWith("sideways")) {
+    return undefined;
+  }
+  const rightToLeftBlocks = mode.endsWith("-rl");
+  const upward = axes.direction === "rtl";
+  switch (side) {
+    case "blockStart":
+      return rightToLeftBlocks ? "right" : "left";
+    case "blockEnd":
+      return rightToLeftBlocks ? "left" : "right";
+    case "inlineStart":
+      return upward ? "bottom" : "top";
+    case "inlineEnd":
+      return upward ? "top" : "bottom";
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * The side of each pair whose value linking keeps, the top and the left as
+ * the element's axes place them, with the side across from it.
  */
 export function linkingKeeps(
   controls: readonly StyleControl[],
@@ -163,8 +204,8 @@ export function linkingKeeps(
 ): readonly { readonly keep: LogicalSide; readonly across: LogicalSide }[] {
   const axes = orientation ?? READ_LEFT_TO_RIGHT;
   const kept = (start: LogicalSide, end: LogicalSide) => {
-    const name = physicalSideName(end, axes);
-    return name === "top" || name === "left"
+    const edge = edgeOf(end, axes);
+    return edge === "top" || edge === "left"
       ? { keep: end, across: start }
       : { keep: start, across: end };
   };
