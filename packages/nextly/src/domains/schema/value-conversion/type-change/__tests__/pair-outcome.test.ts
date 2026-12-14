@@ -89,13 +89,20 @@ describe.each(DIALECTS)("the mark of a type change (%s)", dialect => {
     };
 
     // JSON keeps a date as its ISO writing, which reads back as a text: the mark judges it as the
-    // save does (`collectNestedTypeChange`), so a text keeps the writing as it stands, and rich text,
-    // which reads no plain text as a document, may lose it.
-    it("judges a date as the save reads it: kept by a text, may lose as rich text", () => {
-      expect(held("date", "text")).toBe("keeps");
-      expect(held("date", "textarea")).toBe("keeps");
-      expect(held("date", "richText")).toBe("may-lose");
-    });
+    // save does (`collectNestedTypeChange`), so a text, code or JSON keeps the writing as it stands,
+    // and rich text, which reads no plain text as a document, may lose it.
+    it.each([
+      ["text", "keeps"],
+      ["textarea", "keeps"],
+      ["code", "keeps"],
+      ["json", "keeps"],
+      ["richText", "may-lose"],
+    ] as const)(
+      "judges a date becoming %s as the save reads it: %s",
+      (to, mark) => {
+        expect(held("date", to)).toBe(mark);
+      }
+    );
 
     // A document and a list are each held in a JSON writing of their own, which the same type reads
     // back unchanged; one JSON could not hold would leave no value judged, which marks may-lose.

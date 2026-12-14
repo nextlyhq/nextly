@@ -582,11 +582,14 @@ describe.each(["postgresql", "mysql", "sqlite"] as const)(
     // A date stays shared where the draft turns Localized off with the type, so nothing is taken
     // from any language: its values are marked as the save judges them, which keeps a date's ISO
     // writing as a text.
-    it("a date becoming a text the draft keeps shared, beside translated text: open, every value kept", async () => {
-      expect(
-        await picked(pick("date"), "text", { as: { localized: false } })
-      ).toMatchObject({ blocked: null, refusal: null, outcome: "keeps" });
-    });
+    it.each(["text", "textarea"])(
+      "a date becoming a %s the draft keeps shared, beside translated text: open, every value kept",
+      async to => {
+        expect(
+          await picked(pick("date"), to, { as: { localized: false } })
+        ).toMatchObject({ blocked: null, refusal: null, outcome: "keeps" });
+      }
+    );
 
     it("a shared field the draft turns Localized on for, with its type: unavailable", async () => {
       expect(
