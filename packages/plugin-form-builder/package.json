@@ -53,6 +53,16 @@
     ],
     "sendsEmail": {
       "reason": "your forms send email"
+    },
+    "admin": {
+      "pages": [
+        {
+          "path": "visitor-words",
+          "place": "standalone"
+        }
+      ],
+      "icon": "FileText",
+      "tint": "green"
     }
   },
   "scripts": {

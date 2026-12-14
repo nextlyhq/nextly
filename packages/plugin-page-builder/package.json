@@ -102,6 +102,25 @@
     "steps": {
       "install": true,
       "uninstall": false
+    },
+    "admin": {
+      "pages": [
+        {
+          "path": "overview",
+          "place": "standalone"
+        },
+        {
+          "path": "bindings-to-fix",
+          "place": "standalone"
+        },
+        {
+          "path": "fonts",
+          "place": "standalone"
+        }
+      ],
+      "main": "overview",
+      "icon": "Layout",
+      "tint": "violet"
     }
   },
   "scripts": {

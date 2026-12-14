@@ -658,7 +658,36 @@ const STATUS_TOKEN_PAIRS: Pairing[] = STATUS_TOKENS.flatMap((s): Pairing[] => [
   },
 ]);
 
+/**
+ * The tints a plugin's tile can take. A plugin names one, never a colour, and
+ * the admin draws its icon in `--nx-tint-<name>-fg` on a solid tile of
+ * `--nx-tint-<name>-bg`; one naming none is slate.
+ */
+export const PLUGIN_TILE_TINTS = [
+  "blue",
+  "teal",
+  "green",
+  "amber",
+  "rust",
+  "rose",
+  "violet",
+  "slate",
+] as const;
+
+// Each tile's glyph is a graphical object required to read the tile, so it is
+// held to 3:1 on its own tile, in both modes. The plugin's name always sits
+// beside the tile, so the glyph carries no text.
+const PLUGIN_TILE_GLYPHS: Pairing[] = PLUGIN_TILE_TINTS.map(
+  (tint): Pairing => ({
+    fg: `--nx-tint-${tint}-fg`,
+    bg: `--nx-tint-${tint}-bg`,
+    kind: "ui",
+    label: `plugin tile glyph on its ${tint} tile`,
+  })
+);
+
 export const PAIRINGS: Pairing[] = [
+  ...PLUGIN_TILE_GLYPHS,
   ...STATUS_TOKEN_PAIRS,
   ...CHART_MARKS,
   ...BASE_TEXT,
