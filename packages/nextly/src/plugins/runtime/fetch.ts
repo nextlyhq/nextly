@@ -496,7 +496,7 @@ export function createPluginFetch(
       // disconnected would otherwise keep waiting on a stalled resolver
       // until the fixed budget answered for it. The lookup itself cannot
       // be interrupted, but the caller is released the moment it cancels.
-      const response = await sendOneHop(url, hop, hopDeps, {
+      const { response, addresses } = await sendOneHop(url, hop, hopDeps, {
         deadlineAt,
         callerSignal: merged.signal ?? undefined,
       });
@@ -513,7 +513,7 @@ export function createPluginFetch(
       const from = url;
       url = resolvedLocation(location, url);
       hop = nextHop(hop, response.status, from, url);
-      hopDeps = depsAfterRedirect(deps, hopDeps, from);
+      hopDeps = depsAfterRedirect(deps, hopDeps, from, addresses);
       redirected = true;
     }
   };
@@ -522,20 +522,31 @@ export function createPluginFetch(
 /**
  * The rules the hop after a redirect from `from` is judged by.
  *
- * A named private host is reachable by a redirect only from a named private
- * host, as a browser's Private Network Access lets only a private origin
- * reach a private address. A public host the manifest declares answering
- * with a redirect into the LAN is the pivot that would otherwise turn the
- * owner's entry into a way in from outside; from that hop on, the request is
- * judged as if nothing were named.
+ * A named private host is reachable by a redirect only from a named host that
+ * actually answered privately, as a browser's Private Network Access lets only
+ * a private origin reach a private address. Naming a host is not what makes it
+ * private: a named name that resolved to a public address is a public origin,
+ * and a public origin answering with a redirect into the LAN is the pivot that
+ * would otherwise turn the owner's entry into a way in from outside. From such
+ * a hop on, the request is judged as if nothing were named.
  */
 function depsAfterRedirect(
   deps: PluginFetchDeps,
   current: PluginFetchDeps,
-  from: URL
+  from: URL,
+  fromAddresses: readonly ResolvedAddress[]
 ): PluginFetchDeps {
-  if (namesPrivateHost(from, current.privateHosts ?? [])) return deps;
+  const namedSource = namesPrivateHost(from, current.privateHosts ?? []);
+  if (namedSource && answeredPrivately(fromAddresses)) return deps;
   return { ...deps, privateHosts: [] };
+}
+
+/**
+ * Whether every address a hop was vetted against is private or loopback: none
+ * is one the ordinary rules would let a plugin reach as a public host.
+ */
+function answeredPrivately(addresses: readonly ResolvedAddress[]): boolean {
+  return addresses.every(answer => !judgeAddress(answer.address).allowed);
 }
 
 /**
@@ -707,12 +718,15 @@ async function sendOneHop(
   hop: RequestInit,
   deps: PluginFetchDeps,
   bounds: { deadlineAt: number; callerSignal?: AbortSignal }
-): Promise<Response> {
+): Promise<{ response: Response; addresses: ResolvedAddress[] }> {
   const addresses = await raceCallerAbort(
     withDeadline(vetUrl(url, deps), bounds.deadlineAt, url),
     bounds.callerSignal
   );
-  return firstConnectedAddress(
+  // The vetted addresses go back with the response, because whether a
+  // redirect from this hop may keep the owner's named hosts depends on
+  // whether this hop answered privately (`depsAfterRedirect`).
+  const response = await firstConnectedAddress(
     (hop.method ?? "GET").toUpperCase(),
     addresses,
     () => bounds.callerSignal?.aborted === true,
@@ -727,6 +741,7 @@ async function sendOneHop(
         maxBodyBytes: MAX_BODY_BYTES,
       })
   );
+  return { response, addresses };
 }
 
 /**

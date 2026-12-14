@@ -431,6 +431,35 @@ describe("a redirect INTO a named host", () => {
     expect(d.send).toHaveBeenCalledTimes(1);
   });
 
+  it("is refused from a named host that resolved to a public address", async () => {
+    // Naming a host is not what makes it private: a named name answering
+    // publicly is a public origin, and its redirect into the LAN is the same
+    // pivot as a declared public host's.
+    let calls = 0;
+    const d = deps({
+      privateHosts: named("model.example.com:443", "localhost:11434"),
+      resolve: async host =>
+        host === "model.example.com"
+          ? [PUBLIC]
+          : [{ address: "127.0.0.1", family: 4 }],
+      send: vi.fn(async () => {
+        calls += 1;
+        return calls === 1
+          ? new Response(null, {
+              status: 307,
+              headers: { location: "http://localhost:11434/" },
+            })
+          : new Response("ok", { status: 200 });
+      }),
+    });
+    expect(
+      await refusalOf(() =>
+        createPluginFetch(d)("https://model.example.com/start")
+      )
+    ).not.toBe("not-refused");
+    expect(d.send).toHaveBeenCalledTimes(1);
+  });
+
   it("is followed from a named host (the control)", async () => {
     const d = firstRedirectsTo("http://ollama.lan:11434/v2", [
       "ollama.lan:11434",
