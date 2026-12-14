@@ -1,0 +1,48 @@
+import {
+  respondDoc,
+  respondMutation,
+  type PluginRoute,
+} from "@nextlyhq/plugin-sdk";
+import { z } from "zod";
+
+import { changeBy, jsonBody, MANAGE_AI_SETTINGS } from "../keys/routes";
+
+import { createNeverSendStore } from "./never-send-store";
+
+/** The body a never-send list is saved with: the whole list, replacing the last. */
+const BODY = z.strictObject({ fields: z.unknown() });
+
+/**
+ * The AI settings' routes for the never-send list: the fields of the site's
+ * collections the owner never sends to a model, on top of what is never sent
+ * whatever the list says (passwords, keys and tokens, users' email addresses
+ * and form submissions). Each asks for "Manage AI settings" in the route
+ * itself.
+ */
+export function neverSendRoutes(): PluginRoute[] {
+  return [
+    {
+      method: "GET",
+      path: "/never-send",
+      requiredPermission: MANAGE_AI_SETTINGS,
+      handler: async (_req, ctx) =>
+        respondDoc(
+          { fields: await createNeverSendStore(ctx.db).read() },
+          { headers: { "Cache-Control": "private, no-store" } }
+        ),
+    },
+    {
+      method: "PUT",
+      path: "/never-send",
+      requiredPermission: MANAGE_AI_SETTINGS,
+      handler: async (req, ctx) => {
+        const body = BODY.safeParse(await jsonBody(req));
+        const fields = await createNeverSendStore(ctx.db).save(
+          body.success ? body.data.fields : undefined,
+          changeBy(ctx, req).actorUserId
+        );
+        return respondMutation("The never-send list is saved.", { fields });
+      },
+    },
+  ];
+}

@@ -1,0 +1,137 @@
+import type { AITaskDeclaration } from "@nextlyhq/plugin-sdk";
+import type { Span } from "@opentelemetry/api";
+import type { AIProviderRunRequest, AIRunUsage } from "nextly/ai-contract";
+
+import type { ResolvedRole, RoleModelTarget } from "../roles/resolve";
+
+/** A task as the pipeline runs it: what its owner declared, and the owner. */
+export type PipelineTask = AITaskDeclaration & { readonly owner: string };
+
+/** One run as every step sees it: what core admitted, the task, and the role's model. */
+export interface PipelineRun {
+  /** What core handed over once it admitted the run. */
+  readonly request: AIProviderRunRequest;
+  readonly task: PipelineTask;
+  /** The model the task's role is mapped to, and its fallback. */
+  readonly role: ResolvedRole;
+}
+
+/**
+ * The site's content a run may send, gathered before anything is sent: the
+ * run's input and the target entry's declared fields, with every field the
+ * site never sends already left out.
+ */
+export interface RunData {
+  readonly content: {
+    readonly input: unknown;
+    readonly entry?: {
+      readonly collection: string;
+      readonly id: string;
+      readonly fields: Readonly<Record<string, unknown>>;
+    };
+  };
+  /** Where each left-out field was, by name (`entry.password`); never its value. */
+  readonly leftOut: readonly string[];
+}
+
+/** What the request is built from: the instruction part's texts and the data. */
+export interface Prepared {
+  /** The site's own instructions for the task, sent after the task's own. */
+  readonly siteInstructions: readonly string[];
+  readonly data: RunData;
+}
+
+/**
+ * The request a model is sent: two parts, never mixed. It has no place for
+ * tools, so no task can hand a model one: the model can only answer.
+ */
+export interface ModelRequest {
+  /** The instruction part: the task's fixed text, then the site's. */
+  readonly instructions: string;
+  /** The data part: the site's content, marked as data and nothing else. */
+  readonly data: string;
+}
+
+/** The model's answer, before it is checked. */
+export interface ModelAnswer {
+  readonly text: string;
+  /** What it used; the model named is the one that answered. */
+  readonly usage: AIRunUsage;
+  readonly answeredBy: RoleModelTarget;
+}
+
+/** An answer that passed the task's output shape. */
+export interface CheckedAnswer {
+  /** The answer as the model gave it, which core checks against the shape again. */
+  readonly answer: unknown;
+  /** The answer as the task's output shape parsed it. */
+  readonly output: unknown;
+}
+
+/** How a run ended, as its record says. */
+export type RunEnd = "succeeded" | "cached" | "failed" | "refused";
+
+/**
+ * A run's record when it ends, however it ends. It holds no prompt, content
+ * or output: only what ran, what it cost, how it ended and how many fields
+ * the site's rules left out.
+ */
+export interface RunRecord {
+  readonly task: {
+    readonly owner: string;
+    readonly name: string;
+    readonly version: number;
+  };
+  readonly role: string;
+  /** The provider and model that answered, or the role's own when none did. */
+  readonly provider: string;
+  readonly model: string;
+  readonly usage: AIRunUsage;
+  readonly result: RunEnd;
+  /** The code a failed or refused run ended with. */
+  readonly code: string | null;
+  /** How many fields were left out of the request; never which values. */
+  readonly leftOutFields: number;
+  readonly personId: string | null;
+  readonly agentId: string | null;
+}
+
+/**
+ * The steps of a run, in the order {@link runPipeline} takes them. Each is
+ * one function so a step can be filled in, or stood in for by a test,
+ * without the order changing.
+ */
+export interface PipelineSteps {
+  /** May the run go ahead at all: refuses before anything is read or sent. */
+  permissions(run: PipelineRun): Promise<void>;
+  /** May the run spend: refuses before anything is read or sent. */
+  budget(run: PipelineRun): Promise<void>;
+  /** The site's own instructions for the task. */
+  instructions(run: PipelineRun): Promise<readonly string[]>;
+  /** The content to send: declared fields only, never-send ones left out. */
+  data(run: PipelineRun): Promise<RunData>;
+  /** An earlier answer for the same run, when the task may be cached. */
+  cacheLook(
+    run: PipelineRun,
+    prepared: Prepared
+  ): Promise<CheckedAnswer | undefined>;
+  request(run: PipelineRun, prepared: Prepared): ModelRequest;
+  /** Asks the model; `span` is the run's, which each try's span sits inside. */
+  call(
+    run: PipelineRun,
+    request: ModelRequest,
+    span: Span
+  ): Promise<ModelAnswer>;
+  check(run: PipelineRun, answer: ModelAnswer): Promise<CheckedAnswer>;
+  /** Keeps a checked answer for a later run of the same input. */
+  cacheKeep(
+    run: PipelineRun,
+    prepared: Prepared,
+    checked: CheckedAnswer,
+    answer: ModelAnswer
+  ): Promise<void>;
+  /** Hands the result where the task says; answers what goes back to core. */
+  result(run: PipelineRun, checked: CheckedAnswer): Promise<unknown>;
+  /** Records the run, however it ended. */
+  usage(record: RunRecord): Promise<void>;
+}

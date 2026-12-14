@@ -1,0 +1,144 @@
+import { NextlyError } from "@nextlyhq/plugin-sdk";
+import type { AIModelRole } from "nextly/ai-contract";
+
+/**
+ * The codes a run can end with, each with a docs page. They are Nextly's
+ * command-line error codes too (the `ai` area of its error registry), so a
+ * run started from the terminal, the admin or an agent names the same code,
+ * and a script or a person can look it up in one place.
+ */
+export const AI_RUN_CODES = [
+  "AI_RESULT_TARGET_UNAVAILABLE",
+  "AI_PROVIDER_REFUSED",
+  "AI_PROVIDER_TIMED_OUT",
+  "AI_PROVIDER_UNREACHABLE",
+  "AI_PROVIDER_FAILED",
+  "AI_ANSWER_UNUSABLE",
+] as const;
+
+/** One of {@link AI_RUN_CODES}. */
+type AIRunCode = (typeof AI_RUN_CODES)[number];
+
+/**
+ * The status each code answers with over HTTP: 502 when the provider or its
+ * answer failed, 504 when it took too long, 503 when the site can't do what
+ * the task asks yet.
+ */
+const STATUS: Record<AIRunCode, number> = {
+  AI_RESULT_TARGET_UNAVAILABLE: 503,
+  AI_PROVIDER_REFUSED: 502,
+  AI_PROVIDER_TIMED_OUT: 504,
+  AI_PROVIDER_UNREACHABLE: 502,
+  AI_PROVIDER_FAILED: 502,
+  AI_ANSWER_UNUSABLE: 502,
+};
+
+/**
+ * A run's failure as people and scripts read it: a plain message and the
+ * code, which is public in every answer, so the admin shows the same code
+ * the terminal prints, and its docs page is the code's own
+ * (`AI_PROVIDER_TIMED_OUT` is `/docs/cli/errors/ai-provider-timed-out`).
+ * The message names the provider and the role at most; nothing the run sent
+ * or got back, and never a key, is put in it or in the log context.
+ */
+function aiRunError(
+  code: AIRunCode,
+  publicMessage: string,
+  logContext: Record<string, unknown>
+): NextlyError {
+  return new NextlyError({
+    code,
+    statusCode: STATUS[code],
+    publicMessage,
+    logContext: {
+      reason: code.toLowerCase().replace(/_/g, "-"),
+      ...logContext,
+    },
+  });
+}
+
+/** Who a provider failure names: the provider asked last, and the task's role. */
+export interface FailedCall {
+  readonly provider: string;
+  readonly role: AIModelRole;
+}
+
+/** The provider refused the run: its key (401, 403) or the request itself (another 4xx). */
+export function providerRefused(
+  call: FailedCall,
+  status: number | null,
+  keyRefused: boolean
+): NextlyError {
+  return aiRunError(
+    "AI_PROVIDER_REFUSED",
+    keyRefused
+      ? `The AI provider "${call.provider}" refused its key for the "${call.role}" role: it may have been revoked or mistyped. Nothing was written.`
+      : `The AI provider "${call.provider}" refused the "${call.role}" role's request. Nothing was written.`,
+    { ...call, status }
+  );
+}
+
+/** Every try at the provider ran past the time limit. */
+export function providerTimedOut(
+  call: FailedCall,
+  limitMs: number,
+  attempts: number
+): NextlyError {
+  const seconds = Math.round(limitMs / 1000);
+  return aiRunError(
+    "AI_PROVIDER_TIMED_OUT",
+    `The AI provider "${call.provider}" didn't answer the "${call.role}" role's request within ${seconds} seconds, ${tries(attempts)}. Nothing was written.`,
+    { ...call, limitMs, attempts }
+  );
+}
+
+/** The provider couldn't be reached at all. */
+export function providerUnreachable(
+  call: FailedCall,
+  attempts: number
+): NextlyError {
+  return aiRunError(
+    "AI_PROVIDER_UNREACHABLE",
+    `The AI provider "${call.provider}" couldn't be reached for the "${call.role}" role, ${tries(attempts)}. Nothing was written.`,
+    { ...call, attempts }
+  );
+}
+
+/** The provider answered with a failure of its own (busy, or failing). */
+export function providerFailed(
+  call: FailedCall,
+  status: number | null,
+  attempts: number
+): NextlyError {
+  return aiRunError(
+    "AI_PROVIDER_FAILED",
+    `The AI provider "${call.provider}" failed to answer the "${call.role}" role's request${status === null ? "" : ` (status ${status})`}, ${tries(attempts)}. Nothing was written.`,
+    { ...call, status, attempts }
+  );
+}
+
+/** The model answered, but not in the shape the task asks for. */
+export function answerUnusable(task: string, call: FailedCall): NextlyError {
+  return aiRunError(
+    "AI_ANSWER_UNUSABLE",
+    `The model's answer for the AI task "${task}" couldn't be used: it isn't in the shape the task asks for. Nothing was written.`,
+    { task, ...call }
+  );
+}
+
+/** The task saves its result somewhere this version can't write yet. */
+export function resultTargetUnavailable(
+  task: string,
+  target: string
+): NextlyError {
+  return aiRunError(
+    "AI_RESULT_TARGET_UNAVAILABLE",
+    `The AI task "${task}" saves its result as a ${target}, which this version of @nextlyhq/plugin-ai can't do yet. Nothing was sent to a model, and nothing was written.`,
+    { task, target }
+  );
+}
+
+/** How many tries a message counts: "after 3 tries", or "on its one try". */
+function tries(attempts: number): string {
+  return attempts === 1 ? "on its one try" : `after ${attempts} tries`;
+}

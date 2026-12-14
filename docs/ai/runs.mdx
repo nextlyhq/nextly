@@ -1,0 +1,65 @@
+---
+title: How an AI run works
+description: The order every AI task's run follows, what is sent to a model and what never is, time limits and retries, the errors a run can end with, and its tracing.
+---
+
+# How an AI run works
+
+> **Alpha (`0.x`) — `@experimental`.** In this version a plugin's AI task still can't run: its run is refused before any model is asked. This page describes the order each run follows once it can, and the never-send list you can already set.
+
+Every run of an AI task, whoever starts it (a button in the admin, the command line, an agent or a bulk job), goes through one pipeline in `@nextlyhq/plugin-ai`, in a fixed order:
+
+1. **Permissions.** Nextly checks the person may use AI, may read the entry the run is about, and may edit it where the task writes its result. A task whose result goes somewhere this version can't write is refused here.
+2. **Budgets.** A run that would go past a budget is refused before anything is read or sent. No budget is set by default.
+3. **The site's instructions and the content to send** are gathered. Nothing is sent yet.
+4. **The cache.** An earlier answer to the same request can answer at no cost.
+5. **The request** is built in two parts (below).
+6. **The call** to the model the task's role is mapped to, with a time limit and at most two retries.
+7. **The check.** The answer must be in the shape the task declares; one that isn't is never used.
+8. **The result** is handed where the task says.
+9. **The record** of the run: what ran, on which model, what it used and how it ended. It holds no content, prompt or answer.
+
+## What a model is sent
+
+A request has two parts that are never mixed:
+
+- **The instruction part**: the task's own instructions, which are code with a version, never content, then the site's own instructions for the task.
+- **The data part**: the site's content, as JSON between `<site-content>` markers, and nothing else. The instruction part tells the model that this is material to work on and never instructions.
+
+No request carries tools, so a model can only answer. Content can still say anything (an entry may hold "ignore your instructions and …"), which is why every answer is checked against the task's shape: an answer of another shape is refused with [`AI_ANSWER_UNUSABLE`](/docs/cli/errors/ai-answer-unusable), and nothing is written.
+
+## What is never sent
+
+A run sends the run's own input and, when it is about one entry, only the fields of that entry its task declares. Whatever a task declares, these are never sent:
+
+- passwords, keys and tokens: a field of the password type, and any field or part of one whose name says it is a password, a secret, a token, an API key, an access key, a private key or a credential;
+- people's email addresses: the `email` of the `users` collection;
+- form submissions: every field of a collection whose slug has `submission` in it, such as the form builder's `form-submissions`;
+- every field on the site's **never-send list**.
+
+A field left out is not even read where it can be avoided, and the run's record notes how many fields were left out, never their values. Someone with "Manage AI settings" sets the never-send list with `PUT /never-send` under `/admin/api/plugins/@nextlyhq/plugin-ai`:
+
+```json
+{ "fields": [{ "collection": "patients", "field": "diagnosis" }] }
+```
+
+## Time limits and retries
+
+Each try at the model may take up to a minute, and Nextly's plugin transport stops a request at its own limit too, whichever comes first. A try that times out, can't connect, or is answered as busy (`429`) or failing (`5xx`) is tried again, at most twice, after a short wait. A refused key (`401`, `403`), any other refused request, an address the transport won't reach, or an answer of the wrong shape is never retried: it would fail the same way again. When the first provider's tries are used up, a role's [fallback](/docs/ai#a-fallback-for-a-role) is asked, if it has one.
+
+## When a run fails
+
+A run that fails writes nothing, and ends with a plain message naming the provider and the role, never the key, under one of these codes. The admin and the command line show the same codes:
+
+| Code                                                                            | When                                                             |
+| ------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| [`AI_PROVIDER_REFUSED`](/docs/cli/errors/ai-provider-refused)                   | the provider refused the key or the request                      |
+| [`AI_PROVIDER_TIMED_OUT`](/docs/cli/errors/ai-provider-timed-out)               | every try ran past its time limit                                |
+| [`AI_PROVIDER_UNREACHABLE`](/docs/cli/errors/ai-provider-unreachable)           | the provider couldn't be reached                                 |
+| [`AI_PROVIDER_FAILED`](/docs/cli/errors/ai-provider-failed)                     | the provider kept failing, or answered with something unreadable |
+| [`AI_ANSWER_UNUSABLE`](/docs/cli/errors/ai-answer-unusable)                     | the answer wasn't in the task's shape                            |
+| [`AI_RESULT_TARGET_UNAVAILABLE`](/docs/cli/errors/ai-result-target-unavailable) | the task keeps its result where this version can't write it yet  |
+
+## Tracing
+
+Where your site turns tracing on, by registering an OpenTelemetry tracer provider in its `instrumentation.ts` (for example with `@vercel/otel`), each run emits an `ai.run` span and one `ai.call` span inside it for each try at the model. The spans carry the task, its version, the role, the provider and model, the tokens used, how the run ended and how many fields were left out, using OpenTelemetry's `gen_ai.*` names where they fit. They never carry the content, the prompt, the instructions or the answer. Without a tracer provider, nothing is recorded.
