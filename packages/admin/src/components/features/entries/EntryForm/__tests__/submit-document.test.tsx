@@ -8,7 +8,7 @@
  * @module components/features/entries/EntryForm/__tests__/submit-document.test
  */
 import { act, renderHook } from "@testing-library/react";
-import { useForm } from "react-hook-form";
+import { useForm, type Resolver, type ResolverResult } from "react-hook-form";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useSnapshotAutosave } from "@admin/hooks/useSnapshotAutosave";
@@ -185,14 +185,10 @@ describe("submitDocument when the form is started again while it validates", () 
    */
   function validatingForm() {
     let release: () => void = () => undefined;
-    const resolver = vi.fn(
-      (values: Record<string, unknown>) =>
-        new Promise<{ values: Record<string, unknown>; errors: object }>(
-          resolve => {
-            release = () => resolve({ values, errors: {} });
-          }
-        )
-    );
+    const resolver: Resolver<Record<string, unknown>> = values =>
+      new Promise<ResolverResult<Record<string, unknown>>>(resolve => {
+        release = () => resolve({ values, errors: {} });
+      });
     const form = renderHook(() =>
       useForm<Record<string, unknown>>({
         defaultValues: { title: "saved" },
