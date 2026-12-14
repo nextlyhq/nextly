@@ -355,7 +355,6 @@ const STORAGE_NAME: Readonly<Record<string, string>> = {
   local: "Local disk",
   s3: "S3",
   "vercel-blob": "Vercel Blob",
-  uploadthing: "UploadThing",
 };
 
 /** A storage adapter's type as people name it, or the type itself. */

@@ -30,7 +30,7 @@ import {
   type AIRunTarget,
 } from "./ai-contract";
 import { createAIService, type AIService } from "./ai-service";
-import { aiTurnedOff } from "./ai-switch";
+import { aiQuietPluginsOfBoot, aiTurnedOff } from "./ai-switch";
 import { recordedAITasks } from "./ai-task-list";
 import { emitAIUsage } from "./ai-usage-events";
 
@@ -121,6 +121,8 @@ export function aiService(): AIService {
   service ??= createAIService({
     provider: startedProvider,
     turnedOff: () => aiTurnedOff(),
+    // The boot's record, beside the lock it was judged by.
+    quietPlugins: () => aiQuietPluginsOfBoot(),
     tasks: recordedAITasks,
     // The grant alone, as the any-of gates ask: the three AI permissions sit
     // on system resources, which no entity's access rule speaks for.
