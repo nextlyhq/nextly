@@ -367,7 +367,7 @@ describe.each(getConfiguredTestDialects())(
       });
       expect(steps).toEqual([]);
       const id = ran.document?.job?.id ?? "";
-      const got = await nextly(["jobs", "get", "--id", id, "--json"]);
+      const got = await nextly(["jobs", "get", id, "--json"]);
       expect(got.document).toMatchObject({
         operation: "jobs.get",
         result: { id, state: "queued", operation: STUB_EXPORT },
@@ -405,7 +405,7 @@ describe.each(getConfiguredTestDialects())(
       expect(waited.document).toMatchObject({ ok: false, exitCode: 130 });
 
       // Still running, never cancelled: the run is as its last saved step left it.
-      const after = await nextly(["jobs", "get", "--id", id, "--json"]);
+      const after = await nextly(["jobs", "get", id, "--json"]);
       expect(after.document?.result).toMatchObject({
         id,
         state: "running",
@@ -418,7 +418,7 @@ describe.each(getConfiguredTestDialects())(
       vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
       vi.setSystemTime(Date.now() + 31_000);
       expect(31_000).toBeLessThan(RUN_HOLD_MS);
-      const resumed = await nextly(["jobs", "resume", "--id", id, "--json"]);
+      const resumed = await nextly(["jobs", "resume", id, "--json"]);
       expect(resumed.code).toBe(0);
       expect(resumed.document).toMatchObject({
         operation: "jobs.resume",

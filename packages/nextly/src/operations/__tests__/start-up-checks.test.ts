@@ -558,7 +558,8 @@ describe("an operation judged on the background run it reads or steers", () => {
             fromPlugin(
               readOperation({
                 id: "jobs.peek",
-                command: ["jobs", "peek"],
+                // Under a noun of the plugin's own, so this is the one refusal.
+                command: ["seo", "peek"],
                 permission: followsRuns,
               })
             ),

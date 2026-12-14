@@ -368,6 +368,8 @@ const jobsGetOperation = defineOperation({
   id: "jobs.get",
   version: 1,
   command: ["jobs", "get"],
+  // The run's ID is the word after the command: \`nextly jobs get <id>\`.
+  positional: ["id"],
   aliases: [],
   summary: "Show a background run's state, progress and result",
   description:
@@ -399,6 +401,8 @@ const jobsCancelOperation = defineOperation({
   id: "jobs.cancel",
   version: 1,
   command: ["jobs", "cancel"],
+  // The run's ID is the word after the command: \`nextly jobs cancel <id>\`.
+  positional: ["id"],
   aliases: [],
   summary: "Ask a background run to stop, keeping what it did",
   description:
@@ -451,6 +455,8 @@ const jobsResumeOperation = defineOperation({
   id: "jobs.resume",
   version: 1,
   command: ["jobs", "resume"],
+  // The run's ID is the word after the command: \`nextly jobs resume <id>\`.
+  positional: ["id"],
   aliases: [],
   summary: "Restart a paused or stopped background run where it left off",
   description:
