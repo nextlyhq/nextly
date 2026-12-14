@@ -25,8 +25,8 @@
  * - `archive-items` labelled content with a personal field, a field that
  *   describes this site and an item's id in a text field; the
  *   `archive-site` Single with a site address.
- * - settings keys labelled runtime and personal, a declared secret, and
- *   one key left unlabelled.
+ * - settings keys labelled settings, runtime and personal, a declared
+ *   secret, and one key left unlabelled.
  *
  * Its export reads a page at a time after the last id it returned, and its
  * import matches each row by id or natural key, so writing a batch twice
@@ -125,6 +125,7 @@ export const settingsShape = z.object({
   recipients: z.string().optional(),
   apiKey: z.string().optional(),
   theme: z.string().optional(),
+  siteTitle: z.string().optional(),
 });
 
 export const cache = defineCollection({
@@ -425,6 +426,7 @@ export const archivePlugin = definePlugin({
         reportCache: "runtime",
         recipients: "personal",
         apiKey: "settings",
+        siteTitle: "settings",
       },
       derived: { tables: ["note_usage"], collections: ["archive-cache"] },
       columns: { users: { loyaltyPoints: "personal" } },
@@ -472,20 +474,42 @@ export const plain = defineCollection({
 });
 
 /**
+ * Members: content, but for an address that is personal, when each last
+ * synced (runtime), and a code another service gave this site, carried only
+ * in a backup of it. With the lifecycle and a history, as `archive-plain`.
+ */
+export const members = defineCollection({
+  slug: "archive-members",
+  status: true,
+  versions: true,
+  fields: [
+    text({ name: "name" }),
+    text({ name: "email" }),
+    text({ name: "lastSync" }),
+    text({ name: "siteToken" }),
+  ],
+});
+
+/**
  * A plugin of collections only, labelled each a different way: a whole
- * collection personal, a runtime one carried in backups, and one labelled
- * nothing.
+ * collection personal, a runtime one carried in backups, one labelled field
+ * by field, and one labelled nothing.
  */
 export const entriesPlugin = definePlugin({
   name: ENTRIES_PLUGIN,
   version: "1.0.0",
   nextly: ">=0.0.0",
   contributes: {
-    collections: [submissions, sends, plain],
+    collections: [submissions, sends, members, plain],
     archive: {
       collections: {
         "archive-submissions": { label: "personal" },
         "archive-sends": { label: "runtime", keptInBackups: true },
+        "archive-members": {
+          label: "content",
+          fields: { email: "personal", lastSync: "runtime" },
+          siteSpecific: ["siteToken"],
+        },
       },
     },
   },

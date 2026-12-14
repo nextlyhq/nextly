@@ -22,6 +22,7 @@ import {
   type ArchiveDb,
   type Row,
 } from "./core-rows";
+import { labelledLine } from "./document-labels";
 import type { SnapshotRedaction } from "./documents";
 
 /** How many rows one read asks for. */
@@ -92,10 +93,22 @@ export async function writeVersionParts(args: {
     ) {
       continue;
     }
-    const line = versionLine(kept);
+    // A version is labelled as its document is, by the one labelling the
+    // entries go through: none of a document the labels keep home, and of
+    // the rest only the values they let leave.
+    const line = labelledLine(
+      args.filter,
+      { kind: args.scopeKind, slug: args.slug },
+      versionLine(kept)
+    );
+    if (line === null) continue;
     const goes = args.redact
       ? await args.redact(
-          { ...line, entryId: String(kept.entry_id) },
+          {
+            snapshot: line.snapshot,
+            locale: typeof line.locale === "string" ? line.locale : null,
+            entryId: String(kept.entry_id),
+          },
           args.scopeKind,
           args.slug
         )

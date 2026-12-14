@@ -22,6 +22,13 @@ import { getColumns, type Table } from "drizzle-orm";
 
 import type { FieldConfig } from "../../collections/fields/types";
 import { getInitializedPluginContext } from "../../di/register";
+import { labelledDocument } from "../../domains/data/archive/site/document-labels";
+import {
+  collectionDocuments,
+  singleArchiveDocument,
+  snapshotRedaction,
+  type ArchiveDocument,
+} from "../../domains/data/archive/site/documents";
 import { rewriteContentReferences } from "../../domains/data/references/content-references";
 import type { ReferenceMap } from "../../domains/data/references/reference-map";
 import type { OutgoingProfile } from "../../domains/data/secrets/labels";
@@ -57,7 +64,6 @@ import {
   type CollectedPluginArchive,
   type PluginArchives,
 } from "./collect";
-import { entityDocuments, type DocumentSource } from "./test-kit-documents";
 import type { PluginDataImported } from "./types";
 
 /** @experimental One part of what an archive would hold of a plugin's data. */
@@ -203,29 +209,44 @@ function entitiesOf(
   ];
 }
 
+/** The kit reads as trusted server code, as a site's own archive does. */
+const TRUSTED = { overrideAccess: true } as const;
+
+/** How many entries one content read asks for. */
+const ENTRY_PAGE = 100;
+
 /**
- * What the kit reads entries through: the site's own services and registry,
- * as its archive reads them.
+ * Read as trusted, the archive's reader refuses nothing: a refusal is its
+ * fault, and it throws rather than telling this.
  */
-async function documentSourceOf(
+const NEVER_REFUSED = (): void => undefined;
+
+/** What the site's archive reads entries through: its own services, registries and filter. */
+async function documentReadingOf(
   t: TestNextly,
-  site: Site
-): Promise<DocumentSource> {
+  site: Site,
+  filter: OutgoingFilter
+) {
   const bySlug = <T extends { slug: string }>(records: readonly T[]) =>
     new Map(records.map(record => [record.slug, record]));
   const { localization } = site;
   return {
-    db: t.adapter,
-    dialect: site.adapter.dialect,
+    reading: {
+      db: t.adapter,
+      dialect: site.adapter.dialect,
+      filter,
+      languages:
+        localization === undefined
+          ? null
+          : {
+              default: localization.defaultLocale,
+              all: localization.locales.map(locale => locale.code),
+            },
+      readAs: TRUSTED,
+      redact: snapshotRedaction(TRUSTED),
+    },
     entries: t.getService("collectionsHandler"),
     singles: t.getService("singleEntryService"),
-    languages:
-      localization === undefined
-        ? null
-        : {
-            default: localization.defaultLocale,
-            all: localization.locales.map(locale => locale.code),
-          },
     collections: bySlug(
       await t.getService("collectionRegistryService").getAllCollections()
     ),
@@ -236,8 +257,54 @@ async function documentSourceOf(
 }
 
 /**
+ * The documents of one of a plugin's collections or Singles, read and
+ * labelled by the site's archive writer's own path, so the kit holds what
+ * the writer writes.
+ */
+async function entityDocuments(
+  read: Awaited<ReturnType<typeof documentReadingOf>>,
+  entity: OutgoingEntity
+): Promise<Record<string, unknown>[]> {
+  const record =
+    entity.kind === "collection"
+      ? read.collections.get(entity.slug)
+      : read.singleRecords.get(entity.slug);
+  if (record === undefined) {
+    // A plugin's entity the site's registry does not hold: the kit was handed
+    // a site its plugins did not boot on, said in the log.
+    throw NextlyError.internal({
+      logContext: { reason: "archive-kit-unknown-entity", ...entity },
+    });
+  }
+  const documents: ArchiveDocument[] = [];
+  if (entity.kind === "collection") {
+    for await (const page of collectionDocuments({
+      ...read.reading,
+      entries: read.entries,
+      collection: record,
+      pageSize: ENTRY_PAGE,
+      refused: NEVER_REFUSED,
+    })) {
+      documents.push(...page);
+    }
+  } else {
+    const single = await singleArchiveDocument({
+      ...read.reading,
+      singles: read.singles,
+      single: record,
+      refused: NEVER_REFUSED,
+    });
+    if (single !== undefined) documents.push(single);
+  }
+  return documents.flatMap(document => {
+    const kept = labelledDocument(read.reading.filter, entity, document);
+    return kept === null ? [] : [kept];
+  });
+}
+
+/**
  * Each plugin's collections and Singles that are not derived, as the site's
- * archive holds them and through the filter.
+ * archive writes them.
  */
 async function entityParts(
   t: TestNextly,
@@ -245,7 +312,7 @@ async function entityParts(
   archives: PluginArchives,
   filter: OutgoingFilter
 ): Promise<ArchivePart[]> {
-  const source = await documentSourceOf(t, site);
+  const read = await documentReadingOf(t, site, filter);
   const parts: ArchivePart[] = [];
   for (const plugin of site.plugins) {
     for (const entity of entitiesOf(plugin, archives)) {
@@ -254,7 +321,7 @@ async function entityParts(
         plugin: plugin.name,
         kind: entity.kind,
         name: entity.slug,
-        rows: await entityDocuments(source, filter, entity),
+        rows: await entityDocuments(read, entity),
       });
     }
   }
