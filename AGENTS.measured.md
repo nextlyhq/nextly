@@ -14,7 +14,7 @@ packages in the workspace
 
 ```
 $ ls packages | tr '\n' ' '   # at 60a73d454
-adapter-drizzle adapter-mysql adapter-postgres adapter-sqlite admin admin-css blocks-engine blocks-react builder create-nextly-app eslint-config eslint-plugin mcp module-specifiers nextly plugin-accounts plugin-commerce plugin-form-builder plugin-mcp plugin-page-builder plugin-sdk plugin-seo prettier-config storage-s3 storage-uploadthing storage-vercel-blob telemetry tsconfig ui
+adapter-drizzle adapter-mysql adapter-postgres adapter-sqlite admin admin-css blocks-engine blocks-react builder create-nextly-app eslint-config eslint-plugin module-specifiers nextly plugin-accounts plugin-commerce plugin-form-builder plugin-mcp plugin-page-builder plugin-sdk plugin-seo prettier-config storage-s3 storage-uploadthing storage-vercel-blob telemetry tsconfig ui
 ```
 
 ## pr-scopes

@@ -23,7 +23,7 @@ Checked against `nextly` 0.0.2-alpha.67 with Next.js 16.4. Run
 
 ## Before you start
 
-- Next.js `^16.4.1` and React `^19.3.0` (16.4.1 or later within 16.x, 19.3.0
+- Next.js `^16.5.1` and React `^19.3.0` (16.5.1 or later within 16.x, 19.3.0
   or later within 19.x), with the App Router (`app/` or `src/app/`). The
   [supported versions](https://nextlyhq.com/docs/getting-started/installation#requirements)
   are kept current there.
