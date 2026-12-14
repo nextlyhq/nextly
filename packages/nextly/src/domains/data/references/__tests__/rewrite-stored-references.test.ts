@@ -128,6 +128,45 @@ describe("rewriteStoredReferences", () => {
     expect(updates).toEqual([]);
   });
 
+  // Only an address the site's own media serves is held: a source address no
+  // media item here has is rewritten, beside one a media item does serve.
+  it("rewrites a moved address no media item on this site serves", async () => {
+    const body = (src: string) => ({
+      root: { children: [{ src }, { src: "/uploads/other.png" }] },
+    });
+    const { db, updates } = servingDb({
+      media: [{ id: A, url: "/uploads/other.png" }],
+      dc_posts: [{ id: ENTRY, body: JSON.stringify(body("/uploads/a.png")) }],
+    });
+    const result = await rewriteStoredReferences(
+      {
+        db,
+        site: {
+          collections: [
+            {
+              slug: "posts",
+              table: "dc_posts",
+              fields: [
+                { type: "richText", name: "body" } as unknown as FieldConfig,
+              ],
+            },
+          ],
+          singles: [],
+          fieldGroups: [],
+        },
+        maxParamsPerQuery: 100,
+      },
+      {
+        addresses: new Map([["/uploads/a.png", "https://cdn.example/a.png"]]),
+      }
+    );
+    expect(result).toEqual({ changedRows: { dc_posts: 1 } });
+    const written = updates.find(u => u.table === "dc_posts");
+    expect(JSON.parse(String(written?.changes.body))).toEqual(
+      body("https://cdn.example/a.png")
+    );
+  });
+
   // An id is asked of its collection's table, and a collection the site
   // doesn't have has none to ask: the map is refused rather than trusted.
   it("refuses a map moving an id in a collection the site doesn't have", async () => {
