@@ -39,8 +39,9 @@ export default defineCollection({
     date({ name: "publishedAt" }),
   ],
   // Built-in Draft/Published lifecycle (replaces the user-defined
-  // `select({ name: "status" })` pattern). See the dedicated guide:
-  // /docs/guides/draft-published-status.
+  // `select({ name: "status" })` pattern). A draft may be saved with a
+  // required field still empty; publishing refuses it. See the dedicated
+  // guide: /docs/guides/draft-published-status.
   status: true,
   timestamps: true,
   admin: {
