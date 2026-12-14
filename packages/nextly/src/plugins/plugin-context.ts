@@ -221,6 +221,10 @@ import {
   createPluginReceivedWebhooks,
   type ReceivedWebhooksAdapter,
 } from "./security/received-webhooks";
+import {
+  createPluginSealedValues,
+  type PluginSealedValues,
+} from "./security/sealed-values";
 import type { PluginSelf } from "./self";
 import { resolvePluginSelf } from "./self";
 import { methodFacade } from "./service-facade";
@@ -1265,6 +1269,18 @@ export interface PluginSecurityApi {
   readonly digests: KeyedDigests;
   /** Verifying the webhooks the plugin receives, in a common scheme or its own. */
   readonly webhooks: PluginReceivedWebhooks;
+  /**
+   * Sealing and opening the plugin's own secret values, such as an API key
+   * kept in one of its tables, under the site's secret and bound to the
+   * plugin's name and the path given.
+   *
+   * On every plugin's context, like `digests` and `secrets`, rather than
+   * behind a capability: it reaches only the plugin's own data, bound to its
+   * boot name under the site's secret, so it widens nothing a reviewer reads
+   * a manifest for. `capabilities.secrets` names settings paths that core
+   * encrypts, and needs a settings schema, so it is not a switch for this.
+   */
+  readonly sealed: PluginSealedValues;
 }
 
 /** @experimental Writing one plugin's declared audit events. */
@@ -3542,6 +3558,14 @@ export function createPluginContext(
             env.NEXTLY_SECRET,
             env.NEXTLY_SECRET_PREVIOUS
           ),
+      }),
+      // Bound to this plugin's boot name, so it opens only what this plugin
+      // sealed. The secrets are read per call, as its settings read them, so
+      // a rotation applies at once.
+      sealed: createPluginSealedValues({
+        owner,
+        current: () => env.NEXTLY_SECRET,
+        secrets: () => pluginSettingsSecrets(env),
       }),
     },
     // Kept within this plugin's name, which decides the types it may record.

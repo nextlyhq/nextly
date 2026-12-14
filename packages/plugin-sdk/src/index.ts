@@ -606,6 +606,19 @@ export type {
 } from "nextly";
 
 /**
+ * Sealing a plugin's own secret values under the site's secret.
+ * @experimental `PluginSealedValues` (`ctx.security.sealed`), with
+ *   `OpenedSealedValue`, what `open` answers (the value as a `Secret`), and
+ *   `SealedValueUnreadableReason`. Experimental until a first-party plugin
+ *   has shipped with it.
+ */
+export type {
+  OpenedSealedValue,
+  PluginSealedValues,
+  SealedValueUnreadableReason,
+} from "nextly";
+
+/**
  * The database handles a plugin receives: `ctx.db` is a `PluginDatabase`
  * with a `raw` member that is a `PluginRawDatabase`.
  * @experimental `PluginDatabase` — typed, owner-checked access to the tables

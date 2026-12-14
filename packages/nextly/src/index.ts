@@ -625,6 +625,14 @@ export {
   type KeyedDigests,
   type OneTimeSecrets,
   type SecretData,
+  // `ctx.security.sealed`, and the redacting value its `open` answers, the
+  // one class the SDK re-exports as `Secret`.
+  type OpenedSealedValue,
+  type PluginSealedValues,
+  type SealedValueUnreadableReason,
+  Secret,
+  secret,
+  isSecret,
   type TxOption,
   type PluginAuthApi,
   type PluginCapabilities,

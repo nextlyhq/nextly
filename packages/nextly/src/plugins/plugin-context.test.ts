@@ -12,13 +12,18 @@ import { fakeMeta } from "../domains/usage-data/__tests__/fake-meta";
 import { publishRegistrationMode } from "../di/registration-mode";
 import { NextlyError } from "../errors/nextly-error";
 import { EventBus } from "../events/event-bus";
+import { _resetEnvCache } from "../shared/lib/env";
 
 import { getCoreVersion } from "./core-version";
 import {
   resetPluginAuthApi,
   setPluginAuthDepsResolver,
 } from "./plugin-auth-provider";
-import { recordPreSetupPlugins, type PluginGrants } from "./plugin-consent";
+import {
+  recordBootName,
+  recordPreSetupPlugins,
+  type PluginGrants,
+} from "./plugin-consent";
 import {
   createPluginContext,
   type PluginContext,
@@ -1049,5 +1054,75 @@ describe("PluginEvents", () => {
     };
     const events: PluginEvents = bus;
     expect(events).toBe(bus);
+  });
+});
+
+describe("ctx.security.sealed", () => {
+  const CURRENT = "c".repeat(40);
+  const PREVIOUS = "p".repeat(40);
+  const PATH = ["ai_providers", "row-1", "apiKey"];
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    _resetEnvCache();
+  });
+
+  function underSecrets(current: string, previous?: string) {
+    vi.stubEnv("NEXTLY_SECRET", current);
+    vi.stubEnv("NEXTLY_SECRET_PREVIOUS", previous ?? "");
+    _resetEnvCache();
+  }
+
+  /** A plugin that declares no capabilities at all. */
+  const plain = (name: string): PluginDefinition => ({
+    name,
+    version: "1.0.0",
+    nextly: "*",
+  });
+
+  it("is on the context of a plugin that declares no capabilities, and opens what it sealed", () => {
+    underSecrets(CURRENT);
+    const { ctx } = makeCtx(plain("@acme/ai"));
+    const envelope = ctx.security.sealed.seal("sk-1", PATH);
+    const opened = ctx.security.sealed.open(envelope, PATH);
+    expect(opened).toMatchObject({ readable: true, stale: false });
+    expect(opened.readable && opened.value.reveal()).toBe("sk-1");
+  });
+
+  it("is bound to the plugin's boot name, so another plugin cannot open it", () => {
+    underSecrets(CURRENT);
+    const ai = plain("@acme/ai");
+    recordBootName(ai);
+    // Renamed after the boot onto another plugin's name: still bound to its
+    // own, as its grants are.
+    ai.name = "@acme/other";
+    const envelope = makeCtx(ai).ctx.security.sealed.seal("sk-1", PATH);
+    expect(
+      makeCtx(plain("@acme/other")).ctx.security.sealed.open(envelope, PATH)
+    ).toEqual({ readable: false, reason: "auth-failed" });
+    expect(
+      makeCtx(plain("@acme/ai")).ctx.security.sealed.open(envelope, PATH)
+    ).toMatchObject({ readable: true });
+  });
+
+  it("reads the site's secrets per call, the previous one included", () => {
+    underSecrets(PREVIOUS);
+    const { ctx } = makeCtx(plain("@acme/ai"));
+    const envelope = ctx.security.sealed.seal("sk-1", PATH);
+    underSecrets(CURRENT, PREVIOUS);
+    expect(ctx.security.sealed.open(envelope, PATH)).toMatchObject({
+      readable: true,
+      stale: true,
+    });
+  });
+
+  it("refuses to seal without NEXTLY_SECRET, naming it", () => {
+    underSecrets("");
+    const { ctx } = makeCtx(plain("@acme/ai"));
+    expect(() => ctx.security.sealed.seal("sk-1", PATH)).toThrow(
+      expect.objectContaining({
+        logMessage: expect.stringContaining("NEXTLY_SECRET"),
+      })
+    );
   });
 });
