@@ -541,6 +541,92 @@ describe.each(getConfiguredTestDialects())(
       expect(again.readAt).toBeNull();
     });
 
+    it("keeps what an item told of each source a translation is made from", async () => {
+      await boot(dialect);
+      await person(app(), "tara", EDITS);
+      await person(app(), "finn", EDITS);
+      await person(app(), "pat", EDITS);
+      const id = await aboutUs();
+      await save(id, "fr", { body: "Nous" }, "finn");
+      const french = await handler().getEntry({
+        collectionName: "pages",
+        entryId: id,
+        locale: "fr",
+        overrideAccess: true,
+      });
+      // Tara's Urdu title is made from the English, her body copied from the French.
+      await save(
+        id,
+        "ur",
+        {
+          title: "Hamare bare mein",
+          body: "Nous",
+          _provenance: {
+            body: {
+              origin: "copy",
+              sourceLocale: "fr",
+              sourceRevision: (french.data as Record<string, unknown>)._rev,
+            },
+          },
+        },
+        "tara"
+      );
+      await save(id, "en", { title: "About" }, "pat");
+      const told = await onlyItemOf("tara");
+      await notices().markRead({ userId: "tara", ids: [told.id] });
+      await save(id, "fr", { body: "Nous faisons" }, "finn");
+      const toldAgain = await onlyItemOf("tara");
+      expect(toldAgain.readAt).toBeNull();
+      await notices().markRead({ userId: "tara", ids: [toldAgain.id] });
+
+      // The English saved again as it is: what her item told of it still stands.
+      await save(id, "en", { title: "About" }, "pat");
+
+      expect((await onlyItemOf("tara")).readAt).not.toBeNull();
+    });
+
+    it("tells again once a translation is made from another source that then changes", async () => {
+      await boot(dialect);
+      await person(app(), "tara", EDITS);
+      await person(app(), "finn", EDITS);
+      await person(app(), "pat", EDITS);
+      const id = await aboutUs();
+      await save(id, "ur", { title: "Hamare bare mein" }, "tara");
+      await save(id, "en", { title: "About" }, "pat");
+      const told = await onlyItemOf("tara");
+      await notices().markRead({ userId: "tara", ids: [told.id] });
+
+      // Tara's title copied from the French instead, as it stands.
+      await save(id, "fr", { title: "À propos" }, "finn");
+      const french = await handler().getEntry({
+        collectionName: "pages",
+        entryId: id,
+        locale: "fr",
+        overrideAccess: true,
+      });
+      await save(
+        id,
+        "ur",
+        {
+          title: "À propos",
+          _provenance: {
+            title: {
+              origin: "copy",
+              sourceLocale: "fr",
+              sourceRevision: (french.data as Record<string, unknown>)._rev,
+            },
+          },
+        },
+        "tara"
+      );
+      // The French moves on: what her title is behind now is new to her item.
+      await save(id, "fr", { title: "Qui sommes-nous" }, "finn");
+
+      const again = await onlyItemOf("tara");
+      expect(again.id).toBe(told.id);
+      expect(again.readAt).toBeNull();
+    });
+
     it("tells nobody of a language the site no longer has", async () => {
       await boot(dialect);
       await person(app(), "tara", EDITS);

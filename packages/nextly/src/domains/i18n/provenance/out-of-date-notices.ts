@@ -243,8 +243,10 @@ async function sourceValuesOf(
 }
 
 /**
- * What one person's text is behind, as their item tells them: each path's source value now, by its
- * fingerprint and when it was written, or null where the source holds none any more.
+ * What one person's text is behind, as their item tells them: each path's source value, by the
+ * language it is in, its fingerprint and when it was written, or null where the source holds none
+ * any more. One item covers a person's whole language, whatever each of its texts was made from,
+ * so it keeps every source's entries: a change of one source never drops another's.
  */
 type Announcement = Record<string, string | null>;
 
@@ -254,6 +256,7 @@ type Announcement = Record<string, string | null>;
  * one back to a text announced before (a change undone, then made again).
  */
 function announcementOf(
+  change: TranslationChange,
   sources: ReadonlyMap<string, SourceValue>,
   paths: ReadonlySet<string>
 ): Announcement {
@@ -264,7 +267,7 @@ function announcementOf(
         path,
         value === undefined
           ? null
-          : `${value.fingerprint}@${value.writtenAt ?? ""}`,
+          : `${change.locale}:${value.fingerprint}@${value.writtenAt ?? ""}`,
       ];
     })
   );
@@ -329,11 +332,13 @@ async function mayStillTranslate(
 }
 
 /**
- * The people of one language to tell, each with what their text is behind now: those with no item
- * yet (a document published only now, a person who could not update it before), and those whose
- * item has not announced what they are behind now. Someone whose item already says it hears
+ * The people of one language to tell, each with what their item announces once told: those with no
+ * item yet (a document published only now, a person who could not update it before), and those
+ * whose item has not announced what they are behind now. Someone whose item already says it hears
  * nothing more, however many of their values were brought up to date since, and whatever else
- * changed: their item is about the values they are behind, and only a new one is news.
+ * changed: their item is about the values they are behind, and only a new one is news. A person
+ * told keeps what their item announced of every other value, made from another language included,
+ * with this change's values laid over it.
  */
 async function peopleToTell(
   notices: NoticesService,
@@ -344,7 +349,7 @@ async function peopleToTell(
 ): Promise<Array<[string, Announcement]>> {
   const now = [...people].map(([userId, paths]): [string, Announcement] => [
     userId,
-    announcementOf(sources, paths),
+    announcementOf(change, sources, paths),
   ]);
   const items = await notices.recordedData(
     TRANSLATION_OUT_OF_DATE_NOTICE,
@@ -354,8 +359,13 @@ async function peopleToTell(
       occurrence: TRANSLATION_OUT_OF_DATE_OCCURRENCE,
     }))
   );
-  return now.filter(([, announcement], at) =>
-    announcesNews(announcement, items[at]?.data?.announced)
+  return now.flatMap(
+    ([userId, announcement], at): Array<[string, Announcement]> => {
+      const announced = items[at]?.data?.announced;
+      return announcesNews(announcement, announced)
+        ? [[userId, { ...announced, ...announcement }]]
+        : [];
+    }
   );
 }
 
