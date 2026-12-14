@@ -388,27 +388,28 @@ describe("a group's fold, kept by its name", () => {
     expect(expanded("Neutrals")).toBe("false");
   });
 
-  it("opens the group the foot's new colour is listed in, folded, for it", async () => {
+  it("opens the group the foot's new colour is listed in, for it", async () => {
     render(<OpenListHost />);
     expect(expanded("Text and surfaces")).toBe("false");
     fireEvent.click(screen.getByRole("button", { name: "Add color" }));
     const editor = await screen.findByRole("dialog", { name: "Add a color" });
     fireEvent.click(within(editor).getByRole("button", { name: "Add color" }));
-    // Read by its element: focus moved to the new row.
+    // Filed in no group, it is listed with the colours no group names,
+    // "Colors", not in the last group, and that list is drawn open for it.
     await waitFor(() =>
       expect(
         document
-          .querySelector(
-            '[data-colour-group="Text and surfaces"] .nx-vars__group-toggle'
-          )
+          .querySelector('[data-colour-group="Colors"] .nx-vars__group-toggle')
           ?.getAttribute("aria-expanded")
       ).toBe("true")
     );
-    // Filed in no group, it is listed after the last colour, in the last.
+    expect(
+      colourGroups(saved).find(group => group.name === "Colors")?.identities
+    ).toHaveLength(1);
     expect(
       colourGroups(saved).find(group => group.name === "Text and surfaces")
         ?.identities.length
-    ).toBe(3);
+    ).toBe(2);
   });
 
   it("starts Paste colors on the group last opened, and opens it, folded, for the colours pasted", async () => {

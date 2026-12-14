@@ -8,7 +8,11 @@
  *
  * @module variable-adds
  */
-import type { SiteToken, SiteTokenSet } from "@nextlyhq/blocks-engine";
+import {
+  tokenIdentity,
+  type SiteToken,
+  type SiteTokenSet,
+} from "@nextlyhq/blocks-engine";
 import {
   Button,
   DropdownMenu,
@@ -22,7 +26,7 @@ import * as React from "react";
 
 import { ColourContrastBadge } from "./colour-contrast-badge";
 import { contrastPartnersOf } from "./colour-contrast-table";
-import { inColourGroup } from "./colour-groups";
+import { inColourGroup, inUngroupedColours } from "./colour-groups";
 import {
   addVariable,
   labelNewVariable,
@@ -31,7 +35,6 @@ import {
   type VariableGroup,
 } from "./tokens-studio";
 import { ColourValue, valueWritten } from "./variable-editor";
-import { swatchStyle } from "./variable-swatch";
 
 /** One add row: its words, and the kinds it adds (a menu for several). */
 export interface AddRowSpec {
@@ -226,7 +229,14 @@ function addedColour(
   // (an empty or unsafe value) is refused here, not at the save.
   const written = valueWritten(next, at, "light", draft.light);
   if ("issue" in written) return { issue: written.issue, field: "light" };
-  return { tokens: inColourGroup(written.tokens, at, draft.group), at };
+  // With no group, listed last among the colours no group names, not in the
+  // group of the colour before it.
+  const added = written.tokens.tokens[at];
+  const placed =
+    draft.group === undefined && added !== undefined
+      ? inUngroupedColours(written.tokens, tokenIdentity(added))
+      : inColourGroup(written.tokens, at, draft.group);
+  return { tokens: placed, at };
 }
 
 /**
@@ -239,7 +249,7 @@ function startColour(tokens: SiteTokenSet): string {
 }
 
 /**
- * The Add color form: a preview of the colour, its Name, its Color with its
+ * The Add color form: its title, its Name, its Color with its
  * contrast as one badge inside the field, then Cancel and "Add color". No
  * group is chosen here: the colour is filed in the group handed in, the one
  * whose own add opened the form. Nor a dark value: the colour's own editor
@@ -276,8 +286,8 @@ export function ColourAddEditor({
   const [light, setLight] = React.useState(() => startColour(tokens));
   const [refused, setRefused] = React.useState<DraftIssue | undefined>();
   // What the colour field shows but hasn't committed yet: a colour picked
-  // in its open picker, or typed and not yet left. The preview, the
-  // contrast and "Add color" all use what is shown, not the value from
+  // in its open picker, or typed and not yet left. The contrast and
+  // "Add color" use what is shown, not the value from
   // before; nothing is written until "Add color".
   const [shownLight, setShownLight] = React.useState<string | null>(null);
   const lightNow = shownLight ?? light;
@@ -298,15 +308,7 @@ export function ColourAddEditor({
   };
   return (
     <div className="nx-vars-editor__body nx-colour-add" spellCheck={false}>
-      <div className="nx-colour-add__preview" aria-hidden="true">
-        <span
-          className="nx-vars__swatch nx-colour-add__swatch"
-          style={swatchStyle(lightNow)}
-        />
-        <span className="nx-colour-add__name">
-          {name.trim() === "" ? "New color" : name}
-        </span>
-      </div>
+      <div className="nx-colour-add__title">New color</div>
       <div className="nx-vars-editor__field">
         <label className="nx-vars-editor__label" htmlFor={`${id}-name`}>
           Name

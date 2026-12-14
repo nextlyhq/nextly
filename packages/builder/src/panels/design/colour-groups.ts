@@ -215,6 +215,41 @@ export function inColourGroup(
   return { ...tokens, tokens: next };
 }
 
+/**
+ * The set with a colour listed last among the colours no group names: the
+ * "Colors" list the panel starts with, started first, with this one, where
+ * every colour has a group. Where an add that knows no group files a colour,
+ * so it isn't listed in the group above it. Only the order changes: no group
+ * is written on it or on any other colour.
+ */
+export function inUngroupedColours(
+  tokens: SiteTokenSet,
+  identity: string
+): SiteTokenSet {
+  const byIdentity = new Map(
+    tokens.tokens.filter(isColour).map(token => [tokenIdentity(token), token])
+  );
+  if (byIdentity.get(identity)?.group !== undefined) return tokens;
+  if (!byIdentity.has(identity)) return tokens;
+  const rest = storedOrder(tokens).filter(each => each !== identity);
+  // The leading run of colours with no group of their own: the "Colors" list.
+  let at = 0;
+  while (
+    at < rest.length &&
+    byIdentity.get(rest[at] ?? "")?.group === undefined
+  )
+    at += 1;
+  const colours = [...rest.slice(0, at), identity, ...rest.slice(at)];
+  const present = new Set(byIdentity.keys());
+  const order = [
+    ...colours,
+    ...(tokens.order ?? []).filter(each => !present.has(each)),
+  ];
+  // As a move: an order the site would refuse to store is no change.
+  if (!isColourOrder(order)) return tokens;
+  return { ...tokens, order };
+}
+
 /** The set with a colour moved to the end of a group. */
 export function moveColourToGroup(
   tokens: SiteTokenSet,

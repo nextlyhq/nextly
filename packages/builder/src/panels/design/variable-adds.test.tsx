@@ -428,12 +428,12 @@ describe("the Colours tab's pinned Add color", () => {
     const added = saved.tokens.find(token => token.label === "Accent");
     expect(added?.name).toBe("color.accent");
     expect(added?.values.dark).toBeUndefined();
-    // No group is known here, so none is written: the panel lists it as a
-    // colour with no group of its own, after the last.
+    // No group is known here, so none is written: the panel lists it with
+    // the colours no group names, "Colors", not in the last group.
     expect(added?.group).toBeUndefined();
     expect(
-      colourGroups(saved).find(group => group.name === "Text")?.identities
-    ).toContain("color.accent");
+      colourGroups(saved).find(group => group.name === "Colors")?.identities
+    ).toEqual(["color.accent"]);
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "Add a color" })).toBeNull()
     );
@@ -480,7 +480,7 @@ describe("the Colours tab's pinned Add color", () => {
     );
     expect(
       document.querySelector(".nx-colours-foot [role='status']")?.textContent
-    ).toBe("Accent added to Text");
+    ).toBe("Accent added to Colors");
   });
 
   it("keeps the new colour shown, marked New and selected, where a search would hide it", async () => {
@@ -515,7 +515,7 @@ describe("the Colours tab's pinned Add color", () => {
     ).toBe("New");
     expect(
       document.querySelector(".nx-colours-foot [role='status']")?.textContent
-    ).toBe("Red added to Text");
+    ).toBe("Red added to Colors");
   });
 
   it("says a value that isn't a colour on the Color field, and clears it once changed", async () => {
@@ -560,7 +560,7 @@ describe("the Colours tab's pinned Add color", () => {
     expect(added?.values.light).toBe("#ff0000");
   });
 
-  it("previews the colour shown, in its swatch and its contrast, before it is committed", async () => {
+  it("measures the colour shown, in its contrast, before it is committed", async () => {
     render(<Spied onChange={vi.fn()} />);
     const editor = await openAdd();
     const badgeNow = () =>
@@ -570,8 +570,6 @@ describe("the Colours tab's pinned Add color", () => {
     fireEvent.change(within(editor).getByLabelText("Color"), {
       target: { value: "#9ca3af" },
     });
-    const swatch = editor.querySelector<HTMLElement>(".nx-colour-add__swatch");
-    expect(swatch?.style.getPropertyValue("--nx-swatch")).toBe("#9ca3af");
     // Mid grey: low on the white Background, and the dark Text on it is
     // large text only; the badge follows the colour typed, not committed.
     expect(badgeNow()).not.toContain("AA ✓");

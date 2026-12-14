@@ -97,12 +97,13 @@ const listed = (): string[] =>
 
 /**
  * Each entry point: the button's name, the group the colour is filed in
- * (none for the pinned one), and the group it is listed in. Brand's own add
- * rather than Text's: a colour with no group of its own is listed in the
- * last group, Text, so only Brand tells a filed colour from an unfiled one.
+ * (none for the pinned one), and the group it is listed in. The pinned one's
+ * colour is listed with the colours no group names, "Colors", started first
+ * where every colour has a group: not in the last group, Text, as a colour
+ * with no group listed after Text's would be.
  */
 const ENTRY_POINTS: readonly [string, string, string | undefined, string][] = [
-  ["the tab's pinned Add color", "Add color", undefined, "Text"],
+  ["the tab's pinned Add color", "Add color", undefined, "Colors"],
   ["a group's own Add color", "Add color to Brand", "Brand", "Brand"],
 ];
 
@@ -115,6 +116,15 @@ describe.each(ENTRY_POINTS)("%s", (_where, button, filed, listedIn) => {
   it("opens one form: a name, the colour, one contrast badge, Cancel and Add color", async () => {
     render(<Host onChange={vi.fn()} />);
     const form = await open();
+    // The agreed form's title, then its fields: no preview of the colour,
+    // and the title doesn't turn into the name typed.
+    expect(within(form).getByText("New color")).toBeDefined();
+    expect(form.querySelector(".nx-colour-add__swatch")).toBeNull();
+    fireEvent.change(within(form).getByLabelText("Name"), {
+      target: { value: "Accent" },
+    });
+    expect(within(form).getByText("New color")).toBeDefined();
+    expect(within(form).queryByText("Accent")).toBeNull();
     expect(within(form).getByLabelText("Name")).toBeDefined();
     // One colour, always labelled "Color": its swatch says what it picks
     // once, not "the color color".

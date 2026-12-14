@@ -8,8 +8,9 @@
  *   where they were after a reload.
  * - The pinned "+ Add color" at the tab's foot opens the same form: Name,
  *   Color with its contrast as one badge, Cancel and Add color, with no
- *   group menu and no dark-mode switch. The colour is filed in no group and
- *   shown selected, its own editor open, and one Undo takes it back.
+ *   group menu and no dark-mode switch. The colour is filed in no group,
+ *   listed with the colours no group names ("Colors"), and shown selected,
+ *   its own editor open, and one Undo takes it back.
  * - The pinned add works from the keyboard alone.
  */
 import { expect, type Locator, type Page } from "@playwright/test";
@@ -179,7 +180,9 @@ test("the pinned Add color files the colour in no group, shows it selected, and 
     await panel.getByRole("button", { name: "Add color", exact: true }).click();
     const form = page.getByRole("dialog", { name: "Add a color" });
     await expect(form).toBeVisible();
-    // Name, Color, Cancel and Add color: no group menu, no dark switch.
+    // Its title, Name, Color, Cancel and Add color: no preview, no group
+    // menu, no dark switch.
+    await expect(form.getByText("New color", { exact: true })).toBeVisible();
     await expect(form.getByRole("combobox")).toHaveCount(0);
     await expect(form.getByRole("switch")).toHaveCount(0);
     await expect(form.getByLabel("Color", { exact: true })).toBeVisible();
@@ -208,9 +211,14 @@ test("the pinned Add color files the colour in no group, shows it selected, and 
       .toBe("no group");
     await page.keyboard.press("Escape");
     await expect(own).toBeHidden();
+    // Listed last with the colours no group names, "Colors", which comes
+    // first: not in the last group.
     await expect
-      .poll(async () => (await listed(panel)).flatMap(([, names]) => names))
-      .toContain("Pinned");
+      .poll(async () => {
+        const [name, names] = (await listed(panel))[0] ?? ["", []];
+        return [name, names.at(-1)];
+      })
+      .toEqual(["Colors", "Pinned"]);
     // One step: the colour is gone after a single Undo.
     await page.getByRole("button", { name: "Undo", exact: true }).click();
     await expect

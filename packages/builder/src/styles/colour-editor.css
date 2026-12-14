@@ -18,9 +18,8 @@
   min-width: 0;
 }
 
-/* The editor's large swatch and the add editor's preview: one size. */
-.nx-vars-editor__swatch-large,
-.nx-colour-add__swatch {
+/* The editor's large swatch. */
+.nx-vars-editor__swatch-large {
   flex: none;
   width: 32px;
   height: 32px;
@@ -81,19 +80,10 @@
   color: var(--nx-danger-text);
 }
 
-/* The add editor: a preview of the colour, the switch, then its actions. */
-.nx-colour-add__preview {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.nx-colour-add__name {
-  overflow: hidden;
+/* The add editor: its title, then its fields and its actions. */
+.nx-colour-add__title {
   font-size: var(--text-sm);
   font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .nx-colour-add__actions {
