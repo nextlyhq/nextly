@@ -7,16 +7,14 @@
  * A Section may also store a step as its own setting (`paddingPreset`),
  * which the page compile draws as a default of that one block. Nothing here
  * writes the setting; a stored one reads as set on the block, and Reset
- * releases it in one op that keeps the sides it does not reset as they look.
+ * releases it in one op.
  *
  * @module section-padding
  */
 import {
-  BASE_BREAKPOINT,
   PADDING_PRESET_PROP,
   PADDING_PRESETS,
   type BlockNode,
-  type NodeStyles,
 } from "@nextlyhq/blocks-engine";
 
 import { SPACING_ROW_WORDS } from "../../glossary/editor-words";
@@ -78,46 +76,15 @@ export function heldPreset(
   return stored === "compact" || stored === "roomy" ? stored : undefined;
 }
 
-/** A record a walk may read keys from. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 /**
  * The one op that releases a Section's stored step: the setting taken out,
- * and each kept side that holds no padding of its own on Desktop pinned
- * there to the variable the step gave it, so only the sides being reset
- * change. One op, so one undo brings the step back.
- *
- * @param node - the Section, storing a step
- * @param kept - the sides whose look stays as it is
- * @returns the op, or `null` when the Section stores no step
+ * so its padding is the site's default again on every device, the sides
+ * the block or a style sets for itself untouched. One setting for both
+ * rows, so both read the site's default after. `null` where the Section
+ * stores no step.
  */
-export function planPresetRelease(
-  node: BlockNode,
-  kept: readonly LogicalSide[]
-): BuilderOp | null {
-  const preset = heldPreset(node);
-  if (preset === undefined) return null;
+export function planPresetRelease(node: BlockNode): BuilderOp | null {
+  if (heldPreset(node) === undefined) return null;
   const { [PADDING_PRESET_PROP]: _released, ...props } = node.props;
-  const styles = isRecord(node.styles) ? node.styles : {};
-  const state = isRecord(styles.base) ? styles.base : {};
-  const values = isRecord(state[BASE_BREAKPOINT]) ? state[BASE_BREAKPOINT] : {};
-  const padding = isRecord(values.padding) ? values.padding : {};
-  const pinned: Record<string, unknown> = { ...padding };
-  for (const side of kept) {
-    if (pinned[side] !== undefined) continue;
-    pinned[side] = { $token: PADDING_PRESETS[preset][sectionAxisOf(side)] };
-  }
-  if (Object.keys(pinned).length === Object.keys(padding).length) {
-    return { kind: "update", id: node.id, patch: { props } };
-  }
-  const next = {
-    ...styles,
-    base: {
-      ...state,
-      [BASE_BREAKPOINT]: { ...values, padding: pinned },
-    },
-  } as NodeStyles;
-  return { kind: "update", id: node.id, patch: { props, styles: next } };
+  return { kind: "update", id: node.id, patch: { props } };
 }

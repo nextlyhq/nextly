@@ -314,17 +314,20 @@ function sideShownOf(
   }
   const { from, entry } = provenance;
   if (from.kind === "blockType" && from.node === context.nodeId) {
-    // The Section's own stored step: set here where it can be reset, on
-    // the block's Normal state on Desktop; elsewhere in force from it.
-    const axis = sectionAxisOf(sideOfControl(control));
-    return context.preset === undefined
-      ? { own: false, value: entry.value, source: SPACING_ROW_WORDS.thisBlock }
-      : {
-          own: true,
-          value: { $token: PADDING_PRESETS[context.preset][axis] },
-          source: undefined,
-        };
+    return storedStepShown(control, entry.value, context.preset);
   }
+  return inForceShown(provenance, control, context);
+}
+
+/** A value in force from another tier, with where it comes from. */
+function inForceShown(
+  provenance: Extract<
+    NonNullable<ReturnType<InForceContext["provenanceOf"]>>["provenance"],
+    { kind: "inherited" }
+  >,
+  control: StyleControl,
+  context: InForceContext
+): SideShown {
   const described = describeProvenance(
     provenance,
     context.editing,
@@ -334,9 +337,30 @@ function sideShownOf(
   const inherited = described?.kind === "inherited" ? described : undefined;
   return {
     own: false,
-    value: entry.value,
+    value: provenance.entry.value,
     source: inherited?.source,
     full: inherited?.full,
+  };
+}
+
+/**
+ * A side the Section's own stored step pads: set here where the step can be
+ * released, on the block's Normal state on Desktop; elsewhere in force from
+ * the block.
+ */
+function storedStepShown(
+  control: StyleControl,
+  written: string,
+  preset: keyof typeof PADDING_PRESETS | undefined
+): SideShown {
+  if (preset === undefined) {
+    return { own: false, value: written, source: SPACING_ROW_WORDS.thisBlock };
+  }
+  const axis = sectionAxisOf(sideOfControl(control));
+  return {
+    own: true,
+    value: { $token: PADDING_PRESETS[preset][axis] },
+    source: undefined,
   };
 }
 
@@ -446,6 +470,37 @@ function sameStored(a: StyleValue, b: StyleValue): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+/** Whether a property's rows read a Section's steps: a Section's padding. */
+function readsSectionSteps(
+  property: InspectedStyleProperty,
+  node: BlockNode | undefined
+): boolean {
+  return (
+    property.property === "padding" &&
+    getBlock(node?.type ?? "")?.props?.[PADDING_PRESET_PROP] !== undefined
+  );
+}
+
+/**
+ * The Section's stored step, where it can be released: one setting of the
+ * block for every device and state, so on the block itself, on its Normal
+ * state on Desktop.
+ */
+function releasablePreset(
+  section: boolean,
+  node: BlockNode | undefined,
+  target: React.ContextType<typeof StyleTargetContext>,
+  state: StyleFieldSurroundings["state"],
+  breakpoint: StyleFieldSurroundings["breakpoint"]
+): keyof typeof PADDING_PRESETS | undefined {
+  const here =
+    section &&
+    target.kind === "block" &&
+    state === "base" &&
+    breakpoint === BASE_BREAKPOINT;
+  return here && node !== undefined ? heldPreset(node) : undefined;
+}
+
 function useGroupReading(
   property: InspectedStyleProperty,
   surroundings: StyleFieldSurroundings
@@ -470,19 +525,8 @@ function useGroupReading(
     first === undefined
       ? []
       : variablesFor(spacingFieldLeaf(first.leaf), tokens, mode);
-  // A Section's padding reads its own steps.
-  const section =
-    property.property === "padding" &&
-    getBlock(node?.type ?? "")?.props?.[PADDING_PRESET_PROP] !== undefined;
-  // Where the stored step can be released: one setting of the block, for
-  // every device and state, so on its Normal state on Desktop.
-  const releasable =
-    section &&
-    target.kind === "block" &&
-    state === "base" &&
-    breakpoint === BASE_BREAKPOINT;
-  const preset =
-    releasable && node !== undefined ? heldPreset(node) : undefined;
+  const section = readsSectionSteps(property, node);
+  const preset = releasablePreset(section, node, target, state, breakpoint);
   const ownAt = (control: StyleControl) =>
     readStyleValue(writes.styles, {
       state,
@@ -585,19 +629,9 @@ function useGroupEdits(
       writeWhole(next);
       return;
     }
-    // The Section's own step, released: the other sides it gives a value
-    // kept as they look.
+    // The Section's own step: one setting for both rows, released.
     if (group.node === undefined || group.preset === undefined) return;
-    const resetSides = new Set(row.controls.map(sideOfControl));
-    const kept = group.sides
-      .filter(
-        control =>
-          !resetSides.has(sideOfControl(control)) &&
-          group.ownAt(control) === undefined &&
-          group.sideShown(control).own
-      )
-      .map(sideOfControl);
-    const op = planPresetRelease(group.node, kept);
+    const op = planPresetRelease(group.node);
     if (op === null) return;
     keepOpen();
     editor.apply(op);
@@ -665,6 +699,38 @@ function readRow(row: SpacingRowSpec, group: GroupReading): RowRead {
   };
 }
 
+/**
+ * What a row's picker is given of what it shows: whether it is set here, the
+ * list item it holds, a number of its own, and where a value in force comes
+ * from, in full.
+ */
+function rowState(
+  shown: RowShown,
+  named: Named
+): {
+  own: boolean;
+  chosen: string | undefined;
+  custom: StyleValue | undefined;
+  source: string | undefined;
+} {
+  if (shown.kind === "mixed") {
+    return {
+      own: shown.own,
+      chosen: undefined,
+      custom: undefined,
+      source: undefined,
+    };
+  }
+  return shown.own
+    ? {
+        own: true,
+        chosen: named.key,
+        custom: named.custom ? shown.value : undefined,
+        source: undefined,
+      }
+    : { own: false, chosen: undefined, custom: undefined, source: shown.full };
+}
+
 /** A row of a property's group, as its picker draws it. */
 function GroupRow({
   id,
@@ -687,8 +753,7 @@ function GroupRow({
 }): React.JSX.Element | null {
   const { row, control, reading, shown, named } = read;
   if (control === undefined) return null;
-  const own = shown.own;
-  const one = shown.kind === "one" ? shown : undefined;
+  const { own, chosen, custom, source } = rowState(shown, named);
   return (
     <SpacingRow
       id={id}
@@ -697,17 +762,17 @@ function GroupRow({
       actionName={`${row.label} ${property.label.toLowerCase()}`}
       text={rowText(shown, named)}
       own={own}
-      chosen={one !== undefined && own ? named.key : undefined}
+      chosen={chosen}
       steps={stepsFor(control, reading, group.tokens, group.mode)}
       control={control}
-      custom={one !== undefined && own && named.custom ? one.value : undefined}
+      custom={custom}
       inForce={inForceHint(shown, named, width)}
       tokens={tokens}
       readOnly={group.readOnly}
       resetWords={SPACING_ROW_WORDS.backToDefault}
       cssNames={row.controls.map(each => each.leaf.cssProperty)}
       summary={property.summary}
-      source={one !== undefined && !own ? one.full : undefined}
+      source={source}
       onPick={value => {
         onPick(value);
         return "applied";

@@ -402,7 +402,7 @@ describe("a row with no value of its own", () => {
     ).toBeNull();
   });
 
-  it("shows a Section's stored step as set on it, and Reset keeps the other row as it looks", () => {
+  it("shows a Section's stored step as set on it, and Reset releases it from both rows in one undo", () => {
     mount(
       pageOf(nodeOf("s", "core/section", { props: { paddingPreset: "roomy" } }))
     );
@@ -415,11 +415,15 @@ describe("a row with no value of its own", () => {
     );
     const node = findNode(editor().document.nodes, "s");
     expect(node?.props.paddingPreset).toBeUndefined();
-    expect(stored("padding")).toEqual({
-      inlineStart: { $token: "space.gutter-roomy" },
-      inlineEnd: { $token: "space.gutter-roomy" },
-    });
+    // Nothing of the block's own is written in its place: a style or a
+    // device the block's sides follow keeps applying as before.
+    expect(stored("padding")).toBeUndefined();
     expect(shown("Padding", "Top & bottom")).toBe("Normal · site default");
+    expect(shown("Padding", "Sides")).toBe("Normal · site default");
+    act(() => editor().undo());
+    expect(findNode(editor().document.nodes, "s")?.props.paddingPreset).toBe(
+      "roomy"
+    );
     expect(shown("Padding", "Sides")).toBe("Roomy");
   });
 });
@@ -593,6 +597,17 @@ describe("Custom…'s number", () => {
     fireEvent.keyDown(input, { key: "Escape" });
     expect(input.isConnected).toBe(false);
     expect(document.activeElement).toBe(picker("Padding", "Sides"));
+  });
+
+  it("leaves Enter on its unit menu to the menu", () => {
+    mount(SECTION());
+    const input = custom("Sides");
+    fireEvent.change(input, { target: { value: "24" } });
+    const unit = within(rowOf("Padding", "Sides")).getByRole("combobox", {
+      name: /^Unit for/,
+    });
+    fireEvent.keyDown(unit, { key: "Enter" });
+    expect(input.isConnected).toBe(true);
   });
 
   it("gives focus back to the picker on Enter", () => {

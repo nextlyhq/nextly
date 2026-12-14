@@ -19,15 +19,11 @@ import {
   type StyleValue,
 } from "@nextlyhq/blocks-engine";
 
+import { logicalSideFor } from "../../canvas/spacing-drag";
 import { SPACING_ROW_WORDS } from "../../glossary/editor-words";
 import type { SideOrientation } from "../../styles/side-orientation";
 import type { StyleControl } from "../../styles/style-controls";
-import {
-  logicalSideGroup,
-  physicalSideName,
-  type LogicalSide,
-} from "../../styles/style-sides";
-import { fieldLabel } from "../inspector";
+import { logicalSideGroup, type LogicalSide } from "../../styles/style-sides";
 
 import type { InspectedStyleProperty } from "./style-inspector";
 
@@ -118,24 +114,14 @@ export function spacingRows(
   if (!linked) {
     const edge = (control: StyleControl) =>
       edgeOf(sideOfControl(control), axes);
-    const placed = sides.every(control => edge(control) !== undefined);
-    const round = placed
-      ? [...sides].sort(
-          (a, b) =>
-            ROUND.indexOf(edge(a) ?? "top") - ROUND.indexOf(edge(b) ?? "top")
-        )
-      : sides;
-    return round.map(control => {
-      const name = edge(control);
-      return {
-        key: control.path.join("."),
-        label:
-          name === undefined
-            ? fieldLabel(control.path[0] ?? "")
-            : SIDE_WORDS[name],
-        controls: [control],
-      };
-    });
+    const round = [...sides].sort(
+      (a, b) => ROUND.indexOf(edge(a)) - ROUND.indexOf(edge(b))
+    );
+    return round.map(control => ({
+      key: control.path.join("."),
+      label: SIDE_WORDS[edge(control)],
+      controls: [control],
+    }));
   }
   // Each pair start first, as the sides are read: top then bottom.
   const onAxis = (axis: "block" | "inline") =>
@@ -148,7 +134,7 @@ export function spacingRows(
       );
   // The block sides are top and bottom where lines run across, and the
   // sides where they run down; "Top & bottom" is listed first either way.
-  const across = axes.writingMode === "horizontal-tb";
+  const across = ["top", "bottom"].includes(edgeOf("blockStart", axes));
   const pairs = [
     { key: "block", controls: onAxis("block"), upright: across },
     { key: "inline", controls: onAxis("inline"), upright: !across },
@@ -163,35 +149,15 @@ export function spacingRows(
 }
 
 /**
- * The physical edge a logical side lands on: by `physicalSideName` in a
- * horizontal writing mode, and in a vertical one by the mode itself, where
- * the block axis runs across (right to left for `vertical-rl`) and the
- * inline axis down, or up on a right-to-left page.
+ * The physical edge a logical side lands on, read from the canvas's own
+ * mapping of an edge to its side (`logicalSideFor`), so the rows and the
+ * canvas's handles name each edge the same way in every writing mode.
  */
 function edgeOf(
   side: LogicalSide,
   axes: SideOrientation
-): "top" | "right" | "bottom" | "left" | undefined {
-  const named = physicalSideName(side, axes);
-  if (named !== undefined) return named;
-  const mode = axes.writingMode;
-  if (!mode.startsWith("vertical") && !mode.startsWith("sideways")) {
-    return undefined;
-  }
-  const rightToLeftBlocks = mode.endsWith("-rl");
-  const upward = axes.direction === "rtl";
-  switch (side) {
-    case "blockStart":
-      return rightToLeftBlocks ? "right" : "left";
-    case "blockEnd":
-      return rightToLeftBlocks ? "left" : "right";
-    case "inlineStart":
-      return upward ? "bottom" : "top";
-    case "inlineEnd":
-      return upward ? "top" : "bottom";
-    default:
-      return undefined;
-  }
+): (typeof ROUND)[number] {
+  return ROUND.find(edge => logicalSideFor(edge, axes) === side) ?? "top";
 }
 
 /**

@@ -25,7 +25,7 @@ import {
 import { RotateCcw } from "lucide-react";
 import * as React from "react";
 
-import { isElement } from "../../canvas/dom-kind";
+import { isElement, isInput } from "../../canvas/dom-kind";
 import { SPACING_ROW_WORDS } from "../../glossary/editor-words";
 import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import { escapeFieldEdit } from "../../store/field-edit";
@@ -271,7 +271,9 @@ function CustomNumber(
       onKeyDown={event => {
         const at = isElement(event.target) ? event.target : null;
         if (at === null || !event.currentTarget.contains(at)) return;
-        if (event.key === "Enter") {
+        // Enter in the number ends it; on the unit menu's trigger, it opens
+        // the menu.
+        if (event.key === "Enter" && isInput(at)) {
           event.preventDefault();
           props.onDone(true);
           return;

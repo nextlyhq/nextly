@@ -17,6 +17,7 @@ const SIDES = styleControlsFor(padding).controls;
 const LTR = { writingMode: "horizontal-tb", direction: "ltr" } as const;
 const RTL = { writingMode: "horizontal-tb", direction: "rtl" } as const;
 const VERTICAL_RL = { writingMode: "vertical-rl", direction: "ltr" } as const;
+const SIDEWAYS_LR = { writingMode: "sideways-lr", direction: "ltr" } as const;
 
 /** Each split row's name and the side it writes. */
 function split(orientation: Parameters<typeof spacingRows>[1]) {
@@ -91,6 +92,21 @@ describe("linking again", () => {
     expect(linkingKeeps(SIDES, VERTICAL_RL)).toEqual([
       { keep: "blockEnd", across: "blockStart" },
       { keep: "inlineStart", across: "inlineEnd" },
+    ]);
+  });
+
+  it("keeps the top and the left where lines run up, sideways-lr", () => {
+    // sideways-lr: blocks run left to right, so the left is the block
+    // start; lines run up, so the top is the inline end.
+    expect(linkingKeeps(SIDES, SIDEWAYS_LR)).toEqual([
+      { keep: "blockStart", across: "blockEnd" },
+      { keep: "inlineEnd", across: "inlineStart" },
+    ]);
+    expect(split(SIDEWAYS_LR)).toEqual([
+      ["Top", "inlineEnd"],
+      ["Right", "blockEnd"],
+      ["Bottom", "inlineStart"],
+      ["Left", "blockStart"],
     ]);
   });
 });
