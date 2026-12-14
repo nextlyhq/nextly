@@ -386,6 +386,13 @@ describe("rewriteStoredReferences", () => {
 
   it("refuses a map that moves an id or an address to one it moves again", async () => {
     const B = "0b6f4f3e-58a5-4c3e-9a51-0d6c1c1e0a02";
+    // `posts` is a collection the site has, so the map is judged by the
+    // one-step rule alone and not refused for naming an unknown collection.
+    const postsSite = {
+      collections: [{ slug: "posts", table: "dc_posts", fields: [] }],
+      singles: [],
+      fieldGroups: [],
+    };
     for (const map of [
       {
         ids: new Map([
@@ -408,7 +415,7 @@ describe("rewriteStoredReferences", () => {
       const { db, updates } = servingDb({});
       await expect(
         rewriteStoredReferences(
-          { db, site: noSite, maxParamsPerQuery: 100 },
+          { db, site: postsSite, maxParamsPerQuery: 100 },
           map
         )
       ).rejects.toMatchObject({ code: "CONFLICT" });
