@@ -227,6 +227,14 @@ const PLUGINS = z
   .strict();
 
 /**
+ * That the plugin sends email, and why, in a few words a site's owner reads
+ * ("your forms need it"). Optional, so it keeps format 1: a declaration
+ * without it is read as before, and a reader that does not know it reads the
+ * rest (`readPluginPackageDeclaration`).
+ */
+const SENDS_EMAIL = z.object({ reason: text }).strict();
+
+/**
  * A declaration in format 1. Every field but `format`, `core` and `databases`
  * may be left out, and a field left out means none: no tables, no access, no
  * install step.
@@ -269,6 +277,7 @@ export const PLUGIN_PACKAGE_DECLARATION_SCHEMA = z
     liveSwitch: z.boolean().optional(),
     access: ACCESS.optional(),
     beforeRemove: z.array(text).optional(),
+    sendsEmail: SENDS_EMAIL.optional(),
   })
   .strict();
 
