@@ -7,7 +7,7 @@
  */
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { clearSelection } from "../canvas/editor-driver";
+import { selection } from "../canvas/editor-driver";
 
 /** The site's Settings dialog, as the builder draws it. */
 export function siteSettings(page: Page): Locator {
@@ -44,7 +44,13 @@ export async function openSiteSettings(
  * canvas, in the editor already on screen.
  */
 export async function openPageSettings(page: Page): Promise<Locator> {
-  await clearSelection(page);
+  // Esc until nothing is selected, as an author leaves a block: the right
+  // panel then shows the page's own settings.
+  for (let press = 0; press < 4; press += 1) {
+    if ((await selection(page)).length === 0) break;
+    await page.keyboard.press("Escape");
+  }
+  await expect.poll(() => selection(page)).toEqual([]);
   await page
     .getByRole("complementary", { name: "Right panel" })
     .getByRole("button", { name: /^All .* settings…$/ })

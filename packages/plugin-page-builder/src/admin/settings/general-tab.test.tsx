@@ -181,6 +181,34 @@ describe("Settings' General tab", () => {
     );
   });
 
+  it("shows the placeholder again when a choice on a part never chosen is discarded", async () => {
+    render(<GeneralTab />);
+    const footer = screen.getByRole("combobox", { name: "Site footer" });
+    await userEvent.click(footer);
+    await userEvent.click(screen.getByRole("option", { name: "None" }));
+    expect(footer.textContent).toContain("None");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Discard changes" })
+    );
+    expect(footer.textContent).toContain("Choose a footer");
+  });
+
+  it("reads the saved values again after a refused save, so the next save is made from them", async () => {
+    saved.mockRejectedValue(new Error("Someone changed these settings."));
+    render(<GeneralTab />);
+    await userEvent.click(
+      screen.getByRole("combobox", { name: "Site header" })
+    );
+    await userEvent.click(screen.getByRole("option", { name: "None" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(toasts.error).toHaveBeenCalledWith(
+        "Someone changed these settings."
+      )
+    );
+    expect(refetch).toHaveBeenCalled();
+  });
+
   it("says why a save was refused, and keeps the choice", async () => {
     saved.mockRejectedValue(
       new Error(

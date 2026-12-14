@@ -24,12 +24,16 @@
  * An unpublish can race the save: it checks whether the component is a site
  * default before this commits, finds it is not, and goes ahead. So the
  * components are read once more after the write; one no longer published
- * refuses the call, and the parts this save changed are put back while the
- * settings still hold this save's values.
+ * refuses the call, and each part this save changed is put back while it
+ * still holds this save's choice.
  *
  * @module default-layout/site-parts-route
  */
-import { PAGE_PARTS, type PagePart } from "@nextlyhq/blocks-engine";
+import {
+  PAGE_PARTS,
+  sitePartDefaults,
+  type PagePart,
+} from "@nextlyhq/blocks-engine";
 import {
   getCachedNextly,
   NextlyError,
@@ -98,11 +102,13 @@ function storedChoice(
   settings: LayoutSettings,
   part: PagePart
 ): SitePartChoice | null {
-  const stored = settings.parts as Record<string, unknown>;
-  const fields = SITE_PART_FIELDS[part];
-  if (stored[fields.none] === true) return { kind: "none" };
-  const id = relationId(stored[fields.component]);
-  return id === null ? null : { kind: "component", id };
+  // Read by the rule the live site draws with, with no set to fall back to:
+  // what the site itself chose for the part.
+  const chosen = sitePartDefaults(settings.parts, null)[part];
+  if (chosen === null) return null;
+  return chosen.kind === "none"
+    ? { kind: "none" }
+    : { kind: "component", id: chosen.id };
 }
 
 const Choice = z.discriminatedUnion("kind", [
@@ -295,6 +301,16 @@ function requirePublished(
   }
 }
 
+/** Whether two choices say the same thing. */
+function sameChoice(
+  a: SitePartChoice | null,
+  b: SitePartChoice | null
+): boolean {
+  if (a === null || b === null) return a === b;
+  if (a.kind === "none" || b.kind === "none") return a.kind === b.kind;
+  return a.id === b.id;
+}
+
 /** The ids of the components a save names. */
 function namedIds(body: SitePartsBodyValue): string[] {
   return namedParts(body).flatMap(part => {
@@ -362,13 +378,13 @@ async function restoreIfUnpublished(
   const published = await publishedComponents(nextly, slugs.components, ids);
   if (ids.every(id => published.has(id))) return;
   const latest = await readLayoutSettings(nextly, slugs);
-  const parts = namedParts(body);
-  const stillOurs = parts.every(
-    part =>
-      JSON.stringify(storedChoice(latest, part)) === JSON.stringify(body[part])
+  // Each part on its own: a part another save has changed since is that
+  // save's, and one still holding this save's choice goes back.
+  const ours = namedParts(body).filter(part =>
+    sameChoice(storedChoice(latest, part), body[part] ?? null)
   );
   const restored =
-    stillOurs && (await putBack(nextly, slugs, latest, before, parts));
+    ours.length > 0 && (await putBack(nextly, slugs, latest, before, ours));
   ctx.logger.warn(
     "[page-builder] a component was unpublished while it was being made a site default; the save was refused",
     { restored }

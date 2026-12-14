@@ -264,7 +264,9 @@ test.describe("Settings", () => {
       await openEditor(page, id);
       const dialog = await showSiteSettings(page);
       await expect(
-        dialog.getByText("Changes here apply to the live site immediately.")
+        dialog.getByText(
+          "Settings for the whole site. Changes apply to the live site when you save them."
+        )
       ).toBeVisible();
 
       await dialog.getByRole("button", { name: "Edit screen sizes" }).click();
@@ -748,8 +750,9 @@ test.describe("Removing a breakpoint in Settings", () => {
       await expect(
         dialog.getByText("Its styles are gone from 1 page.")
       ).toBeVisible();
+      // The list is back, under the finished removal.
       await expect(
-        dialog.getByRole("region", { name: "Site default header & footer" })
+        dialog.getByRole("button", { name: "Edit screen sizes" })
       ).toBeVisible();
       await expect
         .poll(async () => (await storedTextStyles(page.request, id))[small])

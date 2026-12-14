@@ -32,16 +32,20 @@ async function valuesOf(screen: Locator): Promise<{
   homepage: string;
   sizes: string;
 }> {
+  await expect(screen.getByRole("tab", { name: "Code" })).toBeVisible();
   const tabs = await screen.getByRole("tab").allTextContents();
-  const homepage =
-    (await screen.getByRole("combobox", { name: "Homepage" }).textContent()) ??
-    "";
+  const homepageField = screen.getByRole("combobox", { name: "Homepage" });
+  await expect(homepageField).toBeVisible();
+  const homepage = (await homepageField.textContent()) ?? "";
   await screen.getByRole("tab", { name: "Screen sizes" }).click();
   await expect(screen.getByText(LABEL)).toBeVisible();
-  const sizes =
-    (await screen
+  // The list of screen sizes alone, not a removal's status line above it.
+  const sizes = (
+    await screen
       .getByRole("region", { name: "Screen sizes" })
-      .textContent()) ?? "";
+      .getByRole("listitem")
+      .allTextContents()
+  ).join(" | ");
   await screen.getByRole("tab", { name: "General" }).click();
   return { tabs, homepage: homepage.trim(), sizes };
 }

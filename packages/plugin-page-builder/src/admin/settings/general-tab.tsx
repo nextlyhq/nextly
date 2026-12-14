@@ -152,12 +152,15 @@ export function GeneralTab({
     setSaving(true);
     try {
       const left = await saveChanges(changes, setHomePage, parts.data?.version);
-      parts.refetch();
       setDraft(left);
       if (Object.keys(left).length === 0) toast.success(GENERAL_SAVED);
     } catch (reason) {
       toast.error(messageOf(reason));
     } finally {
+      // Read again whatever the answer: after a save, to show it; after a
+      // refusal (a change saved meanwhile), so the draft kept is compared
+      // with, and saved from, what is saved now.
+      parts.refetch();
       setSaving(false);
     }
   };
@@ -284,7 +287,9 @@ function SitePartPicker({
         {words.label}
       </Label>
       <Select
-        {...(shown === undefined ? {} : { value: shown })}
+        // Always controlled: an empty value shows the placeholder, so a
+        // discarded choice never stays on screen.
+        value={shown ?? ""}
         disabled={disabled}
         onValueChange={next => onChange(choiceOf(next))}
       >

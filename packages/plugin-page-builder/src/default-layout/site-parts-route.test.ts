@@ -109,6 +109,17 @@ describe("reading the site's header and footer", () => {
     ]);
   });
 
+  it("reads a part as the live site does: None over a component, a blank id as never chosen", async () => {
+    const { nextly } = site(HEADERS, {
+      defaultHeader: "h1",
+      noDefaultHeader: true,
+      defaultFooter: "  ",
+    });
+    const read = await readSiteParts(CTX, nextly);
+    expect(read.header).toEqual({ kind: "none" });
+    expect(read.footer).toBeNull();
+  });
+
   it("answers null for a part never chosen, and lists the chosen one even when it is marked for another use", async () => {
     const { nextly } = site(HEADERS, { defaultFooter: "x" });
     const read = await readSiteParts(CTX, nextly);
@@ -216,6 +227,49 @@ describe("saving the site's header and footer", () => {
       saveSiteParts(put({ header: { kind: "none" }, extra: 1 }), CTX, nextly)
     ).rejects.toThrow();
     expect(writes).toHaveLength(0);
+  });
+
+  it("puts back the part it still holds when another save changed the other one meanwhile", async () => {
+    const components = HEADERS.map(row => ({ ...row }));
+    let raced = false;
+    const state = site(
+      components,
+      { defaultHeader: "h1", defaultFooter: "f1" },
+      {
+        afterWrite: () => {
+          if (raced) return;
+          raced = true;
+          // The header is unpublished, and someone else sets the footer.
+          const promo = components.find(row => row.id === "h2");
+          if (promo !== undefined) promo.published = false;
+          void state.nextly.updateSingle({
+            slug: "page-builder-settings",
+            data: {
+              noDefaultFooter: true,
+              defaultFooter: null,
+              _overwrite: true,
+            },
+            context: {},
+          } as never);
+        },
+      }
+    );
+    await expect(
+      saveSiteParts(
+        put({
+          header: { kind: "component", id: "h2" },
+          footer: { kind: "component", id: "f1" },
+        }),
+        CTX,
+        state.nextly
+      )
+    ).rejects.toThrow(/stopped being published/);
+    // The header goes back; the other save's footer stays.
+    expect(state.stored()).toMatchObject({
+      defaultHeader: "h1",
+      noDefaultHeader: false,
+      noDefaultFooter: true,
+    });
   });
 
   it("puts the parts back when the component is unpublished while it saves", async () => {

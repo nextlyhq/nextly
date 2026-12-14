@@ -102,7 +102,9 @@ export function HomepageSetting({
         </p>
       ) : (
         <Select
-          {...(shown === undefined ? {} : { value: shown })}
+          // Always controlled: an empty value shows the placeholder, so a
+          // discarded choice never stays on screen.
+          value={shown ?? ""}
           disabled={draft.disabled}
           onValueChange={draft.onChange}
         >
