@@ -318,8 +318,9 @@ export interface PluginMetadata {
       | {
           fieldType: string;
           /**
-           * Present when the view asks to open first on a collection whose
-           * main field is of this type, unless the collection says otherwise.
+           * Present when the view asks to open first on a collection with a
+           * field of this type wherever it sits (the one it names, of
+           * several), unless the collection says otherwise.
            */
           opensFirst?: "mainField";
         }

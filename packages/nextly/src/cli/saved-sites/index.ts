@@ -26,7 +26,11 @@ import { join } from "node:path";
 
 import { z } from "zod";
 
-import { SITES_FILE, sitesFileDamaged } from "../errors/areas/sites";
+import {
+  SITES_FILE,
+  siteNotSaved,
+  sitesFileDamaged,
+} from "../errors/areas/sites";
 import { withFileLock } from "../keychain/renewal-lock";
 import { settingsFolder } from "../local-settings";
 import { signInOrigin } from "../open-address";
@@ -185,4 +189,44 @@ export async function changeSavedSites(
     },
     options.waitMs === undefined ? {} : { waitMs: options.waitMs }
   );
+}
+
+/**
+ * The site the project in `projectFolder` saves as `name`, or the refusal
+ * naming the ones it saves.
+ *
+ * @throws CliError `SITE_NOT_SAVED`, or `SITES_FILE_DAMAGED`.
+ * @experimental
+ */
+export async function savedSiteNamed(
+  name: string,
+  projectFolder: string
+): Promise<SavedSite> {
+  const sites = await readSavedSites(projectFolder);
+  const saved = sites.find(site => site.name === name);
+  if (saved === undefined) {
+    throw siteNotSaved(
+      name,
+      sites.map(site => site.name)
+    );
+  }
+  return saved;
+}
+
+/**
+ * The address `given` names: itself where it is a site's address, else the
+ * address of the site the project saves under that name, so a command that
+ * takes a site takes a saved name too.
+ *
+ * @throws CliError `SITE_NOT_SAVED` for a name the project does not save.
+ * @experimental
+ */
+export async function siteAddressOf(
+  given: string,
+  projectFolder: string
+): Promise<string> {
+  if (signInOrigin(given) !== null || !SITE_NAME_PATTERN.test(given)) {
+    return given;
+  }
+  return (await savedSiteNamed(given, projectFolder)).url;
 }

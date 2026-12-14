@@ -50,7 +50,7 @@ export const OPERATION_CASES = {
       true
     ),
   OPERATION_DOOR_NOT_AVAILABLE: () =>
-    operationDoorNotAvailable(["media", "orphans"], "site"),
+    operationDoorNotAvailable(["media", "orphans"]),
   OPERATION_OUTSIDE_PROJECT: () =>
     operationOutsideProject(
       ["media", "orphans"],

@@ -39,6 +39,10 @@
  * keyboard or screen-reader author needs and would then never receive. The
  * press is refused in the handler instead.
  *
+ * The ⋯ menu and the glyph drawn for each verb live in `block-toolbar-menu`,
+ * one area of the toolbar on its own; this module places the bar, holds its
+ * stops and keys, and draws what that module exports.
+ *
  * @module block-toolbar
  */
 
@@ -48,41 +52,7 @@ import {
   type BlockNode,
 } from "@nextlyhq/blocks-engine";
 import { NODE_ID_ATTRIBUTE } from "@nextlyhq/blocks-react";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@nextlyhq/ui";
-import {
-  ArrowDown,
-  ArrowUp,
-  ClipboardCopy,
-  ClipboardPaste,
-  Component,
-  Copy,
-  CopyPlus,
-  CornerLeftUp,
-  Ellipsis,
-  FileText,
-  Group,
-  Heading,
-  LayoutTemplate,
-  Lock,
-  LockOpen,
-  Paintbrush,
-  PaintRoller,
-  Palette,
-  RefreshCw,
-  Scissors,
-  SquarePen,
-  Trash2,
-  Type,
-  Ungroup,
-  Unlink,
-  type LucideIcon,
-} from "lucide-react";
+import { Lock, LockOpen } from "lucide-react";
 import * as React from "react";
 
 import type { Rect } from "../geometry";
@@ -94,7 +64,6 @@ import {
   lockViewOf,
 } from "../inspector/inspector";
 import { layerLabel, pathTo } from "../panels/layers/layers";
-import { ReuseMark } from "../shared/block-icon";
 import { blockActionRunners } from "../shell/builder-commands";
 import {
   useBlockActionsContext,
@@ -105,29 +74,49 @@ import { lockRefusalWording } from "../store/lock-refusal";
 import { lockBlockingEdit } from "../store/locking";
 import { refusalAnnouncement } from "../store/move-refusal";
 
+import {
+  BarMenu,
+  BLOCK_BAR_NAME,
+  ICONS,
+  MORE_MENU_CLASS,
+  textMark,
+} from "./block-toolbar-menu";
 import { CANVAS_ROOT_CLASS, CHROME_ATTRIBUTE } from "./canvas";
 import { nodeAddressOf } from "./canvas-addressing";
 import { BLOCK_TOOLBAR_CLASS } from "./canvas-chrome";
 import { useCanvasFrame, type CanvasFrame } from "./canvas-frame-context";
 import { watchScreenBand } from "./canvas-geometry-watch";
 import { useTabPost } from "./canvas-tab-places";
-import { isHTMLElement } from "./dom-kind";
-import { FormatBar } from "./format-bar";
-import { formatBar, formatBarShown } from "./format-bar-state";
+import { isElement, isHTMLElement } from "./dom-kind";
+import {
+  backToWords,
+  FORMAT_BAR_WORDS,
+  focusBar,
+  FormatNotice,
+  leaveBar,
+  TextControls,
+  useFocusRequest,
+  useFormatBarState,
+  useTextActions,
+} from "./format-bar";
+import {
+  formatBar,
+  textToolbarPlace,
+  type FormatTarget,
+} from "./format-bar-state";
 import {
   canvasContentRect,
   canvasScroller,
   onScreenOf,
   overlaySpaceOf,
+  selectedWordsRect,
 } from "./geometry-dom";
 import { clearanceWith } from "./scroll-clearance";
 import { useSelectionActions } from "./selection-actions";
 import {
   TOOLBAR_GAP_PX,
   type ToolbarAction,
-  type ToolbarActionId,
   toolbarPlacement,
-  type ToolbarPlacement,
   type ToolbarScreen,
   unionRect,
 } from "./toolbar-actions";
@@ -136,8 +125,8 @@ import {
   useHoveredAgainstBar,
   useLookBeneath,
   withinSelection,
+  type BarPlacement,
 } from "./toolbar-beneath";
-import { isTurnIntoAction } from "./turn-into-verb";
 import { EDITING_ATTRIBUTE } from "./use-inline-text";
 
 /** A rectangle on screen as the top and bottom a toolbar keeps to. */
@@ -225,7 +214,7 @@ function fadedAside(
 function useScrollClearance(
   bar: React.RefObject<HTMLDivElement | null>,
   hidden: boolean,
-  placement: ToolbarPlacement | null,
+  placement: BarPlacement | null,
   canvasFrame: CanvasFrame
 ): void {
   const drawn = !hidden && placement !== null;
@@ -272,7 +261,7 @@ type BarLock =
   | { readonly kind: "around"; readonly id: string; readonly name: string };
 
 /** What a pinned lock says where the area it sits in gives no reason. */
-const HELD_REASON = "The area it sits in fixes this.";
+const HELD_REASON = "The part it sits in fixes this.";
 
 /**
  * What a placed component's Layers lock says: the lock refusal's own words
@@ -404,10 +393,8 @@ function writesText(event: KeyboardEvent): boolean {
  * the editing is the element being typed into losing its editing mark, so
  * that element is watched, and the watch moves with the typing.
  *
- * Words selected in that text count as typing while the format bar is drawn
- * for them: the bar sits over the block's first line, which is where those
- * words are. It comes back when the format bar goes, unless a key has been
- * typed since, and on the pointer moving, as after typing.
+ * Only for text the bar does not hold the buttons of: while it holds them it
+ * is drawn clear of the words (`textToolbarPlace`) and is not listening.
  */
 function listenForTyping(
   canvas: Document,
@@ -417,14 +404,9 @@ function listenForTyping(
 ): () => void {
   const documents = new Set([canvas, bar.ownerDocument]);
   let watched: { element: Element; observer: MutationObserver } | null = null;
-  // Whether the bar is aside for the format bar rather than for a key, so
-  // the format bar going brings it back only then: typing over selected
-  // words closes the format bar, and the bar stays aside for the typing.
-  let forWords = false;
   const back = (): void => {
     watched?.observer.disconnect();
     watched = null;
-    forWords = false;
     aside(false);
   };
   const watch = (typing: Element): void => {
@@ -451,36 +433,15 @@ function listenForTyping(
     if (root === undefined) return;
     const typing = typingIn(event.target, root, ids);
     if (typing === null) return;
-    forWords = false;
     aside(true);
     watch(typing);
   };
-  // The format bar drawn for words in the selected blocks' text, or gone.
-  const selected = (): void => {
-    const state = formatBar.get();
-    const root = overlaySpaceOf(bar, CANVAS_ROOT_CLASS)?.root;
-    const words =
-      root !== undefined && formatBarShown(state)
-        ? typingIn(state.target?.element ?? null, root, ids)
-        : null;
-    if (words !== null) {
-      forWords = true;
-      aside(true);
-      watch(words);
-    } else if (forWords) {
-      back();
-    }
-  };
-  const stopSelected = formatBar.subscribe(selected);
-  // Words already selected when the listening starts count as well.
-  selected();
   canvas.addEventListener("keydown", typed, true);
   canvas.addEventListener("beforeinput", typed, true);
   bar.addEventListener("focusin", back);
   for (const each of documents) each.addEventListener("pointermove", back);
   return () => {
     watched?.observer.disconnect();
-    stopSelected();
     canvas.removeEventListener("keydown", typed, true);
     canvas.removeEventListener("beforeinput", typed, true);
     bar.removeEventListener("focusin", back);
@@ -499,49 +460,58 @@ function typingIn(
 ): Element | null {
   if (!isHTMLElement(target) || !root.contains(target)) return null;
   const editing = target.closest(`[${EDITING_ATTRIBUTE}]`);
-  const owner = editing?.closest(`[${NODE_ID_ATTRIBUTE}]`);
-  // The canvas's address of the element: a component's text answers with
-  // its placement, which is what is selected.
-  const id = owner == null ? null : nodeAddressOf(owner);
-  return editing !== null && id !== null && selectedIds.includes(id)
+  return editing !== null && inSelectedBlock(editing, selectedIds)
     ? editing
     : null;
 }
 
-const ICONS: Record<ToolbarActionId, LucideIcon> = {
-  "select-parent": CornerLeftUp,
-  "move-up": ArrowUp,
-  "move-down": ArrowDown,
-  duplicate: Copy,
-  // The clipboard's own glyphs, as every editor's Edit menu draws them.
-  copy: ClipboardCopy,
-  cut: Scissors,
-  paste: ClipboardPaste,
-  // A brush picks a look up and puts it down, as a format painter does.
-  "copy-style": Paintbrush,
-  "paste-style": PaintRoller,
-  // The marks the Add panel draws for the three blocks, so a verb shows what
-  // the block becomes.
-  "turn-into-text": Type,
-  "turn-into-rich-text": FileText,
-  "turn-into-heading": Heading,
-  // A page outline rather than a bookmark or a star: what is stored is a piece
-  // of layout, and the same glyph names the Patterns tier in the insert panel.
-  "save-as-pattern": LayoutTemplate,
-  // A palette: what is saved is a look, which other blocks can wear.
-  "save-as-shared-style": Palette,
-  // A pen on a square, the editing glyph: the component opens to be edited.
-  "edit-component": SquarePen,
-  // The component mark: the selection becomes one.
-  "turn-into-component": Component,
-  "detach-component": Unlink,
-  "duplicate-component": CopyPlus,
-  "update-pattern": RefreshCw,
-  // The grouping marks: blocks gathered into one, and one let go.
-  "wrap-in-box": Group,
-  unwrap: Ungroup,
-  delete: Trash2,
-};
+/**
+ * Whether `element` is drawn by one of the selected blocks. The canvas's
+ * address of the block drawing it: a component's text answers with its
+ * placement, which is what is selected.
+ */
+function inSelectedBlock(
+  element: Element,
+  selectedIds: readonly string[]
+): boolean {
+  const owner = element.closest(`[${NODE_ID_ATTRIBUTE}]`);
+  const id = owner === null ? null : nodeAddressOf(owner);
+  return id !== null && selectedIds.includes(id);
+}
+
+/**
+ * The passage served to the text buttons, while it is in one of the selected
+ * blocks on this toolbar's canvas: the bar then holds its text buttons.
+ * Asked once the bar is drawn, as the canvas is found from it; `null` for a
+ * passage in any other block or canvas, or none.
+ */
+function useServedPassage(
+  bar: React.RefObject<HTMLDivElement | null>,
+  target: FormatTarget | null,
+  selectedIds: readonly string[],
+  canvasFrame: CanvasFrame,
+  drawn: boolean
+): FormatTarget | null {
+  const [served, setServed] = React.useState<FormatTarget | null>(null);
+  // Keyed on the ids, not the array, which a render may hand over afresh.
+  const selected = selectedIds.join("\n");
+  React.useLayoutEffect(() => {
+    const element = bar.current;
+    const root =
+      element === null || !drawn
+        ? undefined
+        : overlaySpaceOf(element, CANVAS_ROOT_CLASS)?.root;
+    setServed(
+      target !== null &&
+        root !== undefined &&
+        root.contains(target.element) &&
+        inSelectedBlock(target.element, selected.split("\n"))
+        ? target
+        : null
+    );
+  }, [bar, target, selected, canvasFrame, drawn]);
+  return served;
+}
 
 /**
  * The roving stop kept on the focused button when the bar gains or loses its
@@ -604,9 +574,11 @@ export function BlockToolbar({
       if (focusSlot.current === stop) focusSlot.current = null;
     };
   }, [focusSlot]);
-  const [placement, setPlacement] = React.useState<ToolbarPlacement | null>(
-    null
-  );
+  // Where the bar is drawn, with its size, so the paste notice drawn beside
+  // it can keep clear of it.
+  const [placement, setPlacement] = React.useState<
+    (BarPlacement & { readonly width: number; readonly height: number }) | null
+  >(null);
   // Where the bar is drawn, posted to the board the canvas's tabs are placed
   // by (`canvas-tab-places.ts`): a tab or badge on the selected block's top
   // edge, or a neighbour's, takes its next place rather than sit under the
@@ -630,10 +602,31 @@ export function BlockToolbar({
     () => actions.filter(action => action.inMenu === true),
     [actions]
   );
+  const canvasFrame = useCanvasFrame();
+
+  /*
+   * One bar while text is edited: while a passage in the selected block is
+   * open in the shared editor, the bar holds its text buttons (B, I, Link
+   * and the rest the passage is offered), and every one of the block's own
+   * actions goes under its ⋯. No second bar is drawn over the words, so the
+   * two never fight for room and neither covers the line being typed.
+   */
+  const textState = useFormatBarState();
+  const served = useServedPassage(
+    bar,
+    textState.target,
+    selectedIds,
+    canvasFrame,
+    !hidden && actions.length > 0
+  );
+  const text = useTextActions(served);
+  // The address field or the "Turn into" choices take the whole bar, as
+  // they took the text buttons' place before: one field to type in.
+  const textField = served !== null && (textState.linking || textState.turning);
   const { lock, lead, stops } = barStopsOf(
-    barLockOf(editor, selectedId, selectedIds),
-    buttons.length,
-    menu.length
+    textField ? undefined : barLockOf(editor, selectedId, selectedIds),
+    served === null ? buttons.length : textField ? 0 : text.actions.length,
+    served === null ? menu.length : textField ? 0 : actions.length
   );
 
   /*
@@ -668,7 +661,9 @@ export function BlockToolbar({
       return;
     }
     setActiveIndex(0);
-  }, [selectedId]);
+    // And when the bar starts or stops holding the text buttons: a stop kept
+    // from the block's actions would land on some other button.
+  }, [selectedId, served]);
   useStopFollowsFocus(bar, lead, stops, setActiveIndex);
   // Kept inside the bar when it loses a stop, as when Unlock leaves it with
   // the stop on its last button: an index past the end holds no tab stop,
@@ -725,7 +720,8 @@ export function BlockToolbar({
     // to prevent, and a bar measured one way against a block measured another
     // is a disagreement that only shows up at a scroll offset.
     const size = space.sizeOf(element);
-    const placed = toolbarPlacement(
+    const screen = screenBand(onScreenOf(space));
+    const anyway = toolbarPlacement(
       block,
       size,
       // The root's own box rather than its scroll extent. `scrollWidth` and
@@ -736,25 +732,42 @@ export function BlockToolbar({
       TOOLBAR_GAP_PX,
       // Kept to what is on screen: room above is room above on screen, and
       // a tall block scrolled past its top keeps its bar in view.
-      screenBand(onScreenOf(space)),
+      screen,
       // Each selected block, so the bar is kept to the screen sideways only
       // where one of them is on it.
       rects
     );
+    // Holding the text buttons, the bar keeps clear of the words being
+    // edited: the selected words, or the passage where nothing is selected.
+    const placed =
+      served === null
+        ? anyway
+        : textToolbarPlace(
+            anyway,
+            block,
+            space.place(selectedWordsRect(served.element, root)),
+            size,
+            screen,
+            TOOLBAR_GAP_PX
+          );
     postBox(root, {
       tabs: [],
       taken: [{ x: placed.x, y: placed.y, ...size }],
     });
-    setPlacement(placed);
-  }, [selectedId, selectedIds, postBox]);
+    setPlacement({ ...placed, ...size });
+  }, [selectedId, selectedIds, postBox, served]);
 
   /*
    * The frame's reading as well — its scale, page and viewport: a zoom moves
    * every block on screen while nothing inside the frame changes size, and a
    * page that has just loaded into the frame is a root the bar has not
    * measured against.
+   *
+   * And, while the bar holds the text buttons, what is selected in the words
+   * and whether the address field or the choices are open: the words move
+   * as the selection does, and the field changes the bar's size.
    */
-  const canvasFrame = useCanvasFrame();
+  const textMoves = served === null ? null : textState;
   React.useLayoutEffect(() => {
     // Hidden, the bar is not drawn, so no tab keeps clear of it.
     if (hidden) {
@@ -762,7 +775,7 @@ export function BlockToolbar({
       return;
     }
     measure();
-  }, [measure, hidden, document, actions, canvasFrame, postBox]);
+  }, [measure, hidden, document, actions, canvasFrame, postBox, textMoves]);
 
   /*
    * Re-measure when the block changes size for a reason no render reports — an
@@ -840,9 +853,11 @@ export function BlockToolbar({
   );
 
   useScrollClearance(bar, hidden, placement, canvasFrame);
+  // Not while the bar holds the text buttons: it is then drawn clear of the
+  // words, and stepping aside would take the buttons away mid-word.
   const typingAside = useTypingAside(
     bar,
-    placement?.side === "inside",
+    placement?.side === "inside" && served === null,
     selectedIds,
     canvasFrame,
     !hidden && actions.length > 0
@@ -885,8 +900,38 @@ export function BlockToolbar({
     if (isHTMLElement(target)) target.focus();
   }, []);
 
+  /*
+   * Alt+F10 from the words asks for the text buttons (`formatBar
+   * .requestFocus`): answered once the bar holds them and is placed, at its
+   * tab stop. Asked while it holds none (the words are in a block that is not
+   * selected), the request is let go rather than answered later.
+   */
+  const wanted = useFocusRequest(textState.focusRequest);
+  React.useEffect(() => {
+    if (!wanted.asked) return;
+    if (served !== null && placement === null) return;
+    wanted.done();
+    if (served !== null) focusBar(bar.current);
+  }, [wanted, served, placement]);
+
   const onKeyDown = React.useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>) => {
+      // The address field and the "Turn into" choices take their own keys.
+      if (textField) return;
+      // Escape on the text buttons goes back to the words, as it does in
+      // every toolbar the builder draws over text. Only from the bar's own
+      // buttons: Escape in its ⋯ menu closes the menu.
+      if (
+        served !== null &&
+        event.key === "Escape" &&
+        isElement(event.target) &&
+        bar.current?.contains(event.target) === true
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        backToWords(served);
+        return;
+      }
       const count = stops;
       if (count === 0) return;
       // Wrapping, which the toolbar pattern lists as the common choice: the bar
@@ -907,7 +952,7 @@ export function BlockToolbar({
       // every shortcut the shell binds to reach their own handlers.
       event.preventDefault();
     },
-    [stops, stop, focusAt]
+    [stops, stop, focusAt, served, textField]
   );
 
   /*
@@ -936,6 +981,13 @@ export function BlockToolbar({
   // verb than the palette and the context menu, which is the drift the
   // exhaustiveness was added to prevent, one level up.
   const perform = React.useMemo(() => blockActionRunners(verbs), [verbs]);
+  // The runners of the render last drawn, for a verb run once the words are
+  // written (`runAfterEdit`): verbs that hold their render's page would
+  // otherwise act on the page from before the words.
+  const latestPerform = React.useRef(perform);
+  React.useLayoutEffect(() => {
+    latestPerform.current = perform;
+  }, [perform]);
 
   const run = React.useCallback(
     (action: ToolbarAction) => {
@@ -944,13 +996,55 @@ export function BlockToolbar({
     [perform]
   );
 
-  if (hidden) return null;
   /*
-   * The format bar for words being edited is drawn beside this bar, in the
-   * same layer, so the two are placed knowing of each other and never cover
-   * each other; it draws nothing while no passage it serves is open.
+   * A block action chosen under the ⋯ while text is edited: the words are
+   * written first, as leaving them does, and the action runs once that has
+   * been drawn, so it acts on the page holding the words rather than on the
+   * one from before them: the runners are read when it runs, from the render
+   * that drew that page, not from the one the choice was made in. Words that
+   * could not be written keep the edit open, and then nothing runs.
    */
-  if (actions.length === 0) return <FormatBar />;
+  const runAfterEdit = React.useCallback(
+    (action: ToolbarAction) => {
+      if (served === null) return;
+      formatBar.setHoldsFocus(false);
+      served.finish();
+      const view = bar.current?.ownerDocument.defaultView ?? window;
+      view.setTimeout(() => {
+        if (formatBar.get().target === served) return;
+        latestPerform.current[action.id]();
+      }, 0);
+    },
+    [served]
+  );
+
+  /*
+   * The focus leaving the bar while it holds the text buttons: to the bar's
+   * own ⋯ menu, drawn in a layer of its own, is still editing; anywhere else
+   * is leaving, as leaving the words is (`leaveBar`).
+   */
+  const inBar = React.useCallback((next: EventTarget | null): boolean => {
+    if (!isElement(next)) return false;
+    return (
+      bar.current?.contains(next) === true ||
+      next.closest(`.${MORE_MENU_CLASS}`) !== null
+    );
+  }, []);
+  const onTextBlur = React.useCallback(
+    (event: React.FocusEvent<HTMLDivElement>) => {
+      if (served === null || inBar(event.relatedTarget)) return;
+      const element = bar.current;
+      leaveBar(served, event.relatedTarget, () =>
+        inBar(element?.ownerDocument.activeElement ?? null)
+      );
+    },
+    [served, inBar]
+  );
+
+  if (hidden) return null;
+  // The notice a paste that lost formatting leaves under the words is drawn
+  // in the same layer, whether or not the bar is.
+  if (actions.length === 0) return <FormatNotice />;
 
   // Faded while the pointer is over another block: the bar sits over the
   // block above the selection, which would otherwise be covered while the
@@ -965,7 +1059,7 @@ export function BlockToolbar({
 
   return (
     <>
-      <FormatBar />
+      <FormatNotice clearOf={served === null ? null : placement} />
       <div
         ref={bar}
         className={BLOCK_TOOLBAR_CLASS}
@@ -974,8 +1068,10 @@ export function BlockToolbar({
         {...{ [CHROME_ATTRIBUTE]: "" }}
         role="toolbar"
         aria-orientation="horizontal"
-        aria-label="Block actions"
+        // Named for what it holds: the text buttons while words are edited.
+        aria-label={served === null ? BLOCK_BAR_NAME : FORMAT_BAR_WORDS.bar}
         data-side={placement?.side}
+        {...textMark(served !== null)}
         {...faded}
         {...typingMark(typingAside)}
         // Kept out of sight rather than unmounted until the first measurement.
@@ -994,6 +1090,12 @@ export function BlockToolbar({
               } as React.CSSProperties)
         }
         onKeyDown={onKeyDown}
+        // While it holds the text buttons, focus in the bar is still editing
+        // the words, so their blur does not finish the edit.
+        onFocus={
+          served === null ? undefined : () => formatBar.setHoldsFocus(true)
+        }
+        onBlur={served === null ? undefined : onTextBlur}
         // A block the bar covers whole is reached by coming onto the bar from
         // anywhere but the selection (`toolbar-beneath`).
         onPointerEnter={lookBeneath}
@@ -1005,89 +1107,106 @@ export function BlockToolbar({
           onUnlock={unlock}
           onSelect={selectHolder}
         />
-        {buttons.map((action, index) => {
-          const Icon = ICONS[action.id];
-          const describedBy =
-            action.reason === undefined
-              ? undefined
-              : `nx-toolbar-reason-${action.id}`;
-          // What the verb makes, a copy or a linked component, said after
-          // its name in the tooltip and to a screen reader, where a button
-          // has no room for its mark.
-          const family =
-            action.family === undefined
-              ? undefined
-              : REUSE_FAMILY_WORDS[action.family];
-          const familyId =
-            family === undefined ? undefined : `nx-toolbar-family-${action.id}`;
-          return (
-            <button
-              key={action.id}
-              type="button"
-              className="nx-block-toolbar__button"
-              // The name is the verb alone. Voice control activates a control by
-              // its name, so folding the reason into it would make "click delete"
-              // stop matching the button called Delete.
-              aria-label={action.label}
-              aria-disabled={action.enabled ? undefined : true}
-              aria-describedby={
-                [describedBy, familyId]
-                  .filter(id => id !== undefined)
-                  .join(" ") || undefined
-              }
-              /*
-               * The description twice over: `title` for a pointer, and a hidden
-               * span for anything that reads the accessible description. `title`
-               * alone never reaches a keyboard author, who is exactly the person
-               * the reason is for.
-               *
-               * No keystroke hint here yet. A binding spelled `mod` resolves to
-               * Command on Apple platforms and Control everywhere else, so any
-               * fixed string is wrong on one of them and "Ctrl+D" on a Mac
-               * teaches a keystroke that does nothing.
-               *
-               * That is answerable now — `detectApplePlatform` is on
-               * `@nextlyhq/ui`'s public entry, and `key-hint.ts` spells a binding
-               * for the platform in hand. What is missing is the other half: the
-               * bar knows an action id, and the id alone does not say which
-               * binding runs it. The moves come from one table and the rest from
-               * the keystroke registrations, so a hint here needs those joined
-               * without writing a third list that can disagree with both.
-               */
-              title={
-                action.reason ??
-                (family === undefined
-                  ? action.label
-                  : `${action.label} · ${family}`)
-              }
-              tabIndex={lead + index === stop ? 0 : -1}
-              onFocus={() => setActiveIndex(lead + index)}
-              onClick={() => run(action)}
-            >
-              <Icon size={16} aria-hidden="true" />
-              {describedBy === undefined ? null : (
-                <span id={describedBy} className="nx-sr-only">
-                  {action.reason}
-                </span>
-              )}
-              {familyId === undefined ? null : (
-                <span id={familyId} className="nx-sr-only">
-                  {family}
-                </span>
-              )}
-            </button>
-          );
-        })}
-        {menu.length === 0 ? null : (
-          <MoreMenu
-            editor={editor}
-            actions={menu}
-            index={lead + buttons.length}
-            activeIndex={stop}
-            onFocus={setActiveIndex}
-            run={run}
+        {served !== null ? (
+          <TextControls
+            state={textState}
+            target={served}
+            text={text}
+            stopAt={index => ({
+              tabbable: lead + index === stop,
+              onFocusHere: () => setActiveIndex(lead + index),
+            })}
           />
+        ) : (
+          buttons.map((action, index) => {
+            const Icon = ICONS[action.id];
+            const describedBy =
+              action.reason === undefined
+                ? undefined
+                : `nx-toolbar-reason-${action.id}`;
+            // What the verb makes, a copy or a linked component, said after
+            // its name in the tooltip and to a screen reader, where a button
+            // has no room for its mark.
+            const family =
+              action.family === undefined
+                ? undefined
+                : REUSE_FAMILY_WORDS[action.family];
+            const familyId =
+              family === undefined
+                ? undefined
+                : `nx-toolbar-family-${action.id}`;
+            return (
+              <button
+                key={action.id}
+                type="button"
+                className="nx-block-toolbar__button"
+                // The name is the verb alone. Voice control activates a control by
+                // its name, so folding the reason into it would make "click delete"
+                // stop matching the button called Delete.
+                aria-label={action.label}
+                aria-disabled={action.enabled ? undefined : true}
+                aria-describedby={
+                  [describedBy, familyId]
+                    .filter(id => id !== undefined)
+                    .join(" ") || undefined
+                }
+                /*
+                 * The description twice over: `title` for a pointer, and a hidden
+                 * span for anything that reads the accessible description. `title`
+                 * alone never reaches a keyboard author, who is exactly the person
+                 * the reason is for.
+                 *
+                 * No keystroke hint here yet. A binding spelled `mod` resolves to
+                 * Command on Apple platforms and Control everywhere else, so any
+                 * fixed string is wrong on one of them and "Ctrl+D" on a Mac
+                 * teaches a keystroke that does nothing.
+                 *
+                 * That is answerable now — `detectApplePlatform` is on
+                 * `@nextlyhq/ui`'s public entry, and `key-hint.ts` spells a binding
+                 * for the platform in hand. What is missing is the other half: the
+                 * bar knows an action id, and the id alone does not say which
+                 * binding runs it. The moves come from one table and the rest from
+                 * the keystroke registrations, so a hint here needs those joined
+                 * without writing a third list that can disagree with both.
+                 */
+                title={
+                  action.reason ??
+                  (family === undefined
+                    ? action.label
+                    : `${action.label} · ${family}`)
+                }
+                tabIndex={lead + index === stop ? 0 : -1}
+                onFocus={() => setActiveIndex(lead + index)}
+                onClick={() => run(action)}
+              >
+                <Icon size={16} aria-hidden="true" />
+                {describedBy === undefined ? null : (
+                  <span id={describedBy} className="nx-sr-only">
+                    {action.reason}
+                  </span>
+                )}
+                {familyId === undefined ? null : (
+                  <span id={familyId} className="nx-sr-only">
+                    {family}
+                  </span>
+                )}
+              </button>
+            );
+          })
         )}
+        <BarMenu
+          editor={editor}
+          text={served === null ? null : text}
+          textField={textField}
+          actions={actions}
+          menu={menu}
+          index={
+            lead + (served === null ? buttons.length : text.actions.length)
+          }
+          activeIndex={stop}
+          onFocus={setActiveIndex}
+          run={served === null ? run : runAfterEdit}
+        />
       </div>
     </>
   );
@@ -1166,127 +1285,5 @@ function BarLockControl({
         Select it
       </button>
     </span>
-  );
-}
-
-/**
- * The bar's last stop: the verbs kept behind "More", each with its reason
- * when it may not run. The reason is visible text, as in the context menu,
- * since a disabled menu item takes no focus and a tooltip would reach nobody.
- *
- * `actions` are the bar's, which ask the locks nothing; the items are drawn
- * from the same verbs with the locks asked, once the menu opens.
- */
-function MoreMenu({
-  editor,
-  actions,
-  index,
-  activeIndex,
-  onFocus,
-  run,
-}: {
-  editor: EditorState;
-  actions: readonly ToolbarAction[];
-  index: number;
-  activeIndex: number;
-  onFocus: (index: number) => void;
-  run: (action: ToolbarAction) => void;
-}): React.JSX.Element {
-  return (
-    // Not modal, as the block's other menus: a modal menu marks the editor
-    // around it aria-hidden while its controls stay focusable.
-    <DropdownMenu modal={false}>
-      <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          className="nx-block-toolbar__button"
-          aria-label="More actions"
-          title="More actions"
-          tabIndex={index === activeIndex ? 0 : -1}
-          onFocus={() => onFocus(index)}
-        >
-          <Ellipsis size={16} aria-hidden="true" />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="start"
-        className="nx-block-toolbar__menu"
-        // Chrome, so a press inside is not read as a click on the page.
-        {...{ [CHROME_ATTRIBUTE]: "" }}
-      >
-        <MoreMenuItems editor={editor} shown={actions} run={run} />
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
-/**
- * The "More" menu's items, drawn only while it is open: each of the bar's
- * menu verbs as the locks answer it, so a lock is asked when the author can
- * act on its answer and not on every selection.
- */
-function MoreMenuItems({
-  editor,
-  shown,
-  run,
-}: {
-  editor: EditorState;
-  shown: readonly ToolbarAction[];
-  run: (action: ToolbarAction) => void;
-}): React.JSX.Element {
-  const asked = useSelectionActions(editor, true);
-  const items = React.useMemo(
-    () => asked.filter(action => shown.some(each => each.id === action.id)),
-    [asked, shown]
-  );
-  const familyId = React.useId();
-  return (
-    <>
-      {items.map((action, index) => {
-        const Icon = ICONS[action.id];
-        // "Turn into" Text, Rich text or Heading, drawn as a group of their
-        // own so they read apart from "Turn into component…".
-        const after = items[index - 1];
-        const parted =
-          after !== undefined &&
-          isTurnIntoAction(after.id) !== isTurnIntoAction(action.id);
-        const said = action.reason ?? action.note;
-        return (
-          <React.Fragment key={action.id}>
-            {parted ? <DropdownMenuSeparator /> : null}
-            <DropdownMenuItem
-              disabled={!action.enabled}
-              className="nx-block-toolbar__menu-item"
-              onSelect={() => run(action)}
-              // What the verb makes, said after its name.
-              aria-describedby={
-                action.family === undefined
-                  ? undefined
-                  : `${familyId}-${action.id}`
-              }
-            >
-              <Icon size={16} aria-hidden="true" />
-              <span className="nx-block-toolbar__menu-text">
-                <span>{action.label}</span>
-                {said === undefined ? null : (
-                  <span className="nx-block-toolbar__menu-reason">{said}</span>
-                )}
-              </span>
-              {action.family === undefined ? null : (
-                <span
-                  aria-hidden="true"
-                  className="nx-block-toolbar__menu-mark"
-                >
-                  <ReuseMark
-                    family={action.family}
-                    id={`${familyId}-${action.id}`}
-                  />
-                </span>
-              )}
-            </DropdownMenuItem>
-          </React.Fragment>
-        );
-      })}
-    </>
   );
 }
