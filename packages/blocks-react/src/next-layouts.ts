@@ -19,6 +19,7 @@ import {
   layoutRelationId,
   PAGE_PARTS,
   pagePartChoices,
+  partComponentIds,
   regionsOf,
   resolvePageParts,
   sitePartDefaults,
@@ -236,24 +237,6 @@ const NO_DEFAULTS: Readonly<Record<PagePart, PartDefault>> = {
   footer: null,
 };
 
-/** Every component a page or the site names on its own, to ask about. */
-function namedComponents(
-  choices: Readonly<Record<PagePart, PartChoice>>,
-  defaults: Readonly<Record<PagePart, PartDefault>>
-): string[] {
-  const ids = new Set<string>();
-  for (const part of PAGE_PARTS) {
-    for (const named of [choices[part], defaults[part]]) {
-      // A Layout's part is drawn as the Layout draws it, so it is never asked
-      // about again.
-      if (named?.kind === "component" && named.set === undefined) {
-        ids.add(named.id);
-      }
-    }
-  }
-  return [...ids];
-}
-
 /** Whether any part still waits on a site default it could not find. */
 function wantsDefault(
   parts: Readonly<Record<PagePart, PartResolution>>
@@ -400,7 +383,7 @@ export async function regionsFor(
         })();
     return pagePartChoices(pageParts(entry, provider), set);
   };
-  await readPublished(namedComponents(choices(), NO_DEFAULTS));
+  await readPublished(partComponentIds(choices(), NO_DEFAULTS));
   const alone = resolve(NO_DEFAULTS);
   if (!wantsDefault(alone)) return regionsFrom(alone);
 
@@ -410,16 +393,30 @@ export async function regionsFor(
   ): Promise<Record<PagePart, PartResolution>> => {
     const stored = site?.parts ?? {};
     const layout = site?.layout ?? null;
-    const unchosen = PAGE_PARTS.some(
-      part => !chose(sitePartDefaults(stored, null)[part])
+    // The site's own choices first, with no Layout: whether the components
+    // they and the page name are there decides which parts still wait on the
+    // default Layout. A Layout's parts are never asked about, so reading it
+    // afterwards adds nothing to this read.
+    const own = sitePartDefaults(stored, null);
+    await readPublished(partComponentIds(choices(), own), options);
+    const before = resolve(own);
+    // The default Layout answers only a part the site left to it and that
+    // still has no answer: a page drawing its own published header does not
+    // spend a read on the Layout's header. The bounded re-read below reads it
+    // for every part the site left to it, as it re-reads everything it relies
+    // on, so the page's own Layout, when it is also the default, follows that
+    // answer too.
+    const waiting = PAGE_PARTS.some(part =>
+      options === undefined
+        ? own[part] === null &&
+          before[part].kind === "none" &&
+          before[part].reason === "no-default"
+        : !chose(own[part])
     );
-    if (layout !== null && unchosen) {
-      if (options === undefined) await read(layout);
-      else await fetchRow(layout, options);
-    }
-    const defaults = sitePartDefaults(stored, publishedSet(layout));
-    await readPublished(namedComponents(choices(), defaults), options);
-    return resolve(defaults);
+    if (layout === null || !waiting) return before;
+    if (options === undefined) await read(layout);
+    else await fetchRow(layout, options);
+    return resolve(sitePartDefaults(stored, publishedSet(layout)));
   };
 
   const answer = await withDefault(await readDefaults(args));

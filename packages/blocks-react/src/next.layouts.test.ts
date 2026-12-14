@@ -873,6 +873,32 @@ describe("a page that chooses its header and its footer separately", () => {
     expect(tags).toContain(entryIdTag("components", "promo-header"));
   });
 
+  it("reads no default Layout for a part the page already draws, only for one still waiting on it", async () => {
+    // The page draws its own published header and the site chose its footer,
+    // so neither part is drawn from the default Layout: reading it would only
+    // spend the page's query allowance.
+    const both = await render(
+      { page: { content: PAGE_BODY, header: "promo-header" } },
+      { parts: { defaultFooter: "new-footer" } }
+    );
+    expect(headerOf(both.html)).toContain("Promo header");
+    expect(footerOf(both.html)).toContain("New footer");
+    expect(layoutReads(both.calls)).toEqual([]);
+
+    // Control: the page's header is a draft, so the header falls back to the
+    // site's default, which the site left to its default Layout.
+    const fallsBack = await render(
+      {
+        page: { content: PAGE_BODY, header: "promo-header" },
+        draftOnly: ["promo-header"],
+      },
+      { parts: { defaultFooter: "new-footer" } }
+    );
+    expect(headerOf(fallsBack.html)).toContain("Main header");
+    expect(footerOf(fallsBack.html)).toContain("New footer");
+    expect(layoutReads(fallsBack.calls)).not.toEqual([]);
+  });
+
   it("reads no part off an entry for a provider that names no part fields", async () => {
     // A collection of someone else's may mean something else by these common
     // names (a `header` image, a `noFooter` checkbox of its own): unnamed,
