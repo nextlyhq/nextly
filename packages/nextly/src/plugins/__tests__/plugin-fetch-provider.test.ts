@@ -255,8 +255,14 @@ describe("the time limit the manifest declares", () => {
   it("is refused when it is out of bounds, however the manifest arrived", () => {
     // The start refuses this first; a definition reaching ctx.fetch by
     // another path is held to the same bound rather than trusted.
-    expect(() =>
-      createPluginFetchFor(timed({ timeoutSeconds: 3_600 }))
-    ).toThrow(NextlyError);
+    let reason: unknown;
+    try {
+      createPluginFetchFor(timed({ timeoutSeconds: 3_600 }));
+    } catch (error) {
+      reason = NextlyError.is(error)
+        ? (error.logContext as { reason?: string }).reason
+        : error;
+    }
+    expect(reason).toBe("outbound-timeout-invalid");
   });
 });

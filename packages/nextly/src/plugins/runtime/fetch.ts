@@ -30,6 +30,7 @@ import {
   type AddressVerdict,
   type PrivateHostEntry,
 } from "./address-rules";
+import { DEFAULT_TIMEOUT_SECONDS } from "./outbound-timeout";
 import type { SendArgs } from "./transport";
 
 /**
@@ -47,31 +48,6 @@ const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 3;
 /** A response body larger than this is refused rather than buffered. */
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
-/**
- * How long one request may take, redirects included, when the manifest
- * declares no `capabilities.net.timeoutSeconds`.
- */
-export const DEFAULT_TIMEOUT_SECONDS = 30;
-/**
- * The longest limit a manifest may declare. A request held this long holds a
- * worker for as long, so a reviewer reading the manifest can count on a bound
- * rather than on whatever the plugin chose.
- */
-export const MAX_TIMEOUT_SECONDS = 300;
-
-/**
- * Whether `value` is a limit a manifest may declare: a whole number of seconds
- * from 1 to {@link MAX_TIMEOUT_SECONDS}. The one reading of the rule, which
- * the start's manifest check and the provider building `ctx.fetch` both ask.
- */
-export function isOutboundTimeout(value: unknown): value is number {
-  return (
-    typeof value === "number" &&
-    Number.isInteger(value) &&
-    value >= 1 &&
-    value <= MAX_TIMEOUT_SECONDS
-  );
-}
 /**
  * Request headers that do not survive a hop to another origin.
  *

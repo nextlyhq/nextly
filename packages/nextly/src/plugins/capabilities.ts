@@ -40,7 +40,11 @@ import {
 import type { PluginDefinition } from "./plugin-context";
 import { resolutionError } from "./resolution-error";
 import { outboundEntry } from "./runtime/address-rules";
-import { isOutboundTimeout, MAX_TIMEOUT_SECONDS } from "./runtime/fetch";
+import {
+  describedTimeout,
+  isOutboundTimeout,
+  MAX_TIMEOUT_SECONDS,
+} from "./runtime/outbound-timeout";
 import { isValidRange, satisfiesRange } from "./semver-range";
 
 /**
@@ -191,8 +195,7 @@ function assertOutboundTimeout(plugin: PluginDefinition): void {
     );
   }
   if (isOutboundTimeout(declared)) return;
-  const shown =
-    typeof declared === "string" ? `"${declared}"` : String(declared);
+  const shown = describedTimeout(declared);
   throw resolutionError(
     "invalid-outbound-timeout",
     `Plugin "${plugin.name}" declares capabilities.net.timeoutSeconds ${shown}; it must be a whole number of seconds from 1 to ${MAX_TIMEOUT_SECONDS}.`,

@@ -161,6 +161,50 @@ describe("collectPluginInfo", () => {
     ).toBeUndefined();
   });
 
+  it("claims no time limit for a plugin that names no hosts, unless it declares one", () => {
+    const named = (name: string, net: unknown) =>
+      ({
+        name,
+        version: "1.0.0",
+        nextly: "*",
+        capabilities: { net },
+      }) as unknown as PluginDefinition;
+    const infos = collectPluginInfo(
+      cfg(),
+      [
+        named("@acme/no-hosts", { outbound: [] }),
+        named("@acme/no-hosts-timed", { outbound: [], timeoutSeconds: 60 }),
+      ],
+      { coreVersion: "1.0.0", consent: NO_PLUGIN_CONSENT }
+    );
+    expect(
+      findPluginInfo(infos, "@acme/no-hosts")!.manifest.timeoutSeconds
+    ).toBeUndefined();
+    expect(
+      findPluginInfo(infos, "@acme/no-hosts-timed")!.manifest.timeoutSeconds
+    ).toBe(60);
+  });
+
+  it("summarises a disabled plugin whose net is null without throwing", () => {
+    // The start does not check a disabled plugin's manifest, so the summary
+    // reads whatever it holds.
+    const disabled = {
+      name: "@acme/off",
+      version: "1.0.0",
+      nextly: "*",
+      enabled: false,
+      capabilities: { net: null },
+    } as unknown as PluginDefinition;
+    const infos = collectPluginInfo(cfg(), [disabled], {
+      coreVersion: "1.0.0",
+      consent: NO_PLUGIN_CONSENT,
+    });
+    expect(findPluginInfo(infos, "@acme/off")!.manifest).toMatchObject({
+      outbound: [],
+      timeoutSeconds: undefined,
+    });
+  });
+
   it("reports a determineUser plugin as a login finisher", () => {
     // The consent makes a determineUser hook login-capable: once the app
     // lists the plugin it can finish logins, so the operator's summary must

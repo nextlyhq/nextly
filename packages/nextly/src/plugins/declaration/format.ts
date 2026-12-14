@@ -34,7 +34,7 @@
  */
 import { z } from "zod";
 
-import { MAX_TIMEOUT_SECONDS } from "../runtime/fetch";
+import { MAX_TIMEOUT_SECONDS } from "../runtime/outbound-timeout";
 import { isValidRange } from "../semver-range";
 
 import { PLUGIN_PACKAGE_DECLARATION_FORMAT } from "./format-version";

@@ -17,11 +17,11 @@ import {
   withoutUserinfo,
   type PrivateHostEntry,
 } from "./runtime/address-rules";
+import { createPluginFetch, type ResolvedAddress } from "./runtime/fetch";
 import {
-  createPluginFetch,
+  describedTimeout,
   isOutboundTimeout,
-  type ResolvedAddress,
-} from "./runtime/fetch";
+} from "./runtime/outbound-timeout";
 import { sendVetted } from "./runtime/transport";
 
 /** Resolver errors that mean the name has no address, not that asking failed. */
@@ -116,7 +116,7 @@ function declaredTimeoutSeconds(plugin: PluginDefinition): number | undefined {
     logContext: {
       reason: "outbound-timeout-invalid",
       plugin: plugin.name,
-      timeoutSeconds: declared,
+      timeoutSeconds: describedTimeout(declared),
     },
   });
 }

@@ -164,6 +164,20 @@ describe("renderPluginInfo (D48)", () => {
   });
 });
 
+describe("renderPluginInfo's outbound time limit", () => {
+  it("prints no limit for a plugin the summary gives none", () => {
+    const logger = {
+      header: vi.fn(),
+      keyValue: vi.fn(),
+      item: vi.fn(),
+      info: vi.fn(),
+    };
+    renderPluginInfo(info(), logger);
+    const kv = Object.fromEntries(logger.keyValue.mock.calls);
+    expect(kv).not.toHaveProperty("outbound time limit");
+  });
+});
+
 describe("installTarget", () => {
   it("installs the named plugin", () => {
     expect(installTarget("@acme/fx", false)).toEqual({ name: "@acme/fx" });

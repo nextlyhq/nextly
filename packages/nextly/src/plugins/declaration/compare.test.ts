@@ -311,6 +311,29 @@ describe("comparing a declaration with the plugin's definition", () => {
     ).toEqual([]);
   });
 
+  it("says a definition with no net has no outbound access, rather than a limit", () => {
+    const noNet = definition({ capabilities: { secrets: ["apiKey"] } });
+    expect(
+      comparePluginPackageDeclaration(
+        declaration({ access: { secrets: ["apiKey"], timeoutSeconds: 120 } }),
+        noNet
+      )
+    ).toEqual([
+      {
+        kind: "access",
+        message:
+          "The declaration's access gives each outbound request 120 seconds, and the plugin's definition has no outbound access (capabilities.net).",
+      },
+    ]);
+    // The control: neither side names a limit, so there is nothing to claim.
+    expect(
+      comparePluginPackageDeclaration(
+        declaration({ access: { secrets: ["apiKey"] } }),
+        noNet
+      )
+    ).toEqual([]);
+  });
+
   it("names a range for a plugin it works with that differs", () => {
     expect(
       comparePluginPackageDeclaration(

@@ -88,6 +88,9 @@ describe("validateCapabilities", () => {
     [-5, "negative"],
     [1.5, "not a whole number"],
     [Number.NaN, "not a number at all"],
+    [Number.POSITIVE_INFINITY, "infinite"],
+    [-0, "negative zero"],
+    [null, "null"],
     ["60", "a string"],
   ])("refuses the outbound time limit %s (%s)", timeoutSeconds => {
     expect(
@@ -102,6 +105,47 @@ describe("validateCapabilities", () => {
       )
     ).toBe("invalid-outbound-timeout");
   });
+
+  it.each<[string, unknown, string]>([
+    ["a bigint", 120n, "as a bigint"],
+    ["a boxed number", new Number(120), "as an object"],
+    ["an array", [120], "as an array"],
+    [
+      "an object whose toString throws",
+      {
+        toString() {
+          throw new Error("not readable");
+        },
+      },
+      "as an object",
+    ],
+    ["a string with a separator in it", "60; 1", "as a string"],
+  ])(
+    "refuses %s by naming its kind, never reading it as a number",
+    (_, timeoutSeconds, named) => {
+      let error: unknown;
+      try {
+        validateCapabilities([
+          plugin({
+            capabilities: {
+              net: { outbound: ["api.example.com"], timeoutSeconds },
+            },
+          } as never),
+        ]);
+      } catch (caught) {
+        error = caught;
+      }
+      expect(NextlyError.is(error)).toBe(true);
+      const refusal = error as NextlyError;
+      expect((refusal.logContext as { reason?: string }).reason).toBe(
+        "invalid-outbound-timeout"
+      );
+      // One "; ", which the CLI reads as the line between what and why.
+      expect(refusal.logMessage).toBe(
+        `Plugin "@test/p" declares capabilities.net.timeoutSeconds ${named}; it must be a whole number of seconds from 1 to 300.`
+      );
+    }
+  );
 
   it.each([[1], [120], [300]])(
     "accepts the outbound time limit %s",
