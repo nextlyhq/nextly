@@ -39,6 +39,7 @@
     "check:docs-compile": "node scripts/check-docs-compile.mjs",
     "check:doc-samples": "node scripts/check-doc-samples.mjs",
     "check:telemetry-docs": "node scripts/check-telemetry-docs.mjs",
+    "check:archive-schemas": "node scripts/check-archive-schemas.mjs",
     "docs:fix": "node scripts/check-docs-claims.mjs --fix",
     "check:repo-metadata": "node scripts/check-repo-metadata.mjs",
     "check:context7-index": "node scripts/check-context7-index.mjs",

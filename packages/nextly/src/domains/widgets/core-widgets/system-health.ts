@@ -31,6 +31,8 @@
  */
 
 import { NextlyError } from "../../../errors/nextly-error";
+import type { SearchDefault } from "../../environments/defaults";
+import type { SiteEnvironment } from "../../environments/environments";
 import type { HeldReasonView } from "../../environments/held/reason";
 import type {
   DatabaseHealth,
@@ -71,6 +73,16 @@ export interface SystemHealthData {
    * @experimental
    */
   held: { held: false } | { held: true; reason: HeldReasonView } | null;
+  /**
+   * What search engines are told on this site, by its environment: the
+   * environment and its search default, from the environment service. Null
+   * when it could not be read. Whether the site's Proxy sends it is read by
+   * the admin from the site's own home page, since only an answer the Proxy
+   * gives shows it.
+   *
+   * @experimental
+   */
+  search: { environment: SiteEnvironment; indexing: SearchDefault } | null;
   /** The database, its round trip, and whether its connection is encrypted. */
   database: DatabaseHealth;
   migrations: {
@@ -185,6 +197,7 @@ const HEALTHY: SystemHealthData = {
   latest: { status: "latest", version: "0.0.2-alpha.66" },
   environment: { production: true },
   held: { held: false },
+  search: { environment: "production", indexing: "normal" },
   database: {
     dialect: "postgresql",
     serverVersion: "17.2",
@@ -211,6 +224,7 @@ const WITH_PROBLEMS: SystemHealthData = {
   latest: { status: "unknown" },
   environment: { production: true },
   held: { held: false },
+  search: { environment: "production", indexing: "normal" },
   database: {
     dialect: "postgresql",
     serverVersion: "17.2",

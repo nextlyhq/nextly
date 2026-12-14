@@ -179,6 +179,9 @@ function withPlanAnswers(options: CreateNextlyOptions): CreateNextlyOptions {
     projectType:
       options.projectType ?? (answers.start && projectTypeFor(answers.start)),
     database: options.database ?? (answers.db && databaseTypeFor(answers.db)),
+    // Read for a new project and an existing app alike: either installs what
+    // the host needs.
+    host: options.host ?? answers.host,
     skills: options.skills ?? (answers.agents && answers.agents.length > 0),
   };
 }
@@ -526,6 +529,8 @@ export async function createNextly(
           ? options.databaseUrl
           : undefined),
       skills: plan.agents.length > 0,
+      // A plugin is asked nothing about hosting; its plan has no host.
+      host: plan.start === "plugin" ? undefined : plan.host,
       packageManager:
         guidedResult.chosen.packageManager ?? options.packageManager,
       git: plan.git,
@@ -866,6 +871,8 @@ export async function createNextly(
         // case where the target was non-empty.
         allowExistingTarget,
         nextlySource: source,
+        // Decides the hosting packages the new project's package.json declares.
+        host: options.host,
       });
 
       if (!installInCwd) cwd = targetDir;
@@ -1012,7 +1019,9 @@ export async function createNextly(
         source,
         isFreshProject,
         projectType,
-        options.packageManager !== undefined
+        options.packageManager !== undefined,
+        // An existing app gets the hosting packages added here.
+        options.host
       );
       s.stop("Dependencies installed");
       // What the install changed in the project's own settings files, said

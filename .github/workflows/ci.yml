@@ -350,6 +350,13 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm check:telemetry-docs
 
+      # The archive format's JSON Schemas are published under docs/data/archive-format/ and
+      # made from the zod schemas the code checks every .nextly file against. It reads them
+      # through tsx, so it needs no build and fits this job.
+      - name: Archive format schemas match the code
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm check:archive-schemas
+
       # Agent instructions name commands and files, and those rot silently as
       # scripts are renamed and files move. Measured when this landed: the
       # integration-test skill and rule both told the reader to start the test

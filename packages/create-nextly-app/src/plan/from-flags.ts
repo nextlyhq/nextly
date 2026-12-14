@@ -423,17 +423,22 @@ export function planDatabaseOf(database: DatabaseType): PlanDatabase {
 
 /**
  * The plan's answers a direct `createNextly` call gives in today's options:
- * the template, the database, and whether the coding agents' skills are
+ * the template, the host, the database, and whether the coding agents' skills are
  * added (which serve all three coding tools).
  *
  * @experimental
  */
 export function answersOfOptions(
-  options: Pick<CreateNextlyOptions, "projectType" | "database" | "skills">
+  options: Pick<
+    CreateNextlyOptions,
+    "projectType" | "database" | "skills" | "host"
+  >
 ): PlanAnswers {
-  const { projectType, database, skills } = options;
+  const { projectType, database, skills, host } = options;
   return definedOnly({
     start: projectType && (projectType === "plugin" ? "plugin" : "blank"),
+    // A direct call that names the host is not asked it again.
+    host,
     db: database && planDatabaseOf(database),
     agents: skills === undefined ? undefined : skills ? CODING_TOOLS : [],
   });
