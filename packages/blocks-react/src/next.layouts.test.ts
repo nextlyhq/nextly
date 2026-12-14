@@ -1110,6 +1110,28 @@ describe("a page with no usable default", () => {
     expect(warn).toHaveBeenCalled();
   });
 
+  it("draws no footer from the page's own Layout once a bounded read no longer finds it", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    // The page names "main", which is also the site's default; its own header
+    // and the site's are not published, so the bounded reads run and re-read
+    // "main" as the default.
+    const site = (goneAfterFirstRead: readonly string[]) => ({
+      page: { content: PAGE_BODY, layout: "main", header: "promo-header" },
+      draftOnly: ["promo-header"],
+      goneAfterFirstRead,
+    });
+    const options = { parts: { defaultHeader: "promo-header" } };
+    await withRelease(false, async () => {
+      // Control: still found, so the page's Layout keeps drawing its footer.
+      const kept = await render(site([]), options);
+      expect(kept.html).toContain("Main footer");
+      const gone = await render(site(["main"]), options);
+      expect(gone.html).not.toContain("Main footer");
+      expect(gone.html).not.toContain('data-nextly-region="footer"');
+    });
+    expect(warn).toHaveBeenCalled();
+  });
+
   it("draws no footer from a default Layout a bounded read no longer finds", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     // The site's own default header is not published, so the header has no

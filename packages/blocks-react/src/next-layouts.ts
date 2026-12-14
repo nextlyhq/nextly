@@ -377,7 +377,7 @@ export async function regionsFor(
       : { id, regions: regionsOf(row) };
   };
   const resolve = (defaults: Readonly<Record<PagePart, PartDefault>>) =>
-    resolvePageParts(choices, {
+    resolvePageParts(choices(), {
       defaults,
       isPublished: id => published.has(id),
     });
@@ -388,14 +388,19 @@ export async function regionsFor(
   if (!legacy.noHeaderFooter && PAGE_PARTS.some(part => !chose(own[part]))) {
     await read(legacy.layout);
   }
-  const set: SetParts | null = legacy.noHeaderFooter
-    ? { switchedOff: true }
-    : (() => {
-        const named = publishedSet(legacy.layout);
-        return named === null ? null : { set: named };
-      })();
-  const choices = pagePartChoices(pageParts(entry, provider), set);
-  await readPublished(namedComponents(choices, NO_DEFAULTS));
+  // Built from the Layout rows as they stand when asked, never kept: a
+  // bounded re-read of the page's own Layout, as the site's default, replaces
+  // the row, and a part the page leaves to it follows that answer.
+  const choices = (): Record<PagePart, PartChoice> => {
+    const set: SetParts | null = legacy.noHeaderFooter
+      ? { switchedOff: true }
+      : (() => {
+          const named = publishedSet(legacy.layout);
+          return named === null ? null : { set: named };
+        })();
+    return pagePartChoices(pageParts(entry, provider), set);
+  };
+  await readPublished(namedComponents(choices(), NO_DEFAULTS));
   const alone = resolve(NO_DEFAULTS);
   if (!wantsDefault(alone)) return regionsFrom(alone);
 
@@ -413,7 +418,7 @@ export async function regionsFor(
       else await fetchRow(layout, options);
     }
     const defaults = sitePartDefaults(stored, publishedSet(layout));
-    await readPublished(namedComponents(choices, defaults), options);
+    await readPublished(namedComponents(choices(), defaults), options);
     return resolve(defaults);
   };
 
