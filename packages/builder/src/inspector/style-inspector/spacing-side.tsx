@@ -276,22 +276,9 @@ function CustomNumber(
       }}
       // After the number's own keys have committed its draft. Keys from a
       // list the number opened (its unit menu) are that list's own.
-      onKeyDown={event => {
-        const at = isElement(event.target) ? event.target : null;
-        if (at === null || !event.currentTarget.contains(at)) return;
-        // Enter in the number ends it; on the unit menu's trigger, it opens
-        // the menu.
-        if (event.key === "Enter" && isInput(at)) {
-          event.preventDefault();
-          if (outcome.current !== "refused") props.onDone(true);
-          return;
-        }
-        if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
-        event.preventDefault();
-        // The first Escape puts back what was typed, the number still open;
-        // the next, or one with nothing typed, closes it.
-        if (escapeFieldEdit(at) !== "put-back") props.onDone(true);
-      }}
+      onKeyDown={event =>
+        customKeys(event, outcome.current === "refused", props.onDone)
+      }
       onBlur={event => {
         const to = event.relatedTarget;
         if (!isElement(to)) {
@@ -326,6 +313,30 @@ function CustomNumber(
       </InheritedValue.Provider>
     </div>
   );
+}
+
+/**
+ * "Custom…"'s own keys, after the number's have committed its draft or put
+ * it back. Enter in the number ends it, unless what it wrote was refused;
+ * on the unit menu's trigger it opens the menu. The first Escape puts back
+ * what was typed, the number still open; the next, or one with nothing
+ * typed, closes it. Keys from a list the number opened are that list's own.
+ */
+function customKeys(
+  event: React.KeyboardEvent<HTMLDivElement>,
+  refused: boolean,
+  onDone: (backToPicker: boolean) => void
+): void {
+  const at = isElement(event.target) ? event.target : null;
+  if (at === null || !event.currentTarget.contains(at)) return;
+  if (event.key === "Enter" && isInput(at)) {
+    event.preventDefault();
+    if (!refused) onDone(true);
+    return;
+  }
+  if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+  event.preventDefault();
+  if (escapeFieldEdit(at) !== "put-back") onDone(true);
 }
 
 /** A number emptied: the row's value cleared, as its Reset does. */
