@@ -1937,6 +1937,17 @@ export function relationsGoingLive(args: {
   };
 }
 
+/**
+ * Whether a judgement lets `required` wait for publishing: the write keeps a
+ * draft (`EntryValidationArgs.draft`) and the document is not going live.
+ */
+function draftUntilLive(args: {
+  draft?: boolean;
+  goesLive?: boolean;
+}): boolean {
+  return args.draft === true && args.goesLive !== true;
+}
+
 /** What judging one document against its collection's rules needs. */
 interface EntryValidationArgs {
   data: Record<string, unknown>;
@@ -1985,6 +1996,12 @@ interface EntryValidationArgs {
   id?: string;
   /** The write's own transaction, where it runs inside one. */
   tx?: TransactionContext;
+  /**
+   * Whether the write keeps the entry a draft, so its `required` fields may
+   * stay empty until it is published (`writeKeepsDraft`). Never set where the
+   * document goes live.
+   */
+  draft?: boolean;
   /**
    * Whether the document goes live: its top-level component instances are
    * then judged by their own fields' rules as well, in the default language,
@@ -3938,6 +3955,9 @@ export class CollectionMutationService extends BaseService {
       {
         mode: args.mode,
         req: args.user ? { user: args.user } : {},
+        // A draft waits for publishing to hold it to `required`; a document
+        // going live never does.
+        draft: draftUntilLive(args),
         ...(args.assembledFromStorage ? { assembledFromStorage: true } : {}),
         ...(args.storedProvenancePaths
           ? { storedProvenancePaths: args.storedProvenancePaths }
@@ -5569,6 +5589,68 @@ export class CollectionMutationService extends BaseService {
       collection !== null &&
       "status" in collection &&
       collection.status === true
+    );
+  }
+
+  /**
+   * Whether a write keeps its entry a draft, so the entry may be saved with a
+   * required field still empty: the collection has Draft/Published, the write
+   * does not name `published`, and the entry it writes over (on an update) is
+   * live in no language, as `storedLive` reads it (asked only when the rest
+   * holds; absent on a create, which writes over nothing).
+   *
+   * Only then does `required` wait for publishing, which judges the whole entry
+   * against it (`goingLiveIssues`). A write over a live entry changes what
+   * visitors see, so it is held to `required` as before; so is an unpublish
+   * that edits in the same write. A collection without drafts holds every write
+   * to `required`, as its columns do.
+   */
+  private async writeKeepsDraft(
+    // The registry row as each write path holds it, typed or not.
+    collection: unknown,
+    namedStatus: unknown,
+    storedLive?: () => Promise<unknown>
+  ): Promise<boolean> {
+    const row = typeof collection === "object" ? collection : null;
+    if (!this.keepsStatus(row) || namedStatus === "published") {
+      return false;
+    }
+    return storedLive === undefined || (await storedLive()) !== "published";
+  }
+
+  /**
+   * Refuse a create the gate judged as a draft that its hooks published, where
+   * it is incomplete: the gate let its required fields wait for publishing,
+   * and a hook setting `published` makes this write the publishing. Judged
+   * whole, as the create, on the data the hooks left. Nothing to judge when
+   * the gate held the create to `required` already or it stays a draft.
+   */
+  private async assertHookPublishedCreateComplete(
+    judgedAsDraft: boolean,
+    validation: EntryValidationArgs,
+    hooked: Record<string, unknown>
+  ): Promise<void> {
+    if (!judgedAsDraft || hooked.status !== "published") return;
+    await this.assertEntryValid({ ...validation, data: hooked });
+  }
+
+  /**
+   * Whether the entry an update writes over is live in some language: the
+   * main row's status, or a language's own where the collection keeps status
+   * per language (`hookStoredStatus` over every language).
+   */
+  private async storedLiveStatus(
+    collectionName: string,
+    entryId: string,
+    row: Record<string, unknown>
+  ): Promise<unknown> {
+    return (
+      (await this.hookStoredStatus(
+        collectionName,
+        entryId,
+        row,
+        EVERY_LOCALE
+      )) ?? row.status
     );
   }
 
@@ -10000,33 +10082,35 @@ export class CollectionMutationService extends BaseService {
       // so the validated and stored value stays URL-safe.
       await this.reSanitizeSlug(finalData, isSlugTaken, params.collectionName);
 
-      {
-        // i18n M5b: `required` on a localized field is enforced only for the default-locale write;
-        // other locales fall back, so the canonical validator gets the localized-field set and
-        // whether this write's locale must enforce them.
-        const localeCtx = await this.localizedRequiredContext(
+      // A new entry is a draft unless the create names `published`: its
+      // required fields may wait for publishing (`writeKeepsDraft`).
+      const createsDraft = await this.writeKeepsDraft(
+        collection,
+        finalData.status
+      );
+      // i18n M5b: `required` on a localized field is enforced only for the default-locale write;
+      // other locales fall back, so the canonical validator gets the localized-field set and
+      // whether this write's locale must enforce them.
+      const createValidation: EntryValidationArgs = {
+        data: finalData,
+        fields,
+        collectionName: params.collectionName,
+        mode: "create",
+        user: params.user,
+        reader: params,
+        localeCtx: await this.localizedRequiredContext(
           params.collectionName,
           params.locale
-        );
-        await this.assertEntryValid({
-          data: finalData,
-          fields,
-          collectionName: params.collectionName,
-          mode: "create",
-          user: params.user,
-          reader: params,
-          localeCtx,
-          ...(params.locale === undefined
-            ? {}
-            : { writeLocale: params.locale }),
-          // The entry this create copies, where the caller read it first.
-          ...(params.copiedFrom === undefined
-            ? {}
-            : { copiedFrom: params.copiedFrom }),
-          // No transaction yet, so stored rows are read on the pool: no row
-          // of this write exists for a read to miss.
-        });
-      }
+        ),
+        ...(params.locale === undefined ? {} : { writeLocale: params.locale }),
+        // The entry this create copies, where the caller read it first.
+        ...(params.copiedFrom === undefined
+          ? {}
+          : { copiedFrom: params.copiedFrom }),
+        // No transaction yet, so stored rows are read on the pool: no row
+        // of this write exists for a read to miss.
+      };
+      await this.assertEntryValid({ ...createValidation, draft: createsDraft });
 
       // Collection-level beforeChange hooks, on data the validation gate has
       // just passed. Paired with the field-level phase below so the two
@@ -10081,6 +10165,13 @@ export class CollectionMutationService extends BaseService {
       // After every hook: a status the workflow cannot place is refused before anything is
       // stored, trusted code included.
       this.refuseUnknownStatus(params.collectionName, finalData);
+      // A hook that publishes a create the gate judged as a draft: what goes
+      // live is held to `required`, judged on what the hooks left.
+      await this.assertHookPublishedCreateComplete(
+        createsDraft,
+        createValidation,
+        finalData
+      );
 
       // What the hooks left, before it is shaped for its columns: the fields
       // the hold compares with the definition it finds.
@@ -19179,6 +19270,16 @@ export class CollectionMutationService extends BaseService {
             : { writeLocale: params.locale }),
           id: params.entryId,
           storedProvenancePaths: storedPaths,
+          // An entry that is a draft, and stays one, may be saved with a
+          // required field emptied; a write that publishes is judged whole
+          // as it goes live, below.
+          draft: await this.writeKeepsDraft(collection, finalData.status, () =>
+            this.storedLiveStatus(
+              params.collectionName,
+              params.entryId,
+              existingEntry as Record<string, unknown>
+            )
+          ),
         });
       }
 
@@ -24590,23 +24691,28 @@ export class CollectionMutationService extends BaseService {
         );
       }
 
-      {
-        await this.assertEntryValid({
-          data: finalData,
-          fields,
-          collectionName: params.collectionName,
-          mode: "create",
-          user: params.user,
-          reader: params,
-          // On the caller's transaction, so a row an earlier entry of the
-          // same batch wrote is seen.
-          tx,
-          // The entry this create copies, where the caller read it first.
-          ...(params.copiedFrom === undefined
-            ? {}
-            : { copiedFrom: params.copiedFrom }),
-        });
-      }
+      // A new entry is a draft unless the create names `published`: its
+      // required fields may wait for publishing (`writeKeepsDraft`).
+      const createsDraft = await this.writeKeepsDraft(
+        collection,
+        finalData.status
+      );
+      const createValidation: EntryValidationArgs = {
+        data: finalData,
+        fields,
+        collectionName: params.collectionName,
+        mode: "create",
+        user: params.user,
+        reader: params,
+        // On the caller's transaction, so a row an earlier entry of the
+        // same batch wrote is seen.
+        tx,
+        // The entry this create copies, where the caller read it first.
+        ...(params.copiedFrom === undefined
+          ? {}
+          : { copiedFrom: params.copiedFrom }),
+      };
+      await this.assertEntryValid({ ...createValidation, draft: createsDraft });
 
       // Collection-level then field-level beforeChange hooks, on data the
       // validation gate has just passed. Both sit under the same `skipHooks`
@@ -24656,6 +24762,13 @@ export class CollectionMutationService extends BaseService {
       // After every hook: a status the workflow cannot place is refused before anything is
       // stored, trusted code included.
       this.refuseUnknownStatus(params.collectionName, finalData);
+      // A hook that publishes a create the gate judged as a draft: what goes
+      // live is held to `required`, judged on what the hooks left.
+      await this.assertHookPublishedCreateComplete(
+        createsDraft,
+        createValidation,
+        finalData
+      );
 
       const { manyToManyFields, manyToManyData, componentFieldData } =
         await this.prepareCreateWritePayload(
@@ -27191,6 +27304,16 @@ export class CollectionMutationService extends BaseService {
           id: entryId,
           tx,
           storedProvenancePaths: storedPaths,
+          // An entry that is a draft, and stays one, may be saved with a
+          // required field emptied; a write that publishes is judged whole
+          // as it goes live, below. Read from the row this transaction
+          // holds: a translated collection keeps a status per language,
+          // which is not read here, so its entries are held to `required`.
+          draft:
+            (collection as { localized?: boolean }).localized !== true &&
+            (await this.writeKeepsDraft(collection, finalData.status, () =>
+              Promise.resolve(existingEntry.status)
+            )),
         });
       }
 

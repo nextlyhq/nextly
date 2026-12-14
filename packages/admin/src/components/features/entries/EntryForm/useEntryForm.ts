@@ -954,15 +954,33 @@ export function useEntryForm({
   // Generate Zod schema from collection fields. Mode matters: password
   // fields are write-only server-side, so edit forms treat blank as "keep
   // the current password" instead of a required-field failure.
-  const schema = useMemo(() => {
+  // The same rules for a draft's save, which leaves `required` to publishing
+  // as the server does: Save Draft keeps an entry a draft, so its required
+  // fields may still be empty.
+  const [schema, draftSchema] = useMemo(() => {
     try {
-      return generateClientSchema(fields, { mode });
+      return [
+        generateClientSchema(fields, { mode }),
+        generateClientSchema(fields, { mode, draft: true }),
+      ];
     } catch (error) {
       console.error("Failed to generate schema:", error);
       // Fallback to permissive schema
-      return z.record(z.string(), z.unknown());
+      const permissive = z.record(z.string(), z.unknown());
+      return [permissive, permissive];
     }
   }, [fields, mode]);
+  // Which of the two the form judges by: the latest submission's. Read by the
+  // resolver at each validation, so a re-validation after a refused save
+  // judges as that save did.
+  const savesDraft = useRef(false);
+  const resolver = useMemo(() => {
+    const full = zodResolver(schema);
+    const draft = zodResolver(draftSchema);
+    const judge: typeof full = (values, context, options) =>
+      (savesDraft.current ? draft : full)(values, context, options);
+    return judge;
+  }, [schema, draftSchema]);
 
   // Generate default values
   const defaultValues = useMemo(() => {
@@ -982,7 +1000,7 @@ export function useEntryForm({
   // `reValidateMode: "onChange"` keeps the errors in sync as the user
   // fixes them.
   const form = useForm<Record<string, unknown>>({
-    resolver: zodResolver(schema),
+    resolver,
     defaultValues,
     mode: "onSubmit",
   });
@@ -1164,6 +1182,8 @@ export function useEntryForm({
       e?.preventDefault();
       if (isSubmitting || submissionLatch.current) return submitBusy;
       submissionLatch.current = true;
+      // Save Draft judges by the draft's rules (`savesDraft`).
+      savesDraft.current = intent === "save-draft";
       // The saved row, for `onSuccess` once the form has taken it in.
       let savedRow: EntryData | undefined;
       // The entry and language this submission is for.

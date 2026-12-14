@@ -526,6 +526,107 @@ describe("validateEntryData", () => {
   });
 });
 
+// A draft of a collection with Draft/Published may be saved with a required field still empty;
+// only publishing holds the document to `required`. Every other rule still judges the values the
+// draft does hold.
+describe("validateEntryData: a draft's write", () => {
+  const DRAFT_FIELDS: ValidatableField[] = [
+    { name: "summary", type: "text", required: true },
+    { name: "rating", type: "number", required: true },
+    {
+      name: "tier",
+      type: "select",
+      required: true,
+      options: [{ value: "free" }, { value: "pro" }],
+    },
+    { name: "launch", type: "date", required: true },
+    {
+      name: "author",
+      type: "relationship",
+      relationTo: "users",
+      required: true,
+    },
+    {
+      name: "seo",
+      type: "group",
+      required: true,
+      fields: [{ name: "metaTitle", type: "text", required: true }],
+    },
+    {
+      name: "code",
+      type: "text",
+      validation: { pattern: "^[A-Z]+$", message: "Capitals only" },
+    },
+  ];
+  const REQUIRED_PATHS = [
+    "author",
+    "launch",
+    "rating",
+    "seo",
+    "summary",
+    "tier",
+  ];
+
+  it("accepts a draft whose required text, number, select, date, relation and group are empty", async () => {
+    const issues = await validateEntryData({}, DRAFT_FIELDS, {
+      mode: "create",
+      draft: true,
+    });
+    expect(issues).toEqual([]);
+  });
+
+  it("accepts a draft's required field inside a group left empty, and one cleared on update", async () => {
+    expect(
+      await validateEntryData({ seo: { metaTitle: "" } }, DRAFT_FIELDS, {
+        mode: "create",
+        draft: true,
+      })
+    ).toEqual([]);
+    expect(
+      await validateEntryData({ summary: "", rating: null }, DRAFT_FIELDS, {
+        mode: "update",
+        draft: true,
+      })
+    ).toEqual([]);
+  });
+
+  it("still refuses a draft's value of the wrong type, a failed pattern or an unknown option", async () => {
+    const issues = await validateEntryData(
+      { rating: "five", launch: "not a date", tier: "gold", code: "abc" },
+      DRAFT_FIELDS,
+      { mode: "create", draft: true }
+    );
+    expect(Object.fromEntries(issues.map(i => [i.path, i.code]))).toEqual({
+      rating: "INVALID_TYPE",
+      launch: "INVALID_FORMAT",
+      tier: "INVALID_OPTION",
+      code: "INVALID_FORMAT",
+    });
+  });
+
+  it("refuses the same empty fields on a write that is not a draft, naming each", async () => {
+    const issues = await validateEntryData({}, DRAFT_FIELDS, {
+      mode: "create",
+    });
+    expect(issues.every(i => i.code === "REQUIRED")).toBe(true);
+    expect(issues.map(i => i.path).sort()).toEqual(REQUIRED_PATHS);
+    expect(issues.find(i => i.path === "summary")?.message).toBe(
+      "summary is required."
+    );
+    // `draft: false` is the same as leaving it out.
+    expect(
+      (
+        await validateEntryData({}, DRAFT_FIELDS, {
+          mode: "create",
+          draft: false,
+        })
+      )
+        .map(i => i.path)
+        .sort()
+    ).toEqual(REQUIRED_PATHS);
+  });
+});
+
 describe("validateEntryData: icon fields", () => {
   const ICON_FIELDS: ValidatableField[] = [{ name: "badge", type: "icon" }];
   const iconIssues = (badge: unknown) =>
