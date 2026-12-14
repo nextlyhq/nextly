@@ -23,8 +23,7 @@ import { detectApplePlatform } from "@nextlyhq/ui";
 import { Redo2, Undo2 } from "lucide-react";
 import * as React from "react";
 
-const BUTTON_CLASS =
-  "focus-visible:ring-ring rounded-md p-1.5 focus-visible:ring-2 focus-visible:outline-none disabled:opacity-40";
+const BUTTON_CLASS = "nx-pb-history__button";
 
 /** Whether the commit left the passage open, so the history must not move. */
 function heldOpen(outcome: InlineEditOutcome): boolean {
@@ -85,7 +84,7 @@ export function HistoryButtons({
     editor.redo();
   };
   return (
-    <div className="flex shrink-0 items-center gap-0.5">
+    <div className="nx-pb-history">
       <button
         type="button"
         aria-label="Undo"
@@ -94,7 +93,7 @@ export function HistoryButtons({
         onClick={undo}
         className={BUTTON_CLASS}
       >
-        <Undo2 className="size-4" aria-hidden="true" />
+        <Undo2 className="nx-pb-setting__icon" aria-hidden="true" />
       </button>
       <button
         type="button"
@@ -104,7 +103,7 @@ export function HistoryButtons({
         onClick={redo}
         className={BUTTON_CLASS}
       >
-        <Redo2 className="size-4" aria-hidden="true" />
+        <Redo2 className="nx-pb-setting__icon" aria-hidden="true" />
       </button>
     </div>
   );

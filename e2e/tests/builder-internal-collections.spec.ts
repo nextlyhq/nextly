@@ -31,9 +31,10 @@ test.describe("the page builder's internal collections", () => {
   // The two panels that list collections: Content, every collection an
   // author may open, and the Page Builder's own, its libraries. Each is
   // scanned once it lists an authored collection, the control that it drew:
-  // the panels list their collections after they mount.
+  // the panels list their collections after they mount. Pages is the Page
+  // Builder's own and listed in its panel, so Content's control is Posts.
   for (const [path, panel, authored] of [
-    ["/collections/posts", "Content", /^Pages$/],
+    ["/collections/posts", "Content", /^Posts$/],
     ["/collections/components", "Page Builder", /^Components\b/],
   ] as const) {
     test(`have no link in the admin's navigation, ${panel} panel included`, async ({

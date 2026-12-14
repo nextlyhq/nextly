@@ -741,18 +741,54 @@ it("pathsKeptFromCaller names the values kept over a different one, or over none
 // A save held over another writer's pending change keeps that change's value of each field the
 // writer may not write, and refuses a value there that neither the live row nor the change holds.
 describe("keepDeniedAtStored keeps what the writer may not read", () => {
-  /** A save of `update` over `stored`, by a writer whose read rules are `reads`. */
+  /** Opens a field's stored text the way a read serves it, where it parses. */
+  function openJsonText(value: string): unknown {
+    try {
+      return JSON.parse(value) as unknown;
+    } catch {
+      return value;
+    }
+  }
+
+  /**
+   * The opener the unit's schema builds: exactly the named fields' stored
+   * strings are opened. The fixtures hold `meta` and `rows` in memory, where
+   * opening either is a no-op, and a test whose field must not be opened
+   * passes a set without it.
+   */
+  const openStoredAsRead =
+    (openedFields: ReadonlySet<string>) =>
+    (document: Record<string, unknown>): Record<string, unknown> =>
+      Object.fromEntries(
+        Object.entries(document).map(([key, value]) => [
+          key,
+          openedFields.has(key) && typeof value === "string"
+            ? openJsonText(value)
+            : value,
+        ])
+      );
+
+  /**
+   * A save of `update` over `stored`, by a writer whose read rules are `reads`.
+   * `openedFields` names the fields of `stored` the schema declares
+   * JSON-backed.
+   */
   async function saved(
     update: Record<string, unknown>,
     stored: Record<string, unknown>,
     reads: (document: Record<string, unknown>) => Promise<void>,
-    rules: (document: Record<string, unknown>) => Promise<void> = allow
+    rules: (document: Record<string, unknown>) => Promise<void> = allow,
+    openedFields: ReadonlySet<string> = new Set(["meta", "rows"])
   ): Promise<Record<string, unknown>> {
     const { kept } = await keepDeniedAtStored({
       update,
       stored,
       applyRules: rules,
-      unread: { stored, applyRules: reads },
+      unread: {
+        stored,
+        applyRules: reads,
+        openStored: openStoredAsRead(openedFields),
+      },
     });
     return kept;
   }
@@ -909,6 +945,71 @@ describe("keepDeniedAtStored keeps what the writer may not read", () => {
     ).toEqual({ meta: { kind: "public" } });
   });
 
+  // Broken by opening every stored string that parses as JSON before the rules
+  // run: the rule was then handed an object where an ordinary read serves the
+  // string, judged the group readable, and the save deleted what its writer was
+  // never shown.
+  it("judges a text holding JSON syntax as the string an ordinary read serves", async () => {
+    /** Hides `meta` whole while the sibling text `config` holds this exact text. */
+    const hiddenWhileConfigHoldsIt = (
+      document: Record<string, unknown>
+    ): Promise<void> => {
+      // The text reaches the rules as it is stored, not as what it parses to.
+      expect(document.config).toBe('{"private":true}');
+      if (document.config === '{"private":true}') delete document.meta;
+      return Promise.resolve();
+    };
+    expect(
+      await saved(
+        { meta: { note: "m" } },
+        { config: '{"private":true}', meta: { note: "n", secret: "s" } },
+        hiddenWhileConfigHoldsIt,
+        allow,
+        new Set(["meta"])
+      )
+    ).toEqual({ meta: { note: "m", secret: "s" } });
+  });
+
+  it("judges a text holding JSON syntax by its type as a read serves it", async () => {
+    /** Hides `meta` whole while the sibling `config` is a string. */
+    const hiddenWhileConfigIsText = (
+      document: Record<string, unknown>
+    ): Promise<void> => {
+      expect(typeof document.config).toBe("string");
+      if (typeof document.config === "string") delete document.meta;
+      return Promise.resolve();
+    };
+    expect(
+      await saved(
+        { meta: { note: "m" } },
+        { config: '{"private":true}', meta: { note: "n", secret: "s" } },
+        hiddenWhileConfigIsText,
+        allow,
+        new Set(["meta"])
+      )
+    ).toEqual({ meta: { note: "m", secret: "s" } });
+  });
+
+  // The control: the same rule over a plain text, which no opening ever touched.
+  it("hides a group beside the plain text its rule reads, and keeps it", async () => {
+    /** Hides `meta` whole while the sibling text `config` is private. */
+    const hiddenWhileConfigIsPrivate = (
+      document: Record<string, unknown>
+    ): Promise<void> => {
+      if (document.config === "private") delete document.meta;
+      return Promise.resolve();
+    };
+    expect(
+      await saved(
+        { meta: { note: "m" } },
+        { config: "private", meta: { note: "n", secret: "s" } },
+        hiddenWhileConfigIsPrivate,
+        allow,
+        new Set(["meta"])
+      )
+    ).toEqual({ meta: { note: "m", secret: "s" } });
+  });
+
   it("keeps each row's own in a list whose rows carry no ids, by position", async () => {
     expect(
       await saved(
@@ -995,6 +1096,8 @@ describe("keepDeniedAtStored keeps what the writer may not read", () => {
             { id: "p", label: "P", secret: "held too" },
           ]),
         },
+        // A repeater is JSON-backed, so its stored text is opened for the rules.
+        openStored: openStoredAsRead(new Set(["rows"])),
         applyRules: hidesRowSecrets,
       },
     });
@@ -1043,7 +1146,11 @@ describe("keepDeniedAtStored keeps what the writer may not read", () => {
       update: { meta: { note: "m" } },
       stored,
       applyRules: allow,
-      unread: { stored, applyRules: denies("meta.secret") },
+      unread: {
+        stored,
+        applyRules: denies("meta.secret"),
+        openStored: openStoredAsRead(new Set(["meta"])),
+      },
     });
     expect([...storedProvenance(kept, permitted).paths]).toEqual([
       "meta.secret",

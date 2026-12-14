@@ -33,7 +33,10 @@ import {
 import {
   installStrandedRunResolver,
   strandedMoveDryRun,
+  strandedRunWorkflows,
 } from "../workflow-stranded";
+import { seedBuilderCollection } from "../../../plugins/__tests__/seed-builder-entity";
+import { resolveBuilderVersions } from "../../../domains/versions/builder-versions";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -511,6 +514,50 @@ describe.each(getConfiguredTestDialects())(
       expect(moved.map(each => each.document.entryId).sort()).toEqual(
         [both, one].sort()
       );
+    });
+  }
+);
+
+describe.each(getConfiguredTestDialects())(
+  "the stranded parts of a Schema Builder collection (%s)",
+  dialect => {
+    it("are among the workflows a run reads, judged with the Builder's rows, and listed as a code collection's are", async () => {
+      await boot(dialect);
+      // A Builder collection naming the code's `desk`, its row as the Builder's save leaves it.
+      await seedBuilderCollection(app().adapter, {
+        slug: "bnews",
+        fields: [{ name: "headline", type: "text" }],
+        status: true,
+        versions: resolveBuilderVersions(true, undefined, "desk"),
+      });
+      await app().adapter.executeQuery(
+        "UPDATE dynamic_collections SET workflow = 'desk' WHERE slug = 'bnews'"
+      );
+      await seedState(app(), partOf("bnews", "n1", null), "archive", {
+        definitionHash: HASH,
+      });
+
+      const workflows = await strandedRunWorkflows(app().adapter, {
+        config: {
+          collections: [
+            defineCollection({
+              slug: "pages",
+              ...drafts,
+              workflow: desk,
+              fields: [text({ name: "title" })],
+            }),
+          ],
+        },
+        configPath: null,
+      });
+
+      expect(
+        workflows.find(each => each.workflow.slug === "desk")?.collections
+      ).toEqual(["pages", "bnews"]);
+      const listed = await strandedReviewStates(app().adapter, { workflows });
+      expect(
+        listed.map(state => [state.scopeSlug, state.entryId, state.part])
+      ).toEqual([["bnews", "n1", null]]);
     });
   }
 );

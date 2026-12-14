@@ -211,7 +211,6 @@ export function useVisitorWords(): VisitorWordsState {
     () => problemsOf(draft, refusals),
     [draft, refusals]
   );
-  useEffect(() => leaveGuard(changed.length > 0), [changed.length]);
 
   const goTo = (language: string) => {
     setSwitchTo(null);
@@ -312,15 +311,4 @@ export function useVisitorWords(): VisitorWordsState {
         .finally(() => setSaving(false));
     },
   };
-}
-
-/**
- * While `unsaved`, leaving the page asks first; the cleanup the effect runs
- * takes the question away again.
- */
-function leaveGuard(unsaved: boolean): (() => void) | undefined {
-  if (!unsaved) return undefined;
-  const ask = (event: Event) => event.preventDefault();
-  window.addEventListener("beforeunload", ask);
-  return () => window.removeEventListener("beforeunload", ask);
 }

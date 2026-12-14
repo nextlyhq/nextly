@@ -8,8 +8,12 @@
 import { expect, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
+import { deleteFormsAfterThisFile } from "./support/made-forms";
 import { ok } from "./support/releases-api";
 import { test } from "./support/test";
+
+// The forms this file makes go when it ends (`support/made-forms`).
+const made = deleteFormsAfterThisFile();
 
 const API = "/admin/api";
 const AGREEMENT = "I agree to the privacy policy";
@@ -64,7 +68,7 @@ test("stores the text agreed to, shows it, and never offers it for editing", asy
   const stamp = Date.now().toString(36);
   await gotoAdmin(page, "/collections/form-submissions");
   const formName = `Consent ${stamp}`;
-  await ok(
+  const form = await ok<{ item: { id: string } }>(
     await page.request.post(`${API}/collections/forms/entries`, {
       data: {
         name: formName,
@@ -83,6 +87,7 @@ test("stores the text agreed to, shows it, and never offers it for editing", asy
       },
     })
   );
+  made.add(form.item.id);
   // As a plain HTML form sends it: the box's own value, stored with the text
   // the form shows.
   const sent = await page.request.post(`${API}/forms/consent-${stamp}/submit`, {

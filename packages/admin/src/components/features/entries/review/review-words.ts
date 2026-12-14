@@ -9,8 +9,11 @@
 import type {
   PartReview,
   ReviewStateAnswer,
+  ReviewStep,
   ReviewWaitingFor,
 } from "@admin/types/workflows";
+
+import { leadingReviewStep } from "../EntryForm/document-actions";
 
 /**
  * The parts the editor's header acts for, moved together by one step: the
@@ -66,7 +69,9 @@ export function waitingForWords(
 
 /**
  * What changes whenever the document is stored, for the review state to be
- * asked again: a save, a publish or a discard each moves it.
+ * asked again: a save, a publish or a discard each moves it. The document's
+ * version (`_rev`) moves with every store, so a save made within the second
+ * of the last one, where a stored time counts in seconds, still moves it.
  */
 export function storedStampOf(
   entry:
@@ -75,6 +80,7 @@ export function storedStampOf(
         updated_at?: unknown;
         status?: unknown;
         _isWorkingDraft?: unknown;
+        _rev?: unknown;
       }
     | null
     | undefined
@@ -83,5 +89,44 @@ export function storedStampOf(
     entry?.updatedAt ?? entry?.updated_at ?? null,
     entry?.status ?? null,
     entry?._isWorkingDraft ?? null,
+    entry?._rev ?? null,
   ]);
+}
+
+/**
+ * Who can move a part on from its stage, as a sentence, from whom it waits for: the people who
+ * may take its stage's leading step (`part-waits-for` on the server names them), with what that
+ * step does. "Sam Okafor can approve it.", "Anyone with the Editors or Publishers role can
+ * approve it." Null where it waits for no one.
+ */
+export function whoCanMoveOn(
+  part: Pick<PartReview, "waitingFor" | "steps">
+): string | null {
+  const waitingFor = part.waitingFor;
+  if (waitingFor === null) return null;
+  const act = stepWords(leadingReviewStep(part.steps));
+  if (waitingFor.kind === "user") {
+    return `${waitingFor.name ?? "The assignee"} can ${act}.`;
+  }
+  // A role removed since names no one a person could ask: it is left out,
+  // and where none is left there is no one to name.
+  const names = waitingFor.roles.flatMap(role =>
+    role.name === null ? [] : [role.name]
+  );
+  if (names.length === 0) return null;
+  return `Anyone with the ${listWithOr(names)} role can ${act}.`;
+}
+
+/** What a stage's leading step does, as the end of "… can approve it". */
+function stepWords(step: ReviewStep | undefined): string {
+  if (step === undefined) return "move it on";
+  if (step.kind === "approve") return "approve it";
+  if (step.kind === "submit") return "submit it for review";
+  return `take “${step.label}”`;
+}
+
+/** Names as one list: "A", "A or B", "A, B or C". */
+function listWithOr(names: readonly string[]): string {
+  if (names.length <= 1) return names.join("");
+  return `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}`;
 }

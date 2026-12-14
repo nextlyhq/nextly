@@ -51,7 +51,6 @@ import {
 import { ChevronRight, Plus, RotateCcw, Trash2 } from "lucide-react";
 import * as React from "react";
 
-import type { EditorState } from "../store/editor-state";
 import { exposedFields } from "../panels/components/component-fields";
 import {
   addVariant,
@@ -68,6 +67,7 @@ import {
   type VariantPreviewBinding,
   type VariantUse,
 } from "../panels/components/component-variants";
+import type { EditorState } from "../store/editor-state";
 import { useStoredDraft } from "../store/stored-draft";
 
 import { commitOnEnter } from "./commit-on-enter";

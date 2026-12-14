@@ -34,6 +34,12 @@ const PERSON_COLUMNS = [
 const PERSON_INDEXES = [
   "audit_log_actor_principal_idx",
   "audit_log_target_principal_idx",
+  // The Activity log's read filters by `actor_kind`, so an install from
+  // before the column has no index over it either. Dropped before the column,
+  // as an older install never had it: SQLite refuses to drop a column an
+  // index names, PostgreSQL drops the index with it, and MySQL would keep it
+  // over its remaining column, so none of them would be the older schema.
+  "idx_audit_log_actor_kind",
 ];
 /** The email delivery log's columns naming the person a send went to. */
 const DELIVERY_PERSON_COLUMNS = ["principal_kind", "principal_id"];
@@ -109,6 +115,9 @@ describe.each(availableDialects())(
         await migrateFresh(fresh, NO_MIGRATIONS);
         await removePersonSchema(fresh);
         expect(await fresh.columnsOf("audit_log")).not.toContain("actor_kind");
+        expect(await fresh.indexesOf("audit_log")).not.toContain(
+          "idx_audit_log_actor_kind"
+        );
         expect(await fresh.columnsOf("nextly_deleted_principals")).toEqual([]);
 
         // A row written before the columns, by statement: an insert built
@@ -130,6 +139,10 @@ describe.each(availableDialects())(
 
         expect(await fresh.columnsOf("audit_log")).toEqual(
           expect.arrayContaining(PERSON_COLUMNS)
+        );
+        // The indexes over the new columns come back with them.
+        expect(await fresh.indexesOf("audit_log")).toEqual(
+          expect.arrayContaining(PERSON_INDEXES)
         );
         expect(
           (await fresh.columnsOf("nextly_deleted_principals")).sort()

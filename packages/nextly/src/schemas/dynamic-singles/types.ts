@@ -208,6 +208,13 @@ export interface DynamicSingleInsert {
   webhooks?: StoredWebhookRecording | null;
 
   /**
+   * The slug of the review workflow this Single's Schema Builder definition names,
+   * or null where it names none. Persisted on the `workflow` column; start-up
+   * judges it by the workflows registry.
+   */
+  workflow?: string | null;
+
+  /**
    * Path to the config file (code-first Singles only).
    * Used for syncing and displaying source location.
    *

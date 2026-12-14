@@ -47,6 +47,7 @@ import { registerAttentionWidgetSource } from "../../services/dashboard/attentio
 import type { CollectionsHandler } from "../../services/collections-handler";
 import { WidgetLayoutService } from "../../services/widgets/widget-layout-service";
 import { sanitizeConfig } from "../../shared/types/config";
+import { recordJobsPassStarted } from "../../domains/health/scheduled-work-times";
 
 const INBOX = "inbox";
 const NEW = { where: { state: { equals: "new" } } };
@@ -141,6 +142,9 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       collections: [drafted],
       plugins: [forms],
     });
+    // A runner that passed just now: scheduled work is running, so the
+    // digest holds only the items this file is about.
+    await recordJobsPassStarted(handle.adapter);
     clearSources();
     ownerId = await userNamed("owner");
     otherId = await userNamed("other");

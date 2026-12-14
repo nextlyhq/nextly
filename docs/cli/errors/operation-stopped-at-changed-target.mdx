@@ -1,0 +1,24 @@
+---
+title: OPERATION_STOPPED_AT_CHANGED_TARGET
+description: "A run stopped at a write whose target had changed since the run's plan was made; writes the run made before that one, or had under way beside it, were kept."
+---
+
+## Cause
+
+A run stopped at a write whose target had changed since the run's plan was made; writes the run made before that one, or had under way beside it, were kept.
+
+A run's write of what its plan read carries the version the plan read. Someone changed it after the plan was made (and, for a run bound to a plan, after Nextly compared a fresh plan with the one it was given), so the service that owns the data refused the write, inside its own transaction, because the version the plan read was no longer the current one. The run stopped there with exit code 2. An operation's calls don't share one transaction, so anything the run wrote before that write was kept, and so was any write it had already started beside it: the run waits for those to finish before it answers, but can't undo them.
+
+## Fix
+
+- Check what the run already changed.
+- Read the fresh plan, where one is returned, or ask for one with `--dry-run`, and ask for the run again if it is still what you want.
+
+## Example
+
+```text
+✗ `nextly events abandon` stopped at a write whose target had changed since its plan was made. Writes it made before that one, and any it had under way beside it, were kept.
+  Why:  The service that owns the data checks, inside its own transaction, that what a write changes is still as the plan read it; someone changed it after the plan.
+  Next: Read the fresh plan where one is returned, or ask for one with `nextly events abandon --dry-run`, then check what the run already changed before asking for it again.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-stopped-at-changed-target  (OPERATION_STOPPED_AT_CHANGED_TARGET)
+```

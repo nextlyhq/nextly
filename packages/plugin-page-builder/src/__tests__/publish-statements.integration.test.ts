@@ -104,11 +104,17 @@ type Route = "direct" | "rest";
  * keeps the record of where it came from: the save sends the title and slug
  * unchanged, so their records are read and not written again. Measured
  * without the hold as two fewer too, on SQLite and PostgreSQL (85 and 91).
+ *
+ * One more on each route and dialect (from 79/86, 85/93 and 89/96) since a
+ * form shows the pages it is placed on: a publish reads the page's form usage
+ * (`page_builder__form_usage`) beside its class, component and token usage,
+ * to record which forms it places. Measured on each dialect, with the
+ * "System writes" activity row taken by a warm-up publish first.
  */
 const PINS: Readonly<Record<TestDialect, Readonly<Record<Route, number>>>> = {
-  sqlite: { direct: 79, rest: 86 },
-  postgresql: { direct: 85, rest: 93 },
-  mysql: { direct: 89, rest: 96 },
+  sqlite: { direct: 80, rest: 87 },
+  postgresql: { direct: 86, rest: 94 },
+  mysql: { direct: 90, rest: 97 },
 };
 
 /**
@@ -273,6 +279,32 @@ describe.each(getConfiguredTestDialects())(
             overrideAccess: true,
           })
         );
+        // The site's own first publish of a page in a process writes one
+        // "System writes" activity row, and none after it. A throwaway page
+        // published first takes that row, so neither fixture's counted
+        // publish pays it, whichever of them runs first.
+        const warmUpId = idOf(
+          await t.nextly.create({
+            collection: "pages",
+            data: {
+              title: "Warm-up page",
+              slug: "warm-up-page",
+              content: pageDocument("Warm-up", []),
+              status: "published",
+            },
+            overrideAccess: true,
+          })
+        );
+        await t.nextly.update({
+          collection: "pages",
+          id: warmUpId,
+          data: {
+            content: pageDocument("Warmed up", []),
+            status: "published",
+            _overwrite: true,
+          },
+          overrideAccess: true,
+        });
         const cookie = await ownerCookie(t);
         const entry = ["collections", "pages", "entries", pageId];
 

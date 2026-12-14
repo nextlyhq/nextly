@@ -16,6 +16,7 @@ import {
   FieldGroupMutationService,
   type SaveComponentDataParams,
   type DeleteComponentDataParams,
+  type RestoreTargetParams,
 } from "./field-group-mutation-service";
 import {
   FieldGroupQueryService,
@@ -220,6 +221,18 @@ export class FieldGroupDataService {
     params: DeleteComponentDataParams
   ): Promise<void> {
     return this.mutationService.deleteComponentDataInTransaction(tx, params);
+  }
+
+  /**
+   * Ready a document's field groups for a restore to write its own over them
+   * in place. See
+   * {@link FieldGroupMutationService.clearRestoreTargetInTransaction}.
+   */
+  clearRestoreTargetInTransaction(
+    tx: TransactionContext,
+    params: RestoreTargetParams
+  ): Promise<void> {
+    return this.mutationService.clearRestoreTargetInTransaction(tx, params);
   }
 
   populateComponentData(

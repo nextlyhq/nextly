@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setCancelEndsRun } from "../../../migrate/can-prompt";
+import {
+  forgetDataLossConsent,
+  holdDataLossConsentTo,
+} from "../../../migrate/data-loss-consent-check";
 import type {
   ClassifierEvent,
   RenameCandidate,
@@ -826,6 +830,54 @@ describe("ClackTerminalPromptDispatcher - destructive_drop events", () => {
         channel: "terminal",
       })
     ).resolves.toMatchObject({ proceed: true });
+  });
+
+  describe("where the host holds who may consent", () => {
+    const refused = new Error("may not consent");
+    beforeEach(() => {
+      holdDataLossConsentTo(() => {
+        throw refused;
+      });
+    });
+    afterEach(() => {
+      forgetDataLossConsent();
+    });
+
+    it("refuses a drop chosen at a rename prompt, an answer that consents to it", async () => {
+      mockSelect.mockResolvedValue("drop_and_add");
+      await expect(
+        listingDispatcher().dispatcher.dispatch({
+          candidates: [candidate("title", "name")],
+          events: [],
+          classification: "interactive",
+          channel: "terminal",
+        })
+      ).rejects.toBe(refused);
+    });
+
+    it("refuses rows a NOT NULL answer would delete", async () => {
+      mockSelect.mockResolvedValue("delete_nonconforming");
+      await expect(
+        listingDispatcher().dispatcher.dispatch({
+          candidates: [],
+          events: [notNullEvent("dc_pages")],
+          classification: "interactive",
+          channel: "terminal",
+        })
+      ).rejects.toBe(refused);
+    });
+
+    it("lets an answer that deletes nothing through", async () => {
+      mockSelect.mockResolvedValue("rename:name");
+      await expect(
+        listingDispatcher().dispatcher.dispatch({
+          candidates: [candidate("title", "name")],
+          events: [],
+          classification: "interactive",
+          channel: "terminal",
+        })
+      ).resolves.toMatchObject({ proceed: true });
+    });
   });
 
   it("refuses, without asking, a drop a consent naming other columns leaves out", async () => {

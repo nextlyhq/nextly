@@ -47,10 +47,10 @@ import {
 } from "@nextlyhq/blocks-engine";
 
 import { lockOp } from "../inspector/inspector";
-import { lockedBlockSentence } from "../store/lock-refusal";
-import { lockBlockingDelete, lockBlockingMove } from "../store/locking";
 import type { BuilderOp } from "../op-vocabulary";
 import { layerLabel } from "../panels/layers/layers";
+import { lockedBlockSentence } from "../store/lock-refusal";
+import { lockBlockingDelete, lockBlockingMove } from "../store/locking";
 
 import { blockDeletion } from "./delete-block";
 import { blockDuplication } from "./duplicate-block";

@@ -11,7 +11,10 @@
  *   recipient digests cleared, as an erased person's are; one whose attempt
  *   is already with the provider finishes with the message it has;
  * - every delivery record of those sends is erased: the address digest and
- *   the key digest go, the row stays.
+ *   the key digest go, the row stays;
+ * - a send a held site kept, which left no delivery record, is a held queued
+ *   email: found by the key its message carries, it is cancelled and cleared
+ *   as a queued email named by its id is.
  *
  * A send is found by its key digest, so a send whose key a person's deletion
  * already cleared (`erasePrincipalDeliveries` clears it from every record of
@@ -55,6 +58,7 @@ import {
   type EmailQueueTables,
   type QueuedErasureDb,
 } from "./queued-erasure";
+import { heldQueuedIdsWithKeys, type HeldPageDb } from "./queued-send";
 import { assertIdempotencyKey, idempotencyKeyDigest } from "./send-claims";
 
 const OPERATION = "ctx.services.email.forgetSends";
@@ -163,7 +167,10 @@ export async function forgetPluginSends(
   const server = rowLockServer(adapter, dialect);
   const forget = async (tx: ForgettingTransaction) => {
     const db = tx.getDrizzle<
-      QueuedErasureDb & RecipientErasureCapableDb & PrincipalDigestDb
+      QueuedErasureDb &
+        RecipientErasureCapableDb &
+        PrincipalDigestDb &
+        HeldPageDb
     >();
     // Locks in the order the erasures take them: the digest key's (a person's
     // deletion takes it first), then the delivery records, then the queued
@@ -186,6 +193,15 @@ export async function forgetPluginSends(
         )
       );
     }
+    // A send a held site kept left no delivery record for its key to reach:
+    // it is a held queued email, found by the key its message carries.
+    const heldByKey = await heldQueuedIdsWithKeys(
+      db,
+      tables.emailQueue,
+      { scope, dialect },
+      keys,
+      secrets
+    );
     const reached = await cancelQueuedEmailsAmong(
       db,
       {
@@ -194,7 +210,7 @@ export async function forgetPluginSends(
         recipients: tables.emailQueueRecipients,
       },
       scope,
-      queuedIds
+      [...new Set([...queuedIds, ...heldByKey])]
     );
     // The plugin is told in the same transaction, as every cancel tells it;
     // refused rather than left untold where it cannot be.

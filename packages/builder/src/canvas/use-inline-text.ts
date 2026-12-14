@@ -47,8 +47,8 @@ import {
 import { menuLinkOfLabelProp, registeredBlocks } from "@nextlyhq/blocks-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { EditorState } from "../store/editor-state";
 import type { BuilderOp } from "../op-vocabulary";
+import type { EditorState } from "../store/editor-state";
 
 import { useCanvasFrame } from "./canvas-frame-context";
 import { isElement } from "./dom-kind";

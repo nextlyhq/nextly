@@ -179,6 +179,7 @@ function item(
     critical?: boolean;
     fixed?: boolean;
     grouped?: number;
+    source?: Notice["source"];
   } = {}
 ): Notice {
   const link =
@@ -203,6 +204,7 @@ function item(
       options.grouped === undefined
         ? null
         : { key: "orders.example.com", count: options.grouped },
+    source: options.source ?? null,
   };
 }
 
@@ -452,6 +454,21 @@ describe("the Inbox popover", () => {
     expect(within(read).queryByTestId("inbox-unread-dot")).toBeNull();
   });
 
+  it("names a plugin's item by the plugin, as the admin labels it, not by its kind's key", async () => {
+    fill("for-you", [
+      item("n1", "Invoice 1001 was paid", {
+        kind: "acme-billing.invoice-paid",
+        hoursAgo: 3,
+        source: { plugin: "@acme/billing", label: "Billing" },
+      }),
+    ]);
+    renderInbox();
+    await openInbox();
+    const row = await screen.findByRole("link", { name: /Invoice 1001/ });
+    expect(row).toHaveTextContent("3h ago · Billing");
+    expect(row).not.toHaveTextContent("Acme billing");
+  });
+
   it.each([
     { tab: "For you", says: "Nothing for you right now." },
     { tab: "Alerts", says: "No alerts. Everything on the site is working." },
@@ -693,6 +710,46 @@ describe("the Inbox popover", () => {
       server.items["for-you"].find(entry => entry.id === "n2")?.readAt
     ).not.toBeNull();
   });
+
+  it.each([
+    ["followed", (link: HTMLElement) => fireEvent.click(link)],
+    [
+      "opened in a new browser tab with a middle click",
+      (link: HTMLElement) =>
+        fireEvent(
+          link,
+          new MouseEvent("auxclick", { bubbles: true, button: 1 })
+        ),
+    ],
+  ])(
+    "marks a webhook alert read when its endpoint action is %s, as its title would",
+    async (_how, follow) => {
+      fill("alerts", [
+        item("a1", "Webhook failing: Orders", {
+          kind: "webhooks.disabled",
+          link: "/admin/settings/webhooks/edit/ep-1",
+        }),
+        item("a2", "Email isn't sending."),
+      ]);
+      renderInbox();
+      const tabs = await openInbox();
+      fireEvent.mouseDown(within(tabs).getByRole("tab", { name: /Alerts/ }));
+      const action = await screen.findByRole("link", {
+        name: "Open the endpoint Orders",
+      });
+      // The control: shown, and listing it read nothing.
+      expect(unreadOnServer()).toBe(2);
+      follow(action);
+      await waitFor(() =>
+        expect(
+          server.items.alerts.find(entry => entry.id === "a1")?.readAt
+        ).not.toBeNull()
+      );
+      expect(
+        server.items.alerts.find(entry => entry.id === "a2")?.readAt
+      ).toBeNull();
+    }
+  );
 
   it("says so when a mark does not reach the server, and leaves the item as it was", async () => {
     fill("for-you", [item("n1", "One")]);
@@ -996,5 +1053,17 @@ describe("Inbox alerts", () => {
     } finally {
       window.matchMedia = original;
     }
+  });
+
+  it("leads to the person's notification settings from 'Settings' at the popover's foot, closing it", async () => {
+    fill("for-you", [item("f1", "Spring launch was assigned to you")]);
+    renderInbox();
+    await openInbox();
+    const settings = screen.getByRole("link", { name: "Settings" });
+    expect(settings).toHaveAttribute("href", "/admin/account#notifications");
+    fireEvent.click(settings);
+    await waitFor(() =>
+      expect(screen.queryByRole("tablist", { name: "Inbox" })).toBeNull()
+    );
   });
 });

@@ -13,6 +13,9 @@ describe("parsing the notices routes", () => {
     [["notices"], "GET", "getNotices"],
     [["notices", "count"], "GET", "getNoticeCount"],
     [["notices", "kinds"], "GET", "getNoticeKinds"],
+    [["notices", "settings"], "GET", "getNoticeSettings"],
+    [["notices", "settings"], "PATCH", "updateNoticeSetting"],
+    [["notices", "settings"], "DELETE", "resetNoticeSettings"],
     [["notices", "read"], "POST", "markNoticesRead"],
     [["notices", "unread"], "POST", "markNoticesUnread"],
   ] as const)("%j %s → %s", (path, verb, method) => {
@@ -33,6 +36,8 @@ describe("parsing the notices routes", () => {
     [["notices", "count", "x"], "GET"],
     [["notices", "kinds"], "POST"],
     [["notices", "kinds", "x"], "GET"],
+    [["notices", "settings"], "POST"],
+    [["notices", "settings", "x"], "GET"],
   ] as const)("does not route %j %s to a notices handler", (path, verb) => {
     expect(parseRestRoute([...path], verb).service).not.toBe("notices");
   });

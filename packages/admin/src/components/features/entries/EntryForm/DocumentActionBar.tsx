@@ -50,6 +50,13 @@ import { useInTopBar } from "@admin/components/layout/header/TopBarPlaces";
 import { Link } from "@admin/components/ui/link";
 import { cn } from "@admin/lib/utils";
 
+import {
+  REREADING_LOOK,
+  REREADING_WORDS,
+  rereadingAttributes,
+  rereadingProps,
+} from "../review/rereading-busy";
+
 import { BAR_CONTROLS_GAP, BAR_ICON_CONTROL } from "./bar-controls";
 import {
   actionsAt,
@@ -58,7 +65,10 @@ import {
   withContributedActions,
   type EditorDocumentAction,
 } from "./document-actions";
+import type { DocumentPanelMode } from "./document-panel-mode";
 import { DOCUMENT_PANEL_TOGGLE_ATTRIBUTE } from "./DocumentSidePanel";
+import { HeldPublishPanel, type HeldPanelEscape } from "./HeldPublishPanel";
+import { InPhoneActionBar, usePhoneActionBar } from "./PhoneActionBar";
 
 /** What a host wires an action to, and why it might not run right now. */
 export interface ActionBinding {
@@ -204,6 +214,14 @@ export interface DocumentActionBarProps {
    * second set of controls beside it. With no main button they lead More.
    */
   mainMenuItems?: readonly NarrowMenuItem[];
+  /**
+   * How the editor lays out at its width (`document-panel-mode`), which
+   * decides where a held Publish's "Ready to publish?" opens: under the
+   * header, hanging from Publish, or as a sheet on a phone.
+   *
+   * @default "docked"
+   */
+  panelMode?: DocumentPanelMode;
 }
 
 /** A header control, as a row of a menu. */
@@ -337,10 +355,20 @@ export function DocumentActionBar({
   className,
   narrowItems = [],
   mainMenuItems = [],
+  panelMode = "docked",
 }: DocumentActionBarProps): JSX.Element {
   const inTopBar = useInTopBar();
   const { available, primary } = wiredActions(actions, bindings);
-  const toolbar = bound(actionsAt(available, "toolbar"), bindings);
+  // On a phone the editor draws a bar at its foot, and the main action and
+  // the step beside it are drawn there instead of in this row.
+  const phoneBar = usePhoneActionBar();
+  const inPhoneBar = panelMode === "sheet" && phoneBar !== undefined;
+  const { beside: toolbar, inMenu: folded } = besideOrInMenu(
+    bound(actionsAt(available, "toolbar"), bindings),
+    panelMode,
+    primary !== undefined,
+    inPhoneBar
+  );
   const groups = menuGroups(available);
   const publishItems = bound(actionsAt(available, "publish-menu"), bindings);
   // The main button's companions hang off whatever action leads, so a clean
@@ -348,12 +376,18 @@ export function DocumentActionBar({
   // down. Publishing past the review comes last, apart. The press itself is
   // not repeated as a row: nothing in the header is offered twice. With
   // nothing leading, they lead More's document rows instead.
-  const everyday = publishItems.filter(entry => !skipsReview(entry));
+  const everyday = [
+    ...folded,
+    ...publishItems.filter(entry => !skipsReview(entry)),
+  ];
   const escape = publishItems.filter(skipsReview);
   const documentItems =
     primary === undefined
       ? [...everyday, ...escape, ...bound(groups.document, bindings)]
       : bound(groups.document, bindings);
+  // The bar's own rows (the preview, the document's views) hang off the main
+  // button wherever it is drawn, the phone bar included; with nothing leading
+  // they lead More instead.
   const moreRows =
     primary === undefined ? [...mainMenuItems, ...narrowItems] : narrowItems;
   const dangerItems = bound(groups.danger, bindings);
@@ -377,52 +411,16 @@ export function DocumentActionBar({
         className
       )}
     >
-      {/*
-        The supporting action comes FIRST in the DOM and reads first left to
-        right, so the leading one sits at the end of the cluster where a
-        confirming action is looked for.
-      */}
-      {toolbar.map(({ action, binding }) => (
-        <Button
-          key={action.id}
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={reasonFor(action, binding) !== undefined}
-          title={reasonFor(action, binding) ?? action.label}
-          onClick={binding.onSelect}
-          data-action={action.id}
-        >
-          {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-          {/* Its words at every width: the button draws no icon, so a label
-            that collapsed would leave it empty. */}
-          {action.label}
-        </Button>
-      ))}
-
-      {primary === undefined ? null : (
-        <PrimaryAction
-          primary={primary}
-          options={everyday}
-          rows={mainMenuItems}
-          apartOptions={escape}
-          // Named for what it holds: the ways to publish where Publish or a
-          // workflow step leads, or where the menu holds a way to publish
-          // (Schedule… on a clean live document, where Save leads); the
-          // document's other actions where it holds none (a collection with
-          // no publish lifecycle: the preview and the document's views).
-          optionsLabel={
-            primary.action.id !== SAVE_ACTION_ID ||
-            [...everyday, ...escape].some(
-              entry => entry.action.id !== SAVE_ACTION_ID
-            )
-              ? PUBLISH_OPTIONS_LABEL
-              : DOCUMENT_OPTIONS_LABEL
-          }
-          pending={pending}
-          explainsHold
-        />
-      )}
+      <LeadingCluster
+        toolbar={toolbar}
+        primary={primary}
+        options={everyday}
+        apartOptions={escape}
+        rows={mainMenuItems}
+        pending={pending}
+        panelMode={panelMode}
+        phoneBar={inPhoneBar ? phoneBar : undefined}
+      />
 
       {hasMenu ? (
         <DocumentMenu
@@ -434,6 +432,126 @@ export function DocumentActionBar({
       ) : null}
     </div>
   );
+}
+
+/**
+ * The supporting step and the main action with its arrow, drawn in the
+ * header's row or, given the editor's phone bar, in that bar instead. One
+ * drawing for both places, so the main action has one implementation.
+ */
+function LeadingCluster({
+  toolbar,
+  primary,
+  options,
+  apartOptions,
+  rows,
+  pending,
+  panelMode,
+  phoneBar,
+}: {
+  toolbar: Bound[];
+  primary: Bound | undefined;
+  options: Bound[];
+  apartOptions: Bound[];
+  rows: readonly NarrowMenuItem[];
+  pending: boolean;
+  panelMode: DocumentPanelMode;
+  /** The editor's phone bar, where the cluster is drawn there; undefined otherwise. */
+  phoneBar: HTMLElement | null | undefined;
+}): JSX.Element {
+  const cluster = (
+    <>
+      {/*
+        The supporting action comes FIRST in the DOM and reads first left to
+        right, so the leading one sits at the end of the cluster where a
+        confirming action is looked for.
+      */}
+      {toolbar.map(entry => (
+        <ToolbarAction key={entry.action.id} entry={entry} pending={pending} />
+      ))}
+      {primary === undefined ? null : (
+        <PrimaryAction
+          primary={primary}
+          options={options}
+          rows={rows}
+          apartOptions={apartOptions}
+          optionsLabel={optionsLabelFor(primary, [...options, ...apartOptions])}
+          pending={pending}
+          explainsHold
+          panelMode={panelMode}
+          stretch={phoneBar !== undefined}
+        />
+      )}
+    </>
+  );
+  return phoneBar === undefined ? (
+    cluster
+  ) : (
+    <InPhoneActionBar bar={phoneBar}>{cluster}</InPhoneActionBar>
+  );
+}
+
+/** A step drawn as a button beside the main action (Request changes…). */
+function ToolbarAction({
+  entry: { action, binding },
+  pending,
+}: {
+  entry: Bound;
+  pending: boolean;
+}): JSX.Element {
+  const reason = reasonFor(action, binding);
+  const busy = action.busy === true;
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      disabled={reason !== undefined}
+      title={reason ?? action.label}
+      onClick={busy ? undefined : binding.onSelect}
+      data-action={action.id}
+      {...rereadingProps(busy)}
+    >
+      {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+      {/* Its words at every width: the button draws no icon, so a label
+        that collapsed would leave it empty. */}
+      <span className={cn(busy && REREADING_WORDS)}>{action.label}</span>
+    </Button>
+  );
+}
+
+/**
+ * What the main button's arrow is called, for what it holds: the ways to
+ * publish where Publish or a workflow step leads, or where the menu holds a
+ * way to publish (Schedule… on a clean live document, where Save leads); the
+ * document's other actions where it holds none (a collection with no publish
+ * lifecycle: the preview and the document's views).
+ */
+function optionsLabelFor(primary: Bound, options: readonly Bound[]): string {
+  return primary.action.id !== SAVE_ACTION_ID ||
+    options.some(entry => entry.action.id !== SAVE_ACTION_ID)
+    ? PUBLISH_OPTIONS_LABEL
+    : DOCUMENT_OPTIONS_LABEL;
+}
+
+/**
+ * The actions drawn as buttons beside the main one, and those drawn as rows of
+ * its menu instead. On a phone the bar has room for the way back, History, the
+ * main action with its arrow, and ⋯: a step beside the main action (Request
+ * changes…) would lie over the others, so there it is the first row of the
+ * main action's menu. Where the editor draws the main action in its phone bar
+ * instead, anywhere else, and where nothing leads, it stays beside.
+ */
+function besideOrInMenu(
+  toolbar: Bound[],
+  panelMode: DocumentPanelMode,
+  hasPrimary: boolean,
+  inPhoneBar: boolean
+): { beside: Bound[]; inMenu: Bound[] } {
+  // The phone bar has the room the top row lacks, so there it stays beside.
+  return panelMode === "sheet" && hasPrimary && !inPhoneBar
+    ? { beside: [], inMenu: toolbar }
+    : { beside: toolbar, inMenu: [] };
 }
 
 /** The built-in Publish's id, under both "Publish" and "Publish changes". */
@@ -464,8 +582,17 @@ function PrimaryAction({
   pending,
   menuClassName,
   explainsHold = false,
+  panelMode = "docked",
+  stretch = false,
 }: {
   primary: Bound;
+  /**
+   * Whether it takes the room its row leaves, as the phone bar draws it: the
+   * press grows, its arrow keeps its size.
+   */
+  stretch?: boolean;
+  /** Where a held Publish's "Ready to publish?" opens; see `DocumentActionBarProps`. */
+  panelMode?: DocumentPanelMode;
   options: Bound[];
   /**
    * Whether a leading action the model holds (Publish waiting for approval, a
@@ -496,12 +623,20 @@ function PrimaryAction({
       reason={reason}
       explainsHold={explainsHold}
       pending={pending}
-      className={cn(rowCount > 0 && "rounded-r-none")}
+      className={cn(
+        rowCount > 0 && "rounded-r-none",
+        stretch && "min-w-0 flex-1"
+      )}
+      panelMode={panelMode}
+      escape={heldEscape(apartOptions)}
     />
   );
   if (rowCount === 0) return press;
   return (
-    <div className="flex items-center" data-publish-split="">
+    <div
+      className={cn("flex items-center", stretch && "min-w-0 flex-1")}
+      data-publish-split=""
+    >
       {press}
       <ActionOptionsMenu
         options={options}
@@ -523,9 +658,15 @@ function PrimaryAction({
  * held, with a lock and a quiet outline, but never disabled: a disabled
  * control can be neither focused nor pressed, so its reason would reach
  * nobody using a keyboard or a touch screen. It is then described by its
- * reason, and pressing it opens that reason beside it; it runs nothing. Its
- * words take the foreground token, which reads at 4.5:1 or more on the bar in
- * light and dark. Any other refusal draws it disabled, titled with why.
+ * reason, and pressing it runs nothing: a Publish the workflow holds opens
+ * "Ready to publish?" (`HeldPublishPanel`), with what blocks it and who can
+ * move it on; any other hold opens its reason beside it. Its words take the
+ * foreground token, which reads at 4.5:1 or more on the bar in light and
+ * dark. Any other refusal draws it disabled, titled with why.
+ *
+ * While it waits on the review state's re-read (`busy`) it is said busy and
+ * runs nothing, still focusable and the same size, so neither focus nor the
+ * row moves as the read lands.
  *
  * ONE button in every state, so the element a person has focused, or a test
  * holds, stays the same one as a hold comes and goes.
@@ -536,6 +677,8 @@ function MainPress({
   explainsHold,
   pending,
   className,
+  panelMode = "docked",
+  escape,
 }: {
   primary: Bound;
   /** Either kind of reason it is unusable, or undefined. */
@@ -543,45 +686,131 @@ function MainPress({
   explainsHold: boolean;
   pending: boolean;
   className?: string;
+  panelMode?: DocumentPanelMode;
+  /** "Publish without review…", which a held Publish's panel offers. */
+  escape?: HeldPanelEscape;
 }) {
   const reasonId = useId();
   const hold = explainsHold ? primary.action.disabledReason : undefined;
+  // What the workflow holds Publish for, listed in a panel of its own.
+  const listed = hold === undefined ? undefined : primary.action.hold;
   const { open, setOpen, toggle } = useHoldReason(hold !== undefined);
   const returnFocus = useReasonFocusReturn();
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverAnchor asChild>
-        <Button
-          ref={returnFocus.pressRef}
-          size="sm"
-          {...(hold === undefined
-            ? readyPressProps(primary, reason)
-            : heldPressProps(primary, hold, reasonId, toggle))}
-          className={cn(
-            hold !== undefined && "gap-1.5 text-foreground",
-            className
-          )}
+    <>
+      <Popover open={open && listed === undefined} onOpenChange={setOpen}>
+        <PopoverAnchor asChild>
+          <Button
+            ref={returnFocus.pressRef}
+            size="sm"
+            {...pressPropsFor({
+              primary,
+              reason,
+              hold,
+              reasonId,
+              toggle,
+              panel: listed === undefined ? undefined : { open },
+            })}
+            className={cn(
+              hold !== undefined && "gap-1.5 text-foreground",
+              primary.action.busy === true && REREADING_LOOK,
+              className
+            )}
+          >
+            <PressContents
+              label={primary.action.label}
+              held={hold !== undefined}
+              pending={pending}
+              busy={primary.action.busy === true}
+            />
+          </Button>
+        </PopoverAnchor>
+        <span id={reasonId} className="sr-only">
+          {hold ?? ""}
+        </span>
+        <PopoverContent
+          align="end"
+          className="w-72 text-sm"
+          onInteractOutside={returnFocus.onInteractOutside}
+          onCloseAutoFocus={returnFocus.onCloseAutoFocus}
         >
-          <PressContents
-            label={primary.action.label}
-            held={hold !== undefined}
-            pending={pending}
-          />
-        </Button>
-      </PopoverAnchor>
-      <span id={reasonId} className="sr-only">
-        {hold ?? ""}
-      </span>
-      <PopoverContent
-        align="end"
-        className="w-72 text-sm"
-        onInteractOutside={returnFocus.onInteractOutside}
-        onCloseAutoFocus={returnFocus.onCloseAutoFocus}
-      >
-        <p>{hold}</p>
-      </PopoverContent>
-    </Popover>
+          <p>{hold}</p>
+        </PopoverContent>
+      </Popover>
+      {listed === undefined ? null : (
+        <HeldPublishPanel
+          open={open}
+          onOpenChange={setOpen}
+          hold={listed}
+          escape={escape}
+          panelMode={panelMode}
+          pressRef={returnFocus.pressRef}
+        />
+      )}
+    </>
   );
+}
+
+/**
+ * Everything the press is given but its look: run or held, the panel it opens
+ * where the workflow holds Publish, and busy while the review is read again.
+ */
+function pressPropsFor({
+  primary,
+  reason,
+  hold,
+  reasonId,
+  toggle,
+  panel,
+}: {
+  primary: Bound;
+  reason: string | undefined;
+  hold: string | undefined;
+  reasonId: string;
+  toggle: () => void;
+  /** Whether "Ready to publish?" is open, where the press opens it. */
+  panel: { open: boolean } | undefined;
+}): PressProps {
+  const base =
+    hold === undefined
+      ? readyPressProps(primary, reason)
+      : heldPressProps(primary, hold, reasonId, toggle);
+  const opens: PressProps =
+    panel === undefined
+      ? {}
+      : { "aria-haspopup": "dialog", "aria-expanded": panel.open };
+  return {
+    ...base,
+    ...opens,
+    ...(primary.action.busy === true ? busyPressProps : {}),
+  };
+}
+
+/**
+ * A press waiting on the review's re-read (`rereading-busy`): still
+ * focusable, said unavailable and busy, and running nothing when pressed, not
+ * even submitting the form it is bound to.
+ */
+const busyPressProps: PressProps = {
+  type: "button",
+  onClick: undefined,
+  form: undefined,
+  ...rereadingAttributes(true),
+};
+
+/**
+ * The way past the workflow a held Publish's panel offers: "Publish without
+ * review…", where the menu holds it and nothing holds it at this instant.
+ */
+function heldEscape(apart: readonly Bound[]): HeldPanelEscape | undefined {
+  const entry = apart.find(skipsReview);
+  if (
+    entry === undefined ||
+    reasonFor(entry.action, entry.binding) !== undefined
+  ) {
+    return undefined;
+  }
+  return { label: entry.action.label, onSelect: entry.binding.onSelect };
 }
 
 /**
@@ -693,16 +922,19 @@ function PressContents({
   label,
   held,
   pending,
+  busy,
 }: {
   label: string;
   held: boolean;
   pending: boolean;
+  /** Waiting on the review's re-read, which fades its words. */
+  busy: boolean;
 }) {
   return (
     <>
       {held ? <Lock className="h-3.5 w-3.5" aria-hidden="true" /> : null}
       {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-      {label}
+      <span className={cn(busy && REREADING_WORDS)}>{label}</span>
     </>
   );
 }
@@ -819,7 +1051,10 @@ function OptionRow({
   return (
     <>
       <DropdownMenuItem
-        disabled={reason !== undefined}
+        // A row waiting on the review's re-read is held as a refused one is,
+        // and said busy: a menu row keeps no focus worth keeping.
+        disabled={reason !== undefined || action.busy === true}
+        aria-busy={action.busy === true ? true : undefined}
         // `onSelect`, which Radix withholds from a disabled item.
         onSelect={binding.onSelect}
         data-action={action.id}

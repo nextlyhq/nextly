@@ -19,7 +19,6 @@
  * is asked when it is taken, and a refusal is said where it happens.
  *
  * @module components/features/entries/review/useEditorReview
- * @experimental
  */
 
 import { useQueryClient } from "@tanstack/react-query";
@@ -32,7 +31,11 @@ import {
 import { versionKeys } from "@admin/hooks/queries/useVersions";
 import { useLocalization } from "@admin/hooks/useLocalization";
 import type { ReleaseDocumentRef } from "@admin/types/releases";
-import type { PartReview, ReviewStep } from "@admin/types/workflows";
+import type {
+  DocumentReview,
+  PartReview,
+  ReviewStep,
+} from "@admin/types/workflows";
 
 import type { ReviewActionState } from "../EntryForm/document-actions";
 import type {
@@ -45,9 +48,11 @@ import {
   partsOnScreen,
   takeableOnEvery,
   waitingForWords,
+  whoCanMoveOn,
 } from "./review-words";
 import { approves, useSharedApprovalHold } from "./shared-hold";
-import { STEP_NOT_OFFERED, useStepTaker } from "./useStepTaker";
+import { useAnnouncedStepTaker } from "./step-announcement";
+import { STEP_NOT_OFFERED } from "./useStepTaker";
 
 export interface EditorReviewInput {
   /** The document, once it exists; nothing is asked before. */
@@ -91,6 +96,13 @@ export interface EditorReview {
   onScreen: readonly PartReview[];
   /** Every part of the document the caller may read, whatever its stage. */
   parts: readonly PartReview[];
+  /** The workflow attached to the document, once its review state is read; null otherwise. */
+  workflow: DocumentReview["workflow"];
+  /**
+   * Whether the review state is being read again (after a save, a step, or a
+   * return to the tab): every step waits for it, wherever it is offered.
+   */
+  rereading: boolean;
   /** Why the last step taken from the header was refused; null otherwise. */
   refusal: string | null;
   /** Forgets that refusal. */
@@ -122,7 +134,8 @@ export function useEditorReview({
 }: EditorReviewInput): EditorReview {
   const query = useReviewState(document);
   const { defaultLocale } = useLocalization();
-  const taker = useStepTaker(document);
+  // Each step said to assistive technology as well as in a toast.
+  const taker = useAnnouncedStepTaker(document);
   const queryClient = useQueryClient();
 
   // A store moves the review (an edit to approved content returns it to
@@ -148,10 +161,12 @@ export function useEditorReview({
   // speaks for.
   const onScreen = partsOnScreen(query.data, locale ?? defaultLocale);
   const part = onScreen[0];
-  const parts =
+  const attached =
     document !== undefined && query.data?.attached === true
-      ? query.data.review.parts
-      : [];
+      ? query.data.review
+      : undefined;
+  const parts = attached?.parts ?? [];
+  const workflow = attached?.workflow ?? null;
   // Where the shared fields' version under review is hidden from this person,
   // their approval of the shared fields is held: here (the shared part on
   // screen) and in approve-all (the shared part among those waiting for it).
@@ -183,6 +198,8 @@ export function useEditorReview({
       part: undefined,
       onScreen: [],
       parts,
+      workflow,
+      rereading: taker.rereading,
       refusal: null,
       clearRefusal: taker.clearRefusal,
       hold,
@@ -202,25 +219,15 @@ export function useEditorReview({
     return taker.take(step, onScreen);
   };
 
-  const state: ReviewActionState = {
-    stageLabel: part.stageLabel ?? part.stage ?? "",
-    publishable: part.publishable,
-    steps: part.steps.map(step => ({
-      name: step.name,
-      label: stepLabel(step),
-      kind: step.kind,
-      held: holds(step),
-      primary: step.primary,
-    })),
-    waitingFor: waitingForWords(part.waitingFor),
-    ...(stepReason === undefined ? {} : { stepReason }),
-  };
+  const state = actionStateOf(part, holds, stepReason, taker.rereading);
 
   return {
     binding: { state, takeStep },
     part,
     onScreen,
     parts,
+    workflow,
+    rereading: taker.rereading,
     refusal: taker.refusal,
     clearRefusal: taker.clearRefusal,
     hold,
@@ -244,6 +251,40 @@ function stepLabel(step: ReviewStep): string {
   // A label already ending in an ellipsis, either spelling, keeps it.
   const hasEllipsis = step.label.endsWith("…") || step.label.endsWith("...");
   return asks && !hasEllipsis ? `${step.label}…` : step.label;
+}
+
+/**
+ * What the header's actions read of the part on screen: its stage and steps
+ * (each offered where every part it moves may take it), who it waits for and
+ * who can move it on, why no step can be taken now, and whether the review
+ * state is being read again.
+ */
+function actionStateOf(
+  part: PartReview,
+  holds: (step: ReviewStep) => boolean,
+  stepReason: string | undefined,
+  rereading: boolean
+): ReviewActionState {
+  const unblock = whoCanMoveOn(part);
+  return {
+    stageLabel: part.stageLabel ?? part.stage ?? "",
+    publishable: part.publishable,
+    steps: part.steps.map(step => ({
+      name: step.name,
+      label: stepLabel(step),
+      kind: step.kind,
+      held: holds(step),
+      primary: step.primary,
+    })),
+    waitingFor: waitingForWords(part.waitingFor),
+    enteredAt: part.enteredAt,
+    dueAt: part.dueAt,
+    ...(unblock === null ? {} : { unblock }),
+    ...(stepReason === undefined ? {} : { stepReason }),
+    // Until the read a save or a step started lands, its steps and Publish
+    // wait, busy, rather than act on the parts it is about to replace.
+    ...(rereading ? { rereading: true } : {}),
+  };
 }
 
 function reviewUnknown(failed: boolean): DocumentReviewBinding {

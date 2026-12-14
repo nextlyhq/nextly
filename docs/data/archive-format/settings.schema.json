@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nextlyhq.com/schemas/archive/v1/settings.schema.json",
+  "title": "Nextly archive settings part",
+  "description": "settings/content.json and settings/site.json: settings rows by table, by column name.",
+  "type": "object",
+  "properties": {
+    "tables": {
+      "type": "object",
+      "propertyNames": { "type": "string", "minLength": 1, "maxLength": 255 },
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "propertyNames": { "type": "string" },
+          "additionalProperties": { "$ref": "#/$defs/__schema0" }
+        }
+      }
+    }
+  },
+  "required": ["tables"],
+  "additionalProperties": false,
+  "$defs": {
+    "__schema0": {
+      "anyOf": [
+        { "type": "string" },
+        { "type": "number" },
+        { "type": "boolean" },
+        { "type": "null" },
+        { "type": "array", "items": { "$ref": "#/$defs/__schema0" } },
+        {
+          "type": "object",
+          "propertyNames": { "type": "string" },
+          "additionalProperties": { "$ref": "#/$defs/__schema0" }
+        }
+      ]
+    }
+  }
+}

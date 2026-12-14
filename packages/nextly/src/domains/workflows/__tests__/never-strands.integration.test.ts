@@ -52,6 +52,7 @@ import { takeWorkflowStep, type WorkflowCaller } from "../steps";
 import { strandedReviewStates } from "../stranded-stages";
 import type { Workflow } from "../types";
 import { workflowPins } from "../workflow-pins";
+import { writeWorkflowSettings } from "../workflow-settings-repository";
 
 import {
   entry,
@@ -602,6 +603,36 @@ describe.each(getConfiguredTestDialects())(
           expect(
             await eventsOf("posts", checking, "workflow-stage-removed")
           ).toHaveLength(1);
+        });
+
+        it("names the stage a deploy removed from under a part in its review state, by the label Settings kept", async () => {
+          await boot(dialect);
+          const shelved = await entry(app(), "posts");
+          const system: WorkflowCaller = { kind: "system" };
+          // Moved into Archive by its steps, as an editor would, and Archive relabelled in Settings.
+          await take("posts", shelved, "en", "submit", system);
+          await take("posts", shelved, "en", "shelve", system);
+          await writeWorkflowSettings(
+            stateDb(app()),
+            "desk",
+            { stages: { archive: { label: "Shelf" } } },
+            null,
+            null
+          );
+
+          // The deploy drops Archive from the code and names nowhere for its parts.
+          await redeploy(dialect, { posts: deskRedrawn, pages: deskRedrawn });
+
+          const review = await app().nextly.workflows.reviewState({
+            document: { collection: "posts", id: shelved },
+          } as never);
+          const partOfReview = (part: string | null) =>
+            review.parts.find(each => each.part === part);
+          expect(partOfReview("en")).toMatchObject({
+            stage: "draft",
+            removedStage: { name: "archive", label: "Shelf" },
+          });
+          expect(partOfReview("es")).toMatchObject({ removedStage: null });
         });
 
         it("keeps approvals across a deploy whose only change is a rename", async () => {

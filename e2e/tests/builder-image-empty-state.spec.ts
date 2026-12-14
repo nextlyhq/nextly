@@ -13,7 +13,9 @@
  *   double-click picks it and closes.
  * - An Image whose library file is gone says so, with Replace.
  *
- * Each test makes its own page, named uniquely, so no lock is needed.
+ * Each test makes its own page, named uniquely. The starter header's tests
+ * read the site default's header, which specs editing headers swap for a
+ * while, so the file holds the site default's lock.
  *
  * @module tests/builder-image-empty-state.spec
  */
@@ -31,6 +33,7 @@ import { canvasFrame, CANVAS_FRAME } from "./support/canvas-frame";
 import { pngBuffer } from "./support/media-files";
 import { uploadImage } from "./support/media-upload";
 import { storedPageNodes } from "./support/stored-page";
+import { LOCK } from "./support/locks";
 import { includingHidden, test } from "./support/test";
 
 const ENTRIES = "/admin/api/collections/pages/entries";
@@ -486,7 +489,10 @@ function rectOf(
 }
 
 test.describe("an Image in the starter header's row", () => {
-  test.describe.configure({ timeout: 180_000 });
+  test.describe.configure({
+    timeout: 180_000,
+    lock: [LOCK.siteDefaultLayout],
+  });
 
   test("is logo-sized while empty, beside the name, with its three choices", async ({
     page,
@@ -506,13 +512,22 @@ test.describe("an Image in the starter header's row", () => {
     const name = frame.locator(
       '.nx-canvas [data-nx-node="starter-header-name"]'
     );
+    const menu = frame.locator(
+      '.nx-canvas [data-nx-node="starter-header-menu"]'
+    );
     const drawn = await rectOf(box);
     const beside = await rectOf(name);
-    // About a logo's size: no wider than 200px, no taller than the name.
+    const links = await rectOf(menu);
+    // About a logo's size: no wider than 200px, and no taller than the
+    // tallest of the other blocks on its row, the name and the starter's Menu
+    // of page links, whose heights do not depend on the image; a 16:9 box
+    // 200px wide would be over 100px tall.
     expect(drawn.width).toBeGreaterThan(0);
     expect(drawn.width).toBeLessThanOrEqual(200);
     expect(drawn.height).toBeGreaterThan(0);
-    expect(drawn.height).toBeLessThanOrEqual(beside.height + 1);
+    expect(drawn.height).toBeLessThanOrEqual(
+      Math.max(beside.height, links.height) + 1
+    );
     // On the name's line, after it: the row stays one row.
     expect(drawn.x).toBeGreaterThan(beside.x + beside.width - 1);
     expect(Math.abs(drawn.y - beside.y)).toBeLessThan(beside.height);

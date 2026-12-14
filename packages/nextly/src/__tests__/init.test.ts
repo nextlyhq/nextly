@@ -293,6 +293,7 @@ describe("init - Nextly API", () => {
       "userService",
       "users",
       "verifyEmail",
+      "webhooks",
       "workflows",
     ];
 

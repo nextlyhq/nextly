@@ -47,7 +47,7 @@
 
 import { randomUUID } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
-import { dirname, join, basename, extname } from "node:path";
+import { dirname, join, basename, extname, win32 } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import type { Plugin } from "esbuild";
@@ -63,6 +63,21 @@ const opaqueImport = new Function("path", "return import(path)") as (
   path: string
 ) => Promise<unknown>;
 
+/**
+ * Whether esbuild compiles `specifier` into the bundle rather than leaving it
+ * for Node to resolve when the bundle loads: a relative path, or an absolute
+ * one in either platform's spelling. A Windows path (`C:\app\shared.ts`,
+ * `C:/app/shared.ts`, `\\server\share\x.ts`) is a file, as `/app/shared.ts`
+ * is; left in the bundle as written, Node's ESM loader reads its drive letter
+ * as a URL scheme and refuses it, so every config that imports a file by its
+ * absolute path failed to load on Windows. `win32.isAbsolute` also accepts a
+ * path starting with `/`, and a package name can hold no `:` or `\`, so no
+ * package is read as a file.
+ */
+function compiledIntoBundle(specifier: string): boolean {
+  return specifier.startsWith(".") || win32.isAbsolute(specifier);
+}
+
 // Mirrors bundle-require's externalPlugin with externalNodeModules=true:
 // mark every non-relative, non-absolute import as external so esbuild
 // never tries to crawl workspace or node_modules dependency trees.
@@ -74,11 +89,7 @@ export const nodeModulesExternalPlugin: Plugin = {
   name: "external-node-modules",
   setup(b) {
     b.onResolve({ filter: /.*/ }, args => {
-      if (
-        args.kind === "entry-point" ||
-        args.path.startsWith(".") ||
-        args.path.startsWith("/")
-      ) {
+      if (args.kind === "entry-point" || compiledIntoBundle(args.path)) {
         return undefined;
       }
       return { path: args.path, external: true };

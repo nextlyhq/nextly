@@ -1,0 +1,29 @@
+/**
+ * The `nextly_meta` keys that belong to the site itself rather than to its
+ * content.
+ *
+ * A whole-database dump and restore keeps them: that is how a copied database
+ * keeps the site ID it was made with. An export, an import or a site-to-site
+ * copy of content must skip them, so the receiving site keeps its own: a
+ * content copy that carried a site ID or a usage-data switch would overwrite
+ * the receiver's with the sender's.
+ *
+ * Matched by prefix rather than listed key by key, so a key added under a
+ * prefix later is covered without anyone remembering to list it.
+ *
+ * @module domains/meta/site-own-keys
+ * @experimental
+ */
+
+/** The prefixes of the site's own keys. */
+const SITE_OWN_META_PREFIXES = ["usage."] as const;
+
+/**
+ * Whether `key` is one of the site's own `nextly_meta` keys, which exports,
+ * imports and site-to-site copies leave behind.
+ *
+ * @experimental
+ */
+export function isSiteOwnMetaKey(key: string): boolean {
+  return SITE_OWN_META_PREFIXES.some(prefix => key.startsWith(prefix));
+}

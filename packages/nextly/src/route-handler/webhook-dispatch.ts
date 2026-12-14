@@ -21,6 +21,8 @@ import {
   getWebhookDelivery,
   testWebhookEndpoint,
   redeliverWebhookDelivery,
+  resendMissedWebhookEvents,
+  declineMissedWebhookEvents,
   drainWebhooks,
 } from "../api/webhooks";
 
@@ -51,6 +53,8 @@ const WEBHOOK_HANDLERS: Readonly<Record<string, WebhookRouteHandler>> = {
   testWebhookEndpoint: (req, id) => testWebhookEndpoint(req, id),
   redeliverWebhookDelivery: (req, id, deliveryId) =>
     redeliverWebhookDelivery(req, id, deliveryId),
+  resendMissedWebhookEvents: (req, id) => resendMissedWebhookEvents(req, id),
+  declineMissedWebhookEvents: (req, id) => declineMissedWebhookEvents(req, id),
   drainWebhooks: req => drainWebhooks(req),
 };
 

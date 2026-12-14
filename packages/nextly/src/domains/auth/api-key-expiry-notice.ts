@@ -256,8 +256,8 @@ export const API_KEY_EXPIRY_NOTICE: OperationalNoticeKind<ApiKeyExpiryNoticeData
         ? new Set<string>()
         : apiKeysNoLongerExpiring(db, ids, new Date());
     },
-    // Its defaults: in the app, and by email an hour after the alert if it is
-    // still unread. Declared for when notice emails follow each kind's
-    // channels; until then nothing emails this kind.
-    channels: { inApp: true, email: true, emailTiming: "ifUnread" },
+    // In the app only: no email job sends this kind yet, so a person's
+    // settings say it can't be emailed rather than offer a switch that does
+    // nothing. The job that emails it turns email back on here.
+    channels: { inApp: true, email: "never" },
   });

@@ -249,7 +249,7 @@ export function SiteLayoutNote({
         href={CANVAS_ROUTE_DOCS_HREF}
         target="_blank"
         rel="noreferrer"
-        className="underline underline-offset-2"
+        className="nx-pb-hf-notice__link"
         // The visible word first, so a voice user can say what they see.
         aria-label="Details about the site’s canvas page (opens in a new tab)"
       >

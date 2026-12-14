@@ -182,7 +182,7 @@ describe.each(getConfiguredTestDialects())(
         adapter: await adapterFor(),
       } as never);
       await startSettled();
-      return nextly.find({ collection: "cases" });
+      return nextly.find({ overrideAccess: true, collection: "cases" });
     }
 
     it("in production says it once, in names and codes, and serves the collection", async () => {

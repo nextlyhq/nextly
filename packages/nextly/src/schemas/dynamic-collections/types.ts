@@ -458,6 +458,13 @@ export interface DynamicCollectionInsert {
    */
   webhooks?: StoredWebhookRecording | null;
 
+  /**
+   * The slug of the review workflow this collection's Schema Builder definition names,
+   * or null where it names none. Persisted on the `workflow` column; start-up
+   * judges it by the workflows registry.
+   */
+  workflow?: string | null;
+
   /** Collection-level i18n master switch. Default: false. */
   localized?: boolean;
 

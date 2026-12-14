@@ -6,6 +6,7 @@
 import {
   connectionFailure,
   databaseDialectDiffers,
+  databaseSettingsDisagree,
   dialectNotStated,
 } from "../../errors/areas/database";
 import { databaseEnvError } from "../../errors";
@@ -36,6 +37,8 @@ export const DATABASE_CASES = {
     }
   },
   DATABASE_DIALECT_DIFFERS: () => databaseDialectDiffers("mysql", "postgresql"),
+  DATABASE_SETTINGS_DISAGREE: () =>
+    databaseSettingsDisagree({ stated: "sqlite", addressed: "postgresql" }),
   DIALECT_NOT_STATED: () => dialectNotStated(),
   DATABASE_UNREACHABLE: () =>
     connectionFailure(

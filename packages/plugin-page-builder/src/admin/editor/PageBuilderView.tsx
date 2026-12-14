@@ -139,7 +139,7 @@ function ReadOnlyPage({ control, field: declaration, name }: BoundProps) {
   );
   const page = useRestingPageRender(PLUGIN_SOURCE, document);
   return (
-    <div className="mx-auto max-w-5xl p-6">
+    <div className="nx-pb-view-fallback">
       <PageBuilderCard
         document={document}
         siteStyles={page.siteStyles}

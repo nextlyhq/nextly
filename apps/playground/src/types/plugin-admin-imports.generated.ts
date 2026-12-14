@@ -18,6 +18,7 @@ const registered = {
   "@nextlyhq/plugin-form-builder/admin#NewSubmissionsCard": _p1.NewSubmissionsCard, // widget "form-builder/new-submissions" of plugin "@nextlyhq/plugin-form-builder"
   "@nextlyhq/plugin-form-builder/admin#SubmissionPage": _p1.SubmissionPage,
   "@nextlyhq/plugin-form-builder/admin#SubmissionsView": _p1.SubmissionsView,
+  "@nextlyhq/plugin-form-builder/admin#VisitorWordsPage": _p1.VisitorWordsPage,
   "@nextlyhq/plugin-page-builder/admin#BindingsToFixCard": _p2.BindingsToFixCard, // widget "page-builder/bindings-to-fix" of plugin "@nextlyhq/plugin-page-builder"
   "@nextlyhq/plugin-page-builder/admin#BindingsToFixPage": _p2.BindingsToFixPage,
   "@nextlyhq/plugin-page-builder/admin#BlocksField": _p2.BlocksField,

@@ -36,7 +36,8 @@ import type { BuilderField, BuilderFieldsApi } from "./types";
  */
 export type ActiveOverlay =
   | { kind: "none" }
-  | { kind: "settings" }
+  /** `tab`: the settings open on Advanced, as a workflow fallback's "Choose a workflow" opens them. */
+  | { kind: "settings"; tab?: "advanced" }
   | { kind: "picker"; position: FieldInsertPosition }
   /** `change-type`: the picker opened on a field to change its type (Change type…). */
   | { kind: "change-type"; fieldId: string }
@@ -113,6 +114,7 @@ export function BuilderOverlays({
           storedHooks={storedHooks}
           unsavedAddress={unsavedAddress}
           usedByCount={usedByCount}
+          initialTab={active.tab}
           onCancel={close}
           onSubmit={next => {
             onSettingsChange(next, leaveWithoutWarning);

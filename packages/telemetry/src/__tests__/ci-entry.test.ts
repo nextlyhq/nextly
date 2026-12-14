@@ -14,9 +14,15 @@ describe("the ci entry", () => {
     expect(entry.detectIsCi).toBe(environment.detectIsCi);
   });
 
-  it("exports nothing but detectIsCi", async () => {
+  it("exports the same siteTestRun as the site guard", async () => {
     const entry = await import("../ci.js");
-    expect(Object.keys(entry)).toEqual(["detectIsCi"]);
+    const guard = await import("../usage/guard-site.js");
+    expect(entry.siteTestRun).toBe(guard.siteTestRun);
+  });
+
+  it("exports nothing but detectIsCi and siteTestRun", async () => {
+    const entry = await import("../ci.js");
+    expect(Object.keys(entry).sort()).toEqual(["detectIsCi", "siteTestRun"]);
   });
 
   it("answers from the environment it is given", async () => {

@@ -9,7 +9,7 @@
  * (1) imports each subpath by name in a separate Node process, so a missing
  * exports entry or build entry fails here, and (2) walks every file each
  * built entry imports, so a build that routes an entry through the bundled
- * client (posthog-node) fails here too. Package tests run after their
+ * machine store (`conf`, which brings a JSON schema validator) fails here too. Package tests run after their
  * dependencies' builds but not their own, which is why the test builds
  * instead of reading `dist`.
  */
@@ -32,8 +32,11 @@ import { CONF_PROJECT_NAME, CONF_PROJECT_SUFFIX } from "../constants.js";
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
-/** The client library names itself so in the bundle, as its library id. */
-const CLIENT = "posthog-node";
+/**
+ * An option the machine store passes `conf`, so only a bundle that carries
+ * the store holds it.
+ */
+const CLIENT = "clearInvalidConfig";
 
 let scratch = "";
 let installed = "";
@@ -140,7 +143,7 @@ describe("the import walker", () => {
 });
 
 describe("the built package root", () => {
-  it("carries the client, so the searches below can find it", () => {
+  it("carries the machine store, so the searches below can find it", () => {
     expect(
       readFileSync(join(installed, "dist", "index.mjs"), "utf8")
     ).toContain(CLIENT);
@@ -151,13 +154,16 @@ describe("the built ci entry", () => {
   it("imports by name through the exports map and answers", () => {
     const out = runInConsumer(
       `const m = await import("@nextlyhq/telemetry/ci");
-       console.log(JSON.stringify({ keys: Object.keys(m),
-         ci: m.detectIsCi({ CI: "1" }), local: m.detectIsCi({}) }));`
+       console.log(JSON.stringify({ keys: Object.keys(m).sort(),
+         ci: m.detectIsCi({ CI: "1" }), local: m.detectIsCi({}),
+         testRun: m.siteTestRun({ VITEST: "true" }), site: m.siteTestRun({}) }));`
     );
     expect(JSON.parse(out)).toEqual({
-      keys: ["detectIsCi"],
+      keys: ["detectIsCi", "siteTestRun"],
       ci: true,
       local: false,
+      testRun: "test-runner",
+      site: null,
     });
   });
 

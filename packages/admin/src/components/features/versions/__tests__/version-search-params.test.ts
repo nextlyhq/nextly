@@ -129,13 +129,15 @@ describe("resolvePair", () => {
     });
   });
 
-  it("defaults to the two newest versions when the URL names none", () => {
-    // Arriving without a pair is the ordinary case, and the most recent change
-    // is what that reader came for.
+  it("opens on what is live against the newest when the URL names none, with the newest change to fall back on", () => {
+    // Arriving without a pair is the ordinary case: what is about to go live
+    // is what that reader came for, and where nothing is live (or the newest
+    // IS what is live, so there is no draft), the most recent change.
     expect(resolvePair(rows(9, 8, 7), undefined, undefined, false)).toEqual({
-      kind: "pair",
-      from: 8,
+      kind: "baseline",
+      baseline: "published",
       to: 9,
+      fallback: { kind: "pair", from: 8, to: 9 },
     });
   });
 
@@ -218,9 +220,10 @@ describe("resolvePair", () => {
       { versionNo: 3, locale: "en" },
     ];
     expect(resolvePair(interleaved, undefined, undefined, false)).toEqual({
-      kind: "pair",
-      from: 3,
+      kind: "baseline",
+      baseline: "published",
       to: 5,
+      fallback: { kind: "pair", from: 3, to: 5 },
     });
   });
 

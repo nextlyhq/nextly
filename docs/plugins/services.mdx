@@ -22,12 +22,12 @@ init(ctx) {
 Every access method takes a trailing `ServiceOpts` (`{ as, user }`) that decides whose
 permissions apply:
 
-| `opts`                 | Behaviour                                                                                                                                                                                                                                                                                                      |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `{ as: "user", user }` | Runs as that caller — **RBAC enforced**. In a plugin route the caller's API-key scope is carried automatically, so a key is judged on its own grants rather than its owner's; pass `authenticatedScope` explicitly only to narrow it.                                                                          |
-| `{ as: "public" }`     | Runs as an anonymous visitor — the collection's `access` rules apply with no user. A read with no rule for it is allowed (the public default); a create, update or delete is **refused unless the collection's rule for it answers `true`**, such as `access: { create: () => true }` on a form's submissions. |
-| `{ as: "system" }`     | Elevates — **bypasses the access check** for trusted, non-user work (jobs, derived data, lookups). Visible and greppable by design.                                                                                                                                                                            |
-| `{}` / omitted         | No user → defaults to **system** (jobs, CLI, migrations).                                                                                                                                                                                                                                                      |
+| `opts`                 | Behaviour                                                                                                                                                                                                                                                                         |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `{ as: "user", user }` | Runs as that caller — **RBAC enforced**. In a plugin route the caller's API-key scope is carried automatically, so a key is judged on its own grants rather than its owner's; pass `authenticatedScope` explicitly only to narrow it.                                             |
+| `{ as: "public" }`     | Runs as an anonymous visitor, judged by the built-in **Public** role first: a call is **refused unless the Public role holds the permission** (`read-posts`, `create-posts`), and where the collection has an `access` rule for the operation, that rule must also answer `true`. |
+| `{ as: "system" }`     | Elevates — **bypasses the access check** for trusted, non-user work (jobs, derived data, lookups). Visible and greppable by design.                                                                                                                                               |
+| `{}` / omitted         | Checked: runs as the `user` named, or as an anonymous visitor (as `public`) when none is. Ask for **system** in so many words.                                                                                                                                                    |
 
 Validation, hooks, and events **always run**, even under `{ as: "system" }` — only the
 access check is skipped. So a `system` write still fires `afterCreate` hooks and emits
@@ -157,6 +157,17 @@ its methods.
 `ctx.services` also has `singles` (the declared Singles), `jobs` (queue
 background work) and `plugins` (services other plugins contribute). The
 service types are `@experimental` and exported from `@nextlyhq/plugin-sdk`.
+
+Calls to `users`, the media reads and the history reads (`versions.list`, `get`,
+`getAutosave` and `pendingEditRows`) take the same options as `collections`, last,
+and are checked the same way. With none, a call is a signed-out visitor's: a user
+call or a history read is refused, and a media read sees what visitors may.
+`{ as: "system" }` is your plugin acting as itself; `{ user }` is judged as REST
+judges that person, and a person's own account needs only to be named, as on
+`/api/me`. `authenticate` checks the password only and returns the account
+record, whoever the call names: it does not count failed attempts, lock an
+account, refuse an inactive, locked or unverified one, or limit the rate, so a
+sign-in plugin owns those. `email` takes no options.
 
 ## Querying
 
@@ -305,6 +316,62 @@ if (warnings) {
 ```
 
 `deleteEntry` reports `item` as `{ id }`, since there is no row left to return.
+
+## Trying an update first
+
+`updateEntry` takes `dryRun` in its options (experimental). The update is made
+in full, as the caller, with its permission checks, validation, hooks and row
+lock, and then rolled back. Its `item` is the entry the update would store, as
+the real update stores it: a publish puts the pending working draft's values
+in it, and an update with a `locale` answers in that language. Nothing is
+stored, and nothing that follows a commit runs: no `afterChange` hook, no
+event, no webhook and no cache revalidation. A refusal throws exactly as the
+real update's would.
+
+Give `dryRun` a `within` function to read what the update would leave, inside
+its transaction, before the rollback. It is handed a transaction token for the
+`*InTransaction` methods and the entry as written; what it returns comes back
+as `judged`:
+
+```ts
+import type { PluginContext } from "@nextlyhq/plugin-sdk";
+
+export async function wouldPublish(
+  ctx: PluginContext,
+  id: string,
+  authorId: string
+) {
+  const answer = await ctx.services.collections.updateEntry(
+    "posts",
+    id,
+    { status: "published", _overwrite: true },
+    {
+      as: "system",
+      dryRun: {
+        // Whether the author is still there, as the publish would leave it.
+        within: tx =>
+          ctx.services.collections.holdEntryInTransaction(
+            tx,
+            "authors",
+            authorId
+          ),
+      },
+    }
+  );
+  answer.dryRun; // true
+  answer.item; // the post as the publish would store it
+  return answer.judged === true;
+}
+```
+
+The hooks a dry run runs are handed `DRY_RUN_CONTEXT` (from
+`@nextlyhq/plugin-sdk`) as `true` in their context. A hook of yours whose
+effect a rollback cannot undo, such as an email or a write made outside the
+write's transaction, checks it and leaves the effect to the update that
+commits; see
+[An update's dry run and outside effects](/docs/configuration/collections#an-updates-dry-run-and-outside-effects).
+A dry run inside `withTransaction` is refused, since it rolls back its own
+transaction, and every other method refuses `dryRun`.
 
 ## Versions and conflicts
 
@@ -496,7 +563,8 @@ ctx.hooks.onInTransaction("*", async write => {
   const { data } = await ctx.services.collections.listEntriesInTransaction(
     write.transaction,
     "posts",
-    { where: { id: { in: ["p1", "p2"] } }, select: { id: true, slug: true } }
+    { where: { id: { in: ["p1", "p2"] } }, select: { id: true, slug: true } },
+    { as: "system" }
   );
   // ...
 });
@@ -902,7 +970,8 @@ ctx.services.email.onQueuedEmailChange(async (change, { transaction }) => {
     await ctx.services.collections.createEntryInTransaction(
       transaction,
       "my-send-outcomes",
-      { queuedId: change.queuedId, state: change.state, ...recipient }
+      { queuedId: change.queuedId, state: change.state, ...recipient },
+      { as: "system" }
     );
   }
 });
@@ -934,7 +1003,9 @@ A plugin that draws images can ask for a resized copy rather than sending the
 original. `ctx.services.media.copyOf(source, width)` (`@experimental`) takes a media
 item as `{ id }`, or an address as `{ url }`, and the width the image is shown at.
 It answers the copy's `url` and the allowed width it snapped to, or `null` when the
-image is to be used as it is. See [Resized copies](/docs/guides/media-storage#resized-copies)
+image is to be used as it is. `copyOf` and `copiesOf` are media reads: a call that names
+nobody, on a site whose Public role lacks `read-media`, is refused with `AUTH_REQUIRED`
+rather than answering `null`. With `{ as: "system" }` they answer as before. See [Resized copies](/docs/guides/media-storage#resized-copies)
 for the widths, formats and storages.
 
 `MEDIA_COPY_WIDTHS` and `nearestMediaCopyWidth` come from `@nextlyhq/plugin-sdk`, so a
@@ -951,7 +1022,9 @@ export async function srcsetOf(
 ): Promise<string> {
   const wanted = MEDIA_COPY_WIDTHS.filter(width => width <= shown * 2);
   const copies = await Promise.all(
-    wanted.map(width => ctx.services.media.copyOf({ id: mediaId }, width))
+    wanted.map(width =>
+      ctx.services.media.copyOf({ id: mediaId }, width, { as: "system" })
+    )
   );
   return copies
     .flatMap(copy => (copy === null ? [] : [`${copy.url} ${copy.width}w`]))
@@ -961,12 +1034,14 @@ export async function srcsetOf(
 
 ## Reading a media item's bytes
 
-`ctx.services.media.readBytes(mediaId, { maxBytes })` (`@experimental`) reads an item's stored file as it was uploaded, never a resized copy: for a plugin that copies a file elsewhere, such as into a collection of [private files](/docs/guides/private-files). It reads at most `maxBytes`: an item larger than that is refused with `STORAGE_READ_TOO_LARGE` by the size the library records, before any of it is read. It answers `null` when the item's record is there and its file is not, and a missing item is not found, as `findById` answers. It reads as trusted code: whoever calls it has decided the file may be read.
+`ctx.services.media.readBytes(mediaId, { maxBytes })` (`@experimental`) reads an item's stored file as it was uploaded, never a resized copy: for a plugin that copies a file elsewhere, such as into a collection of [private files](/docs/guides/private-files). It reads at most `maxBytes`: an item larger than that is refused with `STORAGE_READ_TOO_LARGE` by the size the library records, before any of it is read. It answers `null` when the item's record is there and its file is not, and a missing item is not found, as `findById` answers. It is a media read, checked as `findById` is: a call that names nobody is answered as a visitor, by the Public role's `read-media`. Your plugin reading a file for its own work asks with `{ as: "system" }`, after the cap.
 
 ```ts
-const bytes = await ctx.services.media.readBytes(mediaId, {
-  maxBytes: 10 * 1024 * 1024,
-});
+const bytes = await ctx.services.media.readBytes(
+  mediaId,
+  { maxBytes: 10 * 1024 * 1024 },
+  { as: "system" }
+);
 ```
 
 ## Freeing media nothing uses
@@ -978,7 +1053,7 @@ It answers `true` whenever that cannot be known yet: before `nextly migrate` has
 ```ts
 for (const mediaId of fileIdsOfDeletedRecord) {
   if (await stillReferencedByMyRecords(mediaId)) continue;
-  if (await ctx.services.media.isInUse(mediaId)) continue;
-  await ctx.services.media.delete(mediaId);
+  if (await ctx.services.media.isInUse(mediaId, { as: "system" })) continue;
+  await ctx.services.media.delete(mediaId, { as: "system" });
 }
 ```

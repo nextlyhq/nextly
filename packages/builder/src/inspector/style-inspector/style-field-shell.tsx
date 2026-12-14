@@ -19,9 +19,9 @@ import { Label, TooltipProvider } from "@nextlyhq/ui";
 import { RotateCcw } from "lucide-react";
 import * as React from "react";
 
+import { InheritedFontVariable } from "../../panels/design/font-family-field";
 import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import type { EditorState } from "../../store/editor-state";
-import { InheritedFontVariable } from "../../panels/design/font-family-field";
 import {
   activeTokenMode,
   contrastObscuredAbove,

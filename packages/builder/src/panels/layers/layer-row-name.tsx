@@ -24,7 +24,8 @@ const KEPT_END = 10;
  * count. A copy's name is cut where its own text starts ("Category chip ·
  * Excavators"), known from the text itself rather than a search for the
  * joint, which the component's title may also hold; another name keeps its
- * last few graphemes. The whole name is on hover.
+ * last few graphemes. The whole name is on hover, and is what a screen
+ * reader reads.
  */
 export function RowName({
   id,
@@ -50,10 +51,18 @@ export function RowName({
       </span>
     );
   }
+  // The two parts are flex items, which a screen reader reads as two words
+  // ("Offer card 179 6758391650"), so the name is read whole from a copy of
+  // its own and the parts are only drawn.
   return (
     <span className="nx-layer-row__label" data-nx-layer={id} title={label}>
-      <span className="nx-layer-row__label-start">{label.slice(0, cut)}</span>
-      <span className="nx-layer-row__label-end">{label.slice(cut)}</span>
+      <span className="nx-sr-only">{label}</span>
+      <span className="nx-layer-row__label-start" aria-hidden="true">
+        {label.slice(0, cut)}
+      </span>
+      <span className="nx-layer-row__label-end" aria-hidden="true">
+        {label.slice(cut)}
+      </span>
     </span>
   );
 }

@@ -34,8 +34,8 @@ import {
   revealedDefinitions,
   revealedForCanvas,
 } from "../conditions/applied-conditions";
-import type { AskedSetting } from "../store/editor-asks";
 import { layerLabel } from "../panels/layers/layers";
+import type { AskedSetting } from "../store/editor-asks";
 
 import type { PageFacts } from "./page-facts";
 

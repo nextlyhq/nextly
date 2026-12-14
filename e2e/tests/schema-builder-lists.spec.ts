@@ -73,7 +73,7 @@ test.describe("the Builder's lists", () => {
       .locator("tr")
       .filter({ has: page.getByText("pages", { exact: true }) })
       .first();
-    await row.getByRole("button", { name: "Row actions" }).click();
+    await row.getByRole("button", { name: /^Actions for / }).click();
     const menu = page.getByRole("menu");
     await expect(menu.getByRole("menuitem")).toHaveText([
       "View",
@@ -99,7 +99,7 @@ test.describe("the Builder's lists", () => {
 
       // The last column, the row actions, is inside the window.
       const actions = table
-        .getByRole("button", { name: "Row actions" })
+        .getByRole("button", { name: /^Actions for / })
         .first();
       if ((await actions.count()) > 0) {
         const box = await actions.boundingBox();

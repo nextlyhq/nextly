@@ -36,6 +36,9 @@ function namespaceOver(
         logger
       ),
     logger,
+    // The test's own setup, trusted: a namespace's calls are checked unless
+    // the instance or the call asks for trust.
+    defaultConfig: { overrideAccess: true },
   };
   return createFieldGroupsNamespace(
     ctx as unknown as Parameters<typeof createFieldGroupsNamespace>[0]

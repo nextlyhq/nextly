@@ -13,6 +13,7 @@ import {
 } from "@clack/core";
 import pc from "picocolors";
 
+import { FilterMultiSelectPrompt, KEPT_OPEN } from "./filter-prompt";
 import type { AskContext, Asker } from "./flow";
 import { BACK_ON_FIRST_QUESTION, flowActionOf } from "./keys";
 import {
@@ -116,8 +117,9 @@ function askQuestion(
       return `${pc.dim(SYMBOL_CANCELLED)} ${pc.dim(titleOf(question, context.answers))}`;
     }
     return questionFrame(question, {
-      progress: context.progress,
+      progress: context.progressFor?.(value) ?? context.progress,
       first: context.first,
+      skippable: context.skippable !== false,
       answers: context.answers,
       state,
     });
@@ -134,6 +136,7 @@ function askQuestion(
     // name comes off; Ctrl+C still cancels, by its character.
     key.name = undefined;
     if (wanted === "back" && context.first && !BACK_ON_FIRST_QUESTION) return;
+    if (wanted === "skip" && context.skippable === false) return;
     const problem = wanted === "skip" ? canLeave() : undefined;
     if (problem) {
       prompt.error = problem;
@@ -176,6 +179,32 @@ function build(
       return { prompt, read: () => prompt.value as string, canLeave: always };
     }
     case "multiselect": {
+      if (question.filterable) {
+        const prompt = new FilterMultiSelectPrompt({
+          ...io,
+          options: question.options,
+          initialValues: context.value as readonly string[],
+          locked: question.filterable.locked,
+          atLeast: question.filterable.atLeast,
+          render() {
+            // Refused in place, the reason under the list; an Enter that
+            // ticked a match says nothing.
+            const refused = this.state === "error" && this.error !== KEPT_OPEN;
+            return frame(this, this.ticked, {
+              value: this.ticked,
+              cursor: this.cursor,
+              filter: this.userInput,
+              visible: this.visible,
+              ...(refused ? { error: this.error } : {}),
+            });
+          },
+        });
+        return {
+          prompt,
+          read: () => [...prompt.ticked],
+          canLeave: () => prompt.shortBy(),
+        };
+      }
       const prompt = new MultiSelectPrompt({
         ...io,
         options: question.options.map(option => ({ ...option })),
@@ -197,7 +226,9 @@ function build(
       const prompt = new TextPrompt({
         ...io,
         initialUserInput: context.value as string,
-        validate: validate ? value => validate(value ?? "") : undefined,
+        validate: validate
+          ? value => validate(value ?? "", context.answers)
+          : undefined,
         render() {
           const value = this.userInput;
           // The reason the flow brought the person back here, until they
@@ -215,7 +246,7 @@ function build(
       return {
         prompt,
         read: () => prompt.userInput,
-        canLeave: () => validate?.(prompt.userInput),
+        canLeave: () => validate?.(prompt.userInput, context.answers),
       };
     }
   }

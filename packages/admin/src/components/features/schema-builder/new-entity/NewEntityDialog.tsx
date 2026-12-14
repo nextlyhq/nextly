@@ -27,6 +27,7 @@ import {
 import { type JSX, useId, useState } from "react";
 
 import { usePluginFieldTypeEntries } from "@admin/components/field-ui";
+import { useWorkflowCandidates } from "@admin/hooks/queries/useWorkflows";
 import { namesFollowingName } from "@admin/lib/builder/entity-names";
 import type { OfferedTemplate } from "@admin/lib/builder/schema-templates";
 import {
@@ -54,6 +55,10 @@ import {
   ICON_PICKER_ICONS,
   IconPicker,
 } from "../builder-settings-modal/IconPicker";
+import {
+  namedWorkflow,
+  workflowLabelOf,
+} from "../builder-settings-modal/workflow-choice";
 import {
   createDefaults,
   normalizedSettings,
@@ -113,17 +118,25 @@ function createBlockedBy(
   return template.fields ?? template.needs;
 }
 
-/** The fold's accessible name: which of the options it holds are on. */
+/**
+ * The fold's accessible name: which of the options it holds are on, the review workflow named
+ * right after drafts and publishing, where its choice is drawn.
+ */
 function optionsName(
   config: BuilderConfig,
-  values: BuilderSettingsValues
+  values: BuilderSettingsValues,
+  workflowLabel: string | null
 ): string {
   // From the switches' own descriptions, so the fold names an option as on
   // exactly when its switch is drawn on.
   const on = ADVANCED_SWITCHES.filter(
     entry =>
       config.advancedFields.includes(entry.key) && isSwitchOn(values, entry.key)
-  ).map(entry => entry.summary);
+  ).flatMap(entry =>
+    entry.key === "status" && workflowLabel !== null
+      ? [entry.summary, `review workflow: ${workflowLabel}`]
+      : [entry.summary]
+  );
   return on.length === 0
     ? "More options, none on"
     : `More options, on: ${on.join(", ")}`;
@@ -425,6 +438,12 @@ function MoreOptions({
   onChange: (next: BuilderSettingsValues) => void;
 }): JSX.Element {
   const [open, setOpen] = useState(false);
+  // The chosen workflow by its label, as the choice lists it, for the fold's name.
+  const offered = config.advancedFields.includes("workflow");
+  const { data: candidates } = useWorkflowCandidates(offered);
+  const slug = offered ? namedWorkflow(values) : null;
+  const workflowLabel =
+    slug === null ? null : workflowLabelOf(candidates?.items, slug);
   return (
     <div className="space-y-2">
       <Button
@@ -432,7 +451,7 @@ function MoreOptions({
         variant="ghost"
         size="sm"
         aria-expanded={open}
-        aria-label={optionsName(config, values)}
+        aria-label={optionsName(config, values, workflowLabel)}
         onClick={() => setOpen(current => !current)}
       >
         More options
@@ -451,6 +470,7 @@ function MoreOptions({
             kind={config.kind}
             values={values}
             onChange={onChange}
+            mode="create"
           />
         </div>
       )}

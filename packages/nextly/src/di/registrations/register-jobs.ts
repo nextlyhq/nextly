@@ -21,23 +21,34 @@
 
 import { nextly } from "../../direct-api/nextly";
 import { createApiKeyExpiryAlertsJob } from "../../domains/auth/api-key-expiry-alerts";
+import { coreRunKinds, createDataRunJob } from "../../domains/data/runs";
 import {
   createDocumentLockSweepJob,
   type DocumentLockService,
 } from "../../domains/document-lock";
+import { createEmailSendingCheckJob } from "../../domains/email/email-not-sending";
 import {
   createQueuedEmailJob,
   createQueuedEmailPruneJob,
 } from "../../domains/email/queued-send";
 import { scopedSender } from "../../domains/email/send-claims";
 import type { EmailService } from "../../domains/email/services/email-service";
+import { siteHeldGate } from "../../domains/environments/held/gate";
 import { createDeleteObjectsJob } from "../../domains/files/delete-stored-file";
 import { createUploadSweepJob } from "../../domains/files/sweep-abandoned-uploads";
 import { createGrantsContentExpiryJob } from "../../domains/grants-content-expiry-job";
+import { JOB_FAILED_NOTICE } from "../../domains/jobs/job-failed-notice";
 import { JobRegistry } from "../../domains/jobs/job-registry";
 import { JobsRepository } from "../../domains/jobs/jobs-repository";
 import { databaseRunAs } from "../../domains/jobs/jobs-runner";
 import { createMediaFinalizeDeletesJob } from "../../domains/media/finalize-deletes-job";
+import { createMediaHashBackfillJob } from "../../domains/media/hash-backfill/backfill-job";
+import { registerNoticeKind } from "../../domains/notices/notice-kinds";
+import { createNoticeSummaryEmailJob } from "../../domains/notices/notice-summary-email";
+import type { NoticesService } from "../../domains/notices/notices-service";
+import { createPluginNoticeEmailJob } from "../../domains/notices/plugin-notice-email";
+import { SCHEDULED_WORK_NOTICE } from "../../domains/notices/scheduled-work-notice";
+import { PLUGIN_EVENT_ABANDONED_NOTICE } from "../../domains/plugin-events/delivery-abandoned-notice";
 import type { DispatchAdapter } from "../../domains/plugin-events/dispatch";
 import { createDurableEventsDispatchJob } from "../../domains/plugin-events/dispatch-job";
 import { getDurableSubscribers } from "../../domains/plugin-events/subscribers";
@@ -55,6 +66,7 @@ import {
 } from "../../domains/webhooks/drain-runner";
 import type { WebhookEndpointRegistry } from "../../domains/webhooks/endpoint-registry";
 import type { RunDrainResult } from "../../domains/webhooks/run-drain";
+import { createSwitchedOffEmailJob } from "../../domains/webhooks/switched-off-email";
 import { createWebhookDrainJob } from "../../domains/webhooks/webhook-drain-job";
 import { createWorkflowNoticeEmailJob } from "../../domains/workflows/workflow-notices";
 import { env } from "../../lib/env";
@@ -172,6 +184,15 @@ export function reportWebhookDrainOutcome(
 export function registerJobServices(ctx: RegistrationContext): void {
   const { adapter, logger } = ctx;
 
+  // The alert a job that failed for good raises, declared with the jobs it is
+  // about, so the Inbox can show and settle it.
+  registerNoticeKind(JOB_FAILED_NOTICE);
+  // The alert scheduled work raises when it is late or not running.
+  registerNoticeKind(SCHEDULED_WORK_NOTICE);
+  // And the one the durable events dispatch job raises when it gives up on
+  // a delivery to a plugin.
+  registerNoticeKind(PLUGIN_EVENT_ABANDONED_NOTICE);
+
   // Collected EAGERLY, here, rather than inside the registry factory below.
   // `registerSingleton` stores a factory and runs it on first `get`, and the
   // production callers of `get("jobRegistry")` all run after boot — a drain,
@@ -249,9 +270,33 @@ export function registerJobServices(ctx: RegistrationContext): void {
     // queued in the step's or assignment's transaction where the site sends email and the
     // trigger's switch is on, and sent once that has committed.
     registry.register(createWorkflowNoticeEmailJob(noticeEmailDeps));
+    // A plugin's Inbox item's email, the same shared notice email under one
+    // slug for every plugin: queued with the item, sent an hour later if the
+    // item is still unread.
+    registry.register(createPluginNoticeEmailJob(noticeEmailDeps));
+    // The summary of a kind whose email is summed up, hourly or daily: queued
+    // with the window's first notice, sent once the window has ended, for
+    // every core and plugin kind alike.
+    registry.register(createNoticeSummaryEmailJob(noticeEmailDeps));
+    // The one email of a webhook the site switched off: queued in the
+    // switch-off's transaction, and sent once that has committed.
+    registry.register(createSwitchedOffEmailJob(noticeEmailDeps));
     // The regular check that alerts an API key's owner and super admins as
     // the key nears its expiry, and closes the alerts of keys dealt with.
     registry.register(createApiKeyExpiryAlertsJob(adapter));
+    // The check that alerts the email settings people while the site's email
+    // isn't going out, and closes the alert once it is: run on every jobs run,
+    // so a site that sends nothing new is still checked.
+    registry.register(
+      createEmailSendingCheckJob(() =>
+        container.has("noticesService")
+          ? {
+              adapter,
+              notices: container.get<NoticesService>("noticesService"),
+            }
+          : null
+      )
+    );
 
     // Advisory document locks. A lapsed row is already ignored by every
     // reader, so this buys space rather than correctness: without it the table
@@ -327,6 +372,8 @@ export function registerJobServices(ctx: RegistrationContext): void {
         sender: scope =>
           scopedSender(container.get<EmailService>("emailService"), scope),
         secrets: pluginSettingsSecrets(env),
+        // Asked before every attempt: a held site sends nothing.
+        held: siteHeldGate,
       }))
     );
     // Settled queued emails, removed on every jobs run whatever the delivery
@@ -345,6 +392,17 @@ export function registerJobServices(ctx: RegistrationContext): void {
         return bootedPendingDeletes(() => now);
       })
     );
+    // Fingerprints for media stored before records carried one: kept queued,
+    // so every jobs run hashes what fits its time and the next carries on,
+    // until every stored file has one. The storage is the media collection's,
+    // asked per run of the storage manager the registration was handed.
+    registry.register(
+      createMediaHashBackfillJob({
+        db: () => adapter,
+        storage: () => ctx.mediaStorage.getAdapterForCollection("media"),
+        logger,
+      })
+    );
 
     // The content expiry a change to grants owes: queued before the expiry is
     // tried and withdrawn once it lands, so a row left is one whose process
@@ -353,6 +411,15 @@ export function registerJobServices(ctx: RegistrationContext): void {
     registry.register(
       createGrantsContentExpiryJob({
         jobs: () => container.get<JobsRepository>("jobsRepository"),
+      })
+    );
+
+    // A long data run's passes: each takes the run's steps until the pass's
+    // deadline nears, then queues the next, so a run finishes across passes.
+    registry.register(
+      createDataRunJob({
+        db: () => adapter,
+        kinds: coreRunKinds(),
       })
     );
 

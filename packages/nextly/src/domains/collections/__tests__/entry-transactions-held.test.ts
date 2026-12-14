@@ -8,7 +8,8 @@
  * A write on a transaction a caller opened (a plugin's, the legacy batch's: `createEntryInTransaction`
  * and its update and delete) is held by the write itself, before its first row statement:
  * `createEntryWrite`, `updateEntryWrite` and `deleteEntryWrite` each take the hold, and each
- * `*EntryInTransaction` goes through one of them. Both are checked here.
+ * `*EntryInTransaction` goes through one of them. The restore write's seam (`restoreEntryOnTx`),
+ * also on its caller's transaction, takes the hold itself. Both are checked here.
  *
  * What this cannot see, stated so its silence is not read as a clean answer: a Single's writes,
  * which no deleting save holds yet, and a write outside these two services.
@@ -48,6 +49,7 @@ const HELD_BY_THE_WRITE = [
   "domains/collections/services/collection-mutation-service.ts#createEntryWrite",
   "domains/collections/services/collection-mutation-service.ts#deleteEntryWrite",
   "domains/collections/services/collection-mutation-service.ts#entryTransaction",
+  "domains/collections/services/collection-mutation-service.ts#restoreEntryOnTx",
   "domains/collections/services/collection-mutation-service.ts#updateEntryWrite",
 ];
 

@@ -27,13 +27,14 @@ import type { EmailService } from "../services/email-service";
 expectTypeOf<QueueEmailArgs>().toEqualTypeOf<SendEmailArgs>();
 expectTypeOf<QueueTemplateEmailArgs>().toEqualTypeOf<SendTemplateEmailArgs>();
 
-// The result names the email and where it stands, in the five states.
+// The result names the email and where it stands, in the six states: held
+// is an email a held site keeps unsent.
 expectTypeOf<QueuedEmail>().toEqualTypeOf<{
   id: string;
   state: QueuedEmailState;
 }>();
 expectTypeOf<QueuedEmailState>().toEqualTypeOf<
-  "waiting" | "sending" | "sent" | "failed" | "cancelled"
+  "waiting" | "sending" | "held" | "sent" | "failed" | "cancelled"
 >();
 
 // The package root exports the same types.

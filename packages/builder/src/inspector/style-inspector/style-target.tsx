@@ -30,13 +30,13 @@ import type {
 import { findNode, getBlock, walkNodes } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
-import type { EditorState } from "../../store/editor-state";
 import type { BuilderOp } from "../../op-vocabulary";
 import type {
   PageClassBlocks,
   SharedStylesAccess,
 } from "../../panels/design/shared-styles-panel";
 import { useSurvivingReport } from "../../shell/builder-notices";
+import type { EditorState } from "../../store/editor-state";
 import type { EditClasses } from "../../styles/block-style-actions";
 import { appliedClasses } from "../../styles/class-library";
 import { ClassSelector } from "../../styles/class-selector";

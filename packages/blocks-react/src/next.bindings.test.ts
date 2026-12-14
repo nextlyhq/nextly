@@ -925,7 +925,9 @@ describe("a routed page's bindings", () => {
     );
     expect(html).toContain("A harbour at dawn");
     expect(html).not.toContain("Fallback");
+    // Asked for trust, as the page's own image reads are.
     expect(nextly.media.findByID).toHaveBeenCalledWith({
+      overrideAccess: true,
       id: "m1",
       disableErrors: true,
     });

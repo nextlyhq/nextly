@@ -1,0 +1,92 @@
+---
+title: Held mode
+description: A site whose deploy disagrees with its database's stamp keeps its email and webhook deliveries unsent until a person says what it is.
+---
+
+<Callout type="info">
+  Held mode is `@experimental`: what it holds, and how it ends, may still
+  change before environments are finished.
+</Callout>
+
+A site starts **held** when its deploy and its database's [stamp](/docs/environments#the-stamp)
+disagree: a copy of production's database started as staging, a Vercel preview pointed at
+production's database, production's database deployed to a second Vercel project, or a
+`NEXTLY_ENV` that isn't an environment. [Environments](/docs/environments#held) lists every case.
+
+A held site keeps working. Pages, the admin, the API, a command against it and scheduled
+publishing all run as usual. What it doesn't do is send email or webhook deliveries: core holds
+both.
+
+## What waits
+
+| Send                | While held                                                                                      |
+| ------------------- | ----------------------------------------------------------------------------------------------- |
+| Email               | Kept unsent in the email queue, its state **Held**. Email › Activity lists it.                   |
+| Webhook deliveries  | Kept unsent in the delivery log, status **held**, reason `held`. Each webhook's deliveries list it. |
+
+Every email counts: a password reset, an invitation, a template's test send and a plugin's email
+all wait. A provider's **Send a test**, which sends a fixed message to your own address, still
+sends, and so does a webhook's test ping: neither carries the site's data. A provider's connection
+check sends nothing.
+
+Not held yet: newsletters and scheduled sends, the SEO plugin's search pings, and plugins' own side
+effects. Each is held by its own feature as it learns held mode; until then, a held site with the
+SEO plugin still pings search engines.
+
+### A copy, and the stamped database itself
+
+Where the held site runs on a **copy** of a database (its fingerprint isn't the one the stamp
+recorded), everything waiting in the copy is held too, at start: the emails and webhook deliveries
+it brought with it belong to the site it was copied from, which sends them itself.
+
+Where the held site runs on the **stamped database itself**, such as a Vercel preview pointed at
+production's database, what was already waiting is production's, and production may be sending it
+right now. The held site leaves it alone and never sends it: its webhook drain doesn't run, and an
+email job it picks up is handed back for production to run. Email the held site sends or queues
+itself is held.
+
+A content change made through such a site is a change to production's own content, in production's
+database, so its webhook event is recorded there as production's, and production's drain delivers
+it: the receivers stay in step with the data they follow. Give the site a database of its own (a
+copy) to keep its changes, and their webhooks, apart from production.
+
+## What you see
+
+Every signed-in person sees a red banner across the top of every admin page:
+
+```text
+This site is held: nothing is sent
+This database was stamped live. This deploy says staging.
+Waiting: 3 emails · 12 webhook deliveries
+```
+
+Someone who may not adopt the database is told who may. System health shows **Held** on its
+Environment line as a problem, and the start-up log says why the site is held.
+
+## How it ends
+
+Held mode ends in two ways only:
+
+- **A deploy that agrees with the stamp again**, such as `NEXTLY_ENV=production` set back on
+  production's own project. The next start isn't held. This needs a stamp the site can read: a
+  stamp this version of Nextly can't read keeps the site held whatever the deploy says, until a
+  version that reads it runs, or the database is adopted.
+- **Adopting the database** as this deploy's environment, which re-stamps it. Adopting is not in
+  this release yet: until it is, a deploy that agrees with the stamp is the way out.
+
+Time passing never ends it, and neither does a restart: the site decides whether it is held at each
+start, from the stamp and the deploy, and the stamp doesn't change on its own.
+
+What was held stays held when held mode ends. Nothing that waited is sent by the end of held mode:
+a person chooses what happens to it. A held site on a known copy marks the copy, so the first start
+that isn't held also holds what that site left waiting, such as a change made outside a request
+whose webhook event no drain had reached yet, before anything is sent, and then removes the mark. A
+copy whose database can't be told apart from the stamped one isn't marked, since it may be that
+database itself. A held email can be cancelled but not tried again, from any
+site: a retry would make it ordinary waiting work, which a site that isn't held would send.
+
+## For plugins
+
+A plugin reads whether the site is held through `ctx.site.read()` (see
+[Environments](/docs/environments#in-plugins)) and holds its own side effects while it is. An email
+a plugin sends through core is held by core.

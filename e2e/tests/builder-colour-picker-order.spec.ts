@@ -128,6 +128,16 @@ async function styleSection(
 const BACKGROUND = /^Background(\s?has changes)?$/;
 const TEXT_SECTION = /^Text(\s?has changes)?$/;
 
+/**
+ * The Background section's colour field. Its row is named "Color", since
+ * the section says what it colours, and the name goes on with where the
+ * value comes from ("Color Set here").
+ */
+const backgroundField = (inspector: Locator): Locator =>
+  inspector
+    .getByRole("region", { name: BACKGROUND })
+    .getByRole("textbox", { name: /^Color(\s|$)/ });
+
 const picker = (page: Page): Locator =>
   page.locator('[data-slot="popover-content"].nx-style-inspector__picker');
 const list = (page: Page): Locator =>
@@ -201,9 +211,7 @@ test("with Custom color open, the site's colours keep five rows in view, and Non
       .getByRole("option", { name: "None (transparent)" })
       .click();
     await expect.poll(() => background(page, SECTION)).toBe("rgba(0, 0, 0, 0)");
-    await expect(
-      inspector.getByRole("textbox", { name: "Background color" })
-    ).toHaveValue("transparent");
+    await expect(backgroundField(inspector)).toHaveValue("transparent");
   } finally {
     await seedTokens(page, before);
   }
@@ -292,9 +300,7 @@ test("Save as color adds the colour and connects the field, and Undo takes them 
     const redo = page.getByRole("button", { name: "Redo", exact: true });
     // First Undo: the field is back as it was; the colour stays.
     await undo.click();
-    await expect(
-      inspector.getByRole("textbox", { name: "Background color" })
-    ).toHaveValue("#ffd166");
+    await expect(backgroundField(inspector)).toHaveValue("#ffd166");
     expect(await storedLabels(page.request)).toContain("#1E40AF");
     // Second Undo: the colour is gone.
     await undo.click();

@@ -15,12 +15,26 @@
  * list without the SQL the server builds from it.
  *
  * @module domains/collections/query/reserved-filter-keys
- * @experimental The workflow keys may change until the dashboard's Needs
- *   attention card is complete.
+ * @experimental The pending-change and release keys may change until the
+ *   dashboard's Needs attention card is complete.
  */
 
 /** The reserved key carrying the language filter. */
 export const TRANSLATED_KEY = "_translated";
+
+/**
+ * A key no filter may carry: the name of the translation queue's condition.
+ *
+ * The queue asks per field — missing work and out-of-date fields — which the
+ * public `_translated` states cannot (they answer for a LANGUAGE, the queue for
+ * its FIELDS). That condition reaches the list read as its own
+ * `translationQueueFilter` option, never in a filter, so it is not in
+ * {@link RESERVED_TOP_LEVEL_KEYS}; a filter naming it is refused as naming no
+ * field.
+ *
+ * @experimental The translation queue is still landing.
+ */
+export const TRANSLATION_QUEUE_KEY = "_translationQueue";
 
 /** The reserved key keeping entries with unpublished changes. @experimental */
 export const PENDING_CHANGE_KEY = "_pendingChange";
@@ -30,31 +44,28 @@ export const IN_RELEASE_KEY = "_inRelease";
 
 /**
  * The reserved key keeping entries with a part in a stage their workflow no
- * longer has. @experimental
+ * longer has.
  */
 export const STRANDED_STAGE_KEY = "_strandedStage";
 
 /**
  * The reserved key keeping entries with a part assigned to the reader or to one
- * of their roles. @experimental
+ * of their roles.
  */
 export const ASSIGNED_TO_ME_KEY = "_assignedToMe";
 
 /**
  * The reserved key keeping entries with a part changed since its last approval.
- * @experimental
  */
 export const CHANGED_SINCE_APPROVED_KEY = "_changedSinceApproved";
 
 /**
  * The reserved key keeping entries with a part in one stage of their workflow.
- * @experimental
  */
 export const STAGE_KEY = "_stage";
 
 /**
  * The reserved key keeping entries with a part waiting for the reader's review.
- * @experimental
  */
 export const WAITING_FOR_ME_KEY = "_waitingForMe";
 

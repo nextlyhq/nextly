@@ -11,11 +11,14 @@ import type {
 import type { AuthorableFieldConfig } from "../collections/fields/types/plugin-field";
 import type { JsonValue as JobJsonValue } from "../direct-api/types/jobs";
 import type { GeneratedTypes } from "../direct-api/types/shared";
+import type { PluginAuditFilterDeclaration } from "../domains/audit/plugin-audit-filters";
+import type { PluginAuditKindDeclaration } from "../domains/audit/plugin-audit-kinds";
 import type { RegisteredEmailProvider } from "../domains/email/provider-definition";
 import type { EmailSampleRecords } from "../domains/email/sample-records";
 import type { WrittenDocument } from "../domains/email/written/document";
 import type { AnyJobDefinition } from "../domains/jobs/job-registry";
 import type { LimitRule } from "../domains/limits/limit-rules";
+import type { AnyPluginNoticeKind } from "../domains/notices/notice-kinds";
 import type { SchemaHook } from "../domains/schema/extension/draft";
 import type { TableDefinition } from "../domains/schema/extension/dsl";
 import type { PluginMigration } from "../domains/schema/migrate/plugin/plugin-migration";
@@ -30,6 +33,7 @@ import type {
   ComponentPath,
 } from "./admin-contributions";
 import type { AITaskDeclaration } from "./ai-tasks/types";
+import type { PluginArchiveDeclaration } from "./archive/types";
 import type { PluginAuthContributions } from "./auth-contributions";
 import type { ContentTypeScope } from "./content-type-scope";
 import type { EntityTransform } from "./entity-transforms";
@@ -1066,6 +1070,21 @@ export interface PluginContributions<W extends AnyWidget = AnyWidget> {
    */
   events?: Array<{ name: string; durable?: boolean }>;
   /**
+   * @experimental The plugin's own Inbox kinds, each declared with
+   * `defineNoticeKind` from `@nextlyhq/plugin-sdk`: what it is for (`activity`,
+   * listed in For you, or `operational`, an alert listed in Alerts), the
+   * permission a person must hold to receive it, its default channels, its
+   * words, and for an alert, how it is fixed. The plugin records and fixes
+   * them through `ctx.notices`.
+   *
+   * Startup refuses, naming the plugin and the kind: an intent other than
+   * those two, a key outside the plugin's admin slug and a dot or in one of
+   * core's namespaces, a key declared twice, an audience that isn't one of
+   * the site's permissions, a kind that sets `critical`, and more than 10
+   * kinds.
+   */
+  notices?: AnyPluginNoticeKind[];
+  /**
    * @experimental The admin's strings this plugin's components show, by
    * interface language and then by key: `{ en: { "acme-shop.cart.title": "Cart" } }`.
    *
@@ -1200,11 +1219,40 @@ export interface PluginContributions<W extends AnyWidget = AnyWidget> {
    * plugin's own: no other plugin can name, read or spend them.
    */
   limits?: Record<string, LimitRule>;
+
+  /**
+   * @experimental How this plugin's own data goes into an archive (an export,
+   * a backup) and comes back out of one (an import, a restore): its tables'
+   * rows a page at a time and back with an ID map, each column's label, what
+   * it rebuilds rather than archives, and the references its field types
+   * hold. Its collections and Singles go into archives like any other
+   * content without it. A plugin that keeps tables of its own and declares
+   * none of this is listed as "not included" wherever an archive says what
+   * it holds. See {@link PluginArchiveDeclaration}.
+   */
+  archive?: PluginArchiveDeclaration;
 }
 
-/** @experimental `contributes.audit`: the kinds a plugin writes. */
+/**
+ * @experimental `contributes.audit`: the kinds a plugin writes, and the
+ * filters it adds to the Activity log.
+ */
 export interface PluginAuditDeclaration {
-  kinds: Array<{ kind: string; metadataKeys?: string[] }>;
+  /**
+   * Each kind with the metadata keys it may carry and, together, the Type its
+   * rows are filed under and a label in plain words. A kind declared without
+   * them is filed under "Data and system" by its raw name; once any kind gives
+   * them, every kind must, or the app refuses to start.
+   */
+  kinds: PluginAuditKindDeclaration[];
+  /**
+   * @experimental Filters this plugin adds to the Activity log's agent
+   * filter, each matching one of the columns that record who stood behind a
+   * row (the agent's name, the credential, the door, the agent session). The
+   * log's read takes each as `<plugin>.<name>`. A filter on any other column
+   * is refused when the app starts.
+   */
+  filters?: PluginAuditFilterDeclaration[];
 }
 
 /** @experimental One entry of `contributes.hookPoints`. */

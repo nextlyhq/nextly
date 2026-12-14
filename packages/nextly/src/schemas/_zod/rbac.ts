@@ -44,6 +44,10 @@ export const SYSTEM_RESOURCES = [
   // one reads as a system concept and cannot be mistaken for content, which is
   // the whole test.
   "background-jobs",
+  // The Activity log: what happened on the site, security rows and settings
+  // changes included. Its one permission, `read-activity-log`, opens the log;
+  // each row is still judged by what it is about.
+  "activity-log",
 ] as const;
 
 export type SystemResource = (typeof SYSTEM_RESOURCES)[number];
@@ -92,6 +96,14 @@ export const NEWLY_RESERVED_SLUG_NOTES: ReadonlyMap<string, string> = new Map([
       "the read- and manage-email-deliveries permissions are seeded under this name, so a content entity " +
       "sharing it would have its own permissions treated as system-owned and preset roles " +
       "would silently lose access to it.",
+  ],
+  [
+    "activity-log",
+    "This name became a reserved system resource when the Activity log gained its own permission. " +
+      "An installation that already has a collection or Single with this slug must rename it: " +
+      "the read-activity-log permission is seeded under this name, so a content entity sharing it " +
+      "would have its own permissions treated as system-owned and preset roles would silently " +
+      "lose access to it.",
   ],
 ]);
 

@@ -82,6 +82,28 @@ vi.mock("../auth/entity-read-access", async importOriginal => ({
   ...(await importOriginal<typeof import("../auth/entity-read-access")>()),
   readableEntities,
 }));
+// The settings namespaces are decided apart from the content (each by the
+// permission it states), by `readableSettingsAreas`. Stubbed through the same
+// verdict, so a test that states what the access layer admits states it for
+// the namespaces too; `dashboard-read-scope.test.ts` drives the real one.
+vi.mock("../domains/audit/settings-area-readers", async () => {
+  const { SETTINGS_ACTIVITY_NAMESPACES } = await import(
+    "../domains/audit/settings-activity-namespaces"
+  );
+  return {
+    readableSettingsAreas: async (access: unknown) => {
+      const admitted = (await readableEntities(
+        [...SETTINGS_ACTIVITY_NAMESPACES],
+        access
+      )) as Set<string>;
+      return new Set(
+        SETTINGS_ACTIVITY_NAMESPACES.filter(namespace =>
+          admitted.has(namespace)
+        )
+      );
+    },
+  };
+});
 
 import {
   authorizeCaller,
@@ -134,9 +156,14 @@ const CANDIDATES = [
  */
 let serviceStub: unknown = {};
 
-/** The slugs offered for a read decision, in the order they were offered. */
+/**
+ * The slugs offered for a read decision: the content's, then the settings
+ * namespaces', each offered once.
+ */
 function offeredSlugs(): string[] {
-  return [...((readableEntities.mock.calls[0]?.[0] as string[]) ?? [])].sort();
+  return readableEntities.mock.calls
+    .flatMap(call => call[0] as string[])
+    .sort();
 }
 
 /** The identity the read decisions were taken under. */

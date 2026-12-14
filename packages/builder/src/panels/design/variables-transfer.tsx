@@ -52,13 +52,13 @@ import {
 import { Ellipsis } from "lucide-react";
 import * as React from "react";
 
-import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import {
   DESIGN_ACTION_WORDS as WORDS,
   EDITOR_WORDS,
   STYLE_GUIDE_WORDS,
 } from "../../glossary/editor-words";
 import { VARIABLE_WORDS } from "../../glossary/words";
+import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import { useStyleGuide } from "../../style-guide/style-guide-state";
 import type {
   ClassListEdit,

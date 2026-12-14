@@ -518,6 +518,7 @@ copy of how they look.
 | `ListView` with `grouping`, `rowDetail`            | Rows in groups, each under a header row with its title, a badge, a count and actions; and rows that open a region below them.                          |
 | `Stepper`                                          | Where a flow of a few steps is: each step done, current or to come, with a way back from a done step.                                                  |
 | `FormActions`                                      | The form's one action bar, held at the bottom of the page, saying when there are unsaved changes, or the page's own `message`.                         |
+| `LeaveGuard`                                       | Asks the admin's unsaved-changes question before a link, Back or closing the tab drops the page's unsaved work. Wrap the page in it.                   |
 | `Alert`, `AlertTitle`, `AlertDescription`          | A notice above the content. `variant` is `info`, `success`, `warning` or `destructive`.                                                                |
 | `Sheet` and its parts                              | A panel that slides in from an edge of the screen (`side` on `SheetContent`).                                                                          |
 | `Tabs`, `TabsList`, `TabsTrigger`, `TabsContent`   | Tabs inside a page. For tabs that are routes, use `PageTabs`.                                                                                          |
@@ -668,6 +669,46 @@ export function SettingsPage() {
 `FieldShell` points its label at the control and its help and error at the control's
 description. Use `SettingsRowGroup` where the right column holds several controls, or one
 that is itself a group such as `SegmentedChoice`, which a `<label for>` cannot name.
+
+A page that keeps edits until they are saved wraps itself in `LeaveGuard`. While `isDirty`,
+a link inside the admin, Back or Forward, or closing the tab asks the question every editor
+asks, and the page stays unless the author discards. `disabled` asks nothing, `onDiscard`
+hears a leave the author chose, and `useLeaveWithoutWarning()` inside it lets a move the page
+already asked about go through:
+
+```tsx
+// src/admin/WordsPage.tsx
+import { useState } from "react";
+import {
+  Button,
+  FormActions,
+  Input,
+  LeaveGuard,
+  PageFrame,
+  PageHeader,
+} from "@nextlyhq/plugin-sdk/admin";
+
+export function WordsPage() {
+  const [saved, setSaved] = useState("Submit");
+  const [word, setWord] = useState(saved);
+  const dirty = word !== saved;
+  return (
+    <LeaveGuard isDirty={dirty}>
+      <PageFrame type="form">
+        <PageHeader title="Words" />
+        <Input
+          aria-label="Send button"
+          value={word}
+          onChange={event => setWord(event.target.value)}
+        />
+        <FormActions dirty={dirty}>
+          <Button onClick={() => setSaved(word)}>Save changes</Button>
+        </FormActions>
+      </PageFrame>
+    </LeaveGuard>
+  );
+}
+```
 
 A setup checklist. The bar is a picture, so say the count in words beside the title:
 

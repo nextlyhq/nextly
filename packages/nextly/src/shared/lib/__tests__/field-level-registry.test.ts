@@ -38,6 +38,7 @@ import {
   clearFieldFunctions,
   getFieldFunctions,
   callerAccessGrants,
+  hidesInsideContainer,
   type ReadAccessRedactions,
   registerFieldFunctions,
   runFieldHooks,
@@ -327,6 +328,40 @@ describe("field-level registry", () => {
       { name: "plain", type: "text" },
     ]);
     expect(getFieldFunctions("collection", "posts")).toBeUndefined();
+  });
+
+  it("asks what a save may carry for a container its own read rule hides", () => {
+    registerFieldFunctions("collection", "gated", [
+      { name: "config", type: "text" },
+      {
+        name: "card",
+        type: "group",
+        access: {
+          read: ({ data }: { data?: Record<string, unknown> }) =>
+            data?.config !== "x",
+        },
+        // Nothing function-bearing below the rule: the container stays a
+        // container in the map, or a save of this entry never asks what its
+        // writer may read inside it and carries the group without it.
+        fields: [
+          { name: "note", type: "text" },
+          { name: "secret", type: "text" },
+        ],
+      },
+    ]);
+    expect(hidesInsideContainer("collection", "gated")).toBe(true);
+
+    // Hiding a field of the entry's own column hides nothing a save could
+    // carry without showing it: an omission of one is no write at all.
+    registerFieldFunctions("collection", "open", [
+      {
+        name: "card",
+        type: "group",
+        fields: [{ name: "note", type: "text" }],
+      },
+      { name: "seen", type: "text", access: { read: () => false } },
+    ]);
+    expect(hidesInsideContainer("collection", "open")).toBe(false);
   });
 
   it("write access strips denied fields silently; overrideAccess bypasses", async () => {

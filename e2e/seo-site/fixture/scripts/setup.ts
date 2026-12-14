@@ -39,12 +39,14 @@ try {
     });
     for (const slug of ["first-post", "second-post"]) {
       await nextly.create({
+        overrideAccess: true,
         collection: Posts.slug,
         data: { title: slug.replace("-", " "), slug },
       });
     }
   } else if (step === "settings") {
     await nextly.updateSingle({
+      overrideAccess: true,
       slug: "seo-settings",
       // Replaces what the plugin stored at install: no earlier read to name.
       data: {

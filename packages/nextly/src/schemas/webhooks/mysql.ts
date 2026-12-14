@@ -60,13 +60,27 @@ export const nextlyEvents = mysqlTable(
   ]
 );
 
+// Kept parallel per dialect: each dialect's Drizzle column builders differ.
+// fallow-ignore-next-line code-duplication
 export const nextlyWebhooks = mysqlTable(
   "nextly_webhooks",
   {
     id: varchar("id", { length: 191 }).primaryKey(),
     name: varchar("name", { length: 255 }).notNull(),
+    // The target address, sealed with the site's main secret: it often carries
+    // the receiver's own key (Slack, Discord and Zapier links do).
     url: text("url").notNull(),
+    // Its scheme, host and at most its path's first word, for screens, alerts and logs;
+    // never the rest of the path, the query or the fragment. Empty only on a
+    // row written before addresses were sealed, until `nextly migrate` fills it.
+    urlPrefix: varchar("url_prefix", { length: 300 }),
     enabled: boolean("enabled").notNull().default(true),
+    // "Send from this staging site": whether a person switched this endpoint
+    // on for this staging site, whose webhooks are off one by one until they
+    // are. Off by default, so every row an installation already holds reads
+    // as off; a production site never sets it, so a copy of its database
+    // sends nothing from a staging site.
+    sendFromStaging: boolean("send_from_staging").notNull().default(false),
     eventTypes: json("event_types").notNull(),
     filter: json("filter"),
     headers: json("headers"),
@@ -87,6 +101,13 @@ export const nextlyWebhooks = mysqlTable(
     // stamps this instead of removing the row, so its delivery history and
     // attribution survive. NULL means live.
     deletedAt: datetime("deleted_at"),
+    // The failure run and the switch-off record; see the PostgreSQL
+    // definition.
+    failureCount: int("failure_count"),
+    failingSince: datetime("failing_since"),
+    switchedOffAt: datetime("switched_off_at"),
+    switchedOffReason: text("switched_off_reason"),
+    switchedOffUntil: datetime("switched_off_until"),
   },
   t => [index("nextly_webhooks_enabled_idx").on(t.enabled)]
 );

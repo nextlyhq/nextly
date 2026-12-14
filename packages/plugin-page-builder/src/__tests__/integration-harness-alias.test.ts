@@ -29,8 +29,10 @@ describe("the integration suites' harness", () => {
     expect(aliased("@nextlyhq/plugin-sdk/testing")).toBe(
       HARNESS_AFTER_START_SEED
     );
+    // The path comes from `fileURLToPath`, so it uses the platform's own
+    // separator: `\` on Windows, `/` elsewhere.
     expect(HARNESS_AFTER_START_SEED).toMatch(
-      /src\/__tests__\/testing-after-start-seed\.ts$/
+      /src[\\/]__tests__[\\/]testing-after-start-seed\.ts$/
     );
     expect(existsSync(HARNESS_AFTER_START_SEED)).toBe(true);
   });

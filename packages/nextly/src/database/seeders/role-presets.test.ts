@@ -232,6 +232,34 @@ describe("viewer", () => {
   });
 });
 
+// "View activity log" opens the whole log: security rows, settings changes and
+// who signed in, beyond the content a role already reads. Admin takes it by
+// its read rule; Viewer, whose rule takes every other read, is kept from it.
+describe("the View activity log permission", () => {
+  const viewActivityLog = perm("read", "activity-log");
+  const holders = ROLE_PRESETS.filter(
+    p => resolvePreset(p, [viewActivityLog], EVERY_PRESET).length === 1
+  ).map(p => p.slug);
+
+  it("is held by the admin preset and by no other", () => {
+    expect(holders).toEqual(["admin"]);
+  });
+
+  it("is withheld from a viewer that still reads the rest", () => {
+    // The control: the same list with the permission in it still gives a
+    // viewer its other reads, so the refusal is of this one read.
+    const granted = slugs(
+      resolvePreset(
+        preset("viewer"),
+        [...PERMISSIONS, viewActivityLog],
+        EVERY_PRESET
+      )
+    );
+    expect(granted).not.toContain("read-activity-log");
+    expect(granted).toContain("read-settings");
+  });
+});
+
 describe("the presets against each other", () => {
   const of = (slug: string) =>
     new Set(slugs(resolvePreset(preset(slug), PERMISSIONS, EVERY_PRESET)));
