@@ -1041,7 +1041,10 @@ header and footer, or a starter page: change the address later in Page settings,
 shows the site's header and footer as any page that chooses none does, and it opens empty,
 where the site's starter pages are offered, if it has any
 ([Starter pages](/docs/page-builder/starter-pages)). For a kind of page without drafts,
-the dialog says **Visitors can see it as soon as it is created.**
+the dialog says **Visitors can see it as soon as it is created.** When the title has
+nothing to make an address from, such as `########`, the dialog says beside the address
+**This page will use /page. You can edit the address.**, naming `/page-2` if `/page` is
+taken.
 
 **Create page** makes the page, as a draft where the kind of page has drafts, and opens it
 in the builder with **Add** open. If the title is
@@ -1054,6 +1057,23 @@ Opened from the builder, the page is made in the same collection as the page you
 editing. If the page you're editing has unsaved changes, you're asked **Save changes to …
 first?** before anything is made: **Save** saves it, then makes the new page; **Discard**
 makes the new page and drops those changes; **Keep editing** makes nothing.
+
+### A page's title
+
+A page's title is kept as you type it and shown as text everywhere, whatever it holds:
+`Why <h1> matters`, a title in Urdu or Chinese, or one made of symbols. Only a
+title that's empty, or holds only spaces or other characters that show nothing, is
+refused, with **Give the page a title.** on the Title field.
+
+A title can be up to 200 characters, counted as people see them: an emoji, a flag, or
+an Urdu letter with its marks counts as one. The limit is the same in **New page**,
+**Rename**, **Page settings** and the API. From 160 characters, the field says how many
+are left; past 200, what you typed stays in the field, never cut, and the field says
+**Title must be 200 characters or less.** until you shorten it. A page whose title is
+already longer keeps it until the title itself is changed. A copy's "Copy of …" title
+that would pass 200 is shortened at a whole character. On MySQL, where a title is stored
+in 255 code points, a title that needs more is refused with **This title is too long to
+save. Shorten it.**
 
 If the kind of page needs another field filled in that the dialog doesn't ask for, the
 dialog names it with the reason, keeps what you typed, and offers **Open the form** to

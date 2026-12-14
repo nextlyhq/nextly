@@ -15,7 +15,7 @@
  *
  * @module admin/editor/page-settings/document-settings-panel
  */
-import type { DocumentKind } from "@nextlyhq/blocks-engine";
+import { isInvisibleText, type DocumentKind } from "@nextlyhq/blocks-engine";
 import {
   useDocumentField,
   useDocumentIdentity,
@@ -32,15 +32,17 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import type { Control, FieldValues } from "react-hook-form";
+import { useFormState, type Control, type FieldValues } from "react-hook-form";
 
 import {
   HOMEPAGE_BADGE,
   homePageAddressLine,
   OWN_ADDRESS_LABEL,
 } from "../../../home-page/words";
+import { PAGE_TITLE_WORDS } from "../../../pages-write-contract";
 import { useIsHomePage } from "../../home-page-client";
 import { PageLayoutPicker } from "../../page-layout";
+import { CharactersLeft, useTitleLimit } from "../shared/title-limit";
 
 import { useSavedAddress, type SettingsAddress } from "./settings-address";
 import type { SettingsPlace } from "./settings-place";
@@ -115,7 +117,16 @@ export function DocumentSettingsPanel({
       <h2 id={headingId} className="nx-pb-setting__heading">
         {words.heading}
       </h2>
-      {title === null ? null : <TitleRow field={title} fixed={fixed} />}
+      {title === null ? null : (
+        <TitleRow
+          field={title}
+          fixed={fixed}
+          control={control}
+          // A page's title is held to the title rule; other documents'
+          // titles to their own collections' rules.
+          limited={kind === "page"}
+        />
+      )}
       {kind === "page" ? (
         <PageRows
           title={title}
@@ -209,30 +220,79 @@ function titleText(value: unknown): string {
  * The document's title: typed straight into the entry's own field. Shown,
  * not edited, where it is fixed (a Single's) or is not text, whose own
  * control is in Settings.
+ *
+ * A page's title (`limited`) also shows how many characters are left once
+ * it nears 200, counted as people see them, and why it is refused, on the
+ * field: blank or too long once changed (a title stored longer is kept
+ * until it is edited, as the save keeps it), or the save's own refusal.
+ * What is typed past the limit stays, never cut.
  */
 function TitleRow({
   field,
   fixed,
+  control,
+  limited,
 }: {
   field: DocumentField;
   fixed: boolean;
+  /** The entry's form: the title it was loaded or saved with, and the save's refusal. */
+  control: Control<FieldValues>;
+  limited: boolean;
 }): JSX.Element {
   const id = useId();
   const typed =
     field.value === undefined ||
     field.value === null ||
     typeof field.value === "string";
+  const judged = limited && typed && !fixed;
+  const value = titleText(field.value);
+  const limit = useTitleLimit(value);
+  const form = useFormState({ control, name: TITLE_FIELD });
+  // The title as last loaded or saved: a save that leaves it as it is keeps
+  // it, so it is judged only once changed.
+  const changed =
+    limit.settled !== titleText(form.defaultValues?.[TITLE_FIELD]);
+  const refused = form.errors[TITLE_FIELD]?.message;
+  const problem = !judged
+    ? undefined
+    : typeof refused === "string" && refused !== ""
+      ? refused
+      : !changed
+        ? undefined
+        : isInvisibleText(limit.settled)
+          ? PAGE_TITLE_WORDS.needed
+          : limit.tooLong;
+  const left = judged ? limit.left : undefined;
+  const describedBy = [
+    problem === undefined ? undefined : `${id}-problem`,
+    left === undefined ? undefined : `${id}-left`,
+  ].filter(part => part !== undefined);
   return (
     <div className="nx-inspector__field">
       <Label htmlFor={id}>Title</Label>
       <Input
         id={id}
-        value={titleText(field.value)}
+        value={value}
         disabled={!field.writable}
         readOnly={fixed || !typed}
         onChange={event => field.set(event.target.value)}
         onKeyDown={keepEnterFromThePage}
+        {...(judged ? limit.composition : {})}
+        aria-invalid={problem === undefined ? undefined : true}
+        aria-describedby={
+          describedBy.length === 0 ? undefined : describedBy.join(" ")
+        }
       />
+      <CharactersLeft id={`${id}-left`} left={left} />
+      {problem === undefined ? null : (
+        <p
+          id={`${id}-problem`}
+          role="alert"
+          className="text-xs text-destructive"
+        >
+          {problem}
+        </p>
+      )}
     </div>
   );
 }

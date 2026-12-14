@@ -4,6 +4,7 @@ import {
   previewUrlFromTemplate,
   relationship,
   text,
+  textLength,
   type CollectionConfig,
   type PreviewViewportsDeclaration,
 } from "nextly/config";
@@ -298,9 +299,8 @@ function titleFitsColumn(
   holds: number | undefined
 ): string | true {
   if (holds === undefined || typeof value !== "string") return true;
-  // Code points counted only past the length that could exceed them.
+  // Code points counted (core's `textLength`) only past the length that
+  // could exceed them.
   if (value.length <= holds) return true;
-  let codePoints = 0;
-  for (const _codePoint of value) codePoints += 1;
-  return codePoints > holds ? PAGE_TITLE_WORDS.tooLongToStore : true;
+  return textLength(value) > holds ? PAGE_TITLE_WORDS.tooLongToStore : true;
 }

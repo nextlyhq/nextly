@@ -17,6 +17,7 @@
  *
  * @module admin/new-page/new-page-form
  */
+import { isInvisibleText } from "@nextlyhq/blocks-engine";
 import {
   apiErrorMessage,
   navigateTo,
@@ -34,11 +35,17 @@ import {
 
 import {
   pageSlugOfTitle,
+  pageTitleFallsBack,
   type CreatedPageItem,
   type CreatePageRequest,
   type NewPageFacts,
 } from "../../pages-write-contract";
 import { entryCreatePath } from "../editor/mount/builder-address";
+import {
+  CharactersLeft,
+  useTitleLimit,
+  type CompositionHandlers,
+} from "../editor/shared/title-limit";
 import { createPage } from "../pages-client";
 
 import { useNewPageFacts } from "./new-page-facts";
@@ -249,8 +256,13 @@ export function NewPageForm({
   // Set once "Create page" was pressed with no title, and cleared as soon as
   // one is typed: checked when the author asks to create, then as they fix it.
   const [missing, setMissing] = useState(false);
-  const titled = inputs.title.trim() !== "";
-  const problem = missing ? NEW_PAGE_WORDS.titleNeeded : refusal?.title;
+  // Counted as the page is made: trimmed. A title of spaces or zero-width
+  // characters reads as blank, so it is missing too.
+  const limit = useTitleLimit(inputs.title, text => text.trim());
+  const titled = !isInvisibleText(inputs.title);
+  const problem = missing
+    ? NEW_PAGE_WORDS.titleNeeded
+    : (limit.tooLong ?? refusal?.title);
   // A collection whose pages have no URL of their own has no hint.
   const hinted = facts === undefined || facts.address !== null;
 
@@ -266,6 +278,11 @@ export function NewPageForm({
           titleField.current?.focus();
           return;
         }
+        // Over the limit: the field already says so, and keeps the text.
+        if (limit.tooLong !== undefined) {
+          titleField.current?.focus();
+          return;
+        }
         void create({ collection, title: inputs.title.trim() });
       }}
     >
@@ -275,12 +292,14 @@ export function NewPageForm({
         title={inputs.title}
         onTitle={next => {
           inputs.setTitle(next);
-          if (next.trim() !== "") setMissing(false);
+          if (!isInvisibleText(next)) setMissing(false);
           if (refusal?.title !== undefined) {
             setRefusal({ ...refusal, title: undefined });
           }
         }}
         problem={problem}
+        left={limit.left}
+        composition={limit.composition}
         hintId={hinted ? `${id}-url` : undefined}
       >
         {hinted ? (
@@ -289,6 +308,7 @@ export function NewPageForm({
             address={facts?.address ?? undefined}
             current={inputs.read.current}
             fromTitle={titled ? pageSlugOfTitle(inputs.title) : ""}
+            fallsBack={titled && pageTitleFallsBack(inputs.title.trim())}
           />
         ) : null}
       </TitleRow>
@@ -336,6 +356,8 @@ function TitleRow({
   title,
   onTitle,
   problem,
+  left,
+  composition,
   hintId,
   children,
 }: {
@@ -344,14 +366,21 @@ function TitleRow({
   title: string;
   onTitle: (title: string) => void;
   problem: string | undefined;
+  /** The characters left under the limit, once the title nears it. */
+  left: number | undefined;
+  composition: CompositionHandlers;
   hintId: string | undefined;
   children: JSX.Element | null;
 }): JSX.Element {
   const problemId = `${id}-problem`;
-  // The hint, and the line under it saying the URL moved on, empty until
-  // it does: an empty description adds nothing to what is read.
+  const leftId = `${id}-left`;
+  // The count, the note that the address falls back, the hint, and the line
+  // under it saying the URL moved on, each empty until it applies: an empty
+  // description adds nothing to what is read.
   const describedBy = [
     problem === undefined ? undefined : problemId,
+    left === undefined ? undefined : leftId,
+    hintId === undefined ? undefined : `${hintId}-fallback`,
     hintId,
     hintId === undefined ? undefined : `${hintId}-moved`,
   ].filter(part => part !== undefined);
@@ -369,8 +398,10 @@ function TitleRow({
           describedBy.length === 0 ? undefined : describedBy.join(" ")
         }
         onChange={event => onTitle(event.target.value)}
+        {...composition}
         className="h-9"
       />
+      <CharactersLeft id={leftId} left={left} />
       {problem === undefined ? null : (
         <p id={problemId} role="alert" className="text-xs text-destructive">
           {problem}

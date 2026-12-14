@@ -155,6 +155,21 @@
   }
 }
 
+/* A page renamed in place grows to show the characters left under the title
+   limit, or why the title is refused, under the field. */
+.nx-pb-pages__row:has(.nx-pb-rename-field) {
+  height: auto;
+  min-height: 2rem;
+  padding-block: 0.125rem;
+}
+
+.nx-pb-rename-field {
+  display: grid;
+  flex: 1;
+  gap: 0.125rem;
+  min-width: 0;
+}
+
 .nx-pb-pages__row-icon {
   flex-shrink: 0;
   width: 1rem;
