@@ -4,11 +4,10 @@
  * cancel is not a no. A no keeps the outcome its command gives it; only a
  * cancel ends here.
  *
- * Each prompt library takes Ctrl+C as a key rather than a signal and reports
- * it its own way: @clack/prompts answers its cancel value (`answered`),
- * @inquirer/prompts rejects with `ExitPromptError` (`isPromptForceClosed`),
- * and readline emits `SIGINT` on its interface (`askYesInTerminal`). Each
- * comes to `promptCancelled`.
+ * Each way of asking takes Ctrl+C as a key rather than a signal and reports
+ * it its own way: @clack/prompts, the CLI's one prompt library, answers its
+ * cancel value (`answered`), and readline emits `SIGINT` on its interface
+ * (`askYesInTerminal`). Each comes to `promptCancelled`.
  *
  * @module cli/utils/prompt-cancelled
  */
@@ -37,8 +36,11 @@ const INTERRUPT_HANDOVER_MS = 10_000;
  * Otherwise the run exits 130 at once: nothing has changed at a prompt, so
  * there is nothing to unwind. The returned promise never settles, so a caller
  * awaiting it goes no further.
+ *
+ * Commands reach it through this module's two ways of asking, `answered` and
+ * `askYesInTerminal`, so it is not exported.
  */
-export function promptCancelled(said?: CliError): Promise<never> {
+function promptCancelled(said?: CliError): Promise<never> {
   // 130 is the status of a run interrupted by Ctrl+C (128 + SIGINT), written
   // as a literal at each exit: it is no failure, which ends through the shape.
   if (said !== undefined) reportCliError(said);
@@ -63,15 +65,6 @@ export async function answered<T>(
 ): Promise<T> {
   if (clack.isCancel(answer)) return promptCancelled(said);
   return answer;
-}
-
-/**
- * Whether `error` is how @inquirer/prompts reports a prompt closed by Ctrl+C.
- * Read by name: the class is `@inquirer/core`'s, which this package does not
- * depend on directly.
- */
-export function isPromptForceClosed(error: unknown): boolean {
-  return error instanceof Error && error.name === "ExitPromptError";
 }
 
 /**

@@ -24,13 +24,16 @@
  * into another site that opens in this tab.
  *
  * 🔴 A numeric character reference no code point can hold is decoded before
- * the library sees it, however it is escaped. The library decodes `&#N;` with
- * `String.fromCodePoint` in every text node, a link's title and its
- * destination alike, and past `0x10FFFF` that throws inside the conversion
+ * the library sees it, however it is escaped. Lexical before 0.53 decoded
+ * `&#N;` with `String.fromCodePoint` in every text node, a link's title and
+ * its destination alike, and past `0x10FFFF` that threw inside the conversion
  * of the whole card -- an editor whose initial state threw commits nothing,
- * so one such reference blanked every other line. It becomes U+FFFD here,
- * which is what a browser shows for the same reference, and the card draws
- * whole. A conversion that throws anyway draws the card's text as written.
+ * so one such reference blanked every other line. Lexical now answers such a
+ * reference with U+FFFD itself, but leaves one whose `&`, `#` or `;` is
+ * escaped as the text it was written in; it becomes U+FFFD here however it
+ * is written, which is what a browser shows for the same reference, so a card
+ * reads the same whichever spelling its author used. A conversion that
+ * throws anyway draws the card's text as written.
  *
  * Raw HTML needs no guard: no transformer parses it, so a `<script>` in the
  * markdown is a text node whose text is `<script>`.
@@ -70,15 +73,15 @@ const LAST_CODE_POINT = 0x10ffff;
 const REPLACEMENT_CHARACTER = "\uFFFD";
 
 /**
- * A numeric reference as the library's DECODER will see it, or a markdown
- * escape pair, whichever starts here.
+ * A numeric reference, in any of its escaped spellings, or a markdown escape
+ * pair, whichever starts here.
  *
- * The library drops a backslash before ASCII punctuation BEFORE it decodes
- * references, and `&`, `#` and `;` are all punctuation -- so `&\#1114112;`
- * and `&#1114112\;` reach its decoder as `&#1114112;`. The reference
+ * `&`, `#` and `;` are all ASCII punctuation, so each may carry a backslash:
+ * `&\#1114112;` and `&#1114112\;` are the same reference to a reader who
+ * drops the escapes first, as Lexical before 0.53 did. The reference
  * alternative takes those optional backslashes into the match; the escape
  * alternative consumes every other pair whole, in the same left-to-right
- * scan, so a backslash that is itself escaped (`\\&#N;`) is read the way the
+ * scan, so a backslash that is itself escaped (`\\&#N;`) is read as the
  * library reads it and never mistaken for the start of an escaped reference.
  */
 const REFERENCE_OR_ESCAPE = /(\\?&\\?#(\d+)\\?;)|\\[!-/:-@[-`{-~]/g;
@@ -89,10 +92,9 @@ const REFERENCE_OR_ESCAPE = /(\\?&\\?#(\d+)\\?;)|\\[!-/:-@[-`{-~]/g;
  *
  * HTML's own rule for the same reference: a character reference outside the
  * Unicode range is a parse error whose result is U+FFFD, so `&#1114112;` in a
- * card reads exactly as it would on a web page. The library decodes such a
- * reference by throwing instead, and it decodes every text node, a link's
- * title and a link's destination alike, inside the conversion of the whole
- * card; decoded here first, nothing it is handed can throw.
+ * card reads exactly as it would on a web page, however its `&`, `#` and `;`
+ * are escaped (the library itself gives U+FFFD only for the unescaped
+ * spelling, and threw on it before 0.53).
  */
 export function representableMarkdown(markdown: string): string {
   return markdown.replace(
@@ -105,19 +107,43 @@ export function representableMarkdown(markdown: string): string {
 }
 
 /**
+ * A numeric character reference's character, by the library's rule: U+FFFD
+ * for zero, a surrogate or a value past Unicode, as HTML gives for each.
+ */
+function decodedReference(
+  digits: string | undefined,
+  hex: string | undefined
+): string {
+  const codePoint =
+    digits !== undefined ? Number(digits) : Number.parseInt(hex ?? "", 16);
+  return codePoint === 0 ||
+    (codePoint >= 0xd800 && codePoint <= 0xdfff) ||
+    codePoint > LAST_CODE_POINT ||
+    Number.isNaN(codePoint)
+    ? REPLACEMENT_CHARACTER
+    : String.fromCodePoint(codePoint);
+}
+
+/**
  * The capture as `@lexical/markdown` unescapes it before creating the node.
  *
- * Mirrors the library's own, which it does not export: a backslash before
- * ASCII punctuation is dropped, and a decimal entity is decoded. Made
- * representable first, by the same rule the whole card is, so a destination
- * judged on its own decodes the way it will inside the conversion.
+ * Mirrors the library's own `unescapeText`, which it does not export: ONE
+ * left-to-right pass that drops a backslash before ASCII punctuation and
+ * decodes a decimal (up to seven digits) or hexadecimal (up to six) numeric
+ * reference, so an escaped `&` is never decoded and a decoded reference is
+ * never read again. Made representable first, by the same rule the whole
+ * card is, so a destination judged on its own decodes the way the card does.
  */
 function unescapedByMarkdown(raw: string): string {
-  return representableMarkdown(raw)
-    .replace(/\\([!-/:-@[-`{-~])/g, "$1")
-    .replace(/&#(\d+);/g, (_, codePoint: string) =>
-      String.fromCodePoint(Number(codePoint))
-    );
+  return representableMarkdown(raw).replace(
+    /\\([!-/:-@[-`{-~])|&#(?:(\d{1,7})|[xX]([\da-fA-F]{1,6}));/g,
+    (
+      _match: string,
+      escaped: string | undefined,
+      digits: string | undefined,
+      hex: string | undefined
+    ) => escaped ?? decodedReference(digits, hex)
+  );
 }
 
 /**
@@ -230,9 +256,14 @@ export function externalHref(destination: string): boolean {
 const GUARDED_LINK: TextMatchTransformer = {
   ...LINK,
   replace: (textNode: TextNode, match: RegExpMatchArray) => {
-    const [, , rawUrl] = match;
+    // The library's own groups: the label, then the destination written
+    // between angle brackets (`[a](<url>)`) or raw (`[a](url)`), at most one
+    // of which matched, then the title. `[a]()` matches with neither, which
+    // is no destination to judge, so no link.
+    const [, , pointyUrl, rawUrl] = match;
+    const written = pointyUrl ?? rawUrl;
     const destination =
-      rawUrl === undefined ? undefined : destinationOf(rawUrl);
+      written === undefined ? undefined : destinationOf(written);
     if (destination === undefined) return;
     // `replace` is optional on the type; the library's own transformer always
     // defines it, and a version that stopped would make no links at all,

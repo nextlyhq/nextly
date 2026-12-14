@@ -43,6 +43,12 @@ export interface CaptureInTxArgs {
   parts: AssembleDocumentParts;
   /** The acting user's id, or null for system/seed writes. */
   createdBy?: string | null;
+  /**
+   * The run a restore or import recorded this version for: on the version an
+   * entry brought in with no history of its own records, and on the one an
+   * entry the run wrote over records. Absent on every other capture.
+   */
+  importRunId?: string | null;
   /** Retention cap for this document, from the resolved versions config. */
   maxPerDoc?: number | false;
   /**
@@ -184,6 +190,7 @@ export async function captureInTx(
     status,
     snapshot,
     createdBy: args.createdBy ?? null,
+    importRunId: args.importRunId ?? null,
     locale: args.locale ?? null,
     sourceVersionNo: args.sourceVersionNo ?? null,
     fieldSources: fieldSources ?? null,

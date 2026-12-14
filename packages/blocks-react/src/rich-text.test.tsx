@@ -559,6 +559,35 @@ describe("RichText preserved node attributes", () => {
     expect(container.querySelectorAll("span").length).toBe(1);
     expect(container.querySelector("pre > code")?.textContent).toBe("const x");
   });
+
+  it("draws a code block's line breaks and tabs, as the editor stores them", () => {
+    // A code block holds a `linebreak` per line and a `tab` per tab: the
+    // editor's highlighter writes that shape, and Lexical's Markdown import
+    // does too from 0.54, where it used to keep one text with `\n` in it.
+    // `tab` has no view of its own; it carries its character in `text`, so it
+    // is drawn as that text. A renderer that dropped a leaf it has no view
+    // for would lose the indentation here.
+    const { container } = render(
+      <RichText
+        value={doc([
+          {
+            type: "code",
+            children: [
+              { type: "code-highlight", text: "if (x) {" },
+              { type: "linebreak" },
+              { type: "tab", text: "\t" },
+              { type: "code-highlight", text: "y();" },
+              { type: "linebreak" },
+              { type: "code-highlight", text: "}" },
+            ],
+          },
+        ])}
+      />
+    );
+    const code = container.querySelector("pre > code");
+    expect(code?.querySelectorAll("br")).toHaveLength(2);
+    expect(code?.textContent).toBe("if (x) {\ty();}");
+  });
 });
 
 /*

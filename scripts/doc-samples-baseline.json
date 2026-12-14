@@ -104,6 +104,10 @@
       "samples": 1,
       "compiled": 1
     },
+    "docs/environments/safety-defaults.mdx": {
+      "samples": 1,
+      "compiled": 1
+    },
     "docs/getting-started/build-a-blog.mdx": {
       "samples": 5,
       "compiled": 5
@@ -245,7 +249,7 @@
       "compiled": 1
     },
     "docs/plugins/api-reference.mdx": {
-      "samples": 40,
+      "samples": 42,
       "compiled": 9
     },
     "docs/plugins/auth.mdx": {
@@ -389,10 +393,6 @@
       "compiled": 2
     },
     "packages/eslint-plugin/README.md": {
-      "samples": 1,
-      "compiled": 1
-    },
-    "packages/mcp/README.md": {
       "samples": 1,
       "compiled": 1
     },
@@ -575,9 +575,6 @@
       "uninstalled #0 error TS2307: Cannot find module '@nextlyhq/plugin-commerce' or its corresponding type declarations.": 1,
       "uninstalled #1 error TS2307: Cannot find module '@nextlyhq/plugin-commerce' or its corresponding type declarations.": 1
     },
-    "packages/mcp/README.md": {
-      "uninstalled #0 error TS2307: Cannot find module '@nextlyhq/mcp' or its corresponding type declarations.": 1
-    },
     "packages/nextly/README.md": {
       "uninstalled #1 error TS2307: Cannot find module '@nextly-config' or its corresponding type declarations.": 1
     },
@@ -683,7 +680,7 @@
       "reader-file #1 error TS2307: Cannot find module './app/starter-pages' or its corresponding type declarations.": 1
     },
     "docs/plugins/api-reference.mdx": {
-      "reader-file #28 error TS2307: Cannot find module './Invoice' or its corresponding type declarations.": 1
+      "reader-file #30 error TS2307: Cannot find module './Invoice' or its corresponding type declarations.": 1
     },
     "docs/plugins/author-guide.mdx": {
       "reader-file #1 error TS2307: Cannot find module '../package.json' or its corresponding type declarations.": 1,

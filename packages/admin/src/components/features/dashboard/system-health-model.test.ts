@@ -1,7 +1,8 @@
 /**
  * The System health card's facts, read from its answer: what each fact says
- * in each state, its chip and what to do about it; and the counting rule the
- * status line reads, with each fact on its own and together.
+ * in each state, its chip and what to do about it; Search off production, by
+ * what a page of the site was found to tell search engines; and the counting
+ * rule the status line reads, with each fact on its own and together.
  */
 import { describe, expect, it } from "vitest";
 
@@ -12,12 +13,15 @@ import {
   HELD_UNREAD,
   ENCRYPTION_DOCS,
   MIGRATIONS_DOCS,
+  PROXY_DOCS,
   SCHEDULED_WORK_DOCS,
   healthSummary,
   pluginDetails,
   runtimeDetails,
+  searchKeptOut,
   systemHealthFacts,
   type HealthFactId,
+  type SearchCheck,
 } from "./system-health-model";
 
 const NOW = Date.parse("2026-10-30T10:00:00.000Z");
@@ -426,6 +430,218 @@ describe("System health's facts", () => {
         value: COULD_NOT_CHECK,
         warnings: 0,
       });
+    });
+  });
+
+  describe("a default the site's config changed", () => {
+    /** A staging or local site whose config changed `changed`. */
+    const changedOn = (environment: string, changed: string[]) => ({
+      ...HEALTHY,
+      environment: { production: true },
+      changedDefaults: { environment, changed },
+    });
+
+    it("says email is sent normally, changed in config, with the default it replaced, counting nothing", () => {
+      expect(factOf(changedOn("staging", ["email"]), "email")).toEqual({
+        id: "email",
+        label: "Email",
+        value: "Resend · sent normally (changed in config)",
+        chip: { label: "Changed", tone: "info" },
+        detail:
+          "A staging site sends all email, staff email included, to the test inbox unless its config says otherwise.",
+        actions: [],
+        problems: 0,
+        warnings: 0,
+      });
+      expect(factOf(changedOn("local", ["email"]), "email")).toMatchObject({
+        value: "Resend · sent normally (changed in config)",
+        detail:
+          "A local site writes email to the log unless its config says otherwise.",
+      });
+    });
+
+    it("says the change where no provider is set up, never that email is sent", () => {
+      const data = {
+        ...changedOn("staging", ["email"]),
+        environment: { production: false },
+        email: { provider: null },
+      };
+      expect(factOf(data, "email")).toEqual({
+        id: "email",
+        label: "Email",
+        value: "Not set up",
+        note: "Written to the server log",
+        chip: { label: "Changed", tone: "info" },
+        detail:
+          "A staging site sends all email, staff email included, to the test inbox unless its config says otherwise.",
+        actions: [],
+        problems: 0,
+        warnings: 0,
+      });
+    });
+
+    it("draws a Webhooks fact after Email only where webhooks were changed, in the same form", () => {
+      const facts = systemHealthFacts(changedOn("staging", ["webhooks"]), NOW);
+      expect(facts.map(item => item.id)).toEqual([
+        "version",
+        "environment",
+        "database",
+        "connection",
+        "migrations",
+        "storage",
+        "email",
+        "webhooks",
+        "jobs",
+        "scheduledWork",
+      ]);
+      expect(factOf(changedOn("staging", ["webhooks"]), "webhooks")).toEqual({
+        id: "webhooks",
+        label: "Webhooks",
+        value: "Sent normally (changed in config)",
+        chip: { label: "Changed", tone: "info" },
+        detail:
+          "A staging site sends a webhook only where it is switched on unless its config says otherwise.",
+        actions: [],
+        problems: 0,
+        warnings: 0,
+      });
+      expect(factOf(changedOn("local", ["webhooks"]), "webhooks").detail).toBe(
+        "A local site sends no webhooks unless its config says otherwise."
+      );
+      // The email fact stays as it is where only webhooks changed.
+      expect(factOf(changedOn("staging", ["webhooks"]), "email").value).toBe(
+        "Resend"
+      );
+    });
+
+    it("draws no change on production, where nothing can change, nor for an answer without it", () => {
+      for (const data of [
+        changedOn("production", ["email", "webhooks"]),
+        HEALTHY,
+        { ...HEALTHY, changedDefaults: null },
+      ]) {
+        expect(factOf(data, "email").value).toBe("Resend");
+        expect(
+          systemHealthFacts(data, NOW).some(item => item.id === "webhooks")
+        ).toBe(false);
+      }
+    });
+  });
+
+  describe("Search", () => {
+    /** A site in `environment`, with what search engines are told there. */
+    const site = (environment: string, indexing: string) => ({
+      ...HEALTHY,
+      environment: { production: false },
+      search: { environment, indexing },
+    });
+    const searchOf = (data: unknown, check?: SearchCheck) =>
+      systemHealthFacts(data, NOW, check).find(item => item.id === "search");
+
+    it("is not drawn on production, whatever a page said, nor for an answer without it", () => {
+      for (const check of [
+        undefined,
+        "noindex",
+        "indexable",
+        "checking",
+        "unread",
+      ] as const) {
+        expect(searchOf(site("production", "normal"), check)).toBeUndefined();
+        expect(searchOf(HEALTHY, check)).toBeUndefined();
+      }
+    });
+
+    it("comes after Email off production", () => {
+      expect(
+        systemHealthFacts(
+          site("staging", "noindex-no-sitemap"),
+          NOW,
+          "noindex"
+        ).map(item => item.id)
+      ).toEqual([
+        "version",
+        "environment",
+        "database",
+        "connection",
+        "migrations",
+        "storage",
+        "email",
+        "search",
+        "jobs",
+        "scheduledWork",
+      ]);
+    });
+
+    it.each([
+      ["staging", "noindex-no-sitemap"],
+      ["local", "noindex"],
+    ])(
+      "on a %s site whose pages don't ask search engines to stay away, warns that they can be indexed, with how to add the Proxy",
+      (environment, indexing) => {
+        expect(searchOf(site(environment, indexing), "indexable")).toEqual({
+          id: "search",
+          label: "Search",
+          value: "Pages can be indexed",
+          chip: { label: "Warning", tone: "warning" },
+          detail: `The site's Proxy isn't installed, so pages of this ${environment} site don't tell search engines to stay away.`,
+          actions: [
+            {
+              label: "Add the Proxy",
+              href: PROXY_DOCS,
+              external: true,
+              icon: "external",
+            },
+          ],
+          problems: 0,
+          warnings: 1,
+        });
+        expect(
+          healthSummary(
+            systemHealthFacts(site(environment, indexing), NOW, "indexable")
+          ).text
+        ).toBe("1 thing to check");
+      }
+    );
+
+    it("says hidden from search engines where a page asks them to stay away, and counts nothing", () => {
+      expect(
+        searchOf(site("staging", "noindex-no-sitemap"), "noindex")
+      ).toMatchObject({
+        value: "Hidden from search engines",
+        chip: { label: "OK", tone: "success" },
+        actions: [],
+        warnings: 0,
+      });
+    });
+
+    it("says it is checking until a page answers, and counts nothing", () => {
+      for (const check of [undefined, "checking"] as const) {
+        expect(searchOf(site("staging", "noindex"), check)).toMatchObject({
+          value: "Checking…",
+          warnings: 0,
+        });
+      }
+    });
+
+    it("reads couldn't check where no page could be asked, or the answer could not be read", () => {
+      for (const fact of [
+        searchOf(site("staging", "noindex"), "unread"),
+        searchOf({ ...HEALTHY, search: null }, "indexable"),
+      ]) {
+        expect(fact).toMatchObject({
+          value: COULD_NOT_CHECK,
+          unread: true,
+          warnings: 0,
+        });
+      }
+    });
+
+    it("asks a page only where search engines are asked to stay away", () => {
+      expect(searchKeptOut(site("staging", "noindex-no-sitemap"))).toBe(true);
+      expect(searchKeptOut(site("local", "noindex"))).toBe(true);
+      expect(searchKeptOut(site("production", "normal"))).toBe(false);
+      expect(searchKeptOut(HEALTHY)).toBe(false);
+      expect(searchKeptOut({ ...HEALTHY, search: null })).toBeNull();
     });
   });
 
