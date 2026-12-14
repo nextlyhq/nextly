@@ -1,8 +1,9 @@
 /**
  * The New page dialog, in a browser: it asks only for the title, shows the
  * page URL made from it as a hint, says a missing title on the Title field,
- * and "Create page" lands in the page editor on a saved draft with Add open,
- * which the live site doesn't show; typing a title
+ * and "Create page" lands in the page editor on a saved draft, empty, with
+ * "Start typing" on the canvas and Add left closed, which the live site
+ * doesn't show; typing a title
  * and clicking away makes nothing; the whole dialog by keyboard; from the
  * builder with unsaved changes, each of Save, Discard and Keep editing; from
  * the builder's two ways in, the page menu's "+ New page…" and the Pages
@@ -145,7 +146,7 @@ const WAYS_IN = {
 } as const;
 
 test.describe("the New page dialog", () => {
-  test("from the Pages list: a draft, opened in the builder with Add open, that the live site doesn't show", async ({
+  test("from the Pages list: a draft, opened in the builder ready to type, that the live site doesn't show", async ({
     page,
     playwright,
   }) => {
@@ -190,11 +191,17 @@ test.describe("the New page dialog", () => {
         timeout: 60_000,
       }
     );
+    // Ready to type: "Start typing" on the empty page, Add not opened for it.
+    await expect(
+      page.locator(".nx-page-start").getByRole("button", {
+        name: "Start typing",
+      })
+    ).toBeVisible({ timeout: 60_000 });
     await expect(
       page
         .getByRole("navigation", { name: "Editor panels" })
         .getByRole("button", { name: "Add" })
-    ).toHaveAttribute("aria-pressed", "true", { timeout: 60_000 });
+    ).toHaveAttribute("aria-pressed", "false");
 
     // The page editor is on the new draft: its title in the page switcher.
     await expect(

@@ -428,9 +428,10 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
                   that gap, after the block before it, with nothing selected
                   on the way; mid-drag no "+" shows, as the drag's own line
                   says where a block lands. The start area's "＋ Add a block"
-                  opens the picker at the page's top level, and "Insert a
-                  saved section" opens Add on its Saved sections tab, with
-                  its search ready. An empty page's row of starter pages
+                  opens the picker at the page's top level, "Add a saved
+                  section" opens Add on its Saved sections tab, with its
+                  search ready, and on a page "Start typing" adds the title
+                  and a text block with the cursor in it. An empty page's row of starter pages
                   fills the page from the one picked, as one undo step.
                 */}
                 {/* The empty page's start area and the "+" in each gap; on
@@ -588,6 +589,9 @@ function pageInserters(view: EditorView): React.JSX.Element | null {
             elementAnchor(control)
           ),
         onSavedSection: () => view.openInsertPanel(undefined, "sections"),
+        // "Start typing": the title and a text block added through the
+        // editor, and the text block opened for typing as Enter opens it.
+        typing: { editor, onEditText: view.preview.onEditText },
       }}
       onAddAfter={(nodeId, control) =>
         insertPicker.open(

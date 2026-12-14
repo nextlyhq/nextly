@@ -17,8 +17,10 @@
  *   and the area shows as where it drops while it is dragged.
  * - By keyboard alone: Tab to "＋ Add a block", Enter, Enter, and the caret
  *   is in the new Heading.
- * - An empty page opens on Add, though Layers was last open; with the left
- *   side hidden, it stays hidden. Selecting, deselecting and emptying a page
+ * - An empty page opens with the left side as the author left it (Layers
+ *   stays Layers, Add is not opened for it), and with it hidden, it stays
+ *   hidden; the start area offers "Start typing", "＋ Add a block" and the
+ *   saved section either way. Selecting, deselecting and emptying a page
  *   neither opens nor closes a side, nor changes the canvas's width.
  * - The published empty page draws no start area.
  *
@@ -339,7 +341,7 @@ test.describe("the start area of an empty page", () => {
 test.describe("the panels around an empty page", () => {
   test.describe.configure({ timeout: 240_000 });
 
-  test("an empty page opens on Add though Layers was last open, and a hidden left side stays hidden", async ({
+  test("an empty page opens with the left side as it was, and a hidden left side stays hidden", async ({
     page,
   }) => {
     // Layers left open on a page with a block.
@@ -357,15 +359,24 @@ test.describe("the panels around an empty page", () => {
       "true"
     );
 
+    // An empty page doesn't open Add by itself: its start area offers the
+    // ways in on the canvas, "Start typing" first.
     const empty = await createEmptyPage(page.request);
     await openBuilder(page, empty.id);
-    await expect(railButton(page, "Add")).toHaveAttribute(
+    await expect(
+      startArea(page).getByRole("button", { name: "Start typing" })
+    ).toBeVisible();
+    await expect(railButton(page, "Layers")).toHaveAttribute(
       "aria-pressed",
       "true"
     );
+    await expect(railButton(page, "Add")).toHaveAttribute(
+      "aria-pressed",
+      "false"
+    );
     await expect(
       page.getByRole("combobox", { name: "Insert a block" })
-    ).toBeVisible();
+    ).toBeHidden();
 
     // Hidden by the author, it stays hidden on the next empty page; the
     // start area still offers both ways in.

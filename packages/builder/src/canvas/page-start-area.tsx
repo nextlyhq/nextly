@@ -8,6 +8,10 @@
  * It holds a heading ("Start building About us" on a page, "Add the first
  * block" elsewhere), a primary "＋ Add a block", a secondary "Add a saved
  * section" where the host offers one, and the line "or drag a block here".
+ * Where the host offers typing (an empty page), "Start typing" comes first,
+ * as the primary, and "＋ Add a block" steps back to a secondary: a page
+ * of words, a privacy policy, starts by typing, and a designed page still
+ * has its block and its saved section one press away.
  * Starter pages the host passes are whole ready-made pages, not sections, so
  * they fold behind one line, "Or start from a ready-made page (N)", which
  * opens them in place and reads "Hide ready-made pages" while they are open.
@@ -31,7 +35,7 @@
  */
 
 import type { BlockDocument } from "@nextlyhq/blocks-engine";
-import { ChevronDown, ChevronUp, Plus } from "lucide-react";
+import { ChevronDown, ChevronUp, Plus, TextCursor } from "lucide-react";
 import * as React from "react";
 
 import type { Point } from "../geometry";
@@ -156,6 +160,11 @@ interface StartAreaProps {
   readonly dragging: boolean;
   /** "＋ Add a block" was pressed; `control` is the button. */
   readonly onStart: (control: HTMLElement) => void;
+  /**
+   * "Start typing" was pressed. Absent, the button is too, and "＋ Add a
+   * block" is the primary.
+   */
+  readonly onStartTyping?: (() => void) | undefined;
   /** "Add a saved section" was pressed; absent, the button is too. */
   readonly onSavedSection?: (() => void) | undefined;
   /** Starter pages to begin from; absent or empty, no row is drawn. */
@@ -316,6 +325,7 @@ export function StartArea({
   place,
   dragging,
   onStart,
+  onStartTyping,
   onSavedSection,
   starters = [],
   onStarter,
@@ -346,9 +356,22 @@ export function StartArea({
         {words.title}
       </p>
       <div className="nx-page-start__actions">
+        {onStartTyping === undefined ? null : (
+          <button
+            type="button"
+            className="nx-page-start__add"
+            onClick={onStartTyping}
+          >
+            <TextCursor size={16} aria-hidden="true" />
+            {words.typing}
+          </button>
+        )}
         <button
           type="button"
           className="nx-page-start__add"
+          // Second to "Start typing" where it is offered: drawn as the
+          // secondary buttons beside it, so the area has one primary.
+          data-secondary={onStartTyping === undefined ? undefined : ""}
           onClick={event => onStart(event.currentTarget)}
         >
           <Plus size={16} aria-hidden="true" />
