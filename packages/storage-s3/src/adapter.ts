@@ -1,7 +1,7 @@
 /**
  * S3 Storage Adapter
  *
- * Stores files on AWS S3 or S3-compatible services (Cloudflare R2, MinIO, DigitalOcean Spaces).
+ * Stores files on AWS S3 or S3-compatible services (Cloudflare R2, DigitalOcean Spaces, self-hosted servers).
  * Uses AWS SDK v3 with automatic multipart upload for large files (>5MB).
  *
  * Features:
@@ -9,7 +9,7 @@
  * - Pre-signed URL generation for client-side uploads
  * - Signed URL generation for private file access
  * - Cloudflare R2 support (S3-compatible API)
- * - Custom endpoint support (MinIO, DigitalOcean Spaces)
+ * - Custom endpoint support (DigitalOcean Spaces, self-hosted servers)
  * - CDN URL override support
  * - File metadata retrieval
  *
@@ -37,15 +37,17 @@
  * });
  * ```
  *
- * @example MinIO (self-hosted)
+ * @example Self-hosted S3-compatible server
  * ```typescript
  * const adapter = new S3StorageAdapter({
  *   bucket: 'my-bucket',
  *   region: 'us-east-1',
- *   accessKeyId: process.env.MINIO_ACCESS_KEY!,
- *   secretAccessKey: process.env.MINIO_SECRET_KEY!,
+ *   accessKeyId: process.env.AWS_ACCESS_KEY_ID!,
+ *   secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY!,
  *   endpoint: 'http://localhost:9000',
  *   forcePathStyle: true,
+ *   // Without publicUrl, file URLs point at Amazon S3, not the endpoint.
+ *   publicUrl: 'http://localhost:9000/my-bucket',
  *   collections: { media: true }
  * });
  * ```
@@ -619,7 +621,7 @@ export class S3StorageAdapter implements IStorageAdapter {
   /**
    * Get storage type identifier.
    *
-   * Returns "s3" for all S3-compatible services (AWS S3, R2, MinIO, etc.)
+   * Returns "s3" for all S3-compatible services (AWS S3, R2, self-hosted servers, etc.)
    * as they all use the S3 API.
    */
   getType(): "s3" {
@@ -998,7 +1000,7 @@ export class S3StorageAdapter implements IStorageAdapter {
    * The object's bytes, refusing once more than `cap` have actually arrived.
    *
    * `ContentLength` is OPTIONAL in the SDK's response type, and this adapter
-   * explicitly supports MinIO, R2 and other compatible services — any of which
+   * explicitly supports R2 and other S3-compatible services — any of which
    * may omit it or report it wrongly. A preflight check against metadata is
    * therefore a courtesy that fails OPEN: trusting it alone leaves the cap
    * unenforced exactly where an unusual backend is involved, which is where a

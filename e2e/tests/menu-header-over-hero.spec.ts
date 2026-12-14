@@ -380,7 +380,7 @@ test("the floating header is built from the saved section in header editing, and
     .getByRole("navigation", { name: "Editor panels" })
     .getByRole("button", { name: "Add", exact: true })
     .click();
-  await page.getByRole("tab", { name: "Saved sections" }).click();
+  await page.getByRole("tab", { name: "Sections" }).click();
   // A saved section's tile is named with the Copy mark it draws.
   const tile = page.getByRole("option", {
     name: `${SECTION}, Copy`,

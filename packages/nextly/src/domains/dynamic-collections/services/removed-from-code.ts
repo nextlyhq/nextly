@@ -3,16 +3,16 @@
  *
  * An entity is removed from code when its registry row's source is the app's
  * code and the running configuration no longer declares its slug. So is a
- * Single whose plugin, its source, left the configuration: its access rules,
- * hooks and validation left with it. Its tables and its row are left exactly
+ * collection or Single whose plugin, its source, left the configuration: its
+ * access rules, hooks and validation left with it, so a role granted its
+ * permissions would otherwise write rows the plugin kept closed. Its tables and its row are left exactly
  * as they are by every start and configuration reload: only a migration
  * retires them. Recreating a table here would undo an applied drop with an
  * empty table, and changing one would rewrite storage the configuration no
  * longer describes.
  *
  * Keyed on `source` alone. A Schema Builder entity is never in the
- * configuration, so its absence from it says nothing. A plugin's collection
- * keeps its existing behaviour.
+ * configuration, so its absence from it says nothing.
  *
  * Not what `nextly db:sync --remove-orphaned` deletes, which is the app's own
  * alone (`dev-build`): an entity a plugin contributed is never the app's to
@@ -36,19 +36,32 @@ export interface RegistryRowIdentity {
   source?: string | null;
 }
 
+/**
+ * Whether `row` is of an entity removed from code. `kind` names the registry
+ * the row comes from; a collection and a Single follow the same rule.
+ */
 export function isRemovedFromCode(
-  kind: RemovableEntityKind,
+  _kind: RemovableEntityKind,
   row: RegistryRowIdentity,
   declaredSlugs: ReadonlySet<string>
 ): boolean {
-  const declaredInConfig =
-    kind === "single" ? isConfigOwnedSource(row.source) : row.source === "code";
   return (
-    declaredInConfig &&
+    isConfigOwnedSource(row.source) &&
     typeof row.slug === "string" &&
     !declaredSlugs.has(row.slug)
   );
 }
+
+/** The plugin a registry row's source names (`plugin:<name>`), if any. */
+export function pluginOfSource(
+  source: string | null | undefined
+): string | undefined {
+  return source?.startsWith(PLUGIN_SOURCE_PREFIX)
+    ? source.slice(PLUGIN_SOURCE_PREFIX.length)
+    : undefined;
+}
+
+const PLUGIN_SOURCE_PREFIX = "plugin:";
 
 /**
  * `rows` without those removed from code: the registry rows a schema apply may

@@ -19,6 +19,7 @@ import {
   stackOf,
   stackTiers,
 } from "../canvas/columns-layout";
+import { SEARCH_SNIPPET_WORDS } from "../glossary/words";
 import { propLabel } from "../prop-label";
 import {
   BUTTON_BLOCK,
@@ -299,7 +300,7 @@ export function advancedEntries(
       ? [
           {
             id: "neverQuote",
-            label: "Keep out of search previews",
+            label: SEARCH_SNIPPET_WORDS.leaveOut,
             css: [BUILT_IN_WRITES.searchPreviews],
             set: node.nosnippet === true,
           },

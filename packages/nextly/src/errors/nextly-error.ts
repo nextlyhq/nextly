@@ -12,6 +12,7 @@ import {
 import type {
   JobActionRefusalPublicData,
   NotMigratedPublicData,
+  ProtocolVersionPublicData,
   PublicData,
   ReleaseNotDeletablePublicData,
   ReleaseProblemsPublicData,
@@ -451,17 +452,18 @@ export class NextlyError extends Error {
   }): NextlyError {
     const thing = opts.kind === "single" ? "Single" : "collection";
     const its = opts.kind === "single" ? "it" : "its entries";
+    // A plugin's entity names no retiring step: its data is kept until someone
+    // chooses to drop it, and the way to change it is the plugin coming back.
     return new NextlyError({
       code: "ENTITY_REMOVED_FROM_CODE",
       publicMessage:
-        (opts.plugin === undefined
-          ? `The ${thing} "${opts.slug}" was removed from code, so ${its} `
-          : `The ${thing} "${opts.slug}" comes from the plugin "${opts.plugin}", which no longer declares it in the configuration, so ${its} `) +
-        `can't be changed. To retire it, run \`nextly migrate:create\` and ` +
-        `then \`nextly migrate\`. ` +
-        (opts.plugin === undefined
-          ? `To keep it, declare it again in nextly.config.ts.`
-          : `To change it, put the plugin back in nextly.config.ts.`),
+        opts.plugin === undefined
+          ? `The ${thing} "${opts.slug}" was removed from code, so ${its} ` +
+            `can't be changed. To retire it, run \`nextly migrate:create\` and ` +
+            `then \`nextly migrate\`. To keep it, declare it again in nextly.config.ts.`
+          : `The ${thing} "${opts.slug}" comes from the plugin "${opts.plugin}", ` +
+            `which is no longer in nextly.config.ts, so ${its} can't be changed. ` +
+            `Its data is kept. To change it, add the plugin back to nextly.config.ts.`,
       publicData: { kind: opts.kind, slug: opts.slug },
       logContext: { kind: opts.kind, slug: opts.slug, ...opts.logContext },
     });
@@ -576,6 +578,68 @@ export class NextlyError extends Error {
       code: "API_KEY_ROLE_ABOVE_CREATOR",
       publicMessage: genericPublicMessage("FORBIDDEN"),
       logContext: opts?.logContext,
+    });
+  }
+
+  /**
+   * An agent's run refused because it is above what the site's AI access
+   * level lets agents run. The message names the level, what it lets agents
+   * run, the run's own level and where the level is changed: the agent's
+   * caller authenticated with a credential of this site, and the level is
+   * what they would ask an owner to change.
+   */
+  static aiAccessLevelExceeded(opts: {
+    /** The level's name as a person reads it: "Read only". */
+    setting: string;
+    /** What it lets agents run: "reads and drafts". */
+    agentsMayRun: string;
+    /** The command the run is of: "nextly posts publish". */
+    command: string;
+    /** The run's own level: "change". */
+    level: string;
+  }): NextlyError {
+    return new NextlyError({
+      code: "AI_ACCESS_LEVEL_EXCEEDED",
+      publicMessage: `This site's AI access is ${opts.setting}, which lets agents run ${opts.agentsMayRun}, and this run of \`${opts.command}\` is a ${opts.level}. Nothing was changed. Someone who manages AI access can change the level in Settings › AI › Access.`,
+      logContext: { setting: opts.setting, level: opts.level },
+    });
+  }
+
+  /**
+   * A call to the command door naming a protocol version the site does not
+   * serve (`asked`), or none (null). The message names the versions the site
+   * serves and which side to upgrade: the command line when it speaks an
+   * older version than any served, or named none, and the site when it
+   * speaks a newer one. The versions are public: the site's discovery
+   * document names them to anyone who may reach the door.
+   *
+   * @experimental
+   */
+  static protocolVersionUnsupported(opts: {
+    asked: number | null;
+    /** The versions the site serves, newest first. */
+    served: readonly number[];
+  }): NextlyError {
+    const served = [...opts.served];
+    const serves = `This site serves command protocol ${served.join(" and ")}`;
+    const newest = Math.max(...served);
+    let publicMessage: string;
+    if (opts.asked === null) {
+      publicMessage = `${serves}, and the request named no version in its Nextly-Protocol-Version header. Upgrade the command line (nextly) and try again.`;
+    } else if (opts.asked > newest) {
+      publicMessage = `${serves}, and the request speaks ${opts.asked}, which is newer. Upgrade Nextly on the site, or use a command line of the site's Nextly version.`;
+    } else {
+      publicMessage = `${serves}, and the request speaks ${opts.asked}, which is older. Upgrade the command line (nextly) and try again.`;
+    }
+    const publicData: ProtocolVersionPublicData = {
+      served,
+      asked: opts.asked,
+    };
+    return new NextlyError({
+      code: "PROTOCOL_VERSION_UNSUPPORTED",
+      publicMessage,
+      publicData,
+      logContext: { asked: opts.asked, served },
     });
   }
 

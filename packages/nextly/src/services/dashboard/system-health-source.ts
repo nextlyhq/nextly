@@ -25,6 +25,14 @@
  * - **Held mode:** whether the site is held and why, from the environment
  *   service and the held gate (`environments/held`): a danger item on the
  *   card and a problem of its own while it is.
+ * - **Changed defaults:** the safety defaults the site's config changed, from
+ *   the environment service's answer (`environments/defaults`), each drawn
+ *   as sent normally, "changed in config".
+ * - **Search:** the site's environment and its search default, from the
+ *   environment service, so the card can say off production whether the
+ *   site's pages ask search engines to stay away. Whether they do is read by
+ *   the admin from a page of the site: only an answer the site's Proxy gives
+ *   can show that the Proxy is installed.
  * - **The newest version, email, jobs, runtime and plugins:** the health
  *   domain's reads (`domains/health`), each answered on its own, so one that
  *   fails leaves its line "Couldn't check" and the card still drawn.
@@ -177,7 +185,7 @@ function migrationsLine(
 
 /**
  * The collection the media library's uploads are routed by: storage picks a
- * collection's own adapter (S3, Vercel Blob, UploadThing) by it, and falls back
+ * collection's own adapter (S3, Vercel Blob) by it, and falls back
  * to local disk for any other.
  */
 const MEDIA_COLLECTION = "media";
@@ -257,6 +265,46 @@ async function readHeld(): Promise<HeldFact> {
   return reason === null ? { held: false } : { held: true, reason };
 }
 
+/** What search engines are told on this site, as System health reports it. */
+type SearchFact = Exclude<SystemHealthData["search"], null>;
+
+/**
+ * The site's environment and its search default, from the environment
+ * service's one answer, loaded on the first read as every reader of the
+ * environment loads it.
+ */
+async function readSearch(): Promise<SearchFact> {
+  const { currentSiteEnvironment } = await import(
+    "../../domains/environments/current"
+  );
+  const state = await currentSiteEnvironment();
+  return { environment: state.environment, indexing: state.defaults.search };
+}
+
+/** The defaults the site's config changed, as System health reports them. */
+type ChangedDefaultsFact = Exclude<
+  SystemHealthData["changedDefaults"],
+  undefined
+>;
+
+/**
+ * The safety defaults the site's config changed, derived from the
+ * environment service's one answer, so the card says what the features
+ * follow.
+ */
+async function readChangedDefaults(): Promise<ChangedDefaultsFact> {
+  const [{ currentSiteEnvironment }, { changedSafetyDefaults }] =
+    await Promise.all([
+      import("../../domains/environments/current"),
+      import("../../domains/environments/defaults"),
+    ]);
+  const state = await currentSiteEnvironment();
+  return {
+    environment: state.environment,
+    changed: changedSafetyDefaults(state.environment, state.defaults),
+  };
+}
+
 /** The facts the attention kind counts: each problem System health reports. */
 type ProblemFacts = Pick<
   SystemHealthData,
@@ -315,8 +363,9 @@ function readScheduledWork(
 
 /**
  * The install's health, as System health draws it: the problem facts, and
- * the version's channel, the environment, email, jobs, scheduled work,
- * runtime and plugins, each read on its own beside them.
+ * the version's channel, the environment, held mode, what search engines are
+ * told, the defaults the config changed, email, jobs, scheduled work, runtime
+ * and plugins, each read on its own beside them.
  */
 async function readSystemHealth(
   context: ProblemReadContext
@@ -325,27 +374,36 @@ async function readSystemHealth(
   const config = container.get<NextlyServiceConfig>("config");
   const version = getCoreVersion();
   const label = environmentLabel();
-  const [facts, latest, email, jobs, scheduledWork, held] = await Promise.all([
-    readProblemFacts(),
-    readLatestVersion(version),
-    orNull(() =>
-      readEmailHealth(
-        adapter.getDrizzle(),
-        adapter.dialect,
-        config.email?.providerConfig?.provider
-      )
-    ),
-    orNull(() =>
-      readJobsHealth(adapter.getDrizzle(), adapter.dialect, new Date())
-    ),
-    orNull(() => readScheduledWork(context)),
-    orNull(readHeld),
-  ]);
+  const [facts, latest, email, jobs, scheduledWork, held, search, changed] =
+    await Promise.all([
+      readProblemFacts(),
+      readLatestVersion(version),
+      orNull(() =>
+        readEmailHealth(
+          adapter.getDrizzle(),
+          adapter.dialect,
+          config.email?.providerConfig?.provider
+        )
+      ),
+      orNull(() =>
+        readJobsHealth(adapter.getDrizzle(), adapter.dialect, new Date())
+      ),
+      orNull(() => readScheduledWork(context)),
+      orNull(readHeld),
+      orNull(readSearch),
+      orNull(readChangedDefaults),
+    ]);
   return {
     version,
     latest,
     environment: { production: isProductionRuntime(), ...label },
     held,
+    search,
+    // Only where the config changed one: an install that changed none
+    // answers as it did before.
+    ...(changed !== null && changed.changed.length > 0
+      ? { changedDefaults: changed }
+      : {}),
     ...facts,
     email,
     jobs,

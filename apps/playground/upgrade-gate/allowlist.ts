@@ -101,6 +101,10 @@ const ACTIVITY_LOG_READ_INDEX_ADDED =
 const CLI_CREDENTIALS_KEPT =
   "The sign-ins and passes the command line and agents hold are stored from the first one made after the upgrade. The table is new, so nothing an installation held lives in it.";
 
+/** Why the table of the command line's waiting sign-ins is created. */
+const CLI_SIGN_IN_REQUESTS_KEPT =
+  "The command line's sign-ins waiting to be approved are stored from the first one started after the upgrade, for ten minutes each. The table is new, so nothing an installation held lives in it.";
+
 /**
  * Why a form's settings group gains its column in the forms' translations
  * table: a group keeps one structure in every language and its text per
@@ -123,6 +127,10 @@ const INBOX_COLUMN_ADDED =
 /** Why the notices table's two Inbox indexes are created. */
 const INBOX_INDEX_ADDED =
   "Two indexes on the notices table back reading one person's open alerts and one tab of their Inbox, newest first. Building an index changes no row; the table's existing indexes stay.";
+
+/** Why the version history's imported-run column is safe. */
+const IMPORT_RUN =
+  "A version a restore or import records for an entry names the run that recorded it. The column is new and nullable with no default, so every existing version reads as recorded by no run and keeps every value it had.";
 
 /**
  * Why the jobs table gains a person's marks: a running job's cancel mark and
@@ -167,6 +175,10 @@ const NOTICE_SETTINGS_KEPT =
 const DATA_RUNS_KEPT =
   "Long data work (a backup, an import, a restore) is recorded as a run that shows its progress and can be cancelled and picked up again, one row per run. The table is new, so nothing an installation held lives in it, and it stays empty until the first run starts.";
 
+/** Why what a data run's writes hold back until it ends gets a table. */
+const HELD_WRITES_KEPT =
+  "While a data run writes entries it sends no webhook, in-process event or cache expiry per entry: each write leaves a row here instead, and when the run ends one event and one cache expiry are sent and its rows removed. The table is new, so nothing an installation held lives in it, and it stays empty until a run writes.";
+
 /**
  * Why the webhooks table gains its failure-run and switch-off columns: how
  * many deliveries in a row failed for good and since when, and when and why
@@ -206,7 +218,29 @@ const MEDIA_ADMIN_THUMBNAILS_ADDED =
 const WEBHOOK_URL_PREFIX_ADDED =
   "The webhooks table gains a nullable column for the start of each endpoint's address (scheme, host and at most its path's first word), which screens, alerts and logs name it by now that the address itself is stored sealed. It is new, and the same `nextly migrate` fills it and seals each stored address with NEXTLY_SECRET, which opens back to the address it held, so no address is lost.";
 
+/** Why the webhooks table gains each endpoint's staging switch. */
+const WEBHOOK_STAGING_SWITCH_ADDED =
+  "The webhooks table gains each endpoint's “Send from this staging site” switch, a flag that is not null and defaults to off. Adding it gives every endpoint an installation holds the value off and changes no value it had; a production site sends as it did, and a staging site sends a webhook only once a person switches it on there.";
+
 export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
+  {
+    operation:
+      "add column nextly_webhooks.send_from_staging: boolean not null default false",
+    dialects: ["postgresql"],
+    reason: WEBHOOK_STAGING_SWITCH_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_webhooks.send_from_staging: tinyint(1) not null default 0",
+    dialects: ["mysql"],
+    reason: WEBHOOK_STAGING_SWITCH_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_webhooks.send_from_staging: integer not null default false",
+    dialects: ["sqlite"],
+    reason: WEBHOOK_STAGING_SWITCH_ADDED,
+  },
   {
     operation:
       "add column nextly_webhooks.url_prefix: character varying(300) null",
@@ -430,6 +464,22 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
     reason: WEBHOOK_SWITCH_OFF_COLUMN_ADDED,
   },
   {
+    operation: "add column nextly_versions.import_run_id: text null",
+    dialects: ["sqlite"],
+    reason: IMPORT_RUN,
+  },
+  {
+    operation: "add column nextly_versions.import_run_id: text null",
+    dialects: ["postgresql"],
+    reason: IMPORT_RUN,
+  },
+  {
+    operation:
+      "add column nextly_versions.import_run_id: varchar(191) null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: IMPORT_RUN,
+  },
+  {
     operation: "add column dc_forms_locales.settings: jsonb null",
     dialects: ["postgresql"],
     reason: GROUP_TEXT_PER_LANGUAGE,
@@ -447,6 +497,10 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
   {
     operation: "create table nextly_cli_credentials",
     reason: CLI_CREDENTIALS_KEPT,
+  },
+  {
+    operation: "create table nextly_cli_sign_in_requests",
+    reason: CLI_SIGN_IN_REQUESTS_KEPT,
   },
   {
     operation: "create table nextly_translation_sources",
@@ -1513,5 +1567,9 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
   {
     operation: "create table nextly_data_runs",
     reason: DATA_RUNS_KEPT,
+  },
+  {
+    operation: "create table nextly_held_writes",
+    reason: HELD_WRITES_KEPT,
   },
 ];

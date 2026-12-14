@@ -104,8 +104,12 @@ function timeLeft(
   return deadline === undefined ? undefined : Math.max(1, deadline - clock());
 }
 
-/** A whole read's cap and time, or none when neither is given. */
-function wholeReadOptions(
+/**
+ * A whole read's cap and time, or none when neither is given. Exported so
+ * every whole read of a media file is capped one way: the archive's reads of
+ * the files it holds are too.
+ */
+export function wholeReadOptions(
   size: number | undefined,
   timeoutMs: number | undefined
 ): StorageReadOptions | undefined {

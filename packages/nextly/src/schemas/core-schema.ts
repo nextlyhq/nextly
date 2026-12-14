@@ -25,6 +25,7 @@ import { auditTables } from "./audit";
 import { authTokenTables } from "./auth-tokens";
 import { cacheTagExpiriesTables } from "./cache-tag-expiries";
 import { cliCredentialsTables } from "./cli-credentials";
+import { cliSignInRequestsTables } from "./cli-sign-in-requests";
 import { contentEventsTables } from "./content-events";
 import { CORE_TABLE_NAMES } from "./core-table-names";
 import { dashboardPinsTables } from "./dashboard-pins";
@@ -35,6 +36,7 @@ import { documentLockTables } from "./document-lock";
 import { emailBrandTables } from "./email-brand";
 import { externalIdentitiesTables } from "./external-identities";
 import { fieldGroupLockTables, schemaLockTables } from "./field-group-lock";
+import { heldWritesTables } from "./held-writes";
 import { jobsTables } from "./jobs";
 import { languagesTables } from "./languages";
 import { limitStoreTables } from "./limit-store";
@@ -219,11 +221,20 @@ export function getCoreSchema(
     // agents hold. Declared here for the same reason as its neighbours: a table
     // outside this set is never created on a real installation.
     ...Object.values(cliCredentialsTables(dialect)),
+    // `nextly_cli_sign_in_requests` — the command line's sign-ins waiting to
+    // be approved. Declared here for the same reason as its neighbours: a
+    // table outside this set is never created on a real installation.
+    ...Object.values(cliSignInRequestsTables(dialect)),
     // `nextly_data_runs` — one row per long data run, its progress and the
     // position its next step starts from. Declared here for the same reason
     // as its neighbours: a table outside this set is never created on a real
     // installation.
     ...Object.values(dataRunsTables(dialect)),
+    // `nextly_held_writes` — what a data run's writes held back until it
+    // ends, one row per document written. Declared here for the same reason
+    // as its neighbours: a table outside this set is never created on a real
+    // installation.
+    ...Object.values(heldWritesTables(dialect)),
     // `nextly_spent_challenges` — the two-factor challenges already answered,
     // so an answer is accepted once on every instance. Declared here for the
     // same reason as its neighbours: a table outside this set is never created

@@ -38,15 +38,35 @@ import { PRINCIPAL_DIGEST_KEY_META_KEY } from "../../audit/principal-digest";
 
 import type { DataLabel, HomeLabel } from "./labels";
 
+/**
+ * What a row rule answers for one row: one of the six labels, or a runtime
+ * row a backup carries for a restore to add back, which is what a table's
+ * `keptInBackups` says of every row, said of this one: in a backup, never
+ * in an export.
+ */
+export type RowLabel =
+  | DataLabel
+  | { readonly label: "runtime"; readonly keptInBackups: true };
+
 /** A whole row labelled by one of its columns' values. */
 export interface RowLabels {
   /** The column whose value decides. */
   readonly decidedBy: string;
   /**
    * The label of a row with this value in `decidedBy`, which stands for every
-   * column of that row; `undefined` leaves the row to its columns' labels.
+   * column of that row; `undefined` leaves the row to its columns' labels;
+   * `null` says nobody labelled this row, so it stays home and the writer is
+   * told. Handed the whole row too, for a rule another column also decides.
    */
-  readonly labelFor: (value: unknown) => DataLabel | undefined;
+  readonly labelFor: (
+    value: unknown,
+    row: Readonly<Record<string, unknown>>
+  ) => RowLabel | null | undefined;
+  /**
+   * What a warning calls a row `labelFor` left unlabelled. Absent, the row
+   * is called by its value in `decidedBy`.
+   */
+  readonly nameOf?: (row: Readonly<Record<string, unknown>>) => string;
 }
 
 /** How one table is labelled. */
@@ -69,6 +89,29 @@ export interface TableLabels {
   readonly keptInBackups?: boolean;
 }
 
+/**
+ * How the entries of one collection or Single are labelled, by field name,
+ * as a plugin labels its own. An entry holds values core adds (its id, its
+ * dates, its status) beside its fields, and an entity's labels say what each
+ * may do, with what a table's labels say: a label per field or a label for
+ * all, the fields that describe this site, and whether a runtime entity is
+ * carried in backups.
+ */
+export interface EntityLabels
+  extends Pick<TableLabels, "why" | "siteSpecific" | "keptInBackups"> {
+  /** The label of every value `fields` does not name. */
+  readonly label?: DataLabel;
+  /** Fields by name. */
+  readonly fields?: Readonly<Record<string, DataLabel>>;
+  /**
+   * The fields the entity's owner declares. Without `label`, one of these
+   * that `fields` does not name stays home and the writer is told; any other
+   * value (core's own, or a field another owner adds) travels as content, as
+   * an entity nobody labelled does.
+   */
+  readonly declared: readonly string[];
+}
+
 /** The label of one column, or `undefined` when nothing labels it. */
 export function labelOfColumn(
   labels: TableLabels,
@@ -83,6 +126,20 @@ function each(
   names: readonly string[]
 ): Record<string, DataLabel> {
   return Object.fromEntries(names.map(name => [name, label]));
+}
+
+/**
+ * A table that is this site's own setup as a whole (who may do what on it,
+ * how its workflows are staffed, the shape of its people's accounts): every
+ * column carries `label` and travels in a backup of this site, and none goes
+ * to another site, so a copy into a site never changes them there.
+ */
+function ofThisSite(
+  why: string,
+  label: DataLabel,
+  names: readonly string[]
+): TableLabels {
+  return { why, columns: each(label, names), siteSpecific: names };
 }
 
 /**
@@ -192,9 +249,13 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
   refresh_tokens: CREDENTIALS(
     "each row is a signed-in session's refresh token"
   ),
-  roles: {
-    why: "the site's roles, which shape who may do what",
-    columns: each("settings", [
+  // Who may do what on this site: its roles, their permissions and who holds
+  // them never go to another site, so a copy keeps the target's own staff
+  // able to sign in and work, and people a copy brings arrive with no role.
+  roles: ofThisSite(
+    "the site's roles, which shape who may do what on it",
+    "settings",
+    [
       "id",
       "name",
       "slug",
@@ -203,43 +264,39 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
       "is_system",
       "created_at",
       "updated_at",
-    ]),
-  },
-  permissions: {
-    why: "the permissions roles are given",
-    columns: each("settings", [
-      "id",
-      "name",
-      "slug",
-      "action",
-      "resource",
-      "description",
-      "owner",
-      "orphaned_at",
-      "permission_group",
-      "danger",
-      "created_at",
-      "updated_at",
-    ]),
-  },
-  role_permissions: {
-    why: "which permissions each role holds",
-    columns: each("settings", ["id", "role_id", "permission_id", "created_at"]),
-  },
-  user_roles: {
-    why: "which person holds which role",
-    columns: each("personal", [
-      "id",
-      "user_id",
-      "role_id",
-      "created_at",
-      "expires_at",
-    ]),
-  },
-  role_inherits: {
-    why: "which role inherits another's permissions",
-    columns: each("settings", ["id", "parent_role_id", "child_role_id"]),
-  },
+    ]
+  ),
+  permissions: ofThisSite("the permissions roles are given", "settings", [
+    "id",
+    "name",
+    "slug",
+    "action",
+    "resource",
+    "description",
+    "owner",
+    "orphaned_at",
+    "permission_group",
+    "danger",
+    "created_at",
+    "updated_at",
+  ]),
+  role_permissions: ofThisSite(
+    "which permissions each role holds",
+    "settings",
+    ["id", "role_id", "permission_id", "created_at"]
+  ),
+  user_roles: ofThisSite("which person holds which role", "personal", [
+    "id",
+    "user_id",
+    "role_id",
+    "created_at",
+    "expires_at",
+  ]),
+  role_inherits: ofThisSite(
+    "which role inherits another's permissions",
+    "settings",
+    ["id", "parent_role_id", "child_role_id"]
+  ),
   api_keys: CREDENTIALS(
     "each row is an API key, which works wherever its hash is stored"
   ),
@@ -299,7 +356,7 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
       decidedBy: "key",
       labelFor: key => (isSecretMetaKey(key) ? "secret" : undefined),
     },
-    why: "the site's own markers and settings that never move, such as its environment's stamp and the catch-all address a staging site sends email to, beside the setup token, the setup claim, the audit digest key and each plugin's digest key, which are secrets",
+    why: "the site's own markers and settings that never move, such as its environment's stamp, the catch-all address a staging site sends email to and its AI access level, beside the setup token, the setup claim, the audit digest key and each plugin's digest key, which are secrets",
   },
   nextly_field_group_lock: RUNTIME("a migration's lock row"),
   nextly_schema_lock: RUNTIME("the schema change lock row"),
@@ -410,9 +467,12 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
     },
     siteSpecific: ["site_url", "admin_email"],
   },
-  user_field_definitions: {
-    why: "the extra fields people's accounts have",
-    columns: each("settings", [
+  // The shape of people's accounts is schema, which reaches a site through
+  // its deploy, never through a copy of another site's content.
+  user_field_definitions: ofThisSite(
+    "the extra fields people's accounts have: the schema of this site's accounts, which reaches a site through its deploy and never moves",
+    "settings",
+    [
       "id",
       "name",
       "label",
@@ -433,8 +493,8 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
       "is_active",
       "created_at",
       "updated_at",
-    ]),
-  },
+    ]
+  ),
   email_providers: {
     rest: "secret",
     why: "a mail provider's settings, its password or API key sealed among them, and this site's own sender",
@@ -472,6 +532,10 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
       "created_at",
       "updated_at",
     ]),
+    // The provider a template sends through is one of this site's own email
+    // providers, which never move: a copied template keeps the target's
+    // choice, or the target's default where the target never had it.
+    siteSpecific: ["provider_id"],
   },
   email_deliveries: RUNTIME(
     "sent emails' records, with the provider's own message about a failure"
@@ -551,6 +615,8 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
       "field_sources",
       "changed_locales",
       "shared_changed",
+      // The restore or import run that recorded the version, read with it.
+      "import_run_id",
     ]),
   },
   nextly_version_views: RUNTIME("which version each person last looked at"),
@@ -580,9 +646,12 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
       "updated_at",
     ]),
   },
-  nextly_workflow_settings: {
-    why: "how each workflow is set up",
-    columns: each("settings", [
+  // What admins set for a workflow on this site: each stage's default
+  // reviewer, a person or a role of this site, beside its labels and emails.
+  nextly_workflow_settings: ofThisSite(
+    "how each workflow is set up on this site: its stages' default reviewers are this site's own user and role ids",
+    "settings",
+    [
       "id",
       "workflow",
       "settings",
@@ -590,8 +659,8 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
       "updated_by",
       "created_at",
       "updated_at",
-    ]),
-  },
+    ]
+  ),
   nextly_translation_provenance: {
     why: "where each translated value came from",
     columns: each("content", [
@@ -719,12 +788,19 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
   nextly_data_runs: RUNTIME(
     "long data runs, with what each was given, where it stands and a step's own error text"
   ),
+  nextly_held_writes: RUNTIME(
+    "what a running data run's writes held back until it ends, removed when it does"
+  ),
   nextly_events: RUNTIME(
     "the event outbox, with plugins' own payloads, which core cannot read"
   ),
+  // Every column stays home, the staging switch ("Send from this staging
+  // site") among them: it belongs to the staging site that set it, so no
+  // export or copy to another site carries it. This site's own backup keeps
+  // it with the rest of the row, for a restore of this site to put back.
   nextly_webhooks: {
     rest: "secret",
-    why: "where this site sends webhooks: the address often carries the receiver's key, the headers its credentials, beside the signing secrets",
+    why: "where this site sends webhooks: the address often carries the receiver's key, the headers its credentials, beside the signing secrets and whether this staging site sends each one",
   },
   nextly_webhook_deliveries: RUNTIME(
     "webhook deliveries, with transport errors and the receiver's own reply"

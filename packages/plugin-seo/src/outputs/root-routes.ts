@@ -26,7 +26,11 @@ import { keepCopy, keptCopy, keptCopyResponse } from "./last-good";
 import { listPages } from "./listing";
 import { robotsTxt, type AiCrawlerChoice } from "./robots";
 import { siteOriginFor } from "./site-origin";
-import { sitemapAnswer, type SitemapLimits } from "./sitemap-files";
+import {
+  sitemapAnswer,
+  sitemapServedIn,
+  type SitemapLimits,
+} from "./sitemap-files";
 
 /** What the root files are served with. */
 export interface RootFilesConfig {
@@ -167,7 +171,8 @@ function fileName(
 
 /**
  * The sitemap's answer: one file, or the index of several, and the file a
- * `?page=` names. A page number that names no file is not found. The index
+ * `?page=` names. A page number that names no file is not found, and so is
+ * every address of the sitemap on staging (`sitemapServedIn`). The index
  * names each file at `at`, the path this answer is served at; absent, the
  * path the request reached, so an address other than the root names files
  * that reach this same route.
@@ -180,6 +185,8 @@ export async function sitemapResponse(
   },
   at?: string
 ): Promise<Response> {
+  // Staging serves none, before anything is read for it.
+  if (!sitemapServedIn((await ctx.site.read()).environment)) return notFound();
   const url = new URL(req.url);
   const asked = url.searchParams.get("page");
   if (asked !== null && !/^[1-9][0-9]{0,8}$/.test(asked)) return notFound();
@@ -256,11 +263,13 @@ export function rootFileRoutes(config: RootFilesConfig): PluginRoute[] {
             message => ctx.logger.warn(message)
           );
         }
+        // The sitemap is named only where it is served: staging serves none.
+        const namesSitemap =
+          sitemap !== undefined &&
+          sitemapServedIn((await ctx.site.read()).environment);
         const body = robotsTxt({
           aiCrawlers: aiCrawlers ?? robots.aiCrawlers,
-          ...(sitemap === undefined
-            ? {}
-            : { sitemap: `${origin}/sitemap.xml` }),
+          ...(namesSitemap ? { sitemap: `${origin}/sitemap.xml` } : {}),
           ...(robotsRules === undefined ? {} : { ownRules: robotsRules.text }),
           // Stored with the own rules, so it is ticked or not with them.
           ...(robotsRules?.contentSignal === true

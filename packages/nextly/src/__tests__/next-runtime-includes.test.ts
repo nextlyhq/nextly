@@ -34,16 +34,31 @@ import {
 import { NEXT_NAVIGATION_SERVER_ENTRY } from "../runtime/next-api";
 
 /**
- * The files of `next` that Nextly's four entries loaded at request time on a
- * Next.js 16.4 production server that the route's own build trace did not
- * hold, taken from its require graph, with what `next/headers` and
- * `next/server` load beyond the others. Each is named from the package's
- * directory.
+ * The files of `next` that Nextly's four entries load, as a production server
+ * loads them, which the build trace of an App Router page that does not reach
+ * Nextly holds none of: what a function ships without when its trace does not
+ * follow Nextly's requires. Measured on Next.js 16.5.1, with `nextly`
+ * installed from its packed tarball as a server external: the same page
+ * importing `nextly/runtime` had every one of them traced, and without it
+ * these 87 were not. Each is named from the package's directory.
  */
 const UNTRACED_CLOSURE = [
   "cache.js",
   "dist/build/output/log.js",
   "dist/client/components/app-router-headers.js",
+  "dist/client/components/forbidden.js",
+  "dist/client/components/http-access-fallback/http-access-fallback.js",
+  "dist/client/components/is-next-router-error.js",
+  "dist/client/components/navigation.react-server.js",
+  "dist/client/components/not-found.js",
+  "dist/client/components/readonly-url-search-params.js",
+  "dist/client/components/redirect-error.js",
+  "dist/client/components/redirect-status-code.js",
+  "dist/client/components/redirect.js",
+  "dist/client/components/server-async-storage.js",
+  "dist/client/components/unauthorized.js",
+  "dist/client/components/unstable-rethrow.js",
+  "dist/compiled/@edge-runtime/cookies/index.js",
   "dist/compiled/ua-parser-js/ua-parser.js",
   "dist/lib/batcher.js",
   "dist/server/after/after.js",
@@ -52,6 +67,7 @@ const UNTRACED_CLOSURE = [
   "dist/server/create-deduped-by-callsite-server-error-logger.js",
   "dist/server/lib/clone-response.js",
   "dist/server/lib/dedupe-fetch.js",
+  "dist/server/lib/dev-request-id.js",
   "dist/server/lib/encode-header-safe.js",
   "dist/server/lib/patch-fetch-symbol.js",
   "dist/server/lib/patch-fetch.js",
@@ -67,6 +83,7 @@ const UNTRACED_CLOSURE = [
   "dist/server/request/draft-mode.js",
   "dist/server/request/headers.js",
   "dist/server/request/io.js",
+  "dist/server/request/utils.js",
   "dist/server/response-cache/index.js",
   "dist/server/response-cache/utils.js",
   "dist/server/stream-utils/encoded-tags.js",
@@ -75,12 +92,14 @@ const UNTRACED_CLOSURE = [
   "dist/server/use-cache/cache-life-profile.js",
   "dist/server/use-cache/cache-life.js",
   "dist/server/use-cache/cache-tag.js",
+  "dist/server/use-cache/use-cache-messages.js",
   "dist/server/web/error.js",
   "dist/server/web/next-url.js",
   "dist/server/web/spec-extension/adapters/headers.js",
   "dist/server/web/spec-extension/adapters/next-request.js",
   "dist/server/web/spec-extension/adapters/reflect.js",
   "dist/server/web/spec-extension/adapters/request-cookies.js",
+  "dist/server/web/spec-extension/cookies.js",
   "dist/server/web/spec-extension/image-response.js",
   "dist/server/web/spec-extension/request.js",
   "dist/server/web/spec-extension/response.js",
@@ -90,10 +109,14 @@ const UNTRACED_CLOSURE = [
   "dist/server/web/spec-extension/url-pattern.js",
   "dist/server/web/spec-extension/user-agent.js",
   "dist/server/web/utils.js",
+  "dist/shared/lib/action-revalidation-kind.js",
   "dist/shared/lib/errors/constants.js",
   "dist/shared/lib/get-hostname.js",
   "dist/shared/lib/hash.js",
+  "dist/shared/lib/htmlescape.js",
   "dist/shared/lib/i18n/detect-domain-locale.js",
+  "dist/shared/lib/lazy-dynamic/bailout-to-csr.js",
+  "dist/shared/lib/request-insights-summary.js",
   "dist/shared/lib/request-insights.js",
   "dist/shared/lib/router/utils/add-locale.js",
   "dist/shared/lib/router/utils/add-path-prefix.js",
@@ -192,9 +215,16 @@ describe("the Next.js runtime files Nextly's requires load", () => {
     expect(loaded).toContain(
       "next/dist/client/components/navigation.react-server.js"
     );
+    // `@opentelemetry/api` is Next's own optional peer: its tracer requires
+    // the app's copy where one is installed (the MCP SDK installs it) and,
+    // where the require fails, falls back to `next/dist/compiled`, so a
+    // function whose trace lacks it still loads.
     expect(
       loaded.filter(
-        file => !file.startsWith("next/") && !file.startsWith("react/")
+        file =>
+          !file.startsWith("next/") &&
+          !file.startsWith("react/") &&
+          !file.startsWith("@opentelemetry/api/")
       )
     ).toEqual([]);
     expect(

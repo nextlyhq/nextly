@@ -1,5 +1,6 @@
 import { CACHE_TAG_EXPIRIES_TABLE } from "../schemas/cache-tag-expiries/table-name";
 import { CLI_CREDENTIALS_TABLE } from "../schemas/cli-credentials/table-name";
+import { CLI_SIGN_IN_REQUESTS_TABLE } from "../schemas/cli-sign-in-requests/table-name";
 import { DASHBOARD_PINS_TABLE } from "../schemas/dashboard-pins/table-name";
 import { DASHBOARD_PREFERENCES_TABLE } from "../schemas/dashboard-preferences/table-name";
 import { DATA_RUNS_TABLE } from "../schemas/data-runs/table-name";
@@ -8,6 +9,7 @@ import { EMAIL_QUEUE_TABLE } from "../schemas/email-queue/table-name";
 import { EMAIL_QUEUE_RECIPIENTS_TABLE } from "../schemas/email-queue-recipients/table-name";
 import { EMAIL_SEND_CLAIMS_TABLE } from "../schemas/email-send-claims/table-name";
 import { EXTERNAL_IDENTITIES_TABLE } from "../schemas/external-identities/table-name";
+import { HELD_WRITES_TABLE } from "../schemas/held-writes/table-name";
 import { LANGUAGES_TABLE } from "../schemas/languages/table-name";
 import { LIMIT_STORE_TABLE } from "../schemas/limit-store/table-name";
 import { MEDIA_USAGE_TABLE } from "../schemas/media-usage/table-name";
@@ -428,7 +430,8 @@ export function generateSqliteCoreTableStatements(): string[] {
       "base_draft_revision" INTEGER,
       "field_sources" TEXT,
       "changed_locales" TEXT,
-      "shared_changed" INTEGER
+      "shared_changed" INTEGER,
+      "import_run_id" TEXT
     )`,
     `CREATE UNIQUE INDEX IF NOT EXISTS "nextly_versions_seq_uidx"
       ON "nextly_versions" ("scope_kind", "scope_slug", "entry_id", "version_no")`,
@@ -941,6 +944,33 @@ export function generateSqliteCoreTableStatements(): string[] {
       ON "${CLI_CREDENTIALS_TABLE}" ("family_id")`,
     `CREATE INDEX IF NOT EXISTS "ncc_ends_at_idx"
       ON "${CLI_CREDENTIALS_TABLE}" ("ends_at")`,
+    // The command line's sign-ins waiting to be approved. Columns match
+    // schemas/cli-sign-in-requests/sqlite.ts; times are integers of
+    // milliseconds, and every secret is a hash.
+    `CREATE TABLE IF NOT EXISTS "${CLI_SIGN_IN_REQUESTS_TABLE}" (
+      "id" TEXT PRIMARY KEY NOT NULL,
+      "flow" TEXT NOT NULL,
+      "code_challenge" TEXT,
+      "redirect_uri" TEXT,
+      "state" TEXT,
+      "user_code_hash" TEXT,
+      "poll_token_hash" TEXT,
+      "machine" TEXT,
+      "system" TEXT,
+      "place" TEXT,
+      "created_at" INTEGER NOT NULL,
+      "expires_at" INTEGER NOT NULL,
+      "approved_by" TEXT REFERENCES "users"("id") ON DELETE CASCADE,
+      "approved_at" INTEGER,
+      "approver_session_epoch" INTEGER,
+      "denied_at" INTEGER,
+      "exchange_code_hash" TEXT,
+      "spent_at" INTEGER
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "ncsr_user_code_hash_unique"
+      ON "${CLI_SIGN_IN_REQUESTS_TABLE}" ("user_code_hash")`,
+    `CREATE INDEX IF NOT EXISTS "ncsr_expires_at_idx"
+      ON "${CLI_SIGN_IN_REQUESTS_TABLE}" ("expires_at")`,
     // One row per long data run. Columns match schemas/data-runs/sqlite.ts;
     // JSON is text and times are integer timestamps, as on nextly_jobs.
     `CREATE TABLE IF NOT EXISTS "${DATA_RUNS_TABLE}" (
@@ -972,6 +1002,18 @@ export function generateSqliteCoreTableStatements(): string[] {
       ON "${DATA_RUNS_TABLE}" ("state", "queued_at")`,
     `CREATE INDEX IF NOT EXISTS "ndr_kind_queued_idx"
       ON "${DATA_RUNS_TABLE}" ("kind", "queued_at")`,
+    // What a data run's writes held back until it ends, one row per document
+    // written. Columns match schemas/held-writes/sqlite.ts.
+    `CREATE TABLE IF NOT EXISTS "${HELD_WRITES_TABLE}" (
+      "run_id" TEXT NOT NULL,
+      "scope_kind" TEXT NOT NULL,
+      "scope_slug" TEXT NOT NULL,
+      "entry_id" TEXT NOT NULL,
+      "action" TEXT NOT NULL,
+      "expires" TEXT,
+      "created_at" INTEGER NOT NULL,
+      PRIMARY KEY ("run_id", "scope_kind", "scope_slug", "entry_id")
+    )`,
     // The two-factor challenges already answered, so an answer is accepted
     // once on every instance. An integer of milliseconds for the expiry, as
     // the Drizzle bundle declares.

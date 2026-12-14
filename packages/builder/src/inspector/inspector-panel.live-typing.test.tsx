@@ -78,6 +78,8 @@ beforeEach(() => {
           dimensions: true,
           typography: true,
           effects: true,
+          // A shadow, for its sliders' drags.
+          shadow: true,
         },
         render: () => null,
       },
@@ -678,6 +680,148 @@ describe("the Style tab's drags", () => {
       void editor().undo();
     });
     expect(styleOf("opacity")).toBeUndefined();
+  });
+
+  /**
+   * A shadow layer's slider in the Effects section, its track 100px wide
+   * from the left edge and its pointer captured, as a real press captures it.
+   */
+  function shadowSlider(name: string): HTMLElement {
+    const thumb: HTMLElement = row("boxShadow").getByRole("slider", { name });
+    const track =
+      thumb.parentElement?.closest<HTMLElement>("[data-orientation]");
+    if (track === null || track === undefined) throw new Error("no slider");
+    track.getBoundingClientRect = () =>
+      ({
+        left: 0,
+        right: 100,
+        width: 100,
+        top: 0,
+        bottom: 10,
+        height: 10,
+      }) as DOMRect;
+    const captured = Element.prototype as unknown as Record<string, unknown>;
+    captured.setPointerCapture = () => {};
+    captured.releasePointerCapture = () => {};
+    captured.hasPointerCapture = () => true;
+    return track;
+  }
+
+  /** The card's shadow with one new layer added, as "+ Add layer" adds it. */
+  function withShadowLayer(): string {
+    mount();
+    openStyle();
+    fireEvent.click(
+      row("boxShadow").getByRole("button", { name: "+ Add layer" })
+    );
+    const added = styleOf("boxShadow");
+    if (typeof added !== "string") throw new Error("no layer added");
+    expect(editor().undoDepth).toBe(1);
+    return added;
+  }
+
+  it("moves the canvas as a shadow's Blur slider moves, as one undo step", () => {
+    const added = withShadowLayer();
+    // Blur reaches 0 to 128px, so x on the 100px track is x * 1.28px.
+    const track = shadowSlider("Blur slider");
+    act(() => {
+      track.dispatchEvent(pointer("pointerdown", 50));
+    });
+    frame();
+    expect(styleOf("boxShadow")).toContain(" 64px ");
+    act(() => {
+      track.dispatchEvent(pointer("pointermove", 25));
+    });
+    frame();
+    // Drawn before it is let go of.
+    expect(styleOf("boxShadow")).toContain(" 32px ");
+    act(() => {
+      track.dispatchEvent(pointer("pointerup", 25));
+    });
+    expect(styleOf("boxShadow")).toContain(" 32px ");
+    // The layer added is one step, and the whole drag one more.
+    expect(editor().undoDepth).toBe(2);
+    act(() => {
+      void editor().undo();
+    });
+    expect(styleOf("boxShadow")).toBe(added);
+  });
+
+  it("moves the canvas as a shadow colour's opacity slider moves, as one undo step", () => {
+    const added = withShadowLayer();
+    const track = shadowSlider("Opacity of layer 1's color");
+    act(() => {
+      track.dispatchEvent(pointer("pointerdown", 40));
+    });
+    frame();
+    const first = styleOf("boxShadow");
+    expect(first).not.toBe(added);
+    act(() => {
+      track.dispatchEvent(pointer("pointermove", 30));
+    });
+    frame();
+    const second = styleOf("boxShadow");
+    expect(second).not.toBe(first);
+    act(() => {
+      track.dispatchEvent(pointer("pointerup", 30));
+    });
+    expect(styleOf("boxShadow")).toBe(second);
+    expect(editor().undoDepth).toBe(2);
+    act(() => {
+      void editor().undo();
+    });
+    expect(styleOf("boxShadow")).toBe(added);
+  });
+
+  it("writes the last place of a shadow drag let go of before its frame, in the same step", () => {
+    const added = withShadowLayer();
+    const track = shadowSlider("Blur slider");
+    act(() => {
+      track.dispatchEvent(pointer("pointerdown", 50));
+    });
+    frame();
+    act(() => {
+      track.dispatchEvent(pointer("pointermove", 75));
+    });
+    // Let go before the frame the move waits for.
+    act(() => {
+      track.dispatchEvent(pointer("pointerup", 75));
+    });
+    expect(styleOf("boxShadow")).toContain(" 96px ");
+    expect(editor().undoDepth).toBe(2);
+    act(() => {
+      void editor().undo();
+    });
+    expect(styleOf("boxShadow")).toBe(added);
+  });
+
+  it("puts the shadow back when a slider's pointer is cancelled mid-drag, and records nothing", () => {
+    const added = withShadowLayer();
+    const track = shadowSlider("Blur slider");
+    act(() => {
+      track.dispatchEvent(pointer("pointerdown", 50));
+    });
+    frame();
+    expect(styleOf("boxShadow")).toContain(" 64px ");
+    act(() => {
+      track.dispatchEvent(pointer("pointercancel", 50));
+    });
+    expect(styleOf("boxShadow")).toBe(added);
+    expect(editor().undoDepth).toBe(1);
+  });
+
+  it("writes a key's step on a shadow slider at once, as an undo step of its own", () => {
+    withShadowLayer();
+    const thumb: HTMLElement = row("boxShadow").getByRole("slider", {
+      name: "Blur slider",
+    });
+    fireEvent.keyDown(thumb, { key: "ArrowRight" });
+    // No frame waited for: a key is no drag.
+    expect(styleOf("boxShadow")).toContain(" 13px ");
+    expect(editor().undoDepth).toBe(2);
+    fireEvent.keyDown(thumb, { key: "ArrowRight" });
+    expect(styleOf("boxShadow")).toContain(" 14px ");
+    expect(editor().undoDepth).toBe(3);
   });
 
   it("moves the canvas as the colour picker is moved, and the gesture is one undo step", () => {

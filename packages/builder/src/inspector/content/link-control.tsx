@@ -48,7 +48,7 @@ import {
 import * as React from "react";
 
 import { LINK_WORDS, offerAsTheLink } from "../../glossary/words";
-import { BuilderPopoverContent } from "../../popups/builder-popover";
+import { BlockPopoverContent } from "../../popups/block-popover";
 import type { EditorState } from "../../store/editor-state";
 import { HeldByLock } from "../held-by-lock";
 import {
@@ -70,6 +70,7 @@ import {
   relOthers,
   relTokens,
   relWith,
+  keepTyped,
   withChanges,
   type LinkChanges,
   type LinkGroup,
@@ -553,15 +554,23 @@ function LinkControl({
   const [typed, setTyped] = React.useState("");
   const { words, remember, retry } = useChipWords(find, value, known);
 
+  // The text the field started from as it opened, so leaving it untouched
+  // keeps nothing, even where the stored address would be spelled otherwise.
+  const seed = React.useRef("");
   const openWith = (next: boolean): void => {
     // Opened on a typed address, the field starts from it, so a typo is
     // fixed rather than typed again; on a page or an entry it starts empty.
     // A lookup of the stored link that failed is tried again as it opens.
     if (next) {
       retry();
-      setTyped(
-        value.kind === "address" && words?.page !== true ? value.href : ""
-      );
+      seed.current =
+        value.kind === "address" && words?.page !== true ? value.href : "";
+      setTyped(seed.current);
+    } else if (typed !== seed.current) {
+      // Closed with an address typed and nothing chosen (a click outside,
+      // Escape, focus leaving): the address is kept, as a choice of it
+      // would. A choice closes through `choose`, not here.
+      keepTyped(typed, value, onPick);
     }
     setOpen(next);
   };
@@ -625,7 +634,7 @@ function LinkControl({
       </PopoverAnchor>
       {/* Aligned to the control's right edge: the list is wider than the
           control column, and the inspector sits at the window's right edge. */}
-      <BuilderPopoverContent
+      <BlockPopoverContent
         ref={early.content}
         align="end"
         sideOffset={4}
@@ -640,7 +649,7 @@ function LinkControl({
           entryLinks={entryLinks}
           onChoose={choose}
         />
-      </BuilderPopoverContent>
+      </BlockPopoverContent>
     </Popover>
   );
 }
@@ -750,8 +759,19 @@ export function LinkPicker({
   readonly children: React.ReactElement;
 }): React.JSX.Element {
   const [typed, setTyped] = React.useState("");
+  // Whether it was open at the last render. It is opened and closed from
+  // outside too (a row's menu, an ask, a choice), never through `openWith`,
+  // so its text is forgotten as it closes by any way: a later opening that
+  // is left untouched then keeps nothing from the one before.
+  const [wasOpen, setWasOpen] = React.useState(open);
+  if (wasOpen !== open) {
+    setWasOpen(open);
+    if (!open) setTyped("");
+  }
   const openWith = (next: boolean): void => {
     if (next) setTyped("");
+    // An address typed and left is added, as choosing it would.
+    else keepTyped(typed, { kind: "none" }, onPick);
     onOpenChange(next);
   };
   // A letter typed on the trigger before the search has focus starts the
@@ -766,7 +786,7 @@ export function LinkPicker({
       ) : (
         <PopoverAnchor asChild>{children}</PopoverAnchor>
       )}
-      <BuilderPopoverContent
+      <BlockPopoverContent
         ref={early.content}
         onOpenAutoFocus={early.onOpenAutoFocus}
         align="start"
@@ -790,7 +810,7 @@ export function LinkPicker({
             onPick(pickOf(option, byReference));
           }}
         />
-      </BuilderPopoverContent>
+      </BlockPopoverContent>
     </Popover>
   );
 }
@@ -1062,7 +1082,12 @@ function OptionGroupList({
 }): React.JSX.Element {
   return (
     <li role="presentation">
-      <span id={id} className="nx-vars__group-name nx-link-pick__heading">
+      {/* The collection's name as the site named it, never set in the
+          capitals of the picker's own labels. */}
+      <span
+        id={id}
+        className="nx-vars__group-name nx-vars__group-name--typed nx-link-pick__heading"
+      >
         {group.name}
       </span>
       <ul role="group" aria-labelledby={id} className="nx-link-pick__group">

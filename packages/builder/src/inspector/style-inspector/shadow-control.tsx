@@ -20,6 +20,10 @@
  * would draw nothing for never among them, and every write says the edit is
  * over first.
  *
+ * Given `live` instead, as a block's own shadow is, a slider writes as it is
+ * dragged, at most once a frame, and the whole drag is one step of the
+ * history (`live-gesture.ts`), as the Style tab's other drags are.
+ *
  * ONE control for every shadow: a shadow variable in Design and a block's
  * shadow in its Style tab both draw it, so the two never offer different
  * ways to build the same thing.
@@ -40,6 +44,7 @@ import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
 import * as React from "react";
 
 import { SizeValue } from "../../panels/design/variable-value-controls";
+import { useLiveGesture, type LiveGesture } from "../../shared/live-gesture";
 import {
   NEW_SHADOW_LAYER,
   readShadow,
@@ -85,7 +90,20 @@ export interface ShadowControlProps {
    * left.
    */
   readonly onPreview?: ((css: string | null) => void) | undefined;
+  /**
+   * Whether a slider writes as it is dragged, so the canvas follows it, the
+   * drag one undo step: where the place writes as it is typed, as a block's
+   * Style tab does. Ignored where `onPreview` is given, which draws a value
+   * without writing it.
+   */
+  readonly live?: boolean | undefined;
 }
+
+/**
+ * The drag a slider writes through as it moves, where the control is live;
+ * absent, a slider previews as it moves and writes once it settles.
+ */
+const SliderGesture = React.createContext<LiveGesture | undefined>(undefined);
 
 /**
  * A field's preview of the layer it is part of: the layer with that field's
@@ -128,6 +146,13 @@ export function ShadowControl(props: ShadowControlProps): React.JSX.Element {
   const reading = readShadow(value, tokens);
   const [asCss, setAsCss] = React.useState(false);
   const [refusal, setRefusal] = React.useState<string | undefined>();
+  const gesture = useLiveGesture();
+  const live = props.live === true && props.onPreview === undefined;
+  // The stored CSS as last drawn, read when a write is made rather than when
+  // the handler making it was: a drag's write waits for a frame, and the
+  // value it is compared with is the one stored by then.
+  const stored = React.useRef(value);
+  stored.current = value;
   // Every write is checked first: a field can make a shadow CSS draws
   // nothing for, a negative blur among them, and typed CSS can be anything.
   const write = (css: string): boolean => {
@@ -136,7 +161,12 @@ export function ShadowControl(props: ShadowControlProps): React.JSX.Element {
     const refused = shadowRefusal(css);
     setRefusal(refused);
     if (refused !== undefined) return false;
-    if (css !== value) props.onCommit(css);
+    if (css !== stored.current) {
+      props.onCommit(css);
+      // Written before it is drawn again: a slider's release writes its last
+      // place, and Radix then commits the same place, which writes nothing.
+      stored.current = css;
+    }
     return true;
   };
   // A shadow being edited, drawn where it is one CSS would draw; the canvas
@@ -150,51 +180,55 @@ export function ShadowControl(props: ShadowControlProps): React.JSX.Element {
         };
   const showsCss = asCss || reading.kind === "css";
   return (
-    <div className="nx-shadow" role="group" aria-label={label}>
-      <ShadowPreviews
-        layers={reading.kind === "layers" ? reading.layers : undefined}
-        value={value}
-        tokens={tokens}
-      />
-      {showsCss ? (
-        <CssView
-          id={id}
-          label={label}
+    <SliderGesture.Provider value={live ? gesture : undefined}>
+      <div className="nx-shadow" role="group" aria-label={label}>
+        <ShadowPreviews
+          layers={reading.kind === "layers" ? reading.layers : undefined}
           value={value}
-          readOnly={readOnly}
-          kept={reading.kind === "css"}
-          refusal={refusal}
-          refusedBy={props.refusedBy}
-          onPreview={preview}
-          onCommit={typed => {
-            // Read back into the fields where it can be; kept as CSS where not.
-            if (write(typed) && readShadow(typed, tokens).kind === "layers") {
-              setAsCss(false);
-            }
-          }}
-        />
-      ) : (
-        <LayerList
-          layers={reading.kind === "layers" ? reading.layers : []}
           tokens={tokens}
-          readOnly={readOnly}
-          writesOf={props.writesOf}
-          refusal={refusal}
-          refusalId={`${id}-said`}
-          onLayers={layers => write(writeShadow(layers, tokens))}
-          onPreview={
-            preview === undefined
-              ? undefined
-              : layers =>
-                  preview(layers === null ? null : writeShadow(layers, tokens))
-          }
-          onEditAsCss={() => setAsCss(true)}
         />
-      )}
-      {names === undefined ? null : (
-        <CssNamesLine id={`${id}-css`} names={names} />
-      )}
-    </div>
+        {showsCss ? (
+          <CssView
+            id={id}
+            label={label}
+            value={value}
+            readOnly={readOnly}
+            kept={reading.kind === "css"}
+            refusal={refusal}
+            refusedBy={props.refusedBy}
+            onPreview={preview}
+            onCommit={typed => {
+              // Read back into the fields where it can be; kept as CSS where not.
+              if (write(typed) && readShadow(typed, tokens).kind === "layers") {
+                setAsCss(false);
+              }
+            }}
+          />
+        ) : (
+          <LayerList
+            layers={reading.kind === "layers" ? reading.layers : []}
+            tokens={tokens}
+            readOnly={readOnly}
+            writesOf={props.writesOf}
+            refusal={refusal}
+            refusalId={`${id}-said`}
+            onLayers={layers => write(writeShadow(layers, tokens))}
+            onPreview={
+              preview === undefined
+                ? undefined
+                : layers =>
+                    preview(
+                      layers === null ? null : writeShadow(layers, tokens)
+                    )
+            }
+            onEditAsCss={() => setAsCss(true)}
+          />
+        )}
+        {names === undefined ? null : (
+          <CssNamesLine id={`${id}-css`} names={names} />
+        )}
+      </div>
+    </SliderGesture.Provider>
   );
 }
 
@@ -568,6 +602,12 @@ function pxPer(unit: string): number | undefined {
  * value and writes it in one step. Radix tells a key's commit before its
  * change, so a key's change, which comes with no drag held, is left alone
  * rather than starting a preview nothing ends.
+ *
+ * Where the control is live ({@link SliderGesture}), a drag writes instead of
+ * previewing: each move at the next frame, and letting go writes where the
+ * thumb stopped in the same run, so the drag is one undo step. Radix then
+ * commits the value let go at, which the control has written already. A
+ * cancelled pointer puts back what the drag wrote.
  */
 function useSliderDrag<T>(
   preview: ((value: T | null) => void) | undefined,
@@ -584,16 +624,27 @@ function useSliderDrag<T>(
 } {
   const [moving, setMoving] = React.useState<number | undefined>(undefined);
   const dragging = React.useRef(false);
-  const endDrag = (): void => {
+  const gesture = React.useContext(SliderGesture);
+  // Where a live drag's thumb last moved to.
+  const last = React.useRef<number | undefined>(undefined);
+  const endDrag = (cancelled = false): void => {
     if (!dragging.current) return;
     dragging.current = false;
     setMoving(undefined);
-    preview?.(null);
+    if (gesture === undefined) {
+      preview?.(null);
+      return;
+    }
+    const at = last.current;
+    last.current = undefined;
+    if (cancelled) gesture.cancel();
+    else gesture.end(at === undefined ? undefined : () => commit(valueOf(at)));
   };
   return {
     moving,
     onPointerDown: () => {
       dragging.current = true;
+      last.current = undefined;
     },
     // A drag let go where it began commits nothing, so its end is said here:
     // the preview ends and the thumb shows the stored value again. A drag
@@ -601,25 +652,40 @@ function useSliderDrag<T>(
     onPointerUp: () => {
       endDrag();
     },
-    // A touch or a pen drag cancelled, or the pointer lost, sends no release:
-    // the drag ends the same way, committing nothing.
+    // A touch or a pen drag cancelled sends no release: the drag ends
+    // committing nothing, and what a live drag wrote is put back.
     onPointerCancel: () => {
-      endDrag();
+      endDrag(true);
     },
+    // The pointer lost with no release ends the drag where it stands.
     onLostPointerCapture: () => {
       endDrag();
     },
     onValueChange: ([next]) => {
       if (!dragging.current || next === undefined) return;
       setMoving(next);
-      preview?.(valueOf(next));
+      if (gesture === undefined) {
+        preview?.(valueOf(next));
+        return;
+      }
+      last.current = next;
+      gesture.move(() => commit(valueOf(next)));
     },
     onValueCommit: ([next]) => {
       const dragged = dragging.current;
       dragging.current = false;
       setMoving(undefined);
-      if (dragged) preview?.(null);
-      if (next !== undefined) commit(valueOf(next));
+      if (gesture === undefined) {
+        if (dragged) preview?.(null);
+        if (next !== undefined) commit(valueOf(next));
+        return;
+      }
+      last.current = undefined;
+      if (dragged)
+        gesture.end(
+          next === undefined ? undefined : () => commit(valueOf(next))
+        );
+      else if (next !== undefined) commit(valueOf(next));
     },
   };
 }

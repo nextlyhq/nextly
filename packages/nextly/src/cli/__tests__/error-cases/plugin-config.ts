@@ -7,7 +7,7 @@
  *
  * @module cli/__tests__/error-cases/plugin-config
  */
-import { refuseAIPluginsUnderLock } from "../../../domains/ai/ai-switch";
+import { aiPluginsForStart } from "../../../domains/ai/ai-switch";
 import { collectPluginAuditKinds } from "../../../domains/audit/plugin-audit-kinds";
 import {
   assertBuilderDefinitionsKept,
@@ -900,13 +900,19 @@ export const PLUGIN_CONFIG_MERGED_CASES: Record<
         ])
       ),
   },
-  PLUGIN_AI_PLUGIN_WHILE_AI_OFF: {
+  PLUGIN_AI_PLUGIN_WITH_SETUP: {
     code: "PLUGIN_RESOLUTION_ERROR",
     make: () =>
       thrown(() =>
-        refuseAIPluginsUnderLock([plugin("assistant", { provides: ["ai"] })], {
-          environment: { NEXTLY_AI: "off" },
-        })
+        aiPluginsForStart(
+          [
+            plugin("assistant", {
+              provides: ["ai"],
+              setup: config => config,
+            }),
+          ],
+          { environment: {} }
+        )
       ),
   },
 };

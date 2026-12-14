@@ -78,50 +78,76 @@ services:
     networks:
       - nextly-network
 
-  # MinIO - S3-compatible object storage (for storage adapter testing)
-  minio:
-    image: minio/minio:latest
-    container_name: nextly-minio
+  # S3-compatible object storage for trying @nextlyhq/storage-s3 locally.
+  # DEV-ONLY: RustFS (Apache-2.0), pinned to an exact release so a new image
+  # never changes under a contributor, and published on 127.0.0.1 only so the
+  # well-known dev keys are never reachable from the network. Start it with:
+  #   docker compose --profile with-s3 up -d s3 s3-init
+  # S3 API on 9000, web console on 9001 (http://localhost:9001/rustfs/console/).
+  s3:
+    image: rustfs/rustfs:1.0.7
+    container_name: nextly-s3
     restart: unless-stopped
+    security_opt:
+      - "no-new-privileges:true"
     environment:
-      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-minioadmin}
-      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-minioadmin}
+      # WARNING: DEV-ONLY default keys. Set S3_DEV_ACCESS_KEY and
+      # S3_DEV_SECRET_KEY to change them; s3-init reads the same variables.
+      RUSTFS_ACCESS_KEY: ${S3_DEV_ACCESS_KEY:-nextly-dev}
+      RUSTFS_SECRET_KEY: ${S3_DEV_SECRET_KEY:-nextly-dev-secret}
+      RUSTFS_CONSOLE_ENABLE: "true"
+      # Browser direct uploads PUT to a presigned URL from the app's origin, so
+      # the S3 API must answer CORS for it (RustFS sends none by default).
+      # Comma-separated; set S3_DEV_CORS_ORIGINS when the app runs elsewhere.
+      RUSTFS_CORS_ALLOWED_ORIGINS: ${S3_DEV_CORS_ORIGINS:-http://localhost:3000}
     ports:
-      - "${MINIO_PORT:-9000}:9000"
-      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+      - "127.0.0.1:${S3_PORT:-9000}:9000"
+      - "127.0.0.1:${S3_CONSOLE_PORT:-9001}:9001"
     volumes:
-      - minio_data:/data
-    command: server /data --console-address ":9001"
+      - s3_data:/data
     healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
-      interval: 10s
+      # /health/ready, not /health: /health only says the process is alive,
+      # while the S3 API still answers 503 until storage is ready, and
+      # s3-init starts the moment this check passes.
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:9000/health/ready"]
+      interval: 5s
       timeout: 5s
-      retries: 5
-      start_period: 10s
+      retries: 12
+      start_period: 5s
     networks:
       - nextly-network
     profiles:
-      - with-minio
+      - with-s3
       - storage-testing
 
-  # MinIO bucket initialization
-  minio-init:
-    image: minio/mc:latest
-    container_name: nextly-minio-init
+  # Creates the public `nextly-media` bucket. It reuses the server image for
+  # its SigV4-capable curl, so there is no second image to pull. Safe to rerun:
+  # the bucket is created only when missing, and the policy is rewritten.
+  s3-init:
+    image: rustfs/rustfs:1.0.7
+    container_name: nextly-s3-init
     depends_on:
-      minio:
+      s3:
         condition: service_healthy
-    entrypoint: >
-      /bin/sh -c "
-      mc alias set myminio http://minio:9000 minioadmin minioadmin;
-      mc mb myminio/nextly-media --ignore-existing;
-      mc anonymous set public myminio/nextly-media;
-      echo 'Bucket nextly-media created and set to public';
-      "
+    environment:
+      S3_KEY: ${S3_DEV_ACCESS_KEY:-nextly-dev}
+      S3_SECRET: ${S3_DEV_SECRET_KEY:-nextly-dev-secret}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        bucket=http://s3:9000/nextly-media
+        keys="$$S3_KEY:$$S3_SECRET"
+        signed() { curl -fsS -o /dev/null --aws-sigv4 'aws:amz:us-east-1:s3' --user "$$keys" "$$@"; }
+        signed -I "$$bucket" 2>/dev/null || signed -X PUT "$$bucket"
+        # Anonymous GetObject only, so media URLs render in a browser while
+        # listing and writing still need the keys.
+        signed -X PUT "$$bucket?policy" -H 'Content-Type: application/json' --data '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"AWS":["*"]},"Action":["s3:GetObject"],"Resource":["arn:aws:s3:::nextly-media/*"]}]}'
+        echo 'Bucket nextly-media is ready, with public reads'
     networks:
       - nextly-network
     profiles:
-      - with-minio
+      - with-s3
       - storage-testing
 
   # Redis (Optional - for caching)
@@ -171,7 +197,7 @@ volumes:
     driver: local
   redis_data:
     driver: local
-  minio_data:
+  s3_data:
     driver: local
 
 networks:

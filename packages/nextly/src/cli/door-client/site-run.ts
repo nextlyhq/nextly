@@ -1,0 +1,414 @@
+/**
+ * Running a command on a saved site, through its command door.
+ *
+ * Before anything is sent for the command, in this order:
+ * 1. the saved site, by its name, from the project's `nextly.sites.json`;
+ * 2. its discovery document: the site must be reachable, its AI access on
+ *    (else "AI access is off on <site>…", and nothing else is tried, the
+ *    database least of all), and it must speak a protocol version this
+ *    command line does;
+ * 3. that its door offers the operation, else "needs Nextly <version> or
+ *    later on <site>";
+ * 4. the credential the run uses, from this machine's sign-in to the site,
+ *    renewed when due (`credentialFor`), else "not signed in", naming
+ *    `nextly login <name>`;
+ * 5. who the door takes that credential to be (`GET {api}/command/caller`),
+ *    for the run's target line, `● LIVE <host> · as <person>`.
+ *
+ * Only then is the operation sent. Every call names the protocol version, and
+ * goes through the command line's one way to call a site (`callSite`). No
+ * token is ever printed or put in an error; every text from the site that
+ * reaches the terminal is made safe to print first.
+ *
+ * @module cli/door-client/site-run
+ * @experimental
+ */
+import { z } from "zod";
+
+import type { DiscoveryDocument } from "../../api/command-door/discovery/document";
+import { RISK_LEVELS } from "../../operations/definition";
+import { getCoreVersion } from "../../plugins/core-version";
+import { freshSignIn } from "../commands/login-renew";
+import {
+  callSite,
+  siteMessage,
+  terminalText,
+  type SiteAnswer,
+  type SiteFetch,
+} from "../commands/login-site";
+import {
+  siteCallFailed,
+  siteNotSignedIn,
+  siteOperationNotOffered,
+  siteSignInElsewhere,
+} from "../errors/areas/sites";
+import { CliError } from "../errors/cli-error";
+import { CLI_ERROR_CODES, type CliErrorCode } from "../errors/registry";
+import {
+  openSignInStore,
+  type SignInStore,
+  type StoredSignIn,
+} from "../keychain";
+import { settingsFolder } from "../local-settings";
+import { savedSiteNamed, type SavedSite } from "../saved-sites";
+
+import { doorHeaders, readDiscovery, realFetch } from "./discovery";
+
+/** What a run on a saved site reaches, replaceable in a test. */
+export interface SiteDoorDeps {
+  /** The project whose `nextly.sites.json` names the site. */
+  projectFolder: string;
+  fetch: SiteFetch;
+  /** The person's settings folder, where a renewal takes its lock. */
+  settingsFolder: string;
+  /** This machine's sign-ins: the system keychain, or the private file. */
+  openStore: () => Promise<{ store: SignInStore; warning: string | null }>;
+  now: () => number;
+}
+
+/**
+ * The outside world as a real run meets it, for the project in
+ * `projectFolder`.
+ *
+ * @experimental
+ */
+export function realSiteDoorDeps(projectFolder: string): SiteDoorDeps {
+  return {
+    projectFolder,
+    fetch: realFetch,
+    settingsFolder: settingsFolder(),
+    openStore: () =>
+      openSignInStore({ settingsFolder: settingsFolder(), projectFolder }),
+    now: Date.now,
+  };
+}
+
+/** Who the door takes a run's credential to be. */
+const CallerSchema = z.object({
+  person: z.object({
+    id: z.string().max(200),
+    name: z.string().min(1).max(320),
+  }),
+  credential: z.string().max(32),
+  agent: z.string().max(200).nullable(),
+});
+
+/**
+ * Who a run acts as on the site: the person, and the agent acting for them
+ * where the credential is an agent pass. Each name is the site's own text,
+ * made safe to print.
+ *
+ * @experimental
+ */
+export interface SiteCaller {
+  readonly person: string;
+  readonly agent: string | null;
+}
+
+/**
+ * A saved site, ready to take a run: what it is, what it offers, the
+ * credential the run sends and who that credential acts as. The token is
+ * kept here only to send.
+ *
+ * @experimental
+ */
+export interface ReachedSite {
+  readonly saved: SavedSite;
+  readonly discovery: DiscoveryDocument;
+  readonly caller: SiteCaller;
+  readonly token: string;
+}
+
+/** `address` as an origin (scheme, host and port), or null where it is not one. */
+function originOf(address: string): string | null {
+  try {
+    const origin = new URL(address).origin;
+    return origin === "null" ? null : origin;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * This machine's sign-in to `saved`, or null where it keeps none. Looked for
+ * under the site's sign-in issuer, then under its address, and taken only
+ * where it was made at the very origin the run will send it to: the saved
+ * list is a shared file, and an entry pairing one site's issuer with
+ * another's address must never send the first site's token to the second.
+ *
+ * @throws CliError `SITE_SIGN_IN_ELSEWHERE` where a sign-in is kept for the
+ *   site's issuer, but was made at another origin than its address.
+ */
+async function signInTo(
+  store: SignInStore,
+  saved: SavedSite
+): Promise<StoredSignIn | null> {
+  const destination = originOf(saved.url);
+  const kept = [await store.read(saved.issuer)];
+  if (saved.url !== saved.issuer) kept.push(await store.read(saved.url));
+  const found = kept.filter(
+    (signIn): signIn is StoredSignIn => signIn !== null
+  );
+  const here = found.find(
+    signIn => destination !== null && originOf(signIn.site) === destination
+  );
+  if (here !== undefined) return here;
+  const elsewhere = found[0];
+  if (elsewhere !== undefined) {
+    throw siteSignInElsewhere(
+      saved.name,
+      saved.url,
+      originOf(elsewhere.site) ?? elsewhere.site
+    );
+  }
+  return null;
+}
+
+/**
+ * The bearer token a run on `saved` sends. The one place the credential is
+ * chosen: the person's own sign-in, renewed when due. Where an agent or no
+ * terminal is detected, the run is to use an agent pass made from that
+ * sign-in instead; that choice belongs here, beside this one, once the site
+ * can issue a pass.
+ */
+async function credentialFor(
+  saved: SavedSite,
+  deps: SiteDoorDeps
+): Promise<string> {
+  const { store } = await deps.openStore();
+  const stored = await signInTo(store, saved);
+  if (stored === null) throw siteNotSignedIn(saved.name, saved.url, false);
+  const fresh = await freshSignIn(stored, {
+    store,
+    settingsFolder: deps.settingsFolder,
+    fetch: deps.fetch,
+    now: deps.now,
+  });
+  switch (fresh.kind) {
+    case "fresh":
+      return fresh.signIn.accessToken;
+    case "ended":
+      throw siteNotSignedIn(saved.name, saved.url, true);
+    case "unreachable":
+      throw siteCallFailed(saved.url, null, { code: null, message: null });
+    case "refused":
+      throw siteCallFailed(saved.url, fresh.status, {
+        code: null,
+        message: "The sign-in could not be renewed.",
+      });
+  }
+}
+
+/** The code of the error a site's answer carries, or null where it carries none. */
+function errorCodeOf(answer: SiteAnswer): string | null {
+  const error = answer.body.error;
+  if (typeof error !== "object" || error === null) return null;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === "string" ? code : null;
+}
+
+/**
+ * The refusal of an answer from the site's door that is not a run's: a
+ * sign-in the site no longer takes, an error naming one of the command
+ * line's own codes, read as that code, or any other error, named as the
+ * site's with its own code and message. A 404 here is the site's own (an
+ * entry the operation could not find): only the discovery document's 404
+ * says the door is shut (`readDiscovery`).
+ */
+function doorRefusal(saved: SavedSite, answer: SiteAnswer): CliError {
+  if (answer.status === 401) {
+    return siteNotSignedIn(saved.name, saved.url, true);
+  }
+  const code = errorCodeOf(answer);
+  const message = siteMessage(answer);
+  if (code !== null && Object.hasOwn(CLI_ERROR_CODES, code)) {
+    const known = code as CliErrorCode;
+    return new CliError(known, {
+      what: message ?? CLI_ERROR_CODES[known].cause,
+      why: CLI_ERROR_CODES[known].cause,
+      next: "Do what the site's message says, then run the command again.",
+      context: { status: answer.status },
+    });
+  }
+  return siteCallFailed(saved.url, answer.status, {
+    code: code === null ? null : terminalText(code).slice(0, 64),
+    message,
+  });
+}
+
+/** Who the door takes `token` to be. */
+async function callerOf(
+  saved: SavedSite,
+  token: string,
+  deps: SiteDoorDeps
+): Promise<SiteCaller> {
+  const answer = await callSite(deps.fetch, saved.url, "/command/caller", {
+    method: "GET",
+    bearer: token,
+    headers: doorHeaders(),
+  });
+  if (answer === null) {
+    throw siteCallFailed(saved.url, null, { code: null, message: null });
+  }
+  if (answer.status !== 200) throw doorRefusal(saved, answer);
+  const parsed = CallerSchema.safeParse(answer.body);
+  if (!parsed.success) {
+    throw siteCallFailed(saved.url, answer.status, {
+      code: null,
+      message: "It did not say who the sign-in acts for.",
+    });
+  }
+  const agent = parsed.data.agent;
+  return {
+    person: terminalText(parsed.data.person.name),
+    agent: agent === null ? null : terminalText(agent),
+  };
+}
+
+/**
+ * The saved site `name`, reached and ready to take a run of `operation`
+ * (none for a call that runs nothing, such as `whoami`), or the refusal that
+ * says why not, before anything is sent for the run.
+ *
+ * @experimental
+ */
+export async function reachSite(
+  name: string,
+  deps: SiteDoorDeps,
+  operation?: { readonly id: string; readonly command: readonly string[] }
+): Promise<ReachedSite> {
+  const saved = await savedSiteNamed(name, deps.projectFolder);
+  // A door shut (AI access Off) ends the run here: nothing else is tried.
+  const discovery = await readDiscovery(saved.url, deps.fetch);
+  if (
+    operation !== undefined &&
+    !discovery.operations.some(offered => offered.id === operation.id)
+  ) {
+    throw siteOperationNotOffered(
+      operation.command,
+      saved.url,
+      getCoreVersion()
+    );
+  }
+  const token = await credentialFor(saved, deps);
+  const caller = await callerOf(saved, token, deps);
+  return { saved, discovery, caller, token };
+}
+
+/**
+ * The run's target line: `● LIVE <host> · as <person>`, or
+ * `● LIVE <host> · <agent>, for <person>` with an agent pass.
+ *
+ * @experimental
+ */
+export function liveLine(site: Pick<ReachedSite, "saved" | "caller">): string {
+  const host = new URL(site.saved.url).host;
+  const who =
+    site.caller.agent === null
+      ? `as ${site.caller.person}`
+      : `${site.caller.agent}, for ${site.caller.person}`;
+  return `● LIVE ${host} · ${who}`;
+}
+
+/** A run's answer from the door, for a run that went ahead, was planned or is held. */
+const RunAnswerSchema = z.object({
+  status: z.enum(["done", "planned", "held"]),
+  exitCode: z.number().int().min(0).max(255),
+  result: z.unknown().optional(),
+  plan: z
+    .object({
+      id: z.string().max(100),
+      fingerprint: z.string().max(200),
+      level: z.enum(RISK_LEVELS),
+      steps: z.array(z.string().max(2000)).max(500),
+      triggers: z
+        .array(
+          z.object({
+            kind: z.enum(["webhook", "email", "search"]),
+            count: z.number().int().min(0).optional(),
+            detail: z.string().max(500).optional(),
+          })
+        )
+        .max(500),
+    })
+    .optional(),
+  approval: z
+    .object({
+      id: z.string().max(100),
+      link: z.string().max(2048),
+      expiresAt: z.string().max(64),
+      state: z.literal("waiting"),
+    })
+    .optional(),
+});
+
+/**
+ * How a run on a site ended, as the door answered: its exit code, its
+ * result, and its plan and approval request where it has them.
+ *
+ * @experimental
+ */
+export type SiteRunAnswer = z.output<typeof RunAnswerSchema>;
+
+/**
+ * The exit code a refusal ending a run on a site ends with: 2 where
+ * something named must be fixed or allowed first (a site not saved, not
+ * signed in, AI access off, an operation not offered, no shared protocol
+ * version, or the site's own refusal), 1 where the run could not run.
+ *
+ * @experimental
+ */
+export function siteRefusalExitCode(error: unknown): 1 | 2 {
+  if (!(error instanceof CliError)) return 1;
+  return [
+    "SITE_NOT_SAVED",
+    "SITE_NOT_SIGNED_IN",
+    "SITE_SIGN_IN_ELSEWHERE",
+    "AI_ACCESS_OFF",
+    "SITE_OPERATION_NOT_OFFERED",
+    "PROTOCOL_VERSION_UNSUPPORTED",
+    "AI_ACCESS_LEVEL_EXCEEDED",
+    "ACTING_PERSON_NOT_PERMITTED",
+    "APPROVALS_NOT_AVAILABLE",
+  ].includes(error.code)
+    ? 2
+    : 1;
+}
+
+/**
+ * Sends the run of `operation` with `input` to `site`'s door, as its
+ * credential, and answers how it ended.
+ *
+ * @throws CliError naming why the door refused it, or why it failed.
+ * @experimental
+ */
+export async function runOnSite(
+  site: ReachedSite,
+  run: { operation: string; input: unknown; dryRun: boolean },
+  fetcher: SiteFetch
+): Promise<SiteRunAnswer> {
+  const answer = await callSite(fetcher, site.saved.url, "/command", {
+    method: "POST",
+    bearer: site.token,
+    headers: doorHeaders(),
+    body: {
+      operation: run.operation,
+      ...(run.input === undefined ? {} : { input: run.input }),
+      ...(run.dryRun ? { dryRun: true } : {}),
+    },
+  });
+  if (answer === null) {
+    throw siteCallFailed(site.saved.url, null, { code: null, message: null });
+  }
+  if (answer.status !== 200 && answer.status !== 202) {
+    throw doorRefusal(site.saved, answer);
+  }
+  const parsed = RunAnswerSchema.safeParse(answer.body);
+  if (!parsed.success) {
+    throw siteCallFailed(site.saved.url, answer.status, {
+      code: null,
+      message: "Its answer is not one this command line can read.",
+    });
+  }
+  return parsed.data;
+}

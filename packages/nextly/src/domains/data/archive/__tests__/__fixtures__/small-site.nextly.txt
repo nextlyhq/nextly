@@ -1,0 +1,370 @@
+SHA-256 of the file: 654eb21d7d2a8c29b832bc58921f9168d8433907ff59f0daf7ae8e822dcd9f03
+
+== manifest.json (1782 bytes)
+{
+  "format": "nextly-archive",
+  "formatVersion": 1,
+  "profile": "export",
+  "encryption": null,
+  "nextlyVersion": "0.0.0-golden",
+  "madeAt": "2026-12-01T09:30:00.000Z",
+  "madeBy": {
+    "kind": "agent",
+    "id": "agent-1",
+    "name": "Content agent"
+  },
+  "madeFor": {
+    "kind": "person",
+    "id": "u1",
+    "name": "Sara"
+  },
+  "source": {
+    "database": "sqlite"
+  },
+  "schemaHash": "4c9d89598e27f679c8dcd0f225eb5253761354c12a0ba5a353804930664983ba",
+  "languages": {
+    "default": "en",
+    "all": [
+      "en",
+      "de"
+    ]
+  },
+  "plugins": [
+    {
+      "name": "seo",
+      "version": "1.2.0"
+    }
+  ],
+  "notIncluded": [],
+  "options": {
+    "history": true,
+    "mediaFiles": true
+  },
+  "counts": {
+    "entries": {
+      "posts": 2
+    },
+    "singles": 1,
+    "versions": 1,
+    "media": {
+      "records": 2,
+      "folders": 1,
+      "files": 1,
+      "fileBytes": 10
+    },
+    "pluginRows": {}
+  },
+  "parts": [
+    {
+      "kind": "schema",
+      "path": "schema/schema.json",
+      "sha256": "4c9d89598e27f679c8dcd0f225eb5253761354c12a0ba5a353804930664983ba",
+      "bytes": 511
+    },
+    {
+      "kind": "settings",
+      "mark": "content",
+      "path": "settings/content.json",
+      "sha256": "033ca3475a19cf4522722da3e3b90cf976c2c15ca116a5cf909e7eeb60b33945",
+      "bytes": 261
+    },
+    {
+      "kind": "content",
+      "collection": "posts",
+      "path": "content/posts/1.ndjson",
+      "sha256": "91d98df5d455268dea7343b645b48723382b53201834c79bacd71ecee918d15c",
+      "bytes": 902,
+      "lines": 2
+    },
+    {
+      "kind": "single",
+      "single": "home",
+      "path": "singles/home.json",
+      "sha256": "fa4374334a47b1cd3848b9230c380d75e9a50cbbbbc63c9c8c29ab9ea6ff9cf2",
+      "bytes": 281
+    },
+    {
+      "kind": "versions",
+      "scope": "collection",
+      "of": "posts",
+      "path": "versions/collections/posts/1.ndjson",
+      "sha256": "0a3948b4806ab50aa25561d4f609b1800a1d7db14316298565e74761cf9bec8a",
+      "bytes": 309,
+      "lines": 1
+    },
+    {
+      "kind": "media-folders",
+      "path": "media/folders.ndjson",
+      "sha256": "e81d3231550ca1ecf733926627654af5f9e0f78dc422851920294bdb577327d9",
+      "bytes": 157,
+      "lines": 1
+    },
+    {
+      "kind": "media-index",
+      "path": "media/index.ndjson",
+      "sha256": "9eb7f53069204288f0e723f7d994f8b194a63c65558f0fe6073e3ef6aea4286d",
+      "bytes": 1036,
+      "lines": 2
+    }
+  ]
+}
+
+== schema/schema.json (511 bytes)
+{
+  "collections": [
+    {
+      "slug": "posts",
+      "schemaHash": "posts-hash",
+      "localized": true,
+      "status": true,
+      "versions": true,
+      "fields": [
+        {
+          "name": "title",
+          "type": "text"
+        },
+        {
+          "name": "heading",
+          "type": "text",
+          "localized": true
+        },
+        {
+          "name": "cover",
+          "type": "upload",
+          "relationTo": "media"
+        },
+        {
+          "name": "access",
+          "type": "group",
+          "fields": [
+            {
+              "name": "pin",
+              "type": "password"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "singles": [
+    {
+      "slug": "home",
+      "schemaHash": "home-hash",
+      "localized": true,
+      "status": false,
+      "versions": false,
+      "fields": [
+        {
+          "name": "headline",
+          "type": "text",
+          "localized": true
+        }
+      ]
+    }
+  ],
+  "fieldGroups": []
+}
+
+== settings/content.json (261 bytes)
+{
+  "tables": {
+    "site_settings": [
+      {
+        "id": "s1",
+        "application_name": "Harbor Cafe",
+        "timezone": "UTC",
+        "date_format": null,
+        "time_format": null,
+        "logo_url": null,
+        "logo_url_dark": null,
+        "custom_sidebar_groups": null,
+        "plugin_placements": null,
+        "updated_at": "2026-11-02T08:00:00.000Z"
+      }
+    ]
+  }
+}
+
+== content/posts/1.ndjson (902 bytes)
+{
+  "id": "p1",
+  "status": "published",
+  "createdAt": "2026-11-02T08:00:00.000Z",
+  "updatedAt": "2026-11-03T08:00:00.000Z",
+  "firstPublishedAt": "2026-11-02T08:00:00.000Z",
+  "createdBy": "u1",
+  "values": {
+    "title": "Hello",
+    "slug": "hello",
+    "cover": "m1"
+  },
+  "languages": {
+    "en": {
+      "status": "published",
+      "values": {
+        "heading": "Hello"
+      }
+    },
+    "de": {
+      "status": "draft",
+      "values": {
+        "heading": "Hallo"
+      }
+    }
+  },
+  "workingDrafts": [
+    {
+      "locale": "en",
+      "snapshot": {
+        "title": "Hello",
+        "heading": "Hello again"
+      },
+      "createdBy": "u1",
+      "createdAt": "2026-11-02T08:00:00.000Z",
+      "updatedAt": "2026-11-03T08:00:00.000Z",
+      "changedLocales": [
+        "en"
+      ],
+      "sharedChanged": true
+    }
+  ]
+}
+{
+  "id": "p2",
+  "status": "published",
+  "createdAt": "2026-11-02T08:00:00.000Z",
+  "updatedAt": "2026-11-03T08:00:00.000Z",
+  "firstPublishedAt": "2026-11-02T08:00:00.000Z",
+  "createdBy": null,
+  "values": {
+    "title": "Second",
+    "slug": "second",
+    "cover": "m1"
+  },
+  "languages": {
+    "en": {
+      "status": "published",
+      "values": {
+        "heading": "Second"
+      }
+    }
+  },
+  "workingDrafts": []
+}
+
+== singles/home.json (281 bytes)
+{
+  "id": "h1",
+  "status": null,
+  "createdAt": "2026-11-02T08:00:00.000Z",
+  "updatedAt": "2026-11-02T08:00:00.000Z",
+  "firstPublishedAt": null,
+  "values": {},
+  "languages": {
+    "en": {
+      "status": null,
+      "values": {
+        "headline": "Welcome"
+      }
+    },
+    "de": {
+      "status": null,
+      "values": {
+        "headline": "Willkommen"
+      }
+    }
+  },
+  "workingDrafts": []
+}
+
+== versions/collections/posts/1.ndjson (309 bytes)
+{
+  "entryId": "p1",
+  "versionNo": 1,
+  "status": "published",
+  "locale": "en",
+  "snapshot": {
+    "title": "Hello",
+    "heading": "Hello"
+  },
+  "label": null,
+  "sourceVersionNo": null,
+  "createdBy": "u1",
+  "createdAt": "2026-11-02T08:00:00.000Z",
+  "updatedAt": "2026-11-03T08:00:00.000Z",
+  "fieldSources": null,
+  "changedLocales": [
+    "en"
+  ],
+  "sharedChanged": true
+}
+
+== media/folders.ndjson (157 bytes)
+{
+  "id": "f1",
+  "name": "Brand",
+  "description": null,
+  "parentId": null,
+  "createdBy": "u1",
+  "createdAt": "2026-11-02T08:00:00.000Z",
+  "updatedAt": "2026-11-02T08:00:00.000Z"
+}
+
+== media/index.ndjson (1036 bytes)
+{
+  "id": "m1",
+  "sha256": "53e758cea4dbce662532dac097ed9d587b898ff32f3c002533d66556f3ed2fae",
+  "filename": "logo-1.png",
+  "originalFilename": "logo.png",
+  "mimeType": "image/png",
+  "size": 10,
+  "width": 10,
+  "height": 10,
+  "duration": null,
+  "url": "/uploads/logo-1.png",
+  "thumbnailUrl": null,
+  "thumbnail96Url": null,
+  "thumbnail320Url": null,
+  "focalX": null,
+  "focalY": null,
+  "altText": "The logo",
+  "caption": null,
+  "tags": [
+    "brand"
+  ],
+  "folderId": "f1",
+  "uploadedBy": "u1",
+  "uploadedAt": "2026-11-02T08:00:00.000Z",
+  "updatedAt": "2026-11-02T08:00:00.000Z",
+  "mainColor": null
+}
+{
+  "id": "m2",
+  "sha256": "53e758cea4dbce662532dac097ed9d587b898ff32f3c002533d66556f3ed2fae",
+  "filename": "logo-2.png",
+  "originalFilename": "logo.png",
+  "mimeType": "image/png",
+  "size": 10,
+  "width": 10,
+  "height": 10,
+  "duration": null,
+  "url": "/uploads/logo-2.png",
+  "thumbnailUrl": null,
+  "thumbnail96Url": null,
+  "thumbnail320Url": null,
+  "focalX": null,
+  "focalY": null,
+  "altText": "The logo",
+  "caption": null,
+  "tags": [
+    "brand"
+  ],
+  "folderId": "f1",
+  "uploadedBy": "u1",
+  "uploadedAt": "2026-11-02T08:00:00.000Z",
+  "updatedAt": "2026-11-02T08:00:00.000Z",
+  "mainColor": null
+}
+
+== media/files/53e758cea4dbce662532dac097ed9d587b898ff32f3c002533d66556f3ed2fae (10 bytes)
+bytes with SHA-256 53e758cea4dbce662532dac097ed9d587b898ff32f3c002533d66556f3ed2fae

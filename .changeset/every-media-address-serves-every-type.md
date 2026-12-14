@@ -11,7 +11,6 @@
 "@nextlyhq/adapter-mysql": patch
 "@nextlyhq/adapter-sqlite": patch
 "@nextlyhq/storage-s3": patch
-"@nextlyhq/storage-uploadthing": patch
 "@nextlyhq/storage-vercel-blob": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch
@@ -27,7 +26,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 An item's own file now loads at `/api/media/<id>/raw` for every file type, not only fonts. Before, an SVG, PNG or GIF given by that address answered "Not found", so it was missing from pages. Fonts load as before, with no sign-in. Every other type loads for whoever may read the media item, as a resized copy does: on the public route, a visitor while the Public role may read media, which a new site's Public role can. A caller who may not read it gets the same "Not found" as an item that doesn't exist. The address is checked again on each use, and kept for a year only when it carries the file's current version (`?v=`).

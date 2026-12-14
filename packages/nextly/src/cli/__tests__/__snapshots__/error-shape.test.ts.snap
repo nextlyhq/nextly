@@ -62,10 +62,10 @@ exports[`each cause a documented code covers, as a command ends with it > PLUGIN
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-resolution-error  (PLUGIN_RESOLUTION_ERROR)"
 `;
 
-exports[`each cause a documented code covers, as a command ends with it > PLUGIN_AI_PLUGIN_WHILE_AI_OFF 1`] = `
-"✗ AI is turned off for this site by NEXTLY_AI=off, and "assistant" provides AI, so the site does not start. Remove it from the config's plugins, or turn AI back on where NEXTLY_AI=off is set.
-  Why:  AI is turned off for this site by NEXTLY_AI=off, and a plugin that provides AI does not start while it is.
-  Next: Remove "assistant" from the config's plugins, or turn AI back on where NEXTLY_AI=off is set.
+exports[`each cause a documented code covers, as a command ends with it > PLUGIN_AI_PLUGIN_WITH_SETUP 1`] = `
+"✗ Plugin "assistant" provides AI and has a \`setup\` function, which a plugin providing AI may not have: it declares what it adds to the site in \`contributes\`.
+  Why:  A plugin that provides AI stays quiet while AI is turned off, and none of its start-up or request code runs then, \`setup\` included, so everything it adds to the site must be declared in \`contributes\`, which core reads and keeps.
+  Next: Move what the \`setup\` of "assistant" adds into its \`contributes\`, then remove \`setup\`, or install a release of it that does.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-resolution-error  (PLUGIN_RESOLUTION_ERROR)"
 `;
 
@@ -517,8 +517,22 @@ exports[`each code, as a command ends with it > ADMIN_PASSWORDS_DIFFER 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/admin-passwords-differ  (ADMIN_PASSWORDS_DIFFER)"
 `;
 
+exports[`each code, as a command ends with it > AI_ACCESS_LEVEL_EXCEEDED 1`] = `
+"✗ This site's AI access is Read only, which lets agents run reads, and this run of \`nextly media orphans\` is a change. Nothing was changed. Someone who manages AI access can change the level in Settings › AI › Access.
+  Why:  The site's AI access level caps what agents may run through its command door, whatever the person they act for may do; the run's level counts what its input and target raise it to.
+  Next: Ask someone who manages AI access to raise the level in Settings › AI › Access, or run it with your own sign-in rather than an agent pass.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-access-level-exceeded  (AI_ACCESS_LEVEL_EXCEEDED)"
+`;
+
+exports[`each code, as a command ends with it > AI_ACCESS_OFF 1`] = `
+"✗ AI access is off on example.com: an owner turns it on in Settings › AI › Access.
+  Why:  The site answered that it has no command door, which is how a Nextly site answers while its AI access is Off. An address that is not a Nextly site answers the same way.
+  Next: Ask an owner of the site to turn AI access on, or check the address, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-access-off  (AI_ACCESS_OFF)"
+`;
+
 exports[`each code, as a command ends with it > APPROVALS_NOT_AVAILABLE 1`] = `
-"✗ \`nextly media orphans\` can't run through a saved site's command door yet: whether a change run there may go ahead is for approval rules this version of Nextly does not have. Nothing was changed.
+"✗ \`nextly media orphans\` can't run through a saved site's command door yet: whether a critical run there may go ahead is for approval rules this version of Nextly does not have. Nothing was changed.
   Why:  Whether a run goes ahead, waits for a person's approval or is refused is decided by the approval rules, never by the operation; until they exist for this door, only what they already settle runs there.
   Next: Run it where the approval rules already let it go ahead, such as on the machine the database is on, or wait for a version of Nextly that has them.
   Docs: https://nextlyhq.com/docs/cli/errors/approvals-not-available  (APPROVALS_NOT_AVAILABLE)"
@@ -1163,8 +1177,8 @@ exports[`each code, as a command ends with it > MEDIA_REINDEX_OUTSIDE_PROJECT 1`
 `;
 
 exports[`each code, as a command ends with it > MEDIA_STORAGE_UNLISTABLE 1`] = `
-"✗ The media storage (uploadthing) cannot list its files, so it cannot be searched for left-behind thumbnails.
-  Why:  The uploadthing storage adapter offers no listing of the files it holds. Nothing was changed.
+"✗ The media storage (custom) cannot list its files, so it cannot be searched for left-behind thumbnails.
+  Why:  The custom storage adapter offers no listing of the files it holds. Nothing was changed.
   Next: Remove left-behind thumbnails with the storage provider's own tools, or use a storage plugin that can list its files.
   Docs: https://nextlyhq.com/docs/cli/errors/media-storage-unlistable  (MEDIA_STORAGE_UNLISTABLE)"
 `;
@@ -1549,9 +1563,9 @@ exports[`each code, as a command ends with it > OLD_BUILDER_FILE_VARIANT_ADDED 1
 `;
 
 exports[`each code, as a command ends with it > OPERATION_DOOR_NOT_AVAILABLE 1`] = `
-"✗ \`nextly media orphans\` can't run through a saved site's command door from this version of Nextly's command line yet. Nothing was read or changed.
-  Why:  Reaching a saved site through its command door needs the site door, which this version does not have.
-  Next: Where \`nextly media orphans\` also runs on this machine, run it there without --site; otherwise wait for a version of Nextly that reaches saved sites.
+"✗ \`nextly media orphans\` can't run in a deploy pipeline from this version of Nextly's command line yet. Nothing was read or changed.
+  Why:  Running as the deployment in a deploy pipeline needs the deployment's own identity, which this version does not have.
+  Next: Where \`nextly media orphans\` also runs on this machine, run it against a database there; otherwise wait for a version of Nextly that runs it in a deploy pipeline.
   Docs: https://nextlyhq.com/docs/cli/errors/operation-door-not-available  (OPERATION_DOOR_NOT_AVAILABLE)"
 `;
 
@@ -1565,7 +1579,7 @@ exports[`each code, as a command ends with it > OPERATION_DOOR_REFUSED 1`] = `
 exports[`each code, as a command ends with it > OPERATION_LIVE_DATABASE_REFUSED 1`] = `
 "✗ \`nextly media orphans\` would work on db.example.com:5432/shop · PostgreSQL, which is not on this machine. Nothing was read or changed.
   Why:  On this machine a command acts as its local owner, on a database on this machine; a live site is reached only through its command door, as the person signed in there, or from its deploy pipeline.
-  Next: Point DATABASE_URL at a database on this machine, then run \`nextly media orphans\` again. Reaching the live site with \`--site <name>\` needs its command door, which this version of Nextly does not have yet.
+  Next: Point DATABASE_URL at a database on this machine, then run \`nextly media orphans\` again; or run it on the live site through its command door: save it with \`nextly sites add <name> <url>\`, then add \`--site <name>\`.
   Docs: https://nextlyhq.com/docs/cli/errors/operation-live-database-refused  (OPERATION_LIVE_DATABASE_REFUSED)"
 `;
 
@@ -1630,6 +1644,13 @@ exports[`each code, as a command ends with it > PASSWORD_CLEAR_UNCONFIRMED 1`] =
   Why:  --confirm-default-hasher is your statement that every stored password was written by core's bcrypt or by the passwordHasher in nextly.config.ts, now and earlier. Another hasher's hashes can look like plain text here, and clearing them locks those people out.
   Next: If no other passwordHasher ever wrote a password, run \`nextly users:clear-plaintext-passwords --apply --confirm-default-hasher\`.
   Docs: https://nextlyhq.com/docs/cli/errors/password-clear-unconfirmed  (PASSWORD_CLEAR_UNCONFIRMED)"
+`;
+
+exports[`each code, as a command ends with it > PHONE_SIGN_IN_OFF 1`] = `
+"✗ https://example.com does not allow phone sign-in.
+  Why:  The site's configuration turns phone sign-in off.
+  Next: Sign in through the browser instead: run \`nextly login\` without \`--device\` on a machine with a browser.
+  Docs: https://nextlyhq.com/docs/cli/errors/phone-sign-in-off  (PHONE_SIGN_IN_OFF)"
 `;
 
 exports[`each code, as a command ends with it > PLAN_CHANGED_AFTER_CONSENT 1`] = `
@@ -1936,6 +1957,13 @@ exports[`each code, as a command ends with it > PLUGIN_MIGRATIONS_UNAVAILABLE 1`
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-migrations-unavailable  (PLUGIN_MIGRATIONS_UNAVAILABLE)"
 `;
 
+exports[`each code, as a command ends with it > PLUGIN_NAME_UNREADABLE 1`] = `
+"✗ "seo@npm:other" is not a plugin name Nextly can read.
+  Why:  A plugin is named by its short name, its package name (with a version if you like), or a folder, git or web address. Anything else is refused rather than looked up on npm. Nothing was changed.
+  Next: Name it by its short name (\`seo\`), by its package name (\`@acme/nextly-seo\` or \`nextly-plugin-seo\`, optionally \`@1.2.0\`), or by its folder, git or web address. An \`npm:\` alias isn't read.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-name-unreadable  (PLUGIN_NAME_UNREADABLE)"
+`;
+
 exports[`each code, as a command ends with it > PLUGIN_NEEDS_MIGRATED_DATABASE 1`] = `
 "✗ This database has not been migrated yet, so no plugin can be installed or uninstalled on it.
   Why:  It has none of \`nextly_schema_events\`, \`nextly_schema_owners\`, which record what each plugin owns.
@@ -2053,6 +2081,13 @@ exports[`each code, as a command ends with it > PLUGIN_SETUP_FAILED 1`] = `
   Why:  seo: \`collections\` must name at least one collection
   Next: Check the options this plugin is given in \`nextly.config.ts\`, or update the plugin; \`--verbose\` shows where it failed.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-setup-failed  (PLUGIN_SETUP_FAILED)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_SHORT_NAME_UNKNOWN 1`] = `
+"✗ No Nextly plugin is called "sitemap".
+  Why:  A short name is looked up only in the catalogue of Nextly's own plugins, never on npm, so a package published under that word cannot stand in for one of them. Nothing was changed.
+  Next: Run \`nextly plugins search sitemap\` to find plugins that match, each with the command that adds it.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-short-name-unknown  (PLUGIN_SHORT_NAME_UNKNOWN)"
 `;
 
 exports[`each code, as a command ends with it > PLUGIN_TABLE_IDENTITY_UNREADABLE 1`] = `
@@ -2186,6 +2221,13 @@ exports[`each code, as a command ends with it > PROMOTE_COLLECTION_NOT_FOUND 1`]
   Why:  \`--promote\` moves a collection built in the Schema Builder into code, and no collection with this slug was built there.
   Next: Check the slug in the admin's Schema Builder. A collection already defined in \`nextly.config.ts\` is in code and needs no promotion.
   Docs: https://nextlyhq.com/docs/cli/errors/promote-collection-not-found  (PROMOTE_COLLECTION_NOT_FOUND)"
+`;
+
+exports[`each code, as a command ends with it > PROTOCOL_VERSION_UNSUPPORTED 1`] = `
+"✗ This site serves command protocol 1, and the request speaks 2, which is newer. Upgrade Nextly on the site, or use a command line of the site's Nextly version.
+  Why:  A site serves its current command protocol version and the one before it, so a command line more than one version behind or ahead of it can't reach it until one of the two is upgraded.
+  Next: Upgrade whichever side the message names: the command line with \`npm install nextly@latest\`, or Nextly on the site.
+  Docs: https://nextlyhq.com/docs/cli/errors/protocol-version-unsupported  (PROTOCOL_VERSION_UNSUPPORTED)"
 `;
 
 exports[`each code, as a command ends with it > RECORD_SNAPSHOT_NEEDS_APP_MIGRATION 1`] = `
@@ -2341,6 +2383,153 @@ exports[`each code, as a command ends with it > SETUP_TOKEN_SET_BY_ENV 1`] = `
   Why:  A token set by NEXTLY_SETUP_TOKEN is read from the environment, not stored in the install's database.
   Next: Change the variable where it is set.
   Docs: https://nextlyhq.com/docs/cli/errors/setup-token-set-by-env  (SETUP_TOKEN_SET_BY_ENV)"
+`;
+
+exports[`each code, as a command ends with it > SIGN_IN_ACCOUNT_REFUSED 1`] = `
+"✗ The account that approved the sign-in can no longer sign in to https://example.com.
+  Why:  It was deactivated, or its sessions were ended since the sign-in started.
+  Next: Ask an administrator of the site, then run \`nextly login\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-account-refused  (SIGN_IN_ACCOUNT_REFUSED)"
+`;
+
+exports[`each code, as a command ends with it > SIGN_IN_DENIED 1`] = `
+"✗ The sign-in to https://example.com was denied.
+  Why:  Deny was chosen on the site's sign-in page.
+  Next: Run \`nextly login\` again and approve it, if you started it.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-denied  (SIGN_IN_DENIED)"
+`;
+
+exports[`each code, as a command ends with it > SIGN_IN_FILE_DAMAGED 1`] = `
+"✗ The sign-in file /home/you/.config/nextly/cli-sign-ins.json is damaged and cannot be read.
+  Why:  It is not as the command line wrote it: it was edited, or a write to it was cut short.
+  Next: Remove the file, then run \`nextly login\` again for each site.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-file-damaged  (SIGN_IN_FILE_DAMAGED)"
+`;
+
+exports[`each code, as a command ends with it > SIGN_IN_KEYCHAIN_DAMAGED 1`] = `
+"✗ The sign-in kept in the system keychain for https://example.com is damaged and cannot be read.
+  Why:  It is not as the command line wrote it: it was edited, or kept by another version of the command line.
+  Next: Remove the system keychain entry named "nextly" for https://example.com, then run \`nextly login\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-keychain-damaged  (SIGN_IN_KEYCHAIN_DAMAGED)"
+`;
+
+exports[`each code, as a command ends with it > SIGN_IN_NOT_FINISHED 1`] = `
+"✗ https://example.com did not finish the sign-in.
+  Why:  The site's answer was not a sign-in the command line could keep.
+  Next: Run \`nextly login\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-not-finished  (SIGN_IN_NOT_FINISHED)"
+`;
+
+exports[`each code, as a command ends with it > SIGN_IN_NOT_STARTED 1`] = `
+"✗ https://example.com would not start a sign-in.
+  Why:  The site's answer was not one the command line could read.
+  Next: Check the site runs a version of Nextly with \`nextly login\`, then try again.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-not-started  (SIGN_IN_NOT_STARTED)"
+`;
+
+exports[`each code, as a command ends with it > SIGN_IN_PAGE_NOT_ON_SITE 1`] = `
+"✗ The site sent a sign-in address the command line will not open.
+  Why:  It is not on https://example.com, the only place a sign-in page may be.
+  Next: Check the site's address, and that nothing between you and the site changes its answers.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-page-not-on-site  (SIGN_IN_PAGE_NOT_ON_SITE)"
+`;
+
+exports[`each code, as a command ends with it > SIGN_IN_SITE_NOT_HTTPS 1`] = `
+"✗ That is not a site's https address.
+  Why:  The command line signs in only over https, or over http to a site on this machine (localhost, 127.0.0.1 or [::1]).
+  Next: Run \`nextly login https://example.com\` with your site's address.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-site-not-https  (SIGN_IN_SITE_NOT_HTTPS)"
+`;
+
+exports[`each code, as a command ends with it > SIGN_IN_SITE_REDIRECTED 1`] = `
+"✗ https://example.com answered with a redirect (308) to https://www.example.com, so the command line stopped.
+  Why:  The command line never follows a redirect: each of its calls carries a sign-in's secret, which would be sent on to wherever the redirect points.
+  Next: If your site has moved, run the command again with its new https address. Otherwise, check what between you and the site redirects its /admin/api routes.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-site-redirected  (SIGN_IN_SITE_REDIRECTED)"
+`;
+
+exports[`each code, as a command ends with it > SIGN_IN_SITE_UNREACHABLE 1`] = `
+"✗ Could not reach https://example.com to sign in.
+  Why:  The site did not answer: it may be down, or the address may be wrong.
+  Next: Check the address opens in a browser, then run \`nextly login\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-site-unreachable  (SIGN_IN_SITE_UNREACHABLE)"
+`;
+
+exports[`each code, as a command ends with it > SIGN_IN_TIMED_OUT 1`] = `
+"✗ The sign-in to https://example.com was not approved in time.
+  Why:  A sign-in waits ten minutes for its approval.
+  Next: Run \`nextly login\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-timed-out  (SIGN_IN_TIMED_OUT)"
+`;
+
+exports[`each code, as a command ends with it > SIGN_OUT_SITE_UNREACHABLE 1`] = `
+"✗ Could not reach https://example.com, so the sign-in is removed from this machine only.
+  Why:  The site did not answer, so it could not revoke the sign-in.
+  Next: It ends on its own 90 days after it was made, or after 30 days unused, whichever comes first.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-out-site-unreachable  (SIGN_OUT_SITE_UNREACHABLE)"
+`;
+
+exports[`each code, as a command ends with it > SITE_CALL_FAILED 1`] = `
+"✗ example.com answered 500 (INTERNAL_ERROR): An unexpected error occurred.
+  Why:  The site refused the call or failed on it, with an error this command line has no code of its own for.
+  Next: Do what the site's message says, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-call-failed  (SITE_CALL_FAILED)"
+`;
+
+exports[`each code, as a command ends with it > SITE_DISCOVERY_UNREADABLE 1`] = `
+"✗ https://example.com answered 200 for its discovery document, with nothing the command line can read. Nothing else was sent to it, and nothing was saved.
+  Why:  A Nextly site whose AI access is on answers with a JSON document naming its version, protocol versions, sign-in, operations and limits. Something else answered: a proxy, another app, or a Nextly version too old to have a command door.
+  Next: Check the address is the site's own, and that the site runs a Nextly version with a command door.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-discovery-unreadable  (SITE_DISCOVERY_UNREADABLE)"
+`;
+
+exports[`each code, as a command ends with it > SITE_NAME_TAKEN 1`] = `
+"✗ This project already saves a site as "live" (https://example.com). Nothing was saved.
+  Why:  A saved site's name is how every command names it, so one name holds one site in nextly.sites.json.
+  Next: Choose another name, or run \`nextly sites remove live\` first.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-name-taken  (SITE_NAME_TAKEN)"
+`;
+
+exports[`each code, as a command ends with it > SITE_NOT_SAVED 1`] = `
+"✗ This project saves no site as "staging". Nothing was changed.
+  Why:  The sites saved in nextly.sites.json are: live.
+  Next: Run \`nextly sites list\` to see them, or \`nextly sites add <name> <url>\` to save one.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-not-saved  (SITE_NOT_SAVED)"
+`;
+
+exports[`each code, as a command ends with it > SITE_NOT_SIGNED_IN 1`] = `
+"✗ This command line is not signed in to example.com. Nothing was sent to it.
+  Why:  A command runs on a live site as the person signed in to it from this machine, and nobody is.
+  Next: Run \`nextly login live\`, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-not-signed-in  (SITE_NOT_SIGNED_IN)"
+`;
+
+exports[`each code, as a command ends with it > SITE_OPERATION_NOT_OFFERED 1`] = `
+"✗ \`nextly sites list\` needs Nextly 0.0.2-alpha.95 or later on example.com. Nothing was sent to it.
+  Why:  The site's discovery document lists the operations its command door offers, and this one is not among them: the site runs an earlier Nextly, or a plugin that adds it is not installed there.
+  Next: Upgrade Nextly on example.com, or install the plugin there, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-operation-not-offered  (SITE_OPERATION_NOT_OFFERED)"
+`;
+
+exports[`each code, as a command ends with it > SITE_SIGN_IN_ELSEWHERE 1`] = `
+"✗ The saved site "live" is at https://example.net, and the sign-in kept for it was made at https://example.com. Nothing was sent to either.
+  Why:  A sign-in is sent only to the address it was made at. The saved site's address and its issuer name different places: the saved-sites file may have been edited to send your sign-in elsewhere.
+  Next: Check nextly.sites.json. If https://example.net is the site you mean, sign in to it with \`nextly login https://example.net\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-sign-in-elsewhere  (SITE_SIGN_IN_ELSEWHERE)"
+`;
+
+exports[`each code, as a command ends with it > SITE_UNREACHABLE 1`] = `
+"✗ Could not reach https://example.com. Nothing was sent to it, and nothing was saved.
+  Why:  The site did not answer: it may be down, or the address may be wrong.
+  Next: Check the address opens in a browser on this machine, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-unreachable  (SITE_UNREACHABLE)"
+`;
+
+exports[`each code, as a command ends with it > SITES_FILE_DAMAGED 1`] = `
+"✗ /home/you/app/nextly.sites.json is not a saved-sites file the command line can read. Nothing was changed.
+  Why:  It must be JSON of the shape { "sites": { "<name>": { "url": "https://…", "issuer": "https://…" } } }, as \`nextly sites add\` writes it.
+  Next: Fix the file, or remove it and save each site again with \`nextly sites add <name> <url>\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/sites-file-damaged  (SITES_FILE_DAMAGED)"
 `;
 
 exports[`each code, as a command ends with it > SNAPSHOT_WITHOUT_ENTITIES 1`] = `

@@ -25,6 +25,7 @@ import {
   eq,
   ne,
   and,
+  getColumns,
   like,
   ilike,
   inArray,
@@ -64,6 +65,7 @@ import { isFieldGroupField } from "../../../collections/fields/guards";
 import type { FieldConfig } from "../../../collections/fields/types";
 // PR 4 migration: switched from mapDbErrorToServiceError to NextlyError.
 import { toDbError } from "../../../database/errors";
+import { lockingReads } from "../../../database/locking-reads";
 import {
   asNotMigrated,
   collectionNotMigrated,
@@ -109,6 +111,7 @@ import { recordFlattenedError } from "../../../hooks/side-effect-warnings";
 import { toSnakeCase } from "../../../lib/case-conversion";
 import {
   isStatusOnlyWrite,
+  restorableRowOf,
   stripImmutableSystemFields,
   withoutContributedColumns,
   writableBodyOf,
@@ -225,12 +228,60 @@ import {
 } from "../../content-events/write-event";
 import { dashboardPinsPresent } from "../../dashboard/dashboard-pins";
 import { transactionTableProbe } from "../../dashboard/table-presence";
+import { holdWrite } from "../../data/held-effects/held-writes";
+import {
+  droppedLanguages,
+  droppedLanguageValues,
+} from "../../data/restore-write/dropped-language";
+import { fieldGroupShapes } from "../../data/restore-write/field-group-shapes";
+import { keepDeniedInstanceValuesAtHeld } from "../../data/restore-write/held-instances";
+import { openRestoreSeam } from "../../data/restore-write/open-seam";
+import type { RestoreWriteKey } from "../../data/restore-write/restore-write-key";
+import { restoredEntryIntent } from "../../data/restore-write/restored-cache";
+import {
+  restoredChangerColumns,
+  restoreIssuesOf,
+  uniqueIssues,
+} from "../../data/restore-write/restored-columns";
+import {
+  restoreBuckets,
+  restoredDocuments,
+  type RestoredDocument,
+} from "../../data/restore-write/restored-documents";
+import {
+  type HeldRevisions,
+  heldRevisionsOf,
+  insertRestoredLanguageRow,
+  restoredHistory,
+  restoredRevision,
+  type RunVersion,
+  setAsideWorkingDrafts,
+  storeRestoredHistory,
+  storeRestoredWorkingDrafts,
+} from "../../data/restore-write/restored-rows";
+import { restoredStatusIssues } from "../../data/restore-write/restored-status";
+import {
+  recordRestoredStatusMoves,
+  type RestoredLanguageMove,
+  restoredLanguageMove,
+} from "../../data/restore-write/restored-status-moves";
+import {
+  type SilentPasses,
+  silentChangeIssues,
+} from "../../data/restore-write/silent-changes";
+import type {
+  RestoredEntry,
+  RestoreIssue,
+  RestoreRun,
+  RestoreWriteAnswer,
+} from "../../data/restore-write/types";
 import type { DynamicCollectionService } from "../../dynamic-collections";
 import {
   attemptWithoutWaitingInside,
   shareEntityInProcess,
 } from "../../dynamic-collections/services/entity-hold";
 import { refuseWriteIfRemovedFromCode } from "../../dynamic-collections/services/removed-from-code-writes";
+import { directComponentFields } from "../../field-groups/direct-component-fields";
 import {
   applyFieldGroupWriteAccessToDocument,
   applyInlineFieldGroupWriteAccess,
@@ -369,6 +420,7 @@ import { stopReleasesHolding } from "../../releases/early-stop";
 import { poolCanSpareOne } from "../../schema/busy-table/watch-connection";
 import { liveColumnNames } from "../../schema/pipeline/diff/introspect-live";
 import {
+  columnsDeclaredBy,
   fieldsStoredOnRow,
   usesJunctionTable,
 } from "../../schema/services/field-column-descriptor";
@@ -417,7 +469,10 @@ import {
   resolveDraftOverlay,
   type DraftDocumentConfig,
 } from "../../versions/draft-overlay";
-import { storeDraftSave } from "../../versions/draft-save";
+import {
+  BEFORE_RESTORE_LABEL,
+  storeDraftSave,
+} from "../../versions/draft-save";
 import {
   evaluateDraftSplitEligibility,
   heldBeforeTheRule,
@@ -598,7 +653,11 @@ import type {
   CollectionHookService,
   QueryDatabaseParams,
 } from "./collection-hook-service";
-import { collectionDbOptions, resolveEntryId } from "./collection-id";
+import {
+  collectionDbOptions,
+  keptEntryId,
+  resolveEntryId,
+} from "./collection-id";
 import { fieldTrustOf } from "./collection-query-service";
 import type { CollectionServiceResult, UserContext } from "./collection-types";
 import {
@@ -1988,6 +2047,92 @@ interface CreateEntryWriteParams {
 }
 
 /** The only things that differ between the two create entry points. */
+/**
+ * What a restore wrote of an entry: its own row as stored, and each language's
+ * translated values as written to that language's row (keyed by language;
+ * null for an entry with no languages), which its versions are recorded from.
+ */
+interface RestoredRows {
+  row: Record<string, unknown>;
+  languageValues: ReadonlyMap<string | null, Record<string, unknown>>;
+}
+
+/**
+ * A restored entry's own row: its values as a create shapes them, and every
+ * system column as given. The status and its first-publication marker are
+ * columns only where the collection has the Draft and Published lifecycle.
+ */
+function restoredEntryRow(
+  args: {
+    entry: RestoredEntry;
+    id: string;
+    collection: unknown;
+    fields: FieldDefinition[];
+    tableName: string;
+    /** The entry's counters as held, where the collection holds it. */
+    heldRevisions: HeldRevisions | undefined;
+  },
+  /** The entry's values, shaped as a create shapes them for its row. */
+  data: Record<string, unknown>
+): Record<string, unknown> {
+  const { entry } = args;
+  return {
+    ...restorableRowOf(data, "collection", args.tableName, args.fields),
+    id: args.id,
+    created_at: entry.createdAt,
+    updated_at: entry.updatedAt,
+    created_by: entry.createdBy ?? null,
+    // Past the held counter where the restore writes over the entry.
+    _revision: restoredRevision(entry.revision, args.heldRevisions?.main),
+    ...restoredChangerColumns(entry.changedBy),
+    _changed_at: entry.changedAt,
+    ...(hasLifecycle(args.collection)
+      ? {
+          status: entry.status ?? null,
+          first_published_at: entry.firstPublishedAt,
+        }
+      : {}),
+  };
+}
+
+/**
+ * A restored entry's row as its events read it in one language: its own row,
+ * that language's translated values, and that language's own status where its
+ * row keeps one (a status given where none is kept is refused,
+ * `restoredStatusIssues`).
+ */
+function restoredEventRow(
+  written: RestoredRows,
+  document: RestoredDocument | undefined
+): Record<string, unknown> {
+  const locale = document?.locale ?? null;
+  const status = document?.language?.status;
+  return {
+    ...written.row,
+    ...written.languageValues.get(locale),
+    ...(typeof status === "string" ? { status } : {}),
+  };
+}
+
+/** The names of the fields an entry stores (`fieldsStoredOnRow`). */
+function fieldNamesOf(fields: FieldDefinition[]): string[] {
+  return fieldsStoredOnRow(fields).flatMap(field =>
+    typeof field.name === "string" ? [field.name] : []
+  );
+}
+
+/**
+ * The fields whose links a junction table keeps: a many-to-many built in the
+ * Schema Builder. A code-first `hasMany` is a JSON value on the row instead.
+ */
+function manyToManyFieldsOf(fields: FieldDefinition[]): FieldDefinition[] {
+  return fields.filter(
+    field =>
+      field.type === "relationship" &&
+      field.options?.relationType === "manyToMany"
+  );
+}
+
 interface CreateEntryWriteOptions {
   /**
    * Run the collection-level `create` access check here. False only for the
@@ -3351,6 +3496,12 @@ export class CollectionMutationService extends BaseService {
       actor?: RequestActor;
       /** The locale this create's translatable values were written in, if any. */
       localeTag?: string;
+      /**
+       * `false` for a restore, which records its versions as the source held
+       * them (`restoreEntryOnTx`): the create's events are recorded without
+       * capturing one. Absent for every other create, which captures one.
+       */
+      captureVersion?: false;
     }
   ): Promise<{
     eventRecorded: boolean;
@@ -3399,23 +3550,26 @@ export class CollectionMutationService extends BaseService {
         manyToManyFields: args.manyToManyFields,
         needsRelations: true,
       });
-    const createdVersionNo = await this.captureTxVersion(tx, {
-      lifecycle: hasLifecycle(args.collection),
-      collectionName: args.collectionName,
-      entryId,
-      contentStatus: args.entry.status,
-      createdBy: args.user?.id ?? null,
-      versionsConfig,
-      documentParts: createdParts,
-      fields: args.fields,
-      // See `captureTxVersion`: a create that wrote translatable values put
-      // them in one language, and an untagged snapshot of them reads as
-      // shared.
-      localeTag: args.localeTag,
-      // The language the snapshot is recorded in: the one its translatable
-      // values or its translated components went into.
-      changedParts: partsCreated,
-    });
+    const createdVersionNo =
+      args.captureVersion === false
+        ? null
+        : await this.captureTxVersion(tx, {
+            lifecycle: hasLifecycle(args.collection),
+            collectionName: args.collectionName,
+            entryId,
+            contentStatus: args.entry.status,
+            createdBy: args.user?.id ?? null,
+            versionsConfig,
+            documentParts: createdParts,
+            fields: args.fields,
+            // See `captureTxVersion`: a create that wrote translatable values put
+            // them in one language, and an untagged snapshot of them reads as
+            // shared.
+            localeTag: args.localeTag,
+            // The language the snapshot is recorded in: the one its translatable
+            // values or its translated components went into.
+            changedParts: partsCreated,
+          });
     // Expanded whatever the webhook opt-out: the in-process event names the
     // fields this write changed from it too, and is announced either way.
     const eventFields = await this.webhookFieldTree(
@@ -19891,7 +20045,7 @@ export class CollectionMutationService extends BaseService {
                   // The document as it stood before the restore, which this
                   // version writes nowhere: it changes no part.
                   changedParts: NO_PART,
-                  label: "Before restore",
+                  label: BEFORE_RESTORE_LABEL,
                 });
               };
             }
@@ -24895,6 +25049,1431 @@ export class CollectionMutationService extends BaseService {
         ),
         revalidationIntent,
       };
+    }
+  }
+
+  /**
+   * Write one entry back exactly as it was, inside the caller's transaction:
+   * the seam the restore write (`domains/data/restore-write`) calls, and
+   * nothing else does.
+   *
+   * It keeps as given what a person's write decides for itself: the id,
+   * dates, author, status marker, revision and last changer, in every
+   * language at once. It still refuses what a person's create would refuse:
+   * each language's values are validated as a create in that language
+   * validates them, and field access is judged as the person the run is for.
+   * Where a person's write lets a pass change a value in silence (field
+   * access dropping it, a password stored as its hash), this refuses the
+   * value by name, since a restore stores what it was given. A refusal writes
+   * nothing.
+   *
+   * It runs no hook: no collection or field hook before or after the write,
+   * and no in-transaction handler, so code written for a person's save never
+   * sees a restore. What it records of the write is recorded in one place,
+   * `recordRestoredEvents`. The run holds what would be sent: the write runs
+   * inside it (`holdingFor`), so no webhook event is recorded, and its cache
+   * expiry and announcement are kept for the run's end (`holdWrite`).
+   *
+   * An entry the collection holds already (the same id) is written over in
+   * place, as the given entry: its versions are kept, the given versions its
+   * history lacks are added, and one version in each language records the
+   * run. An entry new to the collection stores its given history as given and
+   * records no version of its own, or, given none, one version in each
+   * language marked as imported by the run.
+   *
+   * Asked without the restore write's key, it refuses before it reads
+   * anything.
+   */
+  async restoreEntryOnTx(
+    tx: TransactionContext,
+    entry: RestoredEntry,
+    run: RestoreRun,
+    key: RestoreWriteKey
+  ): Promise<RestoreWriteAnswer> {
+    const { slug, executor, refused } = await openRestoreSeam(
+      tx,
+      "collection",
+      entry,
+      key
+    );
+    // Held as every entry write is, against a Builder save changing the
+    // collection's fields under it (`holdForEntryWrite`).
+    await this.holdForEntryWrite(tx, slug);
+    const { collection, fields, tableName } =
+      await this.readCollectionWriteMeta(slug, executor);
+    let id: string;
+    try {
+      id = keptEntryId(entry.id);
+    } catch (error: unknown) {
+      return refused(restoreIssuesOf(error, null));
+    }
+    const companion = await this.restoreTranslations(slug, executor);
+    // Kept per language through its translation table, or through field
+    // groups that keep their own values per language where it has none.
+    const translated =
+      !!companion || (await this.reachesLocalizedFieldGroup(fields, tx));
+    const shaped = restoredDocuments(
+      entry,
+      this.localization,
+      translated,
+      restoreBuckets(
+        // Its containers' shapes resolved as its write resolves them, and
+        // its field groups' instance shapes, which the languages are
+        // compared by.
+        await withComponentShapesOf(companion, executor),
+        fields,
+        translated,
+        translated ? await fieldGroupShapes(fields, executor) : undefined
+      )
+    );
+    if ("issues" in shaped) return refused(shaped.issues);
+    const { documents } = shaped;
+    const ref = {
+      scopeKind: "collection" as const,
+      scopeSlug: slug,
+      entryId: id,
+    };
+    const target = await this.restoreTarget(tx, {
+      tableName,
+      id,
+      slug: entry.values.slug,
+    });
+    const history = await restoredHistory(tx, ref, entry.versions);
+    const statuses = restoredStatusIssues(entry, {
+      governed: workflowAttachedTo("collection", slug) !== undefined,
+      lifecycle: hasLifecycle(collection),
+      perLanguage: companion?.hasStatus === true,
+      keepsDrafts: await this.holdsWorkingDrafts(collection, executor),
+    });
+    if (target.issues.length + history.issues.length + statuses.length > 0) {
+      return refused([...target.issues, ...history.issues, ...statuses]);
+    }
+    const held = target.held !== undefined;
+    // The entry as it stands in each restored language, read before anything
+    // is written over it: what an update's field rules judge a change
+    // against, and what the write's events name as the document it replaced.
+    const previous = target.held
+      ? await this.restoreTargetDocuments(lockingReads(tx, this.dialect), {
+          slug,
+          id,
+          tableName,
+          fields,
+          row: target.held,
+          locales: documents.map(document => document.locale),
+        })
+      : null;
+    // Its counters as held, which the write moves past (`restoredRevision`),
+    // and the languages it holds a row in.
+    const heldRevisions = target.held
+      ? await heldRevisionsOf(
+          tx,
+          this.dialect,
+          target.held,
+          companion?.companionTableName ?? null,
+          id
+        )
+      : undefined;
+    const issues = uniqueIssues([
+      ...this.restoredSlugAndTitleIssues(slug, documents),
+      ...(await this.restoreAccessIssues(tx, {
+        slug,
+        id,
+        held: target.held,
+        companion,
+        tableName,
+        fields,
+        documents,
+        person: run.person,
+      })),
+      ...(await this.restoreIssues(tx, {
+        slug,
+        id,
+        fields,
+        tableName,
+        companion,
+        documents,
+        person: run.person,
+      })),
+    ]);
+    if (issues.length > 0) return refused(issues);
+    const written = await this.writeRestoredEntry(tx, {
+      entry,
+      id,
+      held,
+      heldRevisions,
+      collection,
+      fields,
+      tableName,
+      documents,
+      person: run.person,
+    });
+    await storeRestoredHistory(tx, ref, history.missing);
+    // Its pending changes kept in its history and cleared, so the editor
+    // shows what the restore wrote; then the backup's own, where it brings any.
+    if (held) {
+      await setAsideWorkingDrafts(tx, this.versionCapture, ref, run.runId);
+    }
+    await storeRestoredWorkingDrafts(tx, ref, entry.workingDrafts);
+    // A version naming the run, in each language: of an entry the collection
+    // held, after every version it keeps; of one new to it, only where it
+    // came with no history of its own.
+    const runVersions =
+      held || entry.versions === undefined
+        ? await this.recordRunVersions(tx, {
+            slug,
+            id,
+            collection,
+            fields,
+            tableName,
+            documents,
+            written,
+            run,
+          })
+        : [];
+    await this.recordRestoredDraftBases(tx, {
+      collection,
+      slug,
+      id,
+      tableName,
+      fields,
+      drafts: entry.workingDrafts,
+    });
+    await this.recordRestoredEvents(tx, {
+      slug,
+      id,
+      collection,
+      fields,
+      tableName,
+      documents,
+      written,
+      previous,
+      runVersions,
+      person: run.person,
+    });
+    // Held for the run rather than expired once this commits: the entry's
+    // cached reads in every language it has or had, and under every slug, go
+    // with every other document the run wrote, in one flush at its end.
+    await holdWrite(tx, run.runId, {
+      scopeKind: "collection",
+      scopeSlug: slug,
+      entryId: id,
+      action: held ? "updated" : "created",
+      expires: restoredEntryIntent({
+        collection: slug,
+        revalidate: readRevalidateConfig(collection),
+        id,
+        documents,
+        previous,
+        heldLanguages: [...(heldRevisions?.languages.keys() ?? [])],
+      }),
+    });
+    // As a save of an entry hands it to the early stop once it is durable: a
+    // scheduled release holding what this wrote over may now have a hard
+    // problem, and is stopped then rather than at its instant.
+    if (held) await this.recheckReleasesHolding(slug, [id]);
+    return { restored: true, id };
+  }
+
+  /**
+   * The collection's translation table for a restore, or null where it keeps
+   * no translations. Inside a transaction a translation table's readiness can
+   * only be read as it was resolved before the transaction opened
+   * (`warmLocalizedReadiness`, which `prepareRestore` asks). Unresolved reads
+   * as unusable, and writing on would put the translated values on the
+   * entry's own row, or leave its field groups' translations out of its
+   * versions without a word: so it refuses.
+   */
+  private async restoreTranslations(
+    slug: string,
+    executor: unknown
+  ): Promise<CompanionSchema | null> {
+    if (!this.localization) return null;
+    const companion = await this.fileManager.loadCompanionSchema(
+      slug,
+      executor
+    );
+    if (
+      !companion ||
+      (await this.companionReadinessOf(companion, executor)) === "ready"
+    ) {
+      return companion;
+    }
+    throw NextlyError.conflict({
+      reason: "state",
+      message: companionNotReadyMessage("collection"),
+      logContext: {
+        cause: "restore-without-ready-translations",
+        collection: slug,
+        companionTable: companion.companionTableName,
+      },
+    });
+  }
+
+  /**
+   * The slug and title a person's create would store changed, refused by name
+   * (see `restoreEntryOnTx`). A create stores a given slug as `slugAsStored`
+   * makes it, and makes up a missing title from the name or slug; a restore
+   * stores what it was given, so a slug that would change, or a missing
+   * title, is refused instead. Asked of the default-language document, which
+   * a create writes, and of another language that gives its own slug.
+   */
+  private restoredSlugAndTitleIssues(
+    collectionName: string,
+    documents: readonly RestoredDocument[]
+  ): RestoreIssue[] {
+    const issues: RestoreIssue[] = [];
+    documents.forEach((document, index) => {
+      const locale = document.locale;
+      const slug =
+        index === 0 || "slug" in document.ownValues
+          ? document.values.slug
+          : undefined;
+      if (typeof slug === "string" && slug.trim() !== "") {
+        const read = slugAsStored(collectionName, slug);
+        if ("problem" in read) {
+          issues.push({
+            path: "slug",
+            code: "INVALID_FORMAT",
+            message: read.problem,
+            locale,
+          });
+        } else if (read.slug !== slug) {
+          issues.push({
+            path: "slug",
+            code: "INVALID_FORMAT",
+            message: `A create would store this slug as "${read.slug}". Give it as it is stored.`,
+            locale,
+          });
+        }
+      }
+      const title = document.values.title;
+      if (index === 0 && (typeof title !== "string" || title.trim() === "")) {
+        issues.push({
+          path: "title",
+          code: "REQUIRED",
+          message:
+            "Title is required. A create would make one up from the name or slug; a restore stores the one it is given.",
+          locale,
+        });
+      }
+    });
+    return issues;
+  }
+
+  /**
+   * What the collection holds of a restored entry: its own row, by its id,
+   * locked for the rest of the transaction as a save locks the row it writes
+   * over; and its slug on another entry, refused by name before anything is
+   * written, rather than left for the table's keys to refuse. Which of two
+   * entries keeps a slug is its caller's to settle, not this write's.
+   */
+  private async restoreTarget(
+    tx: TransactionContext,
+    args: { tableName: string; id: string; slug: unknown }
+  ): Promise<{
+    held: Record<string, unknown> | undefined;
+    issues: RestoreIssue[];
+  }> {
+    const held =
+      (await tx.selectOne<Record<string, unknown>>(args.tableName, {
+        where: this.whereEq("id", args.id),
+        forUpdate: true,
+      })) ?? undefined;
+    if (typeof args.slug !== "string" || args.slug === "") {
+      return { held, issues: [] };
+    }
+    const taken = await tx.selectOne<Record<string, unknown>>(args.tableName, {
+      where: this.whereEq("slug", args.slug),
+    });
+    if (!taken || String(taken.id) === args.id) return { held, issues: [] };
+    return {
+      held,
+      issues: [
+        {
+          path: "slug",
+          code: "DUPLICATE",
+          message: "Another entry already has this slug.",
+          locale: null,
+        },
+      ],
+    };
+  }
+
+  /**
+   * An entry the restore writes over, as it stands before the write, in each
+   * restored language (keyed by language; null for an entry with no
+   * languages): read on the transaction as a save reads the document it
+   * replaces (`storedDocumentsOnTx`), all languages at once.
+   */
+  private async restoreTargetDocuments(
+    tx: TransactionContext,
+    args: {
+      slug: string;
+      id: string;
+      tableName: string;
+      fields: FieldDefinition[];
+      row: Record<string, unknown>;
+      locales: readonly (string | null)[];
+    }
+  ): Promise<ReadonlyMap<string | null, Record<string, unknown>>> {
+    const [first] = args.locales;
+    const stored = await this.storedDocumentsOnTx(tx, {
+      row: args.row,
+      collectionName: args.slug,
+      entryId: args.id,
+      tableName: args.tableName,
+      fields: args.fields,
+      manyToManyFields: manyToManyFieldsOf(args.fields),
+      localizedUpdate:
+        first === null || first === undefined
+          ? null
+          : await this.splitLocalizedWriteData(
+              args.slug,
+              {},
+              first,
+              false,
+              tx.getDrizzle()
+            ),
+      locales: args.locales.map(locale => locale ?? undefined),
+    });
+    return new Map(
+      args.locales.map((locale, index) => [locale, stored[index].document])
+    );
+  }
+
+  /**
+   * What the restore write records of an entry once its rows and versions are
+   * written, recorded here and nowhere else: the media items it uses, its
+   * history, and its webhook and status events. For an entry new to the
+   * collection, what a create records, without the version a create
+   * captures; for one it wrote over, what a save records: a save in its
+   * history for each version the run recorded, an update event naming the
+   * document it replaced, and its status move. No hook runs here.
+   *
+   * Held for the run: its webhook events reach no outbox while the run holds
+   * the write (`holdingFor`), and the in-process `collection.<slug>.*`
+   * announcement a save makes at commit is not made. The run announces
+   * `data.imported` once, at its end, in their place.
+   *
+   * The event document is the default language's, its status that
+   * language's own where each language keeps one, as a create in that
+   * language records it.
+   */
+  private async recordRestoredEvents(
+    tx: TransactionContext,
+    args: {
+      slug: string;
+      id: string;
+      collection: unknown;
+      fields: FieldDefinition[];
+      tableName: string;
+      documents: readonly RestoredDocument[];
+      written: RestoredRows;
+      /** The entry as the collection held it, by language; null for one new to it. */
+      previous: ReadonlyMap<string | null, Record<string, unknown>> | null;
+      runVersions: readonly RunVersion[];
+      person: UserContext;
+    }
+  ): Promise<void> {
+    const locale = args.documents[0]?.locale ?? null;
+    const entry = restoredEventRow(args.written, args.documents[0]);
+    if (args.previous === null) {
+      await this.recordCreateSideEffects(tx, {
+        collectionName: args.slug,
+        tableName: args.tableName,
+        entry,
+        collection: args.collection,
+        fields: args.fields,
+        manyToManyFields: manyToManyFieldsOf(args.fields),
+        // Written already, with the entry's other rows.
+        manyToManyData: {},
+        user: args.person,
+        ...(locale === null ? {} : { localeTag: locale }),
+        captureVersion: false,
+      });
+      return;
+    }
+    await this.recordOverwriteSideEffects(tx, {
+      ...args,
+      previous: args.previous,
+    });
+  }
+
+  /**
+   * {@link recordRestoredEvents} for an entry the restore wrote over: what a
+   * save of it records. Its media use; a save in its history for each version
+   * the run recorded, which withdraws an approval of a part it changed; an
+   * update event in the default language naming the document replaced; and
+   * each restored language's status move, tagged with that language.
+   */
+  private async recordOverwriteSideEffects(
+    tx: TransactionContext,
+    args: {
+      slug: string;
+      id: string;
+      collection: unknown;
+      fields: FieldDefinition[];
+      tableName: string;
+      documents: readonly RestoredDocument[];
+      written: RestoredRows;
+      previous: ReadonlyMap<string | null, Record<string, unknown>>;
+      runVersions: readonly RunVersion[];
+      person: UserContext;
+    }
+  ): Promise<void> {
+    const { slug, id, person } = args;
+    await this.recordEntryMediaUsage(tx, {
+      collectionName: slug,
+      entryId: id,
+      tableName: args.tableName,
+      fields: args.fields,
+    });
+    const actor = actorForWrite(undefined, person);
+    for (const version of args.runVersions) {
+      await this.recordSaveHistory(
+        tx,
+        slug,
+        id,
+        {
+          actor,
+          personName: person.name ?? null,
+          locale: version.locale,
+          toState: version.status,
+          versionNo: version.versionNo,
+        },
+        this.translatedFieldsOf(args.collection, args.fields)
+      );
+    }
+    const eventFields = await this.webhookFieldTree(
+      args.fields,
+      tx.getDrizzle()
+    );
+    const moves = await this.restoredLanguageMoves(tx, args);
+    const [first] = moves;
+    await recordMutationEvent(tx, {
+      type: "entry.updated",
+      resource: {
+        kind: "entry",
+        collection: slug,
+        id,
+        ...(first?.locale ? { locale: first.locale } : {}),
+      },
+      data: first?.document ?? {},
+      previous: first?.previous ?? null,
+      fields: eventFields,
+      actor,
+    });
+    if ((args.collection as { status?: boolean }).status === true) {
+      // The path a Single's restore records its moves by too, each kind
+      // recording them as a save of it does.
+      await recordRestoredStatusMoves(moves, args.runVersions, {
+        events: move =>
+          this.recordStatusEvents(tx, {
+            collection: slug,
+            id,
+            ...(move.locale === null ? {} : { locale: move.locale }),
+            from: move.from,
+            to: move.to,
+            isCreate: false,
+            data: move.document,
+            previous: move.previous,
+            fields: eventFields,
+            actor,
+          }),
+        history: (move, versionNo) =>
+          this.recordTransitionHistory(
+            tx,
+            slug,
+            id,
+            { actor, personName: person.name ?? null, versionNo },
+            [{ locale: move.locale ?? undefined, from: move.from, to: move.to }]
+          ),
+      });
+    }
+  }
+
+  /**
+   * Each restored language of an entry the restore wrote over, the default
+   * language's first: its document as written, read in the event shape; the
+   * document the entry held in it; and the status it moved from and to, that
+   * language's own where its row keeps one.
+   */
+  private async restoredLanguageMoves(
+    tx: TransactionContext,
+    args: {
+      slug: string;
+      id: string;
+      fields: FieldDefinition[];
+      tableName: string;
+      documents: readonly RestoredDocument[];
+      written: RestoredRows;
+      previous: ReadonlyMap<string | null, Record<string, unknown>>;
+    }
+  ): Promise<RestoredLanguageMove[]> {
+    const reach = await this.passwordReach(args.fields, tx.getDrizzle());
+    const moves: RestoredLanguageMove[] = [];
+    for (const restored of args.documents) {
+      const row = restoredEventRow(args.written, restored);
+      // Its field groups read in that language, as its version reads them.
+      let relations: Awaited<
+        ReturnType<CollectionMutationService["buildFullSnapshotRelations"]>
+      >;
+      try {
+        relations = await this.buildFullSnapshotRelations(
+          tx,
+          args.id,
+          args.slug,
+          args.tableName,
+          args.fields,
+          manyToManyFieldsOf(args.fields),
+          restored.locale ?? undefined
+        );
+      } catch (error: unknown) {
+        throw markWriteIntegrityFailure(error);
+      }
+      const document = assembleDocument({
+        parentRow: this.readShapeEventDocument(
+          row,
+          args.fields,
+          args.tableName,
+          reach
+        ),
+        components: relations.components,
+        manyToMany: relations.manyToMany,
+      });
+      moves.push(
+        restoredLanguageMove(
+          restored.locale,
+          document,
+          args.previous.get(restored.locale) ?? null,
+          // The status as written, off the row the document is read from.
+          row
+        )
+      );
+    }
+    return moves;
+  }
+
+  /**
+   * The versions that name the run, one in each language of the entry, since
+   * a version's snapshot holds one language: each made by the person the run
+   * is for and marked with the run. Recorded for an entry the restore wrote
+   * over, after every version it keeps, and for one new to the collection
+   * that came with no history (marked as imported). Where the collection
+   * keeps no history, none, as for a person's save.
+   */
+  private async recordRunVersions(
+    tx: TransactionContext,
+    args: {
+      slug: string;
+      id: string;
+      collection: unknown;
+      fields: FieldDefinition[];
+      tableName: string;
+      documents: readonly RestoredDocument[];
+      written: RestoredRows;
+      run: RestoreRun;
+    }
+  ): Promise<RunVersion[]> {
+    const versionsConfig = (args.collection as Record<string, unknown>)
+      .versions as ResolvedVersionsConfig | null | undefined;
+    if (!versionsConfig?.enabled) return [];
+    const reach = await this.passwordReach(args.fields, tx.getDrizzle());
+    const manyToManyFields = manyToManyFieldsOf(args.fields);
+    const recorded: RunVersion[] = [];
+    for (const document of args.documents) {
+      const locale = document.locale;
+      // The language's own status where its row keeps one, as a read of that
+      // language shows it; the entry's own otherwise.
+      const row = restoredEventRow(args.written, document);
+      const status = row.status;
+      const parentRow = this.readShapeEventDocument(
+        row,
+        args.fields,
+        args.tableName,
+        reach
+      );
+      const { components, manyToMany } = await this.buildFullSnapshotRelations(
+        tx,
+        args.id,
+        args.slug,
+        args.tableName,
+        args.fields,
+        manyToManyFields,
+        locale ?? undefined
+      );
+      try {
+        const { versionNo } = await captureInTx(tx, this.versionCapture, {
+          ref: {
+            scopeKind: "collection",
+            scopeSlug: args.slug,
+            entryId: args.id,
+          },
+          contentStatus: status,
+          parts: await this.snapshotPartsFor(
+            { parentRow, components, manyToMany },
+            args.fields,
+            tx
+          ),
+          createdBy: args.run.person.id,
+          importRunId: args.run.runId,
+          locale,
+          changedParts: partsCreated(locale),
+          // No retention here: each language's version is kept, the first not
+          // pruned by the next, and none the entry held before is pruned by
+          // them. The next save prunes as it always does.
+          lifecycle: hasLifecycle(args.collection),
+        });
+        recorded.push({
+          locale,
+          versionNo,
+          status: typeof status === "string" ? status : null,
+        });
+      } catch (error: unknown) {
+        throw markWriteIntegrityFailure(error);
+      }
+    }
+    return recorded;
+  }
+
+  /**
+   * The values of a restored entry's documents a person's write would change
+   * in silence (see `restoreEntryOnTx`), each judged in its own language, as a
+   * person's write in it judges its rules. For an entry new to the
+   * collection, as a create: its own rules, and those of the field groups it
+   * holds inline. For one it holds, as an update of what it holds
+   * (`restoreOverHeldIssues`), in each restored language and in each language
+   * it holds that the restore drops, whose translated values the write
+   * removes.
+   */
+  private async restoreAccessIssues(
+    tx: TransactionContext,
+    args: {
+      slug: string;
+      id: string;
+      /** The entry's own row as the collection holds it; undefined for one new to it. */
+      held: Record<string, unknown> | undefined;
+      companion: CompanionSchema | null;
+      tableName: string;
+      fields: FieldDefinition[];
+      documents: readonly RestoredDocument[];
+      person: UserContext;
+    }
+  ): Promise<RestoreIssue[]> {
+    const executor = tx.getDrizzle();
+    const reach = await this.passwordReach(args.fields, executor);
+    const hashPasswords = (data: Record<string, unknown>) =>
+      hashPasswordFieldValues(data, args.fields, reach);
+    const inLanguage = (
+      locale: string | null,
+      judge: () => Promise<RestoreIssue[]>
+    ) =>
+      withRuleLanguage(
+        writeLanguagesFor(this.localization, locale ?? undefined),
+        judge
+      );
+    const held = args.held;
+    if (held === undefined) {
+      const grants = this.callerGrants(args.person, undefined, executor);
+      const params = { user: args.person, overrideAccess: false };
+      const passes: SilentPasses = {
+        hashPasswords,
+        applyFieldAccess: async data => {
+          await this.applyCreateFieldRules(
+            { ...params, collectionName: args.slug },
+            data,
+            grants
+          );
+          await this.judgeInlineFieldGroups({
+            data,
+            fields: args.fields,
+            params,
+            executor,
+            grants,
+          });
+        },
+      };
+      const issues: RestoreIssue[] = [];
+      for (const document of args.documents) {
+        issues.push(
+          ...(await inLanguage(document.locale, () =>
+            silentChangeIssues(
+              document.values,
+              document.locale,
+              passes,
+              "entry"
+            )
+          ))
+        );
+      }
+      return issues;
+    }
+    // The held entry read as it stands now, under locks (`lockingReads`):
+    // what its rows, translations, field groups and links hold is what the
+    // write removes and replaces.
+    const read = lockingReads(tx, this.dialect);
+    const over = {
+      ...args,
+      held,
+      hashPasswords,
+      // Its field groups' instance shapes: what a dropped language loses of
+      // each instance (`droppedLanguageValues`).
+      instanceShapes: await fieldGroupShapes(args.fields, executor),
+    };
+    const issues: RestoreIssue[] = [];
+    for (const document of args.documents) {
+      issues.push(
+        ...(await inLanguage(document.locale, () =>
+          this.restoreOverHeldIssues(read, {
+            ...over,
+            locale: document.locale,
+            values: document.values,
+            removable: fieldNamesOf(args.fields),
+          })
+        ))
+      );
+    }
+    // Each language the site keeps that the restore drops, whose translated
+    // values the write removes: those the translation table keeps, and those
+    // its field groups keep per instance (`droppedLanguageValues`).
+    const { locales: dropped, translated } = droppedLanguages(
+      this.localization?.locales,
+      args.documents,
+      args.companion
+    );
+    for (const locale of dropped) {
+      issues.push(
+        ...(await inLanguage(locale, () =>
+          this.restoreOverHeldIssues(read, {
+            ...over,
+            locale,
+            values: "dropped",
+            removable: translated,
+          })
+        ))
+      );
+    }
+    return issues;
+  }
+
+  /**
+   * {@link restoreAccessIssues} for one language of an entry the collection
+   * holds: the given values, each of `removable` the entry holds and the
+   * given values lack judged as removed (`silentChangeIssues`), by the update's
+   * own pass (`keepDeniedFieldsAtStored`): the entry's rules and its field
+   * groups', inline and in their own tables, with every denied value inside a
+   * container kept as the entry holds it. What it keeps or puts back is
+   * refused by name.
+   */
+  private async restoreOverHeldIssues(
+    tx: TransactionContext,
+    args: {
+      slug: string;
+      id: string;
+      held: Record<string, unknown>;
+      tableName: string;
+      fields: FieldDefinition[];
+      person: UserContext;
+      locale: string | null;
+      /** The given values, or a language the restore drops (`droppedLanguageValues`). */
+      values: Record<string, unknown> | "dropped";
+      /** The fields whose held values the restore removes where it is not given them. */
+      removable: readonly string[];
+      hashPasswords: (data: Record<string, unknown>) => Promise<void>;
+      /** Its field groups' instance shapes, by field (`fieldGroupShapes`). */
+      instanceShapes: ReadonlyMap<string, SharedStructureShape>;
+    }
+  ): Promise<RestoreIssue[]> {
+    const executor = tx.getDrizzle();
+    const locale = args.locale ?? undefined;
+    const params = { user: args.person, overrideAccess: false, locale };
+    // The entry in this language as an update's field rules are judged
+    // against it, and with its field groups' instances, which the refusals
+    // are compared with.
+    const stored = await this.storedForCarryForward({
+      row: args.held,
+      fields: args.fields,
+      tableName: args.tableName,
+      collectionName: args.slug,
+      entryId: args.id,
+      locale,
+      tx,
+      overrideAccess: false,
+    });
+    const grants = this.callerGrants(args.person, undefined, executor);
+    const access = { ...this.fieldGroupAccess(params), grants };
+    const withGroups = {
+      ...(await this.storedFieldGroupsInLanguages({
+        stored,
+        tableName: args.tableName,
+        fields: args.fields,
+        access,
+        executor,
+      }).read(locale)),
+      // Its many-to-many links, kept in a table of their own, which the
+      // write replaces with the given ones: what it removes of them is
+      // judged as any removal is.
+      ...(await this.heldManyToMany(
+        tx,
+        args.slug,
+        args.id,
+        args.fields,
+        args.values === "dropped" ? {} : args.values
+      )),
+    };
+    const schemas = await resolveComponentSchemas(
+      args.fields as unknown as FieldConfig[],
+      executor
+    );
+    const values =
+      args.values === "dropped"
+        ? droppedLanguageValues(withGroups, args.instanceShapes)
+        : args.values;
+    return silentChangeIssues(
+      values,
+      args.locale,
+      {
+        hashPasswords: args.hashPasswords,
+        applyFieldAccess: async data => {
+          await this.keepDeniedFieldsAtStored({
+            data,
+            storedId: args.id,
+            collectionName: args.slug,
+            stored,
+            tableName: args.tableName,
+            fields: args.fields,
+            params,
+            executor,
+            tx,
+          });
+          // And its field groups' instances, as their own writes judge an
+          // update of an instance the entry holds.
+          await keepDeniedInstanceValuesAtHeld({
+            data,
+            held: withGroups,
+            fields: args.fields as unknown as FieldConfig[],
+            schemas,
+            access,
+          });
+        },
+      },
+      "entry",
+      {
+        held: withGroups,
+        removals: {
+          fieldNames: args.removable,
+          wholes: new Set(
+            directComponentFields(args.fields).map(field => field.name)
+          ),
+        },
+      }
+    );
+  }
+
+  /**
+   * The base of each working draft a restore brought (`recordSharedBase`):
+   * the live document it now sits over, as a draft begun over it records its
+   * base, so its publish judges the shared values against what is live
+   * rather than against a base the restore replaced. Recorded once the run's
+   * versions are, so the version naming the restored document is the one it
+   * pins. Only a collection with languages has values another language
+   * shares.
+   */
+  private async recordRestoredDraftBases(
+    tx: TransactionContext,
+    args: {
+      collection: unknown;
+      slug: string;
+      id: string;
+      tableName: string;
+      fields: FieldDefinition[];
+      drafts: RestoredEntry["workingDrafts"];
+    }
+  ): Promise<void> {
+    if ((args.collection as { localized?: boolean }).localized !== true) {
+      return;
+    }
+    const locales = [...new Set((args.drafts ?? []).map(d => d.locale))];
+    if (locales.length === 0) return;
+    const row = await tx.selectOne<Record<string, unknown>>(args.tableName, {
+      where: this.whereEq("id", args.id),
+    });
+    if (!row) return;
+    const main = this.deserializeJsonFieldsForSnapshot(
+      convertTimestampsToCamelCase({ ...row }),
+      args.fields
+    );
+    const ref = {
+      scopeKind: "collection" as const,
+      scopeSlug: args.slug,
+      entryId: args.id,
+    };
+    for (const locale of locales) {
+      const { live, shared, views } = await this.liveSharedDocument(tx, {
+        collectionName: args.slug,
+        entryId: args.id,
+        tableName: args.tableName,
+        fields: args.fields,
+        main,
+        locale,
+      });
+      await recordSharedBase(tx, { ref, locale, shared, live, views });
+    }
+  }
+
+  /**
+   * The many-to-many links an entry holds, by field: the ids each of its
+   * junction tables holds, read on the transaction. A junction keeps no
+   * order (`asIdSet`), so where `given` names the same links in another
+   * order, they are the ones it holds, in the order given.
+   */
+  private async heldManyToMany(
+    tx: TransactionContext,
+    slug: string,
+    id: string,
+    fields: FieldDefinition[],
+    given: Record<string, unknown>
+  ): Promise<Record<string, unknown>> {
+    const executor = tx.getDrizzle<RelationshipDbExecutor>();
+    const held: Record<string, unknown> = {};
+    for (const field of manyToManyFieldsOf(fields)) {
+      // As they stand now, under a lock: what a restore removes is judged
+      // against the links it would delete.
+      const ids = await this.relationshipService.fetchManyToManyTargetIds(
+        slug,
+        id,
+        field,
+        executor,
+        { forUpdate: true }
+      );
+      const named = given[field.name];
+      held[field.name] = isDeepStrictEqual(asIdSet(named), asIdSet(ids))
+        ? named
+        : ids;
+    }
+    return held;
+  }
+
+  /**
+   * What a person's create in each of a restored entry's languages would
+   * refuse of its values: the collection's validation and its field groups'
+   * own pass, each judged in that language.
+   */
+  private async restoreIssues(
+    tx: TransactionContext,
+    args: {
+      slug: string;
+      id: string;
+      fields: FieldDefinition[];
+      tableName: string;
+      companion: CompanionSchema | null;
+      documents: readonly RestoredDocument[];
+      person: UserContext;
+    }
+  ): Promise<RestoreIssue[]> {
+    const issues: RestoreIssue[] = [];
+    for (const document of args.documents) {
+      issues.push(
+        ...(await withRuleLanguage(
+          writeLanguagesFor(this.localization, document.locale ?? undefined),
+          () => this.restoredValueIssues(tx, args, document)
+        ))
+      );
+    }
+    return issues;
+  }
+
+  /** {@link restoreIssues} for one language of the entry. */
+  private async restoredValueIssues(
+    tx: TransactionContext,
+    args: {
+      slug: string;
+      id: string;
+      fields: FieldDefinition[];
+      tableName: string;
+      companion: CompanionSchema | null;
+      person: UserContext;
+    },
+    document: RestoredDocument
+  ): Promise<RestoreIssue[]> {
+    const locale = document.locale;
+    {
+      const localeCtx =
+        locale === null
+          ? undefined
+          : await this.publishLanguageContext({
+              collectionName: args.slug,
+              locale,
+              fields: args.fields,
+              tx,
+              companion: args.companion,
+            });
+      const found = await this.entryIssues({
+        data: detachData(document.values),
+        fields: args.fields,
+        collectionName: args.slug,
+        mode: "create",
+        user: args.person,
+        reader: { user: args.person },
+        id: args.id,
+        tx,
+        ...(locale === null
+          ? {}
+          : { writeLocale: locale, readLocale: locale, localeCtx }),
+      });
+      return [
+        ...found.map(issue => ({
+          path: issue.path,
+          code: issue.code,
+          message: issue.message,
+          locale,
+        })),
+        ...(await this.restoredFieldGroupIssues(tx, args, document)),
+      ];
+    }
+  }
+
+  /**
+   * What the field groups' own pass refuses of one restored language: the
+   * pass their write runs, asked to write nothing.
+   */
+  private async restoredFieldGroupIssues(
+    tx: TransactionContext,
+    args: {
+      slug: string;
+      id: string;
+      fields: FieldDefinition[];
+      tableName: string;
+      person: UserContext;
+    },
+    document: RestoredDocument
+  ): Promise<RestoreIssue[]> {
+    if (!this.fieldGroupDataService) return [];
+    const values = detachData(document.values);
+    const groups = this.extractComponentFieldData(values, args.fields);
+    if (Object.keys(groups).length === 0) return [];
+    const locale = document.locale ?? undefined;
+    try {
+      await this.fieldGroupDataService.validateComponentDataInTransaction(tx, {
+        parentId: args.id,
+        parentTable: args.tableName,
+        fields: args.fields as unknown as FieldConfig[],
+        data: groups,
+        locale,
+        req: { user: args.person },
+        access: this.fieldGroupAccess({
+          user: args.person,
+          overrideAccess: false,
+        }),
+        write: this.validationWrite(args.slug, args.id, tx, locale, values),
+        // Judged as the restore's write stores them: as given, or refused.
+        exact: true,
+      });
+      return [];
+    } catch (error: unknown) {
+      return restoreIssuesOf(error, document.locale);
+    }
+  }
+
+  /**
+   * The rows of a restored entry that has passed every check: its own row,
+   * its row in each language, its field groups in each language and its
+   * many-to-many links, each value shaped by the steps a person's create
+   * shapes it with, and every system column as given. An entry the
+   * collection holds is written over in place (`clearRestoreTarget`), so what
+   * points at it keeps pointing at it.
+   */
+  private async writeRestoredEntry(
+    tx: TransactionContext,
+    args: {
+      entry: RestoredEntry;
+      id: string;
+      /** Whether the collection holds the entry already. */
+      held: boolean;
+      /** Its counters as held, where it holds the entry. */
+      heldRevisions: HeldRevisions | undefined;
+      collection: unknown;
+      fields: FieldDefinition[];
+      tableName: string;
+      documents: readonly RestoredDocument[];
+      person: UserContext;
+    }
+  ): Promise<RestoredRows> {
+    const { entry, id, fields, tableName } = args;
+    const slug = entry.slug;
+    const executor = tx.getDrizzle<RelationshipDbExecutor>();
+    const [first, ...others] = args.documents;
+    const data = detachData(first.values);
+    const { manyToManyFields, manyToManyData, componentFieldData } =
+      await this.prepareCreateWritePayload(data, fields, executor);
+    this.serializeJsonFieldValues(data, fields);
+    this.serializeHasManyRelationships(data, fields);
+    coerceDateFieldsToDate(data, fields);
+    const row = restoredEntryRow(args, data);
+    const firstLanguage =
+      first.locale === null
+        ? null
+        : await this.splitLocalizedWriteData(
+            slug,
+            row,
+            first.locale,
+            true,
+            executor
+          );
+    if (args.held) {
+      await this.clearRestoreTarget(tx, {
+        ...args,
+        companionTableName: firstLanguage?.companionTableName ?? null,
+        manyToManyFields,
+      });
+    }
+    const stored = args.held
+      ? await this.overwriteRestoredRow(tx, { ...args, row })
+      : await tx.insert<Record<string, unknown>>(tableName, row, {
+          returning: "*",
+        });
+    const languageValues = new Map<string | null, Record<string, unknown>>([
+      [first.locale, firstLanguage?.localizedFieldValues ?? {}],
+    ]);
+    if (firstLanguage && first.language) {
+      await insertRestoredLanguageRow(
+        tx,
+        this.dialect,
+        firstLanguage,
+        id,
+        first.language,
+        args.heldRevisions
+      );
+    }
+    await this.saveRestoredFieldGroups(tx, {
+      slug,
+      id,
+      tableName,
+      fields,
+      data: componentFieldData,
+      values: first.values,
+      locale: first.locale,
+      person: args.person,
+    });
+    for (const field of manyToManyFields) {
+      await this.relationshipService.insertManyToManyRelations(
+        slug,
+        id,
+        field,
+        manyToManyData[field.name] ?? [],
+        executor
+      );
+    }
+    for (const document of others) {
+      languageValues.set(
+        document.locale,
+        await this.writeRestoredLanguage(tx, { ...args, document })
+      );
+    }
+    return { row: stored, languageValues };
+  }
+
+  /**
+   * Take out of an entry the restore writes over what the write puts back
+   * whole: its rows in each language the site keeps, its many-to-many links,
+   * and the instances of its field groups the restored entry does not hold,
+   * with the kept ones' rows in those languages. Its own row stays, and is
+   * written over (`overwriteRestoredRow`), as each kept instance's is; its
+   * versions stay too, and so does a row in a language the site no longer
+   * configures, its own or a kept instance's, which a restore neither writes
+   * nor removes.
+   */
+  private async clearRestoreTarget(
+    tx: TransactionContext,
+    args: {
+      entry: RestoredEntry;
+      id: string;
+      tableName: string;
+      fields: FieldDefinition[];
+      documents: readonly RestoredDocument[];
+      companionTableName: string | null;
+      manyToManyFields: FieldDefinition[];
+    }
+  ): Promise<void> {
+    const configured = (this.localization?.locales ?? []).map(
+      locale => locale.code
+    );
+    if (args.companionTableName !== null && configured.length > 0) {
+      await tx.delete(args.companionTableName, {
+        and: [
+          { column: COMPANION_PARENT_COLUMN, op: "=", value: args.id },
+          { column: COMPANION_LOCALE_COLUMN, op: "IN", value: configured },
+        ],
+      });
+    }
+    if (this.fieldGroupDataService) {
+      // Written over by instance id, as the row is in place, so a kept
+      // instance keeps its rows in a language the site no longer configures.
+      await this.fieldGroupDataService.clearRestoreTargetInTransaction(tx, {
+        parentId: args.id,
+        parentTable: args.tableName,
+        fields: args.fields as unknown as FieldConfig[],
+        documents: args.documents.map(document => document.values),
+      });
+    }
+    const executor = tx.getDrizzle<RelationshipDbExecutor>();
+    for (const field of args.manyToManyFields) {
+      await this.relationshipService.deleteManyToManyRelations(
+        args.entry.slug,
+        args.id,
+        field,
+        executor
+      );
+    }
+  }
+
+  /**
+   * An entry's own row written over with the restored one, in place. Every
+   * column a field keeps on the row that the restored entry gives no value
+   * for is emptied, so the row holds what the entry held and nothing a later
+   * save wrote, as a row the restore inserted would.
+   */
+  private async overwriteRestoredRow(
+    tx: TransactionContext,
+    args: {
+      entry: RestoredEntry;
+      id: string;
+      fields: FieldDefinition[];
+      tableName: string;
+      row: Record<string, unknown>;
+    }
+  ): Promise<Record<string, unknown>> {
+    const table = await this.fileManager.loadDynamicSchema(
+      args.entry.slug,
+      tx.getDrizzle()
+    );
+    const declared = columnsDeclaredBy(args.fields);
+    const given = new Set(Object.keys(args.row).map(key => toSnakeCase(key)));
+    const emptied: Record<string, null> = {};
+    for (const column of Object.values<{ name: string }>(getColumns(table))) {
+      if (declared.has(column.name) && !given.has(column.name)) {
+        emptied[column.name] = null;
+      }
+    }
+    const { id: _id, ...set } = args.row;
+    const [stored] = await tx.update<Record<string, unknown>>(
+      args.tableName,
+      { ...emptied, ...set },
+      this.whereEq("id", args.id),
+      { returning: "*" }
+    );
+    return stored;
+  }
+
+  /**
+   * One more language of a restored entry, after its default one: its row in
+   * that language and its field groups in it, from the language's document,
+   * whose shared values are on the entry's row already and whose field groups
+   * hold their shared fields beside the language's own.
+   */
+  private async writeRestoredLanguage(
+    tx: TransactionContext,
+    args: {
+      entry: RestoredEntry;
+      id: string;
+      fields: FieldDefinition[];
+      tableName: string;
+      document: RestoredDocument;
+      person: UserContext;
+      heldRevisions: HeldRevisions | undefined;
+    }
+  ): Promise<Record<string, unknown>> {
+    const { document, fields } = args;
+    const locale = document.locale;
+    if (locale === null || document.language === null) return {};
+    const executor = tx.getDrizzle();
+    const data = detachData(document.values);
+    const { componentFieldData } = await this.prepareCreateWritePayload(
+      data,
+      fields,
+      executor
+    );
+    this.serializeJsonFieldValues(data, fields);
+    this.serializeHasManyRelationships(data, fields);
+    coerceDateFieldsToDate(data, fields);
+    const language = await this.splitLocalizedWriteData(
+      args.entry.slug,
+      data,
+      locale,
+      false,
+      executor
+    );
+    if (language) {
+      await insertRestoredLanguageRow(
+        tx,
+        this.dialect,
+        language,
+        args.id,
+        document.language,
+        args.heldRevisions
+      );
+    }
+    await this.saveRestoredFieldGroups(tx, {
+      slug: args.entry.slug,
+      id: args.id,
+      tableName: args.tableName,
+      fields,
+      data: componentFieldData,
+      values: document.values,
+      locale,
+      person: args.person,
+    });
+    return language?.localizedFieldValues ?? {};
+  }
+
+  /**
+   * A restored entry's field groups in one language, written by the field
+   * groups' own write, as the person the run is for.
+   */
+  private async saveRestoredFieldGroups(
+    tx: TransactionContext,
+    args: {
+      slug: string;
+      id: string;
+      tableName: string;
+      fields: FieldDefinition[];
+      data: Record<string, unknown>;
+      values: Record<string, unknown>;
+      locale: string | null;
+      person: UserContext;
+    }
+  ): Promise<void> {
+    if (!this.fieldGroupDataService) return;
+    if (Object.keys(args.data).length === 0) return;
+    const locale = args.locale ?? undefined;
+    const fieldGroups = this.fieldGroupDataService;
+    try {
+      await withRuleLanguage(writeLanguagesFor(this.localization, locale), () =>
+        fieldGroups.saveComponentDataInTransaction(tx, {
+          parentId: args.id,
+          parentTable: args.tableName,
+          fields: args.fields as unknown as FieldConfig[],
+          data: args.data,
+          locale,
+          req: { user: args.person },
+          access: this.fieldGroupAccess({
+            user: args.person,
+            overrideAccess: false,
+          }),
+          write: this.validationWrite(
+            args.slug,
+            args.id,
+            tx,
+            locale,
+            args.values
+          ),
+          // Each instance stored as given, under the id it was given, in
+          // every language.
+          exact: true,
+        })
+      );
+    } catch (error: unknown) {
+      throw markWriteIntegrityFailure(error);
     }
   }
 

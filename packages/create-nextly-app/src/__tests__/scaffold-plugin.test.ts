@@ -25,6 +25,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { parse as parseYaml } from "yaml";
 
 import type { DatabaseConfig } from "../types";
 import { PLUGIN_NODE_ENGINES } from "../utils/plugin-node";
@@ -264,6 +265,8 @@ describe("scaffold --template plugin (D44/D45 smoke test)", () => {
       projectType: "plugin",
       targetDir: target,
       database: { type: "sqlite" } as unknown as DatabaseConfig,
+      // pnpm, which the workspace file below is written for.
+      packageManager: "pnpm",
       templateSource: {
         basePath: path.join(templatesRoot, "base"),
         templatePath: path.join(templatesRoot, "plugin"),
@@ -307,10 +310,19 @@ describe("scaffold --template plugin (D44/D45 smoke test)", () => {
     // on better-sqlite3 (the dev playground's native dep) with ERR_PNPM_IGNORED_BUILDS.
     expect(pkg.pnpm).toBeUndefined();
 
-    // The Node it promises is the one its build and test tools both run on,
-    // read from the installed tools so a bump that moves either fails here.
+    // The Node it promises is the one its build and test tools and the Nextly
+    // packages it installs all run on. The tools' ranges are read from the
+    // installed tools, so a bump that moves either fails here. The packages'
+    // range is this package's own: every published package declares the same
+    // one (scripts/release/workspace-metadata.test.mjs holds them equal), so
+    // raising it fails here too rather than letting a plugin promise a Node
+    // its own `nextly` install warns about.
     expect(pkg.engines.node).toBe(PLUGIN_NODE_ENGINES);
-    const tools = ["tsdown", "vitest"].map(enginesOf);
+    const tools = [
+      ...["tsdown", "vitest"].map(enginesOf),
+      (requireFromHere("../../package.json") as { engines: { node: string } })
+        .engines.node,
+    ];
     // Every version where a comparator starts, a patch either side of it,
     // and the start of every major in between: where the answer can change.
     const starts = [PLUGIN_NODE_ENGINES, ...tools]
@@ -334,9 +346,10 @@ describe("scaffold --template plugin (D44/D45 smoke test)", () => {
         satisfiesRange(version, PLUGIN_NODE_ENGINES) !==
         tools.every(range => satisfiesRange(version, range))
     );
-    expect(disagreements, `tsdown: ${tools[0]}; vitest: ${tools[1]}`).toEqual(
-      []
-    );
+    expect(
+      disagreements,
+      `tsdown: ${tools[0]}; vitest: ${tools[1]}; Nextly packages: ${tools[2]}`
+    ).toEqual([]);
     // The Vite it needs is Vitest's peer, which Yarn does not install on its
     // own. Read from the installed Vitest, so a Vitest upgrade that moves it
     // fails here rather than in a plugin author's first `yarn test`.
@@ -349,6 +362,39 @@ describe("scaffold --template plugin (D44/D45 smoke test)", () => {
         .split("||")
         .map(range => range.trim())
     ).toContain(`^${viteMajor}.0.0`);
+    // Nor a Vite below the floor this repository's override holds it to.
+    // That floor is a security fix (pnpm-workspace.yaml names the advisory),
+    // and an override reaches only this repository's lockfile: a scaffolded
+    // range that still admits the release before it hands a plugin author the
+    // advisory the override keeps out of here.
+    const repoOverrides = (
+      parseYaml(
+        await readFile(
+          path.resolve(here, "../../../../pnpm-workspace.yaml"),
+          "utf-8"
+        )
+      ) as { overrides: Record<string, string> }
+    ).overrides;
+    const [floorMajor = 0, floorMinor = 0, floorPatch = 0] = (
+      /^\^(\d+)\.(\d+)\.(\d+)$/.exec(repoOverrides.vite) ?? []
+    )
+      .slice(1)
+      .map(Number);
+    expect(floorMajor, `override: ${repoOverrides.vite}`).toBeGreaterThan(0);
+    const releaseBeforeFloor =
+      floorPatch > 0
+        ? `${floorMajor}.${floorMinor}.${floorPatch - 1}`
+        : `${floorMajor}.${Math.max(floorMinor - 1, 0)}.99`;
+    expect(
+      satisfiesRange(releaseBeforeFloor, pkg.devDependencies.vite),
+      `scaffold: ${pkg.devDependencies.vite}; override: ${repoOverrides.vite}`
+    ).toBe(false);
+    expect(
+      satisfiesRange(
+        `${floorMajor}.${floorMinor}.${floorPatch}`,
+        pkg.devDependencies.vite
+      )
+    ).toBe(true);
 
     /*
      * The scaffolded suite boots a real instance, so its budget is asserted

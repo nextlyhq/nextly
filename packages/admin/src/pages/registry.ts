@@ -96,6 +96,8 @@ const FieldGroupsPage = lazyRoute(
 );
 const DashboardPage = lazyRoute(() => import("./dashboard/index"));
 const AccountPage = lazyRoute(() => import("./dashboard/account/index"));
+const CliSignInPage = lazyRoute(() => import("./(auth)/cli-sign-in"));
+const CliSignInCodePage = lazyRoute(() => import("./(auth)/cli-sign-in-code"));
 const InboxPage = lazyRoute(() => import("./dashboard/inbox/index"));
 // Media's first page is asked for beside its code, rather than after it
 // arrives and the screen mounts.
@@ -179,6 +181,9 @@ const WorkflowDetailPage = lazyRoute(
 );
 const LanguagesPage = lazyRoute(
   () => import("./dashboard/settings/languages/index")
+);
+const EnvironmentsPage = lazyRoute(
+  () => import("./dashboard/settings/environments/index")
 );
 const SingleAPIPlaygroundPage = lazyRoute(
   () => import("./dashboard/singles/[slug]/api")
@@ -361,6 +366,22 @@ export const routeConfig: Record<string, RouteConfig> = {
   [ROUTES.ACCOUNT]: {
     component: AccountPage,
     screenName: "Account settings",
+    type: "private",
+    section: NO_RAIL_SECTION,
+  },
+  // Approving a command line's sign-in (experimental). Signed-in pages, so a
+  // signed-out visitor signs in and returns here with the same request or
+  // code (a public page is never returned to); no permission of their own,
+  // since a person approves only a sign-in as themselves; on no rail item.
+  [ROUTES.CLI_SIGN_IN]: {
+    component: CliSignInPage,
+    screenName: "Sign in a command line",
+    type: "private",
+    section: NO_RAIL_SECTION,
+  },
+  [ROUTES.CLI_SIGN_IN_CODE]: {
+    component: CliSignInCodePage,
+    screenName: "Sign in a command line",
     type: "private",
     section: NO_RAIL_SECTION,
   },
@@ -901,6 +922,15 @@ export const routeConfig: Record<string, RouteConfig> = {
     screenName: settingsScreen(ROUTES.SETTINGS_WORKFLOWS),
     type: "private",
     requiredPermission: [...WORKFLOW_SETTINGS_READ],
+    section: overridableBy("settings"),
+  },
+  // Read by whoever may read settings, as its route is; what each reader may
+  // change is decided on the page.
+  [ROUTES.SETTINGS_ENVIRONMENTS]: {
+    component: EnvironmentsPage,
+    screenName: settingsScreen(ROUTES.SETTINGS_ENVIRONMENTS),
+    type: "private",
+    requiredPermission: READ_SETTINGS,
     section: overridableBy("settings"),
   },
   // Read by whoever may read settings, as the languages route is; changing

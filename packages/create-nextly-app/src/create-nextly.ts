@@ -95,7 +95,15 @@ import {
 import { emptyDirectory, isDirectoryNotEmpty } from "./utils/fs";
 import { scriptRunner } from "./utils/package-manager-commands";
 import { pluginNodeRefusal } from "./utils/plugin-node";
-import { copyTemplate, resolveTemplatePath } from "./utils/template";
+import {
+  NATIVE_BUILD_DEPENDENCIES,
+  copyTemplate,
+  resolveTemplatePath,
+} from "./utils/template";
+import {
+  findEnclosingWorkspace,
+  workspaceJoinMessage,
+} from "./utils/workspace";
 
 /**
  * Pick a safe project name when the user has chosen "install in cwd".
@@ -179,6 +187,9 @@ function withPlanAnswers(options: CreateNextlyOptions): CreateNextlyOptions {
     projectType:
       options.projectType ?? (answers.start && projectTypeFor(answers.start)),
     database: options.database ?? (answers.db && databaseTypeFor(answers.db)),
+    // Read for a new project and an existing app alike: either installs what
+    // the host needs.
+    host: options.host ?? answers.host,
     skills: options.skills ?? (answers.agents && answers.agents.length > 0),
   };
 }
@@ -221,6 +232,11 @@ export async function createNextly(
   // answers with "." or "./", so it has to be mutable.
   let installInCwd = options.installInCwd ?? false;
   let { cwd = process.cwd() } = options;
+  // Set when a new pnpm project lands inside another pnpm or package-manager
+  // workspace. Its own install is then skipped: it would run without the
+  // workspace's settings (its allowed native builds among them), and the
+  // workspace's own install from its root is what the person runs instead.
+  let joinsWorkspace = false;
 
   let isFreshProject = false;
   let projectName: string | undefined;
@@ -526,6 +542,8 @@ export async function createNextly(
           ? options.databaseUrl
           : undefined),
       skills: plan.agents.length > 0,
+      // A plugin is asked nothing about hosting; its plan has no host.
+      host: plan.start === "plugin" ? undefined : plan.host,
       packageManager:
         guidedResult.chosen.packageManager ?? options.packageManager,
       git: plan.git,
@@ -569,9 +587,9 @@ export async function createNextly(
     asked.start = projectType;
   }
 
-  // A plugin builds and tests on tools with a higher Node floor than the
-  // packages', so it is refused here, before anything is written, rather
-  // than scaffolded into a project whose first build fails.
+  // A plugin's Node floor is its build tools' and the Nextly packages' it
+  // installs, so a Node below it is refused here, before anything is
+  // written, rather than scaffolded into a project whose first build fails.
   if (projectType === "plugin") {
     const refusal = pluginNodeRefusal(process.versions.node);
     if (refusal) {
@@ -866,11 +884,32 @@ export async function createNextly(
         // case where the target was non-empty.
         allowExistingTarget,
         nextlySource: source,
+        // Decides the hosting packages the new project's package.json declares.
+        host: options.host,
       });
 
       if (!installInCwd) cwd = targetDir;
 
       s.stop("Project scaffolded");
+
+      // A pnpm project inside another workspace got no workspace file of its
+      // own (see copyTemplate), so the person is told how to join that one.
+      // A failure to look only loses the advice, never the scaffold.
+      if (scaffoldPackageManager === "pnpm") {
+        const enclosing = await findEnclosingWorkspace(targetDir).catch(
+          () => undefined
+        );
+        if (enclosing) {
+          joinsWorkspace = true;
+          p.log.info(
+            workspaceJoinMessage(
+              targetDir,
+              enclosing,
+              NATIVE_BUILD_DEPENDENCIES
+            )
+          );
+        }
+      }
     } catch (error) {
       s.stop("Scaffolding failed");
       // Roll back only when this CLI run created the target subdirectory
@@ -984,8 +1023,12 @@ export async function createNextly(
 
   // --- Install dependencies ---
 
-  if (skipInstall) {
-    p.log.warn("Skipping dependency installation (--skip-install)");
+  if (skipInstall || joinsWorkspace) {
+    p.log.warn(
+      skipInstall
+        ? "Skipping dependency installation (--skip-install)"
+        : "Skipping dependency installation: install from the workspace root, as above."
+    );
     // The person installs by hand next, so the version that launched this
     // is recorded for that install, as the installer records it otherwise.
     if (!isFreshProject) {
@@ -1012,7 +1055,9 @@ export async function createNextly(
         source,
         isFreshProject,
         projectType,
-        options.packageManager !== undefined
+        options.packageManager !== undefined,
+        // An existing app gets the hosting packages added here.
+        options.host
       );
       s.stop("Dependencies installed");
       // What the install changed in the project's own settings files, said
@@ -1072,11 +1117,13 @@ export async function createNextly(
         const envDatabase = databaseUrl
           ? { ...database, connectionUrl: databaseUrl }
           : database;
-        // With this install's usage-data lines, which stay out of git.
+        // With this install's usage-data lines, which stay out of git, and
+        // where the site runs, which decides the example file's site role.
         envResult = await generateEnv(
           cwd,
           envDatabase,
-          activeInstall()?.envLines()
+          activeInstall()?.envLines(),
+          options.host
         );
       }
       if (agentSkills.length > 0) {

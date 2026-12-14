@@ -20,7 +20,15 @@ import { createBlockResolver, pageStyleTrace } from "@nextlyhq/blocks-react";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import * as React from "react";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import type { EditorState } from "../../store/editor-state";
 import { styleControlsFor } from "../../styles/style-controls";
@@ -116,7 +124,8 @@ function styleOf(
     const toggle = screen.getByRole("button", {
       name: new RegExp(`^${name}(\\s?has changes)?$`),
     });
-    if (toggle.getAttribute("aria-expanded") !== "true") fireEvent.click(toggle);
+    if (toggle.getAttribute("aria-expanded") !== "true")
+      fireEvent.click(toggle);
   }
 }
 
@@ -198,8 +207,11 @@ describe("an Effects range", () => {
 
 /** A Letter spacing field holding `stored`, its writes collected. */
 function letterSpacing(stored?: string) {
-  const property = STYLE_CATALOG.find(each => each.property === "letterSpacing");
-  if (property === undefined) throw new Error("no letterSpacing in the catalog");
+  const property = STYLE_CATALOG.find(
+    each => each.property === "letterSpacing"
+  );
+  if (property === undefined)
+    throw new Error("no letterSpacing in the catalog");
   const [control] = styleControlsFor(property).controls;
   if (control === undefined) throw new Error("letterSpacing has no control");
   const onCommit = vi.fn((): CommitOutcome => "applied");
@@ -272,9 +284,14 @@ describe("the source tag in an empty field's box", () => {
         : styleControlsFor(property).controls[0];
     if (control === undefined) throw new Error("fontSize has no control");
     return (
-      <InheritedValue.Provider value={stored === undefined ? "16px" : undefined}>
+      <InheritedValue.Provider
+        value={stored === undefined ? "16px" : undefined}
+      >
         <InheritedTag.Provider
-          value={{ tag: "Body · default text", full: "Comes from Default text: Body" }}
+          value={{
+            tag: "Body · default text",
+            full: "Comes from Default text: Body",
+          }}
         >
           <NumericField
             id="size"
@@ -319,4 +336,3 @@ describe("the source tag in an empty field's box", () => {
     expect(tagBox()).toBeNull();
   });
 });
-

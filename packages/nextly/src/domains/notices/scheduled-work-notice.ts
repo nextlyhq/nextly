@@ -32,6 +32,7 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { z } from "zod";
 
 import { container } from "../../di/container";
+import type { WidgetScope } from "../widgets/widget-scope";
 
 import { defineNoticeKind, type OperationalNoticeKind } from "./notice-kinds";
 
@@ -129,6 +130,34 @@ async function scheduledWorkNow(): Promise<"none" | "problem" | "unknown"> {
   return health.level === "none" ? "none" : "problem";
 }
 
+/** Whether scheduled work is running, kept in one Inbox read's shared work. */
+const ANSWER_IN_READ = "scheduled-work:answer";
+
+/**
+ * Whether the alert is fixed, for its open alerts' `subjects`, in one read
+ * of the Inbox: its check's answer when that found the problem standing, so
+ * the rule is read once in the read rather than again. Any other answer is
+ * read again now, after the open alerts' write times were read: an answer
+ * of "fixed" from before then may be older than an alert written since, and
+ * would close it. Without the read's shared work, read now.
+ */
+async function subjectsFixedIn(
+  subjects: readonly string[],
+  read: WidgetScope | undefined
+): Promise<ReadonlySet<string>> {
+  let readHere = read === undefined;
+  const found =
+    read === undefined
+      ? await scheduledWorkNow()
+      : await read.getOrCompute(ANSWER_IN_READ, () => {
+          readHere = true;
+          return scheduledWorkNow();
+        });
+  const answer =
+    found === "problem" || readHere ? found : await scheduledWorkNow();
+  return answer === "none" ? new Set(subjects) : new Set<string>();
+}
+
 export const SCHEDULED_WORK_NOTICE: OperationalNoticeKind<ScheduledWorkNoticeData> =
   defineNoticeKind<ScheduledWorkNoticeData>({
     key: "jobs.not-running",
@@ -152,11 +181,13 @@ export const SCHEDULED_WORK_NOTICE: OperationalNoticeKind<ScheduledWorkNoticeDat
     audience: { action: "manage", resource: "background-jobs" },
     // Fixed once scheduled work runs with nothing due left over. Without a
     // database to ask, none: an alert is never closed on a guess.
-    resolve: async ids =>
-      (await scheduledWorkNow()) === "none" ? new Set(ids) : new Set<string>(),
-    // A stopped runner cannot say so: only a read finds it.
-    check: async () => {
-      await scheduledWorkNow();
+    resolve: subjectsFixedIn,
+    // A stopped runner cannot say so: only a read finds it. Its answer is
+    // kept in the read's shared work, for the fixed-check that follows.
+    check: async read => {
+      await (read === undefined
+        ? scheduledWorkNow()
+        : read.getOrCompute(ANSWER_IN_READ, scheduledWorkNow));
     },
     // A count that moved is the same incident; late becoming critical is not.
     quietRepeat: (standing, next) => standing.level === next.level,

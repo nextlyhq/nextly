@@ -50,6 +50,11 @@ export interface AIServiceDeps {
   provider(): AIProvider | undefined;
   /** Whether the site's environment turns AI off. */
   turnedOff(): boolean;
+  /**
+   * The plugins the boot kept quiet while AI is turned off, by name, as it
+   * recorded them: read, never judged again here.
+   */
+  quietPlugins(): readonly string[];
   /** The registered tasks. */
   tasks(): readonly AITaskRef[];
   /** Whether the caller holds one permission, judged on the grant alone. */
@@ -174,7 +179,7 @@ function notConfiguredError(reason: AINotConfiguredReason): NextlyError {
     publicMessage:
       reason === "turned-off"
         ? `AI is turned off for this site, by ${AI_LOCK_VARIABLE}=${AI_LOCK_OFF} where it is deployed or ai: "${AI_LOCK_OFF}" in its Nextly config. Nothing in the admin turns it back on; AI's settings are kept.`
-        : "AI isn't set up on this site. Add @nextlyhq/ai to the plugins in your Nextly config.",
+        : "AI isn't set up on this site. Add @nextlyhq/plugin-ai to the plugins in your Nextly config.",
     logContext: { reason: `ai-${reason}` },
   });
 }
@@ -808,6 +813,12 @@ export function createAIService(deps: AIServiceDeps): AIService {
       return {
         configured: reason === undefined,
         ...(reason === undefined ? {} : { reason }),
+        // Only while AI is turned off: the plugins kept quiet for it, so the
+        // admin can leave their kept but unenforced permissions off the
+        // roles screen. Absent otherwise, as no plugin is quiet for AI then.
+        ...(reason === "turned-off"
+          ? { quietPlugins: [...deps.quietPlugins()] }
+          : {}),
         roles,
         permissions,
         tasks,

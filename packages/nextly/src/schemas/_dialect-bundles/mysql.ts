@@ -38,7 +38,9 @@ export {
 export { nextlyLimitStore } from "../limit-store/mysql";
 export { nextlyCacheTagExpiries } from "../cache-tag-expiries/mysql";
 export { nextlyCliCredentialsMysql as nextlyCliCredentials } from "../cli-credentials/mysql";
+export { nextlyCliSignInRequestsMysql as nextlyCliSignInRequests } from "../cli-sign-in-requests/mysql";
 export { nextlyDataRunsMysql as nextlyDataRuns } from "../data-runs/mysql";
+export { nextlyHeldWritesMysql as nextlyHeldWrites } from "../held-writes/mysql";
 export { nextlySpentChallenges } from "../spent-challenges/mysql";
 export { nextlySchemaOwners } from "../schema-owners/mysql";
 export { nextlyWidgetLayout } from "../widget-layout/mysql";
