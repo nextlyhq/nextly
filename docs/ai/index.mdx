@@ -83,7 +83,7 @@ Each provider reads its key from its usual environment variable:
 | `bedrock`           | `AWS_BEARER_TOKEN_BEDROCK`, or `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (and `AWS_SESSION_TOKEN` for temporary ones); `AWS_REGION` when you give a `baseURL` and no `region` |
 | `openai-compatible` | none, unless you name one with `apiKeyEnv`     |
 
-To read a key from another variable, name it with `apiKeyEnv`, for example `{ kind: "openai", apiKeyEnv: "OPENAI_KEY_FOR_SITE_A" }`. It can't be one of the site's own secrets (`NEXTLY_SECRET`, `NEXTLY_SECRET_PREVIOUS`, `DATABASE_URL`). If a provider's variable, usual or named, isn't set or is empty, the run is refused before any request: the provider never looks for a key anywhere else. Never write a key in the config.
+To read a key from another variable, name it with `apiKeyEnv`, for example `{ kind: "openai", apiKeyEnv: "OPENAI_KEY_FOR_SITE_A" }`. It can't be one of the site's own secrets (`NEXTLY_SECRET`, `NEXTLY_SECRET_PREVIOUS`, or the database's address in `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `POSTGRES_URL` or `POSTGRES_URL_NON_POOLING`). If a provider's variable, usual or named, isn't set or is empty, the run is refused before any request: the provider never looks for a key anywhere else. Never write a key in the config.
 
 ## Who may use AI
 

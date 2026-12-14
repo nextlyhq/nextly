@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { consoleLogger } from "../types";
 
+import { appDatabaseUrl, MISSING_DATABASE_URL_ADVICE } from "./database-url";
 import { DEFAULT_DIALECT, DIALECTS, dialectFromUrl } from "./stated-dialect";
 
 // Zod v4 schema for environment variables with conditional validation
@@ -28,7 +29,7 @@ export { dialectFromUrl };
  */
 function withResolvedDialect(raw: unknown): unknown {
   if (typeof raw !== "object" || raw === null) return raw;
-  const source = raw as Record<string, unknown>;
+  const source = withAppDatabaseUrl(raw as Record<string, unknown>);
   if (source.DB_DIALECT) return source;
   // An empty DB_DIALECT is unstated, so it must not reach the enum: leaving it
   // in place made `DB_DIALECT=""` with a URL implying nothing fail validation
@@ -37,6 +38,26 @@ function withResolvedDialect(raw: unknown): unknown {
   const { DB_DIALECT: _unstated, ...rest } = source;
   const implied = dialectFromUrl(source.DATABASE_URL);
   return implied ? { ...rest, DB_DIALECT: implied } : rest;
+}
+
+/**
+ * `source` with `DATABASE_URL` holding the app's database URL, by the one rule
+ * (`appDatabaseUrl`): `DATABASE_URL`, else `POSTGRES_URL`. Done before the
+ * dialect is resolved, so a project with only `POSTGRES_URL` is a PostgreSQL
+ * one, and every reader of `env.DATABASE_URL` gets the app's URL whichever
+ * variable named it.
+ */
+function withAppDatabaseUrl(
+  source: Record<string, unknown>
+): Record<string, unknown> {
+  const strings = Object.fromEntries(
+    Object.entries(source).filter(
+      (entry): entry is [string, string] => typeof entry[1] === "string"
+    )
+  );
+  const app = appDatabaseUrl(strings);
+  if (app === undefined || app.name === "DATABASE_URL") return source;
+  return { ...source, DATABASE_URL: app.url };
 }
 
 /**
@@ -232,15 +253,16 @@ const _envObject = z
       }
     }
 
-    // DATABASE_URL is required for PostgreSQL and MySQL, optional for SQLite
+    // DATABASE_URL is required for PostgreSQL and MySQL, optional for SQLite.
+    // It holds POSTGRES_URL's value here where only that is set
+    // (`withAppDatabaseUrl`), so the refusal names both.
     const dialect = val.DB_DIALECT;
     if (dialect !== "sqlite") {
-      // PostgreSQL and MySQL require DATABASE_URL
       if (!val.DATABASE_URL) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["DATABASE_URL"],
-          message: `DATABASE_URL is required for ${dialect} dialect.`,
+          message: `A database URL is required for the ${dialect} dialect. ${MISSING_DATABASE_URL_ADVICE}`,
         });
       }
     }

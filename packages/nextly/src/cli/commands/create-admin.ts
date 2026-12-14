@@ -96,6 +96,7 @@ import {
   superAdminRoleHeld,
 } from "../../domains/users/services/last-super-admin";
 import { NextlyError } from "../../errors/nextly-error";
+import { schemaDatabaseUrl } from "../../shared/lib/database-url";
 import {
   consoleLogger,
   type Logger as ServiceLogger,
@@ -932,12 +933,13 @@ function processIo(context: CommandContext): CreateAdminIo {
     database: () =>
       runDatabaseTarget() ??
       databaseTarget({
-        url: process.env.DATABASE_URL,
+        url: schemaDatabaseUrl(process.env)?.url,
         dialect: process.env.DB_DIALECT,
         env: process.env,
         folder: process.cwd(),
       }),
-    databaseUrl: process.env.DATABASE_URL,
+    // The URL the command connects with, as the run's line names it.
+    databaseUrl: schemaDatabaseUrl(process.env)?.url,
   };
 }
 

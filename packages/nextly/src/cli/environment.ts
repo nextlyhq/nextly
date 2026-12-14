@@ -37,6 +37,7 @@ import {
   settingsDisagreement,
   type DatabasePlace,
 } from "../shared/lib/database-place";
+import { schemaDatabaseUrl } from "../shared/lib/database-url";
 
 import {
   databaseTarget,
@@ -240,7 +241,8 @@ export function environmentFolder(): string | undefined {
 function runDatabase(): DatabaseTarget | undefined {
   if (!current) return undefined;
   decided ??= databaseTarget({
-    url: process.env.DATABASE_URL,
+    // The URL the run's commands connect with: the direct one where it is set.
+    url: schemaDatabaseUrl(process.env)?.url,
     dialect: process.env.DB_DIALECT,
     env: process.env,
     // Where the connection resolves a relative file: the folder the
@@ -292,7 +294,9 @@ export function runDatabaseReached(): Readonly<DatabaseTarget> | undefined {
 export function modeLine(): string | undefined {
   const database = runDatabase();
   if (!current || !database) return undefined;
-  const facts = `(${current.mode}; DATABASE_URL ${sourceOf(current, "DATABASE_URL")})`;
+  // The variable the URL came from, so a run over `DATABASE_URL_UNPOOLED` says so.
+  const name = schemaDatabaseUrl(process.env)?.name ?? "DATABASE_URL";
+  const facts = `(${current.mode}; ${name} ${sourceOf(current, name)})`;
   if (database.kind === "none") return `● no database ${facts}`;
   const where = databaseText(database);
   return database.place === "local"
@@ -313,7 +317,7 @@ export function modeLine(): string | undefined {
 export function runSettingsRefusal(): CliError | undefined {
   if (!current) return undefined;
   const disagreement = settingsDisagreement({
-    url: process.env.DATABASE_URL,
+    url: schemaDatabaseUrl(process.env)?.url,
     dialect: process.env.DB_DIALECT,
   });
   if (disagreement === undefined) return undefined;

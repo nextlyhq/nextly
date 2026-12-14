@@ -23,6 +23,7 @@ import { resolve } from "node:path";
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { Command } from "commander";
 
+import { schemaDatabaseUrl } from "../../shared/lib/database-url";
 import { databaseText, type DatabaseTarget } from "../database-target";
 import { readFurtherEnvironment } from "../environment";
 import { exitWithError, printCliError } from "../errors";
@@ -202,7 +203,7 @@ export async function runWhoami(
 function heldHere<T extends DatabaseTarget>(database: T): T {
   return {
     ...database,
-    place: heldOnThisMachine(database, process.env.DATABASE_URL)
+    place: heldOnThisMachine(database, schemaDatabaseUrl(process.env)?.url)
       ? "local"
       : "live",
   };
