@@ -367,8 +367,8 @@ export function offerAsTheLink(href: string): string {
 /** One verb per act; adding anything is "Add" (`EDITOR_WORDS`). */
 export const VERB_WORDS = {
   saveDraft: "Save draft",
-  addSavedSection: "Add a saved section",
-  browseAll: "Browse all blocks and saved sections →",
+  addSavedSection: "Add a section",
+  browseAll: "Browse all blocks and sections →",
 } as const;
 
 /** How much of a page a saved section is. "Section" means the Section block. */
@@ -657,6 +657,10 @@ export const MENU_WORDS = {
   closed: "Closed",
   open: "Open",
   noLinks: "No links",
+  // The style groups for the link to the page a visitor is on, and for the
+  // link to the part of the site that page is in.
+  currentLink: "Current link",
+  currentPageLink: "Current page link",
 } as const;
 
 /** "5 links", "1 link", "No links": how many links a Menu holds. */

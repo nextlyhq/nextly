@@ -35,7 +35,7 @@ export interface BindingsToFixCardData {
 const PLACE_LABEL: Readonly<Record<string, string>> = {
   pages: "Page",
   components: "Component",
-  patterns: "Saved section",
+  patterns: "Section",
   layouts: "Header & footer",
   entries: "Entry",
   singles: "Single",

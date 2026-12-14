@@ -5,7 +5,7 @@
  * the inspector's tabs, the Add panel, the Design panel — so a rename is one
  * edit and two surfaces cannot call one place by two names. The words are
  * the author's, not the code's: "Shared styles" rather than classes,
- * "Variables" rather than tokens, "Saved sections" rather than patterns.
+ * "Variables" rather than tokens, "Sections" rather than patterns.
  *
  * The words for what a variable gives the places using it are here too, by
  * kind, for the same reason, in US spelling: "color", and "size" rather than
@@ -34,7 +34,7 @@ export const EDITOR_WORDS = {
   siteText: "Default text",
   // The Text tab's named looks of text, which any block can wear.
   textStyles: "Text styles",
-  sections: "Saved sections",
+  sections: "Sections",
   content: "Content",
   style: "Style",
   advanced: "Advanced",
