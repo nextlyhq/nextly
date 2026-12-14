@@ -920,6 +920,8 @@ export function generateSqliteCoreTableStatements(): string[] {
       "backup_id" TEXT,
       "runs_in" TEXT NOT NULL,
       "runner_id" TEXT,
+      "runner_attempt" INTEGER,
+      "held_until" INTEGER,
       "cancel_requested_at" INTEGER,
       "no_runner_at" INTEGER,
       "error" TEXT,

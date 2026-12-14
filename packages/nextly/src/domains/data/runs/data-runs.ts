@@ -26,7 +26,7 @@ import { enqueueInTransaction } from "../../jobs/jobs-repository";
 import { DATA_RUN_JOB_SLUG } from "./data-run-job";
 import type { RunHeldEffects } from "./run-held-effects";
 import type { RunJson, RunKindRegistry } from "./run-kinds";
-import { assertRunMove, CANCEL_AT_ONCE_STATES } from "./run-states";
+import { assertRunMove } from "./run-states";
 import type {
   DataRunRow,
   RunsDatabase,
@@ -117,38 +117,55 @@ export class DataRuns {
   }
 
   /**
-   * Cancel a run. One with no step in flight (queued, paused, waiting for
-   * approval) stops now. A running one is asked, and its runner stops it at
-   * the end of the current step, keeping what was done.
+   * Cancel a run. The request is recorded first. Then, when no step can be
+   * in flight (it is queued, paused or waiting for approval with nobody
+   * holding it, or running with a holder that stopped for good), this call
+   * holds the run and stops it now: it ends what the run held, then marks it
+   * cancelled. Otherwise the runner holding it stops it at the end of its
+   * current step, keeping what was done.
+   *
+   * Holding it first is what keeps a runner that started the run a moment
+   * ago from having its step's effects let go under it: the hold is a
+   * compare-and-set the runner's start and this call cannot both win.
    */
   async cancel(id: string): Promise<DataRunRow> {
     const run = await this.read(id);
     assertRunMove(run.state, "cancelled");
     const now = this.now();
     await this.deps.repo.requestCancel(id, now);
-    if (CANCEL_AT_ONCE_STATES.includes(run.state)) {
+    const asked = await this.read(id);
+    const canceller = { runnerId: `cancel:${crypto.randomUUID()}`, attempt: 0 };
+    if (await this.deps.repo.holdToCancel(asked, canceller, now)) {
       await this.deps.heldEffects.endEarly(id);
-      // Fenced on the state read above: if a runner took the run up in the
-      // meantime, this matches nothing, and that runner sees the request at
-      // its next step instead.
-      await this.deps.repo.markCancelled(id, run.step, [run.state], now);
+      await this.deps.repo.markCancelled(id, asked.step, canceller, now);
     }
     return this.read(id);
   }
 
   /**
-   * Resume a paused or failed run from its stored position, or let one that
-   * waited for approval go on. A run for the jobs runner gets its next pass
-   * queued with it; a local run is taken up again by the CLI.
+   * Resume a paused or failed run from its stored position, let one that
+   * waited for approval go on, or take back one still marked running whose
+   * holder stopped for good (a CLI process that was killed, a pass whose job
+   * ran out of attempts). A run for the jobs runner gets its next pass queued
+   * with it; a local run is taken up again by the CLI.
    */
   async resume(id: string): Promise<DataRunRow> {
     const run = await this.read(id);
     assertRunMove(run.state, "queued");
     const now = this.now();
+    if (
+      run.state === "running" &&
+      (run.heldUntil === null || run.heldUntil >= now)
+    ) {
+      throw NextlyError.conflict({
+        reason: "state",
+        message:
+          "The data run is still running. Cancel it, or wait for it to stop.",
+        logContext: { runId: id },
+      });
+    }
     const moved = await this.deps.db.transaction(async tx => {
-      if (!(await this.deps.repo.requeue(tx, id, run.step, run.state, now))) {
-        return false;
-      }
+      if (!(await this.deps.repo.requeue(tx, run, now))) return false;
       if (run.runsIn === "jobs") await queuePass(tx, id, now);
       return true;
     });

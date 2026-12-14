@@ -17,17 +17,17 @@
  * The run's own record is read again after every step, so a cancel requested
  * from elsewhere (the admin, `nextly jobs cancel`) is seen at the next step.
  *
- * One runner at a time: taking a queued run up records the runner that holds
- * it (`runnerId`), every step's save and a failure are fenced on it, and a
- * running run held by another runner is left alone. So two passes never take
- * the same step, even where one was retried after queuing the other.
+ * One holder at a time (see the runs repository): the loop works only on a
+ * run it holds, coming to hold it by starting it, or, for a later attempt of
+ * the job that holds it, by taking it back. Every step's save and a failure
+ * are fenced on holding it, and a run another holder has is left alone.
  *
  * @module domains/data/runs/run-steps
  */
 
 import type { RunHeldEffects } from "./run-held-effects";
 import type { AnyRunKind, RunKindRegistry } from "./run-kinds";
-import type { DataRunRow, RunsRepository } from "./runs-repository";
+import type { DataRunRow, RunHolder, RunsRepository } from "./runs-repository";
 
 /** How long a step may take when the caller does not say. */
 const DEFAULT_STEP_BUDGET_MS = 5_000;
@@ -37,7 +37,13 @@ const DEFAULT_PASS_MARGIN_MS = 2_000;
 /** The store surface the loop needs. `RunsRepository` satisfies it. */
 export type RunsStore = Pick<
   RunsRepository,
-  "get" | "markRunning" | "commitStep" | "markCancelled" | "markFailed"
+  | "get"
+  | "start"
+  | "retake"
+  | "holdToCancel"
+  | "commitStep"
+  | "markCancelled"
+  | "markFailed"
 >;
 
 export interface RunStepsDeps {
@@ -50,10 +56,11 @@ export interface RunStepsDeps {
 export interface RunStepsInput {
   runId: string;
   /**
-   * Who takes the steps: the jobs runner's pass (its job id) or the CLI
-   * process. Only the runner that holds a running run takes its steps.
+   * Who takes the steps: one attempt of a jobs pass (its job id and
+   * attempt) or the CLI process. Only the holder of a running run takes its
+   * steps; see the runs repository.
    */
-  runnerId: string;
+  holder: RunHolder;
   /** When this pass must have returned; `null` for no limit (the CLI). */
   deadline: Date | null;
   /** The most a single step is given. */
@@ -90,6 +97,11 @@ export interface RunStepsResult {
   outcome: RunStepsOutcome;
   /** Steps this call saved. */
   steps: number;
+  /**
+   * With `no_kind`: whether this runner holds the run (a running run it
+   * took back), so the caller hands it on rather than just trying again.
+   */
+  held?: boolean;
 }
 
 export async function runSteps(
@@ -105,14 +117,16 @@ export async function runSteps(
   let steps = 0;
   let longestMs = 0;
   for (;;) {
-    if (run.cancelRequestedAt !== null) return cancel(deps, run, steps, now);
+    if (run.cancelRequestedAt !== null) {
+      return cancel(deps, run, input.holder, steps, now);
+    }
     if (run.state !== "running") return { outcome: "idle", steps };
 
     const startedAt = now();
     const stepDeadline = nextStepDeadline(input, startedAt, steps, longestMs);
     if (stepDeadline === null) return { outcome: "more", steps };
 
-    const ended = await takeStep(deps, kind, run, input.runnerId, {
+    const ended = await takeStep(deps, kind, run, input.holder, {
       stepDeadline,
       startedAt,
       now,
@@ -131,9 +145,11 @@ export async function runSteps(
 }
 
 /**
- * Read the run and its kind, and move a queued run to running, held by this
- * runner. Gives back the outcome instead when there is nothing for this
- * runner to do.
+ * Read the run and come to hold it: start a queued run, or take back a
+ * running one for a later attempt of the job that holds it. A cancel asked
+ * for is acted on here, before the kind is looked up, so a run whose kind no
+ * instance knows can still be cancelled. Gives back the outcome instead when
+ * there is nothing for this runner to do.
  */
 async function takeUp(
   deps: RunStepsDeps,
@@ -142,23 +158,60 @@ async function takeUp(
 ): Promise<{ run: DataRunRow; kind: AnyRunKind } | RunStepsResult> {
   const run = await deps.store.get(input.runId);
   if (run === null) return { outcome: "idle", steps: 0 };
-  // Another runner's: it takes the steps, cancel included.
-  if (run.state === "running" && run.runnerId !== input.runnerId) {
-    return { outcome: "lost", steps: 0 };
+  const me = input.holder;
+
+  if (run.state === "queued") {
+    // A stop asked for before it started: end it here, holding it to do so.
+    if (run.cancelRequestedAt !== null) {
+      if (!(await deps.store.holdToCancel(run, me, now()))) {
+        return { outcome: "lost", steps: 0 };
+      }
+      return cancel(deps, run, me, 0, now);
+    }
+    // Not recorded as the run failing: the kind exists, on instances newer
+    // than this one, and the caller tries again on one of them.
+    const kind = deps.kinds.get(run.kind);
+    if (kind === undefined) return { outcome: "no_kind", steps: 0 };
+    if (!(await deps.store.start(run, me, now()))) {
+      return { outcome: "lost", steps: 0 };
+    }
+    return { run: heldBy(run, me, "running"), kind };
   }
 
-  // Not recorded as the run failing: the kind exists, on instances newer
-  // than this one, and the caller tries again on one of them.
+  // Paused, waiting for approval, or over: nothing for a runner to do.
+  if (run.state !== "running") return { outcome: "idle", steps: 0 };
+
+  // Running: this runner's, a later attempt of the job that holds it, or
+  // another's (which takes its steps, cancel included).
+  if (run.runnerId !== me.runnerId) return { outcome: "lost", steps: 0 };
+  if (run.runnerAttempt !== me.attempt) {
+    if ((run.runnerAttempt ?? 0) > me.attempt) {
+      return { outcome: "lost", steps: 0 };
+    }
+    if (!(await deps.store.retake(run, me, now()))) {
+      return { outcome: "lost", steps: 0 };
+    }
+  }
+  const held = heldBy(run, me, "running");
+  if (held.cancelRequestedAt !== null) return cancel(deps, held, me, 0, now);
+
   const kind = deps.kinds.get(run.kind);
-  if (kind === undefined) return { outcome: "no_kind", steps: 0 };
+  if (kind === undefined) return { outcome: "no_kind", steps: 0, held: true };
+  return { run: held, kind };
+}
 
-  if (run.state !== "queued" || run.cancelRequestedAt !== null) {
-    return { run, kind };
-  }
-  if (!(await deps.store.markRunning(run, input.runnerId, now()))) {
-    return { outcome: "lost", steps: 0 };
-  }
-  return { run: { ...run, state: "running", runnerId: input.runnerId }, kind };
+/** The run as `holder` now holds it, in `state`. */
+function heldBy(
+  run: DataRunRow,
+  holder: RunHolder,
+  state: DataRunRow["state"]
+): DataRunRow {
+  return {
+    ...run,
+    state,
+    runnerId: holder.runnerId,
+    runnerAttempt: holder.attempt,
+  };
 }
 
 /**
@@ -193,7 +246,7 @@ async function takeStep(
   deps: RunStepsDeps,
   kind: AnyRunKind,
   run: DataRunRow,
-  runnerId: string,
+  holder: RunHolder,
   time: { stepDeadline: Date; startedAt: Date; now: () => Date }
 ): Promise<"failed" | "lost" | null> {
   const { now } = time;
@@ -209,7 +262,7 @@ async function takeStep(
     const committed = await deps.store.commitStep(
       run.id,
       run.step,
-      runnerId,
+      holder,
       {
         position: outcome.position,
         stage: outcome.stage,
@@ -230,7 +283,7 @@ async function takeStep(
     const failed = await deps.store.markFailed(
       run.id,
       run.step,
-      runnerId,
+      holder,
       message,
       now()
     );
@@ -239,14 +292,17 @@ async function takeStep(
 }
 
 /**
- * Stop a run a person asked to stop: release what it held for the work it
- * did, then mark it cancelled. In that order, so a run is never marked
- * cancelled with its effects still held; releasing is idempotent, so a pass
- * that dies between the two releases again next time and then marks it.
+ * Stop a run a person asked to stop, which `holder` holds, so no step of it
+ * can be in flight: release what it held for the work it did, then mark it
+ * cancelled. In that order, so a run is never marked cancelled with its
+ * effects still held; releasing is idempotent, so a holder that dies between
+ * the two leaves a hold that lapses, and the next one releases again and
+ * then marks it.
  */
 async function cancel(
   deps: RunStepsDeps,
   run: DataRunRow,
+  holder: RunHolder,
   steps: number,
   now: () => Date
 ): Promise<RunStepsResult> {
@@ -254,7 +310,7 @@ async function cancel(
   const marked = await deps.store.markCancelled(
     run.id,
     run.step,
-    ["queued", "running", "waiting_for_approval", "paused"],
+    holder,
     now()
   );
   return { outcome: marked ? "cancelled" : "lost", steps };

@@ -14,13 +14,13 @@
  *
  * ## One pass at a time
  *
- * The run records the pass that holds it (`runner_id`, the job's id). A pass
- * queues the next one and hands the run to it in ONE transaction, so either
- * both happen or neither does. A pass that queued its successor and then died
- * before its own job was marked done is run again by the jobs runner; it
- * finds the run held by the successor and leaves it. A pass that died before
- * that transaction committed queued nothing, and on its retry still holds
- * the run.
+ * A pass holds the run as its job's id and attempt (see the runs repository).
+ * A later attempt of the same job, which the jobs runner gives it only once
+ * the earlier one stopped holding the job, takes the run back. A pass queues
+ * the next one and hands the run to it in ONE transaction, so either both
+ * happen or neither does: a pass that queued its successor and then died
+ * before its own job was marked done is run again, finds the run held by the
+ * successor, and leaves it.
  *
  * @module domains/data/runs/data-run-job
  */
@@ -34,7 +34,11 @@ import { enqueueInTransaction } from "../../jobs/jobs-repository";
 import { NO_HELD_EFFECTS, type RunHeldEffects } from "./run-held-effects";
 import type { RunKindRegistry } from "./run-kinds";
 import { runSteps } from "./run-steps";
-import { RunsRepository, type RunsDatabase } from "./runs-repository";
+import {
+  RunsRepository,
+  type RunHolder,
+  type RunsDatabase,
+} from "./runs-repository";
 
 /** The job type every data run pass runs as. In core's reserved namespace. */
 export const DATA_RUN_JOB_SLUG = "nextly:data-run";
@@ -84,7 +88,7 @@ export function createDataRunJob(
         },
         {
           runId,
-          runnerId: context.jobId,
+          holder: { runnerId: context.jobId, attempt: context.attempt },
           deadline: context.deadline,
           stepBudgetMs: deps.stepBudgetMs,
           marginMs: deps.marginMs,
@@ -93,7 +97,7 @@ export function createDataRunJob(
       if (result.outcome === "more") {
         await queueNextPass(db, {
           runId,
-          from: context.jobId,
+          from: { runnerId: context.jobId, attempt: context.attempt },
           now,
           runAt: null,
         });
@@ -104,9 +108,13 @@ export function createDataRunJob(
         // pass at all. A queued run waiting this way is marked as having no
         // runner after a while, so one whose kind is gone for good shows.
         const later = new Date(now().getTime() + UNKNOWN_KIND_RETRY_MS);
+        // A queued run nobody holds just gets the later pass; a running one
+        // this pass took back is handed to it.
         await queueNextPass(db, {
           runId,
-          from: context.jobId,
+          from: result.held
+            ? { runnerId: context.jobId, attempt: context.attempt }
+            : null,
           now,
           runAt: later,
         });
@@ -116,13 +124,18 @@ export function createDataRunJob(
 }
 
 /**
- * Queue the run's next pass and hand the run to it, together. When the run
- * is no longer this pass's to hand on (another pass holds it, or it ended),
- * nothing is queued.
+ * Queue the run's next pass and, when this pass holds the run (`from`), hand
+ * the run to it, together. When the run is no longer this pass's to hand on
+ * (another holds it, or it ended), nothing is queued.
  */
 async function queueNextPass(
   db: RunsDatabase,
-  pass: { runId: string; from: string; now: () => Date; runAt: Date | null }
+  pass: {
+    runId: string;
+    from: RunHolder | null;
+    now: () => Date;
+    runAt: Date | null;
+  }
 ): Promise<void> {
   const repo = new RunsRepository(db);
   const at = pass.now();
@@ -141,6 +154,7 @@ async function queueNextPass(
         runAsUserId: null,
         now: at,
       });
+      if (pass.from === null) return;
       if (!(await repo.passOn(tx, pass.runId, pass.from, next.id, at))) {
         throw notOurs;
       }

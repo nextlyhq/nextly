@@ -17,7 +17,9 @@ import type { DataRunState } from "../../../schemas/data-runs/types";
  *
  * - A queued run starts running, or is paused or cancelled before it starts.
  * - A running run finishes (`done`), fails, is cancelled at the end of a
- *   step, pauses, or stops to wait for a person's approval.
+ *   step, pauses, or stops to wait for a person's approval. One whose holder
+ *   stopped for good (its hold lapsed) may be resumed (back to `queued`); the
+ *   repository allows that only once the hold has lapsed.
  * - Waiting for approval goes on (back to `queued`) once approved, or is
  *   cancelled.
  * - A paused run is resumed (back to `queued`) or cancelled.
@@ -27,7 +29,14 @@ import type { DataRunState } from "../../../schemas/data-runs/types";
 const DATA_RUN_MOVES: Readonly<Record<DataRunState, readonly DataRunState[]>> =
   {
     queued: ["running", "paused", "cancelled"],
-    running: ["done", "failed", "cancelled", "paused", "waiting_for_approval"],
+    running: [
+      "done",
+      "failed",
+      "cancelled",
+      "paused",
+      "waiting_for_approval",
+      "queued",
+    ],
     waiting_for_approval: ["queued", "cancelled"],
     paused: ["queued", "cancelled"],
     failed: ["queued"],

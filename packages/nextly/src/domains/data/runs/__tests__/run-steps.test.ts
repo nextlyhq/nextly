@@ -16,9 +16,12 @@ import {
   type RunStepContext,
 } from "../run-kinds";
 import { runSteps, type RunsStore } from "../run-steps";
-import type { DataRunRow, SavedStep } from "../runs-repository";
+import type { DataRunRow, RunHolder, SavedStep } from "../runs-repository";
 
 const START = Date.parse("2026-12-03T10:00:00.000Z");
+const HOLD_MS = 10 * 60_000;
+/** The holder every case runs as: attempt 1 of job runner-1. */
+const ME: RunHolder = { runnerId: "runner-1", attempt: 1 };
 
 function clock() {
   let at = START;
@@ -47,6 +50,8 @@ function row(overrides: Partial<DataRunRow> = {}): DataRunRow {
     backupId: null,
     runsIn: "jobs",
     runnerId: "runner-1",
+    runnerAttempt: 1,
+    heldUntil: new Date(START + HOLD_MS),
     cancelRequestedAt: null,
     noRunnerAt: null,
     error: null,
@@ -59,29 +64,58 @@ function row(overrides: Partial<DataRunRow> = {}): DataRunRow {
   };
 }
 
-/** An in-memory run record with the repository's fences. */
+/** An in-memory run record with the repository's fences and holds. */
 function memoryStore(initial: DataRunRow) {
   let current: DataRunRow = { ...initial };
   const saved: SavedStep[] = [];
   const fenced = (step: number, states: readonly DataRunState[]) =>
     current.step === step && states.includes(current.state);
-  const held = (step: number, runnerId: string) =>
-    fenced(step, ["running"]) && current.runnerId === runnerId;
+  const isHolder = (holder: RunHolder) =>
+    current.runnerId === holder.runnerId &&
+    current.runnerAttempt === holder.attempt;
+  const held = (step: number, holder: RunHolder) =>
+    fenced(step, ["running"]) && isHolder(holder);
+  const lapsed = (now: Date) =>
+    current.heldUntil !== null && current.heldUntil < now;
+  const take = (holder: RunHolder, now: Date) => ({
+    runnerId: holder.runnerId,
+    runnerAttempt: holder.attempt,
+    heldUntil: new Date(now.getTime() + HOLD_MS),
+  });
   const store: RunsStore = {
     get: async () => ({ ...current }),
-    markRunning: async (run, runnerId, now) => {
+    start: async (run, holder, now) => {
       if (!fenced(run.step, ["queued"])) return false;
       if (current.cancelRequestedAt !== null) return false;
+      if (current.runnerId !== null && !lapsed(now)) return false;
       current = {
         ...current,
         state: "running",
-        runnerId,
+        ...take(holder, now),
         startedAt: run.startedAt ?? now,
       };
       return true;
     },
-    commitStep: async (_id, fromStep, runnerId, step, write) => {
-      if (!held(fromStep, runnerId)) return false;
+    retake: async (run, holder, now) => {
+      if (!fenced(run.step, ["running"])) return false;
+      if (current.runnerId !== holder.runnerId) return false;
+      if ((current.runnerAttempt ?? 0) >= holder.attempt) return false;
+      current = { ...current, ...take(holder, now) };
+      return true;
+    },
+    holdToCancel: async (run, holder, now) => {
+      if (!fenced(run.step, [run.state])) return false;
+      if (current.cancelRequestedAt === null) return false;
+      const noStepInFlight =
+        run.state === "running"
+          ? lapsed(now)
+          : current.runnerId === null || lapsed(now);
+      if (!noStepInFlight) return false;
+      current = { ...current, ...take(holder, now) };
+      return true;
+    },
+    commitStep: async (_id, fromStep, holder, step, write) => {
+      if (!held(fromStep, holder)) return false;
       // The kinds here write nothing to the database; the transaction a
       // write runs in is the integration suite's to show.
       if (write !== undefined) throw new Error("no kind here writes");
@@ -98,13 +132,19 @@ function memoryStore(initial: DataRunRow) {
       };
       return true;
     },
-    markCancelled: async (_id, step, from) => {
-      if (!fenced(step, from)) return false;
+    markCancelled: async (_id, step, holder) => {
+      const from: DataRunState[] = [
+        "queued",
+        "running",
+        "paused",
+        "waiting_for_approval",
+      ];
+      if (!fenced(step, from) || !isHolder(holder)) return false;
       current = { ...current, state: "cancelled" };
       return true;
     },
-    markFailed: async (_id, step, runnerId, error) => {
-      if (!held(step, runnerId)) return false;
+    markFailed: async (_id, step, holder, error) => {
+      if (!held(step, holder)) return false;
       current = { ...current, state: "failed", error };
       return true;
     },
@@ -170,7 +210,7 @@ describe("runSteps", () => {
         heldEffects: heldEffects(),
         now: time.now,
       },
-      { runId: "run-1", runnerId: "runner-1", deadline: null }
+      { runId: "run-1", holder: ME, deadline: null }
     );
 
     expect(result).toEqual({ outcome: "done", steps: 3 });
@@ -199,7 +239,7 @@ describe("runSteps", () => {
         heldEffects: heldEffects(),
         now: time.now,
       },
-      { runId: "run-1", runnerId: "runner-1", deadline, marginMs: 2_000 }
+      { runId: "run-1", holder: ME, deadline, marginMs: 2_000 }
     );
 
     // Steps start at 0, 3, ... 18 s; at 21 s only 2 s is left before the
@@ -281,7 +321,7 @@ describe("runSteps", () => {
 
     const result = await runSteps(
       { store: memory.store, kinds, heldEffects: heldEffects(), now: time.now },
-      { runId: "run-1", runnerId: "runner-1", deadline: null }
+      { runId: "run-1", holder: ME, deadline: null }
     );
 
     expect(result).toEqual({ outcome: "lost", steps: 0 });
@@ -303,7 +343,7 @@ describe("runSteps", () => {
 
     const result = await runSteps(
       { store: memory.store, kinds, heldEffects: effects, now: time.now },
-      { runId: "run-1", runnerId: "runner-1", deadline: null }
+      { runId: "run-1", holder: ME, deadline: null }
     );
 
     // Steps 0, 1 and the one the cancel arrived in (2) are kept; no fourth.
@@ -335,7 +375,7 @@ describe("runSteps", () => {
         heldEffects: effects,
         now: time.now,
       },
-      { runId: "run-1", runnerId: "runner-1", deadline: null }
+      { runId: "run-1", holder: ME, deadline: null }
     );
 
     expect(result).toEqual({ outcome: "cancelled", steps: 0 });
@@ -358,7 +398,7 @@ describe("runSteps", () => {
           heldEffects: heldEffects(),
           now: time.now,
         },
-        { runId: "run-1", runnerId: "runner-1", deadline: null }
+        { runId: "run-1", holder: ME, deadline: null }
       )
     ).toEqual({ outcome: "done", steps: 1 });
     expect(queued.read().startedAt).toEqual(new Date(START));
@@ -377,7 +417,7 @@ describe("runSteps", () => {
           heldEffects: heldEffects(),
           now: time.now,
         },
-        { runId: "run-1", runnerId: "runner-1", deadline: null }
+        { runId: "run-1", holder: ME, deadline: null }
       )
     ).toEqual({ outcome: "lost", steps: 0 });
     expect(taken.saved).toEqual([]);
@@ -392,7 +432,7 @@ describe("runSteps", () => {
 
     const result = await runSteps(
       { store: memory.store, kinds, heldEffects: heldEffects(), now: time.now },
-      { runId: "run-1", runnerId: "runner-1", deadline: null }
+      { runId: "run-1", holder: ME, deadline: null }
     );
 
     expect(result).toEqual({ outcome: "failed", steps: 2 });
@@ -418,7 +458,7 @@ describe("runSteps", () => {
 
     const result = await runSteps(
       { store: memory.store, kinds, heldEffects: heldEffects(), now: time.now },
-      { runId: "run-1", runnerId: "runner-1", deadline: null }
+      { runId: "run-1", holder: ME, deadline: null }
     );
 
     expect(result).toEqual({ outcome: "lost", steps: 2 });
@@ -447,7 +487,7 @@ describe("runSteps", () => {
             heldEffects: heldEffects(),
             now: time.now,
           },
-          { runId: "run-1", runnerId: "runner-1", deadline: null }
+          { runId: "run-1", holder: ME, deadline: null }
         )
       ).toEqual({ outcome: "idle", steps: 0 });
       expect(memory.saved).toEqual([]);
@@ -465,7 +505,7 @@ describe("runSteps", () => {
           heldEffects: heldEffects(),
           now: time.now,
         },
-        { runId: "run-1", runnerId: "runner-1", deadline: null }
+        { runId: "run-1", holder: ME, deadline: null }
       )
     ).toEqual({ outcome: "idle", steps: 0 });
   });
@@ -483,7 +523,7 @@ describe("runSteps", () => {
         heldEffects: heldEffects(),
         now: time.now,
       },
-      { runId: "run-1", runnerId: "runner-1", deadline: null }
+      { runId: "run-1", holder: ME, deadline: null }
     );
 
     expect(result).toEqual({ outcome: "no_kind", steps: 0 });
@@ -502,7 +542,7 @@ describe("runSteps", () => {
         heldEffects: heldEffects(),
         now: time.now,
       },
-      { runId: "run-1", runnerId: "runner-1", deadline: null }
+      { runId: "run-1", holder: ME, deadline: null }
     );
 
     expect(result).toEqual({ outcome: "lost", steps: 0 });
@@ -533,7 +573,7 @@ describe("runSteps", () => {
         heldEffects: heldEffects(),
         now: time.now,
       },
-      { runId: "run-1", runnerId: "runner-1", deadline: null }
+      { runId: "run-1", holder: ME, deadline: null }
     );
 
     expect(result).toEqual({ outcome: "lost", steps: 0 });

@@ -12,6 +12,10 @@
  * to stop, and it stops at the end of the step in flight, keeping what was
  * done. A cancel requested from elsewhere is honoured the same way.
  *
+ * Picking up again: a local run that failed, was paused, or whose process
+ * was killed (once its hold lapsed) is taken up again from where it stopped
+ * by {@link resumeDataRunLocally}.
+ *
  * @module cli/data-run-local
  */
 
@@ -31,6 +35,7 @@ import {
   type DataRunRow,
   type RunsDatabase,
 } from "../domains/data/runs/runs-repository";
+import { NextlyError } from "../errors";
 
 export interface LocalRunDeps {
   db: RunsDatabase;
@@ -50,47 +55,89 @@ export async function runDataRunLocally(
   deps: LocalRunDeps,
   request: Omit<StartDataRun, "runsIn">
 ): Promise<DataRunRow> {
+  const { repo, runs } = localServices(deps);
+  const run = await runs.start({ ...request, runsIn: "local" });
+  deps.write(`Started ${run.kind} run ${run.id}.`);
+  deps.write(progressLine(run));
+  return takeLocalSteps(deps, { repo, runs }, run);
+}
+
+/**
+ * Pick a local run up again in this process, from where it stopped: one that
+ * failed or was paused, or one whose process was killed, once its hold has
+ * lapsed (see the runs repository).
+ */
+export async function resumeDataRunLocally(
+  deps: LocalRunDeps,
+  runId: string
+): Promise<DataRunRow> {
+  const { repo, runs } = localServices(deps);
+  const stored = await runs.get(runId);
+  if (stored === null) {
+    throw NextlyError.notFound({ logContext: { runId } });
+  }
+  if (stored.runsIn !== "local") {
+    throw NextlyError.invalidInput({
+      message: `Run ${runId} is taken by the site's jobs runner, not this process.`,
+    });
+  }
+  const run = await runs.resume(runId);
+  deps.write(`Resumed ${run.kind} run ${run.id} at step ${run.step}.`);
+  deps.write(progressLine(run));
+  return takeLocalSteps(deps, { repo, runs }, run);
+}
+
+function localServices(deps: LocalRunDeps) {
   const repo = new RunsRepository(deps.db);
-  const heldEffects = deps.heldEffects ?? NO_HELD_EFFECTS;
   const runs = new DataRuns({
     db: deps.db,
     repo,
     kinds: deps.kinds,
-    heldEffects,
+    heldEffects: deps.heldEffects ?? NO_HELD_EFFECTS,
     ...(deps.now === undefined ? {} : { now: deps.now }),
   });
+  return { repo, runs };
+}
 
-  const run = await runs.start({ ...request, runsIn: "local" });
-  deps.write(`Started ${run.kind} run ${run.id}.`);
-  deps.write(progressLine(run));
-
-  // A stop asked for before the first step is recorded at once; the steps
-  // below see it and end the run before doing any work.
-  const stop = () => {
+/** Take a queued local run's steps in this process until it ends. */
+async function takeLocalSteps(
+  deps: LocalRunDeps,
+  services: { repo: RunsRepository; runs: DataRuns },
+  run: DataRunRow
+): Promise<DataRunRow> {
+  const { repo, runs } = services;
+  const stop = async () => {
     deps.write("Stopping after the current step. What is done is kept.");
     // Said rather than thrown: this runs from the abort event, where a
     // rejection would end the process mid-step instead of at a step's end.
-    runs.cancel(run.id).catch((error: unknown) => {
+    try {
+      await runs.cancel(run.id);
+    } catch (error) {
       deps.write(
         `Could not ask the run to stop: ${error instanceof Error ? error.message : String(error)}`
       );
-    });
+    }
   };
-  if (deps.signal?.aborted) stop();
-  else deps.signal?.addEventListener("abort", stop, { once: true });
+  const onAbort = () => {
+    void stop();
+  };
+  // A stop asked for before the first step is recorded, awaited, before any
+  // step can start: the run is then cancelled with nothing done.
+  if (deps.signal?.aborted) await stop();
+  else deps.signal?.addEventListener("abort", onAbort, { once: true });
 
   try {
     await runSteps(
       {
         store: repo,
         kinds: deps.kinds,
-        heldEffects,
+        heldEffects: deps.heldEffects ?? NO_HELD_EFFECTS,
         ...(deps.now === undefined ? {} : { now: deps.now }),
       },
       {
         runId: run.id,
         // This process holds the run while it takes its steps.
-        runnerId: crypto.randomUUID(),
+        holder: { runnerId: `local:${crypto.randomUUID()}`, attempt: 0 },
         deadline: null,
         ...(deps.stepBudgetMs === undefined
           ? {}
@@ -99,7 +146,7 @@ export async function runDataRunLocally(
       }
     );
   } finally {
-    deps.signal?.removeEventListener("abort", stop);
+    deps.signal?.removeEventListener("abort", onAbort);
   }
 
   const ended = (await repo.get(run.id)) ?? run;

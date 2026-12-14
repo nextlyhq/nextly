@@ -23,6 +23,7 @@ const ALLOWED = new Set<string>([
   "running>cancelled",
   "running>paused",
   "running>waiting_for_approval",
+  "running>queued",
   "waiting_for_approval>queued",
   "waiting_for_approval>cancelled",
   "paused>queued",
