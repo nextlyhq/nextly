@@ -30,7 +30,7 @@ import { contentDates } from "../schema/tables";
  * one, so a fixed-width column keeps it as written, and not hexadecimal, so
  * no content's hash is ever this.
  */
-export const ARCHIVED_FINGERPRINT = "archived-".padEnd(64, "-");
+export const ARCHIVED_FINGERPRINT: string = "archived-".padEnd(64, "-");
 
 /** How many marked rows one read takes. */
 const BATCH = 100;
