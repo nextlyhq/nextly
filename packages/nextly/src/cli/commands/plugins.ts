@@ -116,6 +116,13 @@ export function renderPluginInfo(
   // reach the plugin declared but nobody can see is not reviewable.
   const { manifest } = info;
   list("outbound hosts", manifest.outbound);
+  // Beside the hosts it applies to: how long a request to them may be held.
+  if (manifest.timeoutSeconds !== undefined) {
+    logger.keyValue(
+      "outbound time limit",
+      `${manifest.timeoutSeconds} seconds`
+    );
+  }
   logger.keyValue("raw SQL", manifest.rawSql ? "declared" : "no");
   logger.keyValue(
     "finishes logins",

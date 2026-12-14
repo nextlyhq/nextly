@@ -124,6 +124,31 @@ describe("comparing a declaration with the plugin's definition", () => {
       /outbound host "api\.example\.com", which the declaration does not list/,
     ],
     [
+      "an outbound time limit only the definition raises",
+      {},
+      {
+        capabilities: {
+          net: { outbound: ["api.example.com"], timeoutSeconds: 120 },
+          secrets: ["apiKey"],
+        },
+      },
+      "access",
+      /definition gives each outbound request 120 seconds \(capabilities\.net\.timeoutSeconds\), and the declaration's access gives it 30/,
+    ],
+    [
+      "an outbound time limit only the declaration raises",
+      {
+        access: {
+          outbound: ["api.example.com"],
+          secrets: ["apiKey"],
+          timeoutSeconds: 120,
+        },
+      },
+      {},
+      "access",
+      /definition gives each outbound request 30 seconds \(capabilities\.net\.timeoutSeconds\), and the declaration's access gives it 120/,
+    ],
+    [
       "a secret only the declaration keeps",
       {
         access: { outbound: ["api.example.com"], secrets: ["apiKey", "token"] },
@@ -262,6 +287,28 @@ describe("comparing a declaration with the plugin's definition", () => {
           'The declaration lists the extended content type "every collection and single except media", which the plugin\'s definition does not have.',
       },
     ]);
+  });
+
+  it("finds nothing when both sides give the same raised time limit, or one spells out the default", () => {
+    const raised = definition({
+      capabilities: {
+        net: { outbound: ["api.example.com"], timeoutSeconds: 120 },
+        secrets: ["apiKey"],
+      },
+    });
+    const access = { outbound: ["api.example.com"], secrets: ["apiKey"] };
+    expect(
+      comparePluginPackageDeclaration(
+        declaration({ access: { ...access, timeoutSeconds: 120 } }),
+        raised
+      )
+    ).toEqual([]);
+    expect(
+      comparePluginPackageDeclaration(
+        declaration({ access: { ...access, timeoutSeconds: 30 } }),
+        definition()
+      )
+    ).toEqual([]);
   });
 
   it("names a range for a plugin it works with that differs", () => {

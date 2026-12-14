@@ -18,6 +18,7 @@ import { isContentTypeScope } from "../content-type-scope";
 import { pluginCollectionSlugs } from "../plugin-admin-meta";
 import type { PluginDefinition } from "../plugin-context";
 import { manifestSummary } from "../plugin-introspection";
+import { DEFAULT_TIMEOUT_SECONDS } from "../runtime/fetch";
 
 import type { PluginContentTarget, PluginPackageDeclaration } from "./format";
 
@@ -185,6 +186,27 @@ function compareFlag(
   ];
 }
 
+/**
+ * Whether the definition and the declaration give outbound requests the same
+ * time limit, each read as the default when it says none. A raised limit is
+ * reach, as a host is, so a definition that raises it without the
+ * declaration saying so is named the way a host only it calls is.
+ */
+function compareTimeout(
+  declared: number | undefined,
+  defined: number | undefined
+): PluginDeclarationDifference[] {
+  const said = declared ?? DEFAULT_TIMEOUT_SECONDS;
+  const given = defined ?? DEFAULT_TIMEOUT_SECONDS;
+  if (said === given) return [];
+  return [
+    {
+      kind: "access",
+      message: `The plugin's definition gives each outbound request ${given} seconds (capabilities.net.timeoutSeconds), and the declaration's access gives it ${said}.`,
+    },
+  ];
+}
+
 /** The differences in what the plugin may access, in the words of `capabilities`. */
 function compareAccess(
   declaration: PluginPackageDeclaration,
@@ -201,6 +223,7 @@ function compareAccess(
       access.outbound ?? [],
       reach.outbound
     ),
+    ...compareTimeout(access.timeoutSeconds, reach.timeoutSeconds),
     ...compareNames(
       "access",
       "secret setting",
