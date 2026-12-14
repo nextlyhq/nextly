@@ -149,7 +149,9 @@ function RepairReview({
         <Button type="button" size="sm" onClick={onConfirm}>
           Repair
         </Button>
-        <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
+        {/* The outline button at Repair's height, as every builder
+            popup's Cancel is. */}
+        <Button type="button" variant="outline" size="sm" onClick={onCancel}>
           Cancel
         </Button>
       </div>
