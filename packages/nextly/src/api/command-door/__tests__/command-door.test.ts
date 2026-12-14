@@ -698,6 +698,11 @@ describe("the command door's runs", () => {
     const byPerson = await asked(door.signIn);
     expect(byPerson.status).toBe(200);
     expect(runs.resume).toHaveBeenCalledWith("run-1");
+    // The run it steered comes back as the outcome's job, as the same command gives it locally.
+    expect(await byPerson.json()).toMatchObject({
+      status: "done",
+      job: { id: "run-1", operation: STUB_EXPORT, state: "queued" },
+    });
   });
 
   it("hands on a list's page, so the next one can be asked for", async () => {

@@ -217,6 +217,8 @@ function answerOf(op: ListedOperation, outcome: OperationRunOutcome): Response {
         result: outcome.result,
         // A list's page, so the command line can ask for the next one as it does on this machine.
         ...(outcome.page === undefined ? {} : { page: outcome.page }),
+        // The run a jobs command read or steered, as this machine's document carries it.
+        ...(outcome.job === undefined ? {} : { job: outcome.job }),
       });
     case "planned":
       return respondAction(`Planned ${words}. Nothing was changed.`, ended);
