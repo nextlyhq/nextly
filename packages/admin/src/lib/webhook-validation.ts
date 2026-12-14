@@ -49,6 +49,12 @@ export interface WebhookFormValues {
   /** On edit: remove all currently-configured headers (sends `headers: null`). */
   clearExistingHeaders: boolean;
   enabled: boolean;
+  /**
+   * On edit, on a site that has it: "Send from this staging site". `null`
+   * where the form has no such switch (a new endpoint, or a site that is not
+   * staging), which never reaches the server.
+   */
+  sendFromStaging: boolean | null;
 }
 
 const headerRowSchema = z.object({
@@ -108,6 +114,7 @@ export const webhookFormSchema: z.ZodObject<{
   clearExistingHeaders: z.ZodBoolean;
   enabled: z.ZodBoolean;
   hasSavedUrl: z.ZodBoolean;
+  sendFromStaging: z.ZodNullable<z.ZodBoolean>;
 }> = z
   .object({
     name: z
@@ -139,6 +146,7 @@ export const webhookFormSchema: z.ZodObject<{
     clearExistingHeaders: z.boolean(),
     enabled: z.boolean(),
     hasSavedUrl: z.boolean(),
+    sendFromStaging: z.boolean().nullable(),
   })
   .refine(values => values.hasSavedUrl || values.url.trim() !== "", {
     message: "URL is required.",
@@ -217,6 +225,15 @@ export function toUpdateInput(
 
   if (values.enabled !== original.enabled) patch.enabled = values.enabled;
 
+  // Sent only where the form has the switch and it moved: a save that
+  // leaves it alone asks nothing more of the person saving.
+  if (
+    values.sendFromStaging !== null &&
+    values.sendFromStaging !== (original.sendFromStaging ?? null)
+  ) {
+    patch.sendFromStaging = values.sendFromStaging;
+  }
+
   // Clear takes precedence: the "remove all" flag hides the row editor, so any
   // rows left behind are stale and must not resurrect the headers it clears.
   if (values.clearExistingHeaders) {
@@ -252,5 +269,6 @@ export function toFormValues(
     headers: [],
     clearExistingHeaders: false,
     enabled: endpoint.enabled,
+    sendFromStaging: endpoint.sendFromStaging ?? null,
   };
 }

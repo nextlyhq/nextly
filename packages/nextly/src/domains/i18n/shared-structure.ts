@@ -458,15 +458,19 @@ export function shapeOfRow(
 export function rowKeys(rows: readonly unknown[]): (string | undefined)[] {
   const taken = new Set<string>();
   return rows.map(row => {
-    const key = keyOf(row);
+    const key = rowKeyOf(row);
     if (key === undefined || taken.has(key)) return undefined;
     taken.add(key);
     return key;
   });
 }
 
-/** A row's id as an overlay key, before {@link rowKeys} judges it against the other rows. */
-function keyOf(row: unknown): string | undefined {
+/**
+ * A row's id as an overlay key, before {@link rowKeys} judges it against the other rows: the one
+ * rule for which ids a list's rows are kept apart by, which a restore's check of a list's rows asks
+ * too.
+ */
+export function rowKeyOf(row: unknown): string | undefined {
   if (!isPlainRecord(row)) return undefined;
   const { id } = row;
   if (typeof id === "string") return id === "" ? undefined : id;

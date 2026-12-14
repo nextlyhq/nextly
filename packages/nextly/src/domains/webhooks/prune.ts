@@ -29,6 +29,7 @@ import type { WhereCondition } from "@nextlyhq/adapter-drizzle/types";
 
 import type { Logger } from "../../shared/types";
 
+import { NOT_SENT_STATUS } from "./delivery-policy";
 import {
   EVENT_RETENTION_CLASSES,
   windowForClass,
@@ -51,8 +52,15 @@ const LIVE_DELIVERY_STATUSES = [
   "held",
 ] as const;
 
-/** Delivery states that are finished and therefore prunable. */
-const TERMINAL_DELIVERY_STATUSES = ["delivered", "failed"] as const;
+/**
+ * Delivery states that are finished and therefore prunable: a delivery the
+ * site's environment kept from being sent is as finished as a failed one.
+ */
+const TERMINAL_DELIVERY_STATUSES = [
+  "delivered",
+  "failed",
+  NOT_SENT_STATUS,
+] as const;
 
 /** The subset of the adapter this module needs, so tests can supply a double. */
 export interface PruneAdapter {
