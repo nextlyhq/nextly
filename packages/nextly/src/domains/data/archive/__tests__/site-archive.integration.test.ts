@@ -112,12 +112,11 @@ function png(): Promise<Buffer> {
 
 /**
  * Two uploads of one image, two records of one file's bytes: one left with
- * the fingerprint of a file it no longer holds, one with none, and tags in
- * each database's own form.
+ * the fingerprint of a file it no longer holds, one with none, and a tag
+ * list.
  */
 async function seedMedia(
-  t: TestNextly,
-  dialect: TestDialect
+  t: TestNextly
 ): Promise<{ image: Buffer; stale: string; none: string }> {
   // Two uploads of one image: two records, one file's bytes.
   const image = await png();
@@ -129,15 +128,11 @@ async function seedMedia(
     ids.push(item.id);
   }
   const [stale, none] = ids;
-  // Tags in each database's own form: SQLite keeps the list as JSON text.
+  // Tags as a list on every database: the adapter stores and reads the tag
+  // list the same way whichever database keeps it.
   await t.adapter.update(
     "media",
-    {
-      tags:
-        dialect === "sqlite"
-          ? JSON.stringify(["hero", "brand"])
-          : ["hero", "brand"],
-    },
+    { tags: ["hero", "brand"] },
     { and: [{ column: "id", op: "=", value: stale }] }
   );
   // An earlier release that replaced the file left the old fingerprint; and
@@ -454,7 +449,7 @@ async function boot(dialect: TestDialect): Promise<Site> {
     overrideAccess: true,
   } as never);
 
-  const { image, stale, none } = await seedMedia(t, dialect);
+  const { image, stale, none } = await seedMedia(t);
   await seedPluginRowsAndSettings(t);
   return {
     t,
