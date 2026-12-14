@@ -86,7 +86,6 @@ import {
   changeOrder,
   changesStateOf,
   diffForPair,
-  isSystemField,
   versionChangesOf,
   type ChangesState,
   type VersionChanges,
@@ -760,6 +759,9 @@ function useBaselineDiffFor(viewing: ViewedVersion, baseline: string | null) {
  * What the version on screen changed against the one it is compared with,
  * read from the same comparison the comparison page draws.
  */
+/** No fields, one array for every read that has none yet. */
+const NO_FIELDS: readonly string[] = [];
+
 export interface ViewedVersionChanges {
   /** The changes themselves, or null while the comparison has none in hand. */
   changes: VersionChanges | null;
@@ -799,18 +801,9 @@ export function useViewedChanges(
   const data =
     pair === null ? undefined : diffForPair(diff.data, pair.from, pair.to);
   const changes = useMemo(() => (data ? versionChangesOf(data) : null), [data]);
-  // The fields the comparison covers readably, changed or not: the
-  // membership its count and every narrower count partition. Hidden fields
-  // are left out, as they are of the changes.
-  const readableFields = useMemo(
-    () =>
-      data
-        ? data.fields
-            .filter(node => !isSystemField(node) && node.kind !== "hidden")
-            .map(node => node.name)
-        : [],
-    [data]
-  );
+  // The fields the comparison covers readably: the changes' own membership,
+  // the one their total counts, so a tab's share partitions the same set.
+  const readableFields = changes?.readable ?? NO_FIELDS;
   const state = changesStateOf({
     comparedWith: comparison.comparedWith,
     failed: diff.isError || comparison.failed,

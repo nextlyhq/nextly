@@ -349,6 +349,7 @@ function readChanges(): VersionChanges {
       ])
     ),
     total: 3,
+    readable: ["title", "seo", "body"],
     incomplete: false,
     whenNone: "unseen",
   };
