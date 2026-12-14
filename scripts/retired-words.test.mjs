@@ -319,8 +319,8 @@ const PASSES = [
   "The value is bound by its parent",
   "The space between the paragraphs of rich text.",
   "The space between columns, and between gallery images.",
-  "The area it sits in fixes this.",
-  "Some locked areas can’t be repaired here",
+  "The part it sits in fixes this.",
+  "Some locked parts can’t be repaired here",
   "Choose a layout",
   "Skip to main content",
 ];
