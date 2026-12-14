@@ -205,10 +205,10 @@ function fieldTypeDestination(
 /**
  * The document's main field and the view that opens first on it: of the
  * shown top-level fields whose type a published view asks to open first for,
- * the one the collection names (`admin.mainField`), else the only one. With
- * several and none named, their one view with no field (`path` absent), so
- * the view asks which; `undefined` where there is none, or the several are
- * different views' fields.
+ * the one the collection names (`admin.mainField`), and nothing else where it
+ * names one; else the only one. With several and none named, their one view
+ * with no field (`path` absent), so the view asks which; `undefined` where
+ * there is none, or the several are different views' fields.
  */
 function mainOpening(
   collection: OpenableCollection,
@@ -223,10 +223,12 @@ function mainOpening(
     }
   );
   const named = collection.admin?.mainField;
-  const chosen =
-    candidates.find(candidate => candidate.path === named) ??
-    (candidates.length === 1 ? candidates[0] : undefined);
-  if (chosen !== undefined) return chosen;
+  // A named field is the answer or nothing: while its view is not published
+  // (its plugin off), the form opens rather than another field's view.
+  if (typeof named === "string") {
+    return candidates.find(candidate => candidate.path === named);
+  }
+  if (candidates.length === 1) return candidates[0];
   const [first] = candidates;
   if (first === undefined) return undefined;
   // Several, none named: one view asks which; two views have no one answer.

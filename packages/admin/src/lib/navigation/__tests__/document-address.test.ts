@@ -133,6 +133,16 @@ describe("the default, by the field a view opens first for", () => {
     );
   });
 
+  it("opens the form, not another field's view, while the view of the field it names is not published", () => {
+    // Its plugin switched off: the canvas view is gone, the builder is not.
+    expect(
+      open({
+        fields: [title, blocks("body"), { name: "art", type: "canvas" }],
+        admin: { mainField: "art" },
+      })
+    ).toBe("/admin/collections/pages/42");
+  });
+
   it("opens one whose several are different views' fields, and names none, as a form", () => {
     views = [
       BUILDER,
