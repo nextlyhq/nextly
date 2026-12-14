@@ -25,6 +25,9 @@
  * - **Held mode:** whether the site is held and why, from the environment
  *   service and the held gate (`environments/held`): a danger item on the
  *   card and a problem of its own while it is.
+ * - **Changed defaults:** the safety defaults the site's config changed, from
+ *   the environment service's answer (`environments/defaults`), each drawn
+ *   as sent normally, "changed in config".
  * - **Search:** the site's environment and its search default, from the
  *   environment service, so the card can say off production whether the
  *   site's pages ask search engines to stay away. Whether they do is read by
@@ -278,6 +281,30 @@ async function readSearch(): Promise<SearchFact> {
   return { environment: state.environment, indexing: state.defaults.search };
 }
 
+/** The defaults the site's config changed, as System health reports them. */
+type ChangedDefaultsFact = Exclude<
+  SystemHealthData["changedDefaults"],
+  null | undefined
+>;
+
+/**
+ * The safety defaults the site's config changed, derived from the
+ * environment service's one answer, so the card says what the features
+ * follow.
+ */
+async function readChangedDefaults(): Promise<ChangedDefaultsFact> {
+  const [{ currentSiteEnvironment }, { changedSafetyDefaults }] =
+    await Promise.all([
+      import("../../domains/environments/current"),
+      import("../../domains/environments/defaults"),
+    ]);
+  const state = await currentSiteEnvironment();
+  return {
+    environment: state.environment,
+    changed: changedSafetyDefaults(state.environment, state.defaults),
+  };
+}
+
 /** The facts the attention kind counts: each problem System health reports. */
 type ProblemFacts = Pick<
   SystemHealthData,
@@ -337,8 +364,8 @@ function readScheduledWork(
 /**
  * The install's health, as System health draws it: the problem facts, and
  * the version's channel, the environment, held mode, what search engines are
- * told, email, jobs, scheduled work, runtime and plugins, each read on its own
- * beside them.
+ * told, the defaults the config changed, email, jobs, scheduled work, runtime
+ * and plugins, each read on its own beside them.
  */
 async function readSystemHealth(
   context: ProblemReadContext
@@ -347,7 +374,7 @@ async function readSystemHealth(
   const config = container.get<NextlyServiceConfig>("config");
   const version = getCoreVersion();
   const label = environmentLabel();
-  const [facts, latest, email, jobs, scheduledWork, held, search] =
+  const [facts, latest, email, jobs, scheduledWork, held, search, changed] =
     await Promise.all([
       readProblemFacts(),
       readLatestVersion(version),
@@ -364,6 +391,7 @@ async function readSystemHealth(
       orNull(() => readScheduledWork(context)),
       orNull(readHeld),
       orNull(readSearch),
+      orNull(readChangedDefaults),
     ]);
   return {
     version,
@@ -371,6 +399,7 @@ async function readSystemHealth(
     environment: { production: isProductionRuntime(), ...label },
     held,
     search,
+    changedDefaults: changed,
     ...facts,
     email,
     jobs,

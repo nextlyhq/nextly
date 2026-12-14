@@ -27,6 +27,10 @@ import {
   resolveEmailRetentionConfig,
   type ResolvedEmailRetentionConfig,
 } from "../../domains/email/retention-config";
+import {
+  CHANGEABLE_DEFAULT_KINDS,
+  type SafetyDefaultOverrides,
+} from "../../domains/environments/defaults";
 import { normalizeLocalization } from "../../domains/i18n/config/normalize";
 import type {
   LanguageAddressRule,
@@ -605,21 +609,35 @@ export interface AdminBrandingColors {
 }
 
 /**
- * Which deployment the admin is running in, as a badge beside the project's
- * name on the dashboard, so nobody mistakes production for staging. Named by
- * the site, never guessed from the process environment.
+ * The site's own name for its environment, shown beside it, and the changes
+ * its config makes to the environments' safety defaults.
  *
  * @example
  * // One config for every deployment: each sets its own label.
  * admin: { environment: { label: process.env.NEXTLY_ENV_LABEL ?? "Production" } }
  *
- * @experimental While the dashboard's header is being built.
+ * @example
+ * // Real email on staging, reviewed with the code.
+ * admin: { environment: { defaults: { staging: { email: "normal" } } } }
+ *
+ * @experimental While the environments are being built.
  */
 export interface AdminEnvironmentConfig {
-  /** The badge's text, such as "Production" or "Staging": up to 24 characters. */
-  label: string;
+  /**
+   * The site's own name for its environment, such as "QA": up to 24
+   * characters. Optional: a site may change its defaults without naming it.
+   */
+  label?: string;
   /** How loudly the badge reads. Defaults to `"neutral"`. */
   tone?: AdminEnvironmentTone;
+  /**
+   * Safety defaults this site sends normally instead, by environment: `local`
+   * and `staging`, each of `email` and `webhooks` set to `"normal"`. Every
+   * change shows on Settings › Environments and in System health, and takes
+   * effect at the next start. What search engines are told follows the
+   * deploy alone.
+   */
+  defaults?: SafetyDefaultOverrides;
 }
 
 /** The tones an environment badge may take. */
@@ -1416,7 +1434,8 @@ function authMinPasswordLength(value: number | undefined): number {
 
 /**
  * `admin.environment`, checked: a label of 1 to 24 characters with text in it,
- * and a tone this version draws, or absent.
+ * a tone this version draws, and changes to local's and staging's safety
+ * defaults, each to `"normal"`; any of them absent.
  *
  * @throws {NextlyError} `VALIDATION_ERROR` naming the setting otherwise
  */
@@ -1428,33 +1447,38 @@ function checkedAdminEnvironment(environment: unknown): void {
 }
 
 /** Each fault in `admin.environment`, as a validation error naming its path. */
-function adminEnvironmentProblems(
-  environment: unknown
-): { path: string; code: "INVALID_VALUE"; message: string }[] {
+/** One fault in the config, as a validation error naming its path. */
+interface ConfigFault {
+  path: string;
+  code: "INVALID_VALUE";
+  message: string;
+}
+
+function adminEnvironmentProblems(environment: unknown): ConfigFault[] {
   const fault = (path: string, message: string) => ({
     path,
     code: "INVALID_VALUE" as const,
     message,
   });
-  if (
-    typeof environment !== "object" ||
-    environment === null ||
-    Array.isArray(environment)
-  ) {
-    return [fault("admin.environment", "Must be { label, tone? }.")];
+  if (!isPlainRecord(environment)) {
+    return [
+      fault("admin.environment", "Must be { label?, tone?, defaults? }."),
+    ];
   }
-  const { label, tone } = environment as Record<string, unknown>;
+  const { label, tone, defaults } = environment;
   return [
-    ...(typeof label === "string" && label.trim().length > 0
-      ? label.length > MAX_ENVIRONMENT_LABEL
-        ? [
-            fault(
-              "admin.environment.label",
-              `Must be at most ${MAX_ENVIRONMENT_LABEL} characters: it is drawn as a badge.`
-            ),
-          ]
-        : []
-      : [fault("admin.environment.label", "Must be text, not empty.")]),
+    ...(label === undefined
+      ? []
+      : typeof label === "string" && label.trim().length > 0
+        ? label.length > MAX_ENVIRONMENT_LABEL
+          ? [
+              fault(
+                "admin.environment.label",
+                `Must be at most ${MAX_ENVIRONMENT_LABEL} characters: it is drawn as a badge.`
+              ),
+            ]
+          : []
+        : [fault("admin.environment.label", "Must be text, not empty.")]),
     ...(tone === undefined ||
     ENVIRONMENT_TONES.includes(tone as AdminEnvironmentTone)
       ? []
@@ -1464,7 +1488,78 @@ function adminEnvironmentProblems(
             `Must be one of ${ENVIRONMENT_TONES.map(each => `"${each}"`).join(", ")}.`
           ),
         ]),
+    ...defaultOverrideProblems(defaults, fault),
   ];
+}
+
+/** Whether `value` is a plain object a config key can hold. */
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The environments whose defaults a config may change. */
+const CHANGEABLE_ENVIRONMENTS: readonly string[] = ["local", "staging"];
+
+/**
+ * Each fault in `admin.environment.defaults`: an environment other than
+ * `local` and `staging` (production sends normally already), a default other
+ * than `email` and `webhooks` (search follows the deploy alone), and a value
+ * other than `"normal"`.
+ */
+function defaultOverrideProblems(
+  defaults: unknown,
+  fault: (path: string, message: string) => ConfigFault
+): ConfigFault[] {
+  if (defaults === undefined) return [];
+  const at = "admin.environment.defaults";
+  if (!isPlainRecord(defaults)) {
+    return [
+      fault(at, 'Must be an object, such as { staging: { email: "normal" } }.'),
+    ];
+  }
+  return Object.entries(defaults).flatMap(([environment, changes]) => {
+    const path = `${at}.${environment}`;
+    if (environment === "production") {
+      return [
+        fault(
+          path,
+          "Production sends normally already: only local's and staging's defaults can be changed."
+        ),
+      ];
+    }
+    if (!CHANGEABLE_ENVIRONMENTS.includes(environment)) {
+      return [
+        fault(
+          path,
+          'Must be "local" or "staging": only their defaults can be changed.'
+        ),
+      ];
+    }
+    if (!isPlainRecord(changes)) {
+      return [fault(path, 'Must be an object, such as { email: "normal" }.')];
+    }
+    return Object.entries(changes).flatMap(([kind, value]) => {
+      if (kind === "search") {
+        return [
+          fault(
+            `${path}.${kind}`,
+            "Search is decided by the deploy before Nextly starts. A site that should be indexed runs as production (NEXTLY_ENV=production)."
+          ),
+        ];
+      }
+      if (!(CHANGEABLE_DEFAULT_KINDS as readonly string[]).includes(kind)) {
+        return [fault(`${path}.${kind}`, 'Must be "email" or "webhooks".')];
+      }
+      return value === "normal"
+        ? []
+        : [
+            fault(
+              `${path}.${kind}`,
+              'Must be "normal": a default can only be changed to send normally.'
+            ),
+          ];
+    });
+  });
 }
 
 /**

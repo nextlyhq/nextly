@@ -103,6 +103,9 @@ async function decideForThisProcess(): Promise<SiteEnvironmentState> {
     storageLocation: storageLocationOf,
     databaseFingerprint: thisDatabaseFingerprint,
     now: () => new Date(),
+    // The config's changes to the safety defaults, read with the rest of the
+    // decision: a change to them takes effect at the next start.
+    defaultOverrides: getService("config").admin?.environment?.defaults,
   });
   logSiteEnvironment(state, getService("logger"));
   return state;
