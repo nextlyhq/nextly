@@ -8,6 +8,10 @@
       "samples": 5,
       "compiled": 5
     },
+    "docs/ai/index.mdx": {
+      "samples": 1,
+      "compiled": 1
+    },
     "docs/api-reference/block-document-format.mdx": {
       "samples": 3,
       "compiled": 3
@@ -384,6 +388,10 @@
       "samples": 2,
       "compiled": 2
     },
+    "packages/plugin-ai/README.md": {
+      "samples": 1,
+      "compiled": 1
+    },
     "packages/blocks-react/README.md": {
       "samples": 4,
       "compiled": 4
@@ -393,10 +401,6 @@
       "compiled": 2
     },
     "packages/eslint-plugin/README.md": {
-      "samples": 1,
-      "compiled": 1
-    },
-    "packages/mcp/README.md": {
       "samples": 1,
       "compiled": 1
     },
@@ -578,9 +582,6 @@
     "docs/plugins/commerce/index.mdx": {
       "uninstalled #0 error TS2307: Cannot find module '@nextlyhq/plugin-commerce' or its corresponding type declarations.": 1,
       "uninstalled #1 error TS2307: Cannot find module '@nextlyhq/plugin-commerce' or its corresponding type declarations.": 1
-    },
-    "packages/mcp/README.md": {
-      "uninstalled #0 error TS2307: Cannot find module '@nextlyhq/mcp' or its corresponding type declarations.": 1
     },
     "packages/nextly/README.md": {
       "uninstalled #1 error TS2307: Cannot find module '@nextly-config' or its corresponding type declarations.": 1

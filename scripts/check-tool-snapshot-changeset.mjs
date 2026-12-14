@@ -7,9 +7,9 @@
  * and the release that ships it must say so in its changelog.
  *
  * A change touches a snapshot when it adds, edits, renames or removes a file
- * under `packages/mcp/src/__snapshots__/`. It is covered when the same change
- * adds or edits a changeset (`.changeset/*.md`, not its README) whose
- * frontmatter lists `@nextlyhq/mcp`.
+ * under `packages/plugin-mcp/src/engine/__snapshots__/`. It is covered when the
+ * same change adds or edits a changeset (`.changeset/*.md`, not its README)
+ * whose frontmatter lists `@nextlyhq/plugin-mcp`.
  *
  * In CI it reads the branch's commits against its base branch, or the commits
  * the merge queue would land, from the checkout it is run in, and imports nothing
@@ -21,10 +21,10 @@ import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 /** Where the doors' tool-list snapshots live. */
-export const SNAPSHOT_DIR = "packages/mcp/src/__snapshots__/";
+export const SNAPSHOT_DIR = "packages/plugin-mcp/src/engine/__snapshots__/";
 
 /** The package a covering changeset must name. */
-export const PACKAGE = "@nextlyhq/mcp";
+export const PACKAGE = "@nextlyhq/plugin-mcp";
 
 /** Whether `path` is a changeset file, not the folder's README. */
 function isChangeset(path) {
