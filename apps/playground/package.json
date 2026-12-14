@@ -1,6 +1,6 @@
 {
   "name": "playground",
-  "version": "0.1.2-alpha.31",
+  "version": "0.1.2-alpha.32",
   "description": "Nextly contributor playground (internal — not for end users)",
   "private": true,
   "scripts": {
@@ -38,13 +38,13 @@
     "@nextlyhq/plugin-seo": "workspace:^",
     "@nextlyhq/ui": "workspace:^",
     "drizzle-orm": "1.0.0-rc.4",
-    "mysql2": "^3.23.1",
-    "next": "^16.4.2",
+    "mysql2": "^3.26.5",
+    "next": "^16.5.1",
     "nextly": "workspace:^",
     "pg": "^8.16.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "sharp": "^0.35.5"
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@nextlyhq/admin-css": "workspace:^",
