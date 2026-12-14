@@ -49,6 +49,15 @@ edits its label, its type and **Required**. The types are Text, Email, Phone, Nu
 Date, Long text, Dropdown, Checkbox and Choice; a Dropdown and a Choice take a list of
 options.
 
+A field's label and each of its options hold up to 500 characters, the button's text up
+to 200 and the message after sending up to 1,000, counted as people see them: an emoji,
+or a letter with its marks, is one. Each field shows how many characters are left from
+80% of its limit. A longer text stays in the field, which says it's too long, and the
+page won't save until it's shortened; the same limits hold for a page sent through the
+API or imported. Button text too long for one line on a small phone shows the advice
+"Consider a shorter action label. Put extra details beside the button." without
+stopping the save.
+
 Each field's answer is sent under a name made from its label ("Your email" is sent as
 `your-email`), unique within the form. Set your own under the field's **Advanced** options.
 

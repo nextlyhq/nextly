@@ -35,6 +35,8 @@ export interface ApprovalQuestion {
   readonly operation: {
     readonly id: string;
     readonly command: readonly string[];
+    /** Whether it is an act kept for a person (`OperationDefinition.personOnly`). */
+    readonly personOnly: boolean;
   };
   readonly door: Door;
   /** Who asked: a person, the deployment, or no one. */

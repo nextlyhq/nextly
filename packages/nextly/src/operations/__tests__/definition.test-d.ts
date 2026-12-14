@@ -11,6 +11,7 @@ import {
   defineOperation,
   type OperationDefinition,
   type OperationRun,
+  type OperationRunInput,
 } from "../definition";
 import { levelForRun, type RunLevel } from "../levels";
 import type { ListedOperation } from "../list";
@@ -53,6 +54,7 @@ expectTypeOf<OptionalKeys<OperationDefinition>>().toEqualTypeOf<
   | "toolNameAliases"
   | "docs"
   | "printsSecret"
+  | "personOnly"
   | "content"
   | "positional"
   | "plan"
@@ -126,6 +128,26 @@ expectTypeOf<Parameters<typeof update.run>[1]>().toEqualTypeOf<{
 }>();
 expectTypeOf<ReturnType<typeof update.run>>().toEqualTypeOf<
   Promise<{ updated: number }>
+>();
+
+// A long operation's own code answers its background run's input, never its output: the run
+// path records the run and hands its ID back, and the result comes later, in the output's shape.
+const exportAll = defineOperation({
+  ...update,
+  id: "content.export",
+  command: ["content", "export"],
+  long: true,
+  run: (_context, input) => Promise.resolve({ ids: input.ids }),
+});
+expectTypeOf<ReturnType<typeof exportAll.run>>().toEqualTypeOf<
+  Promise<OperationRunInput>
+>();
+expectTypeOf(exportAll.long).toEqualTypeOf<true>();
+// And still fits in the list's untyped declaration beside short ones.
+expectTypeOf(exportAll).toExtend<OperationDefinition>();
+// A short operation's `run` keeps the output's shape: the run input is not one.
+expectTypeOf<OperationRunInput>().not.toExtend<
+  Awaited<ReturnType<typeof update.run>>
 >();
 
 // What the list shows a door holds none of an operation's own code, so a door

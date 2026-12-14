@@ -22,6 +22,8 @@ import {
   type BlockDocument,
   type DocumentLimits,
   type LayoutRegion,
+  type PagePart,
+  type StoredSiteParts,
 } from "@nextlyhq/blocks-engine";
 import {
   NextlyError,
@@ -49,6 +51,7 @@ import { idsKeptByWorkflowKey } from "./entry-reads";
 import {
   LAYOUT_CHOICES_DRAFTS_PARAM,
   LAYOUT_CHOICES_LOCALE_PARAM,
+  LAYOUT_CHOICES_PART_PARAMS,
   LAYOUT_CHOICES_PICTURES_PARAM,
   LAYOUT_CHOICES_ROUTE_PATH,
   LAYOUT_CHOICES_SEARCH_PARAM,
@@ -60,6 +63,7 @@ import {
   type LayoutChoice,
   type LayoutChoicesResponse,
   type PageCollectionResponse,
+  type PartComponentFacts,
   type RegionComponentFacts,
 } from "./layout-choices-contract";
 import { fencedStateOf } from "./layout-removal/page-reference-guard";
@@ -96,6 +100,8 @@ export type LayoutChoicesContext = Pick<PluginRouteContext, "caller" | "self">;
 export interface LayoutChoicesRequest {
   /** The Layout the page has selected, by id, or null for none. */
   readonly selected: string | null;
+  /** The components the page chooses for its parts, by id. */
+  readonly parts?: Readonly<Partial<Record<PagePart, string>>>;
   /**
    * Where each listed Layout stands with Remove Layout's fence, asked once for
    * the whole list. Absent, no Layout is marked.
@@ -204,10 +210,10 @@ export async function readLayoutChoices(
     depth: 0,
   });
   const listed = rowsOf(listing);
-  const { defaultLayout } = await readLayoutSettings(nextly, {
-    layouts,
-    settings,
-  });
+  const { defaultLayout, parts: storedSiteParts } = await readLayoutSettings(
+    nextly,
+    { layouts, settings }
+  );
   // The two Layouts the page can be drawn inside, in that order.
   const focus = [
     ...new Set(
@@ -252,8 +258,21 @@ export async function readLayoutChoices(
     focused.filter(item => item.published).map(item => item.id),
     { ...asUser, ...inLocale }
   );
+  // The components chosen per part, by the page and by the site, read as
+  // this author: what the per-part rule asks of each, and its title. None
+  // is read for a page and a site that choose no part on their own.
+  const partFacts = await partComponentFacts(
+    nextly,
+    components,
+    partIdsOf(request.parts, storedSiteParts),
+    { ...asUser, ...inLocale }
+  );
+  const partRegions = partRegionsOf(request.parts, storedSiteParts, partFacts);
   const focusedComponents = [
-    ...new Set(focused.flatMap(item => item.regions.map(r => r.componentId))),
+    ...new Set([
+      ...focused.flatMap(item => item.regions.map(r => r.componentId)),
+      ...partRegions.map(region => region.componentId),
+    ]),
   ];
   // Only the Layouts a page can be drawn inside: the canvas draws no other,
   // and every other Layout's graph would only grow the answer. The menu's
@@ -272,6 +291,7 @@ export async function readLayoutChoices(
     },
     [
       focused.flatMap(item => item.regions),
+      partRegions,
       ...(request.pictures === true
         ? items
             .filter(item => !focus.includes(item.id))
@@ -370,8 +390,121 @@ export async function readLayoutChoices(
         ])
       ),
       regionDefinitions,
+      ...siteAnswer(storedSiteParts, partFacts),
+      partComponents: Object.fromEntries(partFacts),
     },
   };
+}
+
+/** The ids the page and the site name for their parts, once each. */
+function partIdsOf(
+  page: LayoutChoicesRequest["parts"],
+  site: StoredSiteParts
+): string[] {
+  return [
+    ...new Set(
+      [
+        page?.header,
+        page?.footer,
+        site.noDefaultHeader === true ? null : site.defaultHeader,
+        site.noDefaultFooter === true ? null : site.defaultFooter,
+      ].filter((id): id is string => typeof id === "string" && id !== "")
+    ),
+  ];
+}
+
+/**
+ * The regions the parts named on their own draw, whose PUBLISHED definitions
+ * the canvas needs: each named component the caller may read and that is
+ * published now. A part named but not published falls back by the rule, to a
+ * default whose definitions are read beside it.
+ */
+function partRegionsOf(
+  page: LayoutChoicesRequest["parts"],
+  site: StoredSiteParts,
+  facts: ReadonlyMap<string, PartComponentFacts>
+): LayoutRegion[] {
+  const named: [PagePart, string | null | undefined][] = [
+    ["header", page?.header],
+    ["footer", page?.footer],
+    ["header", site.noDefaultHeader === true ? null : site.defaultHeader],
+    ["footer", site.noDefaultFooter === true ? null : site.defaultFooter],
+  ];
+  const seen = new Set<string>();
+  return named.flatMap(([area, id]) => {
+    if (typeof id !== "string" || facts.get(id)?.published !== true) return [];
+    const key = `${area}:${id}`;
+    if (seen.has(key)) return [];
+    seen.add(key);
+    return [{ area, componentId: id }];
+  });
+}
+
+/**
+ * The site's own part defaults as this author is told them: a component they
+ * cannot read is left out and marked, as an unreadable default set is.
+ */
+function siteAnswer(
+  stored: StoredSiteParts,
+  facts: ReadonlyMap<string, PartComponentFacts>
+): Pick<LayoutChoicesResponse["meta"], "siteParts" | "sitePartsUnreadable"> {
+  const unreadable: Partial<Record<PagePart, true>> = {};
+  const readable = (part: PagePart, id: string | null | undefined) => {
+    if (typeof id !== "string" || id === "") return null;
+    if (facts.has(id)) return id;
+    unreadable[part] = true;
+    return null;
+  };
+  return {
+    siteParts: {
+      defaultHeader: readable("header", stored.defaultHeader),
+      noDefaultHeader: stored.noDefaultHeader === true,
+      defaultFooter: readable("footer", stored.defaultFooter),
+      noDefaultFooter: stored.noDefaultFooter === true,
+    },
+    sitePartsUnreadable: unreadable,
+  };
+}
+
+/**
+ * The title and published state of each of `ids` the caller may read, in one
+ * read. A caller who may not read components is told of none.
+ */
+async function partComponentFacts(
+  nextly: LayoutChoicesDirectApi,
+  components: string,
+  ids: readonly string[],
+  reading: AsUser & { locale?: string }
+): Promise<Map<string, PartComponentFacts>> {
+  const wanted = [...new Set(ids)];
+  if (wanted.length === 0) return new Map();
+  let found: { items?: unknown };
+  try {
+    found = await nextly.find({
+      collection: components,
+      where: { id: { in: wanted } },
+      ...reading,
+      status: "all",
+      limit: wanted.length,
+      depth: 0,
+    });
+  } catch (error) {
+    if (NextlyError.isForbidden(error)) return new Map();
+    throw error;
+  }
+  const facts = new Map<string, PartComponentFacts>();
+  for (const row of rowsOf(found)) {
+    const id = rowId(row);
+    if (id === null) continue;
+    facts.set(id, {
+      title:
+        typeof row.title === "string" && row.title.trim() !== ""
+          ? row.title
+          : id,
+      published: row.status === "published",
+    });
+  }
+  return facts;
 }
 
 /**
@@ -569,6 +702,8 @@ const choicesQuery = z.object({
   // rather than read as "no pictures".
   [LAYOUT_CHOICES_PICTURES_PARAM]: z.literal("1").optional(),
   [LAYOUT_CHOICES_DRAFTS_PARAM]: z.literal("1").optional(),
+  [LAYOUT_CHOICES_PART_PARAMS.header]: optionalText(LAYOUT_ID_MAX),
+  [LAYOUT_CHOICES_PART_PARAMS.footer]: optionalText(LAYOUT_ID_MAX),
 });
 
 /** What the request asks, as the route reads it. */
@@ -578,6 +713,7 @@ export interface LayoutChoicesQuery {
   readonly search: string | undefined;
   readonly pictures: boolean;
   readonly drafts: boolean;
+  readonly parts: Readonly<Partial<Record<PagePart, string>>>;
 }
 
 /**
@@ -593,6 +729,8 @@ export function parseChoicesQuery(url: string | URL): LayoutChoicesQuery {
       LAYOUT_CHOICES_SEARCH_PARAM,
       LAYOUT_CHOICES_PICTURES_PARAM,
       LAYOUT_CHOICES_DRAFTS_PARAM,
+      LAYOUT_CHOICES_PART_PARAMS.header,
+      LAYOUT_CHOICES_PART_PARAMS.footer,
     ],
     choicesQuery,
     "header & footer choices route"
@@ -603,6 +741,21 @@ export function parseChoicesQuery(url: string | URL): LayoutChoicesQuery {
     search: query[LAYOUT_CHOICES_SEARCH_PARAM],
     pictures: query[LAYOUT_CHOICES_PICTURES_PARAM] === "1",
     drafts: query[LAYOUT_CHOICES_DRAFTS_PARAM] === "1",
+    parts: partsOfQuery(
+      query[LAYOUT_CHOICES_PART_PARAMS.header],
+      query[LAYOUT_CHOICES_PART_PARAMS.footer]
+    ),
+  };
+}
+
+/** The parts the query names, leaving out a part it names nothing for. */
+function partsOfQuery(
+  header: string | undefined,
+  footer: string | undefined
+): Partial<Record<PagePart, string>> {
+  return {
+    ...(header === undefined ? {} : { header }),
+    ...(footer === undefined ? {} : { footer }),
   };
 }
 

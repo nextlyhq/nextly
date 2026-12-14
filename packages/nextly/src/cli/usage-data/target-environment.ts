@@ -9,6 +9,7 @@
  * @module cli/usage-data/target-environment
  */
 import { decideEnvironment } from "../../domains/environments/rule";
+import { schemaDatabaseUrl } from "../../shared/lib/database-url";
 import { runDatabaseReached } from "../environment";
 
 /** What `command_run` may say of a command's target. */
@@ -28,7 +29,8 @@ export function targetEnvironment(
   return decideEnvironment({
     env,
     database: {
-      url: env.DATABASE_URL,
+      // The database the run reached: the one its commands connect with.
+      url: schemaDatabaseUrl(env)?.url,
       dialect: env.DB_DIALECT,
       env,
       folder: process.cwd(),

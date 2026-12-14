@@ -1029,5 +1029,3 @@ export async function generateTypesAction(
     exitWithError(context.logger, error);
   }
 }
-
-export { registerGenerateTypesCommand } from "./generate-types.command";

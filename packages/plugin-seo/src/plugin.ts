@@ -34,6 +34,7 @@ import {
   nextly as PLUGIN_DECLARATION,
   version as PLUGIN_VERSION,
 } from "../package.json";
+
 import {
   CATCH_UP_TRANSACTION_BOUNDS,
   forgetCatchUpFingerprint,
@@ -119,6 +120,7 @@ import {
   INSPECT_PAGE,
   OVERVIEW_PAGE,
   OVERVIEW_PAGE_HREF,
+  SETUP_PROGRESS_ROUTE_PATH,
 } from "./overview/contract";
 import {
   CHECK_SEO_PERMISSION,
@@ -1491,7 +1493,9 @@ export function seoPlugin(options: SeoPluginOptions = {}): PluginDefinition {
       landing: OVERVIEW_PAGE_HREF,
       // Its settings live on its own Settings page, where "Settings" goes.
       settingsPage: SETTINGS_PAGE_HREF,
-      appearance: { icon: "Search", label: "SEO" },
+      // Setup lives on the Overview, whose checklist reports how far along it is.
+      setup: { page: OVERVIEW_PAGE_HREF, progress: SETUP_PROGRESS_ROUTE_PATH },
+      appearance: { icon: "Search", label: "SEO", tint: "blue" },
       description:
         "Add an SEO meta field group to your collections, with title, description and social preview fields",
     },
