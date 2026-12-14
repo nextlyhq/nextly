@@ -33,6 +33,10 @@ import {
   type BuilderSettingsValues,
 } from "@admin/components/features/schema-builder";
 import {
+  needsMenuForGroup,
+  savedContentMenuGroup,
+} from "@admin/components/features/schema-builder/builder-settings-modal/ContentMenuGroupField";
+import {
   keepsDrafts,
   namedWorkflowOf,
 } from "@admin/components/features/schema-builder/builder-settings-modal/workflow-choice";
@@ -45,6 +49,7 @@ import {
   useCreateCollection,
   useUpdateCollection,
 } from "@admin/hooks/queries";
+import { useContentMenuGroups } from "@admin/hooks/queries/useContentMenu";
 import { useBuilderEntityState } from "@admin/hooks/useBuilderEntityState";
 import { useBuilderFieldActions } from "@admin/hooks/useBuilderFieldActions";
 import { useBuilderSettingsChange } from "@admin/hooks/useBuilderSettingsChange";
@@ -78,6 +83,7 @@ import {
 } from "@admin/lib/builder/unsaved-entities";
 import { collectionSettingsUpdate } from "@admin/lib/builder/update-request";
 import { COLLECTION_BUILDER_CONFIG } from "@admin/pages/dashboard/collections/builder/builder-config";
+import type { ContentMenuGroup } from "@admin/services/collectionApi";
 import { schemaApi } from "@admin/services/schemaApi";
 import { schemaFileApi } from "@admin/services/schemaFileApi";
 // Two import statements are intentional. With isolatedModules + esbuild,
@@ -124,7 +130,8 @@ function collectionLabels(collection: Collection): {
  */
 function collectionSettings(
   collection: Collection,
-  slug: string | undefined
+  slug: string | undefined,
+  menu: readonly ContentMenuGroup[] | undefined
 ): BuilderSettingsValues {
   const { singular, plural } = collectionLabels(collection);
   return {
@@ -133,10 +140,17 @@ function collectionSettings(
     slug: slug ?? "",
     description: collection.description || "",
     icon: collection.admin?.icon || "Database",
+    // The Content menu group as the menu shows it, an older `sidebarGroup`
+    // included, so a save writes back the group it showed.
+    group: savedContentMenuGroup(
+      collection.admin,
+      { kind: "collection", slug: slug ?? "" },
+      menu
+    ),
     // The Draft/Published flag; false for collections written before the
-    // column existed. `admin.group` / `admin.order` are deliberately absent:
-    // the server still honours them from code-first config, and round-tripping
-    // them through this modal would let a settings save wipe them.
+    // column existed. `admin.order` is deliberately absent: the server still
+    // honours it from code-first config, and round-tripping it through this
+    // modal would let a settings save wipe it.
     status: collection.status === true,
     i18n: (collection as { localized?: boolean }).localized === true,
     versions:
@@ -206,6 +220,16 @@ export default function CollectionBuilderEditPage({
   );
   // The tab names the collection being edited, by the name it is listed under.
   const listedAs = collection ? collectionLabels(collection) : undefined;
+  // A collection grouped by the older `sidebarGroup` opens its settings with the
+  // name the Content menu gives that group, so it waits for the menu's answer
+  // (usually read already, by the sidebar). One that fails to read falls back
+  // to the server's own naming of the slug.
+  const contentMenu = useContentMenuGroups();
+  const groupReadable =
+    !collection ||
+    !needsMenuForGroup(collection.admin) ||
+    contentMenu.data !== undefined ||
+    contentMenu.isError;
   useDocumentTitle(listedAs?.plural || listedAs?.singular);
 
   const builder = useFieldBuilder<FormData>({
@@ -238,11 +262,12 @@ export default function CollectionBuilderEditPage({
     moveAddress,
   } = useBuilderEntityState({
     kind: "collection",
-    entity: collection,
+    entity: groupReadable ? collection : undefined,
     builder,
     toFields: getCollectionFields,
     // An unsaved collection opens with what the dialog set.
-    toSettings: loaded => unsaved?.settings ?? collectionSettings(loaded, slug),
+    toSettings: loaded =>
+      unsaved?.settings ?? collectionSettings(loaded, slug, contentMenu.data),
     onLoad: loaded => {
       const { singular, plural } = collectionLabels(loaded);
       builder.form.reset({ singularName: singular, pluralName: plural });

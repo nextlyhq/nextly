@@ -26,6 +26,7 @@ import { getService } from "../di";
 import { SCHEMA_CHANGE_PERMISSIONS } from "../domains/auth/system-write-policy";
 import { refuseFieldGroupFieldsChangedInHost } from "../domains/field-groups/field-group-fields-read-only";
 import { singlePreviewLinkLanguage } from "../domains/preview/single-link-language";
+import { withContentMenuGroup } from "../domains/schema/builder-save/update-save";
 import { withSchemaChangeExcluded } from "../domains/schema/services/schema-change-exclusion";
 import { calculateSchemaHash } from "../domains/schema/services/schema-hash";
 import {
@@ -283,10 +284,14 @@ export const PATCH = withErrorHandler(
           assertBuilderFieldNames(body.fields, existing.fields ?? []);
         }
         if (Object.keys(adminOverrides).length > 0) {
-          updateData.admin = {
-            ...(existing.admin || {}),
-            ...adminOverrides,
-          };
+          // The group as a collection's update keeps it: as shown, an empty one
+          // as none, and replacing the older `sidebarGroup`.
+          updateData.admin = withContentMenuGroup(
+            { ...(existing.admin || {}), ...adminOverrides },
+            typeof adminOverrides.group === "string"
+              ? adminOverrides.group
+              : undefined
+          );
         }
         // The history this save stores and the judgement of the workflow it names, before the
         // write, as the Builder's own update has them.

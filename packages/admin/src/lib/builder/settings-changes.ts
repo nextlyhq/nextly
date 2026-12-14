@@ -35,6 +35,7 @@ const TYPED_SETTINGS: ReadonlyArray<
       | "slug"
       | "description"
       | "icon"
+      | "group"
       | "category"
     ),
     string,
@@ -45,6 +46,7 @@ const TYPED_SETTINGS: ReadonlyArray<
   ["slug", "address"],
   ["description", "description"],
   ["icon", "icon"],
+  ["group", "Content menu group"],
   ["category", "category"],
 ];
 

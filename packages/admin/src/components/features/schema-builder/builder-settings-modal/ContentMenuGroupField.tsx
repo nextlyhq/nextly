@@ -8,12 +8,77 @@ import { Input, Label } from "@nextlyhq/ui";
 import { type JSX, useEffect, useId, useRef, useState } from "react";
 
 import { useContentMenuGroups } from "@admin/hooks/queries/useContentMenu";
+import type {
+  ContentMenuGroup,
+  ContentMenuItem,
+} from "@admin/services/collectionApi";
 
 // Option values are prefixed so that no group name, however it is spelled, can
 // be read as "none" or "new".
 const NONE = "none";
 const NEW = "new";
 const GROUP = "group:";
+
+/** The two admin settings a saved entity's group is read from. */
+type SavedGroupSettings = { group?: unknown; sidebarGroup?: unknown } | null;
+
+/** The slugs that name the Content panel's own sections rather than a group. */
+const BUILT_IN_SECTIONS: ReadonlySet<string> = new Set([
+  "collections",
+  "singles",
+]);
+
+/** A setting's text without surrounding spaces, when it says something. */
+function said(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const text = value.trim();
+  return text === "" ? undefined : text;
+}
+
+/** The older `sidebarGroup` slug a saved entity is grouped by, where `group` says nothing. */
+function aliasSlug(admin: SavedGroupSettings | undefined): string | undefined {
+  if (said(admin?.group) !== undefined) return undefined;
+  const slug = said(admin?.sidebarGroup);
+  return slug === undefined || BUILT_IN_SECTIONS.has(slug) ? undefined : slug;
+}
+
+/**
+ * Whether reading a saved entity's group needs the Content menu: only for one
+ * grouped by the older `sidebarGroup`, whose shown name the server decides.
+ */
+export function needsMenuForGroup(
+  admin: SavedGroupSettings | undefined
+): boolean {
+  return aliasSlug(admin) !== undefined;
+}
+
+/**
+ * The group a saved collection or Single opens its settings with, as the
+ * Content menu shows it: `group` as written, else the heading the menu lists
+ * it under for its older `sidebarGroup`, else that slug with a capital first
+ * letter, as the server names a slug no custom group names.
+ */
+export function savedContentMenuGroup(
+  admin: SavedGroupSettings | undefined,
+  item: ContentMenuItem,
+  menu: readonly ContentMenuGroup[] | undefined
+): string | undefined {
+  const group = said(admin?.group);
+  if (group !== undefined) return group;
+  const slug = aliasSlug(admin);
+  if (slug === undefined) return undefined;
+  for (const heading of menu ?? []) {
+    if (
+      heading.kind === "group" &&
+      heading.items.some(
+        listed => listed.kind === item.kind && listed.slug === item.slug
+      )
+    ) {
+      return heading.name;
+    }
+  }
+  return slug.charAt(0).toUpperCase() + slug.slice(1);
+}
 
 type Props = {
   /** The group's name as shown; undefined for none. */

@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { UiSchemaEntity } from "../../../../schemas/_zod/ui-schema";
-import { entityAfterUpdate } from "../update-save";
+import { entityAfterUpdate, withContentMenuGroup } from "../update-save";
 
 const previous = {
   slug: "products",
@@ -59,5 +59,24 @@ describe("entityAfterUpdate", () => {
     } as unknown as UiSchemaEntity;
     const after = entityAfterUpdate(legacy, { icon: "Store" }, []);
     expect(after.admin).toMatchObject({ sidebarGroup: "shop", icon: "Store" });
+  });
+});
+
+describe("withContentMenuGroup", () => {
+  it("writes a named group and drops `sidebarGroup`, keeping the rest", () => {
+    expect(
+      withContentMenuGroup({ sidebarGroup: "shop", icon: "Box" }, " Shop ")
+    ).toEqual({ group: "Shop", icon: "Box" });
+  });
+
+  it("removes the group for an empty one", () => {
+    expect(
+      withContentMenuGroup({ group: "Shop", sidebarGroup: "shop" }, "")
+    ).toEqual({});
+  });
+
+  it("changes nothing when no group is named", () => {
+    const admin = { sidebarGroup: "shop" };
+    expect(withContentMenuGroup(admin, undefined)).toBe(admin);
   });
 });

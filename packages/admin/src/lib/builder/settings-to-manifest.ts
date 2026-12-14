@@ -82,6 +82,9 @@ const CARRIED_BY_THE_MANIFEST: {
   // neither of these. They reach the database through the create/update request
   // instead, so projecting them here would invent a key the schema rejects.
   icon: [],
+  // The Content menu group reaches the definition as the icon does: through
+  // the create/update request, which the server writes as `admin.group`.
+  group: [],
   category: [],
 
   singularName: EVERY_KIND,

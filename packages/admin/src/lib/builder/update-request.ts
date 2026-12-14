@@ -39,6 +39,20 @@ function sharedSettings(
   };
 }
 
+/**
+ * The Content menu group an update sends: the one the form holds, so a group
+ * read through the older `sidebarGroup` is written back as `group`; an empty
+ * one only where this save clears it; and none for an entity with no group,
+ * so a save never removes a group it did not show.
+ */
+function groupSent(
+  settings: BuilderSettingsValues,
+  changes: readonly SettingChange[]
+): { group?: string } {
+  if (settings.group) return { group: settings.group };
+  return changes.some(change => change.key === "group") ? { group: "" } : {};
+}
+
 /** A saved collection's settings, as its update sends them. */
 export function collectionSettingsUpdate(
   settings: BuilderSettingsValues,
@@ -49,6 +63,7 @@ export function collectionSettingsUpdate(
     labels: { singular: settings.singularName, plural: settings.pluralName },
     description: settings.description,
     icon: settings.icon,
+    ...groupSent(settings, changes),
     ...sharedSettings(settings, changes),
   };
 }
@@ -64,7 +79,7 @@ export function singleSettingsUpdate(
     description: settings.description,
     // The icon on every save: without it an icon changed in the same save as a field never
     // reached the server.
-    admin: { icon: settings.icon },
+    admin: { icon: settings.icon, ...groupSent(settings, changes) },
     ...sharedSettings(settings, changes),
   };
 }

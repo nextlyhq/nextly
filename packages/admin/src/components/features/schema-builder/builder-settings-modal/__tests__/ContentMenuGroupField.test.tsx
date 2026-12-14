@@ -7,7 +7,11 @@ import { describe, expect, it, vi } from "vitest";
 
 import { render, screen } from "@admin/__tests__/utils";
 
-import { ContentMenuGroupField } from "../ContentMenuGroupField";
+import {
+  ContentMenuGroupField,
+  needsMenuForGroup,
+  savedContentMenuGroup,
+} from "../ContentMenuGroupField";
 
 vi.mock("@admin/hooks/queries/useContentMenu", () => ({
   useContentMenuGroups: () => ({
@@ -102,5 +106,51 @@ describe("ContentMenuGroupField", () => {
       "selected",
       true
     );
+  });
+});
+
+describe("savedContentMenuGroup", () => {
+  const menu = [
+    {
+      kind: "group" as const,
+      key: "online-shop",
+      name: "Online Shop",
+      items: [{ kind: "collection" as const, slug: "products" }],
+    },
+  ];
+  const products = { kind: "collection" as const, slug: "products" };
+
+  it("reads `group` as it is written", () => {
+    expect(savedContentMenuGroup({ group: " Blog " }, products, menu)).toBe(
+      "Blog"
+    );
+  });
+
+  it("reads an older `sidebarGroup` by the name the menu lists it under", () => {
+    expect(
+      savedContentMenuGroup({ sidebarGroup: "shop" }, products, menu)
+    ).toBe("Online Shop");
+  });
+
+  it("falls back to the slug with a capital, as the server shows it", () => {
+    expect(
+      savedContentMenuGroup({ sidebarGroup: "shop" }, products, undefined)
+    ).toBe("Shop");
+  });
+
+  it("reads the built-in sections, or nothing, as no group", () => {
+    expect(
+      savedContentMenuGroup({ sidebarGroup: "collections" }, products, menu)
+    ).toBeUndefined();
+    expect(savedContentMenuGroup(undefined, products, menu)).toBeUndefined();
+  });
+
+  it("needs the menu only for an older `sidebarGroup`", () => {
+    expect(needsMenuForGroup({ sidebarGroup: "shop" })).toBe(true);
+    expect(needsMenuForGroup({ sidebarGroup: "singles" })).toBe(false);
+    expect(needsMenuForGroup({ group: "Blog", sidebarGroup: "shop" })).toBe(
+      false
+    );
+    expect(needsMenuForGroup(undefined)).toBe(false);
   });
 });
