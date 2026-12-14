@@ -11,7 +11,8 @@ import { render, screen } from "@admin/__tests__/utils";
 import { BarTrail } from "./HeaderTrail";
 
 /** A page name longer than a narrow bar can show whole. */
-const LONG_TITLE = "Quarterly investor relations and editorial planning calendar";
+const LONG_TITLE =
+  "Quarterly investor relations and editorial planning calendar";
 
 describe("the trail's current page", () => {
   it("carries its whole name in a tooltip where the bar cuts it short", () => {
