@@ -206,7 +206,29 @@ const MEDIA_ADMIN_THUMBNAILS_ADDED =
 const WEBHOOK_URL_PREFIX_ADDED =
   "The webhooks table gains a nullable column for the start of each endpoint's address (scheme, host and at most its path's first word), which screens, alerts and logs name it by now that the address itself is stored sealed. It is new, and the same `nextly migrate` fills it and seals each stored address with NEXTLY_SECRET, which opens back to the address it held, so no address is lost.";
 
+/** Why the webhooks table gains each endpoint's staging switch. */
+const WEBHOOK_STAGING_SWITCH_ADDED =
+  "The webhooks table gains each endpoint's “Send from this staging site” switch, a flag that is not null and defaults to off. Adding it gives every endpoint an installation holds the value off and changes no value it had; a production site sends as it did, and a staging site sends a webhook only once a person switches it on there.";
+
 export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
+  {
+    operation:
+      "add column nextly_webhooks.send_from_staging: boolean not null default false",
+    dialects: ["postgresql"],
+    reason: WEBHOOK_STAGING_SWITCH_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_webhooks.send_from_staging: tinyint(1) not null default 0",
+    dialects: ["mysql"],
+    reason: WEBHOOK_STAGING_SWITCH_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_webhooks.send_from_staging: integer not null default false",
+    dialects: ["sqlite"],
+    reason: WEBHOOK_STAGING_SWITCH_ADDED,
+  },
   {
     operation:
       "add column nextly_webhooks.url_prefix: character varying(300) null",
