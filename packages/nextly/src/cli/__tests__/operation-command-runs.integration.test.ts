@@ -12,13 +12,14 @@
  * - a dry run of the change: its plan, the operation's `run` never called, and not one statement
  *   that writes, from the first connection to the last: the start is plan-only, so even with a
  *   newly configured collection and a changed workflow it creates no table and withdraws no
- *   approval; a full start in the same setup does both (the control), and a run refused for the
+ *   approval; a plain read starts the same way, and writes nothing either; the change run for
+ *   real, a full start in the same setup, does both (the control), and a run refused for the
  *   person's permission is refused before the site starts, so it does neither;
  * - an editor lacking `update-settings`: refused, exit 2, the permission named, the operation's
  *   code never called and nothing changed; their own permission still runs (the control);
  * - input the schema refuses: exit 1, nothing called;
- * - a dry run's database opened read-only: one that is not there is refused, exit 1, with no file
- *   or folder made for it;
+ * - a dry run's database, and a plain read's, opened read-only: one that is not there is refused,
+ *   exit 1, with no file or folder made for it;
  * - the command line's own gate refusing the run (no administrator yet, for work on the site's
  *   data): exit 2, its code in the one JSON document, nothing called;
  * - the default program builds its commands from core's list.
@@ -667,7 +668,7 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
-    it("still syncs at a full start in the same setup (the control)", async () => {
+    it("starts a plain read plan-only: it changes nothing, its start included", async () => {
       const { reviewedId } = await changedSince();
 
       const recorder = await recorderFor(dialect);
@@ -680,6 +681,34 @@ describe.each(getConfiguredTestDialects())(
 
       expect(listed.code, listed.out).toBe(0);
       expect(listed.out).toMatch(/\(development;/);
+      // The instrument saw the run: the start's reads and the list's.
+      expect(
+        recorder.statements.some(text => /opld_fixture_posts/.test(text))
+      ).toBe(true);
+      expect(recorder.statements.filter(text => WRITES.test(text))).toEqual([]);
+      expect(await startEffects(dialect, reviewedId)).toEqual({
+        approved: true,
+        notesTable: false,
+      });
+    });
+
+    it("still syncs at a full start in the same setup (the control)", async () => {
+      const { postId, reviewedId } = await changedSince();
+
+      // The change the dry run above plans, run for real: a run that may write starts in full.
+      const recorder = await recorderFor(dialect);
+      let featured: Ran;
+      try {
+        featured = await nextly(
+          ["fixture-posts", "feature", "--id", postId, "--json"],
+          operations
+        );
+      } finally {
+        recorder.uninstall();
+      }
+
+      expect(featured.code, featured.out).toBe(0);
+      expect(featured.out).toMatch(/\(development;/);
       // The same instrument the dry run is judged by sees this start's writes: the new table,
       // and the review state the changed workflow withdraws.
       const writes = recorder.statements.filter(text => WRITES.test(text));
@@ -786,6 +815,29 @@ describe.each(getConfiguredTestDialects())(
         expect(dry.document).toMatchObject({ ok: false, exitCode: 1 });
         expect(existsSync(folder)).toBe(false);
         expect(spiesOf(fixtures.create).plan).not.toHaveBeenCalled();
+      }
+    );
+
+    it.skipIf(dialect !== "sqlite")(
+      "opens a plain read's database read-only too: a missing file is refused, exit 1, and nothing is created",
+      async () => {
+        await install(dialect);
+        await choose("ada");
+        const folder = join(state.home, "not-made");
+        vi.stubEnv("DATABASE_URL", `file:${join(folder, "site.db")}`);
+        _resetEnvCache();
+
+        // A read changes nothing, so its database opens as a dry run's does: a full open would
+        // make the file and its folder.
+        const listed = await nextly(
+          ["fixture-posts", "list", "--json"],
+          operations
+        );
+
+        expect(listed.code, listed.out).toBe(1);
+        expect(listed.document).toMatchObject({ ok: false, exitCode: 1 });
+        expect(existsSync(folder)).toBe(false);
+        expect(spiesOf(fixtures.list).run).not.toHaveBeenCalled();
       }
     );
 

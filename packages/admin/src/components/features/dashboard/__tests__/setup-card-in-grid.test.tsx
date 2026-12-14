@@ -5,7 +5,11 @@
  * retries is unmounted for its skeleton and drawn again, as on the dashboard.
  */
 import { QueryClient } from "@tanstack/react-query";
-import type { SetupCardData, SetupStep } from "nextly/config";
+import {
+  talliedSetup,
+  type SetupCardData,
+  type SetupStep,
+} from "nextly/config";
 import type { DeclaredComponentProps } from "nextly/widget-result";
 import { useEffect, type JSX } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -61,7 +65,7 @@ function answer(invite: SetupStep["status"]): SetupCardData {
     { kind: "invite", status: invite },
   ];
   return {
-    setup: { known: true, steps, done: 1, total: 2 },
+    setup: talliedSetup(steps),
     collapsed: false,
     allSet: false,
   };

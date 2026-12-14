@@ -233,8 +233,17 @@ interface NoticeKindFields<TData> {
    * Whether this person may see notices of this kind now. Narrows, never
    * widens: a notice is only ever shown to the person it was written for.
    * Omitted, they always may.
+   *
+   * @experimental While a notice is being recorded it is also handed that
+   * notice (`recording`): its subject and snapshot, so a kind whose readers
+   * may see only some of its subjects can decide about the one being
+   * recorded, and records nothing for a person who may not see it. Asked
+   * for a list, a count, a mark or an email, it is handed none.
    */
-  visible?: (userId: string) => Promise<boolean>;
+  visible?: (
+    userId: string,
+    recording?: { subjectId: string; data: TData }
+  ) => Promise<boolean>;
   /**
    * The permission a person must hold to receive this kind and go on seeing
    * it ({@link NoticeAudience}). Omitted, the kind reaches only the people its

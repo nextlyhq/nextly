@@ -112,7 +112,7 @@ Without a terminal, a run missing an answer stops before writing anything and na
 | `--database-url <url>`    |       | Connection string, or `-` to read it from standard input                                       | `DATABASE_URL`                            |
 | `--features <list>`       |       | Comma-separated `page-builder`, `seo`, `forms`, `languages`, or `none`                         | Website: `page-builder,seo,forms`         |
 | `--languages <list>`      |       | Language codes such as `fr,pt-BR`; English is always first                                     | `en`                                      |
-| `--images <storage>`      |       | `local`, `vercel-blob`, `s3`, `uploadthing`, `later`                                           | `vercel-blob` with `vercel`; else `local` |
+| `--images <storage>`      |       | `local`, `vercel-blob`, `s3`, `later`                                                          | `vercel-blob` with `vercel`; else `local` |
 | `--agents <list>`         |       | Comma-separated `claude-code`, `cursor`, `codex`, or `none`                                    | all three                                 |
 | `--agent-rules <yes\|no>` |       | Whether the coding tools get their permission rules; recorded in the plan, not set up yet      | `yes`                                     |
 | `--package-manager <pm>`  |       | `npm`, `pnpm`, `yarn`, `bun`                                                                   | the one that ran the CLI                  |
@@ -175,13 +175,11 @@ Contributions of every size are welcome. Start with the [Contributing guide](htt
 
 Nextly sends anonymous usage data under a random ID, so the team can see which features are used and where installs fail. Never sent: your name or email, file paths or folder names, project or site names, URLs or host names, the names you give collections, fields or plugins, content of any kind, environment values, connection strings, keys, or error messages and stack traces.
 
-Releases up to now: since 0.0.2-alpha.86, the installer (`create-nextly-app`) sends the new usage data. Runs by coding agents are counted and marked as an agent's, and so are runs in Docker, in production mode and with no terminal. CI runs and deploy builds are not counted.
+The installer (`create-nextly-app`) and, from 0.0.2-alpha.88, the `nextly` CLI count runs the same way: runs by coding agents are counted and marked as an agent's, and so are runs in Docker, in production mode and with no terminal, while CI runs and deploy builds send nothing. The CLI sends at most one event for each command, with the command's name and how it ended, never an argument, option or value you typed. A running site sends three first-time milestones and one small daily summary from its server, while its "Share anonymous usage data" switch is on.
 
-The `nextly` CLI still sends the earlier usage data, as the installer did before 0.0.2-alpha.86. It sends nothing in CI, in Docker, with `NODE_ENV=production` or with no terminal. It has one exception to the list above: when a command fails, it sends the first word typed after `nextly`, and that word can be an option with its value, such as a folder path given as `--cwd=…`. Such an event is dropped before it is stored unless that word is a plain command name, so a path given this way is never stored. A running site sends nothing.
+Earlier releases: the installer has sent this usage data since 0.0.2-alpha.86. Before 0.0.2-alpha.88, the `nextly` CLI sent the earlier usage data, as the installer did before 0.0.2-alpha.86, and sent nothing in CI, in Docker, with `NODE_ENV=production` or with no terminal. When a command failed, it sent the first word typed after `nextly`, and that word could be an option with its value, such as a folder path given as `--cwd=…`. Such an event is dropped before it is stored unless that word is a plain command name, so a path given this way is never stored. A running site sent nothing.
 
-Still to come, from the release that brings the new usage data to the CLI and to sites: the `nextly` CLI counts runs the way the installer does now. A running site sends three first-time milestones and one small daily summary from its server, unless its "Share anonymous usage data" switch is off.
-
-To turn it off, run `nextly telemetry disable`, set `NEXTLY_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`, or run the installer with `--no-telemetry`. [nextlyhq.com/docs/telemetry](https://nextlyhq.com/docs/telemetry) lists every event and property, and every way to turn it off.
+To turn it off, run `nextly telemetry disable`, set `NEXTLY_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`, run the installer with `--no-telemetry`, or turn off a site's switch in its Settings. [nextlyhq.com/docs/telemetry](https://nextlyhq.com/docs/telemetry) lists every event and property, every way to turn it off, and what each earlier release sent.
 
 ## License
 

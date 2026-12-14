@@ -11,7 +11,6 @@
 "@nextlyhq/adapter-mysql": patch
 "@nextlyhq/adapter-sqlite": patch
 "@nextlyhq/storage-s3": patch
-"@nextlyhq/storage-uploadthing": patch
 "@nextlyhq/storage-vercel-blob": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch
@@ -27,7 +26,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 Save as preset on the installer's review now asks before replacing a preset of the same name ("A preset named … already exists. Replace it?"), and starts on Go back. Go back or Esc returns to the review with nothing written. The Project Structure docs show the default folder, `my-nextly-site`.

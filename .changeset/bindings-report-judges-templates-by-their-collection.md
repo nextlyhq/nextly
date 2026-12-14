@@ -11,7 +11,6 @@
 "@nextlyhq/adapter-mysql": patch
 "@nextlyhq/adapter-sqlite": patch
 "@nextlyhq/storage-s3": patch
-"@nextlyhq/storage-uploadthing": patch
 "@nextlyhq/storage-vercel-blob": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch
@@ -27,7 +26,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 The "Bindings to fix" report judges a collection template's bindings against the collection the template draws, as saving the template does, instead of against the templates collection itself. A new Article template, whose blocks are connected to the post's date, image and body, no longer shows them as bindings to fix; a template binding a field its collection doesn't have is still listed. A template whose collection can't be read is judged again on a later pass.

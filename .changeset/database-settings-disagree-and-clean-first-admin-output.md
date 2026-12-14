@@ -11,7 +11,6 @@
 "@nextlyhq/adapter-mysql": patch
 "@nextlyhq/adapter-sqlite": patch
 "@nextlyhq/storage-s3": patch
-"@nextlyhq/storage-uploadthing": patch
 "@nextlyhq/storage-vercel-blob": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch
@@ -27,7 +26,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 A command whose `DB_DIALECT` and `DATABASE_URL` name different databases now stops before it opens anything, with exit status 2 and `DATABASE_SETTINGS_DISAGREE`, naming both settings and how to fix them. Before, `DB_DIALECT=sqlite` with a `postgres://` address made the SQLite driver create a file named after the address, and the command then failed on it.

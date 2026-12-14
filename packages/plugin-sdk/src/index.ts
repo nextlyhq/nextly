@@ -1007,7 +1007,9 @@ export type {
  * @experimental The site a plugin runs in, to read and never to set:
  * `ctx.site` (`PluginSiteView`), whose `read()` answers the site's environment
  * and whether it is held (`PluginSiteReading`), the environment being one of
- * `local`, `staging` and `production` (`SiteEnvironment`). A plugin holds its
+ * `local`, `staging` and `production` (`SiteEnvironment`), and whose
+ * `productionAddresses` are the origins the deploy names in
+ * `NEXTLY_PRODUCTION_ADDRESSES`, read with no database. A plugin holds its
  * own outgoing side effects outside `production` and while the site is held. Read
  * off the context's own type, so these cannot drift from what core hands a
  * plugin. Experimental until held mode and adopting a copy are finished: the
@@ -1018,6 +1020,36 @@ export type PluginSiteView = PluginContext["site"];
 export type PluginSiteReading = Awaited<ReturnType<PluginSiteView["read"]>>;
 /** @experimental One of the three environments a site can be in. */
 export type SiteEnvironment = PluginSiteReading["environment"];
+/**
+ * @experimental A plugin's bulk and scheduled sends (`ctx.site.bulkSends`): a
+ * newsletter or a campaign is declared before it is sent
+ * (`PluginBulkSendDeclaration`), and is answered to send it now, or that it
+ * is held (`PluginBulkSendDecision`): outside production and while the site
+ * is held, it waits in Settings › Environments until a person releases it
+ * (the kind's `release`, declared with `handle`, sends it through core's
+ * email, which follows the site's email rule) or discards it. Intended to
+ * become stable with the environments; experimental until then.
+ */
+export type PluginBulkSends = PluginSiteView["bulkSends"];
+/** @experimental A bulk or scheduled send, as `ctx.site.bulkSends.declare` takes it. */
+export type PluginBulkSendDeclaration = Parameters<
+  PluginBulkSends["declare"]
+>[0];
+/** @experimental What `ctx.site.bulkSends.declare` answers: send it now, or it is held. */
+export type PluginBulkSendDecision = Awaited<
+  ReturnType<PluginBulkSends["declare"]>
+>;
+/** @experimental What releasing and discarding one held send of a kind does, and what it is called. */
+export type PluginBulkSendHandlers = Parameters<PluginBulkSends["handle"]>[1];
+/** @experimental A held send, as a kind's `release` and `discard` are handed it. */
+export type PluginHeldSend = Parameters<PluginBulkSendHandlers["release"]>[0];
+/**
+ * @experimental A kind of outgoing side effect a plugin holds itself while the
+ * site is held (`ctx.site.declareHeld`): what it is called and how many wait,
+ * so the held banner and Settings › Environments count it. What the plugin
+ * holds stays in its own package. Experimental with the environments.
+ */
+export type PluginHeldKind = Parameters<PluginSiteView["declareHeld"]>[1];
 
 /**
  * @experimental Review state for the person or API key a plugin acts for:
@@ -1741,10 +1773,14 @@ export { Secret, secret, isSecret } from "./secret";
 export type {
   PluginArchiveBatch,
   PluginArchiveDeclaration,
+  PluginArchiveEntity,
+  PluginArchiveFieldReference,
   PluginArchiveIds,
   PluginArchiveImported,
   PluginArchiveLabel,
   PluginArchivePage,
+  PluginArchiveRowLabel,
+  PluginArchiveRowLabels,
   PluginArchiveRows,
   PluginArchiveTable,
   PluginDataImported,

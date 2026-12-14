@@ -10,6 +10,11 @@
  * endpoint that cannot be reached is reported there and changes nothing on
  * any page.
  *
+ * Only a production site tells them, by the environment core decides for the
+ * site (`ctx.site.read()`): a local or staging copy never pings search
+ * engines about its pages, and a held site's notes wait, unsent, kept in the
+ * plugin's settings, until a notice goes out once the site isn't held.
+ *
  * The site proves it owns its addresses with a key served at its root, at
  * `/<key>.txt`, while IndexNow is on: by a route `withNextly`'s rewrite
  * reaches, so no Proxy is needed, and by the Proxy where the site has one.
@@ -49,10 +54,12 @@ import { idOf } from "../problems/hooks";
 import { fetchAs, type FetchOptions } from "../received/fetch";
 import { originsOf } from "../received/route";
 import { NOT_NOTED, type ProxySeenNotes } from "../redirects/proxy-seen";
+import type { SiteRules } from "../resolver/page-levels";
 import type { ReadRules } from "../resolver/provider";
 
 import {
   INDEXNOW_KEY_CHECK_PATH,
+  searchPingsOf,
   type ConnectionAttempt,
   type ConnectionResult,
   type IndexNowKeyCheck,
@@ -230,6 +237,71 @@ async function tellHosts(
   return { last, accepted };
 }
 
+/**
+ * The most addresses a held site keeps waiting, and the most room they may
+ * take, well inside the 256 KiB core keeps for one settings value. Past
+ * either the oldest are let go: search engines still find those pages by
+ * crawling, as they do on a site without IndexNow.
+ */
+const MOST_WAITING = 1_000;
+const MOST_WAITING_BYTES = 200 * 1024;
+
+/** The newest of `noted`, as many as fit the limits above, oldest first. */
+function newestThatFit(noted: readonly Noted[]): Noted[] {
+  const kept: Noted[] = [];
+  let bytes = 0;
+  for (let at = noted.length - 1; at >= 0 && kept.length < MOST_WAITING; at--) {
+    const each = noted[at];
+    if (each === undefined) continue;
+    bytes += JSON.stringify(each).length + 1;
+    if (bytes > MOST_WAITING_BYTES) break;
+    kept.push(each);
+  }
+  return kept.reverse();
+}
+
+/**
+ * Keep `noted` waiting, beside what already waits, in the plugin's own
+ * settings: a held site sends nothing, and what it noted is told once the
+ * site sends again, by another process as well.
+ */
+async function keepWaiting(
+  ctx: PluginContext,
+  noted: readonly Noted[]
+): Promise<void> {
+  if (noted.length === 0) return;
+  const byKey = new Map<string, Noted>();
+  for (const each of [
+    ...((await readConnections(ctx)).indexNowWaiting ?? []),
+    ...noted,
+  ]) {
+    // Noted again, an address moves to the end: the newest are kept.
+    const key = `${each.locale}|${each.path}`;
+    byKey.delete(key);
+    byKey.set(key, { locale: each.locale, path: each.path });
+  }
+  await writeConnections(ctx, {
+    indexNowWaiting: newestThatFit([...byKey.values()]),
+  });
+}
+
+/** What waited from a time the site was held, taken to be told now. */
+async function takeWaiting(ctx: PluginContext): Promise<Noted[]> {
+  const { indexNowWaiting } = await readConnections(ctx);
+  if (indexNowWaiting === undefined || indexNowWaiting.length === 0) return [];
+  await writeConnections(ctx, { indexNowWaiting: null });
+  return indexNowWaiting;
+}
+
+/**
+ * How many addresses wait to be told while the site is held; none on a site
+ * that isn't, whose waiting notes (a held copy's) are never its to send.
+ */
+async function waitingWhileHeld(ctx: PluginContext): Promise<number> {
+  if (searchPingsOf(await ctx.site.read()) !== "held") return 0;
+  return (await readConnections(ctx)).indexNowWaiting?.length ?? 0;
+}
+
 /** The notes taken since the last notice, and when the next one goes. */
 interface IndexNowQueue {
   /** Note pages whose addresses a save recorded. */
@@ -316,14 +388,38 @@ function indexNowQueue(
     return noted;
   }
 
+  /**
+   * The addresses to tell search engines about now, and the rules they were
+   * read with; nothing where none are to be told. Only a production site
+   * that isn't held tells them (`searchPingsOf`), with what waited from a
+   * time it was held. A local or staging site's notes are dropped, and a
+   * held site's are kept waiting in the plugin's settings, so they outlast
+   * this process; nothing else is written for either, so the Connections
+   * tab keeps the last notice production sent. Switched off, the notes are
+   * dropped and nothing more is read.
+   */
+  async function noticeOf(
+    taken: ReturnType<typeof take>
+  ): Promise<{ noted: Noted[]; rules: SiteRules } | undefined> {
+    const pings = searchPingsOf(await ctx.site.read());
+    if (pings === "local" || pings === "staging") return undefined;
+    const rules = await setup.readRules(ctx, undefined);
+    if (rules.indexNow !== true) return undefined;
+    const noted = await addressesOf(taken);
+    if (pings === "held") {
+      await keepWaiting(ctx, noted);
+      return undefined;
+    }
+    const all = [...(await takeWaiting(ctx)), ...noted];
+    return all.length === 0 ? undefined : { noted: all, rules };
+  }
+
   /** Send one notice per host, keeping how the last one went. */
   async function send(taken: ReturnType<typeof take>): Promise<void> {
     if (taken.noted.length === 0 && taken.saved.length === 0) return;
-    // Switched off: the notes are dropped, and nothing more is read.
-    const rules = await setup.readRules(ctx, undefined);
-    if (rules.indexNow !== true) return;
-    const noted = await addressesOf(taken);
-    if (noted.length === 0) return;
+    const notice = await noticeOf(taken);
+    if (notice === undefined) return;
+    const { noted, rules } = notice;
     const origin = await siteOriginFor(undefined, ctx, setup);
     const fetch = fetchOf(ctx);
     if (origin === undefined || fetch === undefined) {
@@ -423,6 +519,12 @@ export function watchForIndexNow(
   types: { readonly collections: readonly string[] }
 ): () => Promise<void> {
   const queue = indexNowQueue(ctx, setup);
+  // Counted with what waits on a held site, in its banner and Settings ›
+  // Environments, beside core's own held sends.
+  ctx.site.declareHeld("search-ping", {
+    words: { one: "search ping", other: "search pings" },
+    count: () => waitingWhileHeld(ctx),
+  });
   // Heard on every type and kept to the collections with SEO as each save is
   // made, so a type that gets SEO after the plugin started is noted too.
   ctx.hooks.on(

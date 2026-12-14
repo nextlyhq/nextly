@@ -46,13 +46,11 @@ export function canonicalStoredPath(path: string): string {
 /**
  * The storages known to keep each key exactly as written, so that
  * `media//x.webp` and `media/x.webp` are two objects there: S3, whose object
- * keys are byte strings compared as such, and UploadThing, whose file keys
- * it assigns itself and looks up exactly (`deleteFiles`, `getFileUrls` by
- * key), with nothing of Nextly's spelling in them. Local disk and Vercel
- * Blob read every spelling as one file, and a custom adapter promises
- * neither, so for every other type two spellings may be one file.
+ * keys are byte strings compared as such. Local disk and Vercel Blob read
+ * every spelling as one file, and a custom adapter promises neither, so for
+ * every other type two spellings may be one file.
  */
-const EXACT_KEY_STORAGES: ReadonlySet<string> = new Set(["s3", "uploadthing"]);
+const EXACT_KEY_STORAGES: ReadonlySet<string> = new Set(["s3"]);
 
 /** How stored paths and URLs are compared on one storage (`storedKeysOn`). */
 export interface StoredKeys {
@@ -149,9 +147,9 @@ function overlaps(a: string, b: string): boolean {
  * Whether a stored file is where media uploads put an upload-time thumbnail,
  * in the form they give it: in the media collection's configured folder,
  * which the storage applies to each upload, and nowhere else, so another
- * collection's folder holds no candidates. UploadThing keeps no folders and
- * its keys carry no name, so there a file is judged by the name it was
- * uploaded under.
+ * collection's folder holds no candidates. A storage that lists a file with
+ * the name it was uploaded under (`StoredFileEntry.name`) keeps that name
+ * apart from its key, so there a file is judged by that name.
  */
 export function isMediaThumbnail(
   entry: StoredFileEntry,
@@ -208,10 +206,10 @@ export type OrphanSearch =
       orphans: string[];
       /**
        * Unreferenced thumbnails nothing shows are media's: known only by the
-       * name they were uploaded under, on a storage that keeps no folders
-       * (UploadThing), or found where media's place is not its own. Another
-       * upload can give a file the same name or form, so these are for the
-       * site to check, and are never removed.
+       * name they were uploaded under, on a storage whose keys carry no name
+       * (`StoredFileEntry.name`), or found where media's place is not its
+       * own. Another upload can give a file the same name or form, so these
+       * are for the site to check, and are never removed.
        */
       unconfirmed: Array<{ path: string; name?: string }>;
       /** Unreferenced thumbnails too recent, or of unknown age, to be sure of. */

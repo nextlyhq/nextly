@@ -44,6 +44,9 @@
   // them. Left out, each reports as unused, and an unused file takes whatever
   // it imports down with it.
   "entry": [
+    // The MCP engine's entry: the only part of it the plugin's doors import,
+    // held to that by its entry test, before the first door imports it.
+    "packages/plugin-mcp/src/engine/index.ts",
     // admin-css ships no vitest config, so its suite runs on the default
     // include, which covers .mjs. These execute on every `pnpm test`.
     "**/*.test.mjs",
@@ -68,6 +71,9 @@
     // apps/playground/next.config.ts sets when that setting is off.
     "apps/playground/src/nextly/cached-read.ts",
     "apps/playground/src/nextly/cached-read.cache-components-off.ts",
+    // Loaded by its path by `nextly migrate:create --plugin`, which reads its
+    // default export to write the AI plugin's migrations; nothing imports it.
+    "packages/plugin-ai/src/schema/definition.ts",
   ],
 
   // A lazy import, an `import()` inside a function, loads nothing when the
@@ -265,16 +271,18 @@
       "dup:c77b3abb6f87acd9-2:2",
 
       // packages/{adapter-mysql,adapter-postgres,adapter-sqlite,storage-s3,
-      // storage-uploadthing,storage-vercel-blob}/tsdown.config.ts — the same
-      // 17-line build config: one ESM and CommonJS entry, the published file
-      // names, declarations without a type check.
+      // storage-vercel-blob}/tsdown.config.ts — the same 17-line build config:
+      // one ESM and CommonJS entry, the published file names, declarations
+      // without a type check.
       //
       // tsdown reads a config from each package's own directory, and turbo
       // hashes a package's build by that directory's files. A shared module
-      // outside it would change all six builds without changing their hashes,
-      // so a cached build would survive an edit to how it is built. Six small
-      // copies that turbo can see are the safer repetition.
-      "dup:aecdfbd0:6",
+      // outside it would change all five builds without changing their hashes,
+      // so a cached build would survive an edit to how it is built. Five small
+      // copies that turbo can see are the safer repetition. Two keys, since the
+      // detector reports the block both from its first line and from its second.
+      "dup:283d79c1:5",
+      "dup:35f3968b:5",
 
       // apps/playground/src/nextly/cached-read.ts and
       // e2e/multi-instance/fixture/nextly/cached-read.cache-components.ts —

@@ -11,7 +11,6 @@
 "@nextlyhq/adapter-mysql": patch
 "@nextlyhq/adapter-sqlite": patch
 "@nextlyhq/storage-s3": patch
-"@nextlyhq/storage-uploadthing": patch
 "@nextlyhq/storage-vercel-blob": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch
@@ -27,7 +26,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 **Upgrading: files visitors send through a form are now private, and on a serverless host they need storage set up.** A visitor's file goes to the Form Builder's own `form-files` collection instead of the media library: no public address serves it, it is not in the media library or its picker, and staff open it only through Nextly's checked download, which records each download. On Vercel, Netlify, AWS Lambda or Cloud Run, give `form-files` a private storage: on Vercel a private Blob store (`vercelBlobStorage({ access: "private", ... })`, the home of every private collection), elsewhere an S3 or R2 bucket with no public URL (`s3Storage({ ..., collections: { "form-files": true } })` or `defaultForPrivateFiles: true`); until then file uploads on forms are refused with a 503 rather than lost or made public, the site's start log says what to add, and the Forms admin says so beside each file field. On a server with a lasting disk the files are kept in `.nextly/private`. Files sent before the upgrade stay in the media library and are kept, attached and deleted as before. `uploads.uploadCollection` is no longer read.

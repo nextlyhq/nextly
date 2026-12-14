@@ -91,7 +91,7 @@ DATABASE_URL=file:./dev.db
 | Variable    | Required | Default       | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | ----------- | -------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `NODE_ENV`  | No       | `development` | Runtime environment: `development`, `production`, or `test`. Affects production-only checks below. `next dev` and `next start` set it; a script run outside Next.js leaves it unset unless you set it. Unset, the validated settings read `development`, but a start applies schema changes to existing tables only when the variable itself is `development`: unset or `test`, a start still creates a table that is missing, and changes no table already there, so a changed definition stays pending until `nextly migrate`.              |
-| `NEXTLY_AI` | No       | —             | `@experimental` Set to `off` to turn AI off where the site is deployed. Read once at start, and wins over the config's `ai` setting: no config value turns AI back on, nor does anything in the admin. AI's settings are kept. A site whose config lists a plugin that provides AI, such as `@nextlyhq/ai`, still starts while it's set, with that plugin quiet, as is any plugin that needs AI: none of their start-up or request code runs, and their settings and data are kept. The start's log names the variable and each quiet plugin. |
+| `NEXTLY_AI` | No       | —             | `@experimental` Set to `off` to turn AI off where the site is deployed. Read once at start, and wins over the config's `ai` setting: no config value turns AI back on, nor does anything in the admin. AI's settings are kept. A site whose config lists a plugin that provides AI, such as `@nextlyhq/plugin-ai`, still starts while it's set, with that plugin quiet, as is any plugin that needs AI: none of their start-up or request code runs, and their settings and data are kept. The start's log names the variable and each quiet plugin. |
 
 ---
 
@@ -230,17 +230,17 @@ Cloud adapters are opt-in. The variables below are read **by the adapter package
 
 ### S3 / S3-compatible — `@nextlyhq/storage-s3`
 
-Works with AWS S3, Cloudflare R2, MinIO, and DigitalOcean Spaces. The plugin accepts these values directly; the env-var names below are the conventional ones used in our examples (and what your `nextly.config.ts` typically references with `process.env.X`).
+Works with Amazon S3 and S3-compatible services (Cloudflare R2, DigitalOcean Spaces, Supabase Storage, self-hosted servers). The plugin accepts these values directly; the env-var names below are the conventional ones used in our examples (and what your `nextly.config.ts` typically references with `process.env.X`).
 
-| Variable                | Required  | Description                                                                |
-| ----------------------- | --------- | -------------------------------------------------------------------------- |
-| `S3_BUCKET`             | Yes       | Bucket name.                                                               |
-| `AWS_REGION`            | Yes       | AWS region (e.g. `us-east-1`). Use `auto` for Cloudflare R2.               |
-| `AWS_ACCESS_KEY_ID`     | Yes       | Access key ID.                                                             |
-| `AWS_SECRET_ACCESS_KEY` | Yes       | Secret access key.                                                         |
-| `S3_ENDPOINT`           | Sometimes | Custom endpoint URL. Required for R2 and MinIO.                            |
-| `S3_PUBLIC_URL`         | No        | Public URL prefix (e.g. `https://pub-xxxx.r2.dev` for R2 or a CDN domain). |
-| `S3_FORCE_PATH_STYLE`   | No        | Set `true` for MinIO and other path-style providers.                       |
+| Variable                | Required  | Description                                                            |
+| ----------------------- | --------- | ---------------------------------------------------------------------- |
+| `S3_BUCKET`             | Yes       | Bucket name.                                                           |
+| `S3_REGION`             | Yes       | Region (e.g. `us-east-1`). Use `auto` for Cloudflare R2.               |
+| `AWS_ACCESS_KEY_ID`     | Yes       | Access key ID.                                                         |
+| `AWS_SECRET_ACCESS_KEY` | Yes       | Secret access key.                                                     |
+| `S3_ENDPOINT`           | Sometimes | Custom endpoint URL. Required for R2 and self-hosted servers.          |
+| `S3_PUBLIC_URL`         | Sometimes | Public URL prefix. Required for R2 and self-hosted servers.            |
+| `S3_FORCE_PATH_STYLE`   | No        | Set `true` for path-style providers, such as most self-hosted servers. |
 
 ```typescript title="nextly.config.ts"
 import { s3Storage } from "@nextlyhq/storage-s3";
@@ -248,7 +248,7 @@ import { s3Storage } from "@nextlyhq/storage-s3";
 storage: [
   s3Storage({
     bucket: process.env.S3_BUCKET!,
-    region: process.env.AWS_REGION!,
+    region: process.env.S3_REGION!,
     accessKeyId: process.env.AWS_ACCESS_KEY_ID!,
     secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY!,
     endpoint: process.env.S3_ENDPOINT,
@@ -266,12 +266,6 @@ Recommended for Vercel deployments.
 | Variable                | Required | Description                                                                                                             |
 | ----------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------- |
 | `BLOB_READ_WRITE_TOKEN` | Yes      | Vercel Blob token from the Vercel dashboard. The adapter reads this directly when the `token` config option is omitted. |
-
-### UploadThing — `@nextlyhq/storage-uploadthing`
-
-| Variable            | Required | Description                                                                                       |
-| ------------------- | -------- | ------------------------------------------------------------------------------------------------- |
-| `UPLOADTHING_TOKEN` | Yes      | UploadThing API token. The adapter reads this directly when the `token` config option is omitted. |
 
 ---
 
@@ -366,7 +360,9 @@ NEXT_PUBLIC_APP_URL=https://your-domain.com
 BLOB_READ_WRITE_TOKEN=vercel_blob_rw_xxxxxxxxxxxx
 ```
 
-### Development with S3-compatible storage (MinIO)
+### Development with a local S3 server
+
+The Nextly repository's `docker-compose.yml` runs a local S3-compatible server for development (`docker compose --profile with-s3 up -d s3 s3-init`). It listens on `localhost:9000` and creates a `nextly-media` bucket that anyone can read. These variables point the S3 adapter at it, and `S3_PUBLIC_URL` makes file URLs use the bucket's local address:
 
 ```bash
 # Database
@@ -377,13 +373,14 @@ DATABASE_URL=postgresql://postgres:postgres@localhost:5432/nextly_dev
 NEXTLY_SECRET=dev-secret-minimum-32-characters-long-replace-in-production
 NEXT_PUBLIC_APP_URL=http://localhost:3000
 
-# Storage (MinIO)
-S3_BUCKET=nextly-dev
-AWS_REGION=us-east-1
-AWS_ACCESS_KEY_ID=minioadmin
-AWS_SECRET_ACCESS_KEY=minioadmin
+# Storage (the local S3 server's dev-only defaults)
+S3_BUCKET=nextly-media
+S3_REGION=us-east-1
+AWS_ACCESS_KEY_ID=nextly-dev
+AWS_SECRET_ACCESS_KEY=nextly-dev-secret
 S3_ENDPOINT=http://localhost:9000
 S3_FORCE_PATH_STYLE=true
+S3_PUBLIC_URL=http://localhost:9000/nextly-media
 ```
 
 ## Next steps
