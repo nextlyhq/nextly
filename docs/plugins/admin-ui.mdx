@@ -1739,7 +1739,7 @@ there is not. An item placed in the main menu gives your plugin its own item the
 rest of it is placed elsewhere.
 
 Such a page still opens by its address, from links inside your plugin's own pages and, when
-it is your main page, from the plugin's **Open**. The command palette lists every item the
+it is your main page, from a standalone plugin's own item in the main menu. The command palette lists every item the
 reader may open, wherever it is placed. Name `none` when you mean an item to appear
 nowhere: that is a choice, so nothing is warned about. A page takes the place of a menu item
 linking to it; a page no item links to takes its own `section`, and without one, your
@@ -1752,12 +1752,12 @@ your pages is listed only for a reader that page lets in, even when the item nam
 reader it opens something for: your main page, a collection its panel lists, or an item of
 its panel.
 
-**`landing`** marks your main page: where the plugin's **Open** goes, and where a standalone
-plugin's own item goes. **`settingsPage`** marks your settings page, where **Settings** goes.
+**`landing`** marks your main page: where a standalone plugin's own item goes. **`settingsPage`**
+marks your settings page. The Plugins screen's **Open** and **Settings** buttons, still to come,
+will follow these two marks; the standalone item follows `landing` today.
 It must be one of your own pages (a `contributes.admin.pages` path, as
 `/admin/plugins/<slug>/<path>`). Either may be placed anywhere, or nowhere. Someone who may
-not open a marked page is sent where the button would go without the mark: **Open** to the
-first of your pages they may open. Both shapes are `@experimental`.
+not open a marked page is sent where it would go without the mark. Both shapes are `@experimental`.
 
 A standalone plugin's icon opens the page named by `landing`, written the way a menu
 item's `to` is: one of the plugin's own pages (`/admin/plugins/<slug>/<path>`, a
@@ -1874,8 +1874,9 @@ export default defineConfig({
 The override wins over the plugin's own `admin` config, so operators stay in control of
 their sidebar.
 
-To move one item, key it by its `to` under `items`. An item override wins over the item's
-own `section` and over `placement` above. `"none"` takes its menu link away, and `"plugins"`
+To move one top-level menu item, key it by its `to` under `items`. An item override wins over
+the item's own `section` and over `placement` above. A child item is drawn inside its parent,
+wherever the parent goes, so it is moved or hidden with its parent, not on its own. `"none"` takes its menu link away, and `"plugins"`
 is no longer a place: an override naming it draws no menu link, and a development start warns
 about the page.
 

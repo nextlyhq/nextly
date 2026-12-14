@@ -769,10 +769,11 @@ export interface PluginOverride {
    */
   placement?: AdminPlacement;
   /**
-   * @experimental Override one menu item's place or order, keyed by the
-   * item's `to` as the plugin writes it (a collection link may also be keyed
-   * by the slug this site renamed it to). Wins over the item's own `section`
-   * and over `placement` above. There is no admin screen for this; it is
+   * @experimental Override one top-level menu item's place or order, keyed
+   * by the item's `to` as the plugin writes it (a collection link may also be
+   * keyed by the slug this site renamed it to). Wins over the item's own
+   * `section` and over `placement` above. A child item is drawn inside its
+   * parent, so it moves or hides with its parent and is not keyed here. There is no admin screen for this; it is
    * changed here, in code.
    *
    * @example

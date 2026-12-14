@@ -1472,9 +1472,10 @@ export interface PluginAdminConfig {
     | "settings";
 
   /**
-   * The plugin's main page: where its "Open" goes, wherever its items are
-   * placed, and where its own rail item goes when it is opened, for a plugin
-   * placed `AdminPlacement.STANDALONE`. Written the way a menu item's `to` is:
+   * The plugin's main page: where its own rail item goes when it is opened,
+   * for a plugin placed `AdminPlacement.STANDALONE`, and where the Plugins
+   * screen's "Open" button will go, wherever its items are placed, once that
+   * screen draws one. Written the way a menu item's `to` is:
    *
    * - one of the plugin's own pages, as `/admin/plugins/<slug>/<path>`, where
    *   `<path>` is a `contributes.admin.pages` entry's `path`;
@@ -1504,8 +1505,9 @@ export interface PluginAdminConfig {
   landing?: string;
 
   /**
-   * @experimental The plugin's settings page: where its "Settings" goes.
-   * One of the plugin's own pages, as `/admin/plugins/<slug>/<path>`, where
+   * @experimental The plugin's settings page: where the Plugins screen's
+   * "Settings" button will go once that screen draws one; this mark is read
+   * now so a plugin can declare it ahead. One of the plugin's own pages, as `/admin/plugins/<slug>/<path>`, where
    * `<path>` is a `contributes.admin.pages` entry's `path`; it may be placed
    * anywhere, or nowhere, like any other page.
    *

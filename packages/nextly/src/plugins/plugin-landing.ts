@@ -569,7 +569,10 @@ function unplacedCollections(
     ...(plugin.contributes?.collections ?? []),
     ...(plugin.collections ?? []),
   ].filter(collection => collection.admin?.hidden !== true);
+  // A link may name the collection by its declared slug or by the slug the
+  // site's rename serves it under; either reaches the same collection.
+  const renameMap = plugin.renameMap ?? {};
   return Array.from(new Set(shown.map(collection => collection.slug))).filter(
-    slug => !linked.has(slug)
+    slug => !linked.has(slug) && !linked.has(renamedSlug(renameMap, slug))
   );
 }

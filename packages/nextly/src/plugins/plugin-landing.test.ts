@@ -682,6 +682,49 @@ describe("pluginPlaceWarnings", () => {
     ).toContain("plugin-collection-no-place");
   });
 
+  it("does not warn about a renamed collection a placed item links to by its served slug", () => {
+    const linkedByServedSlug = {
+      ...placesPlugin({
+        menu: [
+          {
+            label: "Notes",
+            to: "/admin/collections/site-notes",
+            section: "collections",
+          },
+        ],
+      }),
+      renameMap: { notes: "site-notes" },
+    };
+    const kinds = pluginPlaceWarnings(
+      [linkedByServedSlug],
+      undefined,
+      "development"
+    ).map(w => w.kind);
+    expect(kinds).not.toContain("plugin-collection-no-place");
+    // The control: a link to another slug leaves the collection unplaced.
+    const linkedElsewhere = {
+      ...linkedByServedSlug,
+      contributes: {
+        ...linkedByServedSlug.contributes,
+        admin: {
+          ...linkedByServedSlug.contributes?.admin,
+          menu: [
+            {
+              label: "Other",
+              to: "/admin/collections/other-notes",
+              section: "collections",
+            },
+          ],
+        },
+      },
+    } as PluginDefinition;
+    expect(
+      pluginPlaceWarnings([linkedElsewhere], undefined, "development").map(
+        w => w.kind
+      )
+    ).toContain("plugin-collection-no-place");
+  });
+
   it("is silent outside development", () => {
     expect(
       pluginPlaceWarnings([placesPlugin()], undefined, "production")
