@@ -179,26 +179,59 @@ describe("the Page Builder's archive hook", () => {
     });
   });
 
-  it("moves a page's component, its media and an image chosen through the component, and nothing else", () => {
+  it("moves a page's component and an image chosen through it that the index leaves out, and nothing core's walker reads", () => {
     const shape = blocksReferences(registry());
     const exposures = new ComponentExposures(
       exposureLookups([{ id: COMPONENT_HERE, content: definition }])
     );
+    const asked: string[] = [];
     const before = page();
-    const moved = shape.visit(before, at, exposures);
+    const moved = shape.visit(
+      before,
+      reference => {
+        if ("collection" in reference) {
+          asked.push(`${reference.collection}:${reference.id}`);
+        }
+        return at(reference);
+      },
+      exposures
+    );
     const expected = page();
-    const [card, copy] = expected.nodes;
-    card.props = { ...card.props, photo: PHOTO_HERE };
+    const [, copy] = expected.nodes;
+    // The card's photo is in the index, so core's walker moves it: never
+    // handed to the shape.
     copy.props = {
       componentId: COMPONENT_HERE,
       // The image exposure moves; the text one, holding a media id's
       // spelling, is text and stays.
       overrides: { pic: PICKED_HERE, cap: PHOTO },
     };
-    expected.assets = { mediaIds: [PHOTO_HERE, PICKED_HERE] };
+    expected.assets = { mediaIds: [PHOTO, PICKED_HERE] };
     expect(moved).toEqual(expected);
+    expect(asked.sort()).toEqual([
+      `components:${COMPONENT}`,
+      `media:${PICKED}`,
+    ]);
     // The value handed in is left as it was.
     expect(before).toEqual(page());
+  });
+
+  it("hands no media over for a document with no index, whose every id core's walker reads", () => {
+    const shape = blocksReferences(registry());
+    const exposures = new ComponentExposures(
+      exposureLookups([{ id: COMPONENT_HERE, content: definition }])
+    );
+    const asked: string[] = [];
+    const { assets: _assets, ...unindexed } = page();
+    shape.visit(
+      unindexed,
+      reference => {
+        if ("collection" in reference) asked.push(reference.collection);
+        return at(reference);
+      },
+      exposures
+    );
+    expect(asked).toEqual(["components"]);
   });
 
   it("reads a placement's image settings only from the component's definition", () => {

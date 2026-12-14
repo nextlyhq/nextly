@@ -3,7 +3,9 @@
  * is labelled by its name:
  *
  * - the site's own CSS (`site-css` and its `site-css:<n>` parts), which lives
- *   in no collection or Single: settings, so it travels;
+ *   in no collection or Single: settings, so it travels. Its header row also
+ *   says who saved it last (`by`, a person): an export that carries no
+ *   people leaves that out and keeps the rest of the header;
  * - the starter header and footer the seed made (`starter`) and the marks
  *   that an author's first header or footer filled the default
  *   (`filled-header`, `filled-footer`): they name this site's components, its
@@ -50,6 +52,29 @@ const BACKUP_ONLY: PluginArchiveRowLabel = {
   label: "runtime",
   keptInBackups: true,
 };
+
+/** Who saved the site CSS last, in its header row: `user:<id>`. */
+const SAVED_BY = "by";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * The site CSS header's value without who saved it, the rest of the header
+ * kept; a value that names no one is kept as it came.
+ */
+function withoutSaver(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  let header: unknown;
+  try {
+    header = JSON.parse(value);
+  } catch {
+    return value;
+  }
+  if (!isRecord(header) || typeof header[SAVED_BY] !== "string") return value;
+  return JSON.stringify({ ...header, [SAVED_BY]: null });
+}
 
 /** Whether `name` is the site's CSS, its header row or one of its parts. */
 function isSiteCss(name: string): boolean {
@@ -114,7 +139,18 @@ export const siteOptionsTable: PluginArchiveTable = {
     updatedAt: "runtime",
   },
   rows: { decidedBy: "name", labelFor: siteOptionLabel },
-  export: (ctx, { cursor, limit }) => pageById(ctx, siteOptions, cursor, limit),
+  async export(ctx, { cursor, limit, profile }) {
+    const page = await pageById(ctx, siteOptions, cursor, limit);
+    if (profile.kind === "backup" || profile.includePersonal) return page;
+    return {
+      ...page,
+      rows: page.rows.map(row =>
+        row.name === SITE_CSS_OPTION
+          ? { ...row, value: withoutSaver(row.value) }
+          : row
+      ),
+    };
+  },
   async import(ctx, { rows, ids }) {
     const columns = ctx.db.table(siteOptions);
     for (const raw of rows) {

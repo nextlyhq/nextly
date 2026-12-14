@@ -1,16 +1,26 @@
 /**
- * The references a `blocks` value holds, as an archive lists and moves them:
- * the components it places and the media it shows.
+ * The references a `blocks` value holds that only the Page Builder can tell,
+ * as an archive lists and moves them.
+ *
+ * A `blocks` value is a block document, core's own format, which core's
+ * walker reads before this shape: the addresses its nodes name, its links to
+ * entries, a binding's address fallback, the page's social image and styles,
+ * and the media its `assets.mediaIds` index lists, wherever the nodes hold
+ * them (with no index, every id-shaped value). What is left is the plugin's:
+ *
+ * - the component each placement places;
+ * - media the document shows but a stored index leaves out: a media prop,
+ *   the media id a binding falls back to, and an image chosen through one of
+ *   a component's settings (an `image` exposure), which only the component's
+ *   own definition can tell from text. So `prepare` reads every component's
+ *   definition once per run, and each visit reads a placement's exposures by
+ *   the id its component has on this site.
  *
  * The walk is the one a per-item transfer reads and rewrites a document with
  * (`transfer/transfer-references`, `transfer/import-rewrite`), so an archive
- * and a transfer find the same references in the same places: a placement's
- * component, a media prop and the media id its binding falls back to, the
- * document's media index, and an image chosen through one of a component's
- * settings (an `image` exposure). That last one only the component's own
- * definition can tell from text, so `prepare` reads every component's
- * definition once per run, and each visit reads a placement's exposures by
- * the id its component has on this site.
+ * and a transfer find the same references in the same places. Media the
+ * index lists are never handed to `at` here, so no reference is visited
+ * twice.
  *
  * Shared styles, variables and breakpoints are the site style's own, which
  * a site's archive carries whole and keeps under the same ids: each is
@@ -93,6 +103,20 @@ function movedIds(
   return moved;
 }
 
+/**
+ * The media among `media` that core's walker did not reach: those a stored
+ * index leaves out. With no index, core read every id-shaped value, so none.
+ */
+function unindexed(
+  document: { assets?: { mediaIds?: unknown } },
+  media: ReadonlySet<string>
+): Set<string> {
+  const listed = document.assets?.mediaIds;
+  if (!Array.isArray(listed)) return new Set();
+  const indexed = new Set(listed);
+  return new Set([...media].filter(id => !indexed.has(id)));
+}
+
 /** Each of `ids` mapped to itself. */
 function unchanged(ids: ReadonlySet<string>): Map<string, string> {
   return new Map([...ids].map(id => [id, id]));
@@ -125,10 +149,11 @@ export function blocksReferences(
         styleExposures: (id: string) =>
           exposures?.styleExposures(here(id)) ?? NONE,
       };
-      // Every reference, the images chosen through a placement included.
+      // Every reference, the images chosen through a placement included; of
+      // the media, only those core's walker did not reach.
       const all = emptyReferences();
       collectDocumentReferences(value, all, lookups);
-      const media = movedIds(all.media, "media", at);
+      const media = movedIds(unindexed(value, all.media), "media", at);
       // Nothing moved: the value as it was, untouched.
       if (components.size === 0 && media.size === 0) return value;
       return rewriteDocument(

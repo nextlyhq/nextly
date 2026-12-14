@@ -2,7 +2,8 @@
  * The Page Builder's data in archives, through the calls core makes
  * (`archiveTestKit`), on every dialect.
  *
- * - What leaves: the site's own CSS travels; the starter, the default's fill
+ * - What leaves: the site's own CSS travels, saved through its own store, and
+ *   who saved it only where people do; the starter, the default's fill
  *   marks, the breakpoint removals with the fragments they took and their
  *   walks' hosts only in a backup; the settled markers, a component
  *   deletion's run and its hosts never. A secrets scan finds the person and
@@ -14,10 +15,13 @@
  * - What is made again: with an index an import left behind and a run that
  *   says every scope was walked, the rebuild clears both, and the next
  *   passes of the backfill walk afresh to the same index a full walk made.
+ *   A rebuild that fails part-way clears none of it.
  * - What a restore clears: a component deletion's run and its hosts, never a
  *   breakpoint removal's.
  * - What a page's blocks hold: its component and an image chosen through the
- *   component, moved through the walker by the ids an import gave.
+ *   component, moved through the walker by the ids an import gave, and what
+ *   core reads in any block document (an image's address, a button's link to
+ *   an entry) moved beside them.
  */
 process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
@@ -56,6 +60,7 @@ import {
   STARTER_OPTION,
 } from "../../default-layout/starter-record";
 import { pageBuilder } from "../../plugin";
+import { rebuildPageBuilder } from "../rebuild";
 import {
   bindingReportRuns,
   breakpointRemovalFragments,
@@ -67,6 +72,8 @@ import {
   usageProgress,
   usageRuns,
 } from "../../schema/tables";
+import { sha256Hex } from "../../sha256-hex";
+import { saveSiteCss } from "../../site-code/site-css-store";
 import { USAGE_BACKFILL_JOB } from "../../usage-backfill-job";
 import {
   USAGE_HEALTH_SERVICE,
@@ -97,13 +104,11 @@ function probe() {
       captured = ctx;
     },
   });
-  return {
-    plugin,
-    db: (): Db => {
-      if (!captured) throw new Error("the probe plugin did not start");
-      return captured.db;
-    },
+  const ctx = (): PluginContext => {
+    if (!captured) throw new Error("the probe plugin did not start");
+    return captured;
   };
+  return { plugin, ctx, db: (): Db => ctx().db };
 }
 
 /** The plugin's backfill job and usage health, as it contributes them. */
@@ -140,7 +145,12 @@ async function boot(dialect: TestDialect) {
     plugins: [plugin, site.plugin],
   });
   await startupSettled(current);
-  return { t: current, db: site.db(), ...installed(plugin) };
+  return {
+    t: current,
+    db: site.db(),
+    dialect: site.ctx().dialect,
+    ...installed(plugin),
+  };
 }
 
 /** Set the options row `name` to `value`. */
@@ -278,6 +288,35 @@ async function componentIndex(db: Db): Promise<string[]> {
   return rows.map(({ id: _id, ...row }) => JSON.stringify(row)).sort();
 }
 
+/**
+ * `db` with every delete of `table` failing, inside a transaction it opens
+ * too: the failure the rebuild must not leave half done.
+ */
+function failingAt(db: Db, table: unknown): Db {
+  return new Proxy(db, {
+    get(target, key) {
+      if (key === "delete") {
+        return (each: Parameters<Db["delete"]>[0]) => {
+          if (each === table) throw new Error("the walk records are locked");
+          return target.delete(each);
+        };
+      }
+      if (key === "transaction") {
+        return (
+          work: Parameters<Db["transaction"]>[0],
+          options?: Parameters<Db["transaction"]>[1]
+        ) =>
+          target.transaction(
+            tx => work(failingAt(tx as Db, table) as typeof tx),
+            options
+          );
+      }
+      const value: unknown = Reflect.get(target, key);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
 /** Walk the backfill until the index reports itself whole. */
 async function walkToWhole(site: {
   tick: () => Promise<unknown>;
@@ -294,12 +333,20 @@ describe.each(getConfiguredTestDialects())(
   "the Page Builder's archive hook (%s)",
   dialect => {
     it("carries the site's CSS, keeps the starter, fill marks and breakpoint removals to a backup, and its markers and runs home", async () => {
-      const { t, db } = await boot(dialect);
+      const site = await boot(dialect);
+      const { t, db } = site;
       const person = randomUUID();
       const startedBy = `user:${randomUUID()}`;
       const stripped = `stripped-${randomUUID()}`;
+      const saver = `user:${randomUUID()}`;
       const css = `body { color: red } /* ${randomUUID()} */`;
-      await putOption(db, "site-css", css);
+      // Saved as the site code route saves it: a header row naming who
+      // saved it, and the CSS in parts.
+      await saveSiteCss(db, site.dialect, {
+        css,
+        readSha256: await sha256Hex(""),
+        changedBy: saver,
+      });
       await putOption(
         db,
         STARTER_OPTION,
@@ -332,7 +379,41 @@ describe.each(getConfiguredTestDialects())(
       expect(exported.warnings).toEqual([]);
       expect(
         tableRows(exported.parts, "site_options").map(row => row.name)
-      ).toEqual(["site-css"]);
+      ).toEqual(["site-css", "site-css:000"]);
+      // People were asked for: who saved the CSS goes with it.
+      expect(
+        findSeededSecrets(scanned(exported.parts), [
+          { label: "saver", value: saver },
+        ]).map(found => found.label)
+      ).toEqual(["saver"]);
+
+      // An export with no people: the CSS and its header, without who saved
+      // it.
+      const plain = await kit.export(
+        { kind: "export", includePersonal: false },
+        { limit: 2 }
+      );
+      expect(plain.warnings).toEqual([]);
+      const plainCss = tableRows(plain.parts, "site_options");
+      expect(plainCss.map(row => row.name)).toEqual([
+        "site-css",
+        "site-css:000",
+      ]);
+      expect(
+        findSeededSecrets(scanned(plain.parts), [
+          { label: "saver", value: saver },
+        ])
+      ).toEqual([]);
+      const header = JSON.parse(String(plainCss[0]?.value)) as Record<
+        string,
+        unknown
+      >;
+      expect(header).toMatchObject({
+        sha256: await sha256Hex(css),
+        parts: 1,
+        by: null,
+      });
+      expect(plainCss[1]?.value).toBe(css);
       for (const name of [
         "breakpoint_removals",
         "breakpoint_removal_fragments",
@@ -352,7 +433,7 @@ describe.each(getConfiguredTestDialects())(
         tableRows(backup.parts, "site_options")
           .map(row => String(row.name))
           .sort()
-      ).toEqual(["filled-header", "site-css", STARTER_OPTION]);
+      ).toEqual(["filled-header", "site-css", "site-css:000", STARTER_OPTION]);
       expect(tableRows(backup.parts, "breakpoint_removals")).toHaveLength(1);
       expect(
         tableRows(backup.parts, "breakpoint_removal_fragments")
@@ -494,6 +575,35 @@ describe.each(getConfiguredTestDialects())(
       expect(await componentIndex(site.db)).toEqual(walked);
     });
 
+    it("clears none of the indexes and their walks' records when it fails part-way", async () => {
+      const site = await boot(dialect);
+      const card = await component(site.t, "card");
+      await pagePlacing(site.t, card);
+      await walkToWhole(site);
+      const walked = await componentIndex(site.db);
+      expect(walked.length).toBeGreaterThan(0);
+      const runs = await site.db.select(usageRuns).all();
+      expect(runs.length).toBeGreaterThan(0);
+
+      // Clearing the walks' records fails, after the indexes before them.
+      const ctx = {
+        db: failingAt(site.db, usageRuns),
+      } as unknown as PluginContext;
+      await expect(
+        rebuildPageBuilder(
+          ctx,
+          { runId: "run-under-test", kind: "import" },
+          { beginAddressStart: null }
+        )
+      ).rejects.toThrow("the walk records are locked");
+
+      // Nothing was cleared: the run that says every scope was walked still
+      // stands beside the index it walked, never beside an empty one.
+      expect(await componentIndex(site.db)).toEqual(walked);
+      expect(await site.db.select(usageRuns).all()).toEqual(runs);
+      expect(await site.whole()).toBe(true);
+    });
+
     it("clears a component deletion's run on a restore, never a breakpoint removal's", async () => {
       const { t, db } = await boot(dialect);
       const removal = await addRemoval(db, "user:someone", "stripped value");
@@ -563,6 +673,44 @@ describe.each(getConfiguredTestDialects())(
         (rewritten.content as { nodes: Array<{ props: unknown }> }).nodes[0]
           .props
       ).toEqual({ componentId: here, overrides: { pic: pictureHere } });
+    });
+
+    it("moves an image block's address and a button's link to an entry, as core reads a block document", async () => {
+      const { t } = await boot(dialect);
+      const post = randomUUID();
+      const postHere = randomUUID();
+      const values = {
+        content: document("page", [
+          {
+            id: "i1",
+            type: "core/image",
+            version: 1,
+            props: { src: "/uploads/hero.png" },
+          },
+          {
+            id: "b1",
+            type: "core/button",
+            version: 1,
+            props: { entryCollection: "posts", entryId: post },
+          },
+        ]),
+      };
+      const rewritten = await archiveTestKit(t).rewriteEntry(
+        { kind: "collection", slug: "pages" },
+        values,
+        {
+          ids: new Map([["posts", new Map([[post, postHere]])]]),
+          addresses: new Map([["/uploads/hero.png", "/files/hero.png"]]),
+        }
+      );
+      const [image, button] = (
+        rewritten.content as { nodes: Array<{ props: unknown }> }
+      ).nodes;
+      expect(image.props).toEqual({ src: "/files/hero.png" });
+      expect(button.props).toEqual({
+        entryCollection: "posts",
+        entryId: postHere,
+      });
     });
   }
 );

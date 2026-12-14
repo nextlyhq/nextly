@@ -17,7 +17,9 @@
  *
  * Kept, those records would make health checks, delete checks and the
  * panels trust indexes that describe the site as it was. So the rebuild
- * clears what is derived with the records of its walks, and the markers;
+ * clears what is derived with the records of its walks, and the markers, in
+ * one transaction: no reader sees a walk recorded finished beside indexes
+ * already emptied, and a failure part-way clears nothing;
  * the usage backfill and the bindings check then walk every document afresh
  * on the next jobs pass, as their sweeps do on a site that just met the
  * plugin, and the start passes run here, now.
@@ -32,7 +34,11 @@
  *
  * @module archive/rebuild
  */
-import type { PluginContext, PluginDataImported } from "@nextlyhq/plugin-sdk";
+import type {
+  PluginContext,
+  PluginDataImported,
+  PluginTransaction,
+} from "@nextlyhq/plugin-sdk";
 import { and, inArray, isNotNull, not } from "@nextlyhq/plugin-sdk/db";
 
 import type { DefinitionState } from "../plugin-definition/state";
@@ -82,27 +88,27 @@ const SETTLED_MARKERS = ["binding-uses-filled", "address-claims-settled"];
 
 /** Delete every row of `table`; each of these is keyed by its `id`. */
 async function clear(
-  ctx: PluginContext,
+  tx: PluginTransaction,
   table: (typeof DERIVED)[number] | typeof componentDeletions
 ): Promise<void> {
-  await ctx.db.delete(table).where(isNotNull(ctx.db.table(table).id));
+  await tx.delete(table).where(isNotNull(tx.table(table).id));
 }
 
 /** The component deletions under way or finished, and their walks' hosts. */
-async function clearComponentDeletions(ctx: PluginContext): Promise<void> {
-  const removals = (await ctx.db.select(breakpointRemovals).all()).map(
+async function clearComponentDeletions(tx: PluginTransaction): Promise<void> {
+  const removals = (await tx.select(breakpointRemovals).all()).map(
     row => row.id
   );
-  const hosts = ctx.db.table(componentDeletionHosts);
+  const hosts = tx.table(componentDeletionHosts);
   const all = isNotNull(hosts.id);
-  await ctx.db
+  await tx
     .delete(componentDeletionHosts)
     .where(
       removals.length === 0
         ? all
         : (and(all, not(inArray(hosts.deletionId, removals))) ?? all)
     );
-  await clear(ctx, componentDeletions);
+  await clear(tx, componentDeletions);
 }
 
 /** Make again what the plugin derives, as the docblock says. */
@@ -111,11 +117,13 @@ export async function rebuildPageBuilder(
   imported: PluginDataImported,
   state: Pick<DefinitionState, "beginAddressStart">
 ): Promise<void> {
-  for (const table of DERIVED) await clear(ctx, table);
-  await ctx.db
-    .delete(siteOptions)
-    .where(inArray(ctx.db.table(siteOptions).name, SETTLED_MARKERS));
-  if (imported.kind === "restore") await clearComponentDeletions(ctx);
+  await ctx.db.transaction(async tx => {
+    for (const table of DERIVED) await clear(tx, table);
+    await tx
+      .delete(siteOptions)
+      .where(inArray(tx.table(siteOptions).name, SETTLED_MARKERS));
+    if (imported.kind === "restore") await clearComponentDeletions(tx);
+  });
   // The start passes reconcile every page's and entry's claims with what it
   // holds now; their marker is gone, so they run whatever it said.
   const start = state.beginAddressStart?.();
