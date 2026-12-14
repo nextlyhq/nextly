@@ -1,16 +1,15 @@
 /**
- * The tables a stopped field-group save's recovery counts as the group's own agree with the
- * storage migration's rule, for every address a field group may have.
+ * For every address a field group may have, the name its definition derives and the storage
+ * migration's move rule agree.
  *
  * Recovery (`settle-left-save.ts`, `definedTables`) names a field group's main table from its
- * definition, `uiToMinimal(entity).tableName`, and counts that name moved to the current prefix
- * (`underNaming("current", ...)`) as the group's too, since a record does not say which names the
- * site is on. The storage migration moves a table only where it is the name the slug derives
- * (`retargetName`), and to `fg_` plus the slug's identifier form. The two agree only because the
- * address rule admits no slug whose two spellings differ: one with an upper-case letter, a repeated
- * separator or a trailing one. A later file touching a table the recovery wrongly counted as the
- * group's could be removed with the stopped save's files, so this pins the agreement to the rule
- * that holds it.
+ * definition, `uiToMinimal(entity).tableName`, and takes the group's current name from the move
+ * rule (`retargetName`), which moves a table only where it is the name the slug derives. Moved, the
+ * derived name is also the plain prefix swap (`underNaming("current", ...)`). That holds only
+ * because the address rule admits no slug whose two spellings differ: one with an upper-case
+ * letter, a repeated separator or a trailing one. Were they to part, recovery would name no current
+ * table for a group the migration moved, and could judge a stopped save by the wrong one; this
+ * pins the agreement to the rule that holds it.
  */
 
 import { describe, expect, it } from "vitest";
