@@ -772,7 +772,13 @@
 }
 
 .nx-icon-choice__group > .nx-icon-choice__option {
-  flex: 1 0 auto;
+  flex: 1 1 0;
+  min-inline-size: 1.5rem;
+}
+
+/* Letters are never cut: equal while the row has room for them all. */
+.nx-icon-choice__group > .nx-icon-choice__option--letters {
+  min-inline-size: max-content;
 }
 
 .nx-icon-choice__option,

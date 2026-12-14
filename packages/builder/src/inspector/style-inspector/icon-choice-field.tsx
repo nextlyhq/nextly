@@ -381,7 +381,6 @@ export function IconChoiceField({
                     onClick={() => onCommit(checked ? null : option.value)}
                     onKeyDown={event => onKeyDown(event, index)}
                     onPointerMove={keepFromField}
-                    onFocus={keepFromField}
                   >
                     {letters === undefined ? (
                       <Icon
@@ -425,10 +424,12 @@ export function IconChoiceField({
 }
 
 /**
- * Keeps a pointer move or a focus on an icon from the field around it, whose
- * own tooltip would otherwise open beside the icon's.
+ * Keeps a pointer move on an icon from the field around it, whose own tooltip
+ * would otherwise open beside the icon's. Keyboard focus needs no stop: the
+ * icon's tooltip takes the keyboard's arrival first, so the field's stays
+ * closed, and the field still hears the focus it shows its source line on.
  */
-function keepFromField(event: React.SyntheticEvent): void {
+function keepFromField(event: React.PointerEvent): void {
   event.stopPropagation();
 }
 

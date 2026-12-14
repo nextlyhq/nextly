@@ -165,6 +165,19 @@ const CASES: readonly Case[] = [
     section: "inside-parent",
   },
   {
+    // Height's choices, drawn in Size under a Row, are Width's down the page.
+    row: "Height",
+    names: ["Fill", "Fit", "Fixed"],
+    page: () =>
+      pageOf([
+        blockOf("box", "core/box", { display: "flex" }, [
+          blockOf("button", "core/button", {}),
+        ]),
+      ]),
+    select: "button",
+    section: "size",
+  },
+  {
     // Added from "+ Add CSS property", so drawn there, under its CSS name.
     row: "overflow",
     names: ["Visible", "Cut off", "Scroll", "Scroll when needed"],
@@ -342,5 +355,25 @@ describe("the line that explains a choice", () => {
     fireEvent.pointerMove(fill);
     const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
     expect(tip.textContent).toMatch(/^Fill.*Takes the space it's given\./);
+  });
+});
+
+describe("a row of icons and the field around it", () => {
+  it("still hears its icons' focus, so a quietened source line comes back", () => {
+    const align = CASES.find(each => each.row === "Text align")!;
+    mount(align.page(), align.select, align.section);
+    const field = (): HTMLElement =>
+      groupOf(align).closest<HTMLElement>(".nx-inspector__field")!;
+    const center = within(groupOf(align)).getByRole("radio", {
+      name: "Center",
+    });
+    // Choosing quietens the row's line about where its value comes from.
+    act(() => center.focus());
+    fireEvent.click(center);
+    expect(field().hasAttribute("data-provenance-quiet")).toBe(true);
+    // Leaving the row, then coming back to it, brings the line back.
+    act(() => center.blur());
+    act(() => center.focus());
+    expect(field().hasAttribute("data-provenance-quiet")).toBe(false);
   });
 });

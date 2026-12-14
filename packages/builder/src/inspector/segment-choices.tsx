@@ -77,9 +77,12 @@ function iconOf<T extends string>(
   faces: ChoiceFaces<T>,
   option: T
 ): { name: string; Icon: LucideIcon } | undefined {
-  return faces.icons === undefined
-    ? undefined
-    : { name: faces.labels[option], Icon: faces.icons[option] };
+  if (faces.icons === undefined) return undefined;
+  // Words wherever icons are given: the type holds them to strings there.
+  const name = faces.labels[option];
+  return typeof name === "string"
+    ? { name, Icon: faces.icons[option] }
+    : undefined;
 }
 
 /**
@@ -118,12 +121,7 @@ export function SegmentChoices<T extends string>(
   const allowed = options.map(() => true);
   const stop = on === undefined ? options[0] : on;
   return (
-    <div
-      role="radiogroup"
-      aria-labelledby={labelId}
-      className="nx-segment"
-      {...(props.icons === undefined ? {} : { "data-icons": "" })}
-    >
+    <div role="radiogroup" aria-labelledby={labelId} className="nx-segment">
       {options.map((option, index) => {
         const named = iconOf(props, option);
         const hint = hintOf(named?.name, summaries?.[option]);

@@ -54,6 +54,6 @@ describe("a strip of icon choices", () => {
   it("shares the room out among its icons equally", () => {
     expect(
       rulesFor(".nx-icon-choice__group > .nx-icon-choice__option")
-    ).toMatch(/flex:\s*1 0 auto/);
+    ).toMatch(/flex:\s*1 1 0/);
   });
 });
