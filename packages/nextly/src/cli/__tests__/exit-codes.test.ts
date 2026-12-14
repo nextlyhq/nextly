@@ -32,6 +32,9 @@ const OWN: Record<string, string[]> = {
   "generate:types": [
     "with --check: 2 the component map is out of step with the config, 1 it could not be checked",
   ],
+  "migrate:check": [
+    "2 out of step: a finding in the migrations, their snapshots or the config",
+  ],
   whoami: [
     "2 acts as no one: no administrator yet, the chosen person can no longer act, or the database is not on this machine",
   ],
@@ -91,7 +94,11 @@ const OWN: Record<string, string[]> = {
             ]
           : name === "migrate"
             ? ["2 an applied migration file was edited since it ran"]
-            : []),
+            : name === "migrate:status"
+              ? [
+                  "with --check: 2 the database and the migrations folder are out of step, 1 it could not tell (a migration in progress, a lock it cannot read)",
+                ]
+              : []),
         "2 refused on a database on this machine with an administrator: the person chosen can no longer act",
       ],
     ])
@@ -241,6 +248,7 @@ describe("every command's help ends with its exit codes", () => {
         )
         .concat([
           "migrate",
+          "migrate:status",
           "repair-columns",
           "users create",
           "users create-admin",
