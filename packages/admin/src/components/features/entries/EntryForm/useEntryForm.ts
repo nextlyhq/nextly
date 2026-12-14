@@ -1016,6 +1016,27 @@ export function useEntryForm({
   const ownSave = useRef<OwnWrites>({
     inFlight: false,
   });
+  // A submission runs from validation through its write, and the form is not
+  // reset under it: React Hook Form abandons a submit whose form is reset
+  // while it validates, and leaves it unsubmitted when reset during its
+  // callback. A copy of the same entry and language arriving meanwhile (the
+  // write's own optimistic copy, a failed one's rollback, its stored echo, a
+  // working-draft overlay) is taken in once the submission settles, from the
+  // values the form is handed by then; `full` when any of them restarts it.
+  const submitting = useRef(false);
+  const resetAfterSubmit = useRef<{ full: boolean } | null>(null);
+  const latestDefaults = useRef(defaultValues);
+  latestDefaults.current = defaultValues;
+  const resetForm = useCallback(
+    (full: boolean) => {
+      form.reset(latestDefaults.current, full ? undefined : KEEP_UNSAVED);
+      // A form started afresh, on another entry or language or a version not
+      // this author's, holds nothing a copy put into it; one keeping unsaved
+      // work keeps its copies with it.
+      if (full) copiedValuesFor(form.control).clear();
+    },
+    [form]
+  );
   // The submit guard's synchronous half, the form as a refused publish's way
   // out reaches it, which takes the same latch, and the version every write
   // carries.
@@ -1049,14 +1070,30 @@ export function useEntryForm({
     ) {
       ownSave.current.ownChange = undefined;
     }
+    const sameScope = resetKey.current?.scope === next.scope;
     resetKey.current = next;
     resetBy(entry, decision);
-    form.reset(defaultValues, decision === "full" ? undefined : KEEP_UNSAVED);
-    // A form started afresh, on another entry or language or a version not this author's, holds
-    // nothing a copy put into it; one keeping unsaved work keeps its copies with it.
-    if (decision === "full") copiedValuesFor(form.control).clear();
     setAwaitingEntry(false);
-  }, [entry, mode, defaultValues, form, locale, readDraft, holdsRead, resetBy]);
+    if (sameScope && submitting.current) {
+      resetAfterSubmit.current = {
+        full: (resetAfterSubmit.current?.full ?? false) || decision === "full",
+      };
+      return;
+    }
+    // Another entry or language: shown at once, and nothing queued for the
+    // one left applies to it.
+    resetAfterSubmit.current = null;
+    resetForm(decision === "full");
+  }, [
+    entry,
+    mode,
+    defaultValues,
+    locale,
+    readDraft,
+    holdsRead,
+    resetBy,
+    resetForm,
+  ]);
 
   // Mutations - pass setError to enable server error mapping to form fields
   const createMutation = useCreateEntry({
@@ -1169,6 +1206,7 @@ export function useEntryForm({
       // The entry and language this submission is for.
       const startedIn = scopeNow.current;
       try {
+        submitting.current = true;
         const outcome = await submitDocument({
           form,
           event: e,
@@ -1242,12 +1280,18 @@ export function useEntryForm({
         if (outcome.ok && savedRow !== undefined) onSuccess?.(savedRow);
         return outcome;
       } finally {
+        submitting.current = false;
         submissionLatch.current = false;
+        // A copy of this entry that arrived while the submission ran.
+        const queued = resetAfterSubmit.current;
+        resetAfterSubmit.current = null;
+        if (queued) resetForm(queued.full);
       }
     },
     [
       form,
       formRestore,
+      resetForm,
       mode,
 
       entry?.id,
