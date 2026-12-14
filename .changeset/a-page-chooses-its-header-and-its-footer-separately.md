@@ -3,6 +3,7 @@
 "create-nextly-app": patch
 "@nextlyhq/admin": patch
 "@nextlyhq/admin-css": patch
+"@nextlyhq/plugin-ai": patch
 "@nextlyhq/blocks-engine": patch
 "@nextlyhq/blocks-react": patch
 "@nextlyhq/ui": patch
@@ -29,6 +30,6 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-A page can now choose its header and its footer separately. Each page has a Header field and a Footer field, each naming a component or None, and a page that leaves a part empty uses the site's default for that part. The page builder's settings hold the site's default header and default footer the same way. A page that names a component which is not published yet falls back to the site's default until the component is published, and the binding report and "shown on" counts follow the same rule.
+A page can now store its header and its footer separately: each part names a component, None, or is left empty to use the site's default for that part, and the page builder's settings store the site's default header and default footer the same way. The page route, the binding report and the "shown on" counts read these choices with one rule. A page that names a component which is not published yet falls back to the site's default until the component is published. The new fields are kept out of the admin's forms for now; they can be written through the API, and the editor's controls for them come in a later release.
 
-Pages and sites that still use a layout keep drawing exactly as before: a part with no choice of its own is taken from the page's layout, or from the site's default layout. New exports: `resolvePagePart`, `resolvePageParts`, `pagePartChoices`, `sitePartDefaults` and `PAGE_PARTS` with their types from `@nextlyhq/blocks-engine`, and `effectivePartsFor` from `@nextlyhq/plugin-page-builder`. A layouts provider for the page route may add an optional `readPartDefaults`.
+Pages and sites that still use a layout keep drawing exactly as before: a part with no choice of its own is taken from the page's layout, or from the site's default layout. New exports: `resolvePagePart`, `resolvePageParts`, `pagePartChoices`, `sitePartDefaults` and `PAGE_PARTS` with their types from `@nextlyhq/blocks-engine`, and `effectivePartsFor` from `@nextlyhq/plugin-page-builder`, all marked experimental. A layouts provider for the page route may add an optional `readPartDefaults`, and reads the part fields only when its `pageFields` names them.

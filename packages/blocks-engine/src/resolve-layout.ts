@@ -94,15 +94,25 @@ export function resolvePageLayout(
 // own.
 // ---------------------------------------------------------------------------
 
-/** A part of the page drawn around its content: its header or its footer. */
+/**
+ * A part of the page drawn around its content: its header or its footer.
+ *
+ * @experimental As {@link resolvePagePart}.
+ */
 export type PagePart = RegionArea;
 
-/** The parts a page is drawn with, in the order they are drawn. */
+/**
+ * The parts a page is drawn with, in the order they are drawn.
+ *
+ * @experimental As {@link resolvePagePart}.
+ */
 export const PAGE_PARTS: readonly PagePart[] = REGION_AREAS;
 
 /**
  * What a page asks for one of its parts: the site's default, a component it
  * names, or none.
+ *
+ * @experimental As {@link resolvePagePart}.
  */
 export type PartChoice =
   | { readonly kind: "default" }
@@ -121,6 +131,8 @@ export type PartChoice =
 /**
  * The site's default for one part: a component, None (the site chose to draw
  * none), or `null` where no default is set.
+ *
+ * @experimental As {@link resolvePagePart}.
  */
 export type PartDefault =
   | {
@@ -132,7 +144,11 @@ export type PartDefault =
   | { readonly kind: "none" }
   | null;
 
-/** What the per-part rule needs to know about the site. */
+/**
+ * What the per-part rule needs to know about the site.
+ *
+ * @experimental As {@link resolvePagePart}.
+ */
 export interface PartsSite {
   /** The site's default for each part. */
   readonly defaults: Readonly<Record<PagePart, PartDefault>>;
@@ -140,7 +156,11 @@ export interface PartsSite {
   readonly isPublished: (id: string) => boolean;
 }
 
-/** The component a part is drawn from, and why; or none, and why. */
+/**
+ * The component a part is drawn from, and why; or none, and why.
+ *
+ * @experimental As {@link resolvePagePart}.
+ */
 export type PartResolution =
   | {
       readonly kind: "component";
@@ -250,6 +270,8 @@ export function resolvePageParts(
 /**
  * What a page stores about its parts: per part, the component it names and
  * whether it chose None. Nothing stored for a part means the site default.
+ *
+ * @experimental As {@link resolvePagePart}.
  */
 export interface StoredPageParts {
   readonly header?: string | null;
@@ -264,6 +286,8 @@ export interface StoredPageParts {
  * footer" switch is on, otherwise the set's regions while the set is
  * published now. A page naming no set, or a set that is not published, passes
  * `null` and follows the site default.
+ *
+ * @experimental As {@link resolvePagePart}.
  */
 export interface SetParts {
   readonly switchedOff?: boolean;
@@ -271,7 +295,11 @@ export interface SetParts {
   readonly set?: PublishedSet;
 }
 
-/** A header & footer set published now, and the regions it fills. */
+/**
+ * A header & footer set published now, and the regions it fills.
+ *
+ * @experimental As {@link resolvePagePart}.
+ */
 export interface PublishedSet {
   readonly id: string;
   readonly regions: readonly LayoutRegion[];
@@ -287,8 +315,8 @@ function namedId(value: string | null | undefined): string | null {
  *
  * Per part, the page's own choice wins: None, then the component it names.
  * A part it has not chosen draws what the page's header & footer set draws
- * there, while the page still names one, so a page keeps drawing what it drew
- * until its set is carried over; otherwise it follows the site default.
+ * there, while the page still names one, so a page that never chooses a part
+ * on its own keeps drawing what it drew; otherwise it follows the site default.
  *
  * @experimental As {@link resolvePagePart}.
  */
@@ -326,6 +354,8 @@ function partOfSet(
 /**
  * What the site stores about its default parts: per part, the component and
  * whether the site chose None.
+ *
+ * @experimental As {@link resolvePagePart}.
  */
 export interface StoredSiteParts {
   readonly defaultHeader?: string | null;
@@ -338,8 +368,8 @@ export interface StoredSiteParts {
  * The site's default for each part, from what it stores.
  *
  * A part the site has not chosen is read from its default header & footer
- * set, while that set is in use and published now (`defaultSet`), so
- * every page keeps drawing what it drew until the sets are carried over.
+ * set, while that set is in use and published now (`defaultSet`), so a site
+ * that never chooses a part on its own keeps every page drawing what it drew.
  * `null` for a part means no default is set.
  *
  * @experimental As {@link resolvePagePart}.

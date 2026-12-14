@@ -47,8 +47,8 @@ three choices:
 The site keeps one default header and one default footer, each a component or None, in the Page
 Builder's settings beside the homepage.
 
-Each part is resolved on its own, by one rule that the page route, the editor, the page counts
-and the checks all use: None first, then the component the page names while it is published,
+Each part is resolved on its own, by one rule that the page route, the "shown on" page counts and
+the binding report use: None first, then the component the page names while it is published,
 then the site's default for that part while it is published, and otherwise none. So a page
 that names the Promo header keeps following the site's footer, and when the site's default
 footer changes, that page draws the new one.

@@ -143,8 +143,8 @@ export function pageBuilderSettingsSingle(): SingleConfig {
       // The site's default header and default footer, each chosen on its
       // own: a component, or None. A part with neither set has not been
       // chosen yet, and is read from the default set above while one is in
-      // use (`sitePartDefaults`), so every page keeps drawing what it drew
-      // until the sets are carried over. Written only through the same
+      // use (`sitePartDefaults`), so a site that never chooses a part on its
+      // own keeps every page drawing what it drew. Written only through the same
       // marked writes as the default set.
       ...PAGE_PARTS.flatMap(part => [
         relationship({
