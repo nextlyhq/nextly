@@ -185,6 +185,8 @@
   color: var(--nx-builder-accent-text);
 }
 
+/* "＋ Add a block" beside "Start typing" is a secondary, as the saved one. */
+.nx-page-start__add[data-secondary],
 .nx-page-start__saved,
 .nx-page-start__tile {
   border: 1px solid var(--nx-builder-border);

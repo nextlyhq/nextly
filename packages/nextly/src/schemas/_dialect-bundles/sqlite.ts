@@ -38,6 +38,7 @@ export {
 export { nextlyLimitStore } from "../limit-store/sqlite";
 export { nextlyCacheTagExpiries } from "../cache-tag-expiries/sqlite";
 export { nextlyCliCredentialsSqlite as nextlyCliCredentials } from "../cli-credentials/sqlite";
+export { nextlyCliSignInRequestsSqlite as nextlyCliSignInRequests } from "../cli-sign-in-requests/sqlite";
 export { nextlyDataRunsSqlite as nextlyDataRuns } from "../data-runs/sqlite";
 export { nextlyHeldWritesSqlite as nextlyHeldWrites } from "../held-writes/sqlite";
 export { nextlySpentChallenges } from "../spent-challenges/sqlite";
@@ -156,3 +157,5 @@ export {
 // a fresh database, for the reason the release tables above give.
 export { nextlyPreviewLinksSqlite as nextlyPreviewLinks } from "../preview-links/sqlite";
 export { nextlyLanguagesSqlite as nextlyLanguages } from "../languages/sqlite";
+// Deleted items, kept until restored or removed for good.
+export { nextlyTrashSqlite as nextlyTrash } from "../trash/sqlite";

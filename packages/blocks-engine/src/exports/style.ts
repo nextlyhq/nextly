@@ -567,9 +567,14 @@ export {
  * links, buttons and captions, set once for every page of a site. Public
  * because the block library compiles it, the plugin stores and judges it, and
  * the editor draws its rows, and each must read one map the same way.
+ * A list's markers and a quotation's line are public for the same reason:
+ * the List and Quote blocks draw with the very defaults every list and quote
+ * on a page takes.
  */
 export {
   DEFAULT_SITE_TEXT,
+  listMarkerStyles,
+  quoteLineStyles,
   resolveSiteText,
   SITE_TEXT_LABELS,
   SITE_TEXT_ROLES,

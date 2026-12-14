@@ -33,9 +33,10 @@ const blocks = (name: string) => ({ name, type: "blocks" });
 
 /** Pages: the blocks field is the main field, so they open in the builder. */
 const PAGES: OpenableCollection = { fields: [title, slug, blocks("content")] };
-/** Posts: an excerpt comes first, so they open as a form. */
+/** Posts: a blocks field too, but they say they open as a form. */
 const POSTS: OpenableCollection = {
   fields: [title, slug, excerpt, blocks("sections")],
+  admin: { opensIn: "form" },
 };
 /** Authors: no blocks field, so the builder is no way in. */
 const AUTHORS: OpenableCollection = { fields: [title, excerpt] };

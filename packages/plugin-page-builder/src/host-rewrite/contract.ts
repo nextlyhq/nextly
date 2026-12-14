@@ -97,6 +97,8 @@ export type HostStep = (
  * - `changed`: it kept changing under the rewrite until the retries ran out.
  * - `write-refused`: the write was refused by the field's own rules.
  * - `layout`: a Layout names the component, which only its own editor changes.
+ * - `site-default`: the site uses the component as its default header or
+ *   footer, which only the site's settings change.
  */
 export type LeftReason =
   | "refused"
@@ -106,7 +108,8 @@ export type LeftReason =
   | "unaddressable"
   | "changed"
   | "write-refused"
-  | "layout";
+  | "layout"
+  | "site-default";
 
 /** One host a rewrite left as it is, and why. */
 export interface LeftHost {

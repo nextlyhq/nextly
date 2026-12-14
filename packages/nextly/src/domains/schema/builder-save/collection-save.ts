@@ -2017,6 +2017,8 @@ const WHAT_EACH_DOES: {
         ? `removes the default of ${op.columnName}`
         : `sets the default of ${op.columnName} to ${op.toDefault}`
     ),
+  change_column_collation: op =>
+    keeps(`makes ${op.columnName} compare letter for letter`),
   add_index: op =>
     keeps(
       `adds ${op.index.unique ? "a unique index" : "an index"} on ${indexedOn(op.index)}`

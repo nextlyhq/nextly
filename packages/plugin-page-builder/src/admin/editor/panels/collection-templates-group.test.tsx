@@ -2,10 +2,10 @@
 /**
  * The Pages panel's "Collection templates" group: a row per template with
  * its picture, its collection's name and the entries it draws, opening it in
- * the builder; "+ New collection template" only for collections with none,
- * to an author who may make one, those with pages first and the rest under
- * "Other collections", each asked for in the dialog a first template is
- * made from; the empty state, which explains templates and offers one for
+ * the builder; "+ New collection template" only for collections with none
+ * that have a public address, to an author who may make one, each asked for
+ * in the dialog a first template is made from, and never a collection with
+ * no address; the empty state, which explains templates and offers one for
  * each collection with pages; folding; and hidden from an author who may not
  * read templates.
  */
@@ -136,9 +136,12 @@ beforeEach(() => {
         templatesCollection: "templates",
         canCreateTemplates: mayCreate,
         definitions: {},
+        // Products is shown by the site's own route, so it has pages but
+        // the page builder has no address for it yet.
         withPages: [
           { collection: "events", label: "Event", address: null },
           { collection: "posts", label: "Blog post", address: "/blog" },
+          { collection: "products", label: "Product", address: null },
         ],
       },
     },
@@ -211,7 +214,9 @@ describe("the Collection templates group", () => {
           templatesCollection: "templates",
           canCreateTemplates: true,
           definitions: {},
-          withPages: [],
+          withPages: [
+            { collection: "products", label: "Product", address: null },
+          ],
         },
       },
     };
@@ -250,8 +255,9 @@ describe("the Collection templates group", () => {
     });
     expect(actions.run).not.toHaveBeenCalled();
     await userEvent.click(await createButton(dialog));
-    // Another collection, with no address in code: offered filled with its
-    // own name to someone who may manage template routing, and sent.
+    // A collection the site's own route shows, with no page builder address
+    // yet: offered filled with its own name to someone who may manage
+    // template routing, and sent.
     expect(actions.run).toHaveBeenCalledWith({
       kind: "create-template",
       collection: "products",
@@ -365,6 +371,11 @@ describe("the Collection templates group", () => {
       "Design how each article looks",
       "Design how each blog post looks",
     ]);
+    // Each collection it would list is already offered above, so the
+    // menu is not drawn a second time.
+    expect(
+      screen.queryByRole("button", { name: /New collection template/ })
+    ).toBeNull();
     expect(
       screen.queryByText("Design every entry of a collection at once.")
     ).toBeNull();
@@ -395,14 +406,14 @@ describe("the Collection templates group", () => {
       ])
     );
     // Where the builder did not open, the dialog offers the template it
-    // made; closed, every collection stays on offer from the menu.
+    // made; closed, every collection stays on offer.
     expect(
       within(dialog).getByRole("button", { name: "Open the x template" })
     ).toBeTruthy();
     await userEvent.keyboard("{Escape}");
     expect(
-      screen.getByRole("button", { name: /New collection template/ })
-    ).toBeTruthy();
+      screen.getAllByRole("button", { name: /^Design how each/ })
+    ).toHaveLength(2);
   });
 
   it("keeps the dialog, and the template it made, when the group goes from none to one", async () => {
@@ -451,7 +462,7 @@ describe("the Collection templates group", () => {
     ).toBeTruthy();
   });
 
-  it("explains templates for any entry, with no offer, where no collection has pages", () => {
+  it("explains templates for any entry, with no offer and no menu, where no collection has pages", () => {
     panel = {
       data: {
         items: [],
@@ -475,9 +486,10 @@ describe("the Collection templates group", () => {
     expect(
       screen.queryByRole("button", { name: /^Design how each/ })
     ).toBeNull();
+    // Products has no public address, so nothing suggests it a template.
     expect(
-      screen.getByRole("button", { name: /New collection template/ })
-    ).toBeTruthy();
+      screen.queryByRole("button", { name: /New collection template/ })
+    ).toBeNull();
   });
 
   it("offers no ‘Design how each’ button to an author who may not make a template", () => {
@@ -503,9 +515,9 @@ describe("the Collection templates group", () => {
     ).toBeNull();
   });
 
-  it("lists collections with pages first in the menu, then the others under ‘Other collections’, and none that has a template", async () => {
-    // Posts has a template; Articles' address is declared in code; Products
-    // has neither.
+  it("offers in the menu only the collections with an address and no template, never one with no address", async () => {
+    // Posts has a template; Articles' address is declared in code, Stories'
+    // is the site's own (no page builder address yet); Products has none.
     panel = {
       data: {
         items: [template("t1", "posts", "Blog post")],
@@ -516,6 +528,7 @@ describe("the Collection templates group", () => {
           withPages: [
             { collection: "articles", label: "Article", address: "/articles" },
             { collection: "posts", label: "Blog post", address: "/blog" },
+            { collection: "stories", label: "Story", address: null },
           ],
         },
       },
@@ -526,6 +539,7 @@ describe("the Collection templates group", () => {
           { slug: "articles", label: "Articles", singular: "Article" },
           { slug: "posts", label: "Blog posts", singular: "Blog post" },
           { slug: "products", label: "Products", singular: "Product" },
+          { slug: "stories", label: "Stories", singular: "Story" },
         ],
         meta: {},
       },
@@ -535,31 +549,56 @@ describe("the Collection templates group", () => {
       screen.getByRole("button", { name: /New collection template/ })
     );
     const menu = screen.getByRole("menu");
-    // Collections with pages first, then the others in a group the
-    // heading names.
     expect(
       within(menu)
         .getAllByRole("menuitem")
         .map(entry => entry.textContent)
-    ).toEqual(["Articles", "Products"]);
-    const others = within(menu).getByRole("group", {
-      name: "Other collections",
-    });
-    expect(
-      within(others)
-        .getAllByRole("menuitem")
-        .map(entry => entry.textContent)
-    ).toEqual(["Products"]);
-    await userEvent.click(screen.getByRole("menuitem", { name: "Products" }));
-    // Another collection, with no address in code: the dialog offers it for
-    // typing to someone who may manage template routing.
+    ).toEqual(["Articles", "Stories"]);
+    // No second list of the collections a template is not meant for.
+    expect(within(menu).queryByRole("group")).toBeNull();
+    expect(within(menu).queryByText("Other collections")).toBeNull();
+    await userEvent.click(screen.getByRole("menuitem", { name: "Stories" }));
+    // The site's own route serves it, so the page builder has no address
+    // for it yet: the dialog offers one for typing to someone who may
+    // manage template routing.
     const dialog = await screen.findByRole("dialog", {
-      name: "Design how each product looks",
+      name: "Design how each story looks",
     });
     expect(
       within(dialog).getByRole("textbox", { name: "Address" })
     ).toBeTruthy();
     expect(actions.run).not.toHaveBeenCalled();
+  });
+
+  it("offers no new template where every collection without one has no address", () => {
+    panel = {
+      data: {
+        items: [template("t1", "posts", "Blog post")],
+        meta: {
+          templatesCollection: "templates",
+          canCreateTemplates: true,
+          definitions: {},
+          withPages: [
+            { collection: "posts", label: "Blog post", address: "/blog" },
+          ],
+        },
+      },
+    };
+    choices = {
+      data: {
+        items: [
+          { slug: "posts", label: "Blog posts", singular: "Blog post" },
+          { slug: "categories", label: "Categories", singular: "Category" },
+        ],
+        meta: {},
+      },
+    };
+    render(<CollectionTemplatesGroup folds={folds} />);
+    // The template's own row is there, so the group is drawn.
+    expect(screen.getByText("Blog post")).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: /New collection template/ })
+    ).toBeNull();
   });
 
   it("is hidden from an author who may not read templates", () => {

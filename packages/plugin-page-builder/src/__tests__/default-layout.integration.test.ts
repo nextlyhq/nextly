@@ -175,6 +175,14 @@ describe.each(getConfiguredTestDialects())(
     }
 
     /** What the settings say, without the read's version, which every write moves. */
+    /** The site's header & footer defaults where none was ever chosen. */
+    const NO_SITE_PARTS = {
+      defaultHeader: null,
+      noDefaultHeader: false,
+      defaultFooter: null,
+      noDefaultFooter: false,
+    };
+
     async function settingsOf(t: TestNextly) {
       const { rev: _rev, ...settings } = await readLayoutSettings(
         t.nextly,
@@ -677,6 +685,8 @@ describe.each(getConfiguredTestDialects())(
           seededLayout: seed,
           // The repair's own choice names nobody.
           defaultLayoutChangedBy: null,
+          // And it leaves the site's header & footer defaults as they were.
+          parts: NO_SITE_PARTS,
         });
 
         await deleteSkippingHooks(t, seed, owner);
@@ -1013,6 +1023,8 @@ describe.each(getConfiguredTestDialects())(
           seededLayout: seed,
           // The repair's own choice names nobody.
           defaultLayoutChangedBy: null,
+          // And it leaves the site's header & footer defaults as they were.
+          parts: NO_SITE_PARTS,
         });
         expect((await rowOf(t, seed)).status).toBe("published");
       });

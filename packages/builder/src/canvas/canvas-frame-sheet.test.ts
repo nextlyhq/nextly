@@ -80,3 +80,34 @@ describe("a block hidden on the device shown", () => {
     expect(ruleFor(`:where(${HIDDEN})`)).toBeUndefined();
   });
 });
+
+/*
+ * A passage being edited on the canvas is drawn by the shared rich-text
+ * editor, which puts words bold and italic on ONE `<strong>` and words
+ * underlined on a `<span>`, each with a class naming the format (its inline
+ * theme in `@nextlyhq/admin`). The frame holds none of the admin's styles,
+ * so it draws those classes itself, as the page draws `<em>`, `<u>` and
+ * `<s>`. The browser test compares the canvas with the published page.
+ */
+describe("a passage's word formats while it is edited", () => {
+  const at = (format: string) =>
+    ruleFor(`.${CANVAS_ROOT_CLASS} .nx-rich-text-${format}`) ?? "";
+
+  it("draws italic on words that are bold too", () => {
+    expect(at("italic")).toContain("font-style: italic;");
+  });
+
+  it("draws no marker on the item holding a nested list, as the page draws it", () => {
+    expect(at("nested-item")).toContain("list-style-type: none;");
+  });
+
+  it("draws an underline and a line through, and both together", () => {
+    expect(at("underline")).toContain("text-decoration-line: underline;");
+    expect(at("strikethrough")).toContain(
+      "text-decoration-line: line-through;"
+    );
+    expect(at("underline.nx-rich-text-strikethrough")).toContain(
+      "text-decoration-line: underline line-through;"
+    );
+  });
+});

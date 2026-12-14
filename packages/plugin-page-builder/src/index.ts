@@ -118,6 +118,16 @@ export type { SiteStyleReader } from "./site-style-storage";
 // calls it per request; the rule itself is the engine's `resolvePageLayout`.
 export { effectiveLayoutFor } from "./default-layout/effective-layout";
 export type { EffectiveLayoutDeps } from "./default-layout/effective-layout";
+// The header and the footer a stored page is drawn with, each resolved on its
+// own: the page's choice for the part, else the site's default for it, else
+// none, each with its reason. The rule itself is the engine's
+// `resolvePageParts`.
+export { effectivePartsFor } from "./default-layout/effective-parts";
+export type {
+  EffectivePartsDeps,
+  PartsSlugs,
+  StoredPage,
+} from "./default-layout/effective-parts";
 // Where the site's default Layout is recorded.
 export { PAGE_BUILDER_SETTINGS_SLUG } from "./default-layout/settings-single";
 // The provider a blocks page route takes as `layouts`, so the route draws each

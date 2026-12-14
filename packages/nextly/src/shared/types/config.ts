@@ -459,6 +459,31 @@ export interface SanitizedApiKeysConfig {
 // ============================================================
 
 /**
+ * How the command line and agents may reach this site.
+ *
+ * @experimental
+ */
+export interface AgentsConfig {
+  /**
+   * Whether the command line may sign in by phone: `nextly login --device`,
+   * or where no browser can be opened, shows a short code and a link that a
+   * person signed in to the admin on another device enters and approves.
+   * On unless set to `false`, which refuses it, including a phone sign-in
+   * already started, at its next step. Signing in through the browser is
+   * not affected.
+   *
+   * @default true
+   * @experimental
+   */
+  phoneSignIn?: boolean;
+}
+
+/** {@link AgentsConfig} once defaults are applied. @experimental */
+export interface SanitizedAgentsConfig {
+  phoneSignIn: boolean;
+}
+
+/**
  * Security configuration for Nextly.
  *
  * Controls security headers, CORS, file upload restrictions, and
@@ -550,6 +575,18 @@ export interface SecurityConfig {
    * @default false
    */
   trustProxy?: boolean;
+
+  /**
+   * @experimental The site is behind Cloudflare: every request reaches it
+   * through Cloudflare, which sets its own location headers (`cf-ipcountry`,
+   * and `cf-ipcity` where its visitor location headers are on). The
+   * approximate place a command line sign-in page shows is then read from
+   * them. Unset, those headers are whatever the client sent, and are never
+   * read. Vercel's own location headers are read on Vercel without this.
+   *
+   * @default false
+   */
+  behindCloudflare?: boolean;
 
   /**
    * @experimental Where a plugin's password check asks whether a password
@@ -745,6 +782,16 @@ export interface AdminBrandingConfig {
 }
 
 /**
+ * @experimental A site's override for one of a plugin's menu items.
+ */
+export interface PluginItemOverride {
+  /** Where the item appears; `"none"` draws no menu link for it. */
+  placement?: AdminPlacement;
+  /** Its order among the items in that place (lower = higher). */
+  order?: number;
+}
+
+/**
  * Per-plugin overrides for sidebar placement and appearance.
  *
  * The host developer can override any subset of a plugin's admin config
@@ -752,8 +799,30 @@ export interface AdminBrandingConfig {
  * only specified fields override the plugin author's defaults.
  */
 export interface PluginOverride {
-  /** Override the plugin's sidebar placement */
+  /**
+   * Override where the plugin's menu items appear, for each item that names
+   * no place of its own. There is no Plugins place: one naming nothing gets
+   * no menu link, and a development start warns about its page.
+   */
   placement?: AdminPlacement;
+  /**
+   * @experimental Override one top-level menu item's place or order, keyed
+   * by the item's `to` as the plugin writes it (a collection link may also be
+   * keyed by the slug this site renamed it to). Wins over the item's own
+   * `section` and over `placement` above. A child item is drawn inside its
+   * parent, so it moves or hides with its parent and is not keyed here. There is no admin screen for this; it is
+   * changed here, in code.
+   *
+   * @example
+   * ```ts
+   * pluginOverrides: {
+   *   "acme-reports": {
+   *     items: { "/admin/plugins/acme-reports/settings": { placement: "standalone" } },
+   *   },
+   * }
+   * ```
+   */
+  items?: Record<string, PluginItemOverride>;
   /** Override the plugin's sort order */
   order?: number;
   /** Override the position anchor for standalone plugins (which built-in section to appear after) */
@@ -1084,6 +1153,18 @@ export interface NextlyConfig {
   /** Security configuration for headers, CORS, uploads, and sanitization. */
   security?: SecurityConfig;
 
+  /**
+   * How the command line and agents may reach this site.
+   *
+   * @example
+   * ```typescript
+   * agents: { phoneSignIn: false }
+   * ```
+   *
+   * @experimental
+   */
+  agents?: AgentsConfig;
+
   /** Admin UI customization. */
   admin?: AdminConfig;
 
@@ -1271,6 +1352,9 @@ export interface SanitizedNextlyConfig {
 
   /** Security configuration for headers, CORS, uploads, and sanitization. */
   security?: SecurityConfig;
+
+  /** @experimental How the command line and agents may reach this site, defaults applied. */
+  agents?: SanitizedAgentsConfig;
 
   /** Admin UI customization config. */
   admin?: AdminConfig;
@@ -1837,6 +1921,9 @@ export function sanitizeConfig(config: NextlyConfig): SanitizedNextlyConfig {
     permissions: config.permissions,
     presetGrants: config.presetGrants,
     security: config.security,
+    // Resolved so readers need no default of their own: only `false` turns
+    // phone sign-in off.
+    agents: { phoneSignIn: config.agents?.phoneSignIn !== false },
     admin: config.admin,
     // Carried explicitly, because this object is ENUMERATED rather than spread:
     // a field the sanitizer does not name is dropped before anything downstream

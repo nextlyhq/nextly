@@ -38,6 +38,7 @@ import type { PluginAuthContributions } from "./auth-contributions";
 import type { ContentTypeScope } from "./content-type-scope";
 import type { EntityTransform } from "./entity-transforms";
 import type { PluginContext } from "./plugin-context";
+import type { PluginOperationDefinition } from "./plugin-operations";
 import type { PrincipalKindContribution } from "./principals/types";
 import type { PluginProxyHandler } from "./proxy/proxy-types";
 import type { PluginRoute } from "./routes/route-types";
@@ -1007,6 +1008,24 @@ export interface PluginContributions<W extends AnyWidget = AnyWidget> {
    * task never receives a provider, a key or a network client.
    */
   aiTasks?: AITaskDeclaration[];
+  /**
+   * @experimental Operations this plugin adds to the one operation list, each
+   * a `defineOperation(...)` result: they join core's in the list the
+   * `nextly <noun> <verb>` commands and agent tools are built from, and run
+   * through the same checks as core's operations, as the person the run acts
+   * as. The list is read from the plugins that start
+   * (`pluginOperationSources`), so a plugin turned off or removed takes them
+   * with it.
+   *
+   * Commands go under a noun of the plugin's own, or under the noun of a
+   * collection or Single it defines beside the commands Nextly makes for it.
+   * Listing the operations is refused, naming the plugin, for a command of one
+   * word, a noun core keeps or another plugin uses, a verb Nextly makes for the
+   * plugin's own collection, a permission the plugin does not declare, and an
+   * operation that needs no permission unless it only reads the plugin's own
+   * data and says why.
+   */
+  operations?: PluginOperationDefinition[];
   /**
    * @experimental Custom services registered into DI. Each entry is a
    * factory `(ctx) => instance`; the service is exposed lazily (instantiated on

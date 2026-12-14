@@ -54,7 +54,7 @@ import {
   type BreakpointSet,
   type ComponentDocument,
 } from "@nextlyhq/blocks-engine";
-import { menuLinksOf } from "@nextlyhq/blocks-react";
+import { menuLinksOf, pageOutline } from "@nextlyhq/blocks-react";
 
 import { gatedAsDrawn, gatedAsStored } from "../../conditions/condition-gate";
 import { menuLinkCount } from "../../glossary/words";
@@ -231,9 +231,16 @@ function readFirstText(
     boundInDefinition(tree.byId.get(shown.property.nodeId), shown.property);
   if (bound) return undefined;
   const value = shown.cleared ? undefined : shown.value;
-  if (typeof value !== "string") return undefined;
-  // One line, as a row is: a text of many lines reads as one, a heading's
-  // line break a space, read as the outline reads a heading.
+  return typeof value === "string" ? rowWordsOf(value) : undefined;
+}
+
+/**
+ * Words as a row's name carries them: one line, as a row is (a text of many
+ * lines reads as one, a heading's line break a space, read as the outline
+ * reads a heading), and cut short so the name before them stays. Undefined
+ * for blank words.
+ */
+function rowWordsOf(value: string): string | undefined {
   const words = asOneLine(value);
   if (words === "") return undefined;
   // Counted in graphemes, so an emoji is never split at the cut.
@@ -341,16 +348,29 @@ export interface LayerNode {
   /** The instance name if the author gave one, otherwise the block's name. */
   readonly label: string;
   /**
+   * What the block's Layers row reads: its label, except for a block nobody
+   * named, which reads its name and its first heading ("Section · How it
+   * works") or its place among the blocks of its type beside it ("Section
+   * 4"), so rows of one type are told apart. Layers' own: the trail, the
+   * toolbar and the messages keep the label. See `rowNameOf`.
+   *
+   * Always set by {@link layersOf}. Optional because the shape is published
+   * and a host may build rows of its own, which predate it: read it through
+   * {@link rowNameShown}, which falls back to the label.
+   */
+  readonly rowLabel?: string;
+  /**
    * The name the author gave, when they gave one: what a rename starts from.
    * The label falls back to the type or the component's title, which is not
    * a name the author wrote and must not be stored as one by a rename.
    */
   readonly name?: string;
   /**
-   * A copy's own text at the end of its label ("Excavators" in "Category chip
-   * · Excavators"), or a Menu's count of links ("5 links" in "Menu · 5
-   * links"), when the label carries one: where its row cuts the name, so that
-   * end stays in view whatever the name before it holds.
+   * A copy's own text at the end of its row's name ("Excavators" in
+   * "Category chip · Excavators"), a Menu's count of links ("5 links" in
+   * "Menu · 5 links"), or the heading a block holds ("How it works" in
+   * "Section · How it works"), when the name carries one: where its row cuts
+   * the name, so that end stays in view whatever the name before it holds.
    */
   readonly copyText?: string;
   /**
@@ -362,9 +382,9 @@ export interface LayerNode {
   /** The author has locked this block in Layers. */
   readonly locked: boolean;
   /**
-   * The name of the block locked in Layers that this one sits inside, when it
-   * is not locked itself: a lock covers everything inside the block, so the
-   * row says it is held and by which block, where the lock is lifted.
+   * The row name of the block locked in Layers that this one sits inside,
+   * when it is not locked itself: a lock covers everything inside the block,
+   * so the row says it is held and by which block, where the lock is lifted.
    */
   readonly lockedBy?: string;
   /**
@@ -401,8 +421,8 @@ export interface LayerNode {
    */
   readonly hiddenHere?: boolean;
   /**
-   * The name of the block hidden on the device being edited that this one
-   * sits inside, when it is not hidden itself: a visitor on that device sees
+   * The row name of the block hidden on the device being edited that this
+   * one sits inside, when it is not hidden itself: a visitor on that device sees
    * none of what the block holds, so the row says it is hidden with it, and
    * where it is shown again.
    */
@@ -524,19 +544,119 @@ function menuCountOf(node: BlockNode): string | undefined {
 }
 
 /**
- * A row's name and the end of it that stays in view: a Menu's count of
- * links, or a copy's own text.
+ * {@link headingWordsOf}'s answers, by block: a block keeps its identity
+ * across edits elsewhere in the page, and each row asks for its own and
+ * every block above it asks again.
+ */
+const HEADING_WORDS = new WeakMap<BlockNode, string | null>();
+
+/**
+ * The words of the first heading a block holds, itself included, depth
+ * first in the order the page draws them: what tells one band from the
+ * next. Undefined when it holds none with words of its own: a heading whose
+ * words come from a field draws the entry's, not the template's, and a
+ * component placement's blocks are the component's, not the page's.
+ */
+function headingWordsOf(node: BlockNode): string | undefined {
+  const kept = HEADING_WORDS.get(node);
+  if (kept !== undefined) return kept ?? undefined;
+  const words = readHeadingWords(node);
+  HEADING_WORDS.set(node, words ?? null);
+  return words;
+}
+
+/**
+ * The words of the first heading a block draws by itself, not counting the
+ * blocks it holds: a Heading's, or the first a Rich text passage writes.
+ * Read through the page's outline, the one reading of which headings a
+ * page draws, so a row and the outline never disagree about one. Not a
+ * block whose words come from a field, which draws the entry's.
+ */
+function ownHeadingWords(node: BlockNode): string | undefined {
+  // A Heading's words are its `text`, a passage's its `content`.
+  if (
+    node.bindings?.text !== undefined ||
+    node.bindings?.content !== undefined
+  ) {
+    return undefined;
+  }
+  const [first] = pageOutline([
+    { area: "content", nodes: [{ ...node, slots: {} }] },
+  ]).headings;
+  return first === undefined ? undefined : rowWordsOf(first.text);
+}
+
+function readHeadingWords(node: BlockNode): string | undefined {
+  const own = ownHeadingWords(node);
+  if (own !== undefined) return own;
+  if (isComponentInstance(node)) return undefined;
+  for (const children of Object.values(node.slots ?? {})) {
+    if (!Array.isArray(children)) continue;
+    for (const child of children) {
+      const words = headingWordsOf(child);
+      if (words !== undefined) return words;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * A block's label, its row's name, and the end of that name that stays in
+ * view: a Menu's count of links, a copy's own text, or the heading the
+ * block holds.
+ *
+ * A row of a block nobody named reads its type and its first heading
+ * ("Section · How it works"), or, holding none, its type and its place
+ * among the blocks of its type beside it ("Section 4"), so five bands are
+ * five names. A name the author gave wins, and a component placement reads
+ * its component, as {@link layerLabel} says; their rows read their labels.
  */
 function rowNameOf(
   node: BlockNode,
-  componentTitle: ComponentTitleOf | undefined
-): { label: string; copyText: string | undefined } {
+  componentTitle: ComponentTitleOf | undefined,
+  position: number
+): { label: string; rowLabel: string; copyText: string | undefined } {
   const named = layerLabel(node, undefined, componentTitle);
   const count = menuCountOf(node);
   if (count !== undefined) {
-    return { label: `${named} · ${count}`, copyText: count };
+    const label = `${named} · ${count}`;
+    return { label, rowLabel: label, copyText: count };
   }
-  return { label: named, copyText: copyTextOf(node, named, componentTitle) };
+  if (authoredName(node) !== undefined || isComponentInstance(node)) {
+    return {
+      label: named,
+      rowLabel: named,
+      copyText: copyTextOf(node, named, componentTitle),
+    };
+  }
+  const heading = headingWordsOf(node);
+  return heading === undefined
+    ? {
+        label: named,
+        rowLabel: `${named} ${String(position)}`,
+        copyText: undefined,
+      }
+    : { label: named, rowLabel: `${named} · ${heading}`, copyText: heading };
+}
+
+/**
+ * Each block's place among the blocks of its type in the same region of
+ * the same parent, counted from one in the order they are stored.
+ */
+function positionsOf(
+  nodes: readonly BlockNode[],
+  slotOf: (child: BlockNode) => string | undefined
+): (node: BlockNode) => number {
+  const counted = new Map<string, number>();
+  const positions = new Map<BlockNode, number>();
+  for (const node of nodes) {
+    // The region and the type, joined by a character no slot name holds.
+    const key = `${slotOf(node) ?? ""}\u0000${node.type}`;
+    const position = (counted.get(key) ?? 0) + 1;
+    counted.set(key, position);
+    positions.set(node, position);
+  }
+  return node => positions.get(node) ?? 1;
 }
 
 /**
@@ -741,10 +861,15 @@ function buildLayers(
     heldBy: string | undefined,
     hiddenBy: string | undefined,
     slotOf: (child: BlockNode) => string | undefined = () => undefined
-  ): LayerNode[] =>
-    nodes.map(node => {
+  ): LayerNode[] => {
+    const positionOf = positionsOf(nodes, slotOf);
+    return nodes.map(node => {
       const slot = slotOf(node);
-      const { label, copyText } = rowNameOf(node, componentTitle);
+      const { label, rowLabel, copyText } = rowNameOf(
+        node,
+        componentTitle,
+        positionOf(node)
+      );
       const locked = node.locked === true;
       const name = authoredName(node);
       // Asked of the engine's per-device reading, the cascade the published
@@ -757,6 +882,7 @@ function buildLayers(
         id: node.id,
         type: node.type,
         label,
+        rowLabel,
         ...(name === undefined ? {} : { name }),
         ...(copyText === undefined ? {} : { copyText }),
         component: isComponentInstance(node),
@@ -782,12 +908,13 @@ function buildLayers(
         // is this block's own when it has one.
         children: walk(
           Object.values(node.slots ?? {}).flat(),
-          locked ? label : heldBy,
-          hiddenHere ? label : hiddenBy,
+          locked ? rowLabel : heldBy,
+          hiddenHere ? rowLabel : hiddenBy,
           slotsOfChildren(node)
         ),
       };
     });
+  };
 
   return walk(document.nodes, undefined, undefined);
 }
@@ -842,13 +969,23 @@ export interface LayerSearch {
   readonly expand: readonly string[];
 }
 
+/**
+ * What a Layers row reads: its row name, or, for a row built without one
+ * (a host's own), its label.
+ */
+export function rowNameShown(node: LayerNode): string {
+  return node.rowLabel ?? node.label;
+}
+
 /** Whether a row itself answers the query. */
 function matches(node: LayerNode, needle: string): boolean {
   // The type as well as the label, because an author who knows a block as
   // `core/heading` — from documentation, or from an agent's output — should not
-  // have to guess what it is called in the panel.
+  // have to guess what it is called in the panel; and the row's own name, the
+  // heading it reads included.
   return (
     node.label.toLowerCase().includes(needle) ||
+    rowNameShown(node).toLowerCase().includes(needle) ||
     node.type.toLowerCase().includes(needle)
   );
 }

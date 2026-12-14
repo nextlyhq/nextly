@@ -278,7 +278,7 @@ test.describe("an entry's own design", () => {
       await gotoAdmin(page, `/collections/posts/${redesignedId}`);
       await showDocumentPanel(page);
       const section = page.getByRole("region", { name: "Design", exact: true });
-      // Offered in the card's ⋯ menu since the card became one line.
+      // Offered in the card's ⋯ menu, beside "Shown with" and its template.
       await section
         .getByRole("button", { name: "More design actions" })
         .click();

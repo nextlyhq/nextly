@@ -11,6 +11,7 @@
 
 import { CACHE_TAG_EXPIRIES_TABLE } from "./cache-tag-expiries/table-name";
 import { CLI_CREDENTIALS_TABLE } from "./cli-credentials/table-name";
+import { CLI_SIGN_IN_REQUESTS_TABLE } from "./cli-sign-in-requests/table-name";
 import { DATA_RUNS_TABLE } from "./data-runs/table-name";
 import { DELETED_PRINCIPALS_TABLE } from "./deleted-principals/table-name";
 import { EMAIL_QUEUE_TABLE } from "./email-queue/table-name";
@@ -63,6 +64,7 @@ export const CORE_TABLE_NAMES: readonly string[] = [
   PLUGIN_EVENT_DELIVERIES_TABLE,
   LIMIT_STORE_TABLE,
   CLI_CREDENTIALS_TABLE,
+  CLI_SIGN_IN_REQUESTS_TABLE,
   DATA_RUNS_TABLE,
   HELD_WRITES_TABLE,
   CACHE_TAG_EXPIRIES_TABLE,
@@ -91,6 +93,7 @@ export const CORE_TABLE_NAMES: readonly string[] = [
   "nextly_translation_provenance",
   "nextly_translation_sources",
   "nextly_translation_suggestions",
+  "nextly_trash",
   "nextly_schedule_windows",
   "nextly_content_events",
   "nextly_content_event_parts",

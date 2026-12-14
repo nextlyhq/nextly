@@ -95,13 +95,16 @@ import { VERSION_PINS_TABLE, versionPinKey } from "../../versions/version-pins";
 import { workingDraftKey } from "../../versions/working-draft-key";
 
 import {
+  addressReferenceOf,
   rewriteContentReferences,
   type ReferenceWalkContext,
 } from "./content-references";
 import type { PluginReferenceShapes } from "./plugin-reference-shapes";
 import {
+  addressMovedOnward,
   mappedId,
   mappedIdInAnyCollection,
+  mappedReference,
   MEDIA_COLLECTION,
   movesAddress,
   type ReferenceMap,
@@ -806,28 +809,100 @@ async function assertMovedAddressesAreNotHeld(pass: Pass): Promise<void> {
     movesAddress(pass.map, url)
   );
   const held = await firstHeld(pass, MEDIA_TABLE, MEDIA_ADDRESS_COLUMN, moved);
-  if (held !== undefined) {
-    throw NextlyError.conflict({
-      reason: "state",
-      message:
-        "These references can't be rewritten: an address the import moves still belongs to a media item on this site, whose own links would move with it.",
-      logContext: { id: String(held.id) },
+  if (held !== undefined) refuseHeldAddress(String(held.id));
+  await assertLooselyMovedAddressesAreNotHeld(pass);
+}
+
+/** Refuse a map that moves an address a media item on this site holds. */
+function refuseHeldAddress(id: string): never {
+  throw NextlyError.conflict({
+    reason: "state",
+    message:
+      "These references can't be rewritten: an address the import moves still belongs to a media item on this site, whose own links would move with it.",
+    logContext: { id },
+  });
+}
+
+/** How many of this site's media records one read of the loose check asks. */
+const LOOSE_PAGE = 100;
+
+/**
+ * The patterns that find every media record whose address the map moves
+ * other than by naming it exactly (`mappedReference`): each one on a site
+ * the map moves, and each one with a query or a fragment, which moves as
+ * the address before it does when the map names that (`/a.svg?download=1`).
+ */
+function looselyMovedPatterns(map: ReferenceMap): string[] {
+  const patterns = [...(map.origins?.keys() ?? [])].map(origin => `${origin}%`);
+  if ((map.addresses?.size ?? 0) > 0) patterns.push("%?%", "%#%");
+  return patterns;
+}
+
+/**
+ * Refuses, before anything is read for the rewrite, a map that moves one of
+ * this site's own media records' addresses other than by naming it exactly:
+ * one on a site the map moves, or one with a query or a fragment after an
+ * address the map names. The record would stay where it is while every link
+ * to it moved where no file was put. Read by those patterns a page at a
+ * time, each row then asked whether the map moves its address, as the
+ * rewrite would (`mappedReference`), so a pattern the database matches
+ * loosely (a `_`, a case) decides nothing alone.
+ */
+async function assertLooselyMovedAddressesAreNotHeld(
+  pass: Pass
+): Promise<void> {
+  const patterns = looselyMovedPatterns(pass.map);
+  if (patterns.length === 0) return;
+  for (let offset = 0; ; offset += LOOSE_PAGE) {
+    const rows = await pass.deps.db.select<Row>(MEDIA_TABLE, {
+      columns: ["id", MEDIA_ADDRESS_COLUMN],
+      where: {
+        or: patterns.map(value => ({
+          column: MEDIA_ADDRESS_COLUMN,
+          op: "LIKE" as const,
+          value,
+        })),
+      },
+      orderBy: [{ column: "id", direction: "asc" }],
+      limit: LOOSE_PAGE,
+      offset,
     });
+    const held = rows.find(row => {
+      const url = row[MEDIA_ADDRESS_COLUMN];
+      return (
+        typeof url === "string" && storedForAddress(pass.map, url) !== undefined
+      );
+    });
+    if (held !== undefined) refuseHeldAddress(String(held.id));
+    if (rows.length < LOOSE_PAGE) break;
   }
+}
+
+/**
+ * What the rewrite stores for a stored address, or `undefined` to keep it:
+ * the question the walk asks of every address (`addressReferenceOf`,
+ * `mappedReference`), asked here by the checks of what the rewrite would
+ * move.
+ */
+function storedForAddress(map: ReferenceMap, url: string): string | undefined {
+  return mappedReference(map, addressReferenceOf(url, ""));
 }
 
 /**
  * Refuses, changing nothing, a map that moves an id or an address on to one
  * it moves again: one pass would store the middle value and a second the
  * last, so a rewrite run again would not store what it stored the first time.
- * A map keeping a value as it is moves nothing on.
+ * An address is asked as the rewrite asks it (`storedForAddress`), so one it
+ * moves by the address before its query or fragment, or by a site it moves,
+ * is judged by where it really goes (`addressMovedOnward`). A map keeping a
+ * value as it is moves nothing on.
  */
 function assertMapIsOneStep(map: ReferenceMap): void {
   for (const [collection, moves] of map.ids ?? []) {
     const again = movedOnward(moves);
     if (again !== undefined) refuseOnwardMove({ collection, id: again });
   }
-  const again = movedOnward(map.addresses ?? new Map());
+  const again = addressMovedOnward(map, url => storedForAddress(map, url));
   if (again !== undefined) refuseOnwardMove({ url: again });
 }
 

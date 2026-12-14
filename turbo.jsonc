@@ -40,7 +40,7 @@
   //
   // Documentation: https://turborepo.com/docs/reference/configuration
 
-  "$schema": "https://v2-9-7.turborepo.dev/schema.json",
+  "$schema": "https://v2-11-14.turborepo.dev/schema.json",
   "ui": "tui", // Terminal UI for better task visualization
 
   // The local cache's bound. Turbo keeps every task's outputs until told

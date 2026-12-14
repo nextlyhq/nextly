@@ -19,6 +19,7 @@ import { usageBackfillStateCollection } from "../collections/usage-backfill-stat
 import { pageBuilderSettingsSingle } from "../default-layout/settings-single";
 import { hostFetchPolicy } from "../host-policy";
 import { layoutFenceFloor } from "../layout-removal/page-reference-guard";
+import { PAGE_TITLE_STORED_MAX } from "../pages-write-contract";
 import { siteCodeSingle } from "../site-code/storage";
 import { firstTokensOf } from "../site-style-starter";
 import { siteStyleSingle } from "../site-style-storage";
@@ -47,15 +48,21 @@ export function pluginCollections(
 ): NonNullable<PluginContributions["collections"]> {
   const { opts, state, configStyle } = def;
   const collections: NonNullable<PluginContributions["collections"]> = [
-    pagesCollection(
-      pagesOptions(
+    pagesCollection({
+      ...pagesOptions(
         opts,
         configStyle,
         // Read per write through the holder `init` fills: the field is
         // declared before the plugin is installed.
         layoutFenceFloor(() => state.defaultLayoutSetup?.removals)
-      )
-    ),
+      ),
+      // Read per write from the installed plugin's database: a code-first
+      // text column is `varchar(255)` on MySQL, and unbounded elsewhere.
+      titleColumnHolds: () =>
+        state.bindingReportCtx?.dialect === "mysql"
+          ? PAGE_TITLE_STORED_MAX
+          : undefined,
+    }),
     patternsCollection(),
     // The plugin's own collection is the store unless the host names one.
     componentsCollection({

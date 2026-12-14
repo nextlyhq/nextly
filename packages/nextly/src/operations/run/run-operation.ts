@@ -345,7 +345,6 @@ function approvalQuestion(
     door: request.door,
     caller: askerOf(request.caller),
     level: plan?.level ?? op.level,
-    alwaysAllow: plan?.alwaysAllow ?? op.alwaysAllow,
     effects: op.effects,
     triggers: plan?.triggers ?? [],
     planId: plan?.id ?? null,
@@ -685,9 +684,10 @@ function activityOutcomeOf(
 /**
  * The Activity log row a run gets, or undefined for one that gets none:
  * - a dry run, whatever it answered: it changes nothing;
- * - a read: the level of the plan it went ahead on, raised by its input and
- *   target; for a run that never went ahead, its latest plan's; the
- *   declared one where no plan was made;
+ * - a read, unless the door records reads (`recordsReads`): the level of
+ *   the plan it went ahead on, raised by its input and target; for a run
+ *   that never went ahead, its latest plan's; the declared one where no plan
+ *   was made;
  * - project work, which reaches no site data, so the site's record is not
  *   where it is kept;
  * - a run no person asked for: a row names who acted, and only a person's
@@ -703,14 +703,15 @@ function rowOf(
   op: RunnableOperation,
   request: OperationRunRequest,
   outcome: OperationRunOutcome,
-  made: PlansMade
+  made: PlansMade,
+  recordsReads: boolean
 ): OperationRunRow | undefined {
   if (request.dryRun === true) return undefined;
   if (request.caller.kind !== "person") return undefined;
   if (op.permission.kind === "project") return undefined;
   const { latest } = made;
   const level = (made.ran ?? latest)?.level ?? op.level;
-  if (level === "read") return undefined;
+  if (level === "read" && !recordsReads) return undefined;
   const ended = activityOutcomeOf(outcome, request, latest);
   if (ended === undefined) return undefined;
   return {
@@ -738,7 +739,13 @@ async function recordRun(
   made: PlansMade,
   dependencies: OperationRunDependencies
 ): Promise<void> {
-  const row = rowOf(op, request, outcome, made);
+  const row = rowOf(
+    op,
+    request,
+    outcome,
+    made,
+    dependencies.activity.recordsReads === true
+  );
   if (row === undefined) return;
   try {
     await dependencies.activity.record(row);

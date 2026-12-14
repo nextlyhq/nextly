@@ -127,12 +127,15 @@ describe("the plugin catalogue", () => {
     }
   });
 
-  it("holds declarations this Nextly reads", () => {
-    for (const entry of PLUGIN_CATALOGUE) {
-      expect(["none", "registration", "declared"]).toContain(
-        entry.declaration.kind
-      );
-    }
+  it("holds a declaration this Nextly reads for every plugin", () => {
+    // Each of Nextly's own plugins declares itself, so whether one fits a
+    // site is always checked against what it says, never guessed: a plugin
+    // with no declaration, or one that doesn't read, fails here.
+    expect(
+      PLUGIN_CATALOGUE.filter(
+        entry => entry.declaration.kind !== "declared"
+      ).map(entry => [entry.package, entry.declaration.kind])
+    ).toEqual([]);
   });
 
   it("gives each plugin its one line", () => {

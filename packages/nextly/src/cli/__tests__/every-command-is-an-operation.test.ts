@@ -44,6 +44,8 @@ const REGISTERED_BY_HAND: readonly string[] = [
   "i18n:convert-zoned-dates",
   "i18n:restore",
   "init",
+  "login",
+  "logout",
   "media make-thumbnails",
   "media move-uploads",
   "media orphans",
@@ -68,6 +70,11 @@ const REGISTERED_BY_HAND: readonly string[] = [
   "repair-columns",
   "setup-token",
   "sync",
+  // Judged per collection by the trash, which needs a permission named from the collection each
+  // run reaches; they move onto the list with the per-collection operations.
+  "trash empty",
+  "trash list",
+  "trash restore",
   "upgrade",
   "users create",
   "users create-admin",

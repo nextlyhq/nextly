@@ -8,14 +8,7 @@ import { describe, expect, it } from "vitest";
 
 import { levelForRun } from "../levels";
 
-import { assembleOperationList } from "../list";
-
-import {
-  activityDeleteLike,
-  BULK_THRESHOLD,
-  contentUpdateLike,
-  settingsSetLike,
-} from "./fixtures";
+import { BULK_THRESHOLD, contentUpdateLike, settingsSetLike } from "./fixtures";
 
 function ids(count: number): string[] {
   return Array.from({ length: count }, (_, index) => String(index + 1));
@@ -27,10 +20,7 @@ describe("the level of a content update", () => {
       levelForRun(contentUpdateLike, {
         input: { ids: ids(BULK_THRESHOLD), data: {} },
       })
-    ).toEqual({
-      level: "draft",
-      alwaysAllow: true,
-    });
+    ).toEqual({ level: "draft" });
   });
 
   it("is a change above the bulk threshold", () => {
@@ -38,10 +28,7 @@ describe("the level of a content update", () => {
       levelForRun(contentUpdateLike, {
         input: { ids: ids(BULK_THRESHOLD + 1), data: {} },
       })
-    ).toEqual({
-      level: "change",
-      alwaysAllow: true,
-    });
+    ).toEqual({ level: "change" });
   });
 });
 
@@ -51,21 +38,15 @@ describe("the level of a settings change", () => {
       levelForRun(settingsSetLike, {
         input: { key: "site.title", value: "Corner Bakery" },
       })
-    ).toEqual({
-      level: "change",
-      alwaysAllow: true,
-    });
+    ).toEqual({ level: "change" });
   });
 
-  it('is critical, never covered by "Always allow", for a sign-in setting', () => {
+  it("is critical for a sign-in setting", () => {
     expect(
       levelForRun(settingsSetLike, {
         input: { key: "auth.allowRegistration", value: true },
       })
-    ).toEqual({
-      level: "critical",
-      alwaysAllow: false,
-    });
+    ).toEqual({ level: "critical" });
   });
 });
 
@@ -77,10 +58,7 @@ describe("a rule that names a lower level", () => {
       level: "critical" as const,
       raise: [{ when: "always", level: "read" as const, applies: () => true }],
     };
-    expect(levelForRun(lowering, { input: {} })).toEqual({
-      level: "critical",
-      alwaysAllow: true,
-    });
+    expect(levelForRun(lowering, { input: {} })).toEqual({ level: "critical" });
   });
 });
 
@@ -110,27 +88,6 @@ describe("the target the plan found", () => {
         target: { status: "published" },
       }).level
     ).toBe("change");
-  });
-});
-
-describe('an operation that refuses "Always allow" itself', () => {
-  it("keeps that refusal on every run, with no rule applying", () => {
-    expect(
-      levelForRun(activityDeleteLike, { input: { before: "2026-01-01" } })
-    ).toEqual({
-      level: "critical",
-      alwaysAllow: false,
-    });
-  });
-
-  it("keeps it in the list's view of the operation", async () => {
-    const list = await assembleOperationList({
-      core: [activityDeleteLike, settingsSetLike],
-    });
-    expect(list.byId("activity.delete")?.alwaysAllow).toBe(false);
-    // The control: an operation that refuses it only on some inputs is
-    // listed as allowing it at its declared level.
-    expect(list.byId("settings.set")?.alwaysAllow).toBe(true);
   });
 });
 

@@ -130,6 +130,16 @@ export type RemovedFromCodePublicData = {
 };
 
 /**
+ * Which permission a `TRASH_PERMISSION_HELD_BY_ANOTHER` refusal names, as
+ * stored (`restore-posts`), and the collection it is the trash's on: both
+ * follow from what the caller asked of the trash.
+ */
+export type TrashPermissionHeldByAnotherPublicData = {
+  permission: string;
+  collection: string;
+};
+
+/**
  * Which entity an `ENTITY_NOT_MIGRATED` answer is about and what the database
  * lacks for it: a field's column, the entity's table, or any registration in
  * this running instance. The kind and slug are the caller's own; `field` and
@@ -296,6 +306,19 @@ export type UnknownNamePublicData = {
   };
 };
 
+/**
+ * Which command door protocol versions a site serves, newest first, and the
+ * one a refused call named (null when it named none, or not a whole number).
+ * Carried by PROTOCOL_VERSION_UNSUPPORTED, so a command line can say which
+ * side to upgrade without reading the message.
+ *
+ * @experimental
+ */
+export type ProtocolVersionPublicData = {
+  served: number[];
+  asked: number | null;
+};
+
 export type PublicData =
   | ValidationPublicData
   | JobActionRefusalPublicData
@@ -306,6 +329,7 @@ export type PublicData =
   | VersionRequiredPublicData
   | SampleContentPublicData
   | RemovedFromCodePublicData
+  | TrashPermissionHeldByAnotherPublicData
   | NotMigratedPublicData
   | ReleaseNotDeletablePublicData
   | RateLimitPublicData
@@ -315,4 +339,5 @@ export type PublicData =
   | SharedFieldsConflictPublicData
   | WorkflowRefusalPublicData
   | WorkflowSubmitPublicData
+  | ProtocolVersionPublicData
   | undefined;

@@ -7,6 +7,12 @@
   color: var(--nx-muted-foreground);
 }
 
+/* A heading led by a name an author typed (a component's): shown as typed,
+   where the panel's own headings are set in capitals. */
+.nx-inspector__heading.nx-inspector__heading--typed {
+  text-transform: none;
+}
+
 /*
  * A rich-text field in the Content tab, drawn as a field at least four lines
  * high, so it never reads as a one-line input, and growing with its words (a
@@ -47,6 +53,22 @@
   margin-block: 0;
   font-size: inherit;
   line-height: inherit;
+}
+
+/*
+ * A list's markers and a quote's line, which the editor leaves to whatever
+ * draws the passage: on the canvas the page's own styles, here this sheet,
+ * since the admin's reset takes both away. The full editor draws the same
+ * (`format-bar.css`).
+ */
+.nx-builder-chrome .nx-inspector__rich-text :is(ul, ol) {
+  list-style-type: revert;
+  padding-inline-start: 1.5em;
+}
+
+.nx-builder-chrome .nx-inspector__rich-text blockquote {
+  border-inline-start: 4px solid var(--nx-border);
+  padding-inline-start: 0.75em;
 }
 
 /* "Open the full editor", under the panel's line on where Rich text is edited. */
@@ -173,6 +195,29 @@
   font-size: var(--text-xs);
   line-height: 1.4;
   color: var(--nx-builder-destructive-text);
+}
+
+/* How many characters a text has left once it nears its limit: muted, in
+   figures of one width so the count does not jitter as it changes; in the
+   destructive tone once the text is past the limit. */
+.nx-inspector__text-count {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  color: var(--nx-muted-foreground);
+}
+
+.nx-inspector__text-count[data-over] {
+  color: var(--nx-builder-destructive-text);
+}
+
+/* Advice about a value that is allowed: the warning tone, never an error. */
+.nx-inspector__advice {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  color: var(--nx-builder-warning-text);
 }
 
 /*

@@ -18,6 +18,8 @@ import type {
   AITaskDeclaration,
   AITaskShape,
   PluginAuditDeclaration,
+  PluginOperationDefinition,
+  StandardSchema,
 } from "nextly";
 
 /** @public The plugin entry point — wraps a definition for `defineConfig({ plugins })`. */
@@ -93,6 +95,24 @@ export { defineWidget } from "nextly";
  * `sort`, `groupBy` and `fields`. `option` is the collections' own.
  */
 export { option, setting } from "nextly";
+/**
+ * @experimental `currentSiteOrigin()`: the site's own origin while a request is
+ * handled, for judging what the request writes, such as which URLs are the
+ * site's own: the configured address, else the request's address where it
+ * is known, else, with no request, Vercel's production address; `null` when
+ * none is. A forged `Host`, or a forwarded one the site doesn't trust, is
+ * never the site's own. Intended to be stable once the address rule is.
+ */
+export { currentSiteOrigin } from "nextly";
+/**
+ * @experimental `slugLettersOf(collection)`: which letters a collection's new
+ * addresses keep, `"any"` (every script's) or `"latin"` where its
+ * `db.slugLetters` says so, so a plugin making an address from a title makes
+ * it by the collection's own rule, as core does. Server-side: it reads the
+ * collections the site started with. Intended to be stable once addresses in
+ * every script are.
+ */
+export { slugLettersOf } from "nextly";
 /**
  * @experimental `SettingEditorProps`: what a setting's own editor is handed,
  * the component its `editor: { component }` names, drawn in the card's
@@ -603,6 +623,19 @@ export type {
   VerifyWebhookOptions,
   WebhookVerification,
   WebhookRefusal,
+} from "nextly";
+
+/**
+ * Sealing a plugin's own secret values under the site's secret.
+ * @experimental `PluginSealedValues` (`ctx.security.sealed`), with
+ *   `OpenedSealedValue`, what `open` answers (the value as a `Secret`), and
+ *   `SealedValueUnreadableReason`. Experimental until a first-party plugin
+ *   has shipped with it.
+ */
+export type {
+  OpenedSealedValue,
+  PluginSealedValues,
+  SealedValueUnreadableReason,
 } from "nextly";
 
 /**
@@ -1964,4 +1997,37 @@ export function defineAITask<
   Output extends AITaskShape,
 >(task: AITaskDeclaration<Input, Output>): AITaskDeclaration<Input, Output> {
   return task;
+}
+
+/**
+ * @experimental Operations: what a plugin adds to Nextly's one operation list,
+ * each becoming a `nextly <noun> <verb>` command and an agent tool. A plugin
+ * declares each with `defineOperation` and lists it in
+ * `contributes.operations`: its ID, command words, input and output schemas,
+ * risk level (`RiskLevel`), effects (`OperationEffects`), the doors it runs on
+ * (`Door`), the permission it needs, and at least one example. Its `plan` and
+ * `run` stay in the plugin, and the run path calls them as the person the run
+ * acts as, after the same checks as a core operation's. Held experimental
+ * until Nextly's own plugins add their commands through it.
+ */
+export type {
+  Door,
+  OperationEffects,
+  PluginOperationDefinition as OperationDefinition,
+  RiskLevel,
+} from "nextly";
+
+/**
+ * @experimental Declare an operation for `contributes.operations`. Returns
+ *   the declaration as given; it exists so the examples, the raise rules and
+ *   `plan` and `run` are typed by the operation's own input and output
+ *   schemas.
+ */
+export function defineOperation<
+  In extends StandardSchema,
+  Out extends StandardSchema,
+>(
+  definition: PluginOperationDefinition<In, Out>
+): PluginOperationDefinition<In, Out> {
+  return definition;
 }
