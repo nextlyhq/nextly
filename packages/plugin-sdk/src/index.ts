@@ -18,6 +18,8 @@ import type {
   AITaskDeclaration,
   AITaskShape,
   PluginAuditDeclaration,
+  PluginOperationDefinition,
+  StandardSchema,
 } from "nextly";
 
 /** @public The plugin entry point — wraps a definition for `defineConfig({ plugins })`. */
@@ -1964,4 +1966,37 @@ export function defineAITask<
   Output extends AITaskShape,
 >(task: AITaskDeclaration<Input, Output>): AITaskDeclaration<Input, Output> {
   return task;
+}
+
+/**
+ * @experimental Operations: what a plugin adds to Nextly's one operation list,
+ * each becoming a `nextly <noun> <verb>` command and an agent tool. A plugin
+ * declares each with `defineOperation` and lists it in
+ * `contributes.operations`: its ID, command words, input and output schemas,
+ * risk level (`RiskLevel`), effects (`OperationEffects`), the doors it runs on
+ * (`Door`), the permission it needs, and at least one example. Its `plan` and
+ * `run` stay in the plugin, and the run path calls them as the person the run
+ * acts as, after the same checks as a core operation's. Held experimental
+ * until Nextly's own plugins add their commands through it.
+ */
+export type {
+  Door,
+  OperationEffects,
+  PluginOperationDefinition as OperationDefinition,
+  RiskLevel,
+} from "nextly";
+
+/**
+ * @experimental Declare an operation for `contributes.operations`. Returns
+ *   the declaration as given; it exists so the examples, the raise rules and
+ *   `plan` and `run` are typed by the operation's own input and output
+ *   schemas.
+ */
+export function defineOperation<
+  In extends StandardSchema,
+  Out extends StandardSchema,
+>(
+  definition: PluginOperationDefinition<In, Out>
+): PluginOperationDefinition<In, Out> {
+  return definition;
 }
