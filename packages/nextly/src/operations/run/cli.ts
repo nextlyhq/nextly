@@ -520,6 +520,8 @@ async function siteOutcome(
   const readOnly = dryRun || !mayWrite(operation);
   // The gate settles who the run acts as at this first connection, or ends the run.
   const adapter = await openFor(database, readOnly);
+  // Set once the person stopped waiting for a run (Ctrl+C), whose step may still be under way.
+  let detached = false;
   try {
     const gate = runGateAnswer();
     const caller = localCaller(adapter, gate, loaded.config);
@@ -573,10 +575,16 @@ async function siteOutcome(
       planOnly,
       ask
     );
+    detached = asked.followed?.kind === "detached";
     if (asked.outcome.plan !== undefined) keepPlan(asked.outcome.plan);
     return renderedOutcome(asked, runTarget(door), actor, operation);
   } finally {
-    await adapter.disconnect().catch(() => {});
+    const closed = adapter.disconnect().catch(() => {});
+    // A run left to the jobs runner on Ctrl+C may still be mid-step, its write holding a
+    // connection in a transaction that closing the pool would wait for. The command ends
+    // without waiting: the process exits next, the database rolls the abandoned transaction
+    // back, and the run's saved step is where a runner, or `nextly jobs resume`, takes it up.
+    if (!detached) await closed;
   }
 }
 
@@ -712,6 +720,8 @@ async function savedSiteOutcome(
         : { approval: { ...answer.approval } }),
       // A long operation's run started on the site: its ID, to follow it there.
       ...(answer.job === undefined ? {} : { job: documentJobOf(answer.job) }),
+      // A list's page, as the same command on this machine hands it on.
+      ...(answer.page === undefined ? {} : { page: { ...answer.page } }),
     };
   } catch (error) {
     return {

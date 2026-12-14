@@ -67,6 +67,10 @@ const state = vi.hoisted(() => ({
   owners: "",
   /** Called at each step of a stub run, before it does its work. */
   onStep: undefined as ((step: unknown) => void | Promise<void>) | undefined,
+  /** The write a stub step makes in the transaction that saves it, where one is named. */
+  writeFor: undefined as
+    | ((step: unknown) => ((tx: unknown) => Promise<void>) | undefined)
+    | undefined,
 }));
 
 // The project's configuration is the test's own; a real load reads it from a file.
@@ -97,7 +101,13 @@ vi.mock("../../domains/data/runs/core-run-kinds", async () => {
   const { stubKinds } = await import(
     "../../operations/__tests__/long-run-fixtures"
   );
-  return { coreRunKinds: () => stubKinds(step => state.onStep?.(step)) };
+  return {
+    coreRunKinds: () =>
+      stubKinds(
+        step => state.onStep?.(step),
+        step => state.writeFor?.(step)
+      ),
+  };
 });
 
 // A run reaches the program's telemetry hook; nothing here is reported. Every run is a person's.
@@ -129,6 +139,7 @@ beforeEach(() => {
   state.owners = join(state.home, "settings", "local-owners");
   state.config = defineConfig({ collections: FIXTURE_COLLECTIONS });
   state.onStep = undefined;
+  state.writeFor = undefined;
 });
 
 afterEach(async () => {
@@ -401,6 +412,36 @@ describe.each(getConfiguredTestDialects())(
       expect(lines).toContain(
         `  Resume it from where it stopped: nextly jobs resume ${id}`
       );
+    });
+
+    it("ends on Ctrl+C while a step's write holds its transaction, without waiting for it", async () => {
+      await install(dialect);
+      const interrupt: { press?: () => void } = {};
+      // The second step's write is under way in its transaction when the person presses Ctrl+C,
+      // and stays there until the test lets it go.
+      let release: (() => void) | undefined;
+      const held = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      state.writeFor = step =>
+        (step as StubStep).position.at === 1
+          ? async () => {
+              interrupt.press?.();
+              await held;
+            }
+          : undefined;
+      const ended = await Promise.race([
+        nextly(["stub", "export", "--items", "3", "--json"], interrupt),
+        new Promise<"still waiting">(resolve =>
+          setTimeout(() => resolve("still waiting"), 10_000)
+        ),
+      ]);
+      release?.();
+      expect(ended).not.toBe("still waiting");
+      if (ended === "still waiting") return;
+      expect(ended.code).toBe(130);
+      const id = ended.document?.job?.id ?? "";
+      expect(ended.err).toContain(`  Check it:  nextly jobs get ${id}`);
     });
 
     it("stops waiting on Ctrl+C without cancelling the run, which jobs resume then finishes here", async () => {

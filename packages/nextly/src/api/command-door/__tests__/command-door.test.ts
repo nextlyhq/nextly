@@ -678,6 +678,43 @@ describe("the command door's runs", () => {
     expect(text).not.toContain("nextly_posts_pkey");
   });
 
+  it("keeps resuming a run for a person's own sign-in, refusing an agent pass", async () => {
+    const runs = runRecord();
+    const door = await doorAt("full", {
+      core: [stubExportOperation, ...JOBS_OPERATIONS],
+      runs,
+    });
+    const asked = (token: string) =>
+      door.call("POST", bearer(token), undefined, {
+        operation: "jobs.resume",
+        input: { id: "run-1" },
+      });
+
+    const byAgent = await asked(door.pass);
+    expect((await errorOf(byAgent)).code).toBe("OPERATION_KEPT_FOR_PERSON");
+    expect(runs.resume).not.toHaveBeenCalled();
+
+    // The control: the person's own sign-in resumes it.
+    const byPerson = await asked(door.signIn);
+    expect(byPerson.status).toBe(200);
+    expect(runs.resume).toHaveBeenCalledWith("run-1");
+  });
+
+  it("hands on a list's page, so the next one can be asked for", async () => {
+    const door = await doorAt("full", {
+      core: [stubExportOperation, ...JOBS_OPERATIONS],
+    });
+    const listed = await door.call("POST", bearer(door.signIn), undefined, {
+      operation: "jobs.list",
+      input: {},
+    });
+    expect(listed.status).toBe(200);
+    expect(await listed.json()).toMatchObject({
+      status: "done",
+      page: { next: null, truncated: false },
+    });
+  });
+
   it("answers an operation without the site door exactly as an unknown ID", async () => {
     const door = await doorAt("full");
     const local = await door.call("POST", bearer(door.signIn), undefined, {

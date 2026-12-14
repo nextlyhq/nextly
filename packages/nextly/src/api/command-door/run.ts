@@ -215,6 +215,8 @@ function answerOf(op: ListedOperation, outcome: OperationRunOutcome): Response {
       return respondAction(`Ran ${words}.`, {
         ...ended,
         result: outcome.result,
+        // A list's page, so the command line can ask for the next one as it does on this machine.
+        ...(outcome.page === undefined ? {} : { page: outcome.page }),
       });
     case "planned":
       return respondAction(`Planned ${words}. Nothing was changed.`, ended);

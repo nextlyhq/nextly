@@ -7,6 +7,7 @@
  * Each step calls `onStep` first, which a test uses to stop part-way, to say where it got to, or
  * to hold a step under way.
  */
+import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import { z } from "zod";
 
 import type { DataRunView } from "../../domains/data/runs/data-runs";
@@ -26,6 +27,9 @@ export const STUB_PURGE = "stub.purge";
 /** The run's input, as the operation hands it over. */
 type StubInput = { items: number };
 type StubPosition = { at: number };
+
+/** A write a step makes inside the transaction that saves it. */
+export type StubWrite = (tx: TransactionContext) => Promise<void>;
 
 /** What a step is told, for a test's hook. */
 export type StubStep = RunStepContext<StubInput, StubPosition>;
@@ -89,7 +93,8 @@ export const stubPurgeOperation = stubLong(
 /** The run kind doing a stub operation's work, one item per step. */
 export function stubRunKind(
   kind: typeof STUB_EXPORT | typeof STUB_PURGE,
-  onStep?: (step: StubStep) => void | Promise<void>
+  onStep?: (step: StubStep) => void | Promise<void>,
+  writeFor?: (step: StubStep) => StubWrite | undefined
 ): RunKind<StubInput, StubPosition> {
   return defineRunKind<StubInput, StubPosition>({
     kind,
@@ -103,7 +108,9 @@ export function stubRunKind(
       await onStep?.(context);
       const at = context.position.at + 1;
       const total = context.input.items;
+      const write = writeFor?.(context);
       return {
+        ...(write === undefined ? {} : { write }),
         position: { at },
         stage: at === total ? "done" : "exporting",
         counts: { items: { done: at, total } },
@@ -113,13 +120,17 @@ export function stubRunKind(
   });
 }
 
-/** A registry holding both stub kinds, `onStep` called at each step of either. */
+/**
+ * A registry holding both stub kinds, `onStep` called at each step of either, and the write
+ * `writeFor` names, where it names one, made in the step's own transaction.
+ */
 export function stubKinds(
-  onStep?: (step: StubStep) => void | Promise<void>
+  onStep?: (step: StubStep) => void | Promise<void>,
+  writeFor?: (step: StubStep) => StubWrite | undefined
 ): RunKindRegistry {
   const kinds = new RunKindRegistry();
-  kinds.register(stubRunKind(STUB_EXPORT, onStep));
-  kinds.register(stubRunKind(STUB_PURGE, onStep));
+  kinds.register(stubRunKind(STUB_EXPORT, onStep, writeFor));
+  kinds.register(stubRunKind(STUB_PURGE, onStep, writeFor));
   return kinds;
 }
 

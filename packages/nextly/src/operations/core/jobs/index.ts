@@ -471,6 +471,9 @@ const jobsResumeOperation = defineOperation({
   level: "change",
   effects: READS,
   doors: ["local", "site"],
+  // Kept for a person: an agent follows and stops the runs its tools started, and never starts
+  // one going again, on any door.
+  personOnly: true,
   permission: BACKGROUND_RUN,
   dryRun: true,
   long: false,

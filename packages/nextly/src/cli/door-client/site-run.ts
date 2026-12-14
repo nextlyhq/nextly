@@ -364,6 +364,16 @@ const RunAnswerSchema = z
       })
       .optional(),
     job: SiteJobSchema.optional(),
+    // A list's page: the cursor goes back to the site as `--after`, so it is bounded like any
+    // other text a site sends.
+    page: z
+      .object({
+        limit: z.number().int().min(0).max(100_000),
+        next: z.string().max(500).nullable(),
+        total: z.number().int().min(0).nullable(),
+        truncated: z.boolean(),
+      })
+      .optional(),
   })
   // A started run is followed by its ID, so its answer always carries its job.
   .refine(answer => answer.status !== "started" || answer.job !== undefined);

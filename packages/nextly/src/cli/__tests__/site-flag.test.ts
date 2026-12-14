@@ -276,6 +276,26 @@ describe("a command run on a saved site", () => {
     expect(text.stdout).not.toContain("● LIVE");
   });
 
+  it("hands on a list's page from the site, so the next one can be asked for", async () => {
+    await signIn();
+    answersCaller("Sara Malik");
+    const page = { limit: 1, next: "cursor-2", total: null, truncated: false };
+    site.routes.set("POST /command", () => ({
+      status: 200,
+      body: {
+        message: "Ran `nextly posts list`.",
+        operation: "posts.list",
+        status: "done",
+        exitCode: 0,
+        result: { items: [{ id: "p1" }] },
+        page,
+      },
+    }));
+    const run = await nextly("posts", "list", "--site", "live", "--json");
+    expect(run.code).toBe(0);
+    expect(documentOf(run.stdout)).toMatchObject({ ok: true, page });
+  });
+
   it("is named by NEXTLY_SITE set in the process environment", async () => {
     await signIn();
     answersCaller("Sara Malik");
