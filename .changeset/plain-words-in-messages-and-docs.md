@@ -27,7 +27,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 More of the page builder's messages, labels and docs use the editor's plain words. Visible text only: stored keys, API paths and code names are unchanged.

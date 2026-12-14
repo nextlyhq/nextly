@@ -362,7 +362,7 @@ describe("a long tool's call, for an app that can't follow tasks", () => {
     );
     // The defect first, then the refusal's own log, as for any internal error.
     expect(logged[0]?.message).toBe(
-      "@nextlyhq/mcp: a long operation answered without its run"
+      "@nextlyhq/plugin-mcp: a long operation answered without its run"
     );
   });
 });
@@ -854,7 +854,7 @@ describe("a long run the engine reports wrongly", () => {
     });
     expect(answer.isError).toBe(true);
     expect(logged[0]?.message).toBe(
-      "@nextlyhq/mcp: a long operation answered without its run"
+      "@nextlyhq/plugin-mcp: a long operation answered without its run"
     );
   });
 });

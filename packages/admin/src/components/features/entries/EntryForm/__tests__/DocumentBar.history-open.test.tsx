@@ -67,7 +67,11 @@ afterEach(() => {
 
 describe("the History button with History open", () => {
   it("keeps its word at every desktop width and shows as pressed", () => {
-    window.history.replaceState(null, "", "/admin/collections/posts/e1?history=1");
+    window.history.replaceState(
+      null,
+      "",
+      "/admin/collections/posts/e1?history=1"
+    );
     renderBar("docked");
 
     const history = screen.getByRole("button", { name: "History" });
@@ -77,7 +81,11 @@ describe("the History button with History open", () => {
   });
 
   it("on a phone, still says its name and that it is pressed", () => {
-    window.history.replaceState(null, "", "/admin/collections/posts/e1?history=1");
+    window.history.replaceState(
+      null,
+      "",
+      "/admin/collections/posts/e1?history=1"
+    );
     renderBar("sheet");
 
     const history = screen.getByRole("button", { name: "History" });
