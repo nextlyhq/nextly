@@ -657,6 +657,30 @@ describe("the row's ⋯", () => {
     expect(screen.getByRole("textbox", { name: "Rename Second" })).toBeTruthy();
   });
 
+  it("moves an open menu to its own row, and acts on that row", () => {
+    // The ⋯ keeps its press from the rows, so the open menu is not
+    // dismissed first: a menu still bound to the first row would rename
+    // the first block from the second row's ⋯.
+    register();
+    render(
+      <Host
+        document={page(
+          node("a", "core/heading", { name: "First" }),
+          node("b", "core/heading", { name: "Second" })
+        )}
+      />
+    );
+    const first = action("a", "more");
+    const second = action("b", "more");
+    if (first === null || second === null) throw new Error("no ⋯");
+    act(() => first.click());
+    expect(screen.getByRole("menu", { name: "Layer actions" })).toBeTruthy();
+    act(() => second.click());
+    expect(editor().selectedId).toBe("b");
+    fireEvent.click(menuItem("Rename"));
+    expect(screen.getByRole("textbox", { name: "Rename Second" })).toBeTruthy();
+  });
+
   it("opens the menu beside its row when no pointer pressed it", () => {
     // A click with no pointer behind it (the keyboard, assistive
     // technology) carries the point 0,0, so a menu placed at the click's

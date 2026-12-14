@@ -213,18 +213,29 @@ export function LayerRowMenu({
     },
     [rowOf]
   );
+  // Whether the menu is open, so a menu asked for again while open can be
+  // moved to the row it was asked on: the menu does not report an open that
+  // changes nothing.
+  const isOpen = React.useRef(false);
+  // The menu opened, or moved, on a row: its verbs act on that row, which is
+  // selected unless the selection already holds it.
+  const openedOn = React.useCallback(
+    (id: string | null) => {
+      setTarget(id);
+      onOpen?.();
+      if (id === null || selectedIds.includes(id)) return;
+      select(id);
+    },
+    [select, selectedIds, onOpen]
+  );
   const onOpenChange = React.useCallback(
     (next: boolean) => {
       const id = pressed.current;
       pressed.current = null;
-      if (next) {
-        setTarget(id);
-        onOpen?.();
-      }
-      if (!next || id === null || selectedIds.includes(id)) return;
-      select(id);
+      isOpen.current = next;
+      if (next) openedOn(id);
     },
-    [select, selectedIds, onOpen]
+    [openedOn]
   );
   const hint = (keys: string | undefined): string | null =>
     keys === undefined || apple === null ? null : keyHint(keys, apple);
@@ -241,7 +252,18 @@ export function LayerRowMenu({
             // Off the rows (the gaps between them) there is nothing to act
             // on, so no menu opens: the trigger's own handler stands down for
             // an event already handled.
-            if (pressed.current === null) event.preventDefault();
+            if (pressed.current === null) {
+              event.preventDefault();
+              return;
+            }
+            // Asked again while open, from a row's ⋯, whose press does not
+            // dismiss the open menu first: the menu moves to its point (the
+            // trigger's own handler places it) and to this row, whose verbs
+            // it now offers.
+            if (!isOpen.current) return;
+            const id = pressed.current;
+            pressed.current = null;
+            if (id !== target) openedOn(id);
           }}
         >
           {children}
