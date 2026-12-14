@@ -20,9 +20,10 @@
  *
  * Where the host hands it an editor (`start.typing`), an empty page's start
  * area offers "Start typing" first: it adds the page's title as the page's
- * Heading 1 and an empty Rich text block under it, as one step to undo,
- * selects the text block and, once the canvas draws it, puts the cursor in
- * it through the host's way into typing a block's text. Rich text rather
+ * Heading 1 and an empty Rich text block under it, in a Section at the
+ * site's content width, as one step to undo, selects the text block and,
+ * once the canvas draws it, puts the cursor in it through the host's way
+ * into typing a block's text. Rich text rather
  * than Text, because a page of words (a privacy policy) needs headings,
  * lists and links inside it. A page with no title yet gets the text block
  * alone, never an empty heading. Only a page is offered it: a component, a
@@ -164,6 +165,9 @@ const TYPING_HEADING = "core/heading";
 /** The block "Start typing" puts the cursor in. */
 const TYPING_TEXT = "core/rich-text";
 
+/** The band of the page that holds them, at the site's content width. */
+const TYPING_SECTION = "core/section";
+
 /** A new node of a registered block, made as the Add panel makes one. */
 function newNode(
   type: string,
@@ -190,10 +194,14 @@ interface TypingStart {
 
 /**
  * The inserts "Start typing" makes on `document`: the title as a Heading 1,
- * where there is one, then an empty Rich text block, at the page's top. The
- * block's own empty value, not the Add panel's example, so the author types
- * into nothing. `undefined` on a document that is not an empty page, or
- * where the text block is not registered.
+ * where there is one, then an empty Rich text block, in a Section at the
+ * page's top. The Section is the page's band at the site's content width,
+ * with its gutter, so the words sit where a page's words do rather than
+ * against the page's edges; on a site with no Section block, the two go at
+ * the top themselves. The text block's own empty value, not the Add panel's
+ * example, so the author types into nothing. One insert, so one undo step.
+ * `undefined` on a document that is not an empty page, or where the text
+ * block is not registered.
  *
  * @param document - the page the blocks are added to
  * @param title - the page's title, which heads it
@@ -212,8 +220,13 @@ function startTypingOps(
       ? undefined
       : newNode(TYPING_HEADING, { text: named, level: "h1" });
   const nodes = heading === undefined ? [text] : [heading, text];
+  const section = newNode(TYPING_SECTION);
+  const top =
+    section === undefined
+      ? nodes
+      : [{ ...section, slots: { ...section.slots, children: nodes } }];
   return {
-    ops: nodes.map((node, index) => ({
+    ops: top.map((node, index) => ({
       kind: "insert",
       node,
       at: { index },
@@ -222,11 +235,19 @@ function startTypingOps(
   };
 }
 
-/** Whether the canvas `layer` sits over draws the block `id` yet. */
-function drawnOnCanvas(layer: HTMLElement | null, id: string): boolean {
+/**
+ * The canvas `layer` sits over, once it draws the block `id`: its frame,
+ * `null` where the canvas shares the editor's document; `undefined` while
+ * the block is not drawn yet.
+ */
+function canvasDrawing(
+  layer: HTMLElement | null,
+  id: string
+): { readonly frame: HTMLIFrameElement | null } | undefined {
   const space =
     layer === null ? null : overlaySpaceOf(layer, CANVAS_ROOT_CLASS);
-  return space !== null && nodeElement(space.root, id) !== null;
+  if (space === null || nodeElement(space.root, id) === null) return undefined;
+  return { frame: space.frame };
 }
 
 /**
@@ -252,9 +273,13 @@ function useStartTyping(
 
   React.useLayoutEffect(() => {
     // Not drawn yet: asked again on the next change of the page.
-    if (added === undefined || !drawnOnCanvas(layer.current, added)) return;
+    const drawn =
+      added === undefined ? undefined : canvasDrawing(layer.current, added);
+    if (added === undefined || drawn === undefined) return;
     setAdded(undefined);
-    const { frame } = canvasFrame;
+    // The frame the layer is laid over, which is the canvas's own; the
+    // context's where the canvas shares this document.
+    const frame = drawn.frame ?? canvasFrame.frame;
     // The button went with the page's emptiness, so focus moves to the canvas
     // first: the host's way into typing answers as soon as it starts loading
     // the text editor, which then takes focus into the text block, or never

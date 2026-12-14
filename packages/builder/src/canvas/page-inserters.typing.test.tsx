@@ -10,9 +10,10 @@
  * - offered beside "Add a block" and the saved-section button, first, on a
  *   page only: a component, a section or a template has no title to head it
  *   with, and keeps its own start;
- * - the title as a Heading 1, then an empty Rich text block, at the top
- *   level, and a single Undo empties the page again (two steps would leave a
- *   lone heading after one Undo);
+ * - the title as a Heading 1, then an empty Rich text block, in a Section
+ *   (the site's content width and gutter, rather than text against the
+ *   page's edges), and a single Undo empties the page again; on a site with
+ *   no Section block, the two at the page's top;
  * - the cursor goes to the text block, not the heading: the title is already
  *   typed, and the author's next words are the page's text;
  * - a page with no title yet gets the text block alone, never an empty
@@ -82,10 +83,31 @@ const EMPTY_PASSAGE = {
   root: { type: "root", children: [{ type: "paragraph", children: [] }] },
 };
 
-beforeAll(() => {
+/** The Section block, a band of the page holding any blocks. */
+const SECTION = {
+  name: "core/section",
+  version: 1,
+  description: "A full-width band of the page.",
+  editor: { label: "Section" },
+  props: {},
+  defaultProps: { as: "section", contained: true },
+  example: { props: { as: "section", contained: true } },
+  slots: { children: {} },
+  render: ({
+    className,
+    renderSlot,
+  }: {
+    className: string;
+    renderSlot: (name: string) => React.ReactNode;
+  }) => createElement("section", { className }, renderSlot("children")),
+};
+
+/** Registers the heading and the text, and the Section unless not. */
+function registerTypingBlocks(withSection: boolean): void {
   clearBlocks();
   registerBlocks(
     [
+      ...(withSection ? [SECTION] : []),
       {
         name: "core/heading",
         version: 1,
@@ -121,8 +143,19 @@ beforeAll(() => {
     ] as never,
     { source: "page-inserters-typing-test" }
   );
-});
+}
+
+beforeAll(() => registerTypingBlocks(true));
 afterAll(clearBlocks);
+
+/** What Start typing added: the Section and the blocks in it. */
+function started(editor: EditorState): {
+  readonly section: BlockNode | undefined;
+  readonly inside: readonly BlockNode[];
+} {
+  const [section] = editor.document.nodes as BlockNode[];
+  return { section, inside: section?.slots?.children ?? [] };
+}
 
 const PAGE: BlockDocument = { formatVersion: 1, kind: "page", nodes: [] };
 
@@ -236,7 +269,7 @@ describe("Start typing on an empty page", () => {
     ]);
   });
 
-  it("adds the title as a Heading 1 and a Rich text block, as one step to undo", async () => {
+  it("adds the title as a Heading 1 and a Rich text block in a Section, as one step to undo", async () => {
     const { editor } = mount();
     await act(async () => undefined);
     const button = typingButton();
@@ -244,8 +277,12 @@ describe("Start typing on an empty page", () => {
     act(() => {
       fireEvent.click(button as HTMLElement);
     });
-    const [heading, text] = editor().document.nodes as BlockNode[];
-    expect(editor().document.nodes).toHaveLength(2);
+    expect(editor().document.nodes).toHaveLength(1);
+    const { section, inside } = started(editor());
+    expect(section?.type).toBe("core/section");
+    expect(section?.props).toEqual({ as: "section", contained: true });
+    expect(inside).toHaveLength(2);
+    const [heading, text] = inside;
     expect(heading?.type).toBe("core/heading");
     expect(heading?.props).toMatchObject({
       text: "Privacy policy",
@@ -268,7 +305,7 @@ describe("Start typing on an empty page", () => {
       fireEvent.click(typingButton() as HTMLElement);
     });
     await act(async () => undefined);
-    const text = editor().document.nodes[1];
+    const text = started(editor()).inside[1];
     expect(text?.type).toBe("core/rich-text");
     expect(editor().selectedId).toBe(text?.id);
     expect(onEditText).toHaveBeenCalledTimes(1);
@@ -297,7 +334,7 @@ describe("Start typing on an empty page", () => {
           fireEvent.click(button);
         });
         await act(async () => undefined);
-        expect(editor().document.nodes).toHaveLength(2);
+        expect(started(editor()).inside).toHaveLength(2);
         expect(onEditText).toHaveBeenCalledTimes(1);
         // The button went with the page's emptiness; focus didn't go with it.
         expect(button.isConnected).toBe(false);
@@ -315,9 +352,9 @@ describe("Start typing on an empty page", () => {
       fireEvent.click(typingButton() as HTMLElement);
     });
     await act(async () => undefined);
-    const nodes = editor().document.nodes;
-    expect(nodes.map(node => node.type)).toEqual(["core/rich-text"]);
-    expect(onEditText).toHaveBeenCalledWith(nodes[0]?.id);
+    const { inside } = started(editor());
+    expect(inside.map(node => node.type)).toEqual(["core/rich-text"]);
+    expect(onEditText).toHaveBeenCalledWith(inside[0]?.id);
   });
 
   it.each(["component", "pattern", "template"])(
@@ -341,5 +378,25 @@ describe("Start typing on an empty page", () => {
     expect(editor().selectedId).toBeNull();
     expect(onEditText).not.toHaveBeenCalled();
     expect(typingButton()).not.toBeNull();
+  });
+});
+
+describe("Start typing on a site with no Section block", () => {
+  beforeAll(() => registerTypingBlocks(false));
+  afterAll(() => registerTypingBlocks(true));
+
+  it("adds the heading and the text block at the page's top", async () => {
+    const { editor, onEditText } = mount();
+    await act(async () => undefined);
+    act(() => {
+      fireEvent.click(typingButton() as HTMLElement);
+    });
+    await act(async () => undefined);
+    const nodes = editor().document.nodes;
+    expect(nodes.map(node => node.type)).toEqual([
+      "core/heading",
+      "core/rich-text",
+    ]);
+    expect(onEditText).toHaveBeenCalledWith(nodes[1]?.id);
   });
 });

@@ -8,13 +8,13 @@
  * - "Start typing" is on the empty page beside "＋ Add a block", and Add is
  *   not opened beside it; a page that opened on Add alone fails.
  * - Pressed, the page holds the title as its Heading 1 and a Rich text block
- *   under it, the button gone with the page's emptiness.
+ *   under it, in a Section, the button gone with the page's emptiness.
  * - The caret is in the text block, so typed words land there without a
  *   click: a page whose text block was added but not opened for typing (the
  *   keys going to the page, or to the heading) fails, because the words are
  *   read back from the saved text block.
- * - Saved, the page stores exactly those two blocks, the heading's words the
- *   title and the text block's the sentences typed.
+ * - Saved, the page stores exactly those two blocks in one Section, the
+ *   heading's words the title and the text block's the sentences typed.
  *
  * @module tests/builder-new-page-start-typing.spec
  */
@@ -114,15 +114,27 @@ test.describe("a new page is ready to type", () => {
       .poll(async () => {
         const nodes = await storedPageNodes(page.request, ENTRIES, id);
         return nodes.map(node => {
-          const props = (node.props ?? {}) as Record<string, unknown>;
-          return node.type === "core/rich-text"
-            ? { type: node.type, words: wordsOf(props.content) }
-            : { type: node.type, text: props.text, level: props.level };
+          const slots = (node.slots ?? {}) as Record<string, unknown>;
+          const inside = (slots.children ?? []) as Record<string, unknown>[];
+          return {
+            type: node.type,
+            inside: inside.map(child => {
+              const props = (child.props ?? {}) as Record<string, unknown>;
+              return child.type === "core/rich-text"
+                ? { type: child.type, words: wordsOf(props.content) }
+                : { type: child.type, text: props.text, level: props.level };
+            }),
+          };
         });
       })
       .toEqual([
-        { type: "core/heading", text: TITLE, level: "h1" },
-        { type: "core/rich-text", words: TYPED },
+        {
+          type: "core/section",
+          inside: [
+            { type: "core/heading", text: TITLE, level: "h1" },
+            { type: "core/rich-text", words: TYPED },
+          ],
+        },
       ]);
   });
 });
