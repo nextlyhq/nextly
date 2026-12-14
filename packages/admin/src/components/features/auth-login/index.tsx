@@ -38,7 +38,7 @@ import { apiErrorMessage, type ApiError } from "@admin/lib/api/parseApiError";
 import type { ActionResponse } from "@admin/lib/api/response-types";
 import { landingAfterSignIn } from "@admin/lib/auth/return-address";
 import { rememberSignedInHere } from "@admin/lib/device-memory/device-memory";
-import { z } from "@admin/lib/forms/form-zod";
+import { emailCheck, z } from "@admin/lib/forms/form-zod";
 
 import {
   AuthUiExtras,
@@ -54,7 +54,7 @@ const formSchema = z.object({
     .string()
     .check(
       z.minLength(1, "Email is required"),
-      z.email("Please enter a valid email address"),
+      emailCheck("Please enter a valid email address"),
       z.trim()
     ),
   password: z

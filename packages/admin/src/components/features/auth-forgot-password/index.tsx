@@ -22,7 +22,7 @@ import { Link } from "@admin/components/ui/link";
 import { ROUTES } from "@admin/constants/routes";
 import { useAuthRefusal } from "@admin/hooks/useAuthRefusal";
 import { getCsrfToken } from "@admin/lib/api/csrf";
-import { z } from "@admin/lib/forms/form-zod";
+import { emailCheck, z } from "@admin/lib/forms/form-zod";
 import { requestPasswordReset } from "@admin/services/authApi";
 
 const formSchema = z.object({
@@ -30,7 +30,7 @@ const formSchema = z.object({
     .string()
     .check(
       z.minLength(1, "Email is required"),
-      z.email("Please enter a valid email address"),
+      emailCheck("Please enter a valid email address"),
       z.trim()
     ),
 });

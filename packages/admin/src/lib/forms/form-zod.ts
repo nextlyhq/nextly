@@ -22,3 +22,13 @@ import * as z from "zod/mini";
 z.config(en());
 
 export { z };
+
+/**
+ * An email check against zod's own email pattern, the one `z.email()` tests.
+ * A plain check rather than `z.email()` because that schema class joins the zod
+ * code in the chunk every admin route loads, which is at its size budget while
+ * any screen still validates with the chained `zod` API.
+ */
+export function emailCheck(message: string): z.core.$ZodCheckRegex {
+  return z.regex(z.regexes.email, message);
+}

@@ -19,7 +19,7 @@
  * a username and password even where the server would have accepted neither.
  */
 
-import { z } from "@admin/lib/forms/form-zod";
+import { emailCheck, z } from "@admin/lib/forms/form-zod";
 import type {
   EmailProviderConfigField,
   EmailProviderDescriptor,
@@ -80,7 +80,7 @@ const identitySchema = {
     .string()
     .check(z.minLength(1, "Provider name is required"), z.maxLength(255)),
   type: z.string().check(z.minLength(1, "Select a provider type")),
-  fromEmail: z.string().check(z.email("Please enter a valid email address")),
+  fromEmail: z.string().check(emailCheck("Please enter a valid email address")),
   // Optional by being allowed to be empty rather than by being absent: the
   // form always holds a string for it, and an `optional()` here would make the
   // schema's own value type disagree with the form's.

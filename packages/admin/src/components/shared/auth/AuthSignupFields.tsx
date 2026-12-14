@@ -15,7 +15,7 @@ import {
   FormLabel,
   FormMessage,
 } from "@admin/components/ui/form";
-import { z } from "@admin/lib/forms/form-zod";
+import { emailCheck, z } from "@admin/lib/forms/form-zod";
 import { passwordSchema } from "@admin/lib/password-schema";
 
 /**
@@ -49,7 +49,7 @@ export const signupFormSchema: z.ZodMiniObject<{
       .string()
       .check(
         z.minLength(1, "Email is required"),
-        z.email("Please enter a valid email address"),
+        emailCheck("Please enter a valid email address"),
         z.trim()
       ),
     password: passwordSchema,
