@@ -468,7 +468,7 @@ for (const dialect of getConfiguredTestDialects()) {
           agentName: "Claude Code",
         });
         expect(answer.status).toBe(403);
-        expect(codeOf(answer)).toBe("AI_ACCESS_OFF");
+        expect(codeOf(answer)).toBe("AGENT_PASS_AI_ACCESS_OFF");
         expect((answer.body.error as { message: string }).message).toContain(
           level === "off" ? "Settings › AI › Access" : "`NEXTLY_AI=off`"
         );
@@ -480,7 +480,7 @@ for (const dialect of getConfiguredTestDialects()) {
       const signInToken = await signIn("bo");
       recordAILock({ environment: {}, configuration: true });
       const locked = await askForPass(signInToken);
-      expect(codeOf(locked)).toBe("AI_ACCESS_OFF");
+      expect(codeOf(locked)).toBe("AGENT_PASS_AI_ACCESS_OFF");
       expect((locked.body.error as { message: string }).message).toContain(
         '`ai: "off"`'
       );

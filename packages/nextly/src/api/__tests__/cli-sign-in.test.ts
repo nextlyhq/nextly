@@ -941,7 +941,7 @@ describe("an agent pass made from the command line's sign-in", () => {
       });
       expect(response.status).toBe(403);
       const body = await json(response);
-      expect(body.error?.code).toBe("AI_ACCESS_OFF");
+      expect(body.error?.code).toBe("AGENT_PASS_AI_ACCESS_OFF");
       expect(body.error?.message).toContain(named);
       expect(JSON.stringify(body)).not.toContain(signedIn.accessToken);
       expect(await credentials.listFor("user-1")).toEqual(before);

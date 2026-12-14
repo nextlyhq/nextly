@@ -152,7 +152,7 @@ export function agentPassIssuanceRefusal(state: {
   // A lock always means Off; refused on either, so a state read wrongly
   // never issues a pass under the lock.
   if (state.level !== "off" && state.lockedBy === null) return null;
-  return NextlyError.aiAccessOff({
+  return NextlyError.agentPassAIAccessOff({
     lockedBy: state.lockedBy,
     logContext: { reason: "agent-pass-ai-access-off" },
   });

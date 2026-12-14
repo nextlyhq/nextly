@@ -46,7 +46,7 @@ export const NEXTLY_ERROR_STATUS = {
   // `NEXTLY_AI=off` or the config's `ai: "off"` holds it there. Separate from
   // FORBIDDEN: the person asking may hold every permission, and the switch,
   // which the message names, is what keeps agents out.
-  AI_ACCESS_OFF: 403,
+  AGENT_PASS_AI_ACCESS_OFF: 403,
   NOT_FOUND: 404,
   // A write to a collection or Single removed from code: its registry row
   // says the app's code defines it, and the running configuration no longer

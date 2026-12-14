@@ -613,7 +613,7 @@ export class NextlyError extends Error {
    *
    * @experimental
    */
-  static aiAccessOff(opts: {
+  static agentPassAIAccessOff(opts: {
     /** The lock holding the level at Off, as it is set; null for the setting. */
     lockedBy: string | null;
     logContext?: Record<string, unknown>;
@@ -623,7 +623,7 @@ export class NextlyError extends Error {
         ? "This site's AI access is Off, so no agent pass is issued. Someone who manages AI access can turn it on in Settings › AI › Access."
         : `AI is turned off on this site by \`${opts.lockedBy}\`, so no agent pass is issued. Nothing in the admin turns it back on: it is set where the site is deployed or in its configuration.`;
     return new NextlyError({
-      code: "AI_ACCESS_OFF",
+      code: "AGENT_PASS_AI_ACCESS_OFF",
       publicMessage,
       logContext: { lockedBy: opts.lockedBy, ...opts.logContext },
     });

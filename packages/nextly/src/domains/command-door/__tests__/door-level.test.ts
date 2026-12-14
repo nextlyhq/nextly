@@ -135,7 +135,7 @@ describe("agentPassIssuanceRefusal", () => {
     for (const level of AI_ACCESS_LEVELS) {
       const refusal = agentPassIssuanceRefusal({ level, lockedBy: null });
       expect(codeOf(refusal), level).toBe(
-        level === "off" ? "AI_ACCESS_OFF" : null
+        level === "off" ? "AGENT_PASS_AI_ACCESS_OFF" : null
       );
     }
   });
@@ -156,6 +156,6 @@ describe("agentPassIssuanceRefusal", () => {
       codeOf(
         agentPassIssuanceRefusal({ level: "full", lockedBy: "NEXTLY_AI=off" })
       )
-    ).toBe("AI_ACCESS_OFF");
+    ).toBe("AGENT_PASS_AI_ACCESS_OFF");
   });
 });
