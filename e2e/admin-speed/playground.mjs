@@ -67,6 +67,12 @@ export function playgroundEnv(
   return {
     ...base,
     ...(production ? { NODE_ENV: "production" } : {}),
+    // The site's environment, said outright for the seed and the server
+    // alike, as the production browser suite says it. Left unsaid, the seed,
+    // running outside production mode, stamps the database `local`, and the
+    // server, starting `production` on it, is held: every screen counted would
+    // read what waits unsent and who may adopt, which no ordinary site reads.
+    NEXTLY_ENV: "production",
     PORT: String(port),
     DB_DIALECT: dialect,
     DATABASE_URL: url,

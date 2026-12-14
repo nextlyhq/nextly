@@ -115,10 +115,9 @@ const HOMEPAGE = "/admin/api/singles/homepage";
 /**
  * Give the homepage one block before the editor opens.
  *
- * An editor that opens on a page with no blocks opens Add by itself, so a
- * press on Add would close it again. The tests that open Add from the rail
- * set the page they open, rather than inherit what the last spec holding
- * the homepage left, so the press is the one that opens the panel.
+ * The tests that open Add from the rail set the page they open, rather
+ * than inherit what the last spec holding the homepage left, so the press
+ * is the one that opens the panel and the page has a block to scan.
  */
 async function homepageWithABlock(page: Page): Promise<void> {
   const stored = await page.request.patch(HOMEPAGE, {
