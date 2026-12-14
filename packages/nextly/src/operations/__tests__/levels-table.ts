@@ -16,15 +16,8 @@ import type { ListedOperation } from "../list";
 
 export interface LevelsRow {
   readonly level: RiskLevel;
-  readonly alwaysAllow: boolean;
-  /**
-   * Each rule that raises the level, in declared order: the level it raises
-   * to, and whether "Always allow" may still cover such a run.
-   */
-  readonly raises: readonly {
-    readonly level: RiskLevel;
-    readonly alwaysAllow: boolean;
-  }[];
+  /** Each rule that raises the level, in declared order: the level it raises to. */
+  readonly raises: readonly { readonly level: RiskLevel }[];
   readonly effects: OperationEffects;
   readonly doors: readonly Door[];
   readonly chatExposed: boolean;
@@ -40,10 +33,50 @@ const PLAIN = {
 
 /** Core's rows, by operation ID. */
 export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
+  // Lists the project's commands: reads its configuration and Nextly's declarations only.
+  "commands.list": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local"],
+    chatExposed: false,
+  },
+  // Reports versions, configuration and target: reads the project's files only.
+  info: {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local"],
+    chatExposed: false,
+  },
+  // Saves a site in the project's file, after reading the site's discovery document over the
+  // network; \`sites remove\` puts it back. A second run with the same name is refused.
+  "sites.add": {
+    level: "change",
+    raises: [],
+    effects: { ...PLAIN, idempotent: false, outside: true },
+    doors: ["local"],
+    chatExposed: false,
+  },
+  // Lists the project's saved sites: reads only the project's file.
+  "sites.list": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local"],
+    chatExposed: false,
+  },
+  // Removes a saved site from the project's file; \`sites add\` puts it back.
+  "sites.remove": {
+    level: "change",
+    raises: [],
+    effects: { ...PLAIN, destroys: true, idempotent: false },
+    doors: ["local"],
+    chatExposed: false,
+  },
   // Says whether this machine sends usage data: reads only the environment and its setting.
   "telemetry.status": {
     level: "read",
-    alwaysAllow: true,
     raises: [],
     effects: PLAIN,
     doors: ["local"],
@@ -52,7 +85,6 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
   // Turn this machine's usage data on or off: the other one puts it back.
   "telemetry.enable": {
     level: "change",
-    alwaysAllow: true,
     raises: [],
     effects: PLAIN,
     doors: ["local"],
@@ -60,7 +92,6 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
   },
   "telemetry.disable": {
     level: "change",
-    alwaysAllow: true,
     raises: [],
     effects: PLAIN,
     doors: ["local"],
@@ -70,7 +101,6 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
   // bring the old ID back, so it is critical.
   "telemetry.reset": {
     level: "critical",
-    alwaysAllow: true,
     raises: [],
     effects: { ...PLAIN, destroys: true, idempotent: false },
     doors: ["local"],
@@ -119,9 +149,14 @@ export const MAINTENANCE_ROWS: readonly string[] = [
  * adding plugins and the usage-data setting.
  */
 export const PROJECT_ROWS: readonly string[] = [
+  "commands.list",
+  "info",
   "migrations.create",
   "plugins.add",
   "schema.pull",
+  "sites.add",
+  "sites.list",
+  "sites.remove",
   "telemetry.disable",
   "telemetry.enable",
   "telemetry.reset",
@@ -146,11 +181,7 @@ export function levelsTableProblems(
     }
     const actual: LevelsRow = {
       level: op.level,
-      alwaysAllow: op.alwaysAllow,
-      raises: (op.raise ?? []).map(rule => ({
-        level: rule.level,
-        alwaysAllow: rule.alwaysAllow !== false,
-      })),
+      raises: (op.raise ?? []).map(rule => ({ level: rule.level })),
       effects: { ...op.effects },
       doors: [...op.doors].sort(),
       chatExposed: op.chatExposed,

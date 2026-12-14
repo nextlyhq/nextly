@@ -14,7 +14,8 @@ import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { inspectSelection } from "./inspector";
-import { contentEntries } from "./settings-entries";
+import { contentEntries, advancedEntries } from "./settings-entries";
+import { entryMatches } from "./settings-index";
 
 beforeEach(() => registerBlocks(coreBlocks as never, { source: "core" }));
 afterEach(() => clearBlocks());
@@ -193,4 +194,35 @@ describe("Inside its parent's Align, found where it is drawn", () => {
     // Before the canvas has said it draws a line, every choice, as drawn.
     expect(width()?.options).toEqual(["Fill", "Fit", "Fixed"]);
   });
+});
+
+describe("a container's search snippets switch", () => {
+  const LABEL = "Leave this text out of Google's search snippets";
+
+  function entry() {
+    const document = pageWith({
+      type: "core/section",
+      props: {},
+      slots: { children: [] },
+    });
+    const inspection = inspectSelection(document, "a");
+    if (inspection === null) throw new Error("nothing inspected");
+    const found = advancedEntries(
+      inspection,
+      findNode(document.nodes, "a")
+    ).find(each => each.id === "neverQuote");
+    if (found === undefined) throw new Error("no switch indexed");
+    return found;
+  }
+
+  it("is indexed by what it says it does", () => {
+    expect(entry()).toMatchObject({ tab: "advanced", label: LABEL });
+  });
+
+  it.each(["search", "snippet", "nosnippet", "snippets", "search previews"])(
+    "is found by %j",
+    query => {
+      expect(entryMatches(entry(), query)).toBe(true);
+    }
+  );
 });

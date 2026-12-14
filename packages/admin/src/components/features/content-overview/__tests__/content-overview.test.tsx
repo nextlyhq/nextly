@@ -17,6 +17,7 @@ import type React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { replaceTo } from "@admin/lib/navigation";
+import type { ContentMenuGroup } from "@admin/services/collectionApi";
 import type { AdminBranding } from "@admin/types/branding";
 
 type Fixture = Record<string, unknown> & { name?: string; slug?: string };
@@ -60,9 +61,37 @@ vi.mock("@admin/services/collectionApi", async importOriginal => ({
   fetchContentMenu,
 }));
 
+/**
+ * The headings a server answers for the fixture: every type not hidden, under
+ * Collections and Singles. Which types Content lists is the server's
+ * arrangement, tested there; the overview lists what the headings list.
+ */
+function fixtureGroups(): ContentMenuGroup[] {
+  const shown = (fixture: Fixture) =>
+    (fixture.admin as { hidden?: boolean } | undefined)?.hidden !== true;
+  return [
+    {
+      kind: "collections",
+      items: state.collections
+        .filter(shown)
+        .map(c => ({ kind: "collection" as const, slug: String(c.name) })),
+    },
+    {
+      kind: "singles",
+      items: state.singles
+        .filter(shown)
+        .map(s => ({ kind: "single" as const, slug: String(s.slug) })),
+    },
+  ];
+}
+
 /** Answers the content-menu read from the fixture. */
 function contentMenu() {
-  return Promise.resolve({ collections: state.collections, singles: [] });
+  return Promise.resolve({
+    collections: state.collections,
+    singles: [],
+    groups: fixtureGroups(),
+  });
 }
 
 const singlesRetry = vi.hoisted(() => vi.fn());
@@ -77,6 +106,7 @@ vi.mock("@admin/hooks/useSidebarContentLists", async importOriginal => {
     >()),
     useSidebarSingleList: () => ({
       items: landing.getSidebarSinglesForLanding(state.singles as never, {
+        groups: fixtureGroups(),
         capabilities: {
           collections: Object.fromEntries(
             Object.entries(state.caps).map(([slug, c]) => [

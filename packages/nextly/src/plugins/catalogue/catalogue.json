@@ -45,7 +45,8 @@
           "usage",
           "usage_monthly",
           "suggestions",
-          "cache"
+          "cache",
+          "keys"
         ],
         "env": [
           {
