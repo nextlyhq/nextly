@@ -4,11 +4,20 @@
  *
  * @module background-fields
  */
-import type { StyleValue } from "@nextlyhq/blocks-engine";
+import type {
+  BreakpointId,
+  BreakpointSet,
+  StyleState,
+  StyleValue,
+} from "@nextlyhq/blocks-engine";
 import { MoreHorizontal } from "lucide-react";
 import * as React from "react";
 
 import { radioGroupStep } from "../../shared/roving-radios";
+import type { EditorState } from "../../store/editor-state";
+import { compiledViewportOrder } from "../../styles/breakpoints";
+import { ownCascade } from "../../styles/plain-layout";
+import { readStyleValue } from "../../styles/style-values";
 import { declarationsText } from "../code-hints";
 import { CssHint, OptionWrites, useFieldDescription } from "../css-hint";
 
@@ -16,11 +25,14 @@ import {
   BACKGROUND_SIZE_CHOICES,
   backgroundSizeChoiceOf,
   type BackgroundSizeChoice,
+  type RepeatInForce,
 } from "./background-placement";
 import { FieldPathWrites } from "./field-path-writes";
 import { FocalFrame } from "./focal-frame";
 import { FocalCss, FocalPointField, refusedBy } from "./focal-point-field";
 import { InheritedValue } from "./inherited-value";
+import { AppliedAtTier, StyleTargetContext } from "./style-field-surroundings";
+import { fieldStyles } from "./style-field-target";
 
 type CommitOutcome = "applied" | "refused" | "unchanged";
 
@@ -56,6 +68,101 @@ export function BackgroundPositionField(
   );
 }
 
+/**
+ * The repeat in force beside the background's size, which its choices are
+ * read with: a choice is a size and a repeat. `undefined` where no
+ * background draws the field, which then reads the size alone.
+ */
+export const BackgroundRepeat: React.Context<RepeatInForce | undefined> =
+  React.createContext<RepeatInForce | undefined>(undefined);
+
+/**
+ * Lends the background's size field the repeat in force beside it, read as
+ * the canvas draws it: the target's own value at the edited state and device,
+ * else, on a block, what the page's cascade applies (a shared style's, a
+ * wider device's), else, for a shared style edited on its own, its own
+ * values cascading across devices and from Normal.
+ */
+export function BackgroundRepeatFrom({
+  editor,
+  nodeId,
+  state,
+  breakpoint,
+  breakpoints,
+  property,
+  sizePath,
+  children,
+}: {
+  editor: EditorState;
+  nodeId: string;
+  state: StyleState;
+  breakpoint: BreakpointId;
+  breakpoints: BreakpointSet | undefined;
+  /** The catalog property holding the size and the repeat. */
+  property: string;
+  /** Where in it the size is stored, the repeat beside it. */
+  sizePath: readonly string[];
+  children: React.ReactNode;
+}): React.JSX.Element {
+  const target = React.useContext(StyleTargetContext);
+  const applied = React.useContext(AppliedAtTier);
+  const { styles } = fieldStyles(target, editor, nodeId);
+  const path = sizePaths(sizePath).repeat;
+  const at = (atState: StyleState, device: string) =>
+    readStyleValue(styles, {
+      state: atState,
+      breakpoint: device,
+      property,
+      path,
+    });
+  const own = at(state, breakpoint);
+  const repeat: RepeatInForce =
+    own !== undefined
+      ? { value: own }
+      : target.kind === "block" && applied !== undefined
+        ? { value: behindLayerEntry(applied(breakpoint, "background-repeat")) }
+        : {
+            value: ownCascade<"repeat">(
+              compiledViewportOrder(breakpoints),
+              device => textAt(at(state, device)),
+              device => textAt(at("base", device))
+            )(breakpoint).repeat,
+          };
+  return (
+    <BackgroundRepeat.Provider value={repeat}>
+      {children}
+    </BackgroundRepeat.Provider>
+  );
+}
+
+/**
+ * A layer's entry the page's compile writes in front of a background
+ * longhand, so its list lines up with the overlay laid over the image:
+ * an empty-fallback `var()` (`var(--nx-pb-overlay-repeat,) no-repeat`).
+ */
+const LAYER_ENTRY = /^var\(\s*--[\w-]+\s*,\s*\)\s+/i;
+
+/**
+ * A background longhand reaching from elsewhere as the author wrote it:
+ * without the overlay layer's entry in front of it, which neither a size
+ * nor a repeat holds itself.
+ */
+function withoutLayerEntry(text: string): string {
+  return text.replace(LAYER_ENTRY, "");
+}
+
+/** The repeat the cascade applies, as the author wrote it. */
+function behindLayerEntry(
+  applied: ReturnType<NonNullable<React.ContextType<typeof AppliedAtTier>>>
+): string | undefined {
+  return applied === undefined ? undefined : withoutLayerEntry(applied.value);
+}
+
+/** A stored repeat as the cascade merges it: text, or nothing. */
+function textAt(value: StyleValue | undefined): { repeat?: string } {
+  return typeof value === "string" ? { repeat: value } : {};
+}
+
 /** Where the size field writes: its own path, and the repeat beside it. */
 interface SizePaths {
   readonly size: readonly string[];
@@ -65,8 +172,9 @@ interface SizePaths {
 /**
  * How the background image is sized: Cover, Fit or Tile, each writing the
  * size AND the repeat in one edit, or any other size written as CSS, which
- * reads as Custom. Without the repeat, Fit's `contain` would tile, since CSS
- * repeats a background image by default.
+ * reads as Custom, as does a choice's size whose repeat was changed on its
+ * own. Without the repeat, Fit's `contain` would tile, since CSS repeats a
+ * background image by default.
  *
  * A radio group: one choice is in force, pressing it again changes nothing,
  * and the row's own clear removes the size.
@@ -87,13 +195,21 @@ export function BackgroundSizeField({
   const described = useFieldDescription(describedBy);
   const optionWrites = React.useContext(OptionWrites);
   const commitPaths = React.useContext(FieldPathWrites);
-  const inherited = React.useContext(InheritedValue);
+  // Read as the author wrote it, without the overlay layer's entry the
+  // page's compile writes in front of a value reaching from elsewhere.
+  const reaching = React.useContext(InheritedValue);
+  const inherited =
+    reaching === undefined ? undefined : withoutLayerEntry(reaching);
   const [writing, setWriting] = React.useState(false);
   const group = React.useRef<HTMLDivElement>(null);
+  // Read with the repeat in force beside it, so a mix is Custom.
+  const repeat = React.useContext(BackgroundRepeat);
   const text = typeof stored === "string" ? stored : undefined;
-  const chosen = backgroundSizeChoiceOf(stored);
+  const chosen = backgroundSizeChoiceOf(stored, repeat);
   const inheritedChoice =
-    stored === undefined ? backgroundSizeChoiceOf(inherited) : undefined;
+    stored === undefined
+      ? backgroundSizeChoiceOf(inherited, repeat)
+      : undefined;
   const paths = sizePaths(control.path);
   const invalid = refusedBy(describedBy);
   // One tab stop: the choice in force, else the one inherited, else the first.

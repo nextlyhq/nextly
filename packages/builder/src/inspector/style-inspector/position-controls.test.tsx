@@ -219,10 +219,12 @@ function CascadeHost({
   page,
   site,
   orientation,
+  device = BASE_BREAKPOINT,
 }: {
   page: BlockDocument;
   site: never;
   orientation: SideOrientation;
+  device?: string;
 }): React.JSX.Element {
   const state = useEditorState({ initialDocument: page });
   editorRef = state;
@@ -232,7 +234,7 @@ function CascadeHost({
       tokens={{ tokens: defaultSiteTokens() }}
       sideOrientation={orientation}
       breakpoints={BREAKPOINTS}
-      breakpoint={BASE_BREAKPOINT}
+      breakpoint={device}
       cascade={pageStyleTrace(
         state.document,
         { breakpoints: BREAKPOINTS },
@@ -251,9 +253,17 @@ const ACROSS: SideOrientation = {
 function mountWithCascade(
   page: BlockDocument,
   site: never,
-  orientation: SideOrientation = ACROSS
+  orientation: SideOrientation = ACROSS,
+  device: string = BASE_BREAKPOINT
 ): void {
-  render(<CascadeHost page={page} site={site} orientation={orientation} />);
+  render(
+    <CascadeHost
+      page={page}
+      site={site}
+      orientation={orientation}
+      device={device}
+    />
+  );
   act(() => editor().select("badge"));
   const header = document.querySelector<HTMLElement>(
     '[data-section="position"] [data-slot="accordion-trigger"]'
@@ -926,5 +936,166 @@ describe("Absolute in a block style", () => {
     expect(writeStyles).toHaveBeenCalledTimes(1);
     expect(applyAll).not.toHaveBeenCalled();
     expect(group().querySelector('[data-position-frame=""]')).toBeNull();
+  });
+});
+
+describe("the four offsets", () => {
+  /** The offsets drawn, by their labels, in the order they read. */
+  function offsets(): string[] {
+    return [
+      ...group().querySelectorAll<HTMLElement>(
+        ".nx-inspector__field[data-control='length'] .nx-style-inspector__field-label-text"
+      ),
+    ].map(label => label.textContent ?? "");
+  }
+
+  /** The row holding them, where one is drawn. */
+  function row(): HTMLElement | null {
+    return group().querySelector<HTMLElement>(".nx-position__offsets");
+  }
+
+  /** One offset's field, by its label. */
+  function offsetField(name: string): HTMLElement {
+    const label = [
+      ...group().querySelectorAll<HTMLElement>(
+        ".nx-style-inspector__field-label-text"
+      ),
+    ].find(each => each.textContent === name);
+    const field = label?.closest<HTMLElement>(".nx-inspector__field");
+    if (field == null) throw new Error(`no ${name} offset`);
+    return field;
+  }
+
+  /** One offset's number field, by its label. */
+  function offsetInput(name: string): HTMLInputElement {
+    const input = offsetField(name).querySelector("input");
+    if (input === null) throw new Error(`no ${name} input`);
+    return input;
+  }
+
+  /** The page wearing nothing, with the cascade the canvas compiles. */
+  const NO_SITE = { breakpoints: BREAKPOINTS, classes: [] } as never;
+
+  it("are not drawn while nothing positions the block", () => {
+    mountWithCascade(pageOf(), NO_SITE);
+    expect(hint()).toBe(POSITION_WORDS.defaultHint);
+    expect(offsets()).toEqual([]);
+    expect(row()).toBeNull();
+  });
+
+  it("are not drawn for Default either", () => {
+    mountWithCascade(
+      pageOf({ base: { [BASE_BREAKPOINT]: { position: { type: "static" } } } }),
+      NO_SITE
+    );
+    expect(offsets()).toEqual([]);
+  });
+
+  it.each(["relative", "absolute", "fixed", "sticky"])(
+    "read Top, Right, Bottom and Left, in one row, for %s",
+    type => {
+      mountWithCascade(
+        pageOf({ base: { [BASE_BREAKPOINT]: { position: { type } } } }),
+        NO_SITE
+      );
+      expect(offsets()).toEqual(["Top", "Right", "Bottom", "Left"]);
+      // One row holds all four, after what the scheme says.
+      const held = [
+        ...(row()?.querySelectorAll(".nx-style-inspector__field-label-text") ??
+          []),
+      ].map(label => label.textContent);
+      expect(held).toEqual(["Top", "Right", "Bottom", "Left"]);
+    }
+  );
+
+  it("read right to left as the block runs on a right-to-left page", () => {
+    mountWithCascade(
+      pageOf({
+        base: { [BASE_BREAKPOINT]: { position: { type: "relative" } } },
+      }),
+      NO_SITE,
+      { writingMode: "horizontal-tb", direction: "rtl" }
+    );
+    expect(offsets()).toEqual(["Top", "Right", "Bottom", "Left"]);
+  });
+
+  it("appear once a scheme that needs them is chosen", () => {
+    mountWithCascade(pageOf(), NO_SITE);
+    chooseScheme("Absolute");
+    expect(offsets()).toEqual(["Top", "Right", "Bottom", "Left"]);
+  });
+
+  it("are drawn where a shared style positions the block", () => {
+    const page = pageOf();
+    const badge = (page.nodes[0]!.slots!.children as BlockNode[])[0]!;
+    (badge as { classes?: string[] }).classes = ["cls-1"];
+    mountWithCascade(page, siteWith({ position: { type: "relative" } }));
+    expect(offsets()).toEqual(["Top", "Right", "Bottom", "Left"]);
+  });
+
+  it("are drawn on a phone where the block is positioned on every device", () => {
+    mountWithCascade(
+      pageOf({
+        base: { [BASE_BREAKPOINT]: { position: { type: "absolute" } } },
+      }),
+      NO_SITE,
+      ACROSS,
+      "mobile"
+    );
+    expect(offsets()).toEqual(["Top", "Right", "Bottom", "Left"]);
+  });
+
+  it("keep one holding a value while nothing positions the block, to clear it", () => {
+    mountWithCascade(
+      pageOf({
+        base: {
+          [BASE_BREAKPOINT]: {
+            position: { inset: { blockStart: "0", inlineStart: "auto" } },
+          },
+        },
+      }),
+      NO_SITE
+    );
+    expect(offsets()).toEqual(["Top", "Left"]);
+    // Each can be reset where it is.
+    for (const name of ["Top", "Left"]) {
+      expect(
+        offsetField(name).querySelector('[data-action="reset"]')
+      ).not.toBeNull();
+    }
+  });
+
+  it("read nothing set, auto and 0 apart", () => {
+    mountWithCascade(
+      pageOf({
+        base: {
+          [BASE_BREAKPOINT]: {
+            position: {
+              type: "absolute",
+              inset: { blockStart: "0", inlineStart: "auto" },
+            },
+          },
+        },
+      }),
+      NO_SITE
+    );
+    // 0 is the number, with its unit.
+    expect(offsetInput("Top").value).toBe("0");
+    // auto is said as the word, in place of a unit.
+    expect(
+      within(group()).getByRole("combobox", { name: "Unit for Position left" })
+        .textContent
+    ).toBe("Auto");
+    // Nothing set says neither: no "Auto" hint, which read as the keyword.
+    for (const name of ["Right", "Bottom"]) {
+      const input = offsetInput(name);
+      expect(input.value).toBe("");
+      expect(input.placeholder).not.toMatch(/auto/i);
+      expect(
+        within(group()).getByRole("combobox", {
+          name: `Unit for Position ${name.toLowerCase()}`,
+        }).textContent
+      ).not.toBe("Auto");
+    }
   });
 });

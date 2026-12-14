@@ -26,6 +26,7 @@ import {
 import { foldedControlFor } from "../../styles/style-folded";
 import {
   isLogicalSide,
+  LOGICAL_SIDES,
   linkedSideGroup,
   physicalCornerName,
   physicalSideName,
@@ -42,6 +43,7 @@ import { CssHint } from "../css-hint";
 import { fieldLabel } from "../inspector";
 
 import { APPEAR_PROPERTY, AppearPlay } from "./appear-play";
+import { BackgroundRepeatFrom } from "./background-fields";
 import { propertyWordsFor, wordedProperty } from "./block-style-words";
 import {
   isAllOrCorners,
@@ -167,6 +169,11 @@ export function StylePropertyFields({
   // Position draws, under its scheme, what the scheme does and "Pin to",
   // and its scheme field says which parent an edit made the block's frame.
   const position = property.property === "position";
+  // Its offsets, drawn as one row of their own, and only those that do
+  // something or hold a value.
+  const offsets = position
+    ? positionOffsets(property, box.controls, orientation)
+    : NO_OFFSETS;
   const drawn = (framed: FrameNote | undefined): React.JSX.Element => (
     <div
       className="nx-style-inspector__property"
@@ -237,25 +244,65 @@ export function StylePropertyFields({
           }
         >
           <SideBoxFrame box={box}>
-            {box.controls.map(control => (
-              <React.Fragment
-                // The ADDRESS, not just the position: a host switching state or
-                // breakpoint leaves this field mounted, and where the old and new
-                // addresses hold the same value — both unset, most often — the
-                // synchronisation effect does not run either. An unfinished draft
-                // from the base breakpoint would then commit into the hover state.
-                key={[
-                  state,
-                  breakpoint,
-                  property.property,
-                  ...control.path,
-                ].join(".")}
-              >
-                {before(control.path).map(toggle)}
-                <NamedAbove.Provider
-                  value={toggled.includes(control.path.join("."))}
+            {box.controls
+              .filter(control => !offsets.all.includes(control))
+              .map(control => (
+                <React.Fragment
+                  // The ADDRESS, not just the position: a host switching state or
+                  // breakpoint leaves this field mounted, and where the old and new
+                  // addresses hold the same value — both unset, most often — the
+                  // synchronisation effect does not run either. An unfinished draft
+                  // from the base breakpoint would then commit into the hover state.
+                  key={[
+                    state,
+                    breakpoint,
+                    property.property,
+                    ...control.path,
+                  ].join(".")}
                 >
+                  {before(control.path).map(toggle)}
+                  <NamedAbove.Provider
+                    value={toggled.includes(control.path.join("."))}
+                  >
+                    <PropertyField
+                      control={control}
+                      property={property}
+                      labels={words?.labels}
+                      box={box}
+                      allOverCorners={allOverCorners}
+                      surroundings={surroundings}
+                    />
+                  </NamedAbove.Provider>
+                  {position && control.path.join(".") === "type" ? (
+                    <PositionExtras
+                      nodeId={nodeId}
+                      state={state}
+                      breakpoint={breakpoint}
+                      breakpoints={breakpoints}
+                      editor={editor}
+                      policy={policy}
+                      orientation={orientation}
+                      offered={property.offered}
+                      framed={framed}
+                    />
+                  ) : null}
+                </React.Fragment>
+              ))}
+            {offsets.shown.length === 0 ? null : (
+              // The offsets as one row, Top, Right, Bottom and Left: four
+              // across where they fit, two by two where they don't.
+              <div
+                className="nx-position__offsets"
+                data-offsets={offsets.shown.length}
+              >
+                {offsets.shown.map(control => (
                   <PropertyField
+                    key={[
+                      state,
+                      breakpoint,
+                      property.property,
+                      ...control.path,
+                    ].join(".")}
                     control={control}
                     property={property}
                     labels={words?.labels}
@@ -263,34 +310,99 @@ export function StylePropertyFields({
                     allOverCorners={allOverCorners}
                     surroundings={surroundings}
                   />
-                </NamedAbove.Provider>
-                {position && control.path.join(".") === "type" ? (
-                  <PositionExtras
-                    nodeId={nodeId}
-                    state={state}
-                    breakpoint={breakpoint}
-                    breakpoints={breakpoints}
-                    editor={editor}
-                    policy={policy}
-                    orientation={orientation}
-                    offered={property.offered}
-                    framed={framed}
-                  />
-                ) : null}
-              </React.Fragment>
-            ))}
+                ))}
+              </div>
+            )}
           </SideBoxFrame>
         </FoldedUnion.Provider>
       </AlignmentFlow.Provider>
     </div>
   );
-  return position ? (
-    <PositionFrame nodeId={nodeId} document={editor.document}>
-      {drawn}
-    </PositionFrame>
-  ) : (
-    drawn(undefined)
+  if (position) {
+    return (
+      <PositionFrame nodeId={nodeId} document={editor.document}>
+        {drawn}
+      </PositionFrame>
+    );
+  }
+  // A background's size is read with the repeat beside it: each of its
+  // choices is a size and a repeat.
+  const size = property.controls.find(
+    control => control.leaf.cssProperty === "background-size"
   );
+  if (size === undefined) return drawn(undefined);
+  return (
+    <BackgroundRepeatFrom
+      editor={editor}
+      nodeId={nodeId}
+      state={state}
+      breakpoint={breakpoint}
+      breakpoints={breakpoints}
+      property={property.property}
+      sizePath={size.path}
+    >
+      {drawn(undefined)}
+    </BackgroundRepeatFrom>
+  );
+}
+
+/** A position's offsets: every one it has, and the ones drawn. */
+interface PositionOffsets {
+  readonly all: readonly StyleControl[];
+  readonly shown: readonly StyleControl[];
+}
+
+const NO_OFFSETS: PositionOffsets = { all: [], shown: [] };
+
+/** Where each side reads in the offsets row: Top, Right, Bottom, Left. */
+const PHYSICAL_ORDER = ["top", "right", "bottom", "left"] as const;
+
+/**
+ * A position's four offsets, and which of them are drawn: all four while the
+ * position in force moves the block (Relative, Absolute, Fixed or Sticky,
+ * set here, by a shared style or on another screen size, as the engine's
+ * `applies` reads it), and otherwise only one holding a value here, so it can
+ * still be cleared. They read Top, Right, Bottom, Left, as the block's own
+ * axes place each side, and in the logical sides' order until the canvas has
+ * said which way the block runs.
+ */
+function positionOffsets(
+  property: InspectedStyleProperty,
+  controls: readonly StyleControl[],
+  orientation: SideOrientation | undefined
+): PositionOffsets {
+  const all = controls.filter(control => control.path[0] === "inset");
+  const moves = property.fieldApplies?.inset ?? property.applies;
+  const shown = all
+    .filter(control => moves || holdsValue(property.value, control.path))
+    .sort((a, b) => offsetRank(a, orientation) - offsetRank(b, orientation));
+  return { all, shown };
+}
+
+/** Where one offset reads in the row: by its plain side where it has one. */
+function offsetRank(
+  control: StyleControl,
+  orientation: SideOrientation | undefined
+): number {
+  const side = control.path[control.path.length - 1] ?? "";
+  if (!isLogicalSide(side)) return LOGICAL_SIDES.length;
+  const plain =
+    orientation === undefined ? undefined : physicalSideName(side, orientation);
+  return plain === undefined
+    ? LOGICAL_SIDES.indexOf(side)
+    : PHYSICAL_ORDER.indexOf(plain);
+}
+
+/** Whether a property's stored value holds something at a path inside it. */
+function holdsValue(value: unknown, path: readonly string[]): boolean {
+  let at: unknown = value;
+  for (const key of path) {
+    if (typeof at !== "object" || at === null || !Object.hasOwn(at, key)) {
+      return false;
+    }
+    at = (at as Record<string, unknown>)[key];
+  }
+  return at !== undefined;
 }
 
 /**
