@@ -130,11 +130,39 @@ function nearestColour(
   throw new Error(`no ${prefix} colour on or above the element`);
 }
 
-/** The classes a selected row's button overrides its inner text with. */
+/** The classes a selected row's button overrides its inner captions with: the class each selector matches, and the ink that selector paints. */
 const OVERRIDES = [
-  /\[&_\.text-muted-foreground\]:text-([a-z-]+)\b/,
-  /\[&_\.text-foreground\]:text-([a-z-]+)\b/,
+  {
+    selector: "text-muted-foreground",
+    ink: /\[&_\.text-muted-foreground\]:text-([a-z-]+)\b/,
+  },
+  {
+    selector: "text-foreground",
+    ink: /\[&_\.text-foreground\]:text-([a-z-]+)\b/,
+  },
 ];
+
+/**
+ * Whether the override `carrier` writes for `selector` reaches the caption:
+ * the selector must match the caption itself or a wrapper of it below the
+ * carrier, since that matched element is where the colour is set and
+ * inherited from. An override for another caption's class never colours
+ * this one.
+ */
+function overrideReaches(
+  caption: Element,
+  carrier: Element,
+  selector: string
+): boolean {
+  for (
+    let at: Element | null = caption;
+    at && at !== carrier.parentElement;
+    at = at.parentElement
+  ) {
+    if (bareClasses(at).includes(selector)) return true;
+  }
+  return false;
+}
 
 /**
  * The colour an inner caption renders in: the row button's override where one
@@ -148,9 +176,11 @@ function effectiveInk(caption: Element): { token: string; opacity: number } {
     at = at.parentElement
   ) {
     const classes = at.getAttribute("class") ?? "";
-    for (const override of OVERRIDES) {
-      const found = override.exec(classes);
-      if (found?.[1]) return { token: found[1], opacity: 1 };
+    for (const { selector, ink } of OVERRIDES) {
+      const found = ink.exec(classes);
+      if (found?.[1] && overrideReaches(caption, at, selector)) {
+        return { token: found[1], opacity: 1 };
+      }
     }
   }
   return nearestColour(caption, "text");
