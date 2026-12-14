@@ -20,7 +20,8 @@
  *
  * With no template yet, the group says what one is, in the same line and
  * picture as an entry's Design card, with "+ Design how each post looks"
- * for each collection that has pages, which opens the same dialog.
+ * for each collection that has pages, which opens the same dialog, and no
+ * menu beside them, which would only repeat them.
  *
  * Hidden from an author who may not read templates: the read is refused, and
  * the group is not drawn at all.
@@ -216,14 +217,6 @@ function GroupRows({
         facts={asking}
       />
     );
-  // Offered to an author who may create a template, for the collections
-  // that have none and have pages; a collection with no public address is
-  // never suggested.
-  const suggested = without.filter(each => paged.has(each.slug));
-  const add =
-    !meta.canCreateTemplates || suggested.length === 0 ? null : (
-      <NewTemplateMenu choices={suggested} onChoose={ask} />
-    );
   if (items.length === 0) {
     const offerable = new Set(without.map(each => each.slug));
     // The dialog first in both shapes of the group, so a refresh that
@@ -239,11 +232,19 @@ function GroupRows({
               : []
           }
           onChoose={ask}
-          add={add}
         />
       </>
     );
   }
+  // Offered to an author who may create a template, for the collections
+  // that have none and have pages; a collection with no public address is
+  // never suggested. With no template yet, the group's own offers above
+  // already name each of these, so the menu is drawn only beside rows.
+  const suggested = without.filter(each => paged.has(each.slug));
+  const add =
+    !meta.canCreateTemplates || suggested.length === 0 ? null : (
+      <NewTemplateMenu choices={suggested} onChoose={ask} />
+    );
   return (
     <>
       {dialog}
@@ -311,19 +312,18 @@ function TemplateRow({
  * The group with no template yet: what a collection template is, named for
  * the first collection that has pages (or any entry, where none has), and
  * "+ Design how each post looks" for each collection with pages the author
- * may give one, then the menu of every collection.
+ * may give one. No "+ New collection template" menu: it would list the same
+ * collections again.
  */
 function EmptyGroup({
   withPages,
   offered,
   onChoose,
-  add,
 }: {
   withPages: readonly CollectionWithPages[];
   offered: readonly CollectionWithPages[];
   /** Ask for `collection`'s first template, in the dialog. */
   onChoose: (collection: string) => void;
-  add: React.ReactNode;
 }): React.JSX.Element {
   const named = withPages[0];
   return (
@@ -350,7 +350,6 @@ function EmptyGroup({
           ))}
         </div>
       )}
-      {add}
     </div>
   );
 }

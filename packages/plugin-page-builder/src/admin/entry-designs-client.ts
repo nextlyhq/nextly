@@ -380,7 +380,7 @@ export const OWN_DESIGN_WORDS = {
    */
   pageUnchecked: (singular: string): string =>
     `The address of this ${inSentence(singular)}'s page couldn't be checked. Try again.`,
-  /** The one-line card's ⋯ menu, named for a screen reader. */
+  /** The Design card's ⋯ menu, holding the offer of an own design, named for a screen reader. */
   moreActions: "More design actions",
   openTemplate: (template: string): string => `Open ${theTemplate(template)}`,
   edit: "Edit design",

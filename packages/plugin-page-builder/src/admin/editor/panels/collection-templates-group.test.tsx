@@ -371,6 +371,11 @@ describe("the Collection templates group", () => {
       "Design how each article looks",
       "Design how each blog post looks",
     ]);
+    // Each collection it would list is already offered above, so the
+    // menu is not drawn a second time.
+    expect(
+      screen.queryByRole("button", { name: /New collection template/ })
+    ).toBeNull();
     expect(
       screen.queryByText("Design every entry of a collection at once.")
     ).toBeNull();
@@ -401,14 +406,14 @@ describe("the Collection templates group", () => {
       ])
     );
     // Where the builder did not open, the dialog offers the template it
-    // made; closed, every collection stays on offer from the menu.
+    // made; closed, every collection stays on offer.
     expect(
       within(dialog).getByRole("button", { name: "Open the x template" })
     ).toBeTruthy();
     await userEvent.keyboard("{Escape}");
     expect(
-      screen.getByRole("button", { name: /New collection template/ })
-    ).toBeTruthy();
+      screen.getAllByRole("button", { name: /^Design how each/ })
+    ).toHaveLength(2);
   });
 
   it("keeps the dialog, and the template it made, when the group goes from none to one", async () => {

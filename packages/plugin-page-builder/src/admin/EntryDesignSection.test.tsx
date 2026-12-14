@@ -230,7 +230,7 @@ afterEach(() => {
 /** The own-design offer, named by its first words; its note follows them. */
 const GIVE = /^Give this post its own design/;
 
-/** Open the one-line card's ⋯ menu, where its other actions are. */
+/** Open the card's ⋯ menu, where the offer of an own design is. */
 async function openDesignMenu(): Promise<void> {
   await userEvent.click(
     screen.getByRole("button", { name: "More design actions" })

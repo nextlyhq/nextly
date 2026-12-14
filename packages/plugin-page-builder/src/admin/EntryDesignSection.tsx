@@ -53,7 +53,10 @@
  *   template, which is the way to design the entries here instead.
  *
  * Both template states draw their line with {@link ShownWithLine}, the one
- * place the template is named and opened from.
+ * place the template is named and opened from while it draws, or will draw,
+ * the entry. Where the site's own page shows the entry instead, the card
+ * keeps "Open the … template", since saying the entry is shown with the
+ * template would be untrue there.
  *
  * Preview is the editor's own: beside the form where the editor offers that,
  * which folds this panel as the document bar's Preview does, and otherwise in
