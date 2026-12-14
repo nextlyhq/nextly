@@ -535,16 +535,17 @@ function clearedContainerInside(
  * loses its own.
  *
  * The source text of each translation recorded is kept beside it, and a version of it no record
- * names any more goes (`source-text`).
+ * names any more goes (`source-text`). Answers the paths whose value the write changed: those given a
+ * record of their own anew.
  *
  * @experimental
  */
 async function recordTranslationProvenance(
   db: ProvenanceDb,
   write: WriteWithTexts
-): Promise<void> {
+): Promise<string[]> {
   const fields = Object.keys(write.values);
-  if (fields.length === 0 && write.containers.size === 0) return;
+  if (fields.length === 0 && write.containers.size === 0) return [];
   const existing = await recordedPaths(db, write);
   const gone = await forgetGoneTexts(db, write, existing);
   const { forgotten, standing, changed } = await judgeWritten(
@@ -559,7 +560,7 @@ async function recordTranslationProvenance(
   const stood = await recordStanding(db, write, standing, existing);
   const made = await recordChanged(db, write, changed, existing);
   if (write.locale === write.defaultLocale || write.sources?.kept !== true) {
-    return;
+    return changed;
   }
   await keepSources(
     write.sources,
@@ -572,6 +573,7 @@ async function recordTranslationProvenance(
     ...forgotten,
     ...changed,
   ]);
+  return changed;
 }
 
 /**
@@ -1344,8 +1346,11 @@ export async function recordWrittenValues(
 ): Promise<void> {
   const write = withTexts(written);
   let values = write.values;
+  // The paths whose value this write changed: the draft's going live, and those recorded anew.
+  const changedPaths: string[] = [];
   if (write.promotesDraft === true) {
     const promoted = await promoteDraftProvenance(db, write);
+    changedPaths.push(...promoted);
     const cleared = await forgetCleared(db, write);
     // The live records that went, cleared or with the draft's in their place, may have been the
     // last to name their source.
@@ -1375,7 +1380,9 @@ export async function recordWrittenValues(
       })
     );
   }
-  await recordTranslationProvenance(db, { ...write, values });
+  changedPaths.push(
+    ...(await recordTranslationProvenance(db, { ...write, values }))
+  );
   // A live write may leave the document's other languages behind, or bring this one up to date:
   // the translators hear of either once it has committed. A draft changes nothing live.
   if (write.partState === "live") {
@@ -1383,6 +1390,7 @@ export async function recordWrittenValues(
       document: documentOf(write),
       locale: write.locale,
       changedBy: write.savedBy,
+      changedPaths,
     });
   }
 }
@@ -1395,6 +1403,8 @@ export async function settleAfterCommit(change: {
   document: Pick<ProvenanceWrite, "scopeKind" | "scopeSlug" | "entryId">;
   locale: string;
   changedBy?: RequestActor;
+  /** The paths whose value the change wrote anew. */
+  changedPaths?: readonly string[];
   /** A review that changed no value: it only marks read what it brought up to date. */
   reviewOnly?: boolean;
 }): Promise<void> {

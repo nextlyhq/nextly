@@ -22,6 +22,7 @@ import { createHash } from "node:crypto";
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import { runDetachedFromRequest } from "../../../auth/caller-scope";
+import { runAsPrincipal } from "../../../auth/principal-scope";
 import type { RequestActor } from "../../../auth/request-actor";
 import { container } from "../../../di/container";
 import { getNextlyLogger } from "../../../observability/logger";
@@ -44,7 +45,7 @@ import {
 } from "../translation-out-of-date-notice";
 
 import { outOfDateRecordsOf, type OutOfDateRecord } from "./field-status";
-import type { SourceDocument } from "./source-text";
+import { fieldOfPath, type SourceDocument } from "./source-text";
 
 /** What changed: one language of one document, and who changed it, where a person or key did. */
 export interface TranslationChange {
@@ -52,6 +53,11 @@ export interface TranslationChange {
   /** The language the change put live, or the translation a review marked right. */
   locale: string;
   changedBy?: RequestActor;
+  /**
+   * The paths whose value the change wrote anew (a held draft's going live included): a person
+   * already told is told again only of a change to a value their text is behind.
+   */
+  changedPaths?: readonly string[];
   /**
    * A review that marked a translation right: it changed no value, so it tells nobody, and only
    * marks read what it brought up to date.
@@ -100,8 +106,10 @@ async function settleTranslationNotices(
   const overview = memoized(() => translationOverviewOf(change));
   if (change.reviewOnly !== true) {
     try {
+      // Detached from the request and from any plugin principal the change was made as: each
+      // translator is judged on their own authority, never the changer's.
       await runDetachedFromRequest(() =>
-        tellTranslators(notices, change, overview)
+        runAsPrincipal(null, () => tellTranslators(notices, change, overview))
       );
     } catch (error) {
       logFailure("tell", error);
@@ -286,6 +294,47 @@ async function mayStillTranslate(
 }
 
 /**
+ * Whether the change wrote anew any of `paths`, or the field a text among them sits in: a value of
+ * the source the person's text is behind.
+ */
+function changedAny(
+  change: TranslationChange,
+  paths: ReadonlySet<string>
+): boolean {
+  const changed = new Set(change.changedPaths ?? []);
+  return [...paths].some(
+    path => changed.has(path) || changed.has(fieldOfPath(path))
+  );
+}
+
+/**
+ * The people of one language to tell: those whose text the change itself moved away from, and
+ * those not yet told at all (a document published only now, a person who could not update it
+ * before). Someone already told of what their text is behind hears nothing more of a change that
+ * left it as it was, however many of their values were brought up to date since.
+ */
+async function peopleToTell(
+  notices: NoticesService,
+  change: TranslationChange,
+  locale: string,
+  people: ReadonlyMap<string, ReadonlySet<string>>
+): Promise<Array<[string, ReadonlySet<string>]>> {
+  const unmoved = [...people].filter(([, paths]) => !changedAny(change, paths));
+  const told = await notices.recorded(
+    TRANSLATION_OUT_OF_DATE_NOTICE,
+    unmoved.map(([userId]) => ({
+      userId,
+      subjectId: translationSubjectId(change.document, locale),
+      occurrence: TRANSLATION_OUT_OF_DATE_OCCURRENCE,
+    }))
+  );
+  const alreadyTold = new Set(
+    unmoved.filter((_, at) => told[at]).map(([userId]) => userId)
+  );
+  return [...people].filter(([userId]) => !alreadyTold.has(userId));
+}
+
+/**
  * Give each translator of a language the change left behind their item, where their account is
  * active and they may still update that language of the document, as their own save would be
  * judged, and only once the changed language is published. The person who made the change is not
@@ -310,7 +359,12 @@ async function tellTranslators(
   const actor =
     change.changedBy?.type === "user" ? (change.changedBy.id ?? null) : null;
   for (const [locale, people] of behind) {
-    for (const [userId, paths] of people) {
+    for (const [userId, paths] of await peopleToTell(
+      notices,
+      change,
+      locale,
+      people
+    )) {
       if (userId === actor) continue;
       try {
         if (!(await mayStillTranslate(userId, change.document, locale))) {

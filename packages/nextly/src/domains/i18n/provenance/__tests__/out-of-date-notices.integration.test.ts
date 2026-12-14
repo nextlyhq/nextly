@@ -18,6 +18,7 @@ process.env.NEXTLY_SECRET =
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { runAsPrincipal } from "../../../../auth/principal-scope";
 import { defineCollection, defineSingle, text } from "../../../../config";
 import { container } from "../../../../di/container";
 import {
@@ -26,6 +27,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../../plugins/test-nextly";
+import type { Principal } from "../../../../plugins/principals/types";
 import { NOTICES_TABLE } from "../../../../schemas/notices/table-name";
 import type { CollectionsHandler } from "../../../../services/collections-handler";
 import type { SingleEntryService } from "../../../../services/singles/single-entry-service";
@@ -301,6 +303,54 @@ describe.each(getConfiguredTestDialects())(
       const [stillRead, ...more] = await itemsOf("uma");
       expect(more).toEqual([]);
       expect(stillRead.readAt).not.toBeNull();
+    });
+
+    it("tells nothing more after part of a translation is brought up to date and the source is saved unchanged", async () => {
+      await boot(dialect);
+      await person(app(), "tara", EDITS);
+      await person(app(), "pat", EDITS);
+      const id = await aboutUs();
+      await save(id, "ur", { title: "Hamare bare mein", body: "Hum" }, "tara");
+      await save(
+        id,
+        "en",
+        { title: "About", body: "We make better things." },
+        "pat"
+      );
+      const [told] = await itemsOf("tara");
+      await notices().markRead({ userId: "tara", ids: [told.id] });
+
+      // Tara brings her title up to date; her body is still behind.
+      await save(id, "ur", { title: "Hamare baare" }, "tara");
+      // The English saved again as it is: nothing she is behind changed.
+      await save(id, "en", { body: "We make better things." }, "pat");
+
+      const [still, ...more] = await itemsOf("tara");
+      expect(more).toEqual([]);
+      expect(still.readAt).not.toBeNull();
+    });
+
+    it("judges each translator on their own access when the change is made as a plugin's person", async () => {
+      await boot(dialect);
+      await person(app(), "tara", EDITS);
+      await person(app(), "pat", EDITS);
+      const id = await aboutUs();
+      await save(id, "ur", { body: "Hum" }, "tara");
+
+      // A plugin-defined person of a kind no grant names, around the change.
+      const member: Principal = {
+        type: "principal",
+        kind: "acme:member",
+        id: "m1",
+        attributes: {},
+      };
+      await runAsPrincipal(member, () =>
+        save(id, "en", { body: "We make better things." }, "pat")
+      );
+
+      expect((await itemsOf("tara")).map(item => item.title)).toEqual([
+        title("Urdu"),
+      ]);
     });
 
     it("tells again when a change undone is made again", async () => {
