@@ -325,5 +325,56 @@ describe.each(getConfiguredTestDialects())(
         "admin-3",
       ]);
     });
+
+    it("refuses a group read without its kind before checking any alert", async () => {
+      const { notices, admin } = await site(dialect);
+
+      await expect(
+        notices.find({ userId: admin, group: "some-group" })
+      ).rejects.toThrow("A group is read with its kind.");
+      await expect(
+        notices.count({ userId: admin, group: "some-group" })
+      ).rejects.toThrow("A group is read with its kind.");
+      expect(checks).toBe(0);
+    });
+
+    it.each(["find", "count"] as const)(
+      "shows, in %s, the first alert a read's own check records, of a kind with a visible of its own",
+      async read => {
+        const { notices, admin } = await site(dialect);
+        // A kind that narrows who sees it, and whose problem only a read
+        // finds: the person holds none of it until this read's check
+        // records one for them.
+        const narrowed = defineNoticeKind({
+          key: "test.found-and-narrowed",
+          intent: "operational",
+          label: "Found and narrowed",
+          subjectType: "narrowed-thing",
+          data: z.object({ title: z.string() }),
+          render: data => ({ title: data.title }),
+          visible: () => Promise.resolve(true),
+          check: async () => {
+            await notices.record({
+              kind: narrowed,
+              userId: admin,
+              subjectId: "one",
+              occurrence: "one",
+              data: { title: "Found on reading" },
+              actor: null,
+            });
+          },
+        });
+        registerNoticeKind(narrowed);
+
+        const shown =
+          read === "find"
+            ? (await notices.find({ userId: admin, tab: "alerts" })).total
+            : await notices.count({ userId: admin, tab: "alerts" });
+
+        expect(shown).toBe(1);
+        // The counts, settled first, agree with it.
+        expect((await notices.counts(admin)).alerts).toBe(1);
+      }
+    );
   }
 );

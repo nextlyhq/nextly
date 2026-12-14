@@ -838,10 +838,13 @@ export class NoticesService {
     const page = query.page ?? 1;
     const limit = query.limit ?? DEFAULT_NOTICE_PAGE_SIZE;
     assertPaging(page, limit);
-    const reads = await this.queryFor(query.userId, query, query.kind);
+    assertGroupWithKind(query, query.kind);
     // Before the answer that shows nothing, which also stands for every
-    // kind turned off, so the person's read still closes fixed alerts.
+    // kind turned off, so the person's read still closes fixed alerts. And
+    // before the kinds are read: a check may record the person's first alert
+    // of a kind, which only then counts among the kinds they hold.
     await this.settleIfAlertsShown(query);
+    const reads = await this.queryFor(query.userId, query, query.kind);
     if (reads === null) return { rows: [], total: 0, page, limit };
     if (
       query.group !== undefined &&
@@ -880,8 +883,10 @@ export class NoticesService {
   async count(
     query: { userId: string } & NoticeFilter & NoticeKindScope
   ): Promise<number> {
-    const reads = await this.queryFor(query.userId, query, query.kind);
+    assertGroupWithKind(query, query.kind);
+    // Settled before the kinds are read, as `find` does.
     await this.settleIfAlertsShown(query);
+    const reads = await this.queryFor(query.userId, query, query.kind);
     if (reads === null) return 0;
     return reads.query.count();
   }
@@ -1441,13 +1446,7 @@ export class NoticesService {
     filter: NoticeFilter,
     kind?: string
   ): Promise<{ kinds: string[]; query: NoticeQuery } | null> {
-    // A group is one kind's: its key alone could name another kind's group.
-    if (filter.group !== undefined && kind === undefined) {
-      throw NextlyError.invalidInput({
-        message: "A group is read with its kind.",
-        logContext: { reason: "notice-group-without-kind" },
-      });
-    }
+    assertGroupWithKind(filter, kind);
     const visible = await this.kindsFor(userId);
     if (visible === null) return null;
     const kinds =
@@ -1959,6 +1958,20 @@ function idIn(ids: string[]): VersionsWhereCondition {
 
 /** What a notice that cannot be shown to its person says in its place. */
 const UNSHOWN_NOTICE_TITLE = "This notice can no longer be shown.";
+
+/**
+ * Refuse a group read without its kind: a group is one kind's, and its key
+ * alone could name another kind's group. Asked before a read settles any
+ * alert, so a request refused writes nothing.
+ */
+function assertGroupWithKind(filter: NoticeFilter, kind?: string): void {
+  if (filter.group !== undefined && kind === undefined) {
+    throw NextlyError.invalidInput({
+      message: "A group is read with its kind.",
+      logContext: { reason: "notice-group-without-kind" },
+    });
+  }
+}
 
 /**
  * The registered kinds a person may see now ({@link kindVisibleTo}), in the
