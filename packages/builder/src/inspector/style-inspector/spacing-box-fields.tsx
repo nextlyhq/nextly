@@ -432,6 +432,18 @@ interface GroupReading {
   readonly ownAt: (control: StyleControl) => StyleValue | undefined;
   readonly sideShown: (control: StyleControl) => SideShown;
   readonly readingOf: (row: SpacingRowSpec) => RowReading;
+  /** What a side would show without a value of its own here. */
+  readonly beneathOf: (control: StyleControl) => StyleValue | undefined;
+  /**
+   * A value a side shows, as a side would store it: a site variable it
+   * reads by its reference, nothing at all as a zero.
+   */
+  readonly storable: (value: StyleValue | undefined) => StyleValue;
+}
+
+/** Whether two stored values are the same value. */
+function sameStored(a: StyleValue, b: StyleValue): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
 }
 
 function useGroupReading(
@@ -496,6 +508,27 @@ function useGroupReading(
         preset,
         tokenPrefix,
       }),
+    beneathOf: control => {
+      if (ownAt(control) === undefined) {
+        return sideShownOf(control, undefined, {
+          provenanceOf: surroundings.provenanceOf,
+          editing: surroundings.editing,
+          nodeId,
+          preset,
+          tokenPrefix,
+        }).value;
+      }
+      const beneath = surroundings.provenanceOf(control.leaf)?.beneath;
+      return beneath === undefined || beneath.kind === "unset"
+        ? undefined
+        : beneath.entry.value;
+    },
+    storable: value => {
+      if (value === undefined) return "0";
+      if (isTokenRef(value) || typeof value !== "string") return value;
+      const variable = variableOfValue(value, offered, tokenPrefix);
+      return variable === undefined ? value : { $token: variable.identity };
+    },
     readingOf: row => ({
       offered,
       tokenPrefix,
@@ -574,12 +607,24 @@ function useGroupEdits(
       setSplitAt(at);
       return;
     }
-    // Linked again: the top's value to the bottom, the left's to the right.
+    // Linked again: the bottom shows what the top shows, the right what
+    // the left shows, whether the kept side holds its value here or not.
     const next = { ...stored };
+    const bySide = new Map(
+      group.sides.map(control => [sideOfControl(control), control])
+    );
     for (const pair of linkingKeeps(group.sides, orientation)) {
-      const kept = next[pair.keep];
-      if (kept === undefined) delete next[pair.across];
-      else next[pair.across] = kept;
+      const keep = bySide.get(pair.keep);
+      const across = bySide.get(pair.across);
+      if (keep === undefined || across === undefined) continue;
+      const shown = group.storable(group.sideShown(keep).value);
+      // Where the side across shows it once its own value goes, it needs
+      // none; else it takes the kept side's value as its own.
+      if (sameStored(group.storable(group.beneathOf(across)), shown)) {
+        delete next[pair.across];
+      } else {
+        next[pair.across] = shown;
+      }
     }
     const changed = JSON.stringify(next) !== JSON.stringify(stored);
     if (changed && writeWhole(next) === "refused") return;

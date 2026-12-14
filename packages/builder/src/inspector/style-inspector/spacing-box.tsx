@@ -244,21 +244,21 @@ function sameShown(a: StyleValue | undefined, b: StyleValue | undefined) {
 
 /**
  * What a row shows from its sides: their one value where every side shows the
- * same, set here or in force alike, else "Mixed", marked where any side is
- * set here.
+ * same, marked as set here where any side holds it here, else "Mixed",
+ * marked likewise.
  */
 export function rowShown(sides: readonly SideShown[]): RowShown {
   const [first, ...rest] = sides;
   if (first === undefined) {
     return { kind: "one", own: false, value: undefined, source: undefined };
   }
-  const agree = rest.every(
-    side =>
-      side.own === first.own &&
-      sameShown(side.value, first.value) &&
-      side.source === first.source
-  );
-  return agree
-    ? { kind: "one", ...first }
-    : { kind: "mixed", own: sides.some(side => side.own) };
+  const own = sides.some(side => side.own);
+  if (!rest.every(side => sameShown(side.value, first.value))) {
+    return { kind: "mixed", own };
+  }
+  // Set here on one side and in force on the other, the same value reads
+  // as set here: the row is what the author chose.
+  return own
+    ? { kind: "one", own, value: first.value, source: undefined }
+    : { kind: "one", ...first };
 }

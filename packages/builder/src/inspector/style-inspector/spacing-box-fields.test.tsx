@@ -17,6 +17,7 @@ import {
   registerBlocks,
   type BlockDocument,
   type BlockNode,
+  type NamedClass,
   type NodeStyles,
   type StyleState,
 } from "@nextlyhq/blocks-engine";
@@ -59,6 +60,7 @@ afterEach(() => {
   clearBlocks();
   cssNamesShown = false;
   editedState = "base";
+  library = [];
 });
 
 /** Whether "Show CSS names" is on for the next mount; off, as by default. */
@@ -100,6 +102,9 @@ const TOKENS = { tokens: defaultSiteTokens() };
 /** The state the next mount edits: Normal, as by default. */
 let editedState: StyleState = "base";
 
+/** The shared styles the next mount's site has: none, as by default. */
+let library: NamedClass[] = [];
+
 function Host({ page }: { page: BlockDocument }): React.JSX.Element {
   const state = useEditorState({ initialDocument: page });
   editorRef = state;
@@ -112,6 +117,7 @@ function Host({ page }: { page: BlockDocument }): React.JSX.Element {
             viewport: [{ id: BASE_BREAKPOINT, label: "Desktop" }],
             container: [],
           },
+          namedClasses: library,
         },
         site: undefined,
         blocks: BLOCKS,
@@ -129,6 +135,7 @@ function Host({ page }: { page: BlockDocument }): React.JSX.Element {
         breakpoint={BASE_BREAKPOINT}
         cascade={cascade}
         tokens={TOKENS}
+        classLibrary={library}
         styleState={{ state: editedState, onChange: () => {} }}
       />
     </CssNamesContext.Provider>
@@ -645,5 +652,87 @@ describe("the dot, as a screen reader hears the row", () => {
       )
       .join(" ");
     expect(named).toBe("Top & bottom Roomy Set on this block");
+  });
+});
+
+describe("Link sides over a value the top only shows", () => {
+  it("gives the bottom the top's value in force, not what lies under the bottom's own", () => {
+    // A shared style pads the top 8px and the bottom 16px; the block's own
+    // bottom is 32px.
+    library = [
+      {
+        id: "cls-roomy",
+        slug: "roomy",
+        label: "Roomy card",
+        orderIndex: 0,
+        styles: at({ padding: { blockStart: "8px", blockEnd: "16px" } }),
+      } as NamedClass,
+    ];
+    mount(
+      pageOf(
+        nodeOf("s", "core/box", {
+          classes: ["cls-roomy"],
+          styles: at({ padding: { blockEnd: "32px" } }),
+        })
+      )
+    );
+    fireEvent.click(
+      within(group("Padding")).getByRole("button", { name: /Set each side/ })
+    );
+    expect(shown("Padding", "Top")).toBe("8 px · Roomy card");
+    fireEvent.click(
+      within(group("Padding")).getByRole("button", { name: /Link sides/ })
+    );
+    expect(stored("padding")).toEqual({ blockEnd: "8px" });
+    expect(shown("Padding", "Top & bottom")).not.toBe("Mixed");
+  });
+
+  it("takes the bottom's own value off where what lies under it already matches", () => {
+    mount(
+      pageOf(
+        nodeOf("s", "core/section", {
+          styles: at({ padding: { blockEnd: "32px" } }),
+        })
+      )
+    );
+    fireEvent.click(
+      within(group("Padding")).getByRole("button", { name: /Set each side/ })
+    );
+    fireEvent.click(
+      within(group("Padding")).getByRole("button", { name: /Link sides/ })
+    );
+    expect(stored("padding")).toBeUndefined();
+    expect(shown("Padding", "Top & bottom")).toBe("Normal · site default");
+  });
+});
+
+describe("the gap's value in force, with a gap set", () => {
+  it("is the gap set, not the type's default, once rows and columns are set apart", () => {
+    render(
+      <Host
+        page={pageOf(
+          nodeOf("s", "core/box", {
+            styles: at({ display: "grid", gap: "40px" }),
+          })
+        )}
+      />
+    );
+    act(() => editor().select("s"));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /^Style/ }));
+    const layout = screen.getByRole("button", { name: /^Layout/ });
+    if (layout.getAttribute("aria-expanded") !== "true")
+      fireEvent.click(layout);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Set rows and columns apart" })
+    );
+    for (const name of ["Row gap", "Column gap"]) {
+      const row = [
+        ...document.querySelectorAll(".nx-style-inspector__field-label-text"),
+      ]
+        .find(each => each.textContent === name)
+        ?.closest(".nx-inspector__field");
+      expect(row, name).toBeDefined();
+      expect(row?.textContent).not.toContain("Default gap");
+    }
   });
 });

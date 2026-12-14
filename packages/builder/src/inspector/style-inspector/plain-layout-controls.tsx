@@ -1342,11 +1342,17 @@ function spaceWriters(
 function withChildGap(
   provenanceOf: ProvenanceOf,
   blockType: string | undefined,
-  tokenPrefix: string
+  tokenPrefix: string,
+  /** Whether a gap, a row gap or a column gap is in force here already. */
+  spaced: boolean
 ): ProvenanceOf {
   const childGap =
     blockType === undefined ? undefined : getBlock(blockType)?.childGap;
-  if (blockType === undefined || !isTokenRef(childGap)) return provenanceOf;
+  // A gap set anywhere is the space in force, which the row and column gaps
+  // read through the shorthand: the type's default is not.
+  if (spaced || blockType === undefined || !isTokenRef(childGap)) {
+    return provenanceOf;
+  }
   const origin = { kind: "blockType", type: blockType } as const;
   return leaf => {
     const answer = provenanceOf(leaf);
@@ -1403,9 +1409,11 @@ function GapFields({
   )?.type;
   // One reading for as long as what it reads is the same, so the fields
   // drawn with it keep theirs.
+  const spaced = Object.keys(space).length > 0;
   const provenanceOf = React.useMemo(
-    () => withChildGap(surroundings.provenanceOf, blockType, tokenPrefix),
-    [surroundings.provenanceOf, blockType, tokenPrefix]
+    () =>
+      withChildGap(surroundings.provenanceOf, blockType, tokenPrefix, spaced),
+    [surroundings.provenanceOf, blockType, tokenPrefix, spaced]
   );
   if (drawn.length === 0) return null;
   return (
