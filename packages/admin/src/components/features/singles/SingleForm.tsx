@@ -587,6 +587,7 @@ function singleResetKey(document: SingleDocumentData, locale: unknown): string {
  */
 function SingleFormFieldsPanel({
   document,
+  hasStatus,
   historicalFields,
   historicalValues,
   isSubmitting,
@@ -598,6 +599,8 @@ function SingleFormFieldsPanel({
 }: {
   /** The document as loaded, which the form's place hands its blocks. */
   document: SingleDocumentData;
+  /** Whether the single has the Draft/Published lifecycle. */
+  hasStatus: boolean;
   historicalFields: FieldConfig[] | null;
   historicalValues: Record<string, unknown> | null;
   isSubmitting: boolean;
@@ -2223,6 +2226,7 @@ export function SingleForm({
                                     <SingleFormFieldsPanel
                                       document={document}
                                       singleSlug={schema.slug}
+                                      hasStatus={hasStatus}
                                       historicalFields={shownHistoricalFields}
                                       historicalValues={historicalValues}
                                       isSubmitting={isSubmitting}
