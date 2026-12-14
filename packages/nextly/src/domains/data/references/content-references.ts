@@ -13,9 +13,10 @@
  *   - a block document (in a `json` field or a plugin's) lists the media it
  *     uses in `assets.mediaIds` and names files by `src` or `url` in its
  *     nodes; any other JSON value names files by `src` or `url`;
+ *   - a field type a plugin adds holds what its declared shape says, after
+ *     what core reads in a block document when its value is one;
  *   - a group, a repeater, a nameless group's fields on the row, and a field
- *     group's instances hold any of these inside them;
- *   - a field type a plugin adds holds what its declared shape says.
+ *     group's instances hold any of these inside them.
  *
  * Which of these a field type uses comes from one table
  * (`field-reference-kinds`). Listing and rewriting are the same walk with a
@@ -766,6 +767,15 @@ function everyTypesFields(
   return fields.length > 0 ? fields : undefined;
 }
 
+/**
+ * A value of a field type a plugin adds. With no declared shape it is read
+ * as any JSON. With one, a block document, core's own format wherever it is
+ * kept, is first read for what core knows in one (its nodes' addresses and
+ * links to entries, a binding's fallback, the page's social image and styles,
+ * the media its index lists), then by the shape for what only the plugin can
+ * tell. Any other value is the shape's alone: a string there that looks like
+ * an address may not be one.
+ */
 function walkPluginValue(
   type: string,
   value: unknown,
@@ -774,7 +784,10 @@ function walkPluginValue(
 ): unknown {
   const shape = walk.plugins.get(type);
   if (!shape) return walkJson(value, fieldPath, walk);
-  return walkShape(shape, value, fieldPath, walk);
+  const read = isBlockDocument(value)
+    ? walkBlockDocument(value, fieldPath, walk)
+    : value;
+  return walkShape(shape, read, fieldPath, walk);
 }
 
 /** A value read by a declared shape, a field type's or a field's own. */
