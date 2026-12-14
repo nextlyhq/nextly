@@ -62,10 +62,10 @@ exports[`each cause a documented code covers, as a command ends with it > PLUGIN
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-resolution-error  (PLUGIN_RESOLUTION_ERROR)"
 `;
 
-exports[`each cause a documented code covers, as a command ends with it > PLUGIN_AI_PLUGIN_WHILE_AI_OFF 1`] = `
-"✗ AI is turned off for this site by NEXTLY_AI=off, and "assistant" provides AI, so the site does not start. Remove it from the config's plugins, or turn AI back on where NEXTLY_AI=off is set.
-  Why:  AI is turned off for this site by NEXTLY_AI=off, and a plugin that provides AI does not start while it is.
-  Next: Remove "assistant" from the config's plugins, or turn AI back on where NEXTLY_AI=off is set.
+exports[`each cause a documented code covers, as a command ends with it > PLUGIN_AI_PLUGIN_WITH_SETUP 1`] = `
+"✗ Plugin "assistant" provides AI and has a \`setup\` function, which a plugin providing AI may not have: it declares what it adds to the site in \`contributes\`.
+  Why:  A plugin that provides AI stays quiet while AI is turned off, and none of its start-up or request code runs then, \`setup\` included, so everything it adds to the site must be declared in \`contributes\`, which core reads and keeps.
+  Next: Move what the \`setup\` of "assistant" adds into its \`contributes\`, then remove \`setup\`, or install a release of it that does.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-resolution-error  (PLUGIN_RESOLUTION_ERROR)"
 `;
 
@@ -1548,11 +1548,25 @@ exports[`each code, as a command ends with it > OLD_BUILDER_FILE_VARIANT_ADDED 1
   Docs: https://nextlyhq.com/docs/cli/errors/old-builder-file-variant-added  (OLD_BUILDER_FILE_VARIANT_ADDED)"
 `;
 
+exports[`each code, as a command ends with it > OPERATION_DOOR_NOT_AVAILABLE 1`] = `
+"✗ \`nextly media orphans\` can't run through a saved site's command door from this version of Nextly's command line yet. Nothing was read or changed.
+  Why:  Reaching a saved site through its command door needs the site door, which this version does not have.
+  Next: Where \`nextly media orphans\` also runs on this machine, run it there without --site; otherwise wait for a version of Nextly that reaches saved sites.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-door-not-available  (OPERATION_DOOR_NOT_AVAILABLE)"
+`;
+
 exports[`each code, as a command ends with it > OPERATION_DOOR_REFUSED 1`] = `
 "✗ \`nextly migrate\` does not run through a saved site's command door. Nothing was read or changed.
   Why:  It runs only on this machine, or in a deploy pipeline.
   Next: Run \`nextly migrate\` on the machine the database is on.
   Docs: https://nextlyhq.com/docs/cli/errors/operation-door-refused  (OPERATION_DOOR_REFUSED)"
+`;
+
+exports[`each code, as a command ends with it > OPERATION_LIVE_DATABASE_REFUSED 1`] = `
+"✗ \`nextly media orphans\` would work on db.example.com:5432/shop · PostgreSQL, which is not on this machine. Nothing was read or changed.
+  Why:  On this machine a command acts as its local owner, on a database on this machine; a live site is reached only through its command door, as the person signed in there, or from its deploy pipeline.
+  Next: Point DATABASE_URL at a database on this machine, then run \`nextly media orphans\` again. Reaching the live site with \`--site <name>\` needs its command door, which this version of Nextly does not have yet.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-live-database-refused  (OPERATION_LIVE_DATABASE_REFUSED)"
 `;
 
 exports[`each code, as a command ends with it > OPERATION_NEEDS_PERSON 1`] = `
@@ -1567,6 +1581,13 @@ exports[`each code, as a command ends with it > OPERATION_NOT_TRUSTED 1`] = `
   Why:  Access checks are never off except for Nextly's fixed set of schema upkeep and project operations; any other operation runs as a person, held to their permissions.
   Next: If a plugin declares this operation, update the plugin or remove it from \`plugins\` in \`nextly.config.ts\`.
   Docs: https://nextlyhq.com/docs/cli/errors/operation-not-trusted  (OPERATION_NOT_TRUSTED)"
+`;
+
+exports[`each code, as a command ends with it > OPERATION_OUTSIDE_PROJECT 1`] = `
+"✗ \`nextly media orphans\` was asked to work on the project in /srv/projects/shop from /srv/projects/blog. Nothing was read or changed.
+  Why:  The run's database settings were read from the folder it was run in, so with --cwd naming another project it would read that project's configuration and work on this folder's database.
+  Next: Run \`nextly media orphans\` from /srv/projects/shop, without --cwd.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-outside-project  (OPERATION_OUTSIDE_PROJECT)"
 `;
 
 exports[`each code, as a command ends with it > OPERATION_PLAN_CHANGED 1`] = `
@@ -1915,6 +1936,13 @@ exports[`each code, as a command ends with it > PLUGIN_MIGRATIONS_UNAVAILABLE 1`
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-migrations-unavailable  (PLUGIN_MIGRATIONS_UNAVAILABLE)"
 `;
 
+exports[`each code, as a command ends with it > PLUGIN_NAME_UNREADABLE 1`] = `
+"✗ "seo@npm:other" is not a plugin name Nextly can read.
+  Why:  A plugin is named by its short name, its package name (with a version if you like), or a folder, git or web address. Anything else is refused rather than looked up on npm. Nothing was changed.
+  Next: Name it by its short name (\`seo\`), by its package name (\`@acme/nextly-seo\` or \`nextly-plugin-seo\`, optionally \`@1.2.0\`), or by its folder, git or web address. An \`npm:\` alias isn't read.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-name-unreadable  (PLUGIN_NAME_UNREADABLE)"
+`;
+
 exports[`each code, as a command ends with it > PLUGIN_NEEDS_MIGRATED_DATABASE 1`] = `
 "✗ This database has not been migrated yet, so no plugin can be installed or uninstalled on it.
   Why:  It has none of \`nextly_schema_events\`, \`nextly_schema_owners\`, which record what each plugin owns.
@@ -2032,6 +2060,13 @@ exports[`each code, as a command ends with it > PLUGIN_SETUP_FAILED 1`] = `
   Why:  seo: \`collections\` must name at least one collection
   Next: Check the options this plugin is given in \`nextly.config.ts\`, or update the plugin; \`--verbose\` shows where it failed.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-setup-failed  (PLUGIN_SETUP_FAILED)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_SHORT_NAME_UNKNOWN 1`] = `
+"✗ No Nextly plugin is called "sitemap".
+  Why:  A short name is looked up only in the catalogue of Nextly's own plugins, never on npm, so a package published under that word cannot stand in for one of them. Nothing was changed.
+  Next: Run \`nextly plugins search sitemap\` to find plugins that match, each with the command that adds it.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-short-name-unknown  (PLUGIN_SHORT_NAME_UNKNOWN)"
 `;
 
 exports[`each code, as a command ends with it > PLUGIN_TABLE_IDENTITY_UNREADABLE 1`] = `

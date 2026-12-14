@@ -138,6 +138,7 @@ export {
   MoreHorizontal,
   MoreVertical,
   Music,
+  OctagonAlert, // The held banner: the site is held
   Package, // Collection Settings: icon picker
   Paintbrush, // Rich text editor: background color
   PanelLeft,
@@ -164,6 +165,7 @@ export {
   SeparatorHorizontal, // Rich text editor: horizontal rule
   Search,
   Send, // Collection Settings: icon picker
+  Server, // Settings › Environments: its place in the Settings panel
   Settings,
   Shield,
   ShieldAlert,

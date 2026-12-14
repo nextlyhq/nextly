@@ -29,7 +29,7 @@ import { existsSync, statSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 
-import { confirm, input } from "@inquirer/prompts";
+import * as clack from "@clack/prompts";
 import type { Command } from "commander";
 import pc from "picocolors";
 
@@ -46,10 +46,7 @@ import {
   type CommandContext,
   type GlobalOptions,
 } from "../program";
-import {
-  isPromptForceClosed,
-  promptCancelled,
-} from "../utils/prompt-cancelled";
+import { answered as answeredOrCancelled } from "../utils/prompt-cancelled";
 
 /**
  * Options specific to the init command
@@ -174,18 +171,7 @@ export async function runInit(
     exitWithError(logger, initAnswersRequired());
   } else {
     logger.info("Answer a few questions to set up your project.\n");
-
-    try {
-      answers = await promptUser(defaults);
-    } catch (error) {
-      // Ctrl+C at a prompt: nothing has been written yet, and the run ends
-      // as interrupted, exit 130.
-      if (isPromptForceClosed(error)) {
-        logger.warn("\nSetup cancelled.");
-        await promptCancelled();
-      }
-      throw error;
-    }
+    answers = await promptUser(defaults);
   }
 
   // The answers decide the steps; the real run makes them and a dry run
@@ -216,16 +202,36 @@ export async function runInit(
   showNextSteps(cwd, context);
 }
 
-async function promptUser(defaults: InitAnswers): Promise<InitAnswers> {
-  const collectionsDir = await input({
-    message: "Collections directory:",
-    default: defaults.collectionsDir,
-  });
+/**
+ * The answer to one of init's questions. Ctrl+C at either one stops the run
+ * before anything is written: it says so, and the run ends as interrupted,
+ * exit 130 (`answered` in prompt-cancelled).
+ */
+function answered<T>(value: T | symbol): Promise<T> {
+  if (clack.isCancel(value)) clack.cancel("Setup cancelled.");
+  return answeredOrCancelled(value);
+}
 
-  const createExampleCollection = await confirm({
-    message: "Create an example collection?",
-    default: true,
-  });
+/**
+ * Asks init's two questions through @clack/prompts, as the CLI's other
+ * questions are asked. Enter on an empty folder line answers `defaultValue`
+ * (the placeholder shows it), and Enter at the yes/no answers `initialValue`.
+ */
+async function promptUser(defaults: InitAnswers): Promise<InitAnswers> {
+  const collectionsDir = await answered(
+    await clack.text({
+      message: "Collections directory",
+      placeholder: defaults.collectionsDir,
+      defaultValue: defaults.collectionsDir,
+    })
+  );
+
+  const createExampleCollection = await answered(
+    await clack.confirm({
+      message: "Create an example collection?",
+      initialValue: defaults.createExampleCollection,
+    })
+  );
 
   return {
     collectionsDir,

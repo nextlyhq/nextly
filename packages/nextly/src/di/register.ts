@@ -66,7 +66,10 @@ import type { SchemaRegistry } from "../database/schema-registry";
 import { requireNextly } from "../direct-api/nextly";
 import {
   aiLockSnapshot,
-  refuseAIPluginsUnderLock,
+  aiPluginsForStart,
+  aiQuietNotice,
+  aiQuietPlugins,
+  type AILockSources,
 } from "../domains/ai/ai-switch";
 import { resealPrincipalDigestKeyAtBoot } from "../domains/audit/erase-principal";
 import type { ResolvedAuditRetentionConfig } from "../domains/audit/retention-config";
@@ -434,6 +437,14 @@ import {
 } from "./load-dynamic-tables";
 import { registerConfigTablesQuietly } from "./register-config-tables";
 import { forgetRegisteredLocalization } from "./registered-localization";
+import {
+  followsWorkflowsAtStart,
+  migrateAtStart,
+  publishRegistrationMode,
+  stepsUnlessPlanOnly,
+  unlessPlanOnly,
+  type RegistrationMode,
+} from "./registration-mode";
 import {
   registerAuthServices,
   registerCollectionServices,
@@ -930,6 +941,13 @@ export interface RegisterServicesOptions {
    * `NODE_ENV` says.
    */
   start?: boolean;
+  /**
+   * How the start goes (`RegistrationMode`): `full` unless given; `plan-only` for a dry run, which
+   * serves the schema as stored and makes no schema or review-state write of its own.
+   *
+   * @experimental
+   */
+  mode?: RegistrationMode;
 }
 
 export async function registerServices(
@@ -1071,6 +1089,7 @@ async function registerServicesOnce(
     deferredExtends,
     pluginGrants,
     leftAlone,
+    aiLock,
   } = await resolveBootConfig(config);
   const {
     unresolvedRelations,
@@ -1158,6 +1177,8 @@ async function registerServicesOnce(
   }
 
   const structure = startStructureOf(config, options);
+  // Published before any plugin context is made, so each reads the mode it started in.
+  publishRegistrationMode(structure.planOnly ? "plan-only" : "full");
 
   // ----------------------------------------
   // Layer 1: Create and Connect Adapter
@@ -1239,7 +1260,8 @@ async function registerServicesOnce(
     adapterDrizzleDb,
     resolvedLogger,
     bootExtensionSchema,
-    "before the hold"
+    "before the hold",
+    structure.takesHold
   );
 
   // Migrations at start, where the app turns them on: `nextly migrate` run by
@@ -1251,15 +1273,18 @@ async function registerServicesOnce(
   // them: the start serves through it, and a plugin it leaves behind is
   // refused below (`assertBootPluginSchemaVersions`), naming the consent.
   let consentRefusal: ConsentRefusal | undefined;
-  const migratedAtBoot = await withStartRegistrationsSetAside(
-    async () =>
-      await runBootMigrations(config, transformedConfig, deferredExtends, {
-        adapter,
-        logger: resolvedLogger,
-        onDataLossRefusal: refusal => {
-          consentRefusal = refusal;
-        },
-      })
+  // A plan-only start migrates nothing, whatever the setting.
+  const migratedAtBoot = await migrateAtStart(structure, () =>
+    withStartRegistrationsSetAside(
+      async () =>
+        await runBootMigrations(config, transformedConfig, deferredExtends, {
+          adapter,
+          logger: resolvedLogger,
+          onDataLossRefusal: refusal => {
+            consentRefusal = refusal;
+          },
+        })
+    )
   );
   // After the migrations at start where they run, which record their
   // expiries through the ledger they lend themselves, on their own
@@ -1358,7 +1383,8 @@ async function registerServicesOnce(
         adapterDrizzleDb,
         resolvedLogger,
         bootExtensionSchema,
-        "inside the hold"
+        "inside the hold",
+        structure.takesHold
       );
 
       await publishStoredRecordingPolicies(adapter, transformedConfig);
@@ -1578,7 +1604,7 @@ async function registerServicesOnce(
       // so does a production start that applied its own migrations, as `nextly migrate` would
       // have. Any other production start reads nothing of the schema, so there `nextly migrate`,
       // the deploy step, does this instead (`followWorkflowsAfterMigrate`).
-      if (!isProductionRuntime() || migratedAtBoot) {
+      if (followsWorkflowsAtStart(structure, migratedAtBoot)) {
         // Review state follows the workflows this boot registered, then approvals given under an
         // earlier definition are withdrawn (`followRegisteredWorkflows`). Not where a Builder
         // registry could not be read: the entities it holds are unknown, and following would remove
@@ -1614,11 +1640,14 @@ async function registerServicesOnce(
       await prepareExtensionTablesForInit(
         adapter,
         resolvedLogger,
-        bootExtensionSchema
+        bootExtensionSchema,
+        structure
       );
 
       return registry;
-    }
+    },
+    // A plan-only start holds no lock: it writes no schema.
+    structure.takesHold
   );
 
   await checkForeignKeysToCodeFirstTables(adapter, bootExtensionSchema);
@@ -1630,34 +1659,38 @@ async function registerServicesOnce(
   const metaService = getService("metaService");
   let metaRows: Promise<Record<string, unknown>> | undefined;
   const storedMeta = () => (metaRows ??= metaService.getAll());
-  await runStartStepsTogether(adapter.getCapabilities().dialect, [
-    // Before any plugin starts, as stored plugin secrets are.
-    () =>
-      resealKeysUnderCurrentSecret(
-        adapter,
-        pluginSettingsSecrets(env),
-        storedMeta
-      ),
-    // In production, until the install has an administrator, setup needs a
-    // token: an install with none gets one here, printed once to this output.
-    async () => {
-      if (env.NODE_ENV !== "production") return;
-      const { superAdminRoleHeld } = await import(
-        "../domains/users/services/last-super-admin"
-      );
-      const { getDialectTables } = await import("../database/index");
-      const { SETUP_TOKEN_META_KEY } = await import(
-        "../auth/setup-token/setup-token"
-      );
-      await issueSetupTokenAtBoot({
-        meta: metaService,
-        hasAdministrator: () =>
-          superAdminRoleHeld(adapter.getDrizzle(), getDialectTables()),
-        tokenStored: async () => SETUP_TOKEN_META_KEY in (await storedMeta()),
-        logger: resolvedLogger,
-      });
-    },
-  ]);
+  // A plan-only start reseals nothing and issues no token.
+  await runStartStepsTogether(
+    adapter.getCapabilities().dialect,
+    stepsUnlessPlanOnly(structure, [
+      // Before any plugin starts, as stored plugin secrets are.
+      () =>
+        resealKeysUnderCurrentSecret(
+          adapter,
+          pluginSettingsSecrets(env),
+          storedMeta
+        ),
+      // In production, until the install has an administrator, setup needs a
+      // token: an install with none gets one here, printed once to this output.
+      async () => {
+        if (env.NODE_ENV !== "production") return;
+        const { superAdminRoleHeld } = await import(
+          "../domains/users/services/last-super-admin"
+        );
+        const { getDialectTables } = await import("../database/index");
+        const { SETUP_TOKEN_META_KEY } = await import(
+          "../auth/setup-token/setup-token"
+        );
+        await issueSetupTokenAtBoot({
+          meta: metaService,
+          hasAdministrator: () =>
+            superAdminRoleHeld(adapter.getDrizzle(), getDialectTables()),
+          tokenStored: async () => SETUP_TOKEN_META_KEY in (await storedMeta()),
+          logger: resolvedLogger,
+        });
+      },
+    ])
+  );
 
   // ----------------------------------------
   // Layer 7: Initialize Plugins
@@ -1691,22 +1724,20 @@ async function registerServicesOnce(
     globalForReg.__nextly_pluginTeardown.map(entry => entry.plugin.name)
   );
   // Which plugins take part in keeping public addresses unique, against the
-  // set the last start ran with.
-  await recordBootParticipation(
-    adapter,
-    metaService,
-    storedMeta,
-    resolvedLogger
+  // set the last start ran with; a plan-only start records nothing.
+  await unlessPlanOnly(structure, () =>
+    recordBootParticipation(adapter, metaService, storedMeta, resolvedLogger)
   );
   // Which of the started plugins provides each capability, for code that asks
   // a provider at request time: the route helpers ask the page-metadata
   // provider for every page's head. From the same list, so a plugin that never
   // ran its `init` is never the one asked.
-  // The config's AI setting goes with them: the AI lock is recorded from it and
-  // `NEXTLY_AI` once, at the same point.
+  // The AI lock is recorded at the same point, once, from the sources the
+  // start copied before any `setup` ran, so no `setup` or `init` that changed
+  // `NEXTLY_AI` or the config's `ai` since can lift it.
   recordCapabilityProviders(
     globalForReg.__nextly_pluginTeardown.map(entry => entry.plugin),
-    { ai: transformedConfig.ai }
+    { ai: transformedConfig.ai, aiLock }
   );
   // The AI tasks the same started plugins declare, recorded for the AI
   // contract from what the start checked before any database work: a plugin
@@ -1794,7 +1825,8 @@ async function registerServicesOnce(
   // definition withdrew, here or in `nextly migrate`, and a workflow attached for the first time,
   // leave nothing else to signal from. Last, once the services are registered and the boot is
   // published, as the checks resolve them; a stop it cannot make is logged, never failing the boot.
-  await recheckReleasesInWorkflowScopes();
+  // A plan-only start stops no release.
+  await unlessPlanOnly(structure, () => recheckReleasesInWorkflowScopes());
 }
 
 // ============================================================
@@ -1815,6 +1847,8 @@ interface ResolvedBootConfig {
   pluginGrants: PluginGrants;
   /** Configured types a plugin scope left as they were; warned of at boot. */
   leftAlone: LeftAloneExtend[];
+  /** The AI lock's sources, copied before any plugin's `setup` ran. */
+  aiLock: AILockSources;
 }
 
 /**
@@ -1830,8 +1864,11 @@ async function resolveBootConfig(
   // ----------------------------------------
   // Layers 0a/0b: resolve, transform and re-resolve the plugin list
   // ----------------------------------------
-  const { config: transformedSetupConfig, grants: pluginGrants } =
-    await resolveBootPlugins(config);
+  const {
+    config: transformedSetupConfig,
+    grants: pluginGrants,
+    aiLock,
+  } = await resolveBootPlugins(config);
   const transformedPlugins = transformedSetupConfig.plugins ?? [];
 
   // ----------------------------------------
@@ -1869,6 +1906,7 @@ async function resolveBootConfig(
     deferredExtends,
     pluginGrants,
     leftAlone,
+    aiLock,
   };
 }
 
@@ -3551,9 +3589,11 @@ async function assertBootPluginInstallStates(
    * finished; before the hold otherwise, which is wherever the migrations at
    * start can run, so it judges before them.
    */
-  where: "before the hold" | "inside the hold"
+  where: "before the hold" | "inside the hold",
+  /** Whether this start takes the development hold (`StartStructure.takesHold`). */
+  takesHold: boolean
 ): Promise<void> {
-  if ((where === "inside the hold") !== takesDevelopmentStartHold()) return;
+  if ((where === "inside the hold") !== takesHold) return;
   const plugins = transformedConfig.plugins ?? [];
   if (plugins.length === 0) return;
   const [
@@ -3615,9 +3655,11 @@ async function assertBootPluginInstallStates(
 async function prepareExtensionTablesForInit(
   adapter: DrizzleAdapter,
   logger: Logger,
-  bootExtensionSchema: ExtensionSchema | undefined
+  bootExtensionSchema: ExtensionSchema | undefined,
+  structure: Pick<StartStructure, "planOnly">
 ): Promise<void> {
-  if (!bootApplyEnabled()) return;
+  // A plan-only start creates no table, a plugin's extension tables included.
+  if (structure.planOnly || !bootApplyEnabled()) return;
   const { isLifecycleCommandBoot } = await import(
     "../domains/schema/ownership/plugin-lifecycle-state"
   );
@@ -3902,6 +3944,12 @@ export function bootMigrationsArgs(
 export async function resolveBootPlugins(config: NextlyServiceConfig): Promise<{
   config: NextlyServiceConfig & { plugins: PluginDefinition[] };
   grants: PluginGrants;
+  /**
+   * The AI lock's sources as they stood before any plugin's `setup` ran, so
+   * the lock the boot records after every `init` is the one the plugin list
+   * was judged by.
+   */
+  aiLock: AILockSources;
 }> {
   // ----------------------------------------
   // Layer 0a: Resolve Plugins (validate + order)
@@ -3911,11 +3959,15 @@ export async function resolveBootPlugins(config: NextlyServiceConfig): Promise<{
   // BOTH setup here and init later in the boot. Runs over all plugins
   // (including disabled ones) so the schema stays deterministic.
   //
-  // AI locked off (`NEXTLY_AI=off`, or the config's `ai: "off"`) stops a start
-  // that configures an AI-providing plugin, here and before anything else, so
-  // the plugin's `setup` and `init` never run and it registers nothing.
+  // AI turned off (`NEXTLY_AI=off`, or the config's `ai: "off"`) turns each
+  // plugin providing or needing AI off here, before anything else, so its
+  // `init` never runs and it registers nothing, while what it declares keeps
+  // the schema. One providing AI with a `setup` is refused whatever the lock
+  // says; one needing AI keeps its `setup`, as a turned-off plugin does.
   const aiLock = aiLockSnapshot(config);
-  refuseAIPluginsUnderLock(config.plugins ?? [], aiLock);
+  const declaredPlugins = aiPluginsForStart(config.plugins ?? [], aiLock);
+  // Who was kept quiet before any `setup` ran, so none can turn one back on.
+  const quietBeforeSetup = aiQuietPlugins(config.plugins ?? [], aiLock);
 
   // The consent is read once, here, from the config as the app passed it,
   // and held as a frozen copy: the re-resolution below runs against the SAME
@@ -3929,7 +3981,7 @@ export async function resolveBootPlugins(config: NextlyServiceConfig): Promise<{
   // reaches the record the transformed list is judged against, or the app's
   // own definitions.
   const { plugins: resolvedPlugins, preSetup } = resolveDeclaredPlugins(
-    config.plugins ?? [],
+    declaredPlugins,
     { coreVersion: getCoreVersion(), consent: pluginConsent }
   );
   const resolvedConfig = setupTransformerInput(config, resolvedPlugins);
@@ -3968,15 +4020,37 @@ export async function resolveBootPlugins(config: NextlyServiceConfig): Promise<{
   // The published hook-point map is rewritten by the same call, and the
   // boot's schema folding receives this list, so a transformer-added plugin's
   // collections and singles fold exactly like a declared plugin's.
-  const transformed = resolveTransformedPlugins(setupConfig, {
-    coreVersion: getCoreVersion(),
-    consent: pluginConsent,
-    declared: preSetup,
-  });
-  // A `setup` transformer can add a plugin; the final list is checked against
-  // the lock as it stood before any `setup` ran, before any plugin's `init`,
-  // so one it added that provides AI is refused as a declared one is.
-  refuseAIPluginsUnderLock(transformed.config.plugins ?? [], aiLock);
+  //
+  // A `setup` transformer can add a plugin, so the list it returns is judged
+  // against the lock as it stood before any `setup` ran, and BEFORE it is
+  // resolved: one it added that provides or needs AI is turned off as a
+  // declared one is, and one kept quiet before stays so by name, so the hook
+  // points and grants resolution publishes never count it.
+  const transformed = resolveTransformedPlugins(
+    {
+      ...setupConfig,
+      plugins: aiPluginsForStart(
+        setupConfig.plugins ?? [],
+        aiLock,
+        quietBeforeSetup
+      ),
+    },
+    {
+      coreVersion: getCoreVersion(),
+      consent: pluginConsent,
+      declared: preSetup,
+    }
+  );
+  // Said once per start, from the final list: AI is turned off, and which
+  // plugins stay quiet for it.
+  const aiNotice = aiQuietNotice(
+    transformed.config.plugins,
+    aiLock,
+    quietBeforeSetup
+  );
+  if (aiNotice !== undefined) {
+    maskingServiceLogger(config.logger ?? consoleLogger).info(aiNotice);
+  }
   // The unmatched-consent warnings are judged against the FINAL list — the
   // configuration that actually runs and receives the grants. Judged on the
   // pre-transform list, a `setup` transformer removing a listed plugin
@@ -3990,7 +4064,7 @@ export async function resolveBootPlugins(config: NextlyServiceConfig): Promise<{
     // Masked as every line the services write is (`resolvedLogger`).
     maskingServiceLogger(config.logger ?? consoleLogger).warn(warning);
   }
-  return transformed;
+  return { ...transformed, aiLock };
 }
 
 // eslint-disable-next-line @typescript-eslint/require-await
@@ -4100,6 +4174,13 @@ interface StartStructure {
    * production one, and a production one only through the migrations at start.
    */
   mayDefine: boolean;
+  /**
+   * A plan-only start (`RegistrationMode`): served as a production start is,
+   * with no migrations at start and no schema or review-state write.
+   */
+  planOnly: boolean;
+  /** Whether this start holds the schema lock around its schema writes. */
+  takesHold: boolean;
 }
 
 /**
@@ -4112,8 +4193,12 @@ function startStructureOf(
   config: NextlyServiceConfig,
   options: RegisterServicesOptions
 ): StartStructure {
-  const productionStart = options.start === true && isProductionStart();
+  const planOnly = options.mode === "plan-only";
+  // A plan-only start serves the stored schema as a production start does.
+  const productionStart =
+    planOnly || (options.start === true && isProductionStart());
   const migratesAtStart =
+    !planOnly &&
     productionStart &&
     config.db?.runMigrationsOnBoot === true &&
     !isNextBuildPhase();
@@ -4121,6 +4206,8 @@ function startStructureOf(
     productionStart,
     migratesAtStart,
     mayDefine: !productionStart || migratesAtStart,
+    planOnly,
+    takesHold: !planOnly && takesDevelopmentStartHold(),
   };
 }
 

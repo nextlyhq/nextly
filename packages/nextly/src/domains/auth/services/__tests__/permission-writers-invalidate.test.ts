@@ -48,13 +48,14 @@ const SRC = join(
 const GATE = "writingPermissions";
 
 /**
- * The proof that the gate is held around a whole piece of work, and the
- * method a write is made through under it (`HeldPermissionGate` in the
- * permission service). Only `HeldPermissionGate.around` makes one, and it
- * takes the gate first; a write through `covers` counts as gated only where
- * an enclosing function is handed that proof by its type.
+ * The gate's handle in the permission service (`PermissionCacheGate`), and
+ * the method a write is made through under it. Its `covers` writes inside the
+ * gate either way it is made: held around a whole piece of work
+ * (`PermissionCacheGate.around`), or taken around that one write
+ * (`PermissionCacheGate.eachWrite`). A write through `covers` counts as gated
+ * only where an enclosing function is handed the handle by its type.
  */
-const HELD_GATE = "HeldPermissionGate";
+const HELD_GATE = "PermissionCacheGate";
 const HELD_COVERS = "covers";
 
 function sourceFiles(dir: string): string[] {
@@ -372,7 +373,7 @@ describe("a write to a permission row goes through the gate", () => {
          }`)
     ).toEqual([false]);
     expect(
-      gatingOf(`async function proven(held: HeldPermissionGate) {
+      gatingOf(`async function proven(held: PermissionCacheGate) {
            await held.covers(this.tables.permissions, table =>
              this.db.delete(table).where(eq(table.id, id))
            );

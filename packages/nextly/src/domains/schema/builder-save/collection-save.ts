@@ -238,6 +238,10 @@ import {
   deletionHoldOf,
   isDeletionCountRefusal,
 } from "./deletion-counts";
+import {
+  recordFileRoadSave,
+  type FileRoadSaveEvent,
+} from "./file-road-journal";
 import { nextSteps, partlyAppliedChange } from "./landing-push";
 import {
   defaultLanguage,
@@ -466,6 +470,12 @@ export interface CollectionSaveResult {
    */
   checked?: string | null;
   /**
+   * With `journal: "caller"`, where the file ran here: the save's journal row, left for the
+   * caller to write once its own check of the create has decided how it went
+   * (`recordFileRoadOutcome`). Absent where no file ran, so no row is owed.
+   */
+  journalEvent?: FileRoadSaveEvent;
+  /**
    * Where a push stopped part way and settling what of it applied failed: that failure, for the
    * caller to tell after the push's own (`partWayPush`). The save is left as far as it got.
    */
@@ -548,6 +558,14 @@ export async function writeCollectionSave(
      * the save keeps its own, let go when it returns.
      */
     holdScope?: SaveHoldScope | undefined;
+    /**
+     * Who writes the journal row of a save that runs its file: the save, in the file's last
+     * transaction (the default), or `"caller"`, for a create whose caller checks the table the
+     * file built after the save returns and can still record it failed. The save then writes no
+     * row and hands back its event (`journalEvent`), and the caller records the outcome its check
+     * decides, so the row never says done for a create the registry records as failed.
+     */
+    journal?: "caller";
   } = {}
 ): Promise<CollectionSaveResult> {
   // A drift refusal leaves the save's files withdrawn, so it is told with the Builder's way on.
@@ -584,6 +602,9 @@ async function writeCollectionSaveHeld(
   // where one is open around it (`withSaveRecords`), as its outcome allows.
   return withSaveRecords(async () => {
     const bounds = boundsFor(deps);
+    // The save's journal row on the file road: its id, chosen once so a write tried again
+    // writes it once, and when the save began, the row's start.
+    const journalEvent = { id: randomUUID(), startedAt: Date.now() };
     // The save's activity row, written with the caller's registry write in the
     // transaction that records the files where they run in one, so the row
     // commits with the save or not at all (`schema-activity`).
@@ -650,10 +671,22 @@ async function writeCollectionSaveHeld(
             written.files,
             written.table,
             bounds,
-            inLastTransaction,
+            // A save that runs its file writes no journal row through a push, so its own is
+            // written here, in the file's last transaction, and lists a create as an edit is:
+            // after the save's other writes there, so one that fails leaves no row behind it.
+            // A caller that records the outcome itself (`journal: "caller"`) is handed the event.
+            async () => {
+              await inLastTransaction();
+              if (options.journal !== "caller") {
+                await recordFileRoadSave(deps.adapter, save, journalEvent);
+              }
+            },
             hold
           )
         );
+        if (options.journal === "caller") {
+          return { ...(await finishedResult(deps, written)), journalEvent };
+        }
       } else {
         pushed = await applyAfterWrite(deps, save, written, scope, options);
       }

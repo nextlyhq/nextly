@@ -11,6 +11,7 @@
  */
 import { getService } from "../../../di";
 import { addressableFields } from "../../../shared/addressable-fields";
+import { directComponentFields } from "../../field-groups/direct-component-fields";
 import { extractFieldGroupReferences } from "../../field-groups/storage/field-group-field-type";
 import type { LocalizedFieldRef } from "../companion-join";
 import { storesPerLanguage } from "../per-language-storage";
@@ -87,8 +88,11 @@ export async function withComponentShapesOf<
  * the document, where its instances are rows of their own tables — by field name: what it
  * translates inside, read through each component's own fields as the registry holds them (read on
  * `executor`), as {@link withComponentShapes} reads a ref's. A component whose text no language
- * keeps its own of (its values are one for every language) is read as one that translates nothing,
- * so no unit lists its text; so is one whose fields cannot be read. A field placing components
+ * keeps its own of (its values are one for every language) is read as one that translates nothing
+ * of its own, so no unit lists its text; so is one whose fields cannot be read. A component placed
+ * directly in one is read all the same, by its own definition: its instances are rows of its own
+ * tables, which keep its text per language whatever the component around it keeps (as
+ * `perLanguageFieldNames` counts it). A field placing components
  * that translate nothing at all has no shape here. A component field placed INSIDE a container is
  * no answer of this: its text is the container's own, and the container's shape holds it
  * (`containerShapesOf`). A group with no name is no container: it only lays its fields out, so
@@ -154,7 +158,13 @@ export async function componentFieldShapesOf(
     const schema = schemas.get(slug);
     const own = schema?.resolved === false ? undefined : schema?.fields;
     if (own === undefined) return undefined;
-    return keptPerLanguage.get(slug) === true ? own : undefined;
+    if (keptPerLanguage.get(slug) === true) return own;
+    // A component keeping no text of its own per language still holds the components placed
+    // directly in it, each a row of its own table translated by its own definition: only those
+    // are read, each through its own component's answer here, and the rest of its fields, one
+    // value for every language, translate nothing. One placing none translates nothing at all.
+    const placed = directComponentFields<StructuredField>(own);
+    return placed.length > 0 ? placed : undefined;
   };
   const shapes = new Map<string, SharedStructureShape>();
   for (const field of placing) {

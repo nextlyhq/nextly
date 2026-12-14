@@ -130,7 +130,11 @@ import { useEditorReview } from "@admin/components/features/entries/review/useEd
 import { TranslationPanes } from "@admin/components/features/entries/TranslationMode/TranslationPanes";
 import { useTranslationSource } from "@admin/components/features/entries/TranslationMode/useTranslationSource";
 import { useEntryLocaleContext } from "@admin/components/features/entries/useEntryLocaleContext";
-import { DocumentLanguagesButton } from "@admin/components/features/languages-menu/DocumentLanguagesButton";
+import {
+  DocumentLanguagesButton,
+  type DocumentLanguagesButtonProps,
+} from "@admin/components/features/languages-menu/DocumentLanguagesButton";
+import { DocumentLanguagesScope } from "@admin/components/features/languages-menu/DocumentLanguagesScope";
 import {
   autosaveEnabledFor,
   autosaveIntervalFrom,
@@ -583,6 +587,7 @@ function singleResetKey(document: SingleDocumentData, locale: unknown): string {
  */
 function SingleFormFieldsPanel({
   document,
+  hasStatus,
   historicalFields,
   historicalValues,
   isSubmitting,
@@ -594,6 +599,8 @@ function SingleFormFieldsPanel({
 }: {
   /** The document as loaded, which the form's place hands its blocks. */
   document: SingleDocumentData;
+  /** Whether the single has the Draft/Published lifecycle. */
+  hasStatus: boolean;
   historicalFields: FieldConfig[] | null;
   historicalValues: Record<string, unknown> | null;
   isSubmitting: boolean;
@@ -611,6 +618,7 @@ function SingleFormFieldsPanel({
       values={historicalValues ?? undefined}
       actionsDisabled={versionActionsHeld}
       bannerSlot={versionBannerSlot}
+      lifecycle={hasStatus}
     >
       <EntryFormPlace
         kind="single"
@@ -1844,6 +1852,38 @@ export function SingleForm({
 
   if (holdReveal) return <>{revealOutline}</>;
 
+  // The Languages button's props, given to the header's button and, under a
+  // document view that draws its own bar, to that bar's. None for a Single
+  // that is not translated.
+  const languagesButton: DocumentLanguagesButtonProps | undefined =
+    schema.localized === true
+      ? {
+          document,
+          reviewed: {
+            scopeKind: "single",
+            scopeSlug: schema.slug,
+            entryId: String(document.id),
+          },
+          hasStatus,
+          editorPath: buildRoute(ROUTES.SINGLE_EDIT, { slug: schema.slug }),
+          locale,
+          // Translating only once the source is read and beside the fields:
+          // while it loads, or after its read fails, the language's row still
+          // offers Translate.
+          translating: translationMode.active,
+          hold: {
+            viewingPastVersion: viewingVersion !== null,
+            recovering,
+            changeAwaiting: lock.changeAwaitingAnswer,
+            documentHeld: lock.actionsDisabled && !readOnlyForReader,
+          },
+          canEdit: !lock.readOnly,
+          onPublishOthers:
+            busy || lock.actionsDisabled ? undefined : onPublishOthers,
+          panelMode: panel.mode,
+        }
+      : undefined;
+
   return (
     // A single is only ever edited standalone, so unlike the entry editor there
     // is no embedded case to exclude.
@@ -1954,20 +1994,24 @@ export function SingleForm({
                         control={form.control}
                       />
                       {documentView ? (
-                        <DocumentViewBody
-                          view={documentView}
-                          target={{ singleSlug: schema.slug }}
-                          form={form}
-                          lock={lock}
-                          recovery={recovery}
-                          viewingVersion={viewingVersion}
-                          recovering={recovering}
-                          fields={allFields}
-                          // A document view has no header, so the banner goes
-                          // in among its own: an author working in the view
-                          // still sees the document is in a scheduled release.
-                          banner={documentBanner}
-                        />
+                        // The header's Languages button, for the view's own
+                        // bar to place.
+                        <DocumentLanguagesScope button={languagesButton}>
+                          <DocumentViewBody
+                            view={documentView}
+                            target={{ singleSlug: schema.slug }}
+                            form={form}
+                            lock={lock}
+                            recovery={recovery}
+                            viewingVersion={viewingVersion}
+                            recovering={recovering}
+                            fields={allFields}
+                            // A document view has no header, so the banner goes
+                            // in among its own: an author working in the view
+                            // still sees the document is in a scheduled release.
+                            banner={documentBanner}
+                          />
+                        </DocumentLanguagesScope>
                       ) : (
                         <div className={cn("space-y-0", className)}>
                           {/* Its native submit — Enter in a field, or a
@@ -2049,43 +2093,12 @@ export function SingleForm({
                                     // translated: History keeps its word
                                     // longer where none is handed over.
                                     languagesControl={
-                                      schema.localized === true ? (
+                                      languagesButton ===
+                                      undefined ? undefined : (
                                         <DocumentLanguagesButton
-                                          document={document}
-                                          reviewed={{
-                                            scopeKind: "single",
-                                            scopeSlug: schema.slug,
-                                            entryId: String(document.id),
-                                          }}
-                                          hasStatus={hasStatus}
-                                          editorPath={buildRoute(
-                                            ROUTES.SINGLE_EDIT,
-                                            { slug: schema.slug }
-                                          )}
-                                          locale={locale}
-                                          // Translating only once the source is read and beside the
-                                          // fields: while it loads, or after its read fails, the
-                                          // language's row still offers Translate.
-                                          translating={translationMode.active}
-                                          hold={{
-                                            viewingPastVersion:
-                                              viewingVersion !== null,
-                                            recovering,
-                                            changeAwaiting:
-                                              lock.changeAwaitingAnswer,
-                                            documentHeld:
-                                              lock.actionsDisabled &&
-                                              !readOnlyForReader,
-                                          }}
-                                          canEdit={!lock.readOnly}
-                                          onPublishOthers={
-                                            busy || lock.actionsDisabled
-                                              ? undefined
-                                              : onPublishOthers
-                                          }
-                                          panelMode={panel.mode}
+                                          {...languagesButton}
                                         />
-                                      ) : undefined
+                                      )
                                     }
                                     toolbarSlot={versionAwareToolbarSlots(
                                       viewedVersionHost,
@@ -2213,6 +2226,7 @@ export function SingleForm({
                                     <SingleFormFieldsPanel
                                       document={document}
                                       singleSlug={schema.slug}
+                                      hasStatus={hasStatus}
                                       historicalFields={shownHistoricalFields}
                                       historicalValues={historicalValues}
                                       isSubmitting={isSubmitting}

@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   defineNoticeKind,
   type ActivityNoticeKind,
+  type NoticeEmailTiming,
   type NoticeIntent,
   type NoticeKind,
   type OperationalNoticeKind,
@@ -115,6 +116,74 @@ assertType<
       : false,
     false
   >
+>(true);
+
+// An email goes at once only where nobody can turn it off: a critical alert's,
+// or one that always goes. Every other kind waits, so its declaration cannot
+// name "immediate". Each declaration below differs from its control in that
+// one field only.
+type Declared = Omit<
+  ActivityNoticeKind<Data>,
+  "intent" | "critical" | "channels" | "resolve"
+>;
+type AtOnce = { email: true; emailTiming: "immediate" };
+type IsKind<T> = T extends NoticeKind<Data> ? true : false;
+
+// An activity kind: refused at once, accepted when it waits.
+assertType<
+  Exact<IsKind<Declared & { intent: "activity"; channels: AtOnce }>, false>
+>(true);
+assertType<
+  Exact<
+    IsKind<
+      Declared & {
+        intent: "activity";
+        channels: { email: true; emailTiming: "ifUnread" };
+      }
+    >,
+    true
+  >
+>(true);
+// An alert that is not critical, saying so or not: refused.
+assertType<
+  Exact<IsKind<Declared & { intent: "operational"; channels: AtOnce }>, false>
+>(true);
+assertType<
+  Exact<
+    IsKind<
+      Declared & { intent: "operational"; critical: false; channels: AtOnce }
+    >,
+    false
+  >
+>(true);
+// A critical alert: accepted.
+assertType<
+  Exact<
+    IsKind<
+      Declared & { intent: "operational"; critical: true; channels: AtOnce }
+    >,
+    true
+  >
+>(true);
+// An alert whose email always goes: accepted, critical or not.
+assertType<
+  Exact<
+    IsKind<
+      Declared & {
+        intent: "operational";
+        channels: {
+          email: "always";
+          emailAlwaysReason: string;
+          emailTiming: "immediate";
+        };
+      }
+    >,
+    true
+  >
+>(true);
+// The four timings, and no fifth.
+assertType<
+  Exact<NoticeEmailTiming, "immediate" | "ifUnread" | "hourly" | "daily">
 >(true);
 
 // `defineNoticeKind` keeps an alert's kind an alert's, which `resolve()` of

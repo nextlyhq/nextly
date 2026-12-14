@@ -16,7 +16,10 @@ import {
   useLatestOptionalCallback,
   type EditorDocumentView,
 } from "@nextlyhq/builder/shell";
-import { DocumentSaveAndPublish } from "@nextlyhq/plugin-sdk/admin";
+import {
+  DocumentLanguages,
+  DocumentSaveAndPublish,
+} from "@nextlyhq/plugin-sdk/admin";
 import * as React from "react";
 
 import { BindingsToFixChip } from "../../bindings-report/BindingsToFixChip";
@@ -344,6 +347,10 @@ const PageBarStart = React.memo(function PageBarStart({
           own design, opening the list; nothing on any other document. */}
       <OwnDesignsChip />
       <HistoryButtons editor={history} inline={inline} />
+      {/* Beside the page's history, as the editor's header has it: the
+          page's languages, on a translated page of a site with more than
+          one; nothing otherwise. */}
+      <DocumentLanguages />
       {/* The page's data against its limit, after undo and redo, in the
           column that shortens first: shown only once the page nears its
           limit, and only on a page, since a component is read as part of

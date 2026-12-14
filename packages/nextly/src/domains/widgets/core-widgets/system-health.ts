@@ -32,6 +32,12 @@
 
 import { NextlyError } from "../../../errors/nextly-error";
 import type {
+  ChangeableDefault,
+  SearchDefault,
+} from "../../environments/defaults";
+import type { SiteEnvironment } from "../../environments/environments";
+import type { HeldReasonView } from "../../environments/held/reason";
+import type {
   DatabaseHealth,
   EmailHealth,
   JobsHealth,
@@ -63,6 +69,35 @@ export interface SystemHealthData {
    * deployment (`admin.environment.label`), when it gives one.
    */
   environment: { production: boolean; label?: string };
+  /**
+   * Whether the site is held, and why (`environments/held`): a danger item
+   * while it is. Null when it could not be read, never read as not held.
+   *
+   * @experimental
+   */
+  held: { held: false } | { held: true; reason: HeldReasonView } | null;
+  /**
+   * What search engines are told on this site, by its environment: the
+   * environment and its search default, from the environment service. Null
+   * when it could not be read. Whether the site's Proxy sends it is read by
+   * the admin from the site's own home page, since only an answer the Proxy
+   * gives shows it.
+   *
+   * @experimental
+   */
+  search: { environment: SiteEnvironment; indexing: SearchDefault } | null;
+  /**
+   * The safety defaults the site's config changed (`admin.environment.defaults`),
+   * for the environment it changed them in: each shows on the card as sent
+   * normally, "changed in config". Absent where the config changed none or
+   * it could not be read, which shows no change rather than a wrong one.
+   *
+   * @experimental
+   */
+  changedDefaults?: {
+    environment: SiteEnvironment;
+    changed: ChangeableDefault[];
+  };
   /** The database, its round trip, and whether its connection is encrypted. */
   database: DatabaseHealth;
   migrations: {
@@ -176,6 +211,8 @@ const HEALTHY: SystemHealthData = {
   version: "0.0.2-alpha.66",
   latest: { status: "latest", version: "0.0.2-alpha.66" },
   environment: { production: true },
+  held: { held: false },
+  search: { environment: "production", indexing: "normal" },
   database: {
     dialect: "postgresql",
     serverVersion: "17.2",
@@ -201,6 +238,8 @@ const WITH_PROBLEMS: SystemHealthData = {
   version: "0.0.2-alpha.66",
   latest: { status: "unknown" },
   environment: { production: true },
+  held: { held: false },
+  search: { environment: "production", indexing: "normal" },
   database: {
     dialect: "postgresql",
     serverVersion: "17.2",

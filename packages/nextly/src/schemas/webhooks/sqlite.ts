@@ -63,8 +63,22 @@ export const nextlyWebhooks = sqliteTable(
   {
     id: text("id").primaryKey(),
     name: text("name").notNull(),
+    // The target address, sealed with the site's main secret: it often carries
+    // the receiver's own key (Slack, Discord and Zapier links do).
     url: text("url").notNull(),
+    // Its scheme, host and at most its path's first word, for screens, alerts and logs;
+    // never the rest of the path, the query or the fragment. Empty only on a
+    // row written before addresses were sealed, until `nextly migrate` fills it.
+    urlPrefix: text("url_prefix"),
     enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    // "Send from this staging site": whether a person switched this endpoint
+    // on for this staging site, whose webhooks are off one by one until they
+    // are. Off by default, so every row an installation already holds reads
+    // as off; a production site never sets it, so a copy of its database
+    // sends nothing from a staging site.
+    sendFromStaging: integer("send_from_staging", { mode: "boolean" })
+      .notNull()
+      .default(false),
     // JSON columns use `mode: "json"` for parity with the PG/MySQL
     // jsonb/json columns (same TEXT DDL on SQLite).
     eventTypes: text("event_types", { mode: "json" }).notNull(),

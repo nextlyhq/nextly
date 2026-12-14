@@ -6,7 +6,10 @@ import type { CompleteLoginDeps } from "../auth/plugin-auth-api";
 import { clearActiveExtensionSchema } from "../domains/schema/extension/build-extension-schema";
 import { col, defineTable } from "../domains/schema/extension/dsl";
 import { compileAndPublishExtensionSchema } from "../domains/schema/extension/publish";
+import { holdSend, storedOf } from "../domains/environments/bulk-sends/store";
 import { clearNoticeKindsForTests } from "../domains/notices/notice-kinds";
+import { fakeMeta } from "../domains/usage-data/__tests__/fake-meta";
+import { publishRegistrationMode } from "../di/registration-mode";
 import { NextlyError } from "../errors/nextly-error";
 import { EventBus } from "../events/event-bus";
 
@@ -23,6 +26,7 @@ import {
   type PluginEvents,
 } from "./plugin-context";
 import { resolveTransformedPlugins } from "./resolve";
+import { clearPluginSubscriptions } from "./subscription-tracker";
 import { standardWebhooks } from "./security/inbound-webhooks";
 import {
   clearPluginDependencies,
@@ -35,7 +39,9 @@ const ORIGIN = Symbol("origin");
 function makeCtx(
   plugin?: unknown,
   relations: () => object = () => ({ __relations: true }),
-  grants?: PluginGrants
+  grants?: PluginGrants,
+  /** Services the registration holds beyond the ones every case needs. */
+  more: Record<string, () => unknown> = {}
 ) {
   const db = { __db: true };
   // What the context asked each handle factory for, in order.
@@ -96,6 +102,7 @@ function makeCtx(
     adapter: () => adapter,
     logger: () => logger,
     config: () => config,
+    ...more,
   };
   const getServiceFn = ((name: string) => {
     const resolve = services[name];
@@ -122,6 +129,61 @@ function makeCtx(
   );
   return { ctx, db, logger, collections, email, built, adapter };
 }
+
+describe("ctx.site.bulkSends", () => {
+  afterEach(() => clearPluginSubscriptions("@test/news"));
+
+  it("reads and writes held sends through the registration's own store, never the process's", async () => {
+    // The registration's store, holding the send already: declared again,
+    // it answers from there without asking the site whether it sends now.
+    const meta = fakeMeta();
+    const held = await holdSend(
+      meta,
+      storedOf({
+        owner: "@test/news",
+        kind: "newsletter",
+        ref: "issue-2026-12",
+        title: "December newsletter",
+        recipients: 2,
+        dueAt: null,
+        heldAt: new Date("2026-12-01T09:00:00.000Z"),
+      })
+    );
+    const { ctx } = makeCtx(
+      { name: "@test/news", version: "1.0.0", init: () => undefined },
+      undefined,
+      undefined,
+      { metaService: () => meta }
+    );
+    ctx.site.bulkSends.handle("newsletter", {
+      words: { one: "newsletter", other: "newsletters" },
+      release: async () => undefined,
+    });
+
+    await expect(
+      ctx.site.bulkSends.declare({
+        kind: "newsletter",
+        ref: "issue-2026-12",
+        title: "December newsletter",
+        recipients: 2,
+      })
+    ).resolves.toEqual({ held: true, id: held.id });
+  });
+});
+
+describe("ctx.startMode", () => {
+  afterEach(() => publishRegistrationMode("full"));
+
+  it("says a plan-only start is one, so a plugin's init can skip its writes", () => {
+    publishRegistrationMode("plan-only");
+    expect(makeCtx().ctx.startMode).toBe("plan-only");
+  });
+
+  it("is full for any other start (the control)", () => {
+    publishRegistrationMode("full");
+    expect(makeCtx().ctx.startMode).toBe("full");
+  });
+});
 
 describe("ctx.security.webhooks", () => {
   it("verifies an inbound webhook on the plugin's context", async () => {

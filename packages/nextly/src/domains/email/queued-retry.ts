@@ -16,6 +16,10 @@
  *   is made due now, as the job queue would take it over.
  * - **Sent, cancelled, or its message cleared** (sent, erased or pruned):
  *   refused, saying why. Nothing is left to send.
+ * - **Held** (kept unsent by a site on a copied or unconfirmed database):
+ *   refused. A retry would make it ordinary waiting work, which a site that
+ *   is not held, such as production on a shared database, would then send;
+ *   a held email is released only by adopting the site.
  *
  * Each attempt renders a template-sent email from the template as it is
  * saved at that moment (`sendWithTemplate`), so a retry after the template
@@ -40,6 +44,7 @@ import { loadedDialect } from "../../database/dialect-tables";
 import { NextlyError } from "../../errors";
 import { rowLockStrength } from "../../shared/lib/row-lock";
 import { runAdapterTransaction } from "../../shared/lib/run-adapter-transaction";
+import { HELD_STATE } from "../environments/held/gate";
 import { enqueueInTransaction } from "../jobs/jobs-repository";
 
 import { QUEUED_EMAIL_JOB } from "./queued-email-job";
@@ -101,7 +106,7 @@ export interface QueuedEmailRetried {
  * Retry queued email `id` now, as the module describes.
  *
  * @throws {NextlyError} `NOT_FOUND` for no such email; `CONFLICT` for one
- *   being sent now, sent, cancelled, or whose message was cleared.
+ *   being sent now, sent, cancelled, held, or whose message was cleared.
  */
 export async function retryQueuedEmailAsPerson(
   adapter: DrizzleAdapter,
@@ -222,12 +227,20 @@ export async function retryQueuedEmailAsPerson(
 
 /**
  * The state a retry starts from, or the refusal of one that cannot be
- * retried: sent or cancelled, or with its message cleared.
+ * retried: sent or cancelled, held, or with its message cleared. Decided
+ * before anything is written, so a refused retry changes nothing.
  */
 function retryableFrom(row: RetryRow): QueuedEmailRetried["from"] {
   if (row.state === "sent" || row.state === "cancelled") {
     throw refused(
       "This email has already been sent or cancelled.",
+      row.id,
+      row.state
+    );
+  }
+  if (row.state === HELD_STATE) {
+    throw refused(
+      "This email is held, so it can't be tried again.",
       row.id,
       row.state
     );

@@ -16,12 +16,16 @@ import type { Command } from "commander";
 import { NextlyError } from "../../errors/nextly-error";
 import type { Door, OperationDefinition } from "../../operations/definition";
 import { lazyAction } from "../lazy-action";
+import {
+  declareBuiltCommandKind,
+  operationCommandKind,
+} from "../local-owner/setup-only";
 
 import { addAliasCommands, type LeafOptions } from "./aliases";
 import { addOperationExitCodesHelp } from "./exit-codes";
 import { addOperationFlags, type FlaggedOperation } from "./flags";
 import { singularAliasOf } from "./names";
-import { addSiteFlag } from "./site-flag";
+import { addSiteFlag, declareSiteFlag } from "./site-flag";
 
 /**
  * What a built command is made from: an operation's ID, words, summary,
@@ -33,7 +37,7 @@ export type BuiltOperation = Pick<
   "id" | "command" | "summary" | "doors" | "exitCodes"
 > &
   FlaggedOperation &
-  Partial<Pick<OperationDefinition, "aliases">>;
+  Partial<Pick<OperationDefinition, "aliases" | "permission" | "effects">>;
 
 /**
  * The doors the CLI is: on the person's machine, in a deploy pipeline, and in
@@ -138,6 +142,10 @@ function declareLeaf<Op extends BuiltOperation>(
   options: LeafOptions = {}
 ): Command {
   builtOperations.set(command, operation);
+  // What the command line's local owner rule holds the run to, from the declaration.
+  declareBuiltCommandKind(command, operationCommandKind(operation));
+  // Before the operation's own flags, so no field of its input takes `--site`.
+  declareSiteFlag(command);
   addOperationFlags(command, operation);
   addOperationExitCodesHelp(command, operation);
   return command.description(options.description ?? operation.summary).action(
@@ -174,8 +182,8 @@ export function addOperationCommands<Op extends BuiltOperation>(
 ): void {
   const taken: string[] = [];
   const reachable = operations.filter(onCliDoor);
-  // Global, so it is parsed wherever it is typed; refused before any action
-  // runs by every command whose operation is not on the site door.
+  // Each built command takes `--site`; one whose operation is not on the site
+  // door refuses it before any action runs.
   addSiteFlag(
     program,
     command => builtOperationOf(command)?.doors.includes("site") === true,

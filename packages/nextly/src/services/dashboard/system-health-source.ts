@@ -22,6 +22,17 @@
  * - **Scheduled work:** the health domain's one rule for whether it is late
  *   or not running (`readScheduledWorkHealth`), read once per request
  *   however many readers ask.
+ * - **Held mode:** whether the site is held and why, from the environment
+ *   service and the held gate (`environments/held`): a danger item on the
+ *   card and a problem of its own while it is.
+ * - **Changed defaults:** the safety defaults the site's config changed, from
+ *   the environment service's answer (`environments/defaults`), each drawn
+ *   as sent normally, "changed in config".
+ * - **Search:** the site's environment and its search default, from the
+ *   environment service, so the card can say off production whether the
+ *   site's pages ask search engines to stay away. Whether they do is read by
+ *   the admin from a page of the site: only an answer the site's Proxy gives
+ *   can show that the Proxy is installed.
  * - **The newest version, email, jobs, runtime and plugins:** the health
  *   domain's reads (`domains/health`), each answered on its own, so one that
  *   fails leaves its line "Couldn't check" and the card still drawn.
@@ -231,6 +242,69 @@ function environmentLabel(): { label?: string } {
   }
 }
 
+/** Whether the site is held, and why, as System health reports it. */
+type HeldFact = Exclude<SystemHealthData["held"], null>;
+
+/**
+ * Whether the site is held, from the environment service's one answer and
+ * the held gate's (`environments/held`), loaded on the first read as every
+ * reader of the environment loads it.
+ */
+async function readHeld(): Promise<HeldFact> {
+  const [{ currentSiteEnvironment }, { siteHeldGate }, { heldReasonOf }] =
+    await Promise.all([
+      import("../../domains/environments/current"),
+      import("../../domains/environments/held/gate"),
+      import("../../domains/environments/held/answer"),
+    ]);
+  const [state, mode] = await Promise.all([
+    currentSiteEnvironment(),
+    siteHeldGate.now(),
+  ]);
+  const reason = heldReasonOf(state, mode);
+  return reason === null ? { held: false } : { held: true, reason };
+}
+
+/** What search engines are told on this site, as System health reports it. */
+type SearchFact = Exclude<SystemHealthData["search"], null>;
+
+/**
+ * The site's environment and its search default, from the environment
+ * service's one answer, loaded on the first read as every reader of the
+ * environment loads it.
+ */
+async function readSearch(): Promise<SearchFact> {
+  const { currentSiteEnvironment } = await import(
+    "../../domains/environments/current"
+  );
+  const state = await currentSiteEnvironment();
+  return { environment: state.environment, indexing: state.defaults.search };
+}
+
+/** The defaults the site's config changed, as System health reports them. */
+type ChangedDefaultsFact = Exclude<
+  SystemHealthData["changedDefaults"],
+  undefined
+>;
+
+/**
+ * The safety defaults the site's config changed, derived from the
+ * environment service's one answer, so the card says what the features
+ * follow.
+ */
+async function readChangedDefaults(): Promise<ChangedDefaultsFact> {
+  const [{ currentSiteEnvironment }, { changedSafetyDefaults }] =
+    await Promise.all([
+      import("../../domains/environments/current"),
+      import("../../domains/environments/defaults"),
+    ]);
+  const state = await currentSiteEnvironment();
+  return {
+    environment: state.environment,
+    changed: changedSafetyDefaults(state.environment, state.defaults),
+  };
+}
+
 /** The facts the attention kind counts: each problem System health reports. */
 type ProblemFacts = Pick<
   SystemHealthData,
@@ -289,8 +363,9 @@ function readScheduledWork(
 
 /**
  * The install's health, as System health draws it: the problem facts, and
- * the version's channel, the environment, email, jobs, scheduled work,
- * runtime and plugins, each read on its own beside them.
+ * the version's channel, the environment, held mode, what search engines are
+ * told, the defaults the config changed, email, jobs, scheduled work, runtime
+ * and plugins, each read on its own beside them.
  */
 async function readSystemHealth(
   context: ProblemReadContext
@@ -299,25 +374,36 @@ async function readSystemHealth(
   const config = container.get<NextlyServiceConfig>("config");
   const version = getCoreVersion();
   const label = environmentLabel();
-  const [facts, latest, email, jobs, scheduledWork] = await Promise.all([
-    readProblemFacts(),
-    readLatestVersion(version),
-    orNull(() =>
-      readEmailHealth(
-        adapter.getDrizzle(),
-        adapter.dialect,
-        config.email?.providerConfig?.provider
-      )
-    ),
-    orNull(() =>
-      readJobsHealth(adapter.getDrizzle(), adapter.dialect, new Date())
-    ),
-    orNull(() => readScheduledWork(context)),
-  ]);
+  const [facts, latest, email, jobs, scheduledWork, held, search, changed] =
+    await Promise.all([
+      readProblemFacts(),
+      readLatestVersion(version),
+      orNull(() =>
+        readEmailHealth(
+          adapter.getDrizzle(),
+          adapter.dialect,
+          config.email?.providerConfig?.provider
+        )
+      ),
+      orNull(() =>
+        readJobsHealth(adapter.getDrizzle(), adapter.dialect, new Date())
+      ),
+      orNull(() => readScheduledWork(context)),
+      orNull(readHeld),
+      orNull(readSearch),
+      orNull(readChangedDefaults),
+    ]);
   return {
     version,
     latest,
     environment: { production: isProductionRuntime(), ...label },
+    held,
+    search,
+    // Only where the config changed one: an install that changed none
+    // answers as it did before.
+    ...(changed !== null && changed.changed.length > 0
+      ? { changedDefaults: changed }
+      : {}),
     ...facts,
     email,
     jobs,
@@ -454,6 +540,21 @@ const SCHEDULED_WORK_PROBLEMS: readonly SystemProblem<ScheduledWorkHealth>[] = [
 ];
 
 /**
+ * Held mode's problem: one thing, critical, while the site is held. Its
+ * reason is the card's; what waits is counted on the banner every page shows.
+ */
+const HELD_PROBLEMS: readonly SystemProblem<HeldFact>[] = [
+  {
+    id: "core/system-held",
+    label: "The site is held",
+    reason:
+      "Email and webhooks wait, unsent, until the database is adopted or the deploy matches its stamp.",
+    single: true,
+    count: held => (held.held ? 1 : 0),
+  },
+];
+
+/**
  * A source's readers, given who may see them: its facts read once for all
  * of its problems, and only after the caller is known to see them. A read
  * that fails fails this source's items alone.
@@ -488,6 +589,7 @@ function readersOf<Facts>(source: ProblemSource<Facts>) {
 const PROBLEM_SOURCES = [
   readersOf({ read: () => readProblemFacts(), problems: INSTALL_PROBLEMS }),
   readersOf({ read: readScheduledWork, problems: SCHEDULED_WORK_PROBLEMS }),
+  readersOf({ read: readHeld, problems: HELD_PROBLEMS }),
 ];
 
 /**

@@ -41,9 +41,11 @@ export function takesDevelopmentStartHold(): boolean {
 export async function withDevelopmentStartSchemaLock<T>(
   adapter: DrizzleAdapter,
   logger: Logger,
-  work: () => Promise<T>
+  work: () => Promise<T>,
+  /** Whether this start holds the lock: outside production, and never for a plan-only start. */
+  takesHold: boolean = takesDevelopmentStartHold()
 ): Promise<T> {
-  if (!takesDevelopmentStartHold()) return work();
+  if (!takesHold) return work();
 
   // Loaded on demand, as the other boot paths load it, so the lock machinery stays out of the
   // module graph of a production boot.

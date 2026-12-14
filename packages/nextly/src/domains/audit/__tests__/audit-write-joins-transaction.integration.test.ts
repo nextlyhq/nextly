@@ -36,6 +36,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { inServiceTransaction } from "../../../__tests__/helpers/service-transaction";
 import { buildAuditLogWriter, type AuditEvent } from "../audit-log-writer";
 
 import { ServiceContainer } from "../../../services/index";
@@ -65,19 +66,12 @@ function db(): TxDb {
   return handle!.adapter.getDrizzle() as unknown as TxDb;
 }
 
-/**
- * Run `work` in a transaction as a service does (`withTransaction`): the
- * adapter's on SQLite, whose Drizzle handle refuses async work, and the
- * Drizzle handle's elsewhere.
- */
+/** Run `work` in a transaction as a service does (`withTransaction`). */
 function inTransaction<T>(
   dialect: TestDialect,
   work: (tx: TxDb) => Promise<T>
 ): Promise<T> {
-  if (dialect === "sqlite") {
-    return handle!.adapter.transaction(() => work(db()));
-  }
-  return db().transaction(work);
+  return inServiceTransaction(handle!, dialect, work);
 }
 
 function writer() {

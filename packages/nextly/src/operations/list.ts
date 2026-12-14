@@ -19,7 +19,11 @@ import {
   type OperationRunOutcome,
   type OperationRunRequest,
 } from "./run/request";
-import { runOperation, type RunnableOperation } from "./run/run-operation";
+import {
+  checkOperation,
+  runOperation,
+  type RunnableOperation,
+} from "./run/run-operation";
 import {
   operationListProblems,
   type OperationContribution,
@@ -65,6 +69,14 @@ export interface OperationList {
     request: OperationRunRequest,
     dependencies: OperationRunDependencies
   ): Promise<OperationRunOutcome>;
+  /**
+   * The checks a run makes before anything is read (its input, the door, the person's
+   * permission), made alone: the outcome that would end the run there, or undefined where all
+   * pass. For a door that must know before it starts the site's services.
+   *
+   * @experimental
+   */
+  check(request: OperationRunRequest): Promise<OperationRunOutcome | undefined>;
 }
 
 /** What the list is made from: core's operations, then each plugin's. */
@@ -318,6 +330,12 @@ export async function assembleOperationList(
       request: OperationRunRequest,
       dependencies: OperationRunDependencies
     ) => runListed(runnables.get(request.operation), request, dependencies),
+    check: (request: OperationRunRequest) => {
+      const op = runnables.get(request.operation);
+      return op === undefined
+        ? Promise.resolve(unknownOperation(request))
+        : checkOperation(op, request);
+    },
   });
 }
 
@@ -330,16 +348,19 @@ function runListed(
   request: OperationRunRequest,
   dependencies: OperationRunDependencies
 ): Promise<OperationRunOutcome> {
-  if (op === undefined) {
-    return Promise.resolve({
-      status: "invalid",
-      exitCode: RUN_EXIT_CODES.invalid,
-      result: null,
-      error: NextlyError.invalidInput({
-        message: `No operation has the ID "${request.operation}".`,
-        logContext: { operation: request.operation },
-      }),
-    });
-  }
+  if (op === undefined) return Promise.resolve(unknownOperation(request));
   return runOperation(op, request, dependencies);
+}
+
+/** The answer that the list has no operation by the ID `request` names: invalid input. */
+function unknownOperation(request: OperationRunRequest): OperationRunOutcome {
+  return {
+    status: "invalid",
+    exitCode: RUN_EXIT_CODES.invalid,
+    result: null,
+    error: NextlyError.invalidInput({
+      message: `No operation has the ID "${request.operation}".`,
+      logContext: { operation: request.operation },
+    }),
+  };
 }

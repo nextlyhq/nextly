@@ -225,33 +225,47 @@ type PermissionProvenance = Record<
 >;
 
 /**
- * Proof that the cache gate (`writingPermissions`) is held around a whole
- * piece of work: made only by {@link HeldPermissionGate.around}, which takes
- * the gate first, so whatever runs inside retires the caches once, when the
- * gate is let go. A write made through {@link HeldPermissionGate.covers} is
- * inside it by construction: in a transaction the gate is held around, the
- * caches are retired after it commits, never in the middle of it, where a
- * read on another connection would refill them from the rows being replaced.
+ * How an ensure's writes take the cache gate (`writingPermissions`), which
+ * retires the caches derived from permission rows, and expires every cached
+ * content read, when it is let go.
+ *
+ * {@link PermissionCacheGate.around} takes the gate around a whole piece of
+ * work, a transaction above all: the caches are retired after it commits,
+ * never in the middle of it, where a read on another connection would refill
+ * them from the rows being replaced. It is let go, and retires, whether the
+ * work wrote or not.
+ *
+ * {@link PermissionCacheGate.eachWrite} takes it around each write alone, for
+ * an ensure outside every transaction: one that finds its row already right
+ * writes nothing and retires nothing, so a start whose permissions are all in
+ * place expires no cached content.
  */
-class HeldPermissionGate {
-  private constructor() {}
+class PermissionCacheGate {
+  private constructor(private readonly heldAround: boolean) {}
 
-  /** Run `work` with the gate held around it, the proof handed to it. */
+  /** Run `work` with the gate held around it, the gate handed to it. */
   static around<TTable, T>(
     permissions: TTable,
-    work: (held: HeldPermissionGate) => Promise<T>
+    work: (gate: PermissionCacheGate) => Promise<T>
   ): Promise<T> {
     return writingPermissions(permissions, () =>
-      work(new HeldPermissionGate())
+      work(new PermissionCacheGate(true))
     );
   }
 
-  /** Make `write` on the table, inside the gate this proves is held. */
+  /** A gate taken around each write it covers, for work in no transaction. */
+  static eachWrite(): PermissionCacheGate {
+    return new PermissionCacheGate(false);
+  }
+
+  /** Make `write` on the table, inside the gate. */
   covers<TTable, T>(
     permissions: TTable,
     write: (permissions: TTable) => Promise<T>
   ): Promise<T> {
-    return write(permissions);
+    return this.heldAround
+      ? write(permissions)
+      : writingPermissions(permissions, write);
   }
 }
 
@@ -667,9 +681,10 @@ export class PermissionService extends BaseService {
     const declared = { action, resource, name, slug, description, meta };
     if (by === undefined) {
       const existing = await this.findByActionResource(action, resource);
-      const { id, created } = await HeldPermissionGate.around(
-        this.tables.permissions,
-        held => this.ensureAgainst(declared, existing, held)
+      const { id, created } = await this.ensureAgainst(
+        declared,
+        existing,
+        PermissionCacheGate.eachWrite()
       );
       return { id, created };
     }
@@ -679,9 +694,9 @@ export class PermissionService extends BaseService {
     // what it records is what it moved. The caches are retired once it
     // commits. The adapter's transaction context, whose own savepoints let a
     // duplicate insert undo itself alone (`ensureAgainst`).
-    const ensured = await HeldPermissionGate.around(
+    const ensured = await PermissionCacheGate.around(
       this.tables.permissions,
-      held =>
+      gate =>
         this.adapter.transaction(async tx => {
           await this.lockActor(tx.getDrizzle(), by);
           const existing = await this.permissionUnderLock(
@@ -692,7 +707,7 @@ export class PermissionService extends BaseService {
           const outcome = await this.ensureAgainst(
             declared,
             existing,
-            held,
+            gate,
             tx
           );
           const facts = { permissionId: outcome.id, permission: slug };
@@ -850,9 +865,10 @@ export class PermissionService extends BaseService {
       const key = permissionKey(declaration.action, declaration.resource);
       try {
         const existing = byKey.get(key) ?? null;
-        const { id, created } = await HeldPermissionGate.around(
-          this.tables.permissions,
-          held => this.ensureAgainst(declaration, existing, held)
+        const { id, created } = await this.ensureAgainst(
+          declaration,
+          existing,
+          PermissionCacheGate.eachWrite()
         );
         const ensured = { id, created };
         // A second declaration of the same permission finds the row just written.
@@ -918,8 +934,8 @@ export class PermissionService extends BaseService {
       "id" | "owner" | "slug" | "permissionGroup" | "danger" | "orphanedAt",
       unknown
     > | null,
-    /** The cache gate, held by the caller around this ensure and any transaction it is in. */
-    held: HeldPermissionGate,
+    /** The cache gate its writes take: held around `tx` by the caller, where it is in one. */
+    gate: PermissionCacheGate,
     /** The transaction it writes in, where it is in one. */
     tx?: TransactionContext
   ): Promise<{
@@ -993,7 +1009,7 @@ export class PermissionService extends BaseService {
       // found the row already correct has written nothing, and the gate retires
       // the caches for whatever it wraps.
       if (Object.keys(patch).length > 0) {
-        await held.covers(permissions, async table => {
+        await gate.covers(permissions, async table => {
           try {
             await (db as RBACDatabaseInstance)
               .update(table)
@@ -1045,7 +1061,7 @@ export class PermissionService extends BaseService {
     // reported this call's id as created when the row stored was another
     // process's, so a caller then granted an id that was never written.
     let duplicate: unknown;
-    await held.covers(this.tables.permissions, async table => {
+    await gate.covers(this.tables.permissions, async table => {
       try {
         const insert = async (): Promise<void> => {
           await (db as RBACDatabaseInstance)

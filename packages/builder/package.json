@@ -1,6 +1,6 @@
 {
   "name": "@nextlyhq/builder",
-  "version": "0.0.2-alpha.86",
+  "version": "0.0.2-alpha.88",
   "description": "The visual page-builder editor for Nextly: shell, canvas and op store.",
   "license": "MIT",
   "repository": {
@@ -61,7 +61,7 @@
     "dev:css": "tailwindcss -i src/styles/builder-chrome.css -o dist/builder-chrome.css --watch"
   },
   "engines": {
-    "node": "^22.12.0 || >=24.0.0"
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "dependencies": {
     "@nextlyhq/blocks-engine": "workspace:*",
@@ -90,7 +90,7 @@
     "oxc-parser": "^0.155.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "rimraf": "^6.1.3",
+    "rimraf": "^6.1.5",
     "tailwindcss": "^4.3.2",
     "tsdown": "^0.23.1",
     "typescript": "7.0.2",

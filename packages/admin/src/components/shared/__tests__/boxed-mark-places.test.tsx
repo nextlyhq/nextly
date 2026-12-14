@@ -36,6 +36,11 @@ vi.mock("@admin/context/providers/MediaProvider", () => ({
 vi.mock("@admin/hooks/useRouter", () => ({
   useRouter: () => ({ pathname: "/admin/collections/posts" }),
 }));
+// The held banner asks the server through a query client this test doesn't
+// mount; it has no part in the header's mark.
+vi.mock("@admin/components/features/environments/HeldBanner", () => ({
+  HeldBanner: () => null,
+}));
 
 import { useSuppressAdminChrome } from "@admin/components/layout/ChromeSuppression";
 import { AuthFormCard } from "@admin/components/shared/auth/AuthFormCard";

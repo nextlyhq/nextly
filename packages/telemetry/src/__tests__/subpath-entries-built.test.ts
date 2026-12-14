@@ -154,13 +154,16 @@ describe("the built ci entry", () => {
   it("imports by name through the exports map and answers", () => {
     const out = runInConsumer(
       `const m = await import("@nextlyhq/telemetry/ci");
-       console.log(JSON.stringify({ keys: Object.keys(m),
-         ci: m.detectIsCi({ CI: "1" }), local: m.detectIsCi({}) }));`
+       console.log(JSON.stringify({ keys: Object.keys(m).sort(),
+         ci: m.detectIsCi({ CI: "1" }), local: m.detectIsCi({}),
+         testRun: m.siteTestRun({ VITEST: "true" }), site: m.siteTestRun({}) }));`
     );
     expect(JSON.parse(out)).toEqual({
-      keys: ["detectIsCi"],
+      keys: ["detectIsCi", "siteTestRun"],
       ci: true,
       local: false,
+      testRun: "test-runner",
+      site: null,
     });
   });
 

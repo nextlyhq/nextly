@@ -98,8 +98,8 @@ const PROPERTY_WORDS = {
   arch: "The processor type.",
   package_manager: "The package manager the tool was run with.",
   node_major: "The Node.js major version.",
-  "site.role":
-    "What the site is: a local copy, a preview, staging or production.",
+  "site.environment":
+    "The site's environment, as its own environment rule gives it: local, staging (a host's preview deployments included) or production.",
   "command_run.environment":
     "The environment of the site whose database the command used, as that site's own rule gives it, or `none` for a command that used no database.",
   from: "The page the install command was copied from, given by `--from`: `other` for a label not on this list, `none` when there was no label.",
@@ -116,7 +116,7 @@ const PROPERTY_WORDS = {
   duration_ms: "How long it took, in milliseconds.",
   step: "The step it stopped at.",
   "install_failed.error_code":
-    "Why it failed, as a fixed code: `cancelled` when it was cancelled.",
+    "Why it failed, as a fixed code: `cancelled` when it was cancelled, `answers_missing` when there was no terminal to ask on and answers it needed were not given.",
   command:
     "The command's name, such as `schema pull`, or as typed for a command not renamed yet, such as `migrate:status`. A command made from your schema is sent by its general shape, such as `content create`; a plugin's command by the package name for Nextly's own plugins and as `plugin command` for any other; a mistyped command as `unknown`.",
   alias: "Whether the command was called by an older name or an alias.",

@@ -32,6 +32,7 @@ import { storedInstant } from "../auth/api-key-expiry-notice";
 import { enqueueInTransaction } from "../jobs/jobs-repository";
 import { webhookDisabledAlerts } from "../notices/webhook-disabled-notice";
 
+import { storedUrlPrefix } from "./address";
 import type { DeliverTx } from "./deliver";
 import { webhookHost, type DeliveryProblem } from "./delivery-failed-notice";
 import {
@@ -90,7 +91,9 @@ function configuredEventsRetention(): number | false {
 /** The endpoint's row, as the run reads it under its lock. */
 interface RunRow {
   name: string;
+  /** Read only for a row written before sealing (`storedUrlPrefix`). */
   url: string;
+  urlPrefix: string | null;
   /** Stored as an integer on SQLite. */
   enabled: unknown;
   deletedAt: unknown;
@@ -104,7 +107,8 @@ interface RunRow {
 export interface EndpointSwitchedOff {
   webhookId: string;
   name: string;
-  url: string;
+  /** The address's scheme, host and start of path; never the address. */
+  urlPrefix: string;
   /** When it was switched off: the time of the failure that met the rule. */
   at: Date;
   /** Why, in plain words: the last delivery's error. */
@@ -194,6 +198,8 @@ export function switchOffReason(failure: FinalFailure): string {
       return "The webhook has no signing secret";
     case "unreadable-signing-secret":
       return "The webhook's signing secret could not be read";
+    case "unreadable-address":
+      return "The webhook's address could not be read on this server";
     default:
       return CONNECTION_WORDS[failure.connection ?? "other"];
   }
@@ -243,6 +249,7 @@ export async function recordFailureForGood(
     columns: [
       "name",
       "url",
+      "urlPrefix",
       "enabled",
       "deletedAt",
       "failureCount",
@@ -295,7 +302,7 @@ export async function recordFailureForGood(
   const switchedOff: EndpointSwitchedOff = {
     webhookId,
     name: row.name,
-    url: row.url,
+    urlPrefix: storedUrlPrefix(row),
     at,
     reason,
     failures: run.count,
@@ -306,7 +313,7 @@ export async function recordFailureForGood(
   const input: SwitchedOffEmailJobInput = {
     webhookId,
     name: row.name,
-    host: webhookHost(row.url),
+    host: webhookHost(storedUrlPrefix(row)),
     at: at.toISOString(),
     failingSince: run.since.toISOString(),
     failures: run.count,

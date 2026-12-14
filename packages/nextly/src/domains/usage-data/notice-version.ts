@@ -16,11 +16,21 @@
  */
 
 /**
- * Whether this release sends a site's usage data. Off: no site sends
- * anything yet. The release that starts sending turns it on, in the same
- * change, so the notice and the sending arrive together.
+ * Whether this release sends a site's usage data: its milestones and its
+ * daily summary (`site-sends`). On from the release that starts sending, so
+ * the notice and the sending arrive together; one value for both, so neither
+ * can come without the other.
  */
-const SITE_SENDS_USAGE_DATA: boolean = false;
+const SITE_SENDS_USAGE_DATA: boolean = true;
+
+/**
+ * Whether this release sends a site's usage data, as above.
+ *
+ * @experimental
+ */
+export function siteSendsUsageData(): boolean {
+  return SITE_SENDS_USAGE_DATA;
+}
 
 /**
  * The site notice version in force: the catalog's, while the site sends

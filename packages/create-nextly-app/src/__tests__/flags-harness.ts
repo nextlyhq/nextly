@@ -52,6 +52,14 @@ export interface Run {
   shown: string;
 }
 
+/**
+ * `fs.writeSync` as it was before any run spied on it. Read once, here: a
+ * second run in the same test spies on the method again, and Vitest hands
+ * back the spy already in place, so reading it inside `run` would make the
+ * spy call itself for every write to another descriptor.
+ */
+const REAL_WRITE_SYNC = fs.writeSync;
+
 /** Runs `create-nextly-app <args>`, keeping the two streams apart. */
 export async function run(args: string[], options: CliOptions): Promise<Run> {
   // What was shown and asked starts empty; the answers the test set stay.
@@ -70,13 +78,12 @@ export async function run(args: string[], options: CliOptions): Promise<Run> {
   });
   // The JSON document is written straight to file descriptor 1, so a run
   // that exits at once still writes it whole.
-  const writeSync = fs.writeSync;
   vi.spyOn(fs, "writeSync").mockImplementation(((
     fd: number,
     data: Uint8Array,
     offset?: number | null
   ) => {
-    if (fd !== 1) return Reflect.apply(writeSync, fs, [fd, data, offset]);
+    if (fd !== 1) return Reflect.apply(REAL_WRITE_SYNC, fs, [fd, data, offset]);
     out.push(
       Buffer.from(data)
         .subarray(offset ?? 0)

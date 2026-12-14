@@ -34,7 +34,11 @@ import { isDeepStrictEqual } from "node:util";
 import type { DatabaseAddressInput } from "../../shared/lib/database-place";
 import type { Logger } from "../../shared/types";
 
-import { safetyDefaultsFor, type SafetyDefaults } from "./defaults";
+import {
+  safetyDefaultsFor,
+  type SafetyDefaultOverrides,
+  type SafetyDefaults,
+} from "./defaults";
 import {
   SITE_ENVIRONMENTS,
   type EnvironmentSource,
@@ -87,7 +91,10 @@ export interface SiteEnvironmentState {
   readonly heldReason: HeldReason | null;
   /** The host's identity for this deploy's project, where the host gives one. */
   readonly hostProject: HostProject | null;
-  /** The environment's safety defaults. */
+  /**
+   * The environment's safety defaults, with the changes the site's config
+   * makes to them (`admin.environment.defaults`).
+   */
   readonly defaults: Readonly<SafetyDefaults>;
   /** Whether this decision wrote the database's first stamp. */
   readonly stampedNow: boolean;
@@ -113,6 +120,11 @@ export interface SiteEnvironmentInputs {
   /** The fingerprint of the database this decision reads (`databaseFingerprint`). */
   databaseFingerprint: () => Promise<string | null>;
   now: () => Date;
+  /**
+   * The site config's changes to the environments' safety defaults
+   * (`admin.environment.defaults`), merged into the answer's defaults.
+   */
+  defaultOverrides?: SafetyDefaultOverrides;
 }
 
 /** Why a site with this decision, stored record and project starts held, or null. */
@@ -218,7 +230,7 @@ export async function decideSiteEnvironment(
     held: heldReason !== null,
     heldReason,
     hostProject,
-    defaults: safetyDefaultsFor(decision.environment),
+    defaults: safetyDefaultsFor(decision.environment, inputs.defaultOverrides),
     stampedNow,
   });
 }

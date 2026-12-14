@@ -90,9 +90,10 @@ A site starts **held** when:
   deployed to a second Vercel project;
 - `NEXTLY_ENV` isn't an environment.
 
-The stamp is never changed by a held start. For now, a held start is named in the start-up log;
-keeping a held site's email, webhooks and other sends waiting, and the admin's banner, come in a
-later release. The log names the stamp and this start's environment:
+The stamp is never changed by a held start. A held site keeps its email and webhook deliveries
+waiting, unsent, and every admin page shows a banner saying why: see
+[Held mode](/docs/environments/held-mode). The start-up log names the stamp and this start's
+environment:
 
 ```text
 This database is stamped production; this start says local. The stamp is unchanged. The site started held.
@@ -141,5 +142,6 @@ The types are `PluginSiteView`, `PluginSiteReading` and `SiteEnvironment` from
 
 ## Next
 
+- [Held mode](/docs/environments/held-mode): what a held site keeps waiting, and what ends it.
 - [Safety defaults](/docs/environments/safety-defaults): what each environment does with email,
   webhooks and search.

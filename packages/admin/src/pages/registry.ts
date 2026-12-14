@@ -180,6 +180,9 @@ const WorkflowDetailPage = lazyRoute(
 const LanguagesPage = lazyRoute(
   () => import("./dashboard/settings/languages/index")
 );
+const EnvironmentsPage = lazyRoute(
+  () => import("./dashboard/settings/environments/index")
+);
 const SingleAPIPlaygroundPage = lazyRoute(
   () => import("./dashboard/singles/[slug]/api")
 );
@@ -203,6 +206,9 @@ const CreateUserPage = lazyRoute(() => import("./dashboard/users/create"));
 const EditUserPage = lazyRoute(() => import("./dashboard/users/edit"));
 const UserFieldsPage = lazyRoute(
   () => import("./dashboard/users/fields/index")
+);
+const SchemaChangesPage = lazyRoute(
+  () => import("./dashboard/schema-changes/index")
 );
 const DashboardUsersPage = lazyRoute(() => import("./dashboard/users/index"));
 
@@ -677,6 +683,16 @@ export const routeConfig: Record<string, RouteConfig> = {
     requiresBuilder: true,
     section: builderSection("collections"),
   },
+  // The schema journal's page, linked at the end of the Builders panel. Only
+  // where the builder runs; its page opens for super admins alone, as the
+  // journal's read answers only them.
+  [ROUTES.BUILDER_SCHEMA_CHANGES]: {
+    component: SchemaChangesPage,
+    screenName: "Schema changes",
+    type: "private",
+    requiresBuilder: true,
+    section: builderSection("collections"),
+  },
 
   // Settings routes
   // Any grant that reaches SOMETHING in the panel may open the panel's own URL.
@@ -888,6 +904,15 @@ export const routeConfig: Record<string, RouteConfig> = {
     screenName: settingsScreen(ROUTES.SETTINGS_WORKFLOWS),
     type: "private",
     requiredPermission: [...WORKFLOW_SETTINGS_READ],
+    section: overridableBy("settings"),
+  },
+  // Read by whoever may read settings, as its route is; what each reader may
+  // change is decided on the page.
+  [ROUTES.SETTINGS_ENVIRONMENTS]: {
+    component: EnvironmentsPage,
+    screenName: settingsScreen(ROUTES.SETTINGS_ENVIRONMENTS),
+    type: "private",
+    requiredPermission: READ_SETTINGS,
     section: overridableBy("settings"),
   },
   // Read by whoever may read settings, as the languages route is; changing
