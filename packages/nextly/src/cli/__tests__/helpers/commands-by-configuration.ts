@@ -43,6 +43,8 @@ export const READ_ENTITIES: ReadonlyArray<readonly string[]> = [
  * on with the defaults where there is none.
  */
 export const LOAD_CONFIGURATION: ReadonlyArray<readonly string[]> = [
+  ["commands"],
+  ["info"],
   ["generate:manifest"],
   ["migrate:field-groups"],
   ["users:clear-plaintext-passwords"],
