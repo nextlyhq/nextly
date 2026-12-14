@@ -19,7 +19,6 @@ import {
   MenuEntries,
   PluginMenuItems,
 } from "@admin/components/features/dashboard/PluginMenuItems";
-import type { ActiveNavSection } from "@admin/constants/nav-sections";
 import { useBranding } from "@admin/context/providers/BrandingProvider";
 import { usePluginPanelCounts } from "@admin/hooks/queries/usePluginPanelCounts";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
@@ -40,7 +39,7 @@ import { SidebarMenu } from "./index";
 
 interface StandalonePanelItemsProps {
   /** The panel showing: `standalone-<slug>`. */
-  section: ActiveNavSection;
+  section: `standalone-${string}`;
   isActive: (href?: string) => boolean;
 }
 
@@ -61,7 +60,7 @@ export function StandalonePanelItems({
 /** The plugin whose standalone panel `section` is. */
 function panelPlugin(
   plugins: readonly PluginMetadata[] | undefined,
-  section: ActiveNavSection
+  section: `standalone-${string}`
 ): PluginMetadata | undefined {
   return (plugins ?? []).find(
     plugin => standaloneEntryId(pluginSlug(plugin.name)) === section
@@ -94,7 +93,7 @@ function DeclaredPanelItems({
   isActive,
 }: {
   plugin: PluginMetadata;
-  section: ActiveNavSection;
+  section: `standalone-${string}`;
   isActive: (href?: string) => boolean;
 }): JSX.Element | null {
   const { hasPermission } = useCurrentUserPermissions();
