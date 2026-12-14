@@ -102,14 +102,6 @@ overrides:
   "@lezer/highlight": "1.2.3"
   "rollup": "^4.59.0"
   "yaml": "^2.8.3"
-  # 3.22.1 is the first past GHSA-7589-6fvf-x4pw, a ReDoS in
-  # Schema.TemplateLiteral, for the copy uploadthing pins at 3.17.7. Held to
-  # 3.x, the line uploadthing is written against.
-  "effect": "^3.22.5"
-  # 0.97.1 is the first past GHSA-chp3-j5qr-2vfr, a cookie attribute injection
-  # in makeCookie(), for the copy uploadthing pins at 0.90.3. Each 0.97
-  # release peers on an effect 3.22.x, which the floor above meets.
-  "@effect/platform": "^0.97.1"
   # 5.0.12 is the first past GHSA-qhr7-859c-m2p7, GHSA-6j4f-fj2g-mc7p and
   # GHSA-q2hr-2g5m-vwhr, each a denial of service on crafted patterns.
   "brace-expansion": "^5.0.12"
