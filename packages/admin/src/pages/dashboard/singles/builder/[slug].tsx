@@ -317,12 +317,17 @@ export default function SingleBuilderEditPage({
       await mirrorSchemaFile(
         () =>
           schemaFileApi.writeSingle(
-            singleEntityFromSettings(slug, settings, fieldDefinitions)
+            singleEntityFromSettings(
+              slug,
+              settings,
+              fieldDefinitions,
+              single?.admin
+            )
           ),
         "Single applied to the database"
       );
     },
-    [slug, settings, pinFields, afterApply]
+    [slug, settings, pinFields, afterApply, single]
   );
 
   // No-schema-change path: persist labels/settings only.
@@ -352,7 +357,12 @@ export default function SingleBuilderEditPage({
             void mirrorSchemaFile(
               () =>
                 schemaFileApi.writeSingle(
-                  singleEntityFromSettings(slug, settings, fieldDefinitions)
+                  singleEntityFromSettings(
+                    slug,
+                    settings,
+                    fieldDefinitions,
+                    single?.admin
+                  )
                 ),
               "Single updated"
             );
@@ -375,6 +385,7 @@ export default function SingleBuilderEditPage({
       pinSettings,
       groupsFirst,
       pending.settingChanges,
+      single,
     ]
   );
 

@@ -353,12 +353,17 @@ export default function CollectionBuilderEditPage({
       await mirrorSchemaFile(
         () =>
           schemaFileApi.writeCollection(
-            collectionEntityFromSettings(slug, settings, fieldDefinitions)
+            collectionEntityFromSettings(
+              slug,
+              settings,
+              fieldDefinitions,
+              collection?.admin
+            )
           ),
         "Schema applied to the database"
       );
     },
-    [slug, settings, pinFields, afterApply]
+    [slug, settings, pinFields, afterApply, collection]
   );
 
   // Save settings and labels (no schema changes path). Stored hooks are not
@@ -393,7 +398,12 @@ export default function CollectionBuilderEditPage({
             void mirrorSchemaFile(
               () =>
                 schemaFileApi.writeCollection(
-                  collectionEntityFromSettings(slug, settings, fieldDefinitions)
+                  collectionEntityFromSettings(
+                    slug,
+                    settings,
+                    fieldDefinitions,
+                    collection?.admin
+                  )
                 ),
               "Collection updated"
             );
@@ -416,6 +426,7 @@ export default function CollectionBuilderEditPage({
       pinSettings,
       groupsFirst,
       pending.settingChanges,
+      collection,
     ]
   );
 

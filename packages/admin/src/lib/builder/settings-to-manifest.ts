@@ -83,9 +83,8 @@ const CARRIED_BY_THE_MANIFEST: {
   // instead, so projecting them here would invent a key the schema rejects.
   icon: [],
   category: [],
-  // The Content menu group, as `admin.group`: the definition file's mirror
-  // replaces the entity it writes, so a group left out here would be erased
-  // from the file the save had just written.
+  // The Content menu group, as `admin.group`, in the whole admin block the
+  // entity projections build (`wholeAdminBlock`).
   group: ENTRY_KINDS,
 
   singularName: EVERY_KIND,
@@ -178,28 +177,67 @@ export function manifestSettingsFrom(
   };
 }
 
+/** The presentation settings an admin block keeps from what is stored, besides its icon and group. */
+const KEPT_ADMIN_KEYS = [
+  "useAsTitle",
+  "defaultColumns",
+  "hidden",
+  "order",
+] as const;
+
+/**
+ * The definition's whole admin block for a collection or Single: the stored
+ * presentation settings, the icon and Content menu group the settings hold,
+ * and no older `sidebarGroup`. Wherever the definition is replayed the block
+ * replaces the stored one, so a partial block would erase the rest (a hidden
+ * collection shown again), and a block left out could not clear a group.
+ */
+function wholeAdminBlock(
+  settings: BuilderSettingsValues,
+  stored: object | null | undefined
+): NonNullable<ManifestEntity["admin"]> {
+  const kept: Record<string, unknown> = {};
+  for (const key of KEPT_ADMIN_KEYS) {
+    const value = (stored as Record<string, unknown> | null | undefined)?.[key];
+    if (value !== undefined) kept[key] = value;
+  }
+  return {
+    ...(kept as NonNullable<ManifestEntity["admin"]>),
+    icon: settings.icon,
+    ...(settings.group ? { group: settings.group } : {}),
+  };
+}
+
 export function collectionEntityFromSettings(
   slug: string,
   settings: BuilderSettingsValues,
-  fields: BuilderFieldInput[]
+  fields: BuilderFieldInput[],
+  /** The saved collection's admin block, where it is saved already. */
+  storedAdmin?: object | null
 ): ManifestEntity {
-  return collectionToManifestEntity({
+  const entity = collectionToManifestEntity({
     slug,
     settings: manifestSettingsFrom(settings, "collection"),
     fields,
   });
+  entity.admin = wholeAdminBlock(settings, storedAdmin);
+  return entity;
 }
 
 export function singleEntityFromSettings(
   slug: string,
   settings: BuilderSettingsValues,
-  fields: BuilderFieldInput[]
+  fields: BuilderFieldInput[],
+  /** The saved Single's admin block, where it is saved already. */
+  storedAdmin?: object | null
 ): ManifestEntity {
-  return singleToManifestEntity({
+  const entity = singleToManifestEntity({
     slug,
     settings: manifestSettingsFrom(settings, "single"),
     fields,
   });
+  entity.admin = wholeAdminBlock(settings, storedAdmin);
+  return entity;
 }
 
 /**

@@ -166,6 +166,12 @@ describe("a Builder collection's Content menu group on its page", () => {
     );
     const mirrored = vi.mocked(schemaFileApi.writeCollection).mock
       .calls[0]?.[0] as { admin?: Record<string, unknown> };
-    expect(mirrored.admin).toMatchObject({ group: "Online Shop" });
+    // The whole admin block, so wherever the definition is replayed the
+    // collection stays hidden, keeps its icon, and loses the older alias.
+    expect(mirrored.admin).toEqual({
+      hidden: true,
+      icon: "Box",
+      group: "Online Shop",
+    });
   });
 });

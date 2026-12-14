@@ -99,4 +99,41 @@ describe("the Content menu group a Builder save sends", () => {
       collectionEntityFromSettings("products", LOADED, []).admin ?? {}
     ).not.toHaveProperty("group");
   });
+
+  // The mirror's admin block replaces the stored one wherever the definition
+  // is replayed, so it carries the entity's whole presentation: a partial
+  // block would erase the rest, and a missing one could not clear a group.
+  const STORED = {
+    icon: "Package",
+    hidden: true,
+    order: 3,
+    useAsTitle: "name",
+    sidebarGroup: "shop",
+  };
+
+  it("mirrors the whole admin block with the group, dropping sidebarGroup", () => {
+    const chosen = { ...LOADED, group: "Shop" };
+    for (const entity of [
+      collectionEntityFromSettings("products", chosen, [], STORED),
+      singleEntityFromSettings("products", chosen, [], STORED),
+    ]) {
+      expect(entity.admin).toEqual({
+        icon: "Box",
+        hidden: true,
+        order: 3,
+        useAsTitle: "name",
+        group: "Shop",
+      });
+    }
+  });
+
+  it("mirrors a cleared group as an admin block without one", () => {
+    const stored = { icon: "Box", group: "Shop" };
+    expect(
+      collectionEntityFromSettings("products", LOADED, [], stored).admin
+    ).toEqual({ icon: "Box" });
+    expect(
+      singleEntityFromSettings("products", LOADED, [], stored).admin
+    ).toEqual({ icon: "Box" });
+  });
 });

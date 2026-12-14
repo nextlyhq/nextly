@@ -163,7 +163,14 @@ export interface ManifestEntity {
    * description cannot propagate through a migration.
    */
   description?: string;
-  admin?: { useAsTitle?: string; defaultColumns?: string[]; group?: string };
+  admin?: {
+    useAsTitle?: string;
+    defaultColumns?: string[];
+    group?: string;
+    icon?: string;
+    hidden?: boolean;
+    order?: number;
+  };
   status?: boolean;
   /** i18n: collection has translatable fields. */
   localized?: boolean;
