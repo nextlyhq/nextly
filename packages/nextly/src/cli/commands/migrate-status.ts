@@ -95,6 +95,7 @@ import {
   migrationInProgress,
   migrationLockUnreadable,
 } from "../errors/areas/migrations";
+import { pluginNotListedForCheck } from "../errors/areas/plugins";
 import type { CommandContext } from "../program";
 import {
   cameAfterConnecting,
@@ -425,6 +426,23 @@ export async function runMigrateStatus(
     });
     const appliedMigrations = ledger.applied;
     logger.debug(`${appliedMigrations.length} migration(s) in database`);
+    // A `--plugin` name the configuration does not list and the ledger has no row of leaves the
+    // check nothing to compare, so a misspelt name would read as in step: it cannot tell (1). One
+    // the configuration no longer lists but the ledger still records is judged from those rows.
+    if (
+      options.check === true &&
+      options.plugin !== undefined &&
+      configuredPlugin(configResult.config.plugins ?? [], options.plugin) ===
+        undefined &&
+      appliedMigrations.length === 0
+    ) {
+      endWithError(
+        options,
+        logger,
+        `Plugin "${options.plugin}" is not among the plugins the configuration lists, and this database records no migration of it.`,
+        pluginNotListedForCheck(options.plugin)
+      );
+    }
 
     const migrationStatuses = buildMigrationStatuses(
       migrationFiles,
@@ -1119,7 +1137,7 @@ export function pluginModuleEntries(
   plugins: readonly PluginDefinition[],
   plugin: string
 ): MigrationEntry[] {
-  const definition = plugins.find(p => p.name === plugin);
+  const definition = configuredPlugin(plugins, plugin);
   return orderedMigrations(
     definition?.contributes?.schema?.migrations ?? []
   ).map(module => ({
@@ -1127,6 +1145,14 @@ export function pluginModuleEntries(
     checksum: migrationChecksum(module),
     transaction: module.transaction !== false,
   }));
+}
+
+/** The plugin the configuration lists under `name` (`--plugin <name>`), if it lists one. */
+function configuredPlugin(
+  plugins: readonly PluginDefinition[],
+  name: string
+): PluginDefinition | undefined {
+  return plugins.find(p => p.name === name);
 }
 
 /** An applied record whose file the folder lacks: removed on purpose when recorded so, else missing. */
