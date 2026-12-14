@@ -77,8 +77,8 @@ import type {
   MigrationErrorJson,
   MigrationRecordStatus,
 } from "../../schemas/dynamic-collections/types";
+import type { CommandContext } from "../context";
 import { databaseEnvError, exitWithError, exitWithJsonError } from "../errors";
-import type { CommandContext } from "../program";
 import {
   cameAfterConnecting,
   createCliAdapter,

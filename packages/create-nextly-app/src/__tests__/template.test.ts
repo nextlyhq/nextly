@@ -593,6 +593,8 @@ describe("copyTemplate", () => {
       projectType: "blank",
       targetDir: "/test/my-app",
       database: sqliteDatabase,
+      // pnpm, the only manager the file is written for.
+      packageManager: "pnpm",
     });
 
     const writeCall = mockWriteFile.mock.calls.find(

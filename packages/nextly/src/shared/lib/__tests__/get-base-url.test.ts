@@ -158,14 +158,17 @@ describe("currentSiteOrigin", () => {
 
   it("ignores a forwarded host where the proxy is not trusted", () => {
     vi.stubEnv("NODE_ENV", "development");
-    const forwarded = new Request("http://internal:3000/admin/api/collections", {
-      method: "POST",
-      headers: {
-        host: "127.0.0.1:3001",
-        "x-forwarded-host": "evil.com",
-        "x-forwarded-proto": "https",
-      },
-    });
+    const forwarded = new Request(
+      "http://internal:3000/admin/api/collections",
+      {
+        method: "POST",
+        headers: {
+          host: "127.0.0.1:3001",
+          "x-forwarded-host": "evil.com",
+          "x-forwarded-proto": "https",
+        },
+      }
+    );
     expect(runWithRequestScope(forwarded, () => currentSiteOrigin())).toBe(
       "http://127.0.0.1:3001"
     );
