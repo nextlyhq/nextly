@@ -195,10 +195,11 @@ export interface SavedEntityState {
 
 /**
  * The definition's whole admin block for a collection or Single: the stored
- * presentation settings, the icon and Content menu group the settings hold,
- * and the older `sidebarGroup` only where the save left the group alone (its
- * name could not be read, so the field opened empty). Wherever the
- * definition is replayed the block replaces the stored one, so a partial
+ * presentation settings and the icon the settings hold, with the Content menu
+ * group the settings hold where there is one (replacing the older
+ * `sidebarGroup`), none where the save cleared it, and the stored `group` and
+ * `sidebarGroup` as they were where the save left the group alone. Wherever
+ * the definition is replayed the block replaces the stored one, so a partial
  * block would erase the rest (a hidden collection shown again), and a block
  * left out could not clear a group.
  */
@@ -213,13 +214,16 @@ function wholeAdminBlock(
   }
   const groupChanged =
     saved?.changes.some(change => change.key === "group") ?? false;
-  if (!settings.group && !groupChanged && stored.sidebarGroup !== undefined) {
-    kept.sidebarGroup = stored.sidebarGroup;
+  if (settings.group) {
+    kept.group = settings.group;
+  } else if (!groupChanged) {
+    for (const key of ["group", "sidebarGroup"] as const) {
+      if (stored[key] !== undefined) kept[key] = stored[key];
+    }
   }
   return {
     ...(kept as NonNullable<ManifestEntity["admin"]>),
     icon: settings.icon,
-    ...(settings.group ? { group: settings.group } : {}),
   };
 }
 

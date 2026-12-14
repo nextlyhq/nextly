@@ -26,10 +26,7 @@ import {
   type ActiveOverlay,
   type BuilderSettingsValues,
 } from "@admin/components/features/schema-builder";
-import {
-  needsMenuForGroup,
-  savedContentMenuGroup,
-} from "@admin/components/features/schema-builder/builder-settings-modal/ContentMenuGroupField";
+import { savedContentMenuGroup } from "@admin/components/features/schema-builder/builder-settings-modal/ContentMenuGroupField";
 import {
   keepsDrafts,
   namedWorkflowOf,
@@ -117,7 +114,7 @@ function singleSettings(
     icon: (adminBlock.icon as string | undefined) || "FileText",
     // The Content menu group as the menu shows it, an older `sidebarGroup`
     // included, so a save writes back the group it showed.
-    group: savedContentMenuGroup(adminBlock, single.slug, menu),
+    group: savedContentMenuGroup(single.slug, menu),
     // The Draft/Published flag; false for Singles written before the column
     // existed. `admin.order` is deliberately absent: the server still honours
     // it from code-first config, and round-tripping it through this modal
@@ -183,17 +180,12 @@ export default function SingleBuilderEditPage({
   );
   // The tab names the Single being edited once it has arrived.
   useDocumentTitle(single ? singleName(single) : undefined);
-  // A Single grouped by the older `sidebarGroup` opens its settings with the
-  // group the server resolves for its row in the Content menu's answer, so it
-  // waits for that answer (usually read already, by the sidebar). Where the
-  // answer fails, it opens with no group and a save leaves the older setting
-  // as it is.
+  // The settings open with the group the server resolves for the Single's
+  // row in the Content menu's answer, so the page waits for that answer
+  // (usually read already, by the sidebar). Where it fails the settings open
+  // with no group, and a save that leaves it so keeps the grouping as it was.
   const contentMenu = useContentMenuSingles();
-  const groupReadable =
-    !single ||
-    !needsMenuForGroup(single.admin) ||
-    contentMenu.data !== undefined ||
-    contentMenu.isError;
+  const groupReadable = contentMenu.data !== undefined || contentMenu.isError;
   const addressOf = useDocumentAddress();
 
   const builder = useFieldBuilder<FormData>({

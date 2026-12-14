@@ -160,4 +160,17 @@ describe("the Content menu group a Builder save sends", () => {
       singleEntityFromSettings("products", described, [], saved).admin
     ).toEqual({ icon: "Box", sidebarGroup: "shop" });
   });
+
+  // Where the menu can't be read the settings open with no group and a save
+  // sends none, so the definition keeps the grouping it had.
+  it("keeps a stored group a save did not change", () => {
+    const described = { ...LOADED, description: "What the shop sells" };
+    const saved = {
+      admin: { icon: "Box", group: "Shop" },
+      changes: settingChanges(LOADED, described),
+    };
+    expect(
+      collectionEntityFromSettings("products", described, [], saved).admin
+    ).toEqual({ icon: "Box", group: "Shop" });
+  });
 });

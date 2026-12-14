@@ -32,10 +32,7 @@ import {
   type ActiveOverlay,
   type BuilderSettingsValues,
 } from "@admin/components/features/schema-builder";
-import {
-  needsMenuForGroup,
-  savedContentMenuGroup,
-} from "@admin/components/features/schema-builder/builder-settings-modal/ContentMenuGroupField";
+import { savedContentMenuGroup } from "@admin/components/features/schema-builder/builder-settings-modal/ContentMenuGroupField";
 import {
   keepsDrafts,
   namedWorkflowOf,
@@ -141,7 +138,7 @@ function collectionSettings(
     icon: collection.admin?.icon || "Database",
     // The Content menu group as the menu shows it, an older `sidebarGroup`
     // included, so a save writes back the group it showed.
-    group: savedContentMenuGroup(collection.admin, slug ?? "", menu),
+    group: savedContentMenuGroup(slug ?? "", menu),
     // The Draft/Published flag; false for collections written before the
     // column existed. `admin.order` is deliberately absent: the server still
     // honours it from code-first config, and round-tripping it through this
@@ -215,17 +212,12 @@ export default function CollectionBuilderEditPage({
   );
   // The tab names the collection being edited, by the name it is listed under.
   const listedAs = collection ? collectionLabels(collection) : undefined;
-  // A collection grouped by the older `sidebarGroup` opens its settings with the
-  // group the server resolves for its row in the Content menu's answer, so it
-  // waits for that answer (usually read already, by the sidebar). Where the
-  // answer fails, it opens with no group and a save leaves the older setting
-  // as it is.
+  // The settings open with the group the server resolves for the collection's
+  // row in the Content menu's answer, so the page waits for that answer
+  // (usually read already, by the sidebar). Where it fails the settings open
+  // with no group, and a save that leaves it so keeps the grouping as it was.
   const contentMenu = useContentMenuCollections();
-  const groupReadable =
-    !collection ||
-    !needsMenuForGroup(collection.admin) ||
-    contentMenu.data !== undefined ||
-    contentMenu.isError;
+  const groupReadable = contentMenu.data !== undefined || contentMenu.isError;
   useDocumentTitle(listedAs?.plural || listedAs?.singular);
 
   const builder = useFieldBuilder<FormData>({

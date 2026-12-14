@@ -9,7 +9,6 @@ import { render, screen } from "@admin/__tests__/utils";
 
 import {
   ContentMenuGroupField,
-  needsMenuForGroup,
   savedContentMenuGroup,
 } from "../ContentMenuGroupField";
 
@@ -110,51 +109,24 @@ describe("ContentMenuGroupField", () => {
 });
 
 describe("savedContentMenuGroup", () => {
-  // The menu's rows, each with its group as the server resolves it: a hidden
-  // entity is among them though no heading lists it.
+  // The menu's rows, each with its group as the server resolves it (from
+  // `group`, else an older `sidebarGroup`): a hidden entity is among them
+  // though no heading lists it.
   const rows = [
     { slug: "products", admin: { hidden: true, group: "Online Shop" } },
     { slug: "posts", admin: {} },
   ];
 
-  it("reads `group` as it is written", () => {
-    expect(savedContentMenuGroup({ group: " Blog " }, "products", rows)).toBe(
-      "Blog"
-    );
+  it("reads the group the server resolves for the entity's row, a hidden one's too", () => {
+    expect(savedContentMenuGroup("products", rows)).toBe("Online Shop");
   });
 
-  it("reads an older `sidebarGroup` as the server resolves it, a hidden entity's too", () => {
-    expect(
-      savedContentMenuGroup(
-        { hidden: true, sidebarGroup: "shop" },
-        "products",
-        rows
-      )
-    ).toBe("Online Shop");
+  it("reads no group where the row has none", () => {
+    expect(savedContentMenuGroup("posts", rows)).toBeUndefined();
   });
 
-  it("guesses no name where the menu's row can't be read, so a save leaves it alone", () => {
-    expect(
-      savedContentMenuGroup({ sidebarGroup: "shop" }, "products", undefined)
-    ).toBeUndefined();
-    expect(
-      savedContentMenuGroup({ sidebarGroup: "shop" }, "missing", rows)
-    ).toBeUndefined();
-  });
-
-  it("reads the built-in sections, or nothing, as no group", () => {
-    expect(
-      savedContentMenuGroup({ sidebarGroup: "collections" }, "posts", rows)
-    ).toBeUndefined();
-    expect(savedContentMenuGroup(undefined, "posts", rows)).toBeUndefined();
-  });
-
-  it("needs the menu only for an older `sidebarGroup`", () => {
-    expect(needsMenuForGroup({ sidebarGroup: "shop" })).toBe(true);
-    expect(needsMenuForGroup({ sidebarGroup: "singles" })).toBe(false);
-    expect(needsMenuForGroup({ group: "Blog", sidebarGroup: "shop" })).toBe(
-      false
-    );
-    expect(needsMenuForGroup(undefined)).toBe(false);
+  it("reads no group where the menu's row can't be read", () => {
+    expect(savedContentMenuGroup("products", undefined)).toBeUndefined();
+    expect(savedContentMenuGroup("missing", rows)).toBeUndefined();
   });
 });
