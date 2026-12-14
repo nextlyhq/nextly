@@ -51,8 +51,10 @@ export type CommandKind =
   | "self";
 
 /**
- * Every command, by the words that name it after `nextly`. A group that only leads to other
- * commands is setup: run alone, it prints its help.
+ * Every command registered by hand, by the words that name it after `nextly`. A group that only
+ * leads to other commands is setup: run alone, it prints its help. A command built from the
+ * operation list, and a group the list made for it, is not named here: its kind comes from its
+ * operation's declaration (`operationCommandKind`).
  */
 export const COMMAND_KINDS: Readonly<Record<string, CommandKind>> = {
   add: "setup",
@@ -100,11 +102,6 @@ export const COMMAND_KINDS: Readonly<Record<string, CommandKind>> = {
   prune: "super-admin",
   "repair-columns": "setup",
   "setup-token": "setup",
-  telemetry: "setup",
-  "telemetry disable": "setup",
-  "telemetry enable": "setup",
-  "telemetry reset": "setup",
-  "telemetry status": "setup",
   upgrade: "setup",
   // Makes the first administrator, so it runs before one exists; a group that only leads to it is
   // setup too.

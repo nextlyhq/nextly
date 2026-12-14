@@ -108,6 +108,11 @@ export const OPERATIONS_WITHOUT_PERMISSION: Readonly<
   "migrations.create": "project",
   "plugins.add": "project",
   "schema.pull": "project",
+  // This machine's own usage-data setting: read or changed with no site data reached.
+  "telemetry.disable": "project",
+  "telemetry.enable": "project",
+  "telemetry.reset": "project",
+  "telemetry.status": "project",
   "types.check": "project",
   "types.generate": "project",
   "widgets.new": "project",
@@ -196,9 +201,18 @@ function isObject(value: unknown): value is object {
   return typeof value === "object" && value !== null;
 }
 
-/** Whether `op` declares any rule that raises its level. */
-function raises(op: OperationDefinition): boolean {
-  return Array.isArray(op.raise) && op.raise.some(isObject);
+/**
+ * Whether a run of `op` may change anything: a level above `read`, or a rule that raises its level.
+ * A plain read changes nothing, so it has no plan and no dry run of its own, and the command line
+ * opens its database read-only. The one answer the list's checks and the command line's runner
+ * both read.
+ */
+export function mayWrite(
+  op: Pick<OperationDefinition, "level" | "raise">
+): boolean {
+  return (
+    op.level !== "read" || (Array.isArray(op.raise) && op.raise.some(isObject))
+  );
 }
 
 /** Core, or a plugin with a name: nothing else may register an operation. */
@@ -455,7 +469,7 @@ function ownDataProblems(op: OperationDefinition): string[] {
       "only a plugin's operation may read its own data without a permission"
     );
   }
-  if (op.level !== "read" || raises(op)) {
+  if (mayWrite(op)) {
     problems.push(
       "an operation without a permission for its own data may only read"
     );
@@ -526,7 +540,7 @@ const dryRunProblems: DefinitionCheck = op => {
   }
   // An unknown level is refused on its own; whether it writes is not known.
   if (!RISK_LEVELS.includes(op.level)) return [];
-  const writes = op.level !== "read" || raises(op);
+  const writes = mayWrite(op);
   if (writes && op.permission?.kind !== "project" && !op.dryRun) {
     return ["it writes but offers no dry run"];
   }
@@ -546,7 +560,7 @@ const handlerProblems: DefinitionCheck = op => {
   } else if (
     op.plan === undefined &&
     RISK_LEVELS.includes(op.level) &&
-    (op.level !== "read" || raises(op))
+    mayWrite(op)
   ) {
     problems.push("it may write but has no plan()");
   }

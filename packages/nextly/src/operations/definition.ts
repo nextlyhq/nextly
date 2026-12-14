@@ -449,6 +449,20 @@ export interface OperationDefinition<
     context: OperationRunContext,
     input: SchemaOutput<In>
   ): Promise<SchemaOutput<Out>>;
+  /**
+   * The lines a person reads for a run that is done, made from its result: a table with a count,
+   * a sentence saying what changed. `color` says whether they may carry color; `again` is the
+   * command as typed again (its words, then the options given but `--after`), for a line that
+   * names the next page. Left out, a person reads the result as indented JSON. Never asked under
+   * `--json`, where the result goes into the one document as it is.
+   *
+   * @experimental
+   */
+  text?(
+    this: void,
+    result: SchemaOutput<Out>,
+    style: { readonly color: boolean; readonly again: readonly string[] }
+  ): readonly string[];
 }
 
 /**
