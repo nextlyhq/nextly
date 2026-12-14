@@ -84,7 +84,10 @@ function fromPlugin(plugin: PluginDefinition, operations: unknown): unknown {
 
 /**
  * The plugins' operations, as the list is given them: one source for each
- * plugin that is on and lists operations, in the order the plugins are given.
+ * plugin that is on, in the order the plugins are given. A plugin that lists
+ * no operations still has a source, with none, so the nouns of the
+ * collections and Singles it defines stay its own and no other plugin's
+ * operation can take them.
  * A plugin turned off (`enabled: false`) or removed from the configuration
  * adds nothing, so the next start's list holds none of its operations. Reads
  * the declarations alone: nothing is started and no database is opened.
@@ -95,17 +98,14 @@ export function pluginOperationSources(
   plugins: readonly PluginDefinition[]
 ): PluginOperationSource[] {
   return plugins
-    .filter(
-      plugin =>
-        plugin.enabled !== false && plugin.contributes?.operations !== undefined
-    )
+    .filter(plugin => plugin.enabled !== false)
     .map(plugin => ({
       name: plugin.name,
       // The list refuses an entry that is not an operation, and a value
       // that is not a list, naming the plugin.
       operations: fromPlugin(
         plugin,
-        plugin.contributes?.operations
+        plugin.contributes?.operations ?? []
       ) as OperationDefinition[],
       owns: ownershipOf(plugin),
     }));

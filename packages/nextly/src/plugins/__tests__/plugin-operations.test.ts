@@ -178,6 +178,18 @@ describe("the list refuses to start, naming the plugin", () => {
     expect(shared).toEqual([
       `Operation "other.audit" from plugin "@nextly-test/plugin-other": its command "nextly pages audit" leads with "pages", which plugin "${PAGES_PLUGIN}" already uses; a plugin's commands go under a noun of its own`,
     ]);
+
+    // The same when the pages plugin lists no operations at all: leaving
+    // the key out keeps the noun its own, as an empty list does.
+    const { operations: _unlisted, ...noOperations } =
+      pagesPlugin([]).contributes ?? {};
+    const silent = await refusal([
+      { ...pagesPlugin([]), contributes: noOperations },
+      otherPlugin("@nextly-test/plugin-other", [
+        exportWith({ id: "other.audit", command: ["pages", "audit"] }),
+      ]),
+    ]);
+    expect(silent).toEqual(shared);
   });
 
   it.each(["list", "get", "create", "update", "delete", "publish"])(
