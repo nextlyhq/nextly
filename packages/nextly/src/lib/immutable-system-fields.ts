@@ -260,6 +260,43 @@ export function stripImmutableSystemFields(
 }
 
 /**
+ * A copy of `data` holding what a restore writes to that entity's row: every system column it
+ * names, as given, and each declared field that has a column there. Without the columns schema
+ * hooks contributed to the table, any declared field with no column there, and the keys that say
+ * how a person's write is judged (`_rev`, `_overwrite`, `_restoredFrom`), which name no column.
+ *
+ * Only the restore write uses it. A restore puts an entry back exactly as it was, so the id,
+ * dates, author, revision and changer it carries are the values to store, where every other
+ * write decides them itself and strips them from its body ({@link stripImmutableSystemFields}).
+ */
+export function restorableRowOf(
+  data: Record<string, unknown>,
+  entity: WritableEntityKind,
+  /** The SQL table the row is written to. */
+  tableName: string,
+  /** The entity's declared top-level fields. */
+  fields: Iterable<DeclaredField | null | undefined>
+): Record<string, unknown> {
+  const isHidden = hiddenColumnMatcher(tableName);
+  const columnless = columnlessFieldKeys(fields, entity);
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(data)) {
+    if (WRITE_JUDGEMENT_KEYS.has(key) || isHidden(key) || columnless.has(key)) {
+      continue;
+    }
+    out[key] = value;
+  }
+  return out;
+}
+
+/** The keys that say how a person's write is judged: none is a column. */
+const WRITE_JUDGEMENT_KEYS: ReadonlySet<string> = new Set([
+  DOCUMENT_VERSION_KEY,
+  DOCUMENT_OVERWRITE_KEY,
+  DOCUMENT_RESTORED_FROM_KEY,
+]);
+
+/**
  * The keys of `data` an update of that entity stores nowhere: those
  * {@link stripImmutableSystemFields} takes out of its row, except a declared
  * field the update keeps in a table of its own (a field group's, or a

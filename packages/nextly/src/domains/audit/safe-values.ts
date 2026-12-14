@@ -120,6 +120,15 @@ export const SAFE_VALUE_LIST: readonly SafeValueEntry[] = Object.freeze([
     field: "enabled",
     column: { table: "nextly_webhooks", name: "enabled" },
   },
+  // "Send from this staging site": whether a staging site sends the
+  // webhook's deliveries, shown on the webhook's own page.
+  {
+    kind: "switch",
+    trail: "activity",
+    at: "webhooks",
+    field: "sendFromStaging",
+    column: { table: "nextly_webhooks", name: "send_from_staging" },
+  },
   {
     kind: "switch",
     trail: "activity",

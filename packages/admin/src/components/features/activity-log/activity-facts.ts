@@ -462,6 +462,7 @@ const SETTING_LABELS: Readonly<Record<string, string>> = {
   name: "Name",
   applicationName: "Site name",
   enabled: "Enabled",
+  sendFromStaging: "Send from this staging site",
   required: "Required",
   isActive: "Active",
 };

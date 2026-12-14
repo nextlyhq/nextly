@@ -173,6 +173,8 @@ function counted(count: number, one: string, many: string): string {
 const FIELD_WORDS: Readonly<Record<string, string>> = {
   url: "URL",
   eventTypes: "events",
+  // A webhook's staging switch, by the label its page gives it.
+  sendFromStaging: "“Send from this staging site”",
 };
 
 /** A field's name as a sentence lists it: "emailVerified" as "email verified". */
