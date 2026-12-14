@@ -28,7 +28,6 @@ body:
         - "@nextlyhq/adapter-drizzle"
         - "@nextlyhq/storage-s3"
         - "@nextlyhq/storage-vercel-blob"
-        - "@nextlyhq/storage-uploadthing"
         - "@nextlyhq/plugin-form-builder"
         - "create-nextly-app"
         - "Repo tooling / CI / build"

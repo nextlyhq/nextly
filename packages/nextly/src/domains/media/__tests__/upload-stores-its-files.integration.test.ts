@@ -8,8 +8,9 @@
  * moves. On a database from before then, a size defined at that time is
  * still a row in `image_sizes`, which a service that still cut sizes would
  * find and act on, so every case starts on such a database, with one. What each adapter stored is read from the storage itself: a real
- * folder for local disk, and for S3, Vercel Blob and UploadThing a stand-in
- * that stores and names files exactly as those adapters do.
+ * folder for local disk, and for S3, Vercel Blob and a custom storage that
+ * chooses every key itself (`own-keys`) a stand-in that stores and names
+ * files exactly as those adapters do.
  *
  * Run against every dialect the process is configured for: the rows the
  * upload writes, the focus point it saves and the stored sizes it must leave
@@ -93,7 +94,7 @@ function uploadFilesIn(files: string[]): {
 /** Routes the media collection's files to `adapter`. */
 function storeMediaIn(
   adapter: IStorageAdapter,
-  type: "local" | "s3" | "vercel-blob" | "uploadthing"
+  type: "local" | "s3" | "vercel-blob"
 ): void {
   getMediaStorage().registerPlugin({
     name: `upload-test-${type}`,
@@ -185,17 +186,17 @@ describe.each(getConfiguredTestDialects())(
       expect("sizes" in item).toBe(false);
     });
 
-    it.each(["s3", "vercel-blob", "uploadthing"] as const)(
+    it.each(["s3", "vercel-blob", "own-keys"] as const)(
       "stores the original and three thumbnails on %s, each one the record names, and no sizes",
       async scheme => {
         const bucket = new Bucket(scheme);
-        storeMediaIn(bucket, scheme);
+        storeMediaIn(bucket, bucket.pluginType);
 
         const { id } = await upload();
 
-        // UploadThing names every file itself, so the files are matched to
-        // the record by address: each stored file is one the record names,
-        // and the record names four different files.
+        // A storage may name every file itself (`own-keys`), so the files are
+        // matched to the record by address: each stored file is one the record
+        // names, and the record names four different files.
         const row = await storedRow(t, id);
         const recorded = [
           row?.url,
