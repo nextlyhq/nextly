@@ -182,6 +182,21 @@ describe("a page stored before the standard groups", () => {
       .replace(
         `${DIVIDER} { ${DIVIDER_LINE}; margin-block-end: 0; margin-block-start: 0 }`,
         `${DIVIDER} { ${DIVIDER_LINE}; flex-shrink: 1000000; margin-block-end: 0; margin-block-start: 0; width: 100%; --nx-sized-width: 1 }`
+      )
+      // Since the sheet was held, every list draws its bullets or numbers
+      // and every quote its line (the site's text defaults), which a Quote
+      // naming its source draws on its figure and not again inside it.
+      .replace(
+        ".nx-pb-page :where(.nx-bp-core--quote--quotation) { margin-block-end: 0; margin-block-start: 0; margin-inline-end: 0; margin-inline-start: 0 }",
+        ".nx-pb-page :where(.nx-bp-core--quote--quotation) { border-block-end-width: 0; border-block-start-width: 0; border-inline-end-width: 0; border-inline-start-width: 0; margin-block-end: 0; margin-block-start: 0; margin-inline-end: 0; margin-inline-start: 0; padding-inline-start: max(0px, var(--nx-contain-inset, 0px)) }"
+      )
+      .replace(
+        ".nx-pb-page :where(blockquote) { margin-block-end: 0; margin-block-start: 0 }",
+        ".nx-pb-page :where(blockquote) { border-color: var(--site-color-primary); border-style: solid; border-block-end-width: 0; border-block-start-width: 0; border-inline-end-width: 0; border-inline-start-width: 4px; margin-block-end: 0; margin-block-start: 0; margin-inline-end: 0; margin-inline-start: 0; padding-inline-start: max(1.5em, var(--nx-contain-inset, 0px)) }"
+      )
+      .replace(
+        /\.nx-pb-page :where\((ol|ul)\) \{ margin-block-end: 0; margin-block-start: 0 \}/g,
+        ".nx-pb-page :where($1) { list-style-type: revert; margin-block-end: 0; margin-block-start: 0; padding-inline-start: max(2.5em, var(--nx-contain-inset, 0px)) }"
       );
     // Each rewritten rule is in the old sheet exactly once, so the rewrite
     // reaches the one rule it means and none goes missing.
