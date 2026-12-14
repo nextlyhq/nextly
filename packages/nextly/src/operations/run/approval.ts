@@ -40,8 +40,6 @@ export interface ApprovalQuestion {
   readonly caller: "person" | "deployment" | "none";
   /** This run's level: the declared one, raised by its input and target. */
   readonly level: RiskLevel;
-  /** Whether "Always allow" may cover this run. */
-  readonly alwaysAllow: boolean;
   readonly effects: OperationEffects;
   readonly triggers: readonly OperationTrigger[];
   /** The plan's ID, or null for a read that has no plan. */

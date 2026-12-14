@@ -172,15 +172,6 @@ function quoted(value: unknown): string {
 }
 
 /**
- * Whether an "Always allow" mark is one the list reads as declared: left out,
- * or `false`. Anything else (`"false"`, `true`) would be read as allowing it,
- * which is not what a declarer who wrote it meant to say.
- */
-function isAbsentOrFalse(value: unknown): boolean {
-  return value === undefined || value === false;
-}
-
-/**
  * Whether `name` is spelled as a stored permission: an action, a hyphen,
  * then the slug it acts on, in the one shape a slug takes, no longer than the
  * column that stores it. A spelling such as `posts:read` matches no stored
@@ -291,21 +282,11 @@ const schemaProblems: DefinitionCheck = op =>
     })
     .map(name => `its ${name} schema is not a Standard Schema`);
 
-/** Its level, and where it refuses "Always allow". */
+/** Its level: one of the known levels. */
 const levelProblems: DefinitionCheck = op => {
   if (!RISK_LEVELS.includes(op.level)) {
     return [
       `its level ${quoted(op.level)} is not one of ${RISK_LEVELS.join(", ")}`,
-    ];
-  }
-  if (!isAbsentOrFalse(op.alwaysAllow)) {
-    return [
-      `its "Always allow" mark is ${quoted(op.alwaysAllow)}; it may only be false, or left out`,
-    ];
-  }
-  if (op.alwaysAllow === false && op.level !== "critical") {
-    return [
-      `it refuses "Always allow" but its level is ${op.level}, not critical`,
     ];
   }
   return [];
@@ -313,7 +294,7 @@ const levelProblems: DefinitionCheck = op => {
 
 /** A raise rule as plain JavaScript may hand it over: any value in any field. */
 type UncheckedRule = Readonly<
-  Partial<Record<"when" | "level" | "alwaysAllow" | "applies", unknown>>
+  Partial<Record<"when" | "level" | "applies", unknown>>
 >;
 
 function isRiskLevel(value: unknown): value is RiskLevel {
@@ -334,16 +315,6 @@ function raiseLevelProblems(
   if (isRiskLevel(op.level) && levelRank(rule.level) < levelRank(op.level)) {
     return [
       `its raise rule "${when}" would lower the level from ${op.level} to ${rule.level}; an input may only raise it`,
-    ];
-  }
-  if (!isAbsentOrFalse(rule.alwaysAllow)) {
-    return [
-      `its raise rule "${when}" has the "Always allow" mark ${quoted(rule.alwaysAllow)}; it may only be false, or left out`,
-    ];
-  }
-  if (rule.alwaysAllow === false && rule.level !== "critical") {
-    return [
-      `its raise rule "${when}" refuses "Always allow" at ${rule.level}, not critical`,
     ];
   }
   return [];
