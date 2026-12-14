@@ -42,6 +42,16 @@ const RICH_TEXT_BUTTONS = [
   "Quote",
 ];
 
+/**
+ * The full editor's buttons: the canvas's, with "Clear formatting" after
+ * Link, which the admin's editor offers there.
+ */
+const FULL_EDITOR_BUTTONS = [
+  ...RICH_TEXT_BUTTONS.slice(0, 3),
+  "Clear formatting",
+  ...RICH_TEXT_BUTTONS.slice(3),
+];
+
 const words = (text: string) => ({
   type: "text",
   text,
@@ -322,7 +332,7 @@ test.describe("a Rich text in the panel", () => {
       await buttonNames(
         dialog.getByRole("toolbar", { name: "Text formatting" })
       )
-    ).toEqual(RICH_TEXT_BUTTONS);
+    ).toEqual(FULL_EDITOR_BUTTONS);
     await dialog.getByRole("button", { name: "Heading 2" }).click();
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await expect(dialog).toBeHidden();
