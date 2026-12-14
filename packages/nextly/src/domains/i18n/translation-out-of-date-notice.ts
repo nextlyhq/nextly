@@ -83,6 +83,12 @@ const translationNoticeData = z.object({
    */
   behind: z.string().min(1),
   /**
+   * What the item last told the person their text is behind, by path: each source value as it
+   * stood then (its fingerprint and write time), or null where the source held none. A later change
+   * is news only where it differs from this; values brought up to date since simply drop out.
+   */
+  announced: z.record(z.string(), z.string().nullable()).optional(),
+  /**
    * The document's title in the changed language as the reader may read it, filled in when the
    * item is shown to them; never stored, so no title outlives what they may read.
    */

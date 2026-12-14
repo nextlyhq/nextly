@@ -864,6 +864,47 @@ export class NoticesService {
   }
 
   /**
+   * What each of these notices holds as recorded, in the order given: for a
+   * writer whose repeat depends on what the standing notice already told the
+   * person. `null` for one not recorded; `{ data: null }` for one recorded
+   * whose snapshot no longer reads as the kind's. Asked of the identity
+   * `record` writes, as {@link recorded} asks it, in one read through that
+   * identity's unique index. None are, while the table does not exist yet.
+   *
+   * @experimental
+   */
+  async recordedData<TData>(
+    kind: NoticeKind<TData>,
+    notices: readonly Pick<
+      RecordNoticeInput<TData>,
+      "userId" | "subjectId" | "occurrence"
+    >[]
+  ): Promise<Array<{ data: TData | null } | null>> {
+    if (notices.length === 0 || !(await this.tablePresent())) {
+      return notices.map(() => null);
+    }
+    const keys = notices.map(notice => identityOf(kind, notice));
+    const rows = await this.deps.db.select<{
+      dedupeKey: string;
+      data: unknown;
+    }>(NOTICES_TABLE, {
+      columns: ["dedupeKey", "data"],
+      where: {
+        and: [{ column: "dedupeKey", op: "IN", value: [...new Set(keys)] }],
+      },
+    });
+    const stored = new Map(rows.map(row => [row.dedupeKey, row.data]));
+    return keys.map(key => {
+      if (!stored.has(key)) return null;
+      const raw = stored.get(key);
+      const parsed = kind.data.safeParse(
+        typeof raw === "string" ? storedObject(raw) : raw
+      );
+      return { data: parsed.success ? parsed.data : null };
+    });
+  }
+
+  /**
    * One notice by its id, as stored, or `null` when there is none: for the
    * follow-up work of the feature that wrote it, such as the email that copies
    * it. Not a person's read — `find` is — so neither the person nor the kind's

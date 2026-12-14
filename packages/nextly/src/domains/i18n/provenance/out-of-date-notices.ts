@@ -54,11 +54,6 @@ export interface TranslationChange {
   locale: string;
   changedBy?: RequestActor;
   /**
-   * The paths whose value the change wrote anew (a held draft's going live included): a person
-   * already told is told again only of a change to a value their text is behind.
-   */
-  changedPaths?: readonly string[];
-  /**
    * A review that marked a translation right: it changed no value, so it tells nobody, and only
    * marks read what it brought up to date.
    */
@@ -248,25 +243,58 @@ async function sourceValuesOf(
 }
 
 /**
- * A digest of the source values one person's translation is behind: the changed language's live
- * values of `paths`, each with when it was written. A save that leaves a value as it was keeps its
- * record, so it gives the same digest and changes no item. A value written again is a new change,
- * even one back to a text the item was about before (a change undone, then made again): it gives a
- * new digest, and the item comes back unread. A change to a value someone else translated leaves
- * this person's digest, and their item, as they were.
+ * What one person's text is behind, as their item tells them: each path's source value now, by its
+ * fingerprint and when it was written, or null where the source holds none any more.
  */
-function behindDigest(
-  change: TranslationChange,
+type Announcement = Record<string, string | null>;
+
+/**
+ * The source values `paths` are behind now, as an item announces them. A save that leaves a value
+ * as it was keeps its record, so it announces the same; a value written again announces anew, even
+ * one back to a text announced before (a change undone, then made again).
+ */
+function announcementOf(
   sources: ReadonlyMap<string, SourceValue>,
   paths: ReadonlySet<string>
+): Announcement {
+  return Object.fromEntries(
+    [...paths].sort().map(path => {
+      const value = sources.get(path);
+      return [
+        path,
+        value === undefined
+          ? null
+          : `${value.fingerprint}@${value.writtenAt ?? ""}`,
+      ];
+    })
+  );
+}
+
+/** A digest of an announcement, the part of an item's snapshot that says it is new. */
+function announcementDigest(
+  change: TranslationChange,
+  announcement: Announcement
 ): string {
-  const values = [...paths]
-    .sort()
-    .map(path => [path, sources.get(path) ?? null]);
   return createHash("sha256")
-    .update(JSON.stringify([change.locale, values]))
+    .update(JSON.stringify([change.locale, announcement]))
     .digest("hex")
     .slice(0, 32);
+}
+
+/**
+ * Whether `now` says anything the person's item did not: a value they are behind that it never
+ * announced, or one that has changed since it did. Values brought up to date since drop out of
+ * `now` and say nothing, nor does a value someone else's text is behind.
+ */
+function announcesNews(
+  now: Announcement,
+  announced: Announcement | undefined
+): boolean {
+  if (announced === undefined) return true;
+  return Object.entries(now).some(
+    ([path, value]) =>
+      !Object.hasOwn(announced, path) || announced[path] !== value
+  );
 }
 
 /** A record's write time as one value on every dialect: drivers give a Date, a string or a number. */
@@ -301,49 +329,39 @@ async function mayStillTranslate(
 }
 
 /**
- * Whether the change wrote anew any of `paths`, exactly: a value of the source the person's text is
- * behind. A text inside a group or repeater is named by its own path whenever its own value
- * changed, so a change to its container alone (its rows reordered, another text in it written)
- * is not a change to it.
- */
-function changedAny(
-  change: TranslationChange,
-  paths: ReadonlySet<string>
-): boolean {
-  const changed = new Set(change.changedPaths ?? []);
-  return [...paths].some(path => changed.has(path));
-}
-
-/**
- * The people of one language to tell: those whose text the change itself moved away from, and
- * those not yet told at all (a document published only now, a person who could not update it
- * before). Someone already told of what their text is behind hears nothing more of a change that
- * left it as it was, however many of their values were brought up to date since.
+ * The people of one language to tell, each with what their text is behind now: those with no item
+ * yet (a document published only now, a person who could not update it before), and those whose
+ * item has not announced what they are behind now. Someone whose item already says it hears
+ * nothing more, however many of their values were brought up to date since, and whatever else
+ * changed: their item is about the values they are behind, and only a new one is news.
  */
 async function peopleToTell(
   notices: NoticesService,
   change: TranslationChange,
   locale: string,
-  people: ReadonlyMap<string, ReadonlySet<string>>
-): Promise<Array<[string, ReadonlySet<string>]>> {
-  const unmoved = [...people].filter(([, paths]) => !changedAny(change, paths));
-  const told = await notices.recorded(
+  people: ReadonlyMap<string, ReadonlySet<string>>,
+  sources: ReadonlyMap<string, SourceValue>
+): Promise<Array<[string, Announcement]>> {
+  const now = [...people].map(([userId, paths]): [string, Announcement] => [
+    userId,
+    announcementOf(sources, paths),
+  ]);
+  const items = await notices.recordedData(
     TRANSLATION_OUT_OF_DATE_NOTICE,
-    unmoved.map(([userId]) => ({
+    now.map(([userId]) => ({
       userId,
       subjectId: translationSubjectId(change.document, locale),
       occurrence: TRANSLATION_OUT_OF_DATE_OCCURRENCE,
     }))
   );
-  const alreadyTold = new Set(
-    unmoved.filter((_, at) => told[at]).map(([userId]) => userId)
+  return now.filter(([, announcement], at) =>
+    announcesNews(announcement, items[at]?.data?.announced)
   );
-  return [...people].filter(([userId]) => !alreadyTold.has(userId));
 }
 
 /**
- * Who the change left behind, by language, with the changed language's live values their digests
- * are made of; null where nobody is, or the changed language is not published.
+ * Who the change left behind, by language, with the changed language's live values their items
+ * announce; null where nobody is, or the changed language is not published.
  */
 async function translatorsBehind(
   change: TranslationChange,
@@ -382,17 +400,16 @@ async function tellTranslators(
   const actor =
     change.changedBy?.type === "user" ? (change.changedBy.id ?? null) : null;
   for (const [locale, people] of behind) {
-    for (const [userId, paths] of await peopleToTell(
+    for (const [userId, announced] of await peopleToTell(
       notices,
       change,
       locale,
-      people
+      people,
+      sources
     )) {
       if (userId === actor) continue;
       try {
-        await tellOne(notices, change, { userId, locale, actor }, () =>
-          behindDigest(change, sources, paths)
-        );
+        await tellOne(notices, change, { userId, locale, actor }, announced);
       } catch (error) {
         logFailure("tell-person", error);
       }
@@ -401,14 +418,14 @@ async function tellTranslators(
 }
 
 /**
- * Give one translator their item about one language, where they may still update it, with the
- * digest of what their text is behind.
+ * Give one translator their item about one language, where they may still update it, announcing
+ * what their text is behind.
  */
 async function tellOne(
   notices: NoticesService,
   change: TranslationChange,
   to: { userId: string; locale: string; actor: string | null },
-  behind: () => string
+  announced: Announcement
 ): Promise<void> {
   if (!(await mayStillTranslate(to.userId, change.document, to.locale))) {
     return;
@@ -418,7 +435,12 @@ async function tellOne(
     userId: to.userId,
     subjectId: translationSubjectId(change.document, to.locale),
     occurrence: TRANSLATION_OUT_OF_DATE_OCCURRENCE,
-    data: { locale: to.locale, source: change.locale, behind: behind() },
+    data: {
+      locale: to.locale,
+      source: change.locale,
+      behind: announcementDigest(change, announced),
+      announced,
+    },
     actor: to.actor,
   });
 }

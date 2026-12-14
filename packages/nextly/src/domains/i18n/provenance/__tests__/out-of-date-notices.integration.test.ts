@@ -625,6 +625,49 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
+    it("tells again once a source taken down and changed as a draft is published again", async () => {
+      await boot(dialect);
+      await person(app(), "tara", EDITS);
+      await person(app(), "pat", EDITS);
+      const created = (await app().nextly.create({
+        collection: "articles",
+        locale: "en",
+        data: {
+          title: "About us",
+          body: "We make things.",
+          status: "published",
+        },
+      })) as unknown as { item: { id: string } };
+      const id = created.item.id;
+      await save(id, "ur", { body: "Hum" }, "tara", "articles");
+      await save(
+        id,
+        "en",
+        { body: "We make better things." },
+        "pat",
+        "articles"
+      );
+      const told = await onlyItemOf("tara");
+      await notices().markRead({ userId: "tara", ids: [told.id] });
+
+      // The English taken down, and changed while it is a draft: nobody is told yet.
+      await save(id, "en", { status: "draft" }, "pat", "articles");
+      await save(
+        id,
+        "en",
+        { body: "We make the best things." },
+        "pat",
+        "articles"
+      );
+      expect((await onlyItemOf("tara")).readAt).not.toBeNull();
+
+      // Published again, with no text written: the English Tara is behind is new to her.
+      await save(id, "en", { status: "published" }, "pat", "articles");
+      const again = await onlyItemOf("tara");
+      expect(again.id).toBe(told.id);
+      expect(again.readAt).toBeNull();
+    });
+
     it("tells a draft's translators once every language of it is published at once", async () => {
       await boot(dialect);
       await person(app(), "tara", EDITS);
