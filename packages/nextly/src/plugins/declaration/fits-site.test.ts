@@ -67,6 +67,25 @@ describe("pluginFitsSite", () => {
     });
   });
 
+  it.each([
+    ["the release the floor names", "0.0.2-alpha.89", true],
+    ["a later alpha, numbered past 99", "0.0.2-alpha.100", true],
+    ["an alpha of a later version", "0.0.3-alpha.0", true],
+    ["the alpha before", "0.0.2-alpha.88", false],
+  ])(
+    "reads a release floor with prereleases in range: %s",
+    (_case, nextlyVersion, fits) => {
+      // The floor the release stamps (`>=<version>`), against a site on an alpha: prereleases
+      // count as in range, compared by their numbers rather than as text.
+      expect(
+        pluginFitsSite(declared({ core: ">=0.0.2-alpha.89" }), {
+          ...SITE,
+          nextlyVersion,
+        }).fits
+      ).toBe(fits);
+    }
+  );
+
   it("does not fit a database the declaration doesn't list", () => {
     const fit = pluginFitsSite(declared({ databases: ["postgresql"] }), SITE);
     expect(fit).toEqual({
