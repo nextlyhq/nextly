@@ -59,9 +59,8 @@ import {
   type WidthPlace,
 } from "./plain-parent-controls";
 import { SectionHeld } from "./section-held";
-import { SectionPaddingFields } from "./section-padding-fields";
 import { spacingRings } from "./spacing-box";
-import { SpacingBox } from "./spacing-box-fields";
+import { SpacingRows } from "./spacing-box-fields";
 import {
   BlockShortcutsFields,
   BlockPresetsOver,
@@ -360,14 +359,18 @@ const StyleSectionItem: React.NamedExoticComponent<StyleSectionItemProps> =
     );
   }, sameClosedSection);
 
-/** The spacing box's properties, which the filter keeps it by. */
-const SPACING_IDS: readonly string[] = ["margin", "padding"];
+/**
+ * Padding and Margin's rows, which the filter keeps them by: a Section's
+ * Padding steps are its stored step's place too.
+ */
+const SPACING_IDS: readonly string[] = [
+  "margin",
+  "padding",
+  PADDING_PRESET_PROP,
+];
 
 /** The block's settings Content width draws, which the filter keeps it by. */
 const CONTENT_WIDTH_IDS: readonly string[] = ["contained", "contentWidth"];
-
-/** A Section's Padding, which the filter keeps it by. */
-const PADDING_PRESET_IDS: readonly string[] = [PADDING_PRESET_PROP];
 
 /**
  * The Size shortcuts drawn at the top of the section, which the filter keeps
@@ -681,8 +684,7 @@ function arrangedSection(
 
 /**
  * What a section draws above its rows: Layout's Content width and Arrange,
- * Inside its parent's Width, a Section's Padding above the spacing box,
- * Size's shortcuts.
+ * Inside its parent's Width, Size's shortcuts.
  */
 function SectionLead({
   sectionKey,
@@ -722,13 +724,6 @@ function SectionLead({
   if (sectionKey === "typography") {
     return <TextStylePicker surroundings={surroundings} />;
   }
-  if (sectionKey === "spacing") {
-    return (
-      <SettingSlot tab="style" ids={PADDING_PRESET_IDS}>
-        <SectionPaddingFields surroundings={surroundings} />
-      </SettingSlot>
-    );
-  }
   if (sectionKey !== "size") return null;
   return (
     <SettingSlot tab="style" ids={SHORTCUTS}>
@@ -762,8 +757,8 @@ function LayoutLead({
 }
 
 /**
- * A section's fields: the spacing box where the section draws one, then each
- * shown property as before.
+ * A section's fields: Padding and Margin's rows where the section draws
+ * them, then each shown property as before.
  */
 function SectionFields({
   sectionKey,
@@ -816,10 +811,7 @@ function SectionFields({
       )
       ?.focus();
   }, [focusRow]);
-  const rings =
-    sectionKey === "spacing"
-      ? spacingRings(shown, surroundings.orientation)
-      : undefined;
+  const rings = sectionKey === "spacing" ? spacingRings(shown) : undefined;
 
   return (
     <fieldset ref={fields} className="nx-inspector__fields" disabled={readOnly}>
@@ -835,7 +827,7 @@ function SectionFields({
           />
           {rings === undefined ? null : (
             <SettingSlot tab="style" ids={SPACING_IDS}>
-              <SpacingBox
+              <SpacingRows
                 margin={rings.margin}
                 padding={rings.padding}
                 surroundings={surroundings}
