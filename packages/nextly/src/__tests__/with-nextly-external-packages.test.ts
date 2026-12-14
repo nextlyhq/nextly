@@ -17,7 +17,7 @@ import { withNextly } from "../next";
 
 describe("withNextly's server external packages", () => {
   it("keeps the command line's keychain binding out of the bundle", () => {
-    const wrapped = withNextly({});
+    const wrapped = withNextly<Record<string, unknown>>({});
     expect(wrapped.serverExternalPackages).toContain("@napi-rs/keyring");
   });
 
