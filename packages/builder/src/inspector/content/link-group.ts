@@ -204,6 +204,19 @@ export function addressFor(typed: string): string | undefined {
 }
 
 /**
+ * The address typed text is by its shape alone, or `undefined` for text that
+ * reads as words: what a link's popup keeps when it closes with text typed
+ * and nothing chosen. A path, a web address, a bare domain, `mailto:`,
+ * `tel:` or `#…` is an address; other words are a search for a page, and
+ * keeping them as a relative address would link where nobody meant.
+ */
+export function typedAddress(typed: string): string | undefined {
+  const trimmed = typed.trim();
+  const shaped = linkKindOf(trimmed) !== undefined || BARE_HOST.test(trimmed);
+  return shaped ? addressFor(trimmed) : undefined;
+}
+
+/**
  * The `rel` flags offered as checkboxes under "Tell search engines", in the
  * order they are listed: nofollow first, as the one most asked for. Each
  * says what it tells them, with the line under it; the stored token stays

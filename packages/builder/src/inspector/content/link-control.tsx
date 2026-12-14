@@ -48,7 +48,7 @@ import {
 import * as React from "react";
 
 import { LINK_WORDS, offerAsTheLink } from "../../glossary/words";
-import { BuilderPopoverContent } from "../../popups/builder-popover";
+import { BlockPopoverContent } from "../../popups/block-popover";
 import type { EditorState } from "../../store/editor-state";
 import { HeldByLock } from "../held-by-lock";
 import {
@@ -70,6 +70,7 @@ import {
   relOthers,
   relTokens,
   relWith,
+  typedAddress,
   withChanges,
   type LinkChanges,
   type LinkGroup,
@@ -562,6 +563,11 @@ function LinkControl({
       setTyped(
         value.kind === "address" && words?.page !== true ? value.href : ""
       );
+    } else {
+      // Closed with an address typed and nothing chosen (a click outside,
+      // Escape, focus leaving): the address is kept, as a choice of it
+      // would. A choice closes through `choose`, not here.
+      keepTyped(typed, value, onPick);
     }
     setOpen(next);
   };
@@ -625,7 +631,7 @@ function LinkControl({
       </PopoverAnchor>
       {/* Aligned to the control's right edge: the list is wider than the
           control column, and the inspector sits at the window's right edge. */}
-      <BuilderPopoverContent
+      <BlockPopoverContent
         ref={early.content}
         align="end"
         sideOffset={4}
@@ -640,9 +646,25 @@ function LinkControl({
           entryLinks={entryLinks}
           onChoose={choose}
         />
-      </BuilderPopoverContent>
+      </BlockPopoverContent>
     </Popover>
   );
+}
+
+/**
+ * Keep the address `typed` holds as the picker closes with nothing chosen:
+ * picked, where it is an address by its shape (`typedAddress`) and not the
+ * link already stored. Words are a search, and keep nothing.
+ */
+function keepTyped(
+  typed: string,
+  value: LinkValue,
+  onPick: (pick: LinkPick) => void
+): void {
+  const href = typedAddress(typed);
+  if (href === undefined) return;
+  if (value.kind === "address" && value.href === href) return;
+  onPick({ kind: "address", href });
 }
 
 /**
@@ -752,6 +774,8 @@ export function LinkPicker({
   const [typed, setTyped] = React.useState("");
   const openWith = (next: boolean): void => {
     if (next) setTyped("");
+    // An address typed and left is added, as choosing it would.
+    else keepTyped(typed, { kind: "none" }, onPick);
     onOpenChange(next);
   };
   // A letter typed on the trigger before the search has focus starts the
@@ -766,7 +790,7 @@ export function LinkPicker({
       ) : (
         <PopoverAnchor asChild>{children}</PopoverAnchor>
       )}
-      <BuilderPopoverContent
+      <BlockPopoverContent
         ref={early.content}
         onOpenAutoFocus={early.onOpenAutoFocus}
         align="start"
@@ -790,7 +814,7 @@ export function LinkPicker({
             onPick(pickOf(option, byReference));
           }}
         />
-      </BuilderPopoverContent>
+      </BlockPopoverContent>
     </Popover>
   );
 }

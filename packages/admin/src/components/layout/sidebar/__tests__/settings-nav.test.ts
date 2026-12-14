@@ -75,7 +75,17 @@ describe("settings nav table", () => {
 
   it("files each destination under its group, in order", () => {
     expect(shape(superuser)).toEqual([
-      ["Site", ["General", "Email", "Workflows", "Languages", "Activity log"]],
+      [
+        "Site",
+        [
+          "General",
+          "Email",
+          "Environments",
+          "Workflows",
+          "Languages",
+          "Activity log",
+        ],
+      ],
       ["People", ["Users", "Roles"]],
       ["Developers", ["API Keys", "Webhooks", "Background Jobs"]],
     ]);
@@ -127,8 +137,12 @@ describe("visibility", () => {
     ["read-email-templates", [["Site", ["Email"]]]],
     ["read-email-providers", [["Site", ["Email"]]]],
     // Workflows are read on either settings grant, as their routes are;
-    // Languages on reading settings alone, as the languages route is.
-    ["read-settings", [["Site", ["General", "Workflows", "Languages"]]]],
+    // Environments and Languages on reading settings alone, as their routes
+    // are.
+    [
+      "read-settings",
+      [["Site", ["General", "Environments", "Workflows", "Languages"]]],
+    ],
     ["update-settings", [["Site", ["Workflows"]]]],
     ["read-users", [["People", ["Users"]]]],
     ["read-roles", [["People", ["Roles"]]]],

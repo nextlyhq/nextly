@@ -151,6 +151,7 @@ interface PluginContext {
     singles: Record<string, string>;
   }; // resolved slugs
   config: PluginConfig; // @experimental; a copy of the plain configuration values, frozen all the way down — see below
+  site: PluginSiteView; // @experimental; the site's environment and held state, its bulk sends, what the plugin holds — see below
   logger: Logger;
   nextlyVersion: string;
 }
@@ -772,6 +773,70 @@ settings page still opens and shows what is missing.
 After any change, from the admin or from `ctx.settings.set`, core emits
 `plugin.settings.changed` with `{ plugin, changedKeys }` (key names, never
 values), and an operator's change is recorded in the activity log by key name.
+
+### `ctx.site` (`@experimental`)
+
+The site the plugin runs in: `read()` answers its [environment](/docs/environments) and whether it is
+[held](/docs/environments/held-mode), and nothing here sets either. Outside production, and while
+the site is held, a plugin holds what it sends itself. Email sent through `ctx.services.email`
+follows the site's email rule and held mode without the plugin asking.
+
+#### Holding a plugin's side effects
+
+What a plugin sends itself (a search ping, a call to another service) is the plugin's to hold, in
+its own storage: core holds no plugin logic. Declare the kind, so that while the site is held the
+held banner and Settings › Environments count it with everything else that waits:
+
+```ts
+async init(ctx) {
+  ctx.site.declareHeld("search-ping", {
+    words: { one: "search ping", other: "search pings" },
+    count: () => countHeldPings(ctx),
+  });
+}
+```
+
+A count that fails, or doesn't answer within two seconds, is left out and logged, so one plugin never
+hides or holds up what waits elsewhere.
+
+#### Declaring a bulk send
+
+A send to many people, or one scheduled for later (a newsletter, a campaign), is declared before it
+is made. Declare what releasing one does when the plugin starts, then ask before each send:
+
+```ts
+async init(ctx) {
+  ctx.site.bulkSends.handle("newsletter", {
+    words: { one: "newsletter", other: "newsletters" },
+    // A person released it: send it now, through core's email.
+    release: async send => sendIssue(ctx, send.ref),
+    // A person discarded it: nothing of it is sent.
+    discard: async send => markIssueDiscarded(ctx, send.ref),
+  });
+}
+
+// When the issue is due:
+const decision = await ctx.site.bulkSends.declare({
+  kind: "newsletter",
+  ref: issue.id,
+  title: issue.title,
+  recipients: subscriberCount,
+  dueAt: issue.sendAt,
+});
+if (!decision.held) await sendIssue(ctx, issue.id);
+```
+
+On a production site that is not held, `declare` answers `{ held: false }`: send it. Anywhere else
+it answers `{ held: true, id }` and the send waits in Settings › Environments, until a person
+releases it (your `release` runs) or discards it (your `discard` runs). Declaring the same `ref`
+again holds it once, and a send already held stays held, for a person to release, even once the
+site sends normally; while your `release` or `discard` runs, declaring it answers
+`{ held: true, id }` too, so mark the issue sent or discarded there. Declaring a kind with no
+`handle` is refused. `release` sends through
+core's email, so the site's email rule applies (the test inbox on staging); it must send, never
+declare the send again. The types are `PluginSiteView`, `PluginBulkSends`,
+`PluginBulkSendDeclaration`, `PluginBulkSendDecision`, `PluginBulkSendHandlers`, `PluginHeldSend`
+and `PluginHeldKind`.
 
 ### `ctx.fetch`
 

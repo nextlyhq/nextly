@@ -62,7 +62,8 @@ describe("the catch-all address's store", () => {
     await setCatchAllAddress(meta, "qa@harborcafe.com");
     expect(await setCatchAllAddress(meta, value)).toBeNull();
     expect(await readCatchAllAddress(meta)).toBeNull();
-    expect(meta.rows.size).toBe(0);
+    // The row stays, holding nothing: a change locks it to take its turn.
+    expect([...meta.rows]).toEqual([["site.catch-all-address", null]]);
   });
 
   it.each([
