@@ -345,7 +345,6 @@ function approvalQuestion(
     door: request.door,
     caller: askerOf(request.caller),
     level: plan?.level ?? op.level,
-    alwaysAllow: plan?.alwaysAllow ?? op.alwaysAllow,
     effects: op.effects,
     triggers: plan?.triggers ?? [],
     planId: plan?.id ?? null,
