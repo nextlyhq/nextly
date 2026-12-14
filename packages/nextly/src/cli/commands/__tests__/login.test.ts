@@ -1253,6 +1253,49 @@ describe("renewing a sign-in", () => {
     ).toMatchObject({ ok: true });
   });
 
+  it("renews a sign-in no longer kept here only in memory, never writing it over the one kept since", async () => {
+    const due = await signedInAndDue();
+    // Another login kept a new sign-in for the site meanwhile, in its place.
+    const since = {
+      ...due,
+      credentialId: "kept-since",
+      refreshToken: "kept-since-refresh",
+      accessTokenExpiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    };
+    await store.write(since);
+    const fresh = await freshSignIn(due, renewDeps());
+    if (fresh.kind !== "fresh") throw new Error(fresh.kind);
+    expect(called).toEqual(["/cli-sign-in/renew"]);
+    // The renewal is usable (to revoke it, say), and the kept one is untouched.
+    expect(
+      await credentials.verify(fresh.signIn.accessToken, "command")
+    ).toMatchObject({ ok: true });
+    expect(await store.read(site)).toMatchObject({
+      credentialId: "kept-since",
+      refreshToken: "kept-since-refresh",
+    });
+  });
+
+  it("keeps a sign-in a login wrote while the renewal was on its way, not the renewal", async () => {
+    const due = await signedInAndDue();
+    const since = {
+      ...due,
+      credentialId: "kept-mid-renewal",
+      refreshToken: "kept-mid-renewal-refresh",
+    };
+    // A login (which takes no renewal lock) replaces the sign-in while the
+    // site is answering the renewal.
+    const racing: SiteFetch = async (url, init) => {
+      await store.write(since);
+      return siteFetch(url, init);
+    };
+    const fresh = await freshSignIn(due, { ...renewDeps(), fetch: racing });
+    if (fresh.kind !== "fresh") throw new Error(fresh.kind);
+    expect(await store.read(site)).toMatchObject({
+      credentialId: "kept-mid-renewal",
+    });
+  });
+
   it("renews once when two commands find it due at once, and the sign-in stands", async () => {
     const due = await signedInAndDue();
     const [first, second] = await Promise.all([

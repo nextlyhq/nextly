@@ -45,6 +45,16 @@ function renewedFrom(
   };
 }
 
+/** The copy of `signIn` this machine keeps now, matched by its credential. */
+async function keptCopyOf(
+  store: Pick<SignInStore, "readEach">,
+  signIn: StoredSignIn
+): Promise<StoredSignIn | undefined> {
+  return (await store.readEach(signIn.issuer)).find(
+    kept => kept.credentialId === signIn.credentialId
+  );
+}
+
 /** What a renewal came to. */
 export type FreshSignIn =
   | { kind: "fresh"; signIn: StoredSignIn }
@@ -76,11 +86,12 @@ export async function freshSignIn(
     signIn.issuer,
     async () => {
       // The same sign-in as kept now, renewed meanwhile perhaps: matched by its
-      // credential, as the site may have another kept beside it.
-      const current =
-        (await deps.store.readEach(signIn.issuer)).find(
-          kept => kept.credentialId === signIn.credentialId
-        ) ?? signIn;
+      // credential, as the site may have another kept beside it. One no longer
+      // kept (a later login replaced it) is still renewed, so a caller can use
+      // it to revoke itself, but only in memory: writing it would put it back
+      // over the sign-in kept since.
+      const kept = await keptCopyOf(deps.store, signIn);
+      const current = kept ?? signIn;
       if (stillGood(current, deps.now()))
         return { kind: "fresh", signIn: current };
       const answer = await callSite(
@@ -96,7 +107,15 @@ export async function freshSignIn(
       const renewed =
         answer.status === 200 ? renewedFrom(current, answer.body) : null;
       if (renewed === null) return { kind: "refused", status: answer.status };
-      await deps.store.write(renewed);
+      // Kept again only while this same sign-in is still the one kept: read
+      // once more after the site's answer, since a login does not wait for
+      // this lock and may have replaced it while the renewal was in flight.
+      if (kept !== undefined) {
+        const still = await keptCopyOf(deps.store, current);
+        if (still?.refreshToken === current.refreshToken) {
+          await deps.store.write(renewed);
+        }
+      }
       return { kind: "fresh", signIn: renewed };
     },
     deps.lockWaitMs === undefined ? {} : { waitMs: deps.lockWaitMs }
