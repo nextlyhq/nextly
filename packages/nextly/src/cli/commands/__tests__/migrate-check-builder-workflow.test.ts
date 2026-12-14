@@ -191,7 +191,7 @@ describe("migrate:check and a Builder collection's workflow", () => {
 
     await definition({ status: true, versions: true, workflow: "review" });
     const before = await check();
-    expect(before.code).toBe(1);
+    expect(before.code).toBe(2);
     expect(before.said.join("\n")).toContain("news: workflow");
 
     expect((await create()).code).toBeUndefined();
