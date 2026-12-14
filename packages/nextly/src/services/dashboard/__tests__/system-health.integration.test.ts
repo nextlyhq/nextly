@@ -2,6 +2,8 @@
  * System health against a real database: each problem it reports, on the card
  * and as a Needs your attention item, for a super-admin; and nothing at all
  * for an editor, who is neither offered the card nor shown the items.
+ * What search engines are told by the site's environment, from its
+ * environment service.
  * Scheduled work at each level, on the card and as an item at its own level,
  * read once for a batch that answers both cards, quiet under `next dev`, and
  * gone on the next read once a pass has run what was due.
@@ -90,14 +92,20 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-  vi.restoreAllMocks();
-  forgetLatestVersion();
-  _resetBootMigrationsGateForTest();
-  recordStorageWriteSuccess();
-  await current?.destroy();
-  current = undefined;
+  // The instance first: it puts back the environment it was booted in, a
+  // case's `NEXTLY_ENV` among it, which unstubbing then clears. The rest runs
+  // whether or not it could be destroyed, so no stub outlives its case.
+  try {
+    await current?.destroy();
+  } finally {
+    current = undefined;
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    forgetLatestVersion();
+    _resetBootMigrationsGateForTest();
+    recordStorageWriteSuccess();
+  }
 });
 
 /** Read services bound to `caller`, as a batch binds a card's. */
@@ -232,6 +240,8 @@ describe.each(getConfiguredTestDialects())(
         environment: { production: false },
         // The suite's site runs on the database it stamped: not held.
         held: { held: false },
+        // The harness's site is production unless a case says otherwise.
+        search: { environment: "production", indexing: "normal" },
         database: {
           dialect,
           serverVersion: expect.stringMatching(/^\d+\.\d+/),
@@ -256,6 +266,22 @@ describe.each(getConfiguredTestDialects())(
       expect(await systemItemsFor(admin)).toEqual([]);
       await editorSeesNothing(editor);
     });
+
+    it.each([
+      { env: "staging", indexing: "noindex-no-sitemap" },
+      { env: "local", indexing: "noindex" },
+    ] as const)(
+      "says what search engines are told on a $env site, and counts no problem for it",
+      async ({ env, indexing }) => {
+        vi.stubEnv("NEXTLY_ENV", env);
+        const { admin } = await boot();
+        const health = await healthFor(admin);
+        expect(health.search).toEqual({ environment: env, indexing });
+        // Whether the site's Proxy sends it is read from a page by the
+        // admin; the server's answer alone is no problem.
+        expect(await systemItemsFor(admin)).toEqual([]);
+      }
+    );
 
     it("says couldn't check for updates when the registry cannot be reached", async () => {
       const { admin } = await boot();

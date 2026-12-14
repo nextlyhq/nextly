@@ -19,6 +19,7 @@ const HEALTHY: SystemHealthData = {
   latest: { status: "latest", version: "0.0.2-alpha.74" },
   environment: { production: true },
   held: { held: false },
+  search: { environment: "production", indexing: "normal" },
   database: {
     dialect: "postgresql",
     serverVersion: "17.2",
@@ -221,6 +222,7 @@ describe("buildDiagnosticsReport", () => {
       latest: { status: "update", version: KEY },
       environment: { production: true, label: `Production on ${HOST}` },
       held: { held: false },
+      search: { environment: "production", indexing: "normal" },
       database: {
         dialect: "postgresql",
         serverVersion: `17.2 on ${HOST}`,

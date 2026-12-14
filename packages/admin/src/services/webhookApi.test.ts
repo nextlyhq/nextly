@@ -133,6 +133,20 @@ describe("webhookApi", () => {
     expect(result).not.toHaveProperty("message");
   });
 
+  it("passes on why a test the site's environment kept back was not sent", async () => {
+    fetcherSpy.mockResolvedValue({
+      message: "Test event not sent.",
+      delivered: false,
+      latencyMs: 0,
+      notSent: "Not sent: webhooks are off on local sites",
+    });
+    const result = await webhookApi.testEndpoint("wh_1");
+    expect(result).toMatchObject({
+      delivered: false,
+      notSent: "Not sent: webhooks are off on local sites",
+    });
+  });
+
   it("resends an endpoint's missed events by POST and unwraps the count", async () => {
     fetcherSpy.mockResolvedValue({
       message: "Missed events queued.",

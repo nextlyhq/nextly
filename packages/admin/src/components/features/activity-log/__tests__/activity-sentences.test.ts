@@ -570,6 +570,12 @@ describe("a change to a webhook", () => {
       expect(saidNamed("update")).toBe("changed the webhook Order sync");
     });
 
+    it("names the staging switch it changed as the webhook's page does", () => {
+      expect(saidNamed("update", { changedFields: ["sendFromStaging"] })).toBe(
+        "changed the webhook Order sync: “Send from this staging site”"
+      );
+    });
+
     it("names the endpoint in each operation", () => {
       expect(byNamed("switched-off")).toBe(
         "switched off the webhook Order sync"

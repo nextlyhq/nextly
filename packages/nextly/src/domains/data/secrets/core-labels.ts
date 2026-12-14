@@ -551,6 +551,8 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
       "field_sources",
       "changed_locales",
       "shared_changed",
+      // The restore or import run that recorded the version, read with it.
+      "import_run_id",
     ]),
   },
   nextly_version_views: RUNTIME("which version each person last looked at"),
@@ -722,9 +724,13 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
   nextly_events: RUNTIME(
     "the event outbox, with plugins' own payloads, which core cannot read"
   ),
+  // Every column stays home, the staging switch ("Send from this staging
+  // site") among them: it belongs to the staging site that set it, so no
+  // export or copy to another site carries it. This site's own backup keeps
+  // it with the rest of the row, for a restore of this site to put back.
   nextly_webhooks: {
     rest: "secret",
-    why: "where this site sends webhooks: the address often carries the receiver's key, the headers its credentials, beside the signing secrets",
+    why: "where this site sends webhooks: the address often carries the receiver's key, the headers its credentials, beside the signing secrets and whether this staging site sends each one",
   },
   nextly_webhook_deliveries: RUNTIME(
     "webhook deliveries, with transport errors and the receiver's own reply"
