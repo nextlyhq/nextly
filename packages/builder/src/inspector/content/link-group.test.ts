@@ -20,6 +20,7 @@ import {
   pickChanges,
   relOthers,
   relWith,
+  typedAddress,
   withChanges,
 } from "./link-group";
 
@@ -292,5 +293,25 @@ describe("linkValueOf", () => {
     expect(
       linkValueOf(button, { entryCollection: "landing", href: "  " })
     ).toEqual({ kind: "none" });
+  });
+});
+
+describe("typedAddress", () => {
+  it("reads an address by its shape, a bare domain gaining https://", () => {
+    expect(typedAddress("https://example.com/a")).toBe("https://example.com/a");
+    expect(typedAddress(" /pricing ")).toBe("/pricing");
+    expect(typedAddress("example.com")).toBe("https://example.com");
+    expect(typedAddress("mailto:hi@example.com")).toBe("mailto:hi@example.com");
+    expect(typedAddress("#faq")).toBe("#faq");
+  });
+
+  it("reads words as a search, never an address", () => {
+    expect(typedAddress("pricing")).toBeUndefined();
+    expect(typedAddress("about us")).toBeUndefined();
+    expect(typedAddress("")).toBeUndefined();
+  });
+
+  it("refuses an address the page could never follow", () => {
+    expect(typedAddress("javascript:alert(1)")).toBeUndefined();
   });
 });
