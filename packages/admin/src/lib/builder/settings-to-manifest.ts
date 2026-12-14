@@ -29,6 +29,7 @@
  */
 import type { BuilderSettingsValues } from "../../components/features/schema-builder";
 
+import type { SettingChange } from "./settings-changes";
 import {
   collectionToManifestEntity,
   type BuilderFieldInput,
@@ -185,21 +186,35 @@ const KEPT_ADMIN_KEYS = [
   "order",
 ] as const;
 
+/** A saved entity as a save's mirror needs it: its stored admin block and what the save changed. */
+export interface SavedEntityState {
+  admin: object | null | undefined;
+  /** The setting changes the save made, as its review listed them. */
+  changes: readonly SettingChange[];
+}
+
 /**
  * The definition's whole admin block for a collection or Single: the stored
  * presentation settings, the icon and Content menu group the settings hold,
- * and no older `sidebarGroup`. Wherever the definition is replayed the block
- * replaces the stored one, so a partial block would erase the rest (a hidden
- * collection shown again), and a block left out could not clear a group.
+ * and the older `sidebarGroup` only where the save left the group alone (its
+ * name could not be read, so the field opened empty). Wherever the
+ * definition is replayed the block replaces the stored one, so a partial
+ * block would erase the rest (a hidden collection shown again), and a block
+ * left out could not clear a group.
  */
 function wholeAdminBlock(
   settings: BuilderSettingsValues,
-  stored: object | null | undefined
+  saved: SavedEntityState | undefined
 ): NonNullable<ManifestEntity["admin"]> {
+  const stored = (saved?.admin ?? {}) as Record<string, unknown>;
   const kept: Record<string, unknown> = {};
   for (const key of KEPT_ADMIN_KEYS) {
-    const value = (stored as Record<string, unknown> | null | undefined)?.[key];
-    if (value !== undefined) kept[key] = value;
+    if (stored[key] !== undefined) kept[key] = stored[key];
+  }
+  const groupChanged =
+    saved?.changes.some(change => change.key === "group") ?? false;
+  if (!settings.group && !groupChanged && stored.sidebarGroup !== undefined) {
+    kept.sidebarGroup = stored.sidebarGroup;
   }
   return {
     ...(kept as NonNullable<ManifestEntity["admin"]>),
@@ -212,15 +227,15 @@ export function collectionEntityFromSettings(
   slug: string,
   settings: BuilderSettingsValues,
   fields: BuilderFieldInput[],
-  /** The saved collection's admin block, where it is saved already. */
-  storedAdmin?: object | null
+  /** The saved collection and what the save changed, where it is saved already. */
+  saved?: SavedEntityState
 ): ManifestEntity {
   const entity = collectionToManifestEntity({
     slug,
     settings: manifestSettingsFrom(settings, "collection"),
     fields,
   });
-  entity.admin = wholeAdminBlock(settings, storedAdmin);
+  entity.admin = wholeAdminBlock(settings, saved);
   return entity;
 }
 
@@ -228,15 +243,15 @@ export function singleEntityFromSettings(
   slug: string,
   settings: BuilderSettingsValues,
   fields: BuilderFieldInput[],
-  /** The saved Single's admin block, where it is saved already. */
-  storedAdmin?: object | null
+  /** The saved Single and what the save changed, where it is saved already. */
+  saved?: SavedEntityState
 ): ManifestEntity {
   const entity = singleToManifestEntity({
     slug,
     settings: manifestSettingsFrom(settings, "single"),
     fields,
   });
-  entity.admin = wholeAdminBlock(settings, storedAdmin);
+  entity.admin = wholeAdminBlock(settings, saved);
   return entity;
 }
 

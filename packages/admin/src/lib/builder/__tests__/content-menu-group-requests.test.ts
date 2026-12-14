@@ -113,9 +113,10 @@ describe("the Content menu group a Builder save sends", () => {
 
   it("mirrors the whole admin block with the group, dropping sidebarGroup", () => {
     const chosen = { ...LOADED, group: "Shop" };
+    const saved = { admin: STORED, changes: settingChanges(LOADED, chosen) };
     for (const entity of [
-      collectionEntityFromSettings("products", chosen, [], STORED),
-      singleEntityFromSettings("products", chosen, [], STORED),
+      collectionEntityFromSettings("products", chosen, [], saved),
+      singleEntityFromSettings("products", chosen, [], saved),
     ]) {
       expect(entity.admin).toEqual({
         icon: "Box",
@@ -127,13 +128,36 @@ describe("the Content menu group a Builder save sends", () => {
     }
   });
 
-  it("mirrors a cleared group as an admin block without one", () => {
-    const stored = { icon: "Box", group: "Shop" };
+  it("mirrors a cleared group as an admin block without one, an older sidebarGroup's too", () => {
+    const opened = { ...LOADED, group: "Shop" };
+    const cleared = settingChanges(opened, LOADED);
+    for (const stored of [
+      { icon: "Box", group: "Shop" },
+      { icon: "Box", sidebarGroup: "shop" },
+    ]) {
+      const saved = { admin: stored, changes: cleared };
+      expect(
+        collectionEntityFromSettings("products", LOADED, [], saved).admin
+      ).toEqual({ icon: "Box" });
+      expect(
+        singleEntityFromSettings("products", LOADED, [], saved).admin
+      ).toEqual({ icon: "Box" });
+    }
+  });
+
+  // An older sidebarGroup whose name the menu could not give opens as no
+  // group; a save that leaves the group alone keeps the alias as it is.
+  it("keeps an older sidebarGroup a save did not change", () => {
+    const described = { ...LOADED, description: "What the shop sells" };
+    const saved = {
+      admin: { icon: "Box", sidebarGroup: "shop" },
+      changes: settingChanges(LOADED, described),
+    };
     expect(
-      collectionEntityFromSettings("products", LOADED, [], stored).admin
-    ).toEqual({ icon: "Box" });
+      collectionEntityFromSettings("products", described, [], saved).admin
+    ).toEqual({ icon: "Box", sidebarGroup: "shop" });
     expect(
-      singleEntityFromSettings("products", LOADED, [], stored).admin
-    ).toEqual({ icon: "Box" });
+      singleEntityFromSettings("products", described, [], saved).admin
+    ).toEqual({ icon: "Box", sidebarGroup: "shop" });
   });
 });
