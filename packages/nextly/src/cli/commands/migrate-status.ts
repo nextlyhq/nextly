@@ -300,6 +300,29 @@ function openFailureText(error: unknown): string {
 }
 
 /**
+ * A `--plugin` name the configuration does not list and the ledger has no row of leaves the check
+ * nothing to compare, so a misspelt name would read as in step: with `--check` it cannot tell, and
+ * ends 1. One the configuration no longer lists but the ledger still records is judged from those
+ * rows; without `--check` the listing goes on, empty.
+ */
+function endIfNothingToCheckOfPlugin(
+  options: ResolvedMigrateStatusOptions,
+  logger: CommandContext["logger"],
+  plugins: readonly PluginDefinition[],
+  appliedCount: number
+): void {
+  if (options.check !== true || options.plugin === undefined) return;
+  if (configuredPlugin(plugins, options.plugin) !== undefined) return;
+  if (appliedCount > 0) return;
+  endWithError(
+    options,
+    logger,
+    `Plugin "${options.plugin}" is not among the plugins the configuration lists, and this database records no migration of it.`,
+    pluginNotListedForCheck(options.plugin)
+  );
+}
+
+/**
  * Execute the migrate:status command
  *
  * @param options - Combined global and command options
@@ -426,23 +449,12 @@ export async function runMigrateStatus(
     });
     const appliedMigrations = ledger.applied;
     logger.debug(`${appliedMigrations.length} migration(s) in database`);
-    // A `--plugin` name the configuration does not list and the ledger has no row of leaves the
-    // check nothing to compare, so a misspelt name would read as in step: it cannot tell (1). One
-    // the configuration no longer lists but the ledger still records is judged from those rows.
-    if (
-      options.check === true &&
-      options.plugin !== undefined &&
-      configuredPlugin(configResult.config.plugins ?? [], options.plugin) ===
-        undefined &&
-      appliedMigrations.length === 0
-    ) {
-      endWithError(
-        options,
-        logger,
-        `Plugin "${options.plugin}" is not among the plugins the configuration lists, and this database records no migration of it.`,
-        pluginNotListedForCheck(options.plugin)
-      );
-    }
+    endIfNothingToCheckOfPlugin(
+      options,
+      logger,
+      configResult.config.plugins ?? [],
+      appliedMigrations.length
+    );
 
     const migrationStatuses = buildMigrationStatuses(
       migrationFiles,
