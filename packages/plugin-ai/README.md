@@ -55,8 +55,11 @@ your network; a refused request fails naming the provider and its address.
 Give an address by its host name, not an IP address, with no user name,
 password or query in it. A cloud provider's `baseURL` must be `https`.
 
-A model on the same machine (Ollama, LM Studio) works while the site runs in
-development: give it as `http://localhost:<port>/v1`. Bedrock regions outside
+A model you run yourself (Ollama, LM Studio) works while the site runs in
+development: give it as `http://localhost:<port>/v1`. In production it's an
+address inside your network, so it's refused until you name that host and port
+for `@nextlyhq/plugin-ai` under `security.pluginPrivateHosts` in your config
+(see Nextly's plugin security docs). Bedrock regions outside
 AWS's standard partition, such as `cn-north-1`, aren't supported.
 
 In this version a plugin's AI task can't run yet: its run is refused, saying
