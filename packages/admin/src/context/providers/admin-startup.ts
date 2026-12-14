@@ -4,9 +4,13 @@
  * makes it spells it, so each takes its answer from the startup request.
  *
  * Counts are left out: they are polled on their own schedule, and a count is
- * the kind of slow read a startup request must not wait on. A plugin page
- * adds the reads it declares it makes as it opens, where it is the page a tab
- * opens on (`startupPathsForPage`).
+ * the kind of slow read a startup request must not wait on. Whether the site
+ * is held is in, though the banner asks it again each minute: on a site that
+ * is not held it reads nothing from the database (the answer is what this
+ * process decided as it started), and only a held site counts what waits,
+ * which its banner needs before it can draw. A plugin page adds the reads it
+ * declares it makes as it opens, where it is the page a tab opens on
+ * (`startupPathsForPage`).
  *
  * @module context/providers/admin-startup
  */
@@ -16,6 +20,7 @@ import {
   MAX_STARTUP_PATHS,
 } from "nextly/config";
 
+import { HELD_SITE_PATH } from "@admin/components/features/environments/useHeldSite";
 import { NAV_COLLECTIONS_PARAMS } from "@admin/hooks/queries/useCollections";
 import { NAV_SINGLES_PARAMS } from "@admin/hooks/queries/useSingles";
 import { BASE_URL } from "@admin/lib/api/fetcher";
@@ -44,6 +49,9 @@ export function adminStartupPaths(): string[] {
     "/general-settings",
     collectionsListPath(NAV_COLLECTIONS_PARAMS),
     singlesListPath(NAV_SINGLES_PARAMS),
+    // The held banner's first answer, which every signed-in screen asks for:
+    // named here, it comes with the rest rather than in a request of its own.
+    HELD_SITE_PATH,
   ];
 }
 

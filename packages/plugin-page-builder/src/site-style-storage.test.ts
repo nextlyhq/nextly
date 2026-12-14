@@ -94,6 +94,32 @@ describe("the Site Style single's access", () => {
   });
 });
 
+describe("the Site Style single in the admin's lists", () => {
+  /** The Single as the plugin registers it, found by its slug. */
+  function registered() {
+    const single = pageBuilder().contributes?.singles?.find(
+      s => s.slug === "site-style"
+    );
+    if (single === undefined)
+      throw new Error("no site-style single registered");
+    return single;
+  }
+
+  it("is hidden, so the Content menu and table do not offer its raw form", () => {
+    // Its settings are edited in the builder's Design panel and Settings;
+    // the Single's own form shows them as JSON text.
+    expect(registered().admin?.hidden).toBe(true);
+  });
+
+  it("keeps its slug and its permission-only access, so its route and API still answer", () => {
+    // Hidden only takes it out of navigation: the slug the routes and the
+    // permissions are named by is unchanged, and no rule is added.
+    const single = registered();
+    expect(single.slug).toBe("site-style");
+    expect(declaredRules(single)).toEqual([]);
+  });
+});
+
 describe("the Site Style single's class write gate", () => {
   it("refuses a stored class whose url() the policy disallows", () => {
     const verdict = classesValidate(

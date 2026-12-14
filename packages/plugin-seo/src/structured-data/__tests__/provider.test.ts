@@ -24,6 +24,7 @@ import {
   withStructuredData,
 } from "../provider";
 import { rulesFromOptions } from "../rules";
+import { siteView } from "../../__tests__/site-view";
 
 vi.mock("@nextlyhq/plugin-sdk", async importOriginal => ({
   ...(await importOriginal<typeof import("@nextlyhq/plugin-sdk")>()),
@@ -60,6 +61,7 @@ const ctx = {
   },
   // The plugin's own Singles, none renamed by the host.
   self: { singles: {}, collections: {} },
+  site: siteView(),
 } as unknown as PluginContext;
 
 const input: PageMetadataInput = {

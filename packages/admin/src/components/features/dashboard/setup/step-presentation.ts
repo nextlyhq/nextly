@@ -24,6 +24,8 @@ export interface StepPresentation {
   href?: string;
   /** The button's own words, for an open step. */
   action?: string;
+  /** What the hint says once the step is done, where it is not "Done". */
+  doneDetail?: string;
 }
 
 /** How many of the Singles are filled in, of how many, for the Singles step. */
@@ -37,19 +39,65 @@ export function filledIn(step: Extract<SetupStep, { kind: "singles" }>): {
   };
 }
 
+/** "Settings → Email, with a test send", and why installed plugins need it. */
+function emailDetail(step: Extract<SetupStep, { kind: "email" }>): string {
+  const base = "Settings → Email, with a test send";
+  const reasons = step.neededBy ?? [];
+  return reasons.length === 0 ? base : `${base} (${reasons.join("; ")})`;
+}
+
+/**
+ * Each kind's name on the card: the one place a step's label is written, so a step can be named
+ * by its kind alone, as after a change whose step the next read no longer holds.
+ */
+const STEP_LABELS: { [K in SetupStepKind]: string } = {
+  account: "Create your admin account",
+  email: "Set up email",
+  storage: "Check image storage",
+  sample: "Add sample content",
+  style: "Pick a style",
+  collection: "Create a collection",
+  entry: "Add your first entry",
+  singles: "Fill in your Singles",
+  invite: "Invite your team",
+};
+
+/** A kind's label; one a newer server sends that this admin has no words for is "Finish setup". */
+export function stepLabel(kind: string): string {
+  return Object.hasOwn(STEP_LABELS, kind)
+    ? STEP_LABELS[kind as SetupStepKind]
+    : "Finish setup";
+}
+
 const BY_KIND: {
   [K in SetupStepKind]: (
     step: Extract<SetupStep, { kind: K }>
-  ) => StepPresentation;
+  ) => Omit<StepPresentation, "label">;
 } = {
+  // Always done: whoever reads the card made it to sign in.
+  account: () => ({ detail: "" }),
+  email: step => ({
+    detail: emailDetail(step),
+    href: ROUTES.EMAIL_SENDING,
+    action: "Open email settings",
+  }),
+  // The check, its failure and the Vercel warning are drawn by the step's own controls
+  // (`setup/StorageCheckStep`), so the presentation holds only the words. No folder is named
+  // for the project folder: a site may keep its uploads elsewhere (`storage.local.uploadDir`).
+  storage: step => ({
+    detail: `Images are stored in ${step.storage}`,
+  }),
   // The run itself, its outcome and its failures are drawn by the step's own
   // sample-content controls, so the presentation holds only the words.
-  sample: () => ({
-    label: "Start with sample content",
-    detail: "A ready-made site to look around",
+  sample: step => ({
+    detail: "A few example pages and posts",
+    ...(step.answer === "loaded" ? { doneDetail: "Loaded" } : {}),
+  }),
+  // "Later" in place of a button until the style presets exist.
+  style: () => ({
+    detail: "Comes with the style presets",
   }),
   collection: () => ({
-    label: "Create a collection",
     detail: "Define your first content type",
     href: ROUTES.BUILDER_COLLECTIONS_NEW,
     action: "Create",
@@ -58,7 +106,6 @@ const BY_KIND: {
   // collections index: told to add an entry, a reader should land where one is
   // added.
   entry: step => ({
-    label: "Add your first entry",
     detail: "Write something to publish",
     ...(step.collection === undefined
       ? {}
@@ -72,12 +119,10 @@ const BY_KIND: {
   singles: step => {
     const { done, total } = filledIn(step);
     return {
-      label: "Fill in your Singles",
       detail: `${done} of ${total} filled in`,
     };
   },
   invite: () => ({
-    label: "Invite a teammate",
     detail: "Optional",
     href: ROUTES.USERS_CREATE,
     action: "Invite",
@@ -89,9 +134,10 @@ export function stepPresentation(step: SetupStep): StepPresentation {
   // A server newer than this admin can send a kind it has no words for: drawn
   // as a plain line naming the kind, never a crash that takes the card with it.
   const present = BY_KIND[step.kind] as
-    | ((step: SetupStep) => StepPresentation)
+    | ((step: SetupStep) => Omit<StepPresentation, "label">)
     | undefined;
+  const label = stepLabel(step.kind);
   return present === undefined
-    ? { label: "Finish setup", detail: step.kind }
-    : present(step);
+    ? { label, detail: step.kind }
+    : { label, ...present(step) };
 }

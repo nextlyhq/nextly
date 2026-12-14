@@ -17,7 +17,6 @@
 
 import { useId, useLayoutEffect, useRef, type JSX } from "react";
 
-import { SCHEDULED_WORK_DOCS } from "@admin/components/features/dashboard/system-health-model";
 import { ExternalLink, Play } from "@admin/components/icons";
 import { Button, toast } from "@admin/components/ui";
 import {
@@ -26,6 +25,10 @@ import {
 } from "@admin/hooks/queries/useScheduledWork";
 import { apiErrorMessage } from "@admin/lib/api/parseApiError";
 
+// The setup guide's address from a module that imports nothing: from the
+// System health card's model, it brought that model and the held-site
+// sentences into every screen these actions are drawn on.
+import { SCHEDULED_WORK_DOCS } from "./scheduled-work-docs";
 import { runOutcomeWords } from "./scheduled-work-words";
 
 /**
