@@ -7,7 +7,9 @@
  * id, this is the pass that points them at the new ones. So the ids the map
  * moves are ones this site does not hold: the rewrite reads every stored row,
  * and a moved id the site held itself would take the site's own links to that
- * item with it. A map moving one is refused before anything is read.
+ * item with it. A map moving one is refused before anything is read, and so
+ * is a map moving an id in a collection the site doesn't have, which can't be
+ * asked, or an address one of the site's own media items is served at.
  *
  * A reference is stored in these places, and this reads each one:
  *
@@ -723,17 +725,45 @@ function pageSizeOf(deps: RewriteStoredReferencesDeps): number {
   });
 }
 
-/** The table media items are stored in. */
+/** The table media items are stored in, and the column of each one's address. */
 const MEDIA_TABLE = "media";
+const MEDIA_ADDRESS_COLUMN = "url";
 
 /** The built-in table of users, which a relationship to users points into. */
 const USERS_COLLECTION = "users";
 
 /**
+ * A row of `table` whose `column` holds one of `values`, read with its id, or
+ * `undefined` when none does. Asked a parameter limit's worth of values at a
+ * time, so ids and addresses alike are looked up by this one query.
+ */
+async function firstHeld(
+  pass: Pass,
+  table: string,
+  column: string,
+  values: readonly string[]
+): Promise<Row | undefined> {
+  const perQuery = Math.max(1, pass.deps.maxParamsPerQuery - 1);
+  for (let at = 0; at < values.length; at += perQuery) {
+    const held = await pass.deps.db.select<Row>(table, {
+      columns: [...new Set(["id", column])],
+      where: {
+        and: [{ column, op: "IN", value: values.slice(at, at + perQuery) }],
+      },
+      limit: 1,
+    });
+    if (held.length > 0) return held[0];
+  }
+  return undefined;
+}
+
+/**
  * Refuses, changing nothing, a map that moves an id the site holds itself, in
- * a collection or the media library: every stored link to that item, the
- * site's own among them, would be pointed at the new one. Asked a parameter
- * limit's worth of ids at a time.
+ * a collection, the users' table or the media library: every stored link to
+ * that item, the site's own among them, would be pointed at the new one. A
+ * collection the site doesn't have has no table to ask, so a map moving an id
+ * in one is refused rather than trusted; one keeping every id there as it is
+ * moves nothing, and goes ahead.
  */
 async function assertMovedIdsAreNotHeld(pass: Pass): Promise<void> {
   const tables = new Map<string, string>([
@@ -741,31 +771,28 @@ async function assertMovedIdsAreNotHeld(pass: Pass): Promise<void> {
     ...pass.deps.site.collections.map(c => [c.slug, c.table] as const),
     [MEDIA_COLLECTION, MEDIA_TABLE],
   ]);
-  const perQuery = Math.max(1, pass.deps.maxParamsPerQuery - 1);
   for (const [collection, moves] of pass.map.ids ?? []) {
-    const table = tables.get(collection);
-    if (table === undefined) continue;
     const moved = [...moves.keys()].filter(
       id => mappedId(pass.map, collection, id) !== undefined
     );
-    for (let at = 0; at < moved.length; at += perQuery) {
-      const held = await pass.deps.db.select<Row>(table, {
-        columns: ["id"],
-        where: {
-          and: [
-            { column: "id", op: "IN", value: moved.slice(at, at + perQuery) },
-          ],
-        },
-        limit: 1,
+    if (moved.length === 0) continue;
+    const table = tables.get(collection);
+    if (table === undefined) {
+      throw NextlyError.conflict({
+        reason: "state",
+        message:
+          "These references can't be rewritten: the import moves ids in a collection this site doesn't have.",
+        logContext: { collection, id: moved[0] },
       });
-      if (held.length > 0) {
-        throw NextlyError.conflict({
-          reason: "state",
-          message:
-            "These references can't be rewritten: an id the import moves still belongs to an item on this site, whose own links would move with it.",
-          logContext: { collection, id: String(held[0].id) },
-        });
-      }
+    }
+    const held = await firstHeld(pass, table, "id", moved);
+    if (held !== undefined) {
+      throw NextlyError.conflict({
+        reason: "state",
+        message:
+          "These references can't be rewritten: an id the import moves still belongs to an item on this site, whose own links would move with it.",
+        logContext: { collection, id: String(held.id) },
+      });
     }
   }
 }
@@ -779,19 +806,8 @@ async function assertMovedAddressesAreNotHeld(pass: Pass): Promise<void> {
   const moved = [...(pass.map.addresses?.keys() ?? [])].filter(url =>
     movesAddress(pass.map, url)
   );
-  const perQuery = Math.max(1, pass.deps.maxParamsPerQuery - 1);
-  for (let at = 0; at < moved.length; at += perQuery) {
-    const held = await pass.deps.db.select<Row>(MEDIA_TABLE, {
-      columns: ["id", "url"],
-      where: {
-        and: [
-          { column: "url", op: "IN", value: moved.slice(at, at + perQuery) },
-        ],
-      },
-      limit: 1,
-    });
-    if (held.length > 0) refuseHeldAddress(String(held[0].id));
-  }
+  const held = await firstHeld(pass, MEDIA_TABLE, MEDIA_ADDRESS_COLUMN, moved);
+  if (held !== undefined) refuseHeldAddress(String(held.id));
   await assertMovedOriginsAreNotHeld(pass);
 }
 
@@ -820,21 +836,24 @@ async function assertMovedOriginsAreNotHeld(pass: Pass): Promise<void> {
   for (const origin of pass.map.origins?.keys() ?? []) {
     for (let offset = 0; ; offset += ORIGIN_PAGE) {
       const rows = await pass.deps.db.select<Row>(MEDIA_TABLE, {
-        columns: ["id", "url"],
-        where: { and: [{ column: "url", op: "LIKE", value: `${origin}%` }] },
+        columns: ["id", MEDIA_ADDRESS_COLUMN],
+        where: {
+          and: [
+            { column: MEDIA_ADDRESS_COLUMN, op: "LIKE", value: `${origin}%` },
+          ],
+        },
         orderBy: [{ column: "id", direction: "asc" }],
         limit: ORIGIN_PAGE,
         offset,
       });
-      const held = rows.find(
-        row =>
-          typeof row.url === "string" &&
-          mappedReference(pass.map, {
-            kind: "address",
-            fieldPath: "",
-            url: row.url,
-          }) !== undefined
-      );
+      const held = rows.find(row => {
+        const url = row[MEDIA_ADDRESS_COLUMN];
+        return (
+          typeof url === "string" &&
+          mappedReference(pass.map, { kind: "address", fieldPath: "", url }) !==
+            undefined
+        );
+      });
       if (held !== undefined) refuseHeldAddress(String(held.id));
       if (rows.length < ORIGIN_PAGE) break;
     }

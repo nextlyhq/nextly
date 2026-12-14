@@ -47,6 +47,7 @@ import { coreFieldReferenceKind } from "./field-reference-kinds";
 import type {
   PluginFieldReference,
   PluginReferenceShapes,
+  PreparedReferenceShape,
 } from "./plugin-reference-shapes";
 import {
   mappedReference,
@@ -66,6 +67,13 @@ export interface ReferenceWalkContext {
   fieldGroupSchemas?: FieldGroupSchemas;
   /** The shapes of the field types plugins add. */
   pluginShapes?: PluginReferenceShapes;
+  /**
+   * Shapes for the document's own top-level fields that hold ids though
+   * their type says they hold none (an id in a text field), by field name,
+   * as a plugin declares them for its collections. Read in place of the
+   * field type's own reading.
+   */
+  fieldShapes?: ReadonlyMap<string, PreparedReferenceShape>;
   /**
    * The values are a translation row's (`<table>_locales`): a repeater there
    * holds its translated rows keyed by row id (`shared-structure`), not as a
@@ -91,6 +99,7 @@ type Answer = (reference: ContentReference) => string | undefined;
 interface Walk {
   schemas: FieldGroupSchemas;
   plugins: PluginReferenceShapes;
+  fields: ReadonlyMap<string, PreparedReferenceShape>;
   answer: Answer;
   /**
    * Whether the map moves this address as a file's (`movesFileAddress`),
@@ -754,6 +763,16 @@ function walkPluginValue(
 ): unknown {
   const shape = walk.plugins.get(type);
   if (!shape) return walkJson(value, fieldPath, walk);
+  return walkShape(shape, value, fieldPath, walk);
+}
+
+/** A value read by a declared shape, a field type's or a field's own. */
+function walkShape(
+  shape: PreparedReferenceShape,
+  value: unknown,
+  fieldPath: string,
+  walk: Walk
+): unknown {
   // The plugin's visit is told only what changes, as its declaration says.
   return shape.visit(value, (reference: PluginFieldReference) => {
     const before = "url" in reference ? reference.url : reference.id;
@@ -850,7 +869,13 @@ function walkStored(
   walk: Walk
 ): unknown {
   const value = parseStoredJson(raw);
-  const next = walkValue(field, value, fieldPath, walk);
+  // A field declared to hold ids its type does not say it holds is read by
+  // its declared shape; only the document's own top-level fields are named.
+  const declared = walk.fields.get(fieldPath);
+  const next =
+    declared === undefined
+      ? walkValue(field, value, fieldPath, walk)
+      : walkShape(declared, value, fieldPath, walk);
   if (next === value) return raw;
   return typeof raw === "string" && value !== raw ? JSON.stringify(next) : next;
 }
@@ -923,6 +948,7 @@ function walkOf(
   return {
     schemas: context.fieldGroupSchemas ?? new Map(),
     plugins: context.pluginShapes ?? new Map(),
+    fields: context.fieldShapes ?? new Map(),
     answer,
     movesAddress: moves,
     overlay: context.translationOverlay === true,

@@ -38,15 +38,35 @@ import { PRINCIPAL_DIGEST_KEY_META_KEY } from "../../audit/principal-digest";
 
 import type { DataLabel, HomeLabel } from "./labels";
 
+/**
+ * What a row rule answers for one row: one of the six labels, or a runtime
+ * row a backup carries for a restore to add back, which is what a table's
+ * `keptInBackups` says of every row, said of this one: in a backup, never
+ * in an export.
+ */
+export type RowLabel =
+  | DataLabel
+  | { readonly label: "runtime"; readonly keptInBackups: true };
+
 /** A whole row labelled by one of its columns' values. */
 export interface RowLabels {
   /** The column whose value decides. */
   readonly decidedBy: string;
   /**
    * The label of a row with this value in `decidedBy`, which stands for every
-   * column of that row; `undefined` leaves the row to its columns' labels.
+   * column of that row; `undefined` leaves the row to its columns' labels;
+   * `null` says nobody labelled this row, so it stays home and the writer is
+   * told. Handed the whole row too, for a rule another column also decides.
    */
-  readonly labelFor: (value: unknown) => DataLabel | undefined;
+  readonly labelFor: (
+    value: unknown,
+    row: Readonly<Record<string, unknown>>
+  ) => RowLabel | null | undefined;
+  /**
+   * What a warning calls a row `labelFor` left unlabelled. Absent, the row
+   * is called by its value in `decidedBy`.
+   */
+  readonly nameOf?: (row: Readonly<Record<string, unknown>>) => string;
 }
 
 /** How one table is labelled. */
@@ -67,6 +87,29 @@ export interface TableLabels {
   readonly siteSpecific?: readonly string[];
   /** A runtime table whose rows a backup carries, for a restore to add back. */
   readonly keptInBackups?: boolean;
+}
+
+/**
+ * How the entries of one collection or Single are labelled, by field name,
+ * as a plugin labels its own. An entry holds values core adds (its id, its
+ * dates, its status) beside its fields, and an entity's labels say what each
+ * may do, with what a table's labels say: a label per field or a label for
+ * all, the fields that describe this site, and whether a runtime entity is
+ * carried in backups.
+ */
+export interface EntityLabels
+  extends Pick<TableLabels, "why" | "siteSpecific" | "keptInBackups"> {
+  /** The label of every value `fields` does not name. */
+  readonly label?: DataLabel;
+  /** Fields by name. */
+  readonly fields?: Readonly<Record<string, DataLabel>>;
+  /**
+   * The fields the entity's owner declares. Without `label`, one of these
+   * that `fields` does not name stays home and the writer is told; any other
+   * value (core's own, or a field another owner adds) travels as content, as
+   * an entity nobody labelled does.
+   */
+  readonly declared: readonly string[];
 }
 
 /** The label of one column, or `undefined` when nothing labels it. */
@@ -313,7 +356,7 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
       decidedBy: "key",
       labelFor: key => (isSecretMetaKey(key) ? "secret" : undefined),
     },
-    why: "the site's own markers and settings that never move, such as its environment's stamp and the catch-all address a staging site sends email to, beside the setup token, the setup claim, the audit digest key and each plugin's digest key, which are secrets",
+    why: "the site's own markers and settings that never move, such as its environment's stamp, the catch-all address a staging site sends email to and its AI access level, beside the setup token, the setup claim, the audit digest key and each plugin's digest key, which are secrets",
   },
   nextly_field_group_lock: RUNTIME("a migration's lock row"),
   nextly_schema_lock: RUNTIME("the schema change lock row"),
@@ -744,6 +787,9 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
   ),
   nextly_data_runs: RUNTIME(
     "long data runs, with what each was given, where it stands and a step's own error text"
+  ),
+  nextly_held_writes: RUNTIME(
+    "what a running data run's writes held back until it ends, removed when it does"
   ),
   nextly_events: RUNTIME(
     "the event outbox, with plugins' own payloads, which core cannot read"
