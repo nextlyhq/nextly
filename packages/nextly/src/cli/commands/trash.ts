@@ -409,36 +409,11 @@ function reportNotPutBack(
   }
 }
 
-/** The largest page the trash list answers. */
-const PAGE_SIZE = 100;
-
 /** A trashed item as a dry run lists it. */
 interface ListedItem {
   itemId: string;
   scopeSlug: string;
   label: string | null;
-}
-
-/**
- * Every trashed item the person may see, or every one of `collection`, page
- * after page by the list's own cursor.
- */
-async function everyTrashed(
-  { nextly, user }: TrashAsPerson,
-  collection: string | undefined
-): Promise<ListedItem[]> {
-  const items: ListedItem[] = [];
-  for (let after: string | null | undefined; after !== null; ) {
-    const listed = await nextly.trash.list({
-      user,
-      ...(collection === undefined ? {} : { collection }),
-      limit: PAGE_SIZE,
-      ...(after === undefined ? {} : { after }),
-    });
-    items.push(...listed.items);
-    after = listed.next;
-  }
-  return items;
 }
 
 /** A trashed item as a dry run's line names it. */
@@ -448,37 +423,27 @@ function itemTarget(item: ListedItem): string {
 }
 
 /**
- * `nextly trash restore --dry-run`: the entry it would bring back, read from
- * the trash list. Whether a value it held is taken since is found by the
- * real run, which names it and writes nothing.
+ * `nextly trash restore --dry-run`: the entry the restore would bring back,
+ * answered by the trash as the restore itself decides it (`describe`), so a
+ * refusal is the real run's: an entry not in the trash for this person, an
+ * id two collections trashed, or `restore-<collection>` not held. Whether a
+ * value it held is taken since is found by the real run, which names it and
+ * writes nothing.
  */
 async function dryRunRestore(
-  trash: TrashAsPerson,
+  { nextly, user }: TrashAsPerson,
   id: string,
   collection: string | undefined,
   logger: CommandContext["logger"]
 ): Promise<void> {
-  const found = (await everyTrashed(trash, collection)).filter(
-    item => item.itemId === id
-  );
-  // Ambiguous only across collections, as the real restore judges it: an
-  // id deleted more than once in one collection restores its latest record,
-  // the first listed.
-  const ambiguous = new Set(found.map(item => item.scopeSlug)).size > 1;
+  const { item } = await nextly.trash.restore({
+    user,
+    id,
+    ...(collection === undefined ? {} : { collection }),
+    describe: true,
+  });
   reportDryRun(logger, {
-    changes: ambiguous
-      ? []
-      : found
-          .slice(0, 1)
-          .map(item => ({ action: "restore", target: itemTarget(item) })),
-    refusals:
-      found.length === 0
-        ? [`${printable(id)} is not in the trash.`]
-        : ambiguous
-          ? [
-              `Two collections have a deleted entry with the id ${printable(id)}: name one with --collection.`,
-            ]
-          : [],
+    changes: [{ action: "restore", target: itemTarget(item) }],
     notes: [
       "A published entry comes back as a draft.",
       "Whether a value it held is taken by another entry since is checked by the real run, which names it and writes nothing.",
@@ -545,9 +510,19 @@ export async function runTrashEmptyCommand(
   const dryRun = options.dryRun === true;
   await withTrashAs(context, "trash empty", dryRun, async trash => {
     if (dryRun) {
-      const changes: DryRunChange[] = (
-        await everyTrashed(trash, options.collection)
-      ).map(item => ({
+      // What the emptying would remove, as the trash decides it for this
+      // person (`describe`): the collections they may empty alone, and the
+      // real run's refusal where they name one they may not.
+      const {
+        item: { removed },
+      } = await trash.nextly.trash.empty({
+        user: trash.user,
+        ...(options.collection === undefined
+          ? {}
+          : { collection: options.collection }),
+        describe: true,
+      });
+      const changes: DryRunChange[] = removed.map(item => ({
         action: "remove",
         target: `${itemTarget(item)} for good`,
       }));

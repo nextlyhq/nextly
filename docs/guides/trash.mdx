@@ -111,7 +111,7 @@ The commands run against a database on your machine, as the person `nextly whoam
 
 If a value is taken, `restore` names it, writes nothing, and ends with exit code 1. Free the value, then run the command again.
 
-`--dry-run` names what the command would do and changes nothing.
+`--dry-run` names what the command would do and changes nothing. It is checked exactly as the real run is: an `empty` dry run lists only the entries the real run would remove, and a dry run the real run would refuse is refused the same way, with the same exit code.
 
 ## Before `nextly migrate`
 

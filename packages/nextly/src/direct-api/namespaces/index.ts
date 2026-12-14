@@ -58,7 +58,11 @@ export {
   createContentEventsNamespace,
   type ContentEventsNamespace,
 } from "./content-events";
-export { createTrashNamespace, type TrashNamespace } from "./trash";
+export {
+  createTrashNamespace,
+  type TrashNamespace,
+  type TrashRestoreArgs,
+} from "./trash";
 export {
   createWorkflowsNamespace,
   type WorkflowAssignmentInput,

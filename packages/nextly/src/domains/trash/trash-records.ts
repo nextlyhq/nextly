@@ -80,6 +80,23 @@ function listItemOf(row: Record<string, unknown>): TrashListItem {
   };
 }
 
+/** `record` as a list shows it: everything but the rows it keeps. */
+export function listItemOfRecord(record: TrashRecord): TrashListItem {
+  return {
+    id: record.id,
+    kind: record.kind,
+    scopeSlug: record.scopeSlug,
+    itemId: record.itemId,
+    label: record.label,
+    trashedByKind: record.trashedByKind,
+    trashedById: record.trashedById,
+    trashedByName: record.trashedByName,
+    deletedEventId: record.deletedEventId,
+    trashedAt: record.trashedAt,
+    purgeAt: record.purgeAt,
+  };
+}
+
 /** The record `trashId`, its stored rows parsed; undefined when not there. */
 export async function readTrashRecord(
   db: TrashReader,

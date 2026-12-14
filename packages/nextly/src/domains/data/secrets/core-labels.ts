@@ -20,9 +20,9 @@
  * Text that something outside core wrote verbatim (a plugin's error, a webhook
  * receiver's reply, a mail provider's message, a job's input) may quote a
  * credential back, so every table that keeps such text is `runtime`: it stays
- * with the site. The activity and security logs are `runtime` too, and are
- * the only runtime tables a backup carries, because a restore adds their
- * rows back.
+ * with the site. The activity and security logs, each entry's history and
+ * the trash are `runtime` too, and are the only runtime tables a backup
+ * carries (`keptInBackups`), because a restore adds their rows back.
  *
  * Names are the tables' and columns' names in the database (`token_hash`,
  * not `tokenHash`), because those are what a portable archive carries.
@@ -665,12 +665,11 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
     why: "which parts each history event touched",
   },
   nextly_preview_links: RUNTIME("live preview links and who opened them"),
-  // Each record keeps every value its entry held, hidden and password fields
-  // included, in one JSON column no column label can reach: it stays with
-  // the site rather than leave in an export.
-  nextly_trash: RUNTIME(
-    "deleted entries waiting to be restored or removed for good, each kept whole"
-  ),
+  nextly_trash: {
+    rest: "runtime",
+    keptInBackups: true,
+    why: "deleted entries waiting to be restored or removed for good, each kept whole in one JSON column, hidden values included, that no column label can filter: an export, copy or pull never carries one; the site's own encrypted backup, which already holds password hashes and secrets, does, so a restore does not lose entries that could still be brought back (a restore only adds, and each record is still removed 30 days after its own trash date)",
+  },
   nextly_languages: {
     why: "the site's languages",
     columns: each("settings", [

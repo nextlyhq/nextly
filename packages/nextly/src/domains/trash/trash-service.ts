@@ -59,6 +59,7 @@ import {
 } from "./restore-entry";
 import {
   collectionsHoldingItem,
+  listItemOfRecord,
   listTrash,
   readTrashRecord,
   removeFromTrash,
@@ -734,10 +735,13 @@ async function recordByTrashId(
   trashId: string
 ): Promise<TrashListItem | undefined> {
   const record = await readTrashRecord(adapter(), trashId);
-  if (record === undefined || visible === undefined) return record;
+  if (record === undefined) return undefined;
+  // As a list shows it: the rows it keeps never reach a caller.
+  const item = listItemOfRecord(record);
+  if (visible === undefined) return item;
   if (!visible.includes(record.scopeSlug)) return undefined;
-  if (caller.overrideAccess === true) return record;
-  return (await keptByCollectionNow(record)) ? record : undefined;
+  if (caller.overrideAccess === true) return item;
+  return (await keptByCollectionNow(record)) ? item : undefined;
 }
 
 /**
@@ -813,14 +817,16 @@ export function refuseNewValues(values: unknown): void {
 }
 
 /**
- * Restore a trashed entry the caller may restore. Where a unique value it
- * held is taken, nothing is written and the conflicts are answered: restore
- * it again once the value is free.
+ * The trash record a restore of `ref` would bring back, refused as that
+ * restore is: not found where the caller may not see it, ambiguous where two
+ * collections trashed the id, and forbidden, naming `restore-<collection>`,
+ * where they may not restore it. A restore and the answer to what one would
+ * do (`describeRestoreFor`) both start here, so the two cannot disagree.
  */
-export async function restoreFor(
+async function restorableRecordFor(
   caller: TrashCaller,
   ref: TrashItemRef
-): Promise<RestoreEntryResult> {
+): Promise<TrashListItem> {
   await requireTrash();
   const record = await recordFor(caller, ref);
   if (!(await holds(caller, RESTORE_ACTION, record.scopeSlug))) {
@@ -837,6 +843,32 @@ export async function restoreFor(
       },
     });
   }
+  return record;
+}
+
+/**
+ * What a restore of `ref` would bring back, writing nothing: the record, as
+ * a list shows it, or the refusal the restore would meet. Whether a value it
+ * held is taken since is found only by the restore itself, which names it
+ * and writes nothing.
+ */
+export async function describeRestoreFor(
+  caller: TrashCaller,
+  ref: TrashItemRef
+): Promise<TrashListItem> {
+  return restorableRecordFor(caller, ref);
+}
+
+/**
+ * Restore a trashed entry the caller may restore. Where a unique value it
+ * held is taken, nothing is written and the conflicts are answered: restore
+ * it again once the value is free.
+ */
+export async function restoreFor(
+  caller: TrashCaller,
+  ref: TrashItemRef
+): Promise<RestoreEntryResult> {
+  const record = await restorableRecordFor(caller, ref);
   // The record as kept, read before the restore removes it: whose other
   // entries' cached reads to invalidate once it commits.
   const kept = await readTrashRecord(adapter(), record.id);
@@ -906,12 +938,51 @@ export async function emptyTrashFor(
   caller: TrashCaller,
   query: EmptyTrashQuery = {}
 ): Promise<TrashListItem[]> {
+  return removeFromTrash(adapter(), await emptySelectionFor(caller, query));
+}
+
+/**
+ * The records an emptying of `query` takes, refused as that emptying is: an
+ * emptying and the answer to what one would remove (`describeEmptyFor`) both
+ * start here, so the two cannot disagree.
+ */
+async function emptySelectionFor(
+  caller: TrashCaller,
+  query: EmptyTrashQuery
+): Promise<TrashSelection> {
   await requireTrash();
   const collections = await collectionsToEmpty(caller, query.collection);
-  return removeFromTrash(adapter(), {
+  return {
     ...(await ofCollectionsNow(caller, collections)),
     ...(query.ids === undefined ? {} : { ids: query.ids }),
-  });
+  };
+}
+
+/** The most records one read of `describeEmptyFor` takes. */
+const DESCRIBE_PAGE = 100;
+
+/**
+ * What an emptying of `query` would remove for good, newest first, removing
+ * nothing: exactly the records it takes, or the refusal it would meet.
+ */
+export async function describeEmptyFor(
+  caller: TrashCaller,
+  query: EmptyTrashQuery = {}
+): Promise<TrashListItem[]> {
+  const selection = await emptySelectionFor(caller, query);
+  const records: TrashListItem[] = [];
+  // Page after page by the list's own order, so no record is read twice.
+  for (let after: TrashPosition | undefined; ; ) {
+    const { items } = await listTrash(adapter(), selection, {
+      limit: DESCRIBE_PAGE,
+      offset: 0,
+      ...(after === undefined ? {} : { after }),
+    });
+    records.push(...items);
+    const last = items.at(-1);
+    if (items.length < DESCRIBE_PAGE || last === undefined) return records;
+    after = { trashedAt: last.trashedAt, id: last.id };
+  }
 }
 
 /**

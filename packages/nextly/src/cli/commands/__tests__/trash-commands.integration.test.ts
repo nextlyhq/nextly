@@ -488,6 +488,27 @@ describeEachDialect("nextly trash list, restore and empty", dialect => {
     expect(empty.code).toBe(2);
     expect(empty.printed).toContain(`\`empty-${POSTS}\``);
 
+    // A dry run answers what the real run would: the same refusals, naming
+    // the same permission, with exit 2.
+    const wouldRestore = await ending(() =>
+      trashRestoreAction(post, { dryRun: true }, begin("restore"))
+    );
+    expect(wouldRestore.code).toBe(2);
+    expect(wouldRestore.printed).toContain(`\`restore-${POSTS}\``);
+    expect(wouldRestore.printed).not.toContain("Would restore");
+    const wouldEmptyPosts = await ending(() =>
+      trashEmptyAction({ collection: POSTS, dryRun: true }, begin("empty"))
+    );
+    expect(wouldEmptyPosts.code).toBe(2);
+    expect(wouldEmptyPosts.printed).toContain(`\`empty-${POSTS}\``);
+    // With no collection named, the real run empties none Ed may not empty,
+    // so its dry run names nothing.
+    const wouldEmpty: string[] = [];
+    begin("empty");
+    await runTrashEmptyCommand({ dryRun: true }, contextKeeping(wouldEmpty));
+    expect(wouldEmpty.join("\n")).not.toContain("Would remove");
+    expect(wouldEmpty).toContain("info: Nothing would change.");
+
     // Both entries are still in the trash, and the post is not back.
     const still = await onTheSite(nextly => nextly.trash.list());
     expect(still.items.map(item => item.itemId).sort()).toEqual(
@@ -499,5 +520,50 @@ describeEachDialect("nextly trash list, restore and empty", dialect => {
         .then(found => found.items.map(item => String(item.id)))
     );
     expect(live).not.toContain(post);
+  }, 120_000);
+
+  it("dry-runs an emptying of several collections as exactly what the real run removes", async () => {
+    const post = await trashed(POSTS, "Flo may empty this");
+    const note = await trashed(NOTES, "Flo may only read this");
+    // Flo reads both collections and may empty the posts alone.
+    await onTheSite(async nextly => {
+      const t = harnessOf(nextly);
+      await account(t, "flo", "Flo", minute(2));
+      await giveRole(
+        t,
+        "flo",
+        await role(t, "posts-emptier", [
+          ["read", POSTS],
+          ["read", NOTES],
+          ["empty", POSTS],
+        ])
+      );
+    });
+    await writeOwnerChoice(
+      record.folder,
+      await ownerKey(dir, databaseIn(dir)),
+      { userId: "flo", email: "flo@example.test" }
+    );
+
+    // Flo sees both entries in the list.
+    const listed: string[] = [];
+    begin("list");
+    await runTrashListCommand({}, contextKeeping(listed));
+    expect(rowsOf(listed)).toHaveLength(2);
+
+    // The dry run names the post alone, as the real run removes it alone.
+    const wouldEmpty: string[] = [];
+    begin("empty");
+    await runTrashEmptyCommand({ dryRun: true }, contextKeeping(wouldEmpty));
+    const would = wouldEmpty.filter(line => line.includes("Would remove"));
+    expect(would).toEqual([
+      `info: Would remove ${POSTS} entry ${post} "Flo may empty this" for good`,
+    ]);
+    const emptied: string[] = [];
+    begin("empty");
+    await runTrashEmptyCommand({}, contextKeeping(emptied));
+    expect(emptied).toContain("success: Removed 1 entry for good.");
+    const still = await onTheSite(nextly => nextly.trash.list());
+    expect(still.items.map(item => item.itemId)).toEqual([note]);
   }, 120_000);
 });

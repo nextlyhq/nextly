@@ -132,6 +132,7 @@ import {
   type FilesNamespace,
   type ContentEventsNamespace,
   type TrashNamespace,
+  type TrashRestoreArgs,
   type JobsNamespace,
   type NoticesNamespace,
   type TranslationsNamespace,
@@ -1387,7 +1388,7 @@ export const nextly = {
 
   trash: {
     list: async args => (await requireNextlyOnceStarted()).trash.list(args),
-    restore: async args =>
+    restore: async <A extends TrashRestoreArgs>(args: A) =>
       (await requireNextlyOnceStarted()).trash.restore(args),
     empty: async args => (await requireNextlyOnceStarted()).trash.empty(args),
   } satisfies TrashNamespace,

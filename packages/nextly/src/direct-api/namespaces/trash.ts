@@ -15,6 +15,8 @@ import { paginationMetaOf } from "../../api/trash/trash-page";
 import type { RestoreEntryResult } from "../../domains/trash/restore-entry";
 import type { TrashListItem } from "../../domains/trash/trash-records";
 import {
+  describeEmptyFor,
+  describeRestoreFor,
   emptyTrashFor,
   listTrashFor,
   refuseNewValues,
@@ -66,7 +68,20 @@ export type TrashRestoreArgs = DirectAPIConfig & {
   collection?: string;
   /** The trash record's id, as `trash.list` gives it, in place of `id`. */
   trashId?: string;
+  /**
+   * Answer what the restore would bring back, writing nothing: the record,
+   * or the refusal the restore would meet. A value taken since is found only
+   * by the restore itself.
+   */
+  describe?: boolean;
 };
+
+/** What `trash.restore` answers: the record it would restore, for `describe`. */
+export type TrashRestoreItem<A extends TrashRestoreArgs> = A extends {
+  describe: true;
+}
+  ? TrashListItem
+  : RestoreEntryResult;
 
 /** What `trash.empty` takes. */
 export type TrashEmptyArgs = DirectAPIConfig & {
@@ -74,6 +89,11 @@ export type TrashEmptyArgs = DirectAPIConfig & {
   collection?: string;
   /** Only these trash records. */
   ids?: string[];
+  /**
+   * Answer what the emptying would remove, removing nothing: exactly the
+   * records it takes, or the refusal it would meet.
+   */
+  describe?: boolean;
 };
 
 /** @experimental */
@@ -84,10 +104,15 @@ export interface TrashNamespace {
    * Bring a deleted entry back as it was, as a draft where it had been
    * published. Where a unique value it held is taken, nothing is written and
    * the item is `{ restored: false, conflicts }`: call again once they are
-   * free.
+   * free. With `describe`, the item is the record it would restore.
    */
-  restore(args: TrashRestoreArgs): Promise<MutationResult<RestoreEntryResult>>;
-  /** Remove deleted entries for good; the item names those removed. */
+  restore<A extends TrashRestoreArgs>(
+    args: A
+  ): Promise<MutationResult<TrashRestoreItem<A>>>;
+  /**
+   * Remove deleted entries for good; the item names those removed, or with
+   * `describe`, those it would remove.
+   */
   empty(
     args?: TrashEmptyArgs
   ): Promise<MutationResult<{ removed: TrashListItem[] }>>;
@@ -136,30 +161,48 @@ export function createTrashNamespace(ctx: NextlyContext): TrashNamespace {
           next: page.next,
         };
       }),
-    restore: async args =>
+    restore: async <A extends TrashRestoreArgs>(args: A) =>
       runAsCaller(ctx.defaultConfig, args, async callArgs => {
         // A caller written for new values is told they are not taken.
         refuseNewValues((callArgs as { values?: unknown }).values);
-        const item = await restoreFor(
-          callerOf(ctx.defaultConfig, callArgs),
-          trashItemRefOf(callArgs)
-        );
+        const caller = callerOf(ctx.defaultConfig, callArgs);
+        const ref = trashItemRefOf(callArgs);
+        // The answer's type follows `describe`, which TypeScript cannot
+        // narrow a generic by: each branch answers the type it names.
+        if (callArgs.describe === true) {
+          const record = await describeRestoreFor(caller, ref);
+          return {
+            message:
+              "Nothing was restored: this is the entry a restore would bring back.",
+            item: record as TrashRestoreItem<A>,
+          };
+        }
+        const item = await restoreFor(caller, ref);
         return {
           message: restoreMessageOf(item),
-          item,
+          item: item as TrashRestoreItem<A>,
         };
       }),
     empty: async (args = {}) =>
       runAsCaller(ctx.defaultConfig, args, async callArgs => {
-        const removed = await emptyTrashFor(
-          callerOf(ctx.defaultConfig, callArgs),
-          {
-            ...(callArgs.collection === undefined
-              ? {}
-              : { collection: callArgs.collection }),
-            ...(callArgs.ids === undefined ? {} : { ids: callArgs.ids }),
-          }
-        );
+        const caller = callerOf(ctx.defaultConfig, callArgs);
+        const query = {
+          ...(callArgs.collection === undefined
+            ? {}
+            : { collection: callArgs.collection }),
+          ...(callArgs.ids === undefined ? {} : { ids: callArgs.ids }),
+        };
+        if (callArgs.describe === true) {
+          const removed = await describeEmptyFor(caller, query);
+          return {
+            message:
+              removed.length === 1
+                ? "1 entry would be removed for good; nothing was removed."
+                : `${removed.length} entries would be removed for good; nothing was removed.`,
+            item: { removed },
+          };
+        }
+        const removed = await emptyTrashFor(caller, query);
         return {
           message:
             removed.length === 1
