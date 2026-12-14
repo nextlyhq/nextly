@@ -1,0 +1,370 @@
+/**
+ * Who hears that a translation is out of date, and when the item about it is over.
+ *
+ * After a write that puts one language of a document live, the document's out-of-date records are
+ * read once: each person whose values in another language that language's change left behind, while
+ * they may still update that language of the document, gets a "Translation out of date" item. After
+ * any such write, or a review that marks a translation right against its source, each language the
+ * translation overview no longer calls out of date has its item marked read, for everyone who has it.
+ *
+ * Done once the change has committed (`afterCommit`), on the pool: a change rolled back tells
+ * nobody, and the access questions asked here never wait behind the write's own transaction. A
+ * failure is logged, never thrown: the change it reports has already been made, and telling
+ * people about it must never undo it. One person's failure leaves the others told, and telling
+ * and marking read fail apart.
+ *
+ * @experimental
+ *
+ * @module domains/i18n/provenance/out-of-date-notices
+ */
+import { createHash } from "node:crypto";
+
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+
+import { runDetachedFromRequest } from "../../../auth/caller-scope";
+import type { RequestActor } from "../../../auth/request-actor";
+import { container } from "../../../di/container";
+import { getNextlyLogger } from "../../../observability/logger";
+import { TRANSLATION_PROVENANCE_TABLE } from "../../../schemas/translation-provenance";
+import { noticeReader } from "../../../services/lib/document-notices";
+import { noticesReadyFor } from "../../../services/lib/notices-ready";
+import { afterCommit } from "../../../shared/lib/run-adapter-transaction";
+import type { NoticesService } from "../../notices/notices-service";
+import { appLocalization } from "../configured-locales";
+import {
+  mayUpdateIn,
+  readDocumentIn,
+  type TranslatedDocument,
+} from "../pipeline/document-access";
+import {
+  TRANSLATION_OUT_OF_DATE_NOTICE,
+  TRANSLATION_OUT_OF_DATE_OCCURRENCE,
+  translationSubjectId,
+  translationSubjectOf,
+} from "../translation-out-of-date-notice";
+
+import { outOfDateRecordsOf, type OutOfDateRecord } from "./field-status";
+import type { SourceDocument } from "./source-text";
+
+/** What changed: one language of one document, and who changed it, where a person or key did. */
+export interface TranslationChange {
+  document: SourceDocument;
+  /** The language the change put live, or the translation a review marked right. */
+  locale: string;
+  changedBy?: RequestActor;
+  /**
+   * A review that marked a translation right: it changed no value, so it tells nobody, and only
+   * marks read what it brought up to date.
+   */
+  reviewOnly?: boolean;
+}
+
+/**
+ * Settle the document's translation items once the change that called this has committed: held
+ * until then where it runs inside a transaction, run now where none is open.
+ *
+ * @experimental
+ */
+export async function settleTranslationNoticesAfterCommit(
+  change: TranslationChange
+): Promise<void> {
+  if (!container.has("adapter")) return;
+  await afterCommit(container.get<DrizzleAdapter>("adapter"), () =>
+    settleTranslationNotices(change)
+  );
+}
+
+/** Logs a failure of this work, which is never thrown. */
+function logFailure(stage: string, error: unknown): void {
+  getNextlyLogger().error({
+    kind: "translation-notice-failed",
+    stage,
+    message: error instanceof Error ? error.message : String(error),
+  });
+}
+
+/** {@link settleTranslationNoticesAfterCommit}'s work. */
+async function settleTranslationNotices(
+  change: TranslationChange
+): Promise<void> {
+  let notices: NoticesService | null;
+  try {
+    notices = await noticesReadyFor(TRANSLATION_OUT_OF_DATE_NOTICE);
+  } catch (error) {
+    logFailure("ready", error);
+    return;
+  }
+  if (notices === null) return;
+  // Before any state is read: an item reported after this was reported about a later state.
+  const asOf = new Date();
+  const overview = memoized(() => translationOverviewOf(change));
+  if (change.reviewOnly !== true) {
+    try {
+      await runDetachedFromRequest(() =>
+        tellTranslators(notices, change, overview)
+      );
+    } catch (error) {
+      logFailure("tell", error);
+    }
+  }
+  try {
+    await markCaughtUp(notices, change.document, overview, asOf);
+  } catch (error) {
+    logFailure("mark-read", error);
+  }
+}
+
+/** `load` run at most once, and only when first asked. */
+function memoized<T>(load: () => Promise<T>): () => Promise<T> {
+  let loaded: Promise<T> | undefined;
+  return () => (loaded ??= load());
+}
+
+/** Each language's state as the translation overview gives it: its status, and whether it is behind. */
+type TranslationOverview = ReadonlyMap<
+  string,
+  { status?: unknown; stale?: unknown }
+>;
+
+/**
+ * The document's translation overview, as the translation pages read it, as the site itself: the
+ * one answer to "is this language out of date" (`languageOutOfDateSql`, by its records or, where
+ * they cannot say, its language-level stamp), and each language's draft or published state. Empty
+ * for a document that is gone.
+ */
+async function translationOverviewOf(
+  change: TranslationChange
+): Promise<TranslationOverview> {
+  const read = await readDocumentIn(
+    translatedDocument(change.document),
+    { overrideAccess: true },
+    change.locale,
+    { everyLanguage: true }
+  );
+  const languages = read?._translations;
+  if (typeof languages !== "object" || languages === null) return new Map();
+  return new Map(
+    Object.entries(languages as Record<string, unknown>).flatMap(
+      ([locale, state]) =>
+        typeof state === "object" && state !== null
+          ? [[locale, state as { status?: unknown; stale?: unknown }]]
+          : []
+    )
+  );
+}
+
+/**
+ * Whether the change put its language live for readers: published, or saved where the document has
+ * no draft and published states (each save is its publish). A save of a document never published
+ * also writes live values, but they are a draft to everyone: it tells nobody.
+ */
+function changeIsPublished(
+  change: TranslationChange,
+  overview: TranslationOverview
+): boolean {
+  if (!overview.has(change.locale)) return false;
+  const status = overview.get(change.locale)?.status;
+  return status === undefined || status === "published";
+}
+
+/** The values each person wrote that one language's change left behind, by language. */
+type BehindByLanguage = Map<string, Map<string, Set<string>>>;
+
+/**
+ * Each language the change left behind, with each person who wrote a value of it the change left
+ * out of date, and which values: out-of-date records made from the changed language. A value
+ * written by no known person (before origins were recorded, by an import, a key or a plugin's
+ * person) tells nobody.
+ */
+function translatorsByLanguage(
+  change: TranslationChange,
+  records: readonly OutOfDateRecord[]
+): BehindByLanguage {
+  const behind: BehindByLanguage = new Map();
+  for (const record of records) {
+    if (record.sourceLocale !== change.locale) continue;
+    if (record.locale === change.locale) continue;
+    if (record.actorKind !== "user" || record.actorId === null) continue;
+    const people = behind.get(record.locale) ?? new Map<string, Set<string>>();
+    const paths = people.get(record.actorId) ?? new Set<string>();
+    paths.add(record.fieldPath);
+    people.set(record.actorId, paths);
+    behind.set(record.locale, people);
+  }
+  return behind;
+}
+
+/** One live value of the changed language: its fingerprint and when it was written. */
+interface SourceValue {
+  fingerprint: string;
+  writtenAt: number | null;
+}
+
+/** The changed language's live values of the document, by path, read once. */
+async function sourceValuesOf(
+  adapter: DrizzleAdapter,
+  change: TranslationChange
+): Promise<Map<string, SourceValue>> {
+  const rows = await adapter.select<{
+    fieldPath: string;
+    valueFingerprint: string;
+    writtenAt: unknown;
+  }>(TRANSLATION_PROVENANCE_TABLE, {
+    columns: ["fieldPath", "valueFingerprint", "writtenAt"],
+    where: {
+      and: [
+        { column: "scopeKind", op: "=", value: change.document.scopeKind },
+        { column: "scopeSlug", op: "=", value: change.document.scopeSlug },
+        { column: "entryId", op: "=", value: change.document.entryId },
+        { column: "locale", op: "=", value: change.locale },
+        { column: "partState", op: "=", value: "live" },
+      ],
+    },
+  });
+  return new Map(
+    rows.map(row => [
+      row.fieldPath,
+      {
+        fingerprint: row.valueFingerprint,
+        writtenAt: writtenTime(row.writtenAt),
+      },
+    ])
+  );
+}
+
+/**
+ * A digest of the source values one person's translation is behind: the changed language's live
+ * values of `paths`, each with when it was written. A save that leaves a value as it was keeps its
+ * record, so it gives the same digest and changes no item. A value written again is a new change,
+ * even one back to a text the item was about before (a change undone, then made again): it gives a
+ * new digest, and the item comes back unread. A change to a value someone else translated leaves
+ * this person's digest, and their item, as they were.
+ */
+function behindDigest(
+  change: TranslationChange,
+  sources: ReadonlyMap<string, SourceValue>,
+  paths: ReadonlySet<string>
+): string {
+  const values = [...paths]
+    .sort()
+    .map(path => [path, sources.get(path) ?? null]);
+  return createHash("sha256")
+    .update(JSON.stringify([change.locale, values]))
+    .digest("hex")
+    .slice(0, 32);
+}
+
+/** A record's write time as one value on every dialect: drivers give a Date, a string or a number. */
+function writtenTime(value: unknown): number | null {
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === "string" || typeof value === "number") {
+    const time = new Date(value).getTime();
+    return Number.isNaN(time) ? null : time;
+  }
+  return null;
+}
+
+/** The document as the update gate asks of it. */
+function translatedDocument(document: SourceDocument): TranslatedDocument {
+  return document.scopeKind === "collection"
+    ? { kind: "collection", slug: document.scopeSlug, id: document.entryId }
+    : { kind: "single", slug: document.scopeSlug };
+}
+
+/**
+ * Whether the person `userId` may still update `locale` of the document: their account active,
+ * and the update gate letting them, as their own save in that language would be judged.
+ */
+async function mayStillTranslate(
+  userId: string,
+  document: SourceDocument,
+  locale: string
+): Promise<boolean> {
+  const user = await noticeReader(userId);
+  if (user === null) return false;
+  return mayUpdateIn(translatedDocument(document), { user }, locale);
+}
+
+/**
+ * Give each translator of a language the change left behind their item, where their account is
+ * active and they may still update that language of the document, as their own save would be
+ * judged, and only once the changed language is published. The person who made the change is not
+ * told of it. One person's failure is logged and leaves the others told.
+ */
+async function tellTranslators(
+  notices: NoticesService,
+  change: TranslationChange,
+  overview: () => Promise<TranslationOverview>
+): Promise<void> {
+  const adapter = container.get<DrizzleAdapter>("adapter");
+  const records = await outOfDateRecordsOf(
+    adapter.getDrizzle<never>(),
+    adapter.dialect,
+    change.document
+  );
+  const behind = translatorsByLanguage(change, records);
+  if (behind.size === 0 || !changeIsPublished(change, await overview())) {
+    return;
+  }
+  const sources = await sourceValuesOf(adapter, change);
+  const actor =
+    change.changedBy?.type === "user" ? (change.changedBy.id ?? null) : null;
+  for (const [locale, people] of behind) {
+    for (const [userId, paths] of people) {
+      if (userId === actor) continue;
+      try {
+        if (!(await mayStillTranslate(userId, change.document, locale))) {
+          continue;
+        }
+        await notices.record({
+          kind: TRANSLATION_OUT_OF_DATE_NOTICE,
+          userId,
+          subjectId: translationSubjectId(change.document, locale),
+          occurrence: TRANSLATION_OUT_OF_DATE_OCCURRENCE,
+          data: {
+            locale,
+            source: change.locale,
+            behind: behindDigest(change, sources, paths),
+          },
+          actor,
+        });
+      } catch (error) {
+        logFailure("tell-person", error);
+      }
+    }
+  }
+}
+
+/**
+ * Mark read, for everyone, the item of each of the site's languages the translation overview no
+ * longer calls out of date. The overview is read only where such an item is still unread, and an
+ * item reported after `asOf`, when this began reading, is left as it is: it was recorded about a
+ * later state than the one read.
+ */
+async function markCaughtUp(
+  notices: NoticesService,
+  document: SourceDocument,
+  overview: () => Promise<TranslationOverview>,
+  asOf: Date
+): Promise<void> {
+  const locales = (appLocalization()?.locales ?? []).map(locale => locale.code);
+  await notices.markReadForSubjects({
+    kind: TRANSLATION_OUT_OF_DATE_NOTICE,
+    subjectIds: locales.map(locale => translationSubjectId(document, locale)),
+    occurrence: TRANSLATION_OUT_OF_DATE_OCCURRENCE,
+    recordedBy: asOf,
+    over: async unread => {
+      const languages = await overview();
+      return new Set(
+        unread.filter(subjectId => {
+          const locale = translationSubjectOf(subjectId)?.locale;
+          return (
+            locale !== undefined &&
+            languages.has(locale) &&
+            languages.get(locale)?.stale !== true
+          );
+        })
+      );
+    },
+  });
+}

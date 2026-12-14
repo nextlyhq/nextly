@@ -61,6 +61,7 @@ import {
   registeredNoticeKind,
   NOTICE_REFERENCE_MAX,
   registeredNoticeKinds,
+  type ActivityNoticeKind,
   type NoticeAudience,
   type NoticeIntent,
   type NoticeKind,
@@ -623,6 +624,86 @@ export class NoticesService {
       tx === undefined ? await this.tablePresent() : this.tableKnownPresent;
     if (!present) return 0;
     return this.closeAlerts(input.kind, input, tx ?? this.deps.db);
+  }
+
+  /**
+   * Mark the items of an activity kind about these subjects read for everyone
+   * who has them, of one occurrence: for an area whose item is over once its
+   * subject is, such as a translation brought up to date, which nobody has to
+   * open first. An alert is fixed instead ({@link resolve}): reading it would
+   * leave it open.
+   *
+   * Takes several subjects because one change can end the items of several at
+   * once (every language of a document brought up to date), read in one
+   * select. `over`, when given, is asked with the subjects that have an unread
+   * item, and answers those whose item is over: the area's question is asked
+   * only where there is something to mark. `recordedBy` leaves alone an item
+   * reported after the area read the state it judged: that item is about a
+   * later one.
+   *
+   * Subjects are matched exactly, as {@link openAlerts} matches them, so two
+   * that differ only in case are never taken for each other.
+   *
+   * @returns how many items this call marked read
+   * @experimental
+   */
+  async markReadForSubjects<TData>(input: {
+    kind: ActivityNoticeKind<TData>;
+    subjectIds: readonly string[];
+    occurrence: string;
+    recordedBy?: Date;
+    over?: (subjectIds: readonly string[]) => Promise<ReadonlySet<string>>;
+  }): Promise<number> {
+    // The type allows only an activity kind; a value cast past it is refused.
+    const intent: string = input.kind.intent;
+    if (intent !== "activity") {
+      throw NextlyError.internal({
+        logContext: {
+          detail: `Notice kind "${input.kind.key}" is an alert, so it is fixed, not read.`,
+          reason: "notice-read-for-subject-not-activity",
+          kind: input.kind.key,
+        },
+      });
+    }
+    if (input.subjectIds.length === 0 || !(await this.tablePresent())) {
+      return 0;
+    }
+    const wanted = new Set(input.subjectIds);
+    const recordedBy: VersionsWhereCondition[] =
+      input.recordedBy === undefined
+        ? []
+        : [{ column: "updatedAt", op: "<=", value: input.recordedBy }];
+    const unread = (
+      await this.deps.db.select<{
+        id: string;
+        subjectId: string;
+        occurrence: string;
+      }>(NOTICES_TABLE, {
+        columns: ["id", "subjectId", "occurrence"],
+        where: {
+          and: [
+            { column: "kind", op: "=", value: input.kind.key },
+            { column: "subjectType", op: "=", value: input.kind.subjectType },
+            { column: "subjectId", op: "IN", value: [...wanted] },
+            { column: "occurrence", op: "=", value: input.occurrence },
+            { column: "readAt", op: "IS NULL" },
+            ...recordedBy,
+          ],
+        },
+      })
+    ).filter(
+      row => wanted.has(row.subjectId) && row.occurrence === input.occurrence
+    );
+    if (unread.length === 0) return 0;
+    const over =
+      input.over === undefined
+        ? wanted
+        : await input.over([...new Set(unread.map(row => row.subjectId))]);
+    return this.updateByIds(
+      unread.filter(row => over.has(row.subjectId)).map(row => row.id),
+      { readAt: new Date() },
+      [{ column: "readAt", op: "IS NULL" }, ...recordedBy]
+    );
   }
 
   /**

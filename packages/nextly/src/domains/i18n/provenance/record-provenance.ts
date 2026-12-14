@@ -1376,6 +1376,32 @@ export async function recordWrittenValues(
     );
   }
   await recordTranslationProvenance(db, { ...write, values });
+  // A live write may leave the document's other languages behind, or bring this one up to date:
+  // the translators hear of either once it has committed. A draft changes nothing live.
+  if (write.partState === "live") {
+    await settleAfterCommit({
+      document: documentOf(write),
+      locale: write.locale,
+      changedBy: write.savedBy,
+    });
+  }
+}
+
+/**
+ * Settles the document's translation items once the change has committed. Loaded when first
+ * asked: the access questions it asks reach the collection services, which import this module.
+ */
+export async function settleAfterCommit(change: {
+  document: Pick<ProvenanceWrite, "scopeKind" | "scopeSlug" | "entryId">;
+  locale: string;
+  changedBy?: RequestActor;
+  /** A review that changed no value: it only marks read what it brought up to date. */
+  reviewOnly?: boolean;
+}): Promise<void> {
+  const { settleTranslationNoticesAfterCommit } = await import(
+    "./out-of-date-notices"
+  );
+  await settleTranslationNoticesAfterCommit(change);
 }
 
 /**
