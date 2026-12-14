@@ -116,13 +116,15 @@ export function adminContributions(def: Definition): PluginAdminContributions {
     // blocks field is used — including collections the Schema Builder adds
     // later — and opened by the field's card at that address.
     //
-    // It opens first wherever a collection's main field is a blocks field
-    // (Pages, and any collection laid out the same way, the Schema Builder's
+    // It opens first on every collection and Single with a blocks field,
+    // wherever the field sits among the fields (first, last or inside an
+    // unnamed group; Pages, Posts-like collections and the Schema Builder's
     // included): a click on such an entry lands in the builder, on that
     // field, and the form is "Open as form" in the builder's menu and "Edit
-    // details" in the row's. A collection that says `opensIn: "form"` keeps
-    // the form. Where an entry opens elsewhere, the admin offers this view as
-    // "Open in builder".
+    // details" in the row's. One with several blocks fields names the one it
+    // opens on (`admin.mainField`), which boot holds it to. A collection that
+    // says `opensIn: "form"` keeps the form. Where an entry opens elsewhere,
+    // the admin offers this view as "Open in builder".
     documentViews: [
       {
         path: BUILDER_VIEW_PATH,
@@ -131,10 +133,11 @@ export function adminContributions(def: Definition): PluginAdminContributions {
         label: "Page Builder",
         opensFirst: "mainField",
         openLabel: OPEN_IN_BUILDER,
-        // "+ New" on such a list opens the New page dialog: a title, an
-        // address made from it, the header & footer, then straight into the
-        // builder on the saved draft. A collection whose field holds no pages
-        // (only components or patterns) is handed to its create form.
+        // "+ New" on such a list opens the New page dialog: only a title,
+        // then straight into the builder on the saved draft, with no form to
+        // fill or save first, on every collection whose entries open here. A
+        // collection whose field holds no pages (only components or patterns)
+        // is handed to its create form.
         createDialog: NEW_PAGE_DIALOG_COMPONENT,
       },
     ],

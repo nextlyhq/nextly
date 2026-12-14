@@ -81,9 +81,9 @@ export interface TemplatesPanelResponse {
     readonly definitions: Readonly<Record<string, BlockDocument>>;
     /**
      * The collections the caller may read that have pages, by name: those
-     * the Collection templates group offers first, and explains with. Any
-     * other collection a template could draw is offered under "Other
-     * collections".
+     * the Collection templates group offers a first template for, and
+     * explains with. A collection with no public address is never offered
+     * one there.
      *
      * @experimental Settles when collection templates ship.
      */

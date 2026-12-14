@@ -68,7 +68,9 @@ Each start reads the tasks of the plugins that start. A start is refused, naming
 - your plugin declares two tasks with the same `name`;
 - a task has no `input` shape;
 - a task has no `output` shape;
-- a task's `role` is missing or isn't one of the five.
+- a task's `role` is missing or isn't one of the five;
+- a task's `version` isn't a whole number of 1 or more, its `instructions` are empty, its `reads` isn't a list of field names, or its `resultGoesTo` isn't one of the three;
+- a task's `input` or `output` shape can't be described as JSON Schema, such as a lazy part that builds a new schema each time or two parts sharing one `id`.
 
 A plugin that provides AI (`provides: ["ai"]`) can't have a `setup` function, and every start refuses one that does, with AI on or off: while AI is turned off that plugin stays quiet and none of its start-up or request code runs, `setup` included, so it declares its collections, permissions, services and schema in `contributes`.
 
@@ -82,5 +84,6 @@ Every run is checked against your task's own shapes:
 - The model's answer is parsed with your `output` shape. An answer that doesn't match ends the run as failed. One that matches is handed on as parsed, without keys your shape doesn't declare.
 - Both shapes may refine or transform asynchronously; Nextly waits for them.
 - A streamed run's input is checked the same way. Its text arrives in pieces, so it isn't checked against your `output` shape.
+- The AI package is handed a frozen copy of this task's declaration and of no other task's, made once at start: its `version`, `instructions`, `reads`, `resultGoesTo`, `cacheable` and `abilities`, with your `input` and `output` shapes as JSON Schema. Parts JSON Schema can't express, such as a date or a transform's result, are left open, and Nextly still checks them with your shapes. Your `toResult` stays with Nextly, which runs it on the checked output.
 
 Setting `NEXTLY_AI=off` where the site is deployed, or `ai: "off"` in its configuration, keeps your tasks registered but refuses every run.

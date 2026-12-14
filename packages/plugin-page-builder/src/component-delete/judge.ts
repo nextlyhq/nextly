@@ -11,6 +11,7 @@
  *   that installs the component), or a host that can't be read, or written
  *   where it is;
  * - a Layout using the component;
+ * - the site using the component as its default header or footer;
  * - a document the person may not write as the conversion will: its update
  *   gate for that row, the update rule of the field each write sets, judged
  *   on the body that write sends (the field's new value, and the status it
@@ -86,6 +87,7 @@ const STOPS: ReadonlySet<LeftReason> = new Set<LeftReason>([
   "changed",
   "not-permitted",
   "layout",
+  "site-default",
 ]);
 
 /** Judge one slice of the hosts, after `after`, as the delete would, writing nothing. */
@@ -286,4 +288,5 @@ const LEFT_REASONS: ReadonlySet<string> = new Set<LeftDocumentReason>([
   "changed",
   "write-refused",
   "layout",
+  "site-default",
 ]);

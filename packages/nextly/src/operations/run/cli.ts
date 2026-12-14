@@ -34,9 +34,6 @@
  * @module operations/run/cli
  * @experimental
  */
-import { realpathSync } from "node:fs";
-import { resolve } from "node:path";
-
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { detectIsCi } from "@nextlyhq/telemetry/ci";
 import type { Command } from "commander";
@@ -72,6 +69,7 @@ import {
   runGateAnswer,
   throwGateRefusals,
 } from "../../cli/local-owner/setup-only";
+import { projectOutsideRun } from "../../cli/project-folder";
 import { commandInput } from "../../cli/render/input-flags";
 import type {
   DocumentActor,
@@ -180,15 +178,6 @@ function doorOf(
   return { door: "local" };
 }
 
-/** `folder` as the file system names it, through any link; as given where it can't be read. */
-function realFolder(folder: string): string {
-  try {
-    return realpathSync(folder);
-  } catch {
-    return resolve(folder);
-  }
-}
-
 /**
  * The refusal of a run given `--cwd` naming another folder than the one it was run in, before
  * anything is read: the database settings were read in the folder it was run in, so the
@@ -198,14 +187,18 @@ function outsideProject(
   operation: OperationDefinition,
   cwd: string | undefined
 ): RunOutcome<unknown> | undefined {
-  if (cwd === undefined) return undefined;
-  const ranIn = realFolder(process.cwd());
-  const project = realFolder(cwd);
-  if (project === ranIn) return undefined;
+  const outside = projectOutsideRun(cwd);
+  if (outside === undefined) return undefined;
   return {
     exitCode: RUN_EXIT_CODES.invalid,
     result: null,
-    errors: [operationOutsideProject(operation.command, project, ranIn)],
+    errors: [
+      operationOutsideProject(
+        operation.command,
+        outside.project,
+        outside.ranIn
+      ),
+    ],
     target: documentTargetOf("local", undefined),
   };
 }

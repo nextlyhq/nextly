@@ -297,6 +297,11 @@ export interface SingleAdminOptions {
    */
   opensIn?: string;
   /**
+   * The field it opens on, where several fields have a document view that
+   * asks to open first; boot holds it to one of them.
+   */
+  mainField?: string;
+  /**
    * This Single's preview, as much of it as SURVIVES being stored.
    *
    * Derived from the core config type by NAMING the fields that survive, rather
