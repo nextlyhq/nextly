@@ -453,6 +453,7 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
       await ctx.db.insert(keys, copyOf(row));
       const options = resolveOptions(stubOptions(baseURL));
       const [stub] = options.providers;
+      if (stub === undefined) throw new Error("the stub provider isn't set up");
       const newer = ctx.security.sealed.seal(NEWER_KEY, keyPath(stub));
 
       // The database as the run sees it, with an owner's save of a newer key
@@ -484,7 +485,7 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
       });
 
       // The run still gets the key it opened.
-      expect((await store.apiKey(stub)).reveal()).toBe(SAVED_KEY);
+      expect((await store.apiKey(stub))?.reveal()).toBe(SAVED_KEY);
       // The owner's newer key stays, with the last four that describe it.
       const [after] = await ctx.db.select(keys).all();
       expect(after?.sealedKey).toBe(newer);

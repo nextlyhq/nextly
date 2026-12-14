@@ -274,17 +274,19 @@ export function createKeyStore(
     value: Secret<string>,
     openedEnvelope: string
   ): Promise<void> => {
+    // `and` of two conditions is always one; typed as possibly none, so a
+    // missing one rewrites nothing rather than every row.
+    const sameRow = and(
+      eq(table.provider, provider.id),
+      eq(table.sealedKey, openedEnvelope)
+    );
+    if (sameRow === undefined) return;
     try {
       await deps.db
         .update(keys, {
           sealedKey: deps.sealed().seal(value.reveal(), keyPath(provider)),
         })
-        .where(
-          and(
-            eq(table.provider, provider.id),
-            eq(table.sealedKey, openedEnvelope)
-          )
-        );
+        .where(sameRow);
     } catch (error) {
       deps.logger.warn(
         `@nextlyhq/plugin-ai: the key saved for "${provider.id}" opened under the previous secret but couldn't be sealed again under the current one (${error instanceof Error ? error.name : typeof error}); it is tried again at its next use.`
