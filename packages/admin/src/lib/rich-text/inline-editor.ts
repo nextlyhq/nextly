@@ -111,6 +111,16 @@ export interface InlineRichTextSession {
    */
   format(mark: InlineMark): void;
   /**
+   * Take every word format off the selected words, and nothing else: the
+   * format bits (bold, italic, underline, a case, …) and the inline style
+   * (a colour, a highlight, a size) of each run the selection covers, split
+   * at its edges so the words either side keep theirs. A link stays a link,
+   * since its address is content rather than a look, and the blocks stay as
+   * they are, since a heading, a list or a quote is the passage's structure.
+   * With only a caret, the words are left and what is typed next is plain.
+   */
+  clearFormatting(): void;
+  /**
    * Make the selection a link to `url`, or take the link off it with `null`.
    *
    * Applied to the selection the author last made in the passage, so a field
@@ -470,7 +480,11 @@ async function build(): Promise<InlineRichTextEditor> {
     $getRoot,
   } = lexical;
 
-  const { nodes, theme } = kit.richTextEditorKit();
+  // The field editor's nodes, with the theme a passage is drawn with while it
+  // is edited in place (`RICH_TEXT_INLINE_THEME`): on the canvas, the page's
+  // own styles draw it, as they draw the published page.
+  const { nodes } = kit.richTextEditorKit();
+  const theme = kit.RICH_TEXT_INLINE_THEME;
   /**
    * Whether the editor reported a problem since this was last cleared.
    *
@@ -704,6 +718,30 @@ async function build(): Promise<InlineRichTextEditor> {
           ? richText.$createQuoteNode()
           : richText.$createHeadingNode(to)
     );
+  };
+
+  /**
+   * Inside an update: take every word format off the selected words, as
+   * {@link InlineRichTextSession.clearFormatting} describes. `extract` splits
+   * the runs at the selection's edges first, so only the selected characters
+   * change. The selection's own format and style go too: it is what the next
+   * typed words take, and what the toolbar reads to say B and I are on.
+   */
+  const $clearWordFormats = (): void => {
+    const selection = lexical.$getSelection();
+    if (!lexical.$isRangeSelection(selection)) return;
+    if (!selection.isCollapsed()) {
+      for (const node of selection.extract()) {
+        if (!$isTextNode(node)) continue;
+        if (node.getFormat() !== 0) node.setFormat(0);
+        if (node.getStyle() !== "") node.setStyle("");
+      }
+    }
+    const after = lexical.$getSelection();
+    if (lexical.$isRangeSelection(after)) {
+      after.setFormat(0);
+      after.setStyle("");
+    }
   };
 
   /**
@@ -1003,6 +1041,13 @@ async function build(): Promise<InlineRichTextEditor> {
             const selection = lexical.$getSelection();
             if (lexical.$isRangeSelection(selection))
               selection.formatText(mark);
+          }, DISCRETE);
+        },
+        clearFormatting() {
+          if (!owns()) return;
+          editor.update(() => {
+            $restoreRange();
+            $clearWordFormats();
           }, DISCRETE);
         },
         link(url, linkOptions) {
