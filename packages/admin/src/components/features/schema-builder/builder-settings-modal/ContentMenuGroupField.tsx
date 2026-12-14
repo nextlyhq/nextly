@@ -8,10 +8,6 @@ import { Input, Label } from "@nextlyhq/ui";
 import { type JSX, useEffect, useId, useRef, useState } from "react";
 
 import { useContentMenuGroups } from "@admin/hooks/queries/useContentMenu";
-import type {
-  ContentMenuGroup,
-  ContentMenuItem,
-} from "@admin/services/collectionApi";
 
 // Option values are prefixed so that no group name, however it is spelled, can
 // be read as "none" or "new".
@@ -19,8 +15,16 @@ const NONE = "none";
 const NEW = "new";
 const GROUP = "group:";
 
-/** The two admin settings a saved entity's group is read from. */
-type SavedGroupSettings = { group?: unknown; sidebarGroup?: unknown } | null;
+/** A saved entity's admin block, whatever else it holds. */
+type SavedGroupSettings = object | null;
+
+/** The two settings a saved entity's group is read from. */
+function groupSettings(admin: SavedGroupSettings | undefined): {
+  group?: unknown;
+  sidebarGroup?: unknown;
+} {
+  return admin ?? {};
+}
 
 /** The slugs that name the Content panel's own sections rather than a group. */
 const BUILT_IN_SECTIONS: ReadonlySet<string> = new Set([
@@ -37,8 +41,8 @@ function said(value: unknown): string | undefined {
 
 /** The older `sidebarGroup` slug a saved entity is grouped by, where `group` says nothing. */
 function aliasSlug(admin: SavedGroupSettings | undefined): string | undefined {
-  if (said(admin?.group) !== undefined) return undefined;
-  const slug = said(admin?.sidebarGroup);
+  if (said(groupSettings(admin).group) !== undefined) return undefined;
+  const slug = said(groupSettings(admin).sidebarGroup);
   return slug === undefined || BUILT_IN_SECTIONS.has(slug) ? undefined : slug;
 }
 
@@ -52,32 +56,31 @@ export function needsMenuForGroup(
   return aliasSlug(admin) !== undefined;
 }
 
+/** A collection or Single as the Content menu's rows answer it. */
+type MenuRow = { slug?: unknown; admin?: unknown };
+
 /**
- * The group a saved collection or Single opens its settings with, as the
- * Content menu shows it: `group` as written, else the heading the menu lists
- * it under for its older `sidebarGroup`, else that slug with a capital first
- * letter, as the server names a slug no custom group names.
+ * The group a saved collection or Single opens its settings with: `group` as
+ * written, else, for an older `sidebarGroup`, the group the server resolves
+ * for its row in the Content menu's answer, which holds every entity the
+ * person can read, hidden ones included. Where that row can't be read, no
+ * name is guessed: the field opens empty and a save sends no group, so the
+ * older setting stays as it is.
  */
 export function savedContentMenuGroup(
   admin: SavedGroupSettings | undefined,
-  item: ContentMenuItem,
-  menu: readonly ContentMenuGroup[] | undefined
+  slug: string,
+  rows: readonly MenuRow[] | undefined
 ): string | undefined {
-  const group = said(admin?.group);
+  const group = said(groupSettings(admin).group);
   if (group !== undefined) return group;
-  const slug = aliasSlug(admin);
-  if (slug === undefined) return undefined;
-  for (const heading of menu ?? []) {
-    if (
-      heading.kind === "group" &&
-      heading.items.some(
-        listed => listed.kind === item.kind && listed.slug === item.slug
-      )
-    ) {
-      return heading.name;
-    }
-  }
-  return slug.charAt(0).toUpperCase() + slug.slice(1);
+  if (aliasSlug(admin) === undefined) return undefined;
+  const row = rows?.find(each => each.slug === slug);
+  const resolved =
+    typeof row?.admin === "object" && row.admin !== null
+      ? (row.admin as { group?: unknown }).group
+      : undefined;
+  return said(resolved);
 }
 
 type Props = {

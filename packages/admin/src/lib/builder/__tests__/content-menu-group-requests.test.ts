@@ -15,6 +15,10 @@ import {
 } from "../create-request";
 import { settingChanges } from "../settings-changes";
 import {
+  collectionEntityFromSettings,
+  singleEntityFromSettings,
+} from "../settings-to-manifest";
+import {
   collectionSettingsUpdate,
   singleSettingsUpdate,
 } from "../update-request";
@@ -78,6 +82,21 @@ describe("the Content menu group a Builder save sends", () => {
     );
     expect(
       singleCreatePayload("products", LOADED, []).admin
+    ).not.toHaveProperty("group");
+  });
+
+  // The definition file's mirror replaces the entity it writes, so a group it
+  // left out would be erased from the file the save had just written.
+  it("carries the group into the definition file's mirror", () => {
+    const chosen = { ...LOADED, group: "Shop" };
+    expect(collectionEntityFromSettings("products", chosen, []).admin).toEqual(
+      expect.objectContaining({ group: "Shop" })
+    );
+    expect(singleEntityFromSettings("products", chosen, []).admin).toEqual(
+      expect.objectContaining({ group: "Shop" })
+    );
+    expect(
+      collectionEntityFromSettings("products", LOADED, []).admin ?? {}
     ).not.toHaveProperty("group");
   });
 });

@@ -43,7 +43,7 @@ import {
   useSingleSchema,
   useUpdateSingle,
 } from "@admin/hooks/queries";
-import { useContentMenuGroups } from "@admin/hooks/queries/useContentMenu";
+import { useContentMenuSingles } from "@admin/hooks/queries/useContentMenu";
 import { useBuilderEntityState } from "@admin/hooks/useBuilderEntityState";
 import { useBuilderFieldActions } from "@admin/hooks/useBuilderFieldActions";
 import { useBuilderSettingsChange } from "@admin/hooks/useBuilderSettingsChange";
@@ -77,7 +77,6 @@ import {
 } from "@admin/lib/builder/unsaved-entities";
 import { singleSettingsUpdate } from "@admin/lib/builder/update-request";
 import { useDocumentAddress } from "@admin/lib/navigation/useDocumentAddress";
-import type { ContentMenuGroup } from "@admin/services/collectionApi";
 import { schemaFileApi } from "@admin/services/schemaFileApi";
 import { singleApi } from "@admin/services/singleApi";
 import type { FieldDefinition } from "@admin/types/collection";
@@ -108,7 +107,7 @@ function singleName(single: ApiSingle): string {
  */
 function singleSettings(
   single: ApiSingle,
-  menu: readonly ContentMenuGroup[] | undefined
+  menu: readonly { slug?: unknown; admin?: unknown }[] | undefined
 ): BuilderSettingsValues {
   const adminBlock = (single.admin ?? {}) as Record<string, unknown>;
   return {
@@ -118,11 +117,7 @@ function singleSettings(
     icon: (adminBlock.icon as string | undefined) || "FileText",
     // The Content menu group as the menu shows it, an older `sidebarGroup`
     // included, so a save writes back the group it showed.
-    group: savedContentMenuGroup(
-      adminBlock,
-      { kind: "single", slug: single.slug },
-      menu
-    ),
+    group: savedContentMenuGroup(adminBlock, single.slug, menu),
     // The Draft/Published flag; false for Singles written before the column
     // existed. `admin.order` is deliberately absent: the server still honours
     // it from code-first config, and round-tripping it through this modal
@@ -189,10 +184,11 @@ export default function SingleBuilderEditPage({
   // The tab names the Single being edited once it has arrived.
   useDocumentTitle(single ? singleName(single) : undefined);
   // A Single grouped by the older `sidebarGroup` opens its settings with the
-  // name the Content menu gives that group, so it waits for the menu's answer
-  // (usually read already, by the sidebar). One that fails to read falls back
-  // to the server's own naming of the slug.
-  const contentMenu = useContentMenuGroups();
+  // group the server resolves for its row in the Content menu's answer, so it
+  // waits for that answer (usually read already, by the sidebar). Where the
+  // answer fails, it opens with no group and a save leaves the older setting
+  // as it is.
+  const contentMenu = useContentMenuSingles();
   const groupReadable =
     !single ||
     !needsMenuForGroup(single.admin) ||

@@ -24,6 +24,7 @@ const EVERY_SETTING = {
   pluralName: "Posts",
   slug: "posts",
   icon: "Database",
+  group: "Blog",
   category: "Content",
   description: "Long-form writing",
   status: true,

@@ -82,10 +82,11 @@ const CARRIED_BY_THE_MANIFEST: {
   // neither of these. They reach the database through the create/update request
   // instead, so projecting them here would invent a key the schema rejects.
   icon: [],
-  // The Content menu group reaches the definition as the icon does: through
-  // the create/update request, which the server writes as `admin.group`.
-  group: [],
   category: [],
+  // The Content menu group, as `admin.group`: the definition file's mirror
+  // replaces the entity it writes, so a group left out here would be erased
+  // from the file the save had just written.
+  group: ENTRY_KINDS,
 
   singularName: EVERY_KIND,
   // A single and a component are one thing each; only a collection has a plural.
@@ -167,6 +168,7 @@ export function manifestSettingsFrom(
     // settings form, so this projection and the create/update request cannot
     // disagree about a value with spaces around it.
     description: settings.description || undefined,
+    group: when("group", settings.group || undefined),
     status: settings.status === true,
     localized: settings.i18n === true,
     versions: when("versions", settings.versions === true),

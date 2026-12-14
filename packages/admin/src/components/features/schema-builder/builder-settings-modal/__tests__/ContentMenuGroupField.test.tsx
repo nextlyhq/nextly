@@ -110,39 +110,43 @@ describe("ContentMenuGroupField", () => {
 });
 
 describe("savedContentMenuGroup", () => {
-  const menu = [
-    {
-      kind: "group" as const,
-      key: "online-shop",
-      name: "Online Shop",
-      items: [{ kind: "collection" as const, slug: "products" }],
-    },
+  // The menu's rows, each with its group as the server resolves it: a hidden
+  // entity is among them though no heading lists it.
+  const rows = [
+    { slug: "products", admin: { hidden: true, group: "Online Shop" } },
+    { slug: "posts", admin: {} },
   ];
-  const products = { kind: "collection" as const, slug: "products" };
 
   it("reads `group` as it is written", () => {
-    expect(savedContentMenuGroup({ group: " Blog " }, products, menu)).toBe(
+    expect(savedContentMenuGroup({ group: " Blog " }, "products", rows)).toBe(
       "Blog"
     );
   });
 
-  it("reads an older `sidebarGroup` by the name the menu lists it under", () => {
+  it("reads an older `sidebarGroup` as the server resolves it, a hidden entity's too", () => {
     expect(
-      savedContentMenuGroup({ sidebarGroup: "shop" }, products, menu)
+      savedContentMenuGroup(
+        { hidden: true, sidebarGroup: "shop" },
+        "products",
+        rows
+      )
     ).toBe("Online Shop");
   });
 
-  it("falls back to the slug with a capital, as the server shows it", () => {
+  it("guesses no name where the menu's row can't be read, so a save leaves it alone", () => {
     expect(
-      savedContentMenuGroup({ sidebarGroup: "shop" }, products, undefined)
-    ).toBe("Shop");
+      savedContentMenuGroup({ sidebarGroup: "shop" }, "products", undefined)
+    ).toBeUndefined();
+    expect(
+      savedContentMenuGroup({ sidebarGroup: "shop" }, "missing", rows)
+    ).toBeUndefined();
   });
 
   it("reads the built-in sections, or nothing, as no group", () => {
     expect(
-      savedContentMenuGroup({ sidebarGroup: "collections" }, products, menu)
+      savedContentMenuGroup({ sidebarGroup: "collections" }, "posts", rows)
     ).toBeUndefined();
-    expect(savedContentMenuGroup(undefined, products, menu)).toBeUndefined();
+    expect(savedContentMenuGroup(undefined, "posts", rows)).toBeUndefined();
   });
 
   it("needs the menu only for an older `sidebarGroup`", () => {

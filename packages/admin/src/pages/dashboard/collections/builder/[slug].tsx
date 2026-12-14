@@ -49,7 +49,7 @@ import {
   useCreateCollection,
   useUpdateCollection,
 } from "@admin/hooks/queries";
-import { useContentMenuGroups } from "@admin/hooks/queries/useContentMenu";
+import { useContentMenuCollections } from "@admin/hooks/queries/useContentMenu";
 import { useBuilderEntityState } from "@admin/hooks/useBuilderEntityState";
 import { useBuilderFieldActions } from "@admin/hooks/useBuilderFieldActions";
 import { useBuilderSettingsChange } from "@admin/hooks/useBuilderSettingsChange";
@@ -83,7 +83,6 @@ import {
 } from "@admin/lib/builder/unsaved-entities";
 import { collectionSettingsUpdate } from "@admin/lib/builder/update-request";
 import { COLLECTION_BUILDER_CONFIG } from "@admin/pages/dashboard/collections/builder/builder-config";
-import type { ContentMenuGroup } from "@admin/services/collectionApi";
 import { schemaApi } from "@admin/services/schemaApi";
 import { schemaFileApi } from "@admin/services/schemaFileApi";
 // Two import statements are intentional. With isolatedModules + esbuild,
@@ -131,7 +130,7 @@ function collectionLabels(collection: Collection): {
 function collectionSettings(
   collection: Collection,
   slug: string | undefined,
-  menu: readonly ContentMenuGroup[] | undefined
+  menu: readonly { slug?: unknown; admin?: unknown }[] | undefined
 ): BuilderSettingsValues {
   const { singular, plural } = collectionLabels(collection);
   return {
@@ -142,11 +141,7 @@ function collectionSettings(
     icon: collection.admin?.icon || "Database",
     // The Content menu group as the menu shows it, an older `sidebarGroup`
     // included, so a save writes back the group it showed.
-    group: savedContentMenuGroup(
-      collection.admin,
-      { kind: "collection", slug: slug ?? "" },
-      menu
-    ),
+    group: savedContentMenuGroup(collection.admin, slug ?? "", menu),
     // The Draft/Published flag; false for collections written before the
     // column existed. `admin.order` is deliberately absent: the server still
     // honours it from code-first config, and round-tripping it through this
@@ -221,10 +216,11 @@ export default function CollectionBuilderEditPage({
   // The tab names the collection being edited, by the name it is listed under.
   const listedAs = collection ? collectionLabels(collection) : undefined;
   // A collection grouped by the older `sidebarGroup` opens its settings with the
-  // name the Content menu gives that group, so it waits for the menu's answer
-  // (usually read already, by the sidebar). One that fails to read falls back
-  // to the server's own naming of the slug.
-  const contentMenu = useContentMenuGroups();
+  // group the server resolves for its row in the Content menu's answer, so it
+  // waits for that answer (usually read already, by the sidebar). Where the
+  // answer fails, it opens with no group and a save leaves the older setting
+  // as it is.
+  const contentMenu = useContentMenuCollections();
   const groupReadable =
     !collection ||
     !needsMenuForGroup(collection.admin) ||
