@@ -1,7 +1,9 @@
 /**
  * The hand-off to the Activity log: one row for each run of an operation
  * that is not a read, refusals included, naming the operation, the plan, how
- * the run ended and its level.
+ * the run ended and its level; and for a door reached with a credential,
+ * one for every run, reads included, naming the credential as well
+ * (`siteActivityLogFor`).
  *
  * The run path decides when a row is written and what it says; a door hands
  * it the way to write one (`OperationRunActivity`), so a test can stand in
@@ -81,6 +83,28 @@ export interface OperationRunRow {
 export interface OperationRunActivity {
   /** Writes one run's row, once the run has ended. Throws when it can't. */
   record(row: OperationRunRow): Promise<void>;
+  /**
+   * Whether a read gets a row too. Left out, it gets none: a door on the
+   * person's own machine records what changed. A door a credential reaches
+   * from elsewhere records every call, reads included.
+   */
+  readonly recordsReads?: boolean;
+}
+
+/**
+ * The credential a door's call came with, as its row names it beside the
+ * person: its kind and its own id, and the agent for a call an agent made.
+ * Ids and names only, never the value that authenticates it.
+ *
+ * @experimental
+ */
+export interface OperationRunCredential {
+  /** Its kind, a short fact: `cli-sign-in`, `agent-pass` or `api-key`. */
+  readonly kind: string;
+  /** The credential's own id. */
+  readonly id: string;
+  /** The agent that made the call, and its session. */
+  readonly agent?: { readonly name: string; readonly sessionId?: string };
 }
 
 /**
@@ -101,14 +125,19 @@ export const ATTRIBUTION_DOOR_OF: Readonly<Record<Door, AttributionDoor>> =
 
 /**
  * Writes `row` to the site's Activity log, through the settings seam, as
- * its own row. Throws when it can't be written, so the run path can report
- * that.
+ * its own row, naming `credential` where the call came with one. A read is
+ * recorded as a read, so an agent's reads are filed together; any other
+ * level as a run. Throws when it can't be written, so the run path can
+ * report that.
  */
-async function recordOperationRun(row: OperationRunRow): Promise<void> {
+async function recordOperationRun(
+  row: OperationRunRow,
+  credential?: OperationRunCredential
+): Promise<void> {
   await recordSettingsActivity({
     // A run, as every run row records one: its own row, which an export
-    // names "Ran".
-    action: "run",
+    // names "Ran". A read is recorded only where a door asks for reads.
+    action: row.level === "read" ? "read" : "run",
     collection: OPERATION_RUN_ACTIVITY_COLLECTION,
     entityId: row.operation.id,
     entityTitle: row.operation.command.join(" "),
@@ -118,11 +147,22 @@ async function recordOperationRun(row: OperationRunRow): Promise<void> {
       outcome: row.outcome,
       level: row.level,
       ...(row.reason === null ? {} : { reason: row.reason }),
+      ...(credential === undefined ? {} : { credential: credential.kind }),
     },
     actor: {
       type: "user",
       id: row.person.id,
-      attribution: { door: ATTRIBUTION_DOOR_OF[row.door] },
+      attribution: {
+        door: ATTRIBUTION_DOOR_OF[row.door],
+        ...(credential === undefined
+          ? {}
+          : {
+              credentialId: credential.id,
+              ...(credential.agent === undefined
+                ? {}
+                : { agent: credential.agent }),
+            }),
+      },
     },
     // Always its own row: never counted into a system run, and never
     // dropped for want of an actor or of the activity log.
@@ -140,3 +180,19 @@ async function recordOperationRun(row: OperationRunRow): Promise<void> {
 export const SITE_ACTIVITY_LOG: OperationRunActivity = Object.freeze({
   record: recordOperationRun,
 });
+
+/**
+ * The site's own Activity log as a door reached with a credential writes to
+ * it: every run, reads included, each row naming `credential` beside the
+ * person.
+ *
+ * @experimental
+ */
+export function siteActivityLogFor(
+  credential: OperationRunCredential
+): OperationRunActivity {
+  return Object.freeze({
+    recordsReads: true,
+    record: (row: OperationRunRow) => recordOperationRun(row, credential),
+  });
+}

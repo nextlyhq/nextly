@@ -117,6 +117,7 @@ import { beginStaffUserDeletion } from "../../audit/erase-principal";
 import {
   buildAcceptInviteLink,
   generateInviteTokenValue,
+  inviteLinkOrigin,
 } from "../../auth/lib/invite-token";
 import {
   lockSecurityActor,
@@ -1606,6 +1607,15 @@ export class UserMutationService extends BaseService {
       // hash, atomically with the user, guarantees the two never diverge:
       // either the user and their live link both exist, or neither does.
       const inviteValue = isInvite ? generateInviteTokenValue() : null;
+      // The address the link will name, settled before the account is
+      // written: a refusal found after the insert would leave an account
+      // behind with no link to reach it. Setup's administrator with no
+      // password is reached by its own one-time link, which the command
+      // prints, not by an invite, so it needs no invite address: an install
+      // that has none yet still gets its first administrator.
+      const invitesBack = isInvite && caller !== "setup";
+      const inviteOrigin = invitesBack ? inviteLinkOrigin() : null;
+
       // Who sends the invite, kept with it so they can be told when it is
       // accepted. Read before the transaction opens.
       const invitedBy = inviteValue ? await this.inviterOf(actor) : null;
@@ -1956,12 +1966,13 @@ export class UserMutationService extends BaseService {
       // match a live row — building the link here is pure string work that
       // cannot fail. Delivery (email, chat, read it aloud) is the admin's
       // choice; the artifact is the link itself.
-      const invite = inviteValue
-        ? {
-            link: buildAcceptInviteLink(inviteValue.token),
-            expiresAt: inviteValue.expiresAt,
-          }
-        : undefined;
+      const invite =
+        inviteValue && inviteOrigin !== null
+          ? {
+              link: buildAcceptInviteLink(inviteValue.token, inviteOrigin),
+              expiresAt: inviteValue.expiresAt,
+            }
+          : undefined;
 
       return {
         id: user.id,

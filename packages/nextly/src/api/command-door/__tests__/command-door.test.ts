@@ -9,13 +9,19 @@
  *   or a cookie alone, is 401 with a bare bearer challenge; a chat-app pass
  *   is 401 with `invalid_token`; an expired one asks to be renewed.
  * - Only an authenticated call learns the door's shape: another path is 404,
- *   another verb 405, and `POST /command` is answered that no operation runs.
+ *   another verb 405, and `POST /command` runs the operation its body names.
+ * - An API key is a caller too, judged by API key authentication; a refused
+ *   key counts toward the failed-authentication wait.
+ * - The body is parsed at the boundary; an operation without the `site` door
+ *   gets the very answer an unknown ID gets; one with it runs through the
+ *   run path and is answered with its outcome.
  * - The limits: per address before authentication, the failed-authentication
  *   wait, per credential and per person, each 429 with `Retry-After`, and
  *   503 whenever the limit store cannot answer.
  * - Every answer carries `Cache-Control: no-store` and no CORS header.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 
 import {
   credentialOf,
@@ -24,6 +30,7 @@ import {
 } from "../../../auth/cli-credentials/__tests__/memory-store";
 import { createCliCredentialService } from "../../../auth/cli-credentials/service";
 import { signAccessToken } from "../../../auth/jwt/sign";
+import { createErrorResponse } from "../../../auth/middleware/error-response";
 import { forgetAILock, recordAILock } from "../../../domains/ai/ai-switch";
 import type { AIAccessLevel } from "../../../domains/ai/ai-contract";
 import {
@@ -35,13 +42,28 @@ import {
   type LimitStore,
 } from "../../../domains/limits/limit-store";
 import { createMemoryLimitStore } from "../../../domains/limits/memory-limit-store";
+import { readOperation } from "../../../operations/__tests__/fixtures";
+import type { OperationSite } from "../../../operations/definition";
+import { assembleOperationList } from "../../../operations/list";
+import type { OperationRunRow } from "../../../operations/run/activity";
 import { rateLimitClient } from "../../../plugins/routes/route-options";
+import type { CommandDoorApiKey } from "../authenticate";
 import { createCommandDoor, type CommandDoorDeps } from "../route";
 
 // A fixture signing key: long enough for HS256, plainly not a real one.
 const SECRET = "fixture-".repeat(6);
 const SITE = "https://site.example";
 const CHAT_APP_PASS_ID = "ncc_00000000000000000000000000000c4a";
+/** An API key the stand-in key authentication accepts, and one it refuses. */
+const GOOD_KEY = "nx_live_fixture_good";
+const BAD_KEY = "nx_live_fixture_bad";
+
+/** An operation the site door offers, and one only this machine's door does. */
+const SITE_READ = "fixture.read";
+const LOCAL_ONLY = "fixture.local";
+
+/** The body of a call naming an ID no operation has. */
+const NO_SUCH_OPERATION = { operation: "fixture.nothing", input: {} };
 
 /** A limit store that answers nothing, as one whose database is away. */
 const downStore: LimitStore = {
@@ -55,8 +77,11 @@ interface Door {
   call(
     method: string,
     headers?: Record<string, string>,
-    path?: string[]
+    path?: string[],
+    body?: unknown
   ): Promise<Response>;
+  /** The Activity rows the runs handed over. */
+  rows: OperationRunRow[];
   /** How many times the door asked for its dependencies. */
   started: () => number;
   signIn: string;
@@ -112,6 +137,35 @@ async function doorAt(
     clientAddress: request => request.headers.get("x-test-address"),
     clientOf: rateLimitClient,
   });
+  const operations = await assembleOperationList({
+    core: [
+      readOperation({
+        id: SITE_READ,
+        command: ["fixture", "read"],
+        input: z.object({}),
+        examples: [{ summary: "Read", input: {} }],
+        // A plain read: it makes no plan.
+        plan: undefined,
+        run: () => Promise.resolve({ items: [] }),
+      }),
+      readOperation({
+        id: LOCAL_ONLY,
+        command: ["fixture", "local"],
+        input: z.object({}),
+        examples: [{ summary: "Read here", input: {} }],
+        doors: ["local"],
+      }),
+    ],
+  });
+  const rows: OperationRunRow[] = [];
+  const key: CommandDoorApiKey = {
+    userId: "u1",
+    permissions: [],
+    grants: [],
+    roles: [],
+    keyHoldsSuperAdmin: false,
+    apiKeyId: "k1",
+  };
   let started = 0;
   const deps = (): Promise<CommandDoorDeps> => {
     started += 1;
@@ -130,19 +184,64 @@ async function doorAt(
           }),
       },
       credentials,
+      apiKeys: request => {
+        const header = request.headers.get("authorization");
+        if (header === `Bearer ${GOOD_KEY}`) return Promise.resolve(key);
+        return Promise.resolve(
+          createErrorResponse(
+            401,
+            "Invalid API key",
+            "Authentication required."
+          )
+        );
+      },
       limits,
+      operations: () => Promise.resolve(operations),
+      // Who holds every permission: this suite is about the door, and the
+      // run path's own check is held on a database elsewhere.
+      actorFor: caller =>
+        Promise.resolve({
+          credential:
+            caller.kind === "api-key"
+              ? ("api-key" as const)
+              : caller.credential.purpose === "agent-pass"
+                ? ("agent-pass" as const)
+                : ("cli-sign-in" as const),
+          caller: {
+            kind: "person",
+            person: { id: "u1", name: "Uma" },
+            holds: () => Promise.resolve(true),
+            isSuperAdmin: () => Promise.resolve(false),
+          },
+          site: { forAccess: () => ({}) as OperationSite },
+          activity: {
+            recordsReads: true,
+            record: row => {
+              rows.push(row);
+              return Promise.resolve();
+            },
+          },
+        }),
     });
   };
   const serve = createCommandDoor(deps);
   return {
-    call: (method, headers = {}, path = ["command"]) =>
+    // A POST names an ID no operation has unless the test gives a body.
+    call: (
+      method,
+      headers = {},
+      path = ["command"],
+      body = NO_SUCH_OPERATION
+    ) =>
       serve(
         new Request(`${SITE}/api/${path.join("/")}`, {
           method,
           headers: { "x-test-address": "203.0.113.9", ...headers },
+          ...(method === "POST" ? { body: JSON.stringify(body) } : {}),
         }),
         path
       ),
+    rows,
     started: () => started,
     signIn: signIn.accessToken,
     pass: pass.accessToken,
@@ -289,7 +388,7 @@ describe("the command door while it is open", () => {
       const run = await door.call("POST", bearer(token));
       expect(run.status).toBe(404);
       expect((await errorOf(run)).message).toBe(
-        "No operation runs through this door."
+        "No operation by that ID runs through this door."
       );
       const other = await door.call("GET", bearer(token));
       expect(other.status).toBe(405);
@@ -422,5 +521,80 @@ describe("the command door's limits", () => {
     const afterAuth = await later.call("POST", bearer(later.signIn));
     expect(calls).toBe(3);
     expect(afterAuth.status).toBe(503);
+  });
+});
+
+describe("the command door's runs", () => {
+  it("runs an operation the site door offers, answered with its outcome", async () => {
+    const door = await doorAt("read-only");
+    const response = await door.call("POST", bearer(door.signIn), undefined, {
+      operation: SITE_READ,
+      input: {},
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toEqual({
+      message: "Ran `nextly fixture read`.",
+      operation: SITE_READ,
+      status: "done",
+      exitCode: 0,
+      result: { items: [] },
+    });
+    // The door's run path recorded the read.
+    expect(door.rows).toHaveLength(1);
+    expect(door.rows[0]).toMatchObject({ outcome: "done", level: "read" });
+  });
+
+  it("answers an operation without the site door exactly as an unknown ID", async () => {
+    const door = await doorAt("full");
+    const local = await door.call("POST", bearer(door.signIn), undefined, {
+      operation: LOCAL_ONLY,
+      input: {},
+    });
+    const unknown = await door.call("POST", bearer(door.signIn));
+    expect(local.status).toBe(404);
+    expect(unknown.status).toBe(404);
+    const strip = (error: Record<string, unknown>) => ({
+      ...error,
+      requestId: undefined,
+    });
+    expect(strip(await errorOf(local))).toEqual(strip(await errorOf(unknown)));
+    // Neither reached an operation, so neither is recorded.
+    expect(door.rows).toEqual([]);
+  });
+
+  it("refuses a body that names no operation, 400, recording nothing", async () => {
+    const door = await doorAt("full");
+    for (const body of [{}, { operation: SITE_READ, extra: 1 }, "text"]) {
+      const response = await door.call(
+        "POST",
+        bearer(door.signIn),
+        undefined,
+        body
+      );
+      expect(response.status, JSON.stringify(body)).toBe(400);
+      expect((await errorOf(response)).code).toBe("INVALID_INPUT");
+    }
+    expect(door.rows).toEqual([]);
+  });
+
+  it("takes an API key as a caller, and counts a refused key toward the wait", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const door = await doorAt("full");
+    const run = await door.call("POST", bearer(GOOD_KEY), undefined, {
+      operation: SITE_READ,
+      input: {},
+    });
+    expect(run.status).toBe(200);
+    for (let i = 0; i < 10; i++) {
+      const refused = await door.call("POST", bearer(BAD_KEY));
+      expect(refused.status).toBe(401);
+      expect(refused.headers.get("www-authenticate")).toBe(
+        'Bearer error="invalid_token"'
+      );
+      expect(await refused.text()).not.toContain(BAD_KEY);
+    }
+    // Ten refused keys in a row: the address now waits, valid key or not.
+    expect((await door.call("POST", bearer(GOOD_KEY))).status).toBe(429);
   });
 });

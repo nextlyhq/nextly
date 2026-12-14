@@ -16,7 +16,7 @@
 import type { PluginLifecycleRecord } from "../../domains/schema/ownership/plugin-lifecycle-state";
 import { NextlyError } from "../../errors/nextly-error";
 import type { PluginDefinition } from "../../plugins/plugin-context";
-import type { CommandContext } from "../program";
+import type { CommandContext } from "../context";
 
 import {
   PLUGIN_HOOK_HANDLER_WAIT_MS,

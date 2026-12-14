@@ -30,6 +30,20 @@ export const OPERATION_CODES = defineCodes({
     cause:
       "Whether the run may go ahead is for approval rules this version of Nextly does not have yet, so it was refused before anything was changed.",
   },
+  AI_ACCESS_LEVEL_EXCEEDED: {
+    cause:
+      "An agent asked through the site's command door for a run above what the site's AI access level lets agents run, so it was refused before anything was changed.",
+    from: [
+      {
+        code: "AI_ACCESS_LEVEL_EXCEEDED",
+        describe: error => ({
+          what: error.publicMessage,
+          why: "The site's AI access level caps what agents may run through its command door, whatever the person they act for may do; the run's level counts what its input and target raise it to.",
+          next: "Ask someone who manages AI access to raise the level in Settings › AI › Access, or run it with your own sign-in rather than an agent pass.",
+        }),
+      },
+    ],
+  },
   OPERATION_NOT_TRUSTED: {
     cause:
       "The operation declares that it runs without access checks, and it is not one of Nextly's own schema upkeep or project operations, so it was refused before anything was read or changed.",

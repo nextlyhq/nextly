@@ -150,8 +150,8 @@ Clicking the item opens the **Page Builder** overview
   and it is listed here.
 
 The overview is for people who can edit pages. Anyone else opening the item lands on the
-first library they can read. To keep the Page Builder under **Plugins** instead, set its
-placement in `admin.pluginOverrides`:
+first library they can read. To list the Page Builder's items inside **Collections** instead
+of as its own item, set its placement in `admin.pluginOverrides`:
 
 ```ts
 import { defineConfig } from "nextly";
@@ -159,11 +159,15 @@ import { defineConfig } from "nextly";
 export default defineConfig({
   admin: {
     pluginOverrides: {
-      "nextlyhq-plugin-page-builder": { placement: "plugins" },
+      "nextlyhq-plugin-page-builder": { placement: "collections" },
     },
   },
 });
 ```
+
+The places are the main menu (`"standalone"`), `"collections"`, `"singles"`, `"users"`,
+`"settings"` and `"none"`; a single item can be moved with `items`. See
+[Admin UI](/docs/plugins/admin-ui).
 
 ## Render the pages
 
