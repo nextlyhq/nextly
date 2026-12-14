@@ -588,6 +588,57 @@ describe("restorePlan, another language's version in this editor", () => {
     });
   });
 
+  it("holds back a repeater's translated text laid out inside an unnamed row", () => {
+    // A row directly inside a repeater only lays its fields out, like one
+    // anywhere else: the walker must read through it, or the caption beneath
+    // is never examined and the restore would put the other language's
+    // text into this editor.
+    const laidOutSlides = {
+      name: "slides",
+      type: "repeater",
+      label: "Slides",
+      fields: [{ type: "row", fields: [{ name: "caption", type: "text" }] }],
+    };
+    const rows = restorePlan(
+      input({
+        fields: [laidOutSlides] as unknown as FieldConfig[],
+        snapshot: { slides: [{ id: "a", caption: "Uno" }] },
+        current: { slides: [{ id: "a", caption: "One" }] },
+        translatable: new Set(),
+        versionLocale: "es",
+        editorLocale: "en",
+      })
+    );
+
+    expect(rows.find(row => row.name === "slides")).toMatchObject({
+      chosen: false,
+      disabled: "other-language",
+    });
+  });
+
+  it("restores a repeater's unnamed row that holds only a shared value", () => {
+    const laidOutSpecs = {
+      name: "specs",
+      type: "repeater",
+      label: "Specs",
+      fields: [{ type: "row", fields: [{ name: "position", type: "number" }] }],
+    };
+    const rows = restorePlan(
+      input({
+        fields: [laidOutSpecs] as unknown as FieldConfig[],
+        snapshot: { specs: [{ id: "a", position: 1 }] },
+        current: { specs: [{ id: "a", position: 2 }] },
+        translatable: new Set(),
+        versionLocale: "es",
+        editorLocale: "en",
+      })
+    );
+
+    expect(rows.find(row => row.name === "specs")).toMatchObject({
+      chosen: true,
+    });
+  });
+
   it("restores a version of the editor's own language in full", () => {
     const rows = restorePlan(
       input({

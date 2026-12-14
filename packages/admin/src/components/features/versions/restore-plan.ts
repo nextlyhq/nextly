@@ -244,7 +244,9 @@ function withoutRowIdentity(field: FieldConfig): FieldConfig {
   if (own.type === "repeater" && Array.isArray(own.fields)) {
     const kept = (own.fields as unknown[])
       .filter(child => !isNamedField(child) || child.name !== "id")
-      .map(child => withoutRowIdentity(child as FieldConfig));
+      .map(child =>
+        withoutRowIdentity(asGroupForTheWalk(child as FieldConfig))
+      );
     return { ...field, fields: kept } as FieldConfig;
   }
   if (Array.isArray(own.fields)) {
