@@ -23,6 +23,7 @@ import type {
   TransactionContext,
 } from "@nextlyhq/adapter-drizzle/types";
 
+import { isMissingNamedColumnError } from "../../database/missing-column";
 import {
   ExternalUrlError,
   SafeFetchError,
@@ -44,7 +45,14 @@ import {
   classifyResponse,
   decideDelivery,
   ENDPOINT_OFF_ERROR,
+  NOT_SENT_STATUS,
+  nextAttemptDelayMs,
+  notSentReason,
+  switchedOnAsStored,
+  webhookRuleOf,
   type AttemptOutcome,
+  type WebhookRule,
+  type WebhookRuleSource,
 } from "./delivery-policy";
 import {
   connectionProblem,
@@ -75,6 +83,21 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 15_000; // 15s
 export const DRAIN_REQUEST_TIMEOUT_MS = 10_000; // 10s
 /** How much of the response body is retained on the row for debugging. */
 const RESPONSE_SNIPPET_LIMIT = 500;
+/** The staging switch's column, by its SQL name, as a missing column is named. */
+const STAGING_SWITCH_COLUMN = "send_from_staging";
+/**
+ * The columns delivery reads of an endpoint. Named, never all: a column a
+ * later release adds is not read here until delivery needs it, so a database
+ * `nextly migrate` has not reached yet still sends what it sent.
+ */
+const DELIVERY_WEBHOOK_COLUMNS = [
+  "id",
+  "url",
+  "urlPrefix",
+  "headers",
+  "secretHash",
+  "enabled",
+];
 /** Cap on the retained per-row attempt log so a flapping endpoint can't grow it unbounded. */
 const MAX_ATTEMPT_LOG = 20;
 
@@ -214,10 +237,22 @@ export interface DeliverDeps {
    * writer and closer. Defaults to the installed notices service's.
    */
   failureAlerts?: DeliveryFailureAlerts;
+  /**
+   * The webhook rule of the site's environment, asked once a pass before
+   * the first delivery is claimed: which deliveries are sent, and which are
+   * recorded as not sent. A failure to decide fails the pass, so nothing is
+   * sent. Absent, every delivery is sent as addressed, as a production site
+   * sends: an engine a test drives. The site's own drain always passes it
+   * (`drain-runner`).
+   */
+  rule?: WebhookRuleSource;
 }
 
 export interface DeliverResult {
-  /** Deliveries claimed and attempted this pass. */
+  /**
+   * Deliveries claimed and attempted this pass: each delivered, retried,
+   * failed, abandoned or not sent.
+   */
   attempted: number;
   /** Deliveries that succeeded (2xx). */
   delivered: number;
@@ -234,10 +269,21 @@ export interface DeliverResult {
    * retried/failed, which would over-report progress the ledger never received.
    */
   abandoned: number;
+  /**
+   * Deliveries the site's environment kept from being sent, recorded as not
+   * sent with the reason. Every delivery pass gives it; absent only from a
+   * round that ran none, as a held site's.
+   */
+  notSent?: number;
 }
 
 /** Which per-outcome counter a single attempt should increment. */
-type OutcomeBucket = "delivered" | "retried" | "failed" | "abandoned";
+type OutcomeBucket =
+  | "delivered"
+  | "retried"
+  | "failed"
+  | "abandoned"
+  | "notSent";
 
 /**
  * Turn a stored event payload into the request body. The payload is the durable
@@ -462,7 +508,8 @@ async function attemptDelivery(
   deps: DeliverDeps,
   row: DeliveryRow,
   attemptCount: number,
-  claimedAt: Date
+  claimedAt: Date,
+  rule: WebhookRule | undefined
 ): Promise<OutcomeBucket> {
   const now = deps.now ?? (() => new Date());
   const transport = deps.transport ?? safeFetch;
@@ -472,6 +519,7 @@ async function attemptDelivery(
   // disabled one, or a missing event can never be sent, so mark it failed and
   // move on.
   const webhookRows = await deps.db.select<WebhookRow>("nextly_webhooks", {
+    columns: DELIVERY_WEBHOOK_COLUMNS,
     where: { and: [{ column: "id", op: "=", value: row.webhookId }] },
     limit: 1,
   });
@@ -518,6 +566,13 @@ async function attemptDelivery(
       "failed"
     );
   }
+
+  // The site's environment decides whether this delivery is sent at all,
+  // before anything is opened or signed: a local site sends none, a staging
+  // site only those switched on for it. An endpoint turned off is judged
+  // first, above, so its deliveries end as missed events read them.
+  const kept = await keptByEnvironment(deps, row, rule);
+  if (kept !== null) return kept;
 
   const body = payloadToBody(event.payload);
   if (body === null) {
@@ -743,6 +798,113 @@ async function attemptDelivery(
     { ...finalProblem(outcome, statusCode), status: statusCode, connection }
   );
 }
+
+/**
+ * What the site's environment does with a claimed delivery before anything
+ * is sent: `null` to send it; else the counter it went to, its row written.
+ *
+ * - Not sent: final, with no attempt made or due; the attempt log and count
+ *   stay as they were, and nothing counts against the endpoint.
+ * - The staging switch could not be read: due again later, its attempts as
+ *   they were, since no request was made. Retried that way until the switch
+ *   can be read, so a database that is briefly unreachable never ends a
+ *   delivery it might have sent.
+ */
+async function keptByEnvironment(
+  deps: DeliverDeps,
+  row: DeliveryRow,
+  rule: WebhookRule | undefined
+): Promise<OutcomeBucket | null> {
+  const now = deps.now ?? (() => new Date());
+  let notSent: string | null;
+  try {
+    notSent = await notSentFor(deps.db, rule, row.webhookId);
+  } catch (err) {
+    deps.logger?.warn(
+      `webhook delivery ${row.id} could not read its webhook's staging switch; trying again later`,
+      { error: errorForLog(err) }
+    );
+    const at = now();
+    return finalized(
+      await finalizeDelivery(deps, row, at, {
+        next_attempt_at: new Date(
+          at.getTime() + nextAttemptDelayMs(Math.max(1, row.attemptCount))
+        ),
+      }),
+      "retried"
+    );
+  }
+  if (notSent === null) return null;
+  return finalized(
+    await finalizeDelivery(deps, row, now(), {
+      status: NOT_SENT_STATUS,
+      next_attempt_at: null,
+      last_error: notSent,
+    }),
+    "notSent"
+  );
+}
+
+/**
+ * Why the site's environment keeps this endpoint's delivery, or its test
+ * send, from being sent, or null when it is sent: no rule sends as
+ * addressed. The staging switch is read fresh, and only where the rule has
+ * one. The one check every way a webhook leaves the site asks.
+ *
+ * @experimental
+ */
+export async function notSentFor(
+  db: Pick<DeliverDatabase, "select">,
+  rule: WebhookRule | undefined,
+  webhookId: string
+): Promise<string | null> {
+  if (rule === undefined || rule.route === "normal") return null;
+  const switchedOn =
+    rule.route === "one-by-one" ? await stagingSwitchOf(db, webhookId) : false;
+  return notSentReason(rule, switchedOn);
+}
+
+/**
+ * Whether a person switched this endpoint on for this staging site. Off
+ * where the column is not there yet, on a database `nextly migrate` has not
+ * reached: a staging site sends no webhook until it has. Any other failure
+ * reaches the caller, which tries the delivery again later, its attempts as
+ * they were, rather than send it.
+ */
+async function stagingSwitchOf(
+  db: Pick<DeliverDatabase, "select">,
+  webhookId: string
+): Promise<boolean> {
+  try {
+    const [row] = await db.select<{ sendFromStaging: unknown }>(
+      "nextly_webhooks",
+      {
+        columns: ["sendFromStaging"],
+        where: { and: [{ column: "id", op: "=", value: webhookId }] },
+        limit: 1,
+      }
+    );
+    return switchedOnAsStored(row?.sendFromStaging);
+  } catch (err) {
+    if (isMissingNamedColumnError(err, STAGING_SWITCH_COLUMN)) return false;
+    throw err;
+  }
+}
+
+/**
+ * The running site's webhook rule, from the environment service's one
+ * answer, as the site's own drain is given it.
+ *
+ * @experimental
+ */
+export const siteWebhookRule: WebhookRuleSource = Object.freeze({
+  async now(): Promise<WebhookRule> {
+    // Loaded on the first ask, as every reader of the environment service
+    // loads it, so a module that imports this one does not load the start.
+    const { currentSiteEnvironment } = await import("../environments/current");
+    return webhookRuleOf(await currentSiteEnvironment());
+  },
+});
 
 /**
  * Record a delivery that failed for good on its webhook's account, adding it
@@ -1002,12 +1164,13 @@ export async function deliverDueDeliveries(
   const now = deps.now ?? (() => new Date());
   const runnerId = deps.runnerId ?? crypto.randomUUID();
 
-  const result: DeliverResult = {
+  const result: Required<DeliverResult> = {
     attempted: 0,
     delivered: 0,
     retried: 0,
     failed: 0,
     abandoned: 0,
+    notSent: 0,
   };
 
   const claimTime = now();
@@ -1033,6 +1196,10 @@ export async function deliverDueDeliveries(
       limit: batchSize,
     }
   );
+  // Asked once, before the first claim and only when there is one: the
+  // answer is the site's for as long as it runs. A failure to decide
+  // throws here, with nothing claimed, so nothing is sent.
+  const rule = candidates.length > 0 ? await deps.rule?.now() : undefined;
 
   for (const candidate of candidates) {
     // Stop before claiming the next row once the wall-clock budget is spent, so
@@ -1058,7 +1225,7 @@ export async function deliverDueDeliveries(
     // never advancing its attempt count toward the max-attempts cutoff.
     let bucket: OutcomeBucket;
     try {
-      bucket = await attemptDelivery(deps, row, attemptCount, claimedAt);
+      bucket = await attemptDelivery(deps, row, attemptCount, claimedAt, rule);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       deps.logger?.warn(

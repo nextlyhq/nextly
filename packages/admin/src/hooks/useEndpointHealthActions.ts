@@ -14,7 +14,10 @@
 
 import { useCallback, useState } from "react";
 
-import { formatStatusCode } from "@admin/components/features/webhooks/deliveryStatus";
+import {
+  formatStatusCode,
+  testNotSentWords,
+} from "@admin/components/features/webhooks/deliveryStatus";
 import {
   endpointHealth,
   missedEventsLabel,
@@ -191,6 +194,13 @@ function useSendTest(
     const note = webhook.enabled ? "" : " A test doesn’t enable the endpoint.";
     test.mutate(webhook.id, {
       onSuccess: result => {
+        // Kept back by the site's environment: why, and no failure.
+        const notSent = testNotSentWords(result, webhook);
+        if (notSent !== undefined) {
+          toast.info(notSent.title, { description: notSent.description });
+          say(`${notSent.title}. ${notSent.description}`);
+          return;
+        }
         const delivered = result.delivered;
         const title = delivered
           ? "Test event delivered"
