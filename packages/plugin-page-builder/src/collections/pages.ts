@@ -1,3 +1,4 @@
+import { NextlyError } from "@nextlyhq/plugin-sdk";
 import {
   checkbox,
   defineCollection,
@@ -8,7 +9,6 @@ import {
   type CollectionConfig,
   type PreviewViewportsDeclaration,
 } from "nextly/config";
-import { NextlyError } from "nextly/errors";
 
 import { blocks } from "../fields/blocksHelper";
 import { PAGE_TITLE_WORDS, pageTitleProblem } from "../pages-write-contract";

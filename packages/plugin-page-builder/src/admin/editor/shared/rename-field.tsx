@@ -44,6 +44,9 @@ export function RenameField({
   const [refused, setRefused] = React.useState<string | undefined>(undefined);
   const id = React.useId();
   const saving = React.useRef(false);
+  // While a kept title is on its way the field takes no more typing, so
+  // nothing typed then is lost when the row closes on its answer.
+  const [pending, setPending] = React.useState(false);
   const finish = (keep: boolean) => {
     const next = value.trim();
     if (!limited) {
@@ -69,8 +72,10 @@ export function RenameField({
     // and a title the save refused is not sent again until it is changed.
     if (saving.current || refused !== undefined) return;
     saving.current = true;
+    setPending(true);
     void Promise.resolve(onDone(next)).then(answer => {
       saving.current = false;
+      setPending(false);
       if (typeof answer === "string") setRefused(answer);
     });
   };
@@ -90,6 +95,7 @@ export function RenameField({
       }}
       className="nx-pb-rename"
       {...(limited ? limitedInputProps(id, limit, refused) : {})}
+      {...(pending ? { readOnly: true, "aria-busy": true } : {})}
     />
   );
   if (!limited) return input;

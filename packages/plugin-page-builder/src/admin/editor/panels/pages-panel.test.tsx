@@ -881,6 +881,30 @@ describe("a row's actions", () => {
     expect(screen.getByRole("textbox", { name: "Page title" })).toBeTruthy();
   });
 
+  it("renames in place: while a rename is on its way, the field takes no more typing", async () => {
+    const about = item("b", "About");
+    await mount([item("a", "Home"), about]);
+    let land: (page: PageItem) => void = () => {};
+    client.renamePage.mockReturnValue(
+      new Promise<PageItem>(resolve => {
+        land = resolve;
+      })
+    );
+    await choose("About", "Rename");
+    const field = screen.getByRole("textbox", { name: "Page title" });
+    await userEvent.clear(field);
+    await userEvent.type(field, "About us{Enter}");
+    expect(client.renamePage).toHaveBeenCalledWith(about, "About us");
+    // Typed while it is on its way: not taken, so nothing typed is lost.
+    await userEvent.type(field, " and more");
+    expect((field as HTMLInputElement).value).toBe("About us");
+    expect(field.getAttribute("aria-busy")).toBe("true");
+    land(item("b", "About us"));
+    await waitFor(() =>
+      expect(screen.queryByRole("textbox", { name: "Page title" })).toBeNull()
+    );
+  });
+
   it("renames in place: Escape leaves the title as it was", async () => {
     await mount([item("a", "Home"), item("b", "About")]);
     await choose("About", "Rename");
