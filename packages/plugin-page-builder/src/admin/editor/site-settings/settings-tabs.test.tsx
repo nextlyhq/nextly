@@ -1,0 +1,207 @@
+// @vitest-environment jsdom
+/**
+ * The Settings screen's tabs, drawn alike by the admin's Settings page and the
+ * builder's dialog: General, Screen sizes and Code, in that order, each with
+ * one way to save; Screen sizes with the breakpoint editor's own Save; Code
+ * with the site's code, and the CSS variable prefix inside a closed
+ * "For developers" part.
+ *
+ * The dialog asks before it closes over a tab's draft, General's included.
+ */
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useEffect, type JSX } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { SiteSettingsRead } from "../../../library-contract";
+
+const SET = {
+  viewport: [{ id: "tablet", label: "Tablet", maxWidth: 1024 }],
+  container: [],
+};
+
+const READ: SiteSettingsRead = {
+  mayManageSite: true,
+  mayChooseDefaultLayout: true,
+  defaultLayout: null,
+  breakpoints: SET,
+  layouts: [],
+  prefix: { current: "--site-" },
+};
+
+const refetch = vi.fn();
+
+// General reads its own routes and is tested on its own; here it says
+// whether it holds a draft, as it does once a choice is made.
+let generalEditing = false;
+vi.mock("../../settings/general-tab", () => ({
+  GeneralTab: ({
+    onEditingChange,
+  }: {
+    onEditingChange?: (editing: boolean) => void;
+  }): JSX.Element => {
+    useEffect(() => onEditingChange?.(generalEditing), [onEditingChange]);
+    return <p>General's choices</p>;
+  },
+}));
+
+// The site's code is tested on its own (`site-code-settings.test`).
+vi.mock("./site-code-settings", () => ({
+  SiteCodeSection: (): JSX.Element => <section aria-label="Site code" />,
+}));
+
+vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
+  usePluginRoute: () => ({
+    data: READ,
+    pending: false,
+    error: null,
+    fetching: false,
+    refetch,
+  }),
+  readPluginRoute: async () => undefined,
+  writePluginRoute: async () => undefined,
+}));
+
+const { SiteSettingsDialog, SiteSettingsTabs, NO_GUARD } = await import(
+  "./settings-site"
+);
+const { usePluginRoute } = await import("@nextlyhq/plugin-sdk/admin");
+
+const breakpoints = {
+  value: SET,
+  onSave: vi.fn(async () => undefined),
+  status: "ready" as const,
+  refresh: vi.fn(),
+};
+
+function Tabs(): JSX.Element {
+  const site = usePluginRoute<SiteSettingsRead>({
+    plugin: "@nextlyhq/plugin-page-builder",
+    path: "/site/settings",
+  });
+  return (
+    <SiteSettingsTabs
+      site={site}
+      breakpoints={breakpoints}
+      guard={NO_GUARD}
+      onClose={() => {}}
+    />
+  );
+}
+
+beforeEach(() => {
+  generalEditing = false;
+});
+afterEach(cleanup);
+
+describe("the Settings screen's tabs", () => {
+  it("offers General, Screen sizes and Code, opening on General", () => {
+    render(<Tabs />);
+    const tabs = within(screen.getByRole("tablist")).getAllByRole("tab");
+    expect(tabs.map(tab => tab.textContent)).toEqual([
+      "General",
+      "Screen sizes",
+      "Code",
+    ]);
+    expect(screen.getByRole("tab", { name: "General" })).toHaveProperty(
+      "ariaSelected",
+      "true"
+    );
+    expect(screen.getByText("General's choices")).toBeTruthy();
+  });
+
+  it("keeps the screen sizes on their own tab, saved with the editor's own Save", async () => {
+    render(<Tabs />);
+    expect(
+      screen.queryByRole("button", { name: "Edit screen sizes" })
+    ).toBeNull();
+    await userEvent.click(screen.getByRole("tab", { name: "Screen sizes" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Edit screen sizes" })
+    );
+    expect(
+      screen.getByRole("button", { name: "Save screen sizes" })
+    ).toBeTruthy();
+  });
+
+  it("keeps the CSS variable prefix in a closed For developers part of Code", async () => {
+    render(<Tabs />);
+    await userEvent.click(screen.getByRole("tab", { name: "Code" }));
+    expect(
+      await screen.findByRole("region", { name: "Site code" })
+    ).toBeTruthy();
+    const summary = screen.getByText("For developers");
+    const part = summary.closest("details");
+    expect(part).not.toBeNull();
+    // Closed: the prefix is inside it, out of sight until it is opened.
+    expect(part?.open).toBe(false);
+    const prefix = screen.getByText("--site-", { exact: false });
+    expect(part?.contains(prefix)).toBe(true);
+
+    await userEvent.click(summary);
+    expect(part?.open).toBe(true);
+  });
+});
+
+describe("Settings in the builder", () => {
+  it("is titled Settings and asks before closing over General's draft", async () => {
+    generalEditing = true;
+    const onOpenChange = vi.fn();
+    function Host(): JSX.Element {
+      const site = usePluginRoute<SiteSettingsRead>({
+        plugin: "@nextlyhq/plugin-page-builder",
+        path: "/site/settings",
+      });
+      return (
+        <SiteSettingsDialog
+          open
+          onOpenChange={onOpenChange}
+          site={site}
+          breakpoints={breakpoints}
+        />
+      );
+    }
+    render(<Host />);
+    const dialog = screen.getByRole("dialog", { name: "Settings" });
+    await userEvent.keyboard("{Escape}");
+    expect(
+      await screen.findByRole("alertdialog", { name: "Discard your changes?" })
+    ).toBeTruthy();
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    await userEvent.click(screen.getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(dialog).toBeTruthy();
+  });
+
+  it("opens on the tab it is asked for", () => {
+    function Host(): JSX.Element {
+      const site = usePluginRoute<SiteSettingsRead>({
+        plugin: "@nextlyhq/plugin-page-builder",
+        path: "/site/settings",
+      });
+      return (
+        <SiteSettingsDialog
+          open
+          onOpenChange={() => {}}
+          site={site}
+          breakpoints={breakpoints}
+          initialTab="screenSizes"
+        />
+      );
+    }
+    render(<Host />);
+    expect(screen.getByRole("tab", { name: "Screen sizes" })).toHaveProperty(
+      "ariaSelected",
+      "true"
+    );
+    expect(
+      screen.getByRole("button", { name: "Edit screen sizes" })
+    ).toBeTruthy();
+  });
+});

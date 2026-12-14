@@ -126,9 +126,23 @@ const DECIDED: readonly { word: string | RegExp; file: string }[] = [
     word: /^Page settings · \{…\}$/,
     file: "plugin-page-builder/src/admin/editor/page-settings/settings-dialog.tsx",
   },
-  ...["General", "Code", "Site settings"].map(word => ({
+  ...["General", "Code"].map(word => ({
     word,
     file: "plugin-page-builder/src/admin/editor/page-settings/settings-dialog.tsx",
+  })),
+  // The site's Settings screen: its name, its tabs, and Code's closed part.
+  ...[
+    "Settings",
+    "General",
+    "Screen sizes",
+    "Code",
+    "Site header",
+    "Site footer",
+    "None",
+    "For developers",
+  ].map(word => ({
+    word,
+    file: "plugin-page-builder/src/admin/settings/settings-words.ts",
   })),
   { word: "SEO", file: "plugin-seo/src/tab/contributions.ts" },
   // The page's Code tab: its CSS box and the line under it.
@@ -137,10 +151,10 @@ const DECIDED: readonly { word: string | RegExp; file: string }[] = [
     file: "plugin-page-builder/src/admin/editor/page-settings/settings-code.tsx",
   },
   {
-    word: "CSS for this page only. Site-wide CSS lives in Site settings.",
+    word: "CSS for this page only. Site-wide CSS is in Settings › Code.",
     file: "plugin-page-builder/src/admin/editor/page-settings/settings-code.tsx",
   },
-  // Site settings → Code: its CSS box and the line under it.
+  // Settings → Code: its CSS box and the line under it.
   {
     word: "CSS",
     file: "plugin-page-builder/src/admin/editor/site-settings/site-code-settings.tsx",

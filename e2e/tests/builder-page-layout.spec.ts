@@ -14,6 +14,7 @@ import { expect, type APIRequestContext, type Page } from "@playwright/test";
 import { canvasRoot, openLayers, selection } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
+import { openPageSettings } from "./support/settings-doors";
 import { test } from "./support/test";
 
 test.describe.configure({ mode: "serial", lock: [LOCK.siteDefaultLayout] });
@@ -169,11 +170,7 @@ async function openBuilder(page: Page, pageId: string): Promise<void> {
 async function openSettings(page: Page): Promise<void> {
   const dialog = page.getByRole("dialog", { name: /^Page settings · / });
   if (await dialog.isVisible()) return;
-  await page
-    .getByRole("navigation", { name: "Editor panels" })
-    .getByRole("button", { name: "Settings" })
-    .click();
-  await expect(dialog).toBeVisible();
+  await openPageSettings(page);
 }
 
 async function region(page: Page, area: "header" | "footer") {

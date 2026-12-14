@@ -360,7 +360,6 @@ test("makes a set the site default from the Header & footer list, asking first a
   const previous = choices.meta.defaultLayout;
   const header = await component(api, `Site header ${s}`, "draft");
   const site = await layout(api, `Site ${s}`, header, "published");
-  const pageId = await draftPage(api, `Settings page ${s}`, []);
 
   try {
     // The row's own actions on the admin's Header & footer list. A clickable
@@ -394,36 +393,6 @@ test("makes a set the site default from the Header & footer list, asking first a
       page.getByRole("menuitem", { name: "Make site default" })
     ).toHaveCount(0);
     await page.keyboard.press("Escape");
-
-    // Site settings names it, and chooses nothing itself.
-    await openBuilder(page, pageId);
-    await page
-      .getByRole("navigation", { name: "Editor panels" })
-      .getByRole("button", { name: "Settings" })
-      .click();
-    await page
-      .getByRole("dialog", { name: /^Page settings · / })
-      .getByRole("button", { name: "Site settings" })
-      .click();
-    const settings = page.getByRole("dialog", { name: "Site settings" });
-    const line = settings.getByRole("region", {
-      name: "Site default header & footer",
-    });
-    await expect(line).toContainText(`Site default header & footer: Site ${s}`);
-    // No header & footer choice of its own (its Homepage choice is the
-    // site's home page, not this).
-    await expect(
-      settings.getByRole("combobox", { name: /header|footer/i })
-    ).toHaveCount(0);
-    // In the editor, the way to change it is the Pages panel, in this
-    // window: Settings closes and the panel shows its Header & footer sets.
-    await line
-      .getByRole("button", { name: "Change in Pages ▸ Header & footer" })
-      .click();
-    await expect(settings).toBeHidden();
-    await expect(
-      page.getByRole("list", { name: "Headers & footers" })
-    ).toBeVisible();
   } finally {
     if (previous !== null) {
       const csrf = (await (await api.get(`${API}/auth/csrf`)).json()) as {

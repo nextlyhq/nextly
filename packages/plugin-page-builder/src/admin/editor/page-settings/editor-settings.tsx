@@ -17,8 +17,19 @@ import {
   useLatestOptionalCallback,
   type BuilderShell,
 } from "@nextlyhq/builder/shell";
-import { useDocumentIdentity } from "@nextlyhq/plugin-sdk/admin";
-import { useMemo, useRef } from "react";
+import {
+  useDocumentIdentity,
+  usePluginRoute,
+} from "@nextlyhq/plugin-sdk/admin";
+import {
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type JSX,
+  type ReactNode,
+} from "react";
 import {
   useFormState,
   useWatch,
@@ -27,11 +38,21 @@ import {
   type Path,
 } from "react-hook-form";
 
+import {
+  PAGE_BUILDER_PLUGIN_NAME,
+  SITE_SETTINGS_ROUTE_PATH,
+  type SiteSettingsRead,
+} from "../../../library-contract";
 import { usePageChoiceFollowed } from "../../page-layout";
+import type { SettingsTab } from "../../settings/settings-words";
 import { RemountOnStyleReplay } from "../design/site-style-history";
 import { siteStyleStatus } from "../design/site-style-studios";
 import type { EditorView } from "../editor-view";
 import { ManageSetsContext } from "../header-footer/manage-sets";
+import {
+  SiteSettingsDialog,
+  type SettingsBreakpoints,
+} from "../site-settings/settings-site";
 
 import {
   settingsAddressOf,
@@ -41,6 +62,7 @@ import {
 import { SettingsDialog } from "./settings-dialog";
 import { HeaderFooterMenu } from "./settings-general";
 import type { SettingsPlace } from "./settings-place";
+import { SettingsTabRequestContext } from "./settings-tab-request";
 import {
   sharePreview,
   type SharePreview,
@@ -182,6 +204,77 @@ export interface SettingsFor {
   openAsForm?: (() => void) | undefined;
 }
 
+/** What the shell hands its Settings dialog. */
+type DialogState = Parameters<RenderSettings>[0];
+
+/**
+ * Which Settings the shell's dialog is, decided as it opens and kept while
+ * it closes: the site's Settings for the left bar's gear and for a request
+ * that asked for it (the command search's "Screen sizes", on that tab);
+ * Page settings for every other request (the right panel's "All page
+ * settings…", a Pages row's "Settings", a page check's fix).
+ */
+function SettingsDoor({
+  dialog,
+  site,
+  children,
+}: {
+  dialog: DialogState;
+  site: (initialTab: SettingsTab) => ReactNode;
+  children: ReactNode;
+}): ReactNode {
+  const request = useContext(SettingsTabRequestContext);
+  const [door, setDoor] = useState<SettingsTab | "page">("page");
+  const [wasOpen, setWasOpen] = useState(false);
+  // Decided while drawing, as the dialog opens, so its first frame is the
+  // right one; the ask itself is peeked here and taken once it has opened.
+  if (dialog.open !== wasOpen) {
+    setWasOpen(dialog.open);
+    if (dialog.open) {
+      const asked = request?.siteAsked() === true;
+      setDoor(
+        asked ? "screenSizes" : dialog.openedBy === "rail" ? "general" : "page"
+      );
+    }
+  }
+  useEffect(() => {
+    if (dialog.open) request?.takeSite();
+  }, [dialog.open, request]);
+  return door === "page" ? children : site(door);
+}
+
+/**
+ * The site's Settings over the editor: the admin's Settings screen in a
+ * dialog, its breakpoints the ones the canvas draws with, saved through the
+ * editor so the canvas and the device buttons follow at once.
+ */
+function EditorSiteSettings({
+  dialog,
+  initialTab,
+  breakpoints,
+}: {
+  dialog: DialogState;
+  initialTab: SettingsTab;
+  breakpoints: SettingsBreakpoints;
+}): JSX.Element {
+  const site = usePluginRoute<SiteSettingsRead>({
+    plugin: PAGE_BUILDER_PLUGIN_NAME,
+    path: SITE_SETTINGS_ROUTE_PATH,
+    staleTime: 0,
+    enabled: dialog.open,
+  });
+  return (
+    <SiteSettingsDialog
+      open={dialog.open}
+      onOpenChange={dialog.onOpenChange}
+      returnFocus={dialog.returnFocus}
+      site={site}
+      breakpoints={breakpoints}
+      initialTab={initialTab}
+    />
+  );
+}
+
 /** What the shell draws Page settings with. */
 type RenderSettings = NonNullable<
   React.ComponentProps<typeof BuilderShell>["renderSettings"]
@@ -200,10 +293,10 @@ export function openBuilderSets(
 }
 
 /**
- * Page settings, as the shell's rail opens it: the entry's own fields and a
- * share preview built from the page as it is now, and the site's
- * breakpoints, read from the same answer the canvas and the device buttons
- * are.
+ * The shell's Settings dialog: the site's Settings for the rail's gear (its
+ * breakpoints read from the same answer the canvas and the device buttons
+ * are), and Page settings for the editor's own requests, with the entry's
+ * own fields and a share preview built from the page as it is now.
  *
  * One function while what Settings shows is the same. Nothing in it shows the
  * selected block, and the shell draws it again only for a new function (or as
@@ -250,43 +343,55 @@ export function useEditorSettings(
       // panel's "All page settings…", a Pages row's "Settings"), so it opens
       // on the page's own first tab, whichever tab it was left on.
       dialog => (
-        <RemountOnStyleReplay>
-          <ManageSetsContext.Provider value={manageSets}>
-            <SettingsDialog
-              key={settingsKey}
-              {...dialog}
-              kind={kind}
-              pageTitle={title}
-              fieldName={fieldName}
-              // Other plugins' tabs, in the same row as the page's own.
-              place={place}
-              // The page's header & footer, where its form has one.
-              headerFooter={
-                hasPageLayout ? <HeaderFooterMenu control={control} /> : null
-              }
-              openAsForm={openAsForm}
-              // Built only while the dialog is drawn, from the page on screen.
-              share={
-                // Prepared only while Settings is open: the shell asks for
-                // the dialog again each time it opens or closes.
-                dialog.open
-                  ? pagePreview(
-                      document,
-                      { styleContext, definitions, limits },
-                      { seo, title }
-                    )
-                  : { title: title ?? "" }
-              }
-              address={address}
-              breakpoints={{
-                value: breakpoints,
-                onSave: saveBreakpoints,
-                status: siteStyleStatus(siteStylePending, siteStyleError),
-                refresh: refreshSiteStyle,
-              }}
-            />
-          </ManageSetsContext.Provider>
-        </RemountOnStyleReplay>
+        <SettingsDoor
+          dialog={dialog}
+          site={initialTab => (
+            <RemountOnStyleReplay>
+              <EditorSiteSettings
+                dialog={dialog}
+                initialTab={initialTab}
+                breakpoints={{
+                  value: breakpoints,
+                  onSave: saveBreakpoints,
+                  status: siteStyleStatus(siteStylePending, siteStyleError),
+                  refresh: refreshSiteStyle,
+                }}
+              />
+            </RemountOnStyleReplay>
+          )}
+        >
+          <RemountOnStyleReplay>
+            <ManageSetsContext.Provider value={manageSets}>
+              <SettingsDialog
+                key={settingsKey}
+                {...dialog}
+                kind={kind}
+                pageTitle={title}
+                fieldName={fieldName}
+                // Other plugins' tabs, in the same row as the page's own.
+                place={place}
+                // The page's header & footer, where its form has one.
+                headerFooter={
+                  hasPageLayout ? <HeaderFooterMenu control={control} /> : null
+                }
+                openAsForm={openAsForm}
+                // Built only while the dialog is drawn, from the page on screen.
+                share={
+                  // Prepared only while Settings is open: the shell asks for
+                  // the dialog again each time it opens or closes.
+                  dialog.open
+                    ? pagePreview(
+                        document,
+                        { styleContext, definitions, limits },
+                        { seo, title }
+                      )
+                    : { title: title ?? "" }
+                }
+                address={address}
+              />
+            </ManageSetsContext.Provider>
+          </RemountOnStyleReplay>
+        </SettingsDoor>
       ),
     [
       manageSets,

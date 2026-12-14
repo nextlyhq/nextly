@@ -20,13 +20,15 @@ export interface SettingsTabRequest {
   /** The tab asked for, once: the dialog's first tab when it opens. */
   readonly take: () => string | undefined;
   /**
-   * Opens Page settings with Site settings over it, where the author may
-   * change the site's settings: the command search's "Screen sizes".
+   * Opens the site's Settings on Screen sizes instead of Page settings: the
+   * command search's "Screen sizes".
    */
   readonly askSite: () => void;
+  /** Whether the site's Settings was asked for and not taken yet. */
+  readonly siteAsked: () => boolean;
   /**
-   * Whether Site settings was asked for, once: Page settings takes it when
-   * its read of the site's settings answers.
+   * Whether the site's Settings was asked for, once: taken as it opens, so a
+   * later request opens Page settings again.
    */
   readonly takeSite: () => boolean;
   /** How many times Page settings has closed. */
@@ -61,6 +63,7 @@ export function useSettingsTabRequestState(
         pendingSite.current = true;
         openSettings();
       },
+      siteAsked: () => pendingSite.current,
       takeSite: () => {
         const asked = pendingSite.current;
         pendingSite.current = false;

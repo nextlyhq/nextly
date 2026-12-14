@@ -1,0 +1,310 @@
+"use client";
+
+/**
+ * Settings' General tab: the site's homepage, its default header and its
+ * default footer, each a choice of the tab's, saved together with its one
+ * Save.
+ *
+ * A choice is a draft until saved, so a wrong pick changes nothing on the live
+ * site; "Discard changes" puts the saved values back. The header and the
+ * footer are saved in one write, then the homepage through the same route
+ * "Set as homepage…" uses, so the two never disagree. A site that draws its
+ * header and footer in code shows neither picker.
+ *
+ * @module admin/settings/general-tab
+ */
+import type { PagePart } from "@nextlyhq/blocks-engine";
+import {
+  Button,
+  Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  toast,
+} from "@nextlyhq/ui";
+import { useEffect, useId, useState, type JSX } from "react";
+
+import type {
+  SitePartChoice,
+  SitePartOption,
+  SitePartsRead,
+  SitePartsRequest,
+} from "../../library-contract";
+import { HomepageSetting } from "../editor/site-settings/settings-homepage";
+import {
+  HEADER_FOOTER_IN_CODE_LINE,
+  useHeaderFooterInCode,
+} from "../header-footer-in-code";
+import { useHomePage, useSetHomePage } from "../home-page-client";
+
+import {
+  GENERAL_DISCARD,
+  GENERAL_SAVE,
+  GENERAL_SAVED,
+  SITE_PART_NONE,
+  SITE_PART_WORDS,
+  SITE_PARTS_FAILED,
+} from "./settings-words";
+import {
+  choiceOf,
+  choiceValue,
+  sameChoice,
+  saveSiteParts,
+  useSiteParts,
+  type SitePartsQuery,
+} from "./site-parts-client";
+
+/** What General holds unsaved: each value changed, or undefined. */
+interface Draft {
+  readonly homepage?: string;
+  readonly header?: SitePartChoice;
+  readonly footer?: SitePartChoice;
+}
+
+export interface GeneralTabProps {
+  /** Told whether General holds unsaved changes, so leaving can ask first. */
+  readonly onEditingChange?: (editing: boolean) => void;
+  /** Told while a save is in flight, so nothing closes under it. */
+  readonly onSavingChange?: (saving: boolean) => void;
+}
+
+/** The message a refused save carries, else a plain one. */
+function messageOf(reason: unknown): string {
+  return reason instanceof Error && reason.message !== ""
+    ? reason.message
+    : "Couldn't save the settings.";
+}
+
+/** What of `draft` differs from what is saved: what Save would write. */
+function changesOf(
+  draft: Draft,
+  savedHome: string | undefined,
+  saved: SitePartsRead | undefined
+): Draft {
+  const changes: { -readonly [K in keyof Draft]: Draft[K] } = {};
+  if (draft.homepage !== undefined && draft.homepage !== savedHome) {
+    changes.homepage = draft.homepage;
+  }
+  for (const part of PARTS) {
+    const chosen = draft[part];
+    if (chosen !== undefined && !sameChoice(chosen, saved?.[part] ?? null)) {
+      changes[part] = chosen;
+    }
+  }
+  return changes;
+}
+
+/** The parts, in the order General shows them. */
+const PARTS = ["header", "footer"] as const;
+
+/**
+ * General's one Save: the header and footer in one write, then the
+ * homepage. Answers the draft left to try again: empty once all is saved,
+ * the homepage alone where only it was refused.
+ */
+async function saveChanges(
+  changes: Draft,
+  setHomePage: (id: string) => Promise<unknown>
+): Promise<Draft> {
+  const request: SitePartsRequest = {
+    ...(changes.header === undefined ? {} : { header: changes.header }),
+    ...(changes.footer === undefined ? {} : { footer: changes.footer }),
+  };
+  if (Object.keys(request).length > 0) await saveSiteParts(request);
+  if (changes.homepage === undefined) return {};
+  // Undefined is a refusal, which the hook has already reported.
+  const chosen = await setHomePage(changes.homepage);
+  return chosen === undefined ? { homepage: changes.homepage } : {};
+}
+
+export function GeneralTab({
+  onEditingChange,
+  onSavingChange,
+}: GeneralTabProps): JSX.Element {
+  const inCode = useHeaderFooterInCode();
+  const parts = useSiteParts(!inCode);
+  const home = useHomePage();
+  const [draft, setDraft] = useState<Draft>({});
+  const [saving, setSaving] = useState(false);
+  const setHomePage = useSetHomePage(error =>
+    toast.error(error.message || "Couldn't set the homepage.")
+  );
+  // A draft equal to what is saved is no change, so Save stays quiet.
+  const changes = changesOf(
+    draft,
+    home.state === "ready" ? home.page?.id : undefined,
+    parts.data
+  );
+  const editing = Object.keys(changes).length > 0;
+  useEffect(() => onEditingChange?.(editing), [editing, onEditingChange]);
+  useEffect(() => onSavingChange?.(saving), [saving, onSavingChange]);
+
+  const save = async (): Promise<void> => {
+    setSaving(true);
+    try {
+      const left = await saveChanges(changes, setHomePage);
+      parts.refetch();
+      setDraft(left);
+      if (Object.keys(left).length === 0) toast.success(GENERAL_SAVED);
+    } catch (reason) {
+      toast.error(messageOf(reason));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="nx-pb-settings-general">
+      <HomepageSetting
+        draft={{
+          value: draft.homepage,
+          onChange: id => setDraft(held => ({ ...held, homepage: id })),
+          disabled: saving,
+        }}
+      />
+      <SitePartPickers
+        inCode={inCode}
+        parts={parts}
+        draft={draft}
+        disabled={saving}
+        onChange={(part, choice) =>
+          setDraft(held => ({ ...held, [part]: choice }))
+        }
+      />
+      <div className="nx-pb-settings-general__actions">
+        <Button
+          type="button"
+          size="sm"
+          disabled={!editing || saving}
+          onClick={() => void save()}
+        >
+          {GENERAL_SAVE}
+        </Button>
+        {editing ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={saving}
+            onClick={() => setDraft({})}
+          >
+            {GENERAL_DISCARD}
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The two pickers, from the site's read; a line instead where the site draws
+ * them in code, and Retry where the read failed.
+ */
+function SitePartPickers({
+  inCode,
+  parts,
+  draft,
+  disabled,
+  onChange,
+}: {
+  inCode: boolean;
+  parts: SitePartsQuery;
+  draft: Draft;
+  disabled: boolean;
+  onChange: (part: PagePart, choice: SitePartChoice) => void;
+}): JSX.Element | null {
+  if (inCode) {
+    return <p className="nx-pb-setting__note">{HEADER_FOOTER_IN_CODE_LINE}</p>;
+  }
+  const read = parts.data;
+  if (read === undefined) {
+    return parts.error === null ? null : (
+      <section className="nx-pb-site-homepage__line">
+        <p>{SITE_PARTS_FAILED}</p>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={parts.refetch}
+        >
+          Retry
+        </Button>
+      </section>
+    );
+  }
+  return (
+    <>
+      {PARTS.map(part => (
+        <SitePartPicker
+          key={part}
+          part={part}
+          value={draft[part] ?? read[part]}
+          options={read.options[part]}
+          disabled={disabled}
+          onChange={choice => onChange(part, choice)}
+        />
+      ))}
+    </>
+  );
+}
+
+/** One part's picker: the components marked for it, then None. */
+function SitePartPicker({
+  part,
+  value,
+  options,
+  disabled,
+  onChange,
+}: {
+  part: PagePart;
+  value: SitePartChoice | null;
+  options: readonly SitePartOption[];
+  disabled: boolean;
+  onChange: (choice: SitePartChoice) => void;
+}): JSX.Element {
+  const id = useId();
+  const words = SITE_PART_WORDS[part];
+  const shown = choiceValue(value);
+  return (
+    <section aria-labelledby={`${id}-label`} className="nx-pb-site-homepage">
+      <Label
+        id={`${id}-label`}
+        htmlFor={id}
+        className="nx-pb-site-homepage__label"
+      >
+        {words.label}
+      </Label>
+      <Select
+        {...(shown === undefined ? {} : { value: shown })}
+        disabled={disabled}
+        onValueChange={next => onChange(choiceOf(next))}
+      >
+        <SelectTrigger
+          id={id}
+          className="nx-pb-site-homepage__trigger"
+          aria-describedby={`${id}-help`}
+        >
+          <SelectValue placeholder={words.placeholder} />
+        </SelectTrigger>
+        <SelectContent>
+          {options.map(option => (
+            <SelectItem
+              key={option.id}
+              value={choiceValue({ kind: "component", id: option.id }) ?? ""}
+            >
+              {option.title.trim() === "" ? "Untitled" : option.title}
+            </SelectItem>
+          ))}
+          <SelectItem value={choiceValue({ kind: "none" }) ?? ""}>
+            {SITE_PART_NONE}
+          </SelectItem>
+        </SelectContent>
+      </Select>
+      <p id={`${id}-help`} className="nx-pb-setting__note">
+        {words.help}
+      </p>
+    </section>
+  );
+}

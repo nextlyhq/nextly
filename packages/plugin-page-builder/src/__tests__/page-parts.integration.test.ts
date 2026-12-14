@@ -35,6 +35,7 @@ import {
   PAGE_BUILDER_SETTINGS_SLUG,
   SETTINGS_WRITE_REFUSAL,
 } from "../default-layout/settings-single";
+import { saveSiteParts } from "../default-layout/site-parts-route";
 import {
   readLayoutSettings,
   writeSitePartDefault,
@@ -256,6 +257,28 @@ describe.each(getConfiguredTestDialects())(
       expect(regionText(await render("black-friday"), "header")).toContain(
         "Promo header"
       );
+    });
+
+    it("draws what Settings › General saves as the site's header and footer", async () => {
+      const answer = await saveSiteParts(
+        new Request("http://site/api/plugins/page-builder/site/parts", {
+          method: "PUT",
+          body: JSON.stringify({
+            header: { kind: "none" },
+            footer: { kind: "component", id: ids.newFooter },
+          }),
+        }),
+        { self: { collections: {}, singles: {} }, logger: { warn: () => {} } },
+        t.nextly
+      );
+      expect(answer.status).toBe(200);
+      const html = await render("about");
+      expect(html).not.toContain('data-nextly-region="header"');
+      expect(regionText(html, "footer")).toContain("New footer");
+      expect(await partsOf("about")).toEqual({
+        header: null,
+        footer: ids.newFooter,
+      });
     });
 
     it("refuses a write to the site's part defaults that does not come through the marked write", async () => {

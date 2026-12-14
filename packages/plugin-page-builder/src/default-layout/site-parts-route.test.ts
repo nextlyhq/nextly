@@ -1,0 +1,203 @@
+/**
+ * The site's default header and footer, as Settings' General tab reads and
+ * saves them: each part's choice and its options, and a save that accepts
+ * only a published component or None, writes both parts in one marked write
+ * from the read it checked, and puts the parts back when the component it
+ * named stops being published while it saves.
+ *
+ * Against a small in-memory Direct API that keeps the settings Single and the
+ * components, so what is asserted is what is stored, not the calls made.
+ */
+import { describe, expect, it } from "vitest";
+
+import { DEFAULT_LAYOUT_WRITE_CONTEXT } from "./settings-single";
+import {
+  readSiteParts,
+  saveSiteParts,
+  type SitePartsDirectApi,
+  type SitePartsRouteContext,
+} from "./site-parts-route";
+
+interface Component {
+  id: string;
+  title: string;
+  area: "header" | "footer" | null;
+  published: boolean;
+}
+
+const CTX: SitePartsRouteContext = {
+  self: { collections: {}, singles: {} },
+  logger: { warn: () => {} },
+};
+
+/** A Direct API over `components` and one settings document. */
+function site(
+  components: Component[],
+  settings: Record<string, unknown> = {},
+  hooks: { afterWrite?: () => void } = {}
+) {
+  let stored: Record<string, unknown> = { ...settings, _rev: "1" };
+  const writes: { data: Record<string, unknown>; context: unknown }[] = [];
+  const matches = (row: Component, where: Record<string, unknown>) => {
+    const id = where.id as { in?: string[] } | undefined;
+    const area = where.area as { equals?: string } | undefined;
+    if (id?.in !== undefined && !id.in.includes(row.id)) return false;
+    if (area?.equals !== undefined && row.area !== area.equals) return false;
+    return true;
+  };
+  const nextly = {
+    find: async (args: { where: Record<string, unknown>; status: string }) => ({
+      items: components
+        .filter(row => matches(row, args.where))
+        .filter(row => args.status !== "published" || row.published)
+        .map(row => ({ id: row.id, title: row.title })),
+      meta: { hasNext: false },
+    }),
+    findSingle: async () => stored,
+    updateSingle: async (args: {
+      data: Record<string, unknown>;
+      context: unknown;
+    }) => {
+      const { _rev, _overwrite, ...data } = args.data;
+      if (_overwrite !== true && _rev !== stored._rev) {
+        throw new Error("stale");
+      }
+      writes.push({ data, context: args.context });
+      stored = {
+        ...stored,
+        ...data,
+        _rev: String(Number(stored._rev) + 1),
+      };
+      hooks.afterWrite?.();
+      return { item: stored };
+    },
+  } as unknown as SitePartsDirectApi;
+  return { nextly, writes, stored: () => stored };
+}
+
+const put = (body: unknown) =>
+  new Request("http://site/api/plugins/page-builder/site/parts", {
+    method: "PUT",
+    body: JSON.stringify(body),
+  });
+
+const HEADERS: Component[] = [
+  { id: "h1", title: "Main header", area: "header", published: true },
+  { id: "h2", title: "Promo header", area: "header", published: true },
+  { id: "h3", title: "Draft header", area: "header", published: false },
+  { id: "f1", title: "Main footer", area: "footer", published: true },
+  { id: "x", title: "Card", area: null, published: true },
+];
+
+describe("reading the site's header and footer", () => {
+  it("answers each part's choice and the published components marked for it", async () => {
+    const { nextly } = site(HEADERS, {
+      defaultHeader: "h1",
+      noDefaultFooter: true,
+    });
+    const read = await readSiteParts(CTX, nextly);
+    expect(read.header).toEqual({ kind: "component", id: "h1" });
+    expect(read.footer).toEqual({ kind: "none" });
+    expect(read.options.header.map(option => option.title)).toEqual([
+      "Main header",
+      "Promo header",
+    ]);
+    expect(read.options.footer.map(option => option.title)).toEqual([
+      "Main footer",
+    ]);
+  });
+
+  it("answers null for a part never chosen, and lists the chosen one even when it is marked for another use", async () => {
+    const { nextly } = site(HEADERS, { defaultFooter: "x" });
+    const read = await readSiteParts(CTX, nextly);
+    expect(read.header).toBeNull();
+    expect(read.options.footer[0]).toEqual({ id: "x", title: "Card" });
+  });
+});
+
+describe("saving the site's header and footer", () => {
+  it("writes both parts in one marked write, from the version it read", async () => {
+    const { nextly, writes, stored } = site(HEADERS, { defaultHeader: "h1" });
+    const answer = await saveSiteParts(
+      put({
+        header: { kind: "component", id: "h2" },
+        footer: { kind: "none" },
+      }),
+      CTX,
+      nextly
+    );
+    expect(answer.status).toBe(200);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]?.context).toEqual(DEFAULT_LAYOUT_WRITE_CONTEXT);
+    expect(stored()).toMatchObject({
+      defaultHeader: "h2",
+      noDefaultHeader: false,
+      defaultFooter: null,
+      noDefaultFooter: true,
+    });
+    const body = (await answer.json()) as {
+      item: { header: unknown; footer: unknown };
+    };
+    expect(body.item.header).toEqual({ kind: "component", id: "h2" });
+    expect(body.item.footer).toEqual({ kind: "none" });
+  });
+
+  it("leaves a part the save does not name as it was", async () => {
+    const { nextly, stored } = site(HEADERS, {
+      defaultHeader: "h1",
+      defaultFooter: "f1",
+    });
+    await saveSiteParts(put({ header: { kind: "none" } }), CTX, nextly);
+    expect(stored()).toMatchObject({
+      noDefaultHeader: true,
+      defaultHeader: null,
+      defaultFooter: "f1",
+    });
+  });
+
+  it("refuses a component that is not published, and writes nothing", async () => {
+    const { nextly, writes } = site(HEADERS);
+    await expect(
+      saveSiteParts(
+        put({ header: { kind: "component", id: "h3" } }),
+        CTX,
+        nextly
+      )
+    ).rejects.toThrow(/published/);
+    expect(writes).toHaveLength(0);
+  });
+
+  it("refuses a body that names neither part, or anything else", async () => {
+    const { nextly, writes } = site(HEADERS);
+    await expect(saveSiteParts(put({}), CTX, nextly)).rejects.toThrow();
+    await expect(
+      saveSiteParts(put({ header: { kind: "none" }, extra: 1 }), CTX, nextly)
+    ).rejects.toThrow();
+    expect(writes).toHaveLength(0);
+  });
+
+  it("puts the parts back when the component is unpublished while it saves", async () => {
+    const components = HEADERS.map(row => ({ ...row }));
+    const { nextly, stored } = site(
+      components,
+      { defaultHeader: "h1" },
+      {
+        afterWrite: () => {
+          const promo = components.find(row => row.id === "h2");
+          if (promo !== undefined) promo.published = false;
+        },
+      }
+    );
+    await expect(
+      saveSiteParts(
+        put({ header: { kind: "component", id: "h2" } }),
+        CTX,
+        nextly
+      )
+    ).rejects.toThrow(/stopped being published/);
+    expect(stored()).toMatchObject({
+      defaultHeader: "h1",
+      noDefaultHeader: false,
+    });
+  });
+});

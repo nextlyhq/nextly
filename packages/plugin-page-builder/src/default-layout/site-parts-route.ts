@@ -1,0 +1,400 @@
+/**
+ * `GET` and `PUT /site/parts`: the site's default header and default footer,
+ * as Settings' General tab reads and saves them.
+ *
+ * Both answer only under the site permission (`manage-page-builder-site`),
+ * the one Settings' other writes ask, enforced by core before the handler.
+ *
+ * ## What a save checks before it writes
+ *
+ * A part named by a component must name a component that exists and is
+ * published now: the site's default is drawn on every page that follows it,
+ * and a draft would draw nothing there. None is always accepted.
+ *
+ * Both parts are written in one marked write of the settings Single, made
+ * from the read the check was made on, so a change saved in between refuses
+ * the write rather than being overwritten.
+ *
+ * ## After it writes
+ *
+ * An unpublish can race the save: it checks whether the component is a site
+ * default before this commits, finds it is not, and goes ahead. So the
+ * components are read once more after the write; one no longer published
+ * refuses the call, and the parts this save changed are put back while the
+ * settings still hold this save's values.
+ *
+ * @module default-layout/site-parts-route
+ */
+import { PAGE_PARTS, type PagePart } from "@nextlyhq/blocks-engine";
+import {
+  getCachedNextly,
+  NextlyError,
+  respondMutation,
+} from "@nextlyhq/plugin-sdk";
+import { z } from "nextly/zod";
+
+import { COMPONENTS_SLUG } from "../collections/components";
+import { LAYOUTS_SLUG } from "../collections/layouts";
+import {
+  SITE_PARTS_ROUTE_PATH,
+  type SitePartChoice,
+  type SitePartOption,
+  type SitePartsRead,
+} from "../library-contract";
+import { MANAGE_SITE_PERMISSION } from "../site-settings";
+
+import { SITE_PART_FIELDS } from "./part-fields";
+import { PAGE_BUILDER_SETTINGS_SLUG } from "./settings-single";
+import {
+  readLayoutSettings,
+  relationId,
+  writeLayoutSettings,
+  type DefaultLayoutDirectApi,
+  type DefaultLayoutSlugs,
+  type LayoutSettings,
+} from "./store";
+
+/** The most components a part's picker lists. */
+const SITE_PART_OPTIONS_LIMIT = 200;
+
+/** What the routes read of their context. */
+export interface SitePartsRouteContext {
+  self: {
+    collections: Record<string, string | undefined>;
+    singles: Record<string, string | undefined>;
+  };
+  logger: { warn(message: string, meta?: Record<string, unknown>): void };
+}
+
+/** The Direct API calls the routes make. */
+export type SitePartsDirectApi = Pick<
+  DefaultLayoutDirectApi,
+  "find" | "findSingle" | "updateSingle"
+>;
+
+/** The resolved slugs: a host may rename any of them. */
+interface PartsSlugs extends DefaultLayoutSlugs {
+  readonly components: string;
+}
+
+function slugsOf(ctx: SitePartsRouteContext): PartsSlugs {
+  return {
+    layouts: ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG,
+    components: ctx.self.collections[COMPONENTS_SLUG] ?? COMPONENTS_SLUG,
+    settings:
+      ctx.self.singles[PAGE_BUILDER_SETTINGS_SLUG] ??
+      PAGE_BUILDER_SETTINGS_SLUG,
+  };
+}
+
+/** One part's choice as the settings store it, or null where none is made. */
+function storedChoice(
+  settings: LayoutSettings,
+  part: PagePart
+): SitePartChoice | null {
+  const stored = settings.parts as Record<string, unknown>;
+  const fields = SITE_PART_FIELDS[part];
+  if (stored[fields.none] === true) return { kind: "none" };
+  const id = relationId(stored[fields.component]);
+  return id === null ? null : { kind: "component", id };
+}
+
+const Choice = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("component"), id: z.string().min(1) }),
+  z.strictObject({ kind: z.literal("none") }),
+]);
+
+/** The save's body: one part or both, nothing else. */
+const SitePartsBody = z
+  .strictObject({ header: Choice.optional(), footer: Choice.optional() })
+  .refine(body => body.header !== undefined || body.footer !== undefined);
+
+type SitePartsBodyValue = z.infer<typeof SitePartsBody>;
+
+async function readBody(req: Request): Promise<SitePartsBodyValue> {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(await req.text()) as unknown;
+  } catch {
+    raw = undefined;
+  }
+  const parsed = SitePartsBody.safeParse(raw);
+  if (parsed.success) return parsed.data;
+  throw NextlyError.validation({
+    errors: [
+      {
+        path: "body",
+        code: "INVALID_TYPE",
+        message: "The request does not name a site header or footer.",
+      },
+    ],
+  });
+}
+
+/** Which of `ids` name a component published now, with their titles. */
+async function publishedComponents(
+  nextly: Pick<SitePartsDirectApi, "find">,
+  components: string,
+  ids: readonly string[]
+): Promise<Map<string, string>> {
+  const unique = [...new Set(ids)];
+  const found = new Map<string, string>();
+  if (unique.length === 0) return found;
+  const rows = await nextly.find({
+    collection: components,
+    where: { id: { in: unique } },
+    status: "published",
+    limit: unique.length,
+    depth: 0,
+    select: { id: true, title: true },
+    overrideAccess: true,
+  });
+  for (const row of rows.items) {
+    const id = relationId(row);
+    if (id !== null) found.set(id, titleOf(row));
+  }
+  return found;
+}
+
+function titleOf(row: Record<string, unknown>): string {
+  return typeof row.title === "string" ? row.title : "";
+}
+
+/** The published components marked for `part` ("Use as"), by title. */
+async function partOptions(
+  nextly: Pick<SitePartsDirectApi, "find">,
+  components: string,
+  part: PagePart
+): Promise<SitePartOption[]> {
+  const rows = await nextly.find({
+    collection: components,
+    where: { area: { equals: part } },
+    status: "published",
+    limit: SITE_PART_OPTIONS_LIMIT,
+    sort: "title",
+    depth: 0,
+    select: { id: true, title: true },
+    overrideAccess: true,
+  });
+  const options: SitePartOption[] = [];
+  for (const row of rows.items) {
+    const id = relationId(row);
+    if (id !== null) options.push({ id, title: titleOf(row) });
+  }
+  return options;
+}
+
+/**
+ * What the General tab shows: each part's choice and its options, the chosen
+ * component listed first where the options leave it out (marked for another
+ * use, or past the limit), so the picker always shows what is set.
+ */
+export async function readSiteParts(
+  ctx: SitePartsRouteContext,
+  nextly: SitePartsDirectApi
+): Promise<SitePartsRead> {
+  const slugs = slugsOf(ctx);
+  const settings = await readLayoutSettings(nextly, slugs);
+  const header = storedChoice(settings, "header");
+  const footer = storedChoice(settings, "footer");
+  const [headerOptions, footerOptions] = await Promise.all(
+    PAGE_PARTS.map(part => partOptions(nextly, slugs.components, part))
+  );
+  const chosen = [header, footer].flatMap(choice =>
+    choice?.kind === "component" ? [choice.id] : []
+  );
+  const titles = await chosenTitles(nextly, slugs.components, chosen);
+  return {
+    header,
+    footer,
+    options: {
+      header: withChosen(headerOptions ?? [], header, titles),
+      footer: withChosen(footerOptions ?? [], footer, titles),
+    },
+  };
+}
+
+/** The titles of the chosen components, published or not. */
+async function chosenTitles(
+  nextly: Pick<SitePartsDirectApi, "find">,
+  components: string,
+  ids: readonly string[]
+): Promise<Map<string, string>> {
+  const titles = new Map<string, string>();
+  if (ids.length === 0) return titles;
+  const rows = await nextly.find({
+    collection: components,
+    where: { id: { in: [...new Set(ids)] } },
+    status: "all",
+    limit: ids.length,
+    depth: 0,
+    select: { id: true, title: true },
+    overrideAccess: true,
+  });
+  for (const row of rows.items) {
+    const id = relationId(row);
+    if (id !== null) titles.set(id, titleOf(row));
+  }
+  return titles;
+}
+
+function withChosen(
+  options: readonly SitePartOption[],
+  choice: SitePartChoice | null,
+  titles: ReadonlyMap<string, string>
+): SitePartOption[] {
+  if (choice?.kind !== "component") return [...options];
+  if (options.some(option => option.id === choice.id)) return [...options];
+  return [{ id: choice.id, title: titles.get(choice.id) ?? "" }, ...options];
+}
+
+/** The settings fields one part's choice is written to. */
+function fieldsFor(
+  part: PagePart,
+  choice: SitePartChoice | null
+): Record<string, string | boolean | null> {
+  const fields = SITE_PART_FIELDS[part];
+  return {
+    [fields.component]: choice?.kind === "component" ? choice.id : null,
+    [fields.none]: choice?.kind === "none",
+  };
+}
+
+/** The parts a save names, in the order the site lists them. */
+function namedParts(body: SitePartsBodyValue): PagePart[] {
+  return PAGE_PARTS.filter(part => body[part] !== undefined);
+}
+
+/** Refuse a save naming a component that is missing or not published. */
+function requirePublished(
+  body: SitePartsBodyValue,
+  published: ReadonlyMap<string, string>
+): void {
+  for (const part of namedParts(body)) {
+    const choice = body[part];
+    if (choice?.kind !== "component" || published.has(choice.id)) continue;
+    throw NextlyError.conflict({
+      reason: "state",
+      message: `Only a published component can be the site ${part}. Publish it first.`,
+      logContext: { reason: "site-part-unpublished", part },
+    });
+  }
+}
+
+/** The ids of the components a save names. */
+function namedIds(body: SitePartsBodyValue): string[] {
+  return namedParts(body).flatMap(part => {
+    const choice = body[part];
+    return choice?.kind === "component" ? [choice.id] : [];
+  });
+}
+
+/**
+ * Save the site's header, footer or both, as the module docblock describes,
+ * answering with the read the General tab draws from.
+ */
+export async function saveSiteParts(
+  req: Request,
+  ctx: SitePartsRouteContext,
+  nextly: SitePartsDirectApi
+): Promise<Response> {
+  const body = await readBody(req);
+  const slugs = slugsOf(ctx);
+  const ids = namedIds(body);
+  requirePublished(
+    body,
+    await publishedComponents(nextly, slugs.components, ids)
+  );
+  const before = await readLayoutSettings(nextly, slugs);
+  const data = Object.assign(
+    {},
+    ...namedParts(body).map(part => fieldsFor(part, body[part] ?? null))
+  ) as Record<string, string | boolean | null>;
+  await writeLayoutSettings(nextly, slugs, before, data);
+  await restoreIfUnpublished(nextly, slugs, ctx, { body, before, ids });
+  return respondMutation<SitePartsRead>(
+    "Site header and footer saved.",
+    await readSiteParts(ctx, nextly)
+  );
+}
+
+/**
+ * The post-write check: a component unpublished while it was being made a
+ * site default refuses the save, and the parts it changed are put back while
+ * the settings still hold what this save wrote.
+ */
+async function restoreIfUnpublished(
+  nextly: SitePartsDirectApi,
+  slugs: PartsSlugs,
+  ctx: SitePartsRouteContext,
+  save: {
+    body: SitePartsBodyValue;
+    before: LayoutSettings;
+    ids: readonly string[];
+  }
+): Promise<void> {
+  const { body, before, ids } = save;
+  if (ids.length === 0) return;
+  const published = await publishedComponents(nextly, slugs.components, ids);
+  if (ids.every(id => published.has(id))) return;
+  const latest = await readLayoutSettings(nextly, slugs);
+  const parts = namedParts(body);
+  const stillOurs = parts.every(
+    part =>
+      JSON.stringify(storedChoice(latest, part)) === JSON.stringify(body[part])
+  );
+  if (stillOurs) {
+    await writeLayoutSettings(
+      nextly,
+      slugs,
+      latest,
+      Object.assign(
+        {},
+        ...parts.map(part => fieldsFor(part, storedChoice(before, part)))
+      ) as Record<string, string | boolean | null>
+    );
+  }
+  ctx.logger.warn(
+    "[page-builder] a component was unpublished while it was being made a site default; the save was refused",
+    { restored: stillOurs }
+  );
+  throw NextlyError.conflict({
+    reason: "state",
+    message:
+      "That component stopped being published, so the site header and footer were left as they were.",
+    logContext: { reason: "site-part-raced-unpublish" },
+  });
+}
+
+/** The two routes, under the site permission. */
+export function sitePartsRoutes(): [
+  {
+    method: "GET";
+    path: string;
+    requiredPermission: string;
+    handler: (req: Request, ctx: SitePartsRouteContext) => Promise<Response>;
+  },
+  {
+    method: "PUT";
+    path: string;
+    requiredPermission: string;
+    handler: (req: Request, ctx: SitePartsRouteContext) => Promise<Response>;
+  },
+] {
+  return [
+    {
+      method: "GET",
+      path: SITE_PARTS_ROUTE_PATH,
+      requiredPermission: MANAGE_SITE_PERMISSION,
+      handler: async (_req, ctx) =>
+        Response.json(await readSiteParts(ctx, await getCachedNextly())),
+    },
+    {
+      method: "PUT",
+      path: SITE_PARTS_ROUTE_PATH,
+      requiredPermission: MANAGE_SITE_PERMISSION,
+      handler: async (req, ctx) =>
+        saveSiteParts(req, ctx, await getCachedNextly()),
+    },
+  ];
+}

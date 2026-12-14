@@ -577,6 +577,26 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
+    it("Set as homepage… writes the one value Settings › General reads, and says it changed the homepage", async () => {
+      // "Set as homepage…" on a row of the Pages list: its write, as its
+      // dialog sends it.
+      const set = await homeRoute(manager, "POST", { page: otherId });
+      expect(set.status).toBe(200);
+      expect(set.body.message).toBe("Homepage updated.");
+      // General reads the homepage through the same route the list's badge
+      // and the builder read: that page, and no other.
+      const read = await homeRoute(manager, "GET");
+      expect(read.status).toBe(200);
+      expect((read.body.page as { id?: unknown } | null)?.id).toBe(otherId);
+      // One stored value: the root claim, held by that page alone.
+      expect(await rootClaims()).toEqual([`en ${otherId}`]);
+      // Chosen in General (the same write) and read back by the list.
+      await homeRoute(manager, "POST", { page: homeId });
+      const back = await homeRoute(manager, "GET");
+      expect((back.body.page as { id?: unknown } | null)?.id).toBe(homeId);
+      expect(await rootClaims()).toEqual([`en ${homeId}`]);
+    });
+
     it("clears the home page: / answers not found, and the page keeps its own address", async () => {
       expect((await homeRoute(manager, "POST", { page: null })).status).toBe(
         200

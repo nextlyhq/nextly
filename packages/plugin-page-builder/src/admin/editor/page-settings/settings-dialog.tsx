@@ -15,11 +15,10 @@
  *   order, lifted into the same row; a tab that says it does not apply to
  *   this document (`setLeftOut`) is left out of the row, its panel kept.
  *
- * "Site settings ▸" sits apart at the right of the row, only for a role that
- * may change the site's settings: they apply to the live site at once, so
- * they open in their own dialog that says so (`settings-site`). Everything
- * here is saved with the page, as the line at the bottom of every tab says,
- * beside "Open in the content editor".
+ * The site's own settings are not here: they are the Settings screen the
+ * builder's gear opens (`settings-site`). Everything here is saved with the
+ * page, as the line at the bottom of every tab says, beside "Open in the
+ * content editor".
  *
  * A document that is not a page (a component, a template) keeps its own
  * settings on General, with the place's tabs in the same row.
@@ -53,7 +52,6 @@ import {
   TabsList,
   TabsTrigger,
 } from "@nextlyhq/ui";
-import { ChevronRight } from "lucide-react";
 import {
   useContext,
   useEffect,
@@ -73,9 +71,6 @@ import { lazyPart } from "../../lazy-part";
 import { ManageSetsContext } from "../header-footer/manage-sets";
 import {
   keepEnterFromThePage,
-  mayOpenSiteSettings,
-  SiteSettingsDialog,
-  type SettingsBreakpoints,
   type SiteSettingsQuery,
 } from "../site-settings/settings-site";
 
@@ -85,10 +80,7 @@ import type { PageCodeTab as PageCodeTabPart } from "./settings-code";
 import { PageFieldsTab, usePageFields } from "./settings-fields";
 import { DocumentGeneral, PageGeneral } from "./settings-general";
 import type { SettingsPlace } from "./settings-place";
-import {
-  SettingsTabRequestContext,
-  type SettingsTabRequest,
-} from "./settings-tab-request";
+import { SettingsTabRequestContext } from "./settings-tab-request";
 import {
   CODE_TAB,
   FIELDS_TAB,
@@ -135,7 +127,6 @@ export interface SettingsDialogProps extends DialogState {
   share: SharePreview;
   /** The saved page, for the hint about addresses beneath another page's. */
   address?: SettingsAddress | null;
-  breakpoints: SettingsBreakpoints;
   /** Opens the document's form, where the editor offers it. */
   openAsForm?: (() => void) | undefined;
 }
@@ -265,16 +256,15 @@ export function SettingsDialog({
   place = null,
   share,
   address = null,
-  breakpoints,
   openAsForm,
 }: SettingsDialogProps): JSX.Element {
   const page = kind === "page";
-  const site = useSiteSettingsEntry(open);
+  const site = useSiteSettingsRead(open);
   const tabs = useSettingsTabs({
     page,
     fieldName,
     place,
-    site: site.read,
+    site,
     onOpenChange,
   });
   useNoteClosed(open);
@@ -282,8 +272,8 @@ export function SettingsDialog({
   const body = useRef<HTMLDivElement | null>(null);
   useFocusShownField(open, tabs.shown, tabs.focusPath, body, tabs.focused);
   return (
-    // The header & footer menu's "Manage headers & footers" and Site
-    // settings' default line leave through here for the Pages panel's sets.
+    // The header & footer menu's "Manage headers & footers" leaves through
+    // here for the Pages panel's sets.
     <ManageSetsContext.Provider value={leaveToSets}>
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent
@@ -316,7 +306,6 @@ export function SettingsDialog({
               // A tab that left the row keeps its panel below, hidden.
               placeTabs={tabs.offered}
               showsCode={tabs.code.showsCode}
-              site={site.offer}
             />
             <ReadOnlyNote />
             <SettingsBody
@@ -341,21 +330,14 @@ export function SettingsDialog({
           <SavedWithThePage openAsForm={openAsForm} />
         </DialogContent>
       </Dialog>
-      <SiteSettingsDialog
-        open={site.open && open}
-        onOpenChange={site.setOpen}
-        site={site.read}
-        breakpoints={breakpoints}
-      />
     </ManageSetsContext.Provider>
   );
 }
 
 /**
  * The editor's way to its list of sets, closing Page settings first: it
- * holds no draft of its own (its changes are the page's, kept unsaved), and
- * Site settings over it asks first about its own. Null where the editor
- * offers none.
+ * holds no draft of its own (its changes are the page's, kept unsaved).
+ * Null where the editor offers none.
  */
 function useLeaveToSets(
   onOpenChange: (open: boolean) => void
@@ -442,69 +424,16 @@ function placeTabsOf(
 }
 
 /**
- * The site's settings read, while Page settings is open, and whether Site
- * settings is open over it: offered to a role that may change them. Closed
- * with Page settings, from wherever that closes (the editor giving way to
- * its narrow-window notice among them), so it never comes back by itself.
+ * The site's settings read, while Page settings is open: whether this person
+ * may change the site's settings decides the page's Code tab.
  */
-function useSiteSettingsEntry(open: boolean) {
-  const read = usePluginRoute<SiteSettingsRead>({
+function useSiteSettingsRead(open: boolean): SiteSettingsQuery {
+  return usePluginRoute<SiteSettingsRead>({
     plugin: PAGE_BUILDER_PLUGIN_NAME,
     path: SITE_SETTINGS_ROUTE_PATH,
     staleTime: 0,
     enabled: open,
   });
-  const [siteOpen, setOpen] = useState(false);
-  if (!open && siteOpen) setOpen(false);
-  // Site settings asked for with Page settings (the command search's
-  // "Screen sizes"): opened over it once the read says this author may
-  // change the site's settings. Taken once the read answers either way, so
-  // a later opening of Page settings never brings it back by itself.
-  const request = useContext(SettingsTabRequestContext);
-  const answered = read.data !== undefined || read.error !== null;
-  const mayManage = read.data?.mayManageSite === true;
-  useEffect(() => {
-    if (!open || !answered || request === null) return;
-    if (request.takeSite() && mayManage) setOpen(true);
-  }, [open, answered, mayManage, request]);
-  useSiteAskEnds(open, request);
-  return {
-    read,
-    open: siteOpen,
-    setOpen,
-    offer: mayOpenSiteSettings(read) ? () => setOpen(true) : undefined,
-  };
-}
-
-/**
- * An ask for Site settings ends with the Page settings it came with: taken,
- * unanswered, when Page settings closes, or goes away while open, before
- * its read answers, so a later opening never brings Site settings up by
- * itself. Going away is read once the effects have settled, so React's
- * development replay of a mount (the clean-up, then the effect again) ends
- * nothing.
- */
-function useSiteAskEnds(
-  open: boolean,
-  request: SettingsTabRequest | null
-): void {
-  const latest = useRef(request);
-  latest.current = request;
-  const wasOpen = useRef(open);
-  useEffect(() => {
-    if (wasOpen.current && !open) latest.current?.takeSite();
-    wasOpen.current = open;
-  }, [open]);
-  const mounted = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      queueMicrotask(() => {
-        if (!mounted.current && wasOpen.current) latest.current?.takeSite();
-      });
-    };
-  }, []);
 }
 
 /** General: a page's own, or the settings another document keeps. */
@@ -595,20 +524,17 @@ function ReadOnlyNote(): JSX.Element | null {
 
 /**
  * The one row of tabs: General, More details, then the place's tabs in their
- * declared order, and "Site settings ▸" apart at its right. Arrow keys move
- * between the tabs; the Site settings button is not one of them.
+ * declared order, and Code last. Arrow keys move between the tabs.
  */
 function TabRow({
   showsFields,
   placeTabs,
   showsCode,
-  site,
 }: {
   showsFields: boolean;
   placeTabs: readonly PlaceTabEntry[];
   /** Whether the Code tab ends the row: the riskiest tab last. */
   showsCode: boolean;
-  site: (() => void) | undefined;
 }): JSX.Element {
   return (
     <div className="nx-pb-page-settings__tab-row">
@@ -634,21 +560,6 @@ function TabRow({
           {showsCode ? <TabsTrigger value={CODE_TAB}>Code</TabsTrigger> : null}
         </TabsList>
       </div>
-      {site === undefined ? null : (
-        // On the same rail as the tabs, so the row reads as one line.
-        <div className="nx-pb-page-settings__site">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={site}
-            aria-label="Site settings"
-          >
-            Site settings
-            <ChevronRight className="nx-pb-setting__icon" aria-hidden="true" />
-          </Button>
-        </div>
-      )}
     </div>
   );
 }

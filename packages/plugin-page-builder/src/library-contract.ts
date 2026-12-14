@@ -847,6 +847,53 @@ export interface StoredSiteStyle {
   readonly _rev?: string;
 }
 
+/**
+ * Where Settings' General tab reads and saves the site's default header and
+ * default footer, under the site permission (`manage-page-builder-site`).
+ *
+ * @experimental
+ */
+export const SITE_PARTS_ROUTE_PATH = "/site/parts";
+
+/**
+ * The site's default for one part: a component, or None. `null` where the
+ * site has not chosen one, so its pages draw that part of the default header
+ * & footer set, if any.
+ *
+ * @experimental
+ */
+export type SitePartChoice =
+  | { readonly kind: "component"; readonly id: string }
+  | { readonly kind: "none" };
+
+/** A component the General tab offers for a part. @experimental */
+export interface SitePartOption {
+  readonly id: string;
+  readonly title: string;
+}
+
+/**
+ * What the General tab shows of the site's header and footer: each part's
+ * choice, and the published components marked for it ("Use as"), the one
+ * chosen always among them.
+ *
+ * @experimental
+ */
+export interface SitePartsRead {
+  readonly header: SitePartChoice | null;
+  readonly footer: SitePartChoice | null;
+  readonly options: {
+    readonly header: readonly SitePartOption[];
+    readonly footer: readonly SitePartOption[];
+  };
+}
+
+/** A save of the site's header, footer or both. @experimental */
+export interface SitePartsRequest {
+  readonly header?: SitePartChoice;
+  readonly footer?: SitePartChoice;
+}
+
 /** Where Settings' Site tab reads what it shows and what this caller may change. */
 export const SITE_SETTINGS_ROUTE_PATH = "/site/settings";
 

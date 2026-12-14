@@ -1,7 +1,8 @@
 /**
- * Settings, in a browser: the rail opens Page settings, the page's own fields
- * and its search and sharing are on General, Enter in a field saves nothing, and the
- * site's breakpoints are edited in Site settings, opened from Page settings,
+ * Settings, in a browser: the right panel's "All page settings…" opens Page
+ * settings, the page's own fields and its search and sharing are on General,
+ * Enter in a field saves nothing, and the site's breakpoints are edited in
+ * the site's Settings, opened from the left bar's gear, on Screen sizes,
  * where a breakpoint added shows as a device at once. The top bar no longer
  * edits breakpoints.
  *
@@ -9,7 +10,7 @@
  * edited moves the editor to the next wider breakpoint, where a style then
  * lands. A fourth breakpoint added there is chosen from the menu beside the
  * device buttons, styled and published. A role that may not manage the site's
- * settings is offered no way into Site settings.
+ * settings is told so in Settings, and offered nothing to change there.
  *
  * A breakpoint nothing is styled under is removed at Save, after a check that
  * finds nothing. One with styles stored under it is removed only once
@@ -34,6 +35,11 @@ import { gotoAdmin, type Theme } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
 import { signInAsLimitedUser } from "./support/limited-user";
 import { LOCK } from "./support/locks";
+import {
+  openPageSettings,
+  openSiteSettings,
+  siteSettings,
+} from "./support/settings-doors";
 import { storeSiteBreakpoints } from "./support/site-breakpoints";
 import { test } from "./support/test";
 
@@ -92,31 +98,20 @@ function pageSettings(page: Page): Locator {
   return page.getByRole("dialog", { name: /^Page settings · / });
 }
 
-/** Open Page settings from the rail, in the editor already on screen. */
+/** Open Page settings from the right panel, in the editor already on screen. */
 async function showSettings(page: Page): Promise<Locator> {
-  await page
-    .getByRole("navigation", { name: "Editor panels" })
-    .getByRole("button", { name: "Settings" })
-    .click();
-  const dialog = pageSettings(page);
-  await expect(dialog).toBeVisible();
-  return dialog;
+  return openPageSettings(page);
 }
 
-/** Site settings, opened from Page settings (opened first where it is not). */
+/** The site's Settings on Screen sizes, from the left bar's gear. */
 async function showSiteSettings(page: Page): Promise<Locator> {
-  const settings = (await pageSettings(page).isVisible())
-    ? pageSettings(page)
-    : await showSettings(page);
-  await settings.getByRole("button", { name: "Site settings" }).click();
-  const site = page.getByRole("dialog", { name: "Site settings" });
-  await expect(site).toBeVisible();
-  return site;
+  await closeSettings(page);
+  return openSiteSettings(page, "Screen sizes");
 }
 
-/** Close Site settings where it is open, then Page settings under it. */
+/** Close the site's Settings where it is open, then Page settings. */
 async function closeSettings(page: Page): Promise<void> {
-  const site = page.getByRole("dialog", { name: "Site settings" });
+  const site = siteSettings(page);
   if (await site.isVisible()) {
     await site.getByRole("button", { name: "Close", exact: true }).click();
     await expect(site).toBeHidden();
@@ -133,7 +128,7 @@ async function openSettings(page: Page, id: string): Promise<void> {
   await showSettings(page);
 }
 
-/** Site settings, with its breakpoints open for editing. */
+/** Settings on Screen sizes, with its breakpoints open for editing. */
 async function editBreakpoints(page: Page): Promise<Locator> {
   const dialog = await showSiteSettings(page);
   await dialog.getByRole("button", { name: "Edit screen sizes" }).click();
@@ -261,7 +256,7 @@ test.describe("Settings", () => {
     await expect(dialog).toBeVisible();
   });
 
-  test("adds a breakpoint in Site settings, and it shows as a device at once", async ({
+  test("adds a breakpoint in Settings, and it shows as a device at once", async ({
     page,
   }) => {
     const { id } = await createPage(page.request);
@@ -314,9 +309,7 @@ test.describe("Settings", () => {
       await storeSiteBreakpoints(page.request, null);
     }
   });
-  test("renames and removes a breakpoint in Site settings", async ({
-    page,
-  }) => {
+  test("renames and removes a breakpoint in Settings", async ({ page }) => {
     // A breakpoint of its own, so nothing anywhere is styled under it.
     await storeSiteBreakpoints(page.request, {
       viewport: [
@@ -508,7 +501,7 @@ test.describe("Settings", () => {
     }
   });
 
-  test("offers no Site settings to a role that may not manage the site's settings", async ({
+  test("tells a role that may not manage the site's settings so, and offers nothing to change", async ({
     browser,
     page,
   }, testInfo) => {
@@ -525,10 +518,19 @@ test.describe("Settings", () => {
       const dialog = pageSettings(authorPage);
       await expect(dialog.getByRole("tab", { name: "General" })).toBeVisible();
       await expect(
-        dialog.getByRole("button", { name: "Site settings" })
-      ).toHaveCount(0);
-      await expect(
         dialog.getByRole("button", { name: "Edit screen sizes" })
+      ).toHaveCount(0);
+      await closeSettings(authorPage);
+      // The gear's Settings says why, and offers no tab to change.
+      const site = await openSiteSettings(authorPage);
+      await expect(
+        site.getByText(
+          "Only people who manage the site can change its settings."
+        )
+      ).toBeVisible();
+      await expect(site.getByRole("tab")).toHaveCount(0);
+      await expect(
+        site.getByRole("button", { name: "Edit screen sizes" })
       ).toHaveCount(0);
       // Nor does the top bar offer a way round it.
       await expect(

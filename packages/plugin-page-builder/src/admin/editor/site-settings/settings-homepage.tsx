@@ -1,12 +1,12 @@
 "use client";
 
 /**
- * Site settings' "Homepage": the page visitors see at `/`, chosen among the
- * site's published pages, set the moment it is chosen, as every Site setting
- * is. Read-only where the site's code serves `/`.
+ * Settings' "Homepage", on the General tab: the page visitors see at `/`,
+ * chosen among the site's published pages and saved with the tab's Save.
+ * Read-only where the site's code serves `/`.
  *
- * Writes the same value as "Set as homepage…" in the Pages panel and the
- * Pages list, through the same route, so the three never disagree.
+ * General saves it through the same route as "Set as homepage…" in the Pages
+ * panel and the Pages list, so the three never disagree.
  *
  * @module admin/editor/site-settings/settings-homepage
  */
@@ -19,13 +19,11 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-  toast,
 } from "@nextlyhq/ui";
 import { useEffect, useId, useState, type JSX } from "react";
 
 import {
   HOME_IN_CODE_LABEL,
-  HOME_PAGE_CHOSEN,
   HOMEPAGE_SETTING_HELP,
   HOMEPAGE_SETTING_LABEL,
 } from "../../../home-page/words";
@@ -36,7 +34,7 @@ import {
   type PageItem,
   type PagesSearchResponse,
 } from "../../../pages-search-contract";
-import { useHomePage, useSetHomePage } from "../../home-page-client";
+import { useHomePage } from "../../home-page-client";
 
 /** A page the select offers: one published page of the Pages collection. */
 interface Choice {
@@ -44,14 +42,26 @@ interface Choice {
   readonly title: string;
 }
 
-/** The setting, as the Site tab draws it. */
-export function HomepageSetting(): JSX.Element | null {
+/** The homepage chosen in General and not saved yet, and how to change it. */
+export interface HomepageDraft {
+  /** The page chosen, by id, or undefined while the saved one stands. */
+  readonly value: string | undefined;
+  readonly onChange: (id: string) => void;
+  /** While General saves, the choice waits. */
+  readonly disabled: boolean;
+}
+
+/**
+ * The setting, as Settings' General tab draws it: the page chosen is a draft
+ * of the tab's, saved with its Save.
+ */
+export function HomepageSetting({
+  draft,
+}: {
+  draft: HomepageDraft;
+}): JSX.Element | null {
   const id = useId();
   const home = useHomePage();
-  const [saving, setSaving] = useState(false);
-  const setHomePage = useSetHomePage(error =>
-    toast.error(error.message || "Couldn't set the homepage.")
-  );
   const choices = usePublishedPages(
     home.state === "ready" ? home.pages : undefined
   );
@@ -76,6 +86,7 @@ export function HomepageSetting(): JSX.Element | null {
     current === null || choices.some(choice => choice.id === current.id)
       ? choices
       : [{ id: current.id, title: current.title }, ...choices];
+  const shown = draft.value ?? current?.id;
   return (
     <section aria-labelledby={`${id}-label`} className="nx-pb-site-homepage">
       <Label
@@ -91,17 +102,9 @@ export function HomepageSetting(): JSX.Element | null {
         </p>
       ) : (
         <Select
-          {...(current === null ? {} : { value: current.id })}
-          disabled={saving}
-          onValueChange={next => {
-            setSaving(true);
-            // Undefined is a refusal, which the hook reports as it fails.
-            void setHomePage(next)
-              .then(chosen => {
-                if (chosen !== undefined) toast.success(HOME_PAGE_CHOSEN);
-              })
-              .finally(() => setSaving(false));
-          }}
+          {...(shown === undefined ? {} : { value: shown })}
+          disabled={draft.disabled}
+          onValueChange={draft.onChange}
         >
           <SelectTrigger
             id={id}

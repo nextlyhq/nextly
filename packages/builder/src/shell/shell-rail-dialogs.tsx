@@ -18,7 +18,7 @@ import {
 } from "./editor-rail";
 import { HelpDialog, type PanelKeysSetting } from "./help-dialog";
 import { useLatestCallback } from "./latest-callback";
-import type { BuilderShellProps } from "./shell-props";
+import type { BuilderShellProps, SettingsDialogState } from "./shell-props";
 
 /**
  * The panel set about to be rendered, named the same way a persisted layout
@@ -147,11 +147,7 @@ const KeptRailAndDialogs = React.memo(function RailAndDialogsKept({
   const keysLayer = `${PANEL_KEYS_LAYER} ${React.useId()}`;
   const help = useRailDialog(active);
   const settings = useRailDialog(active);
-  useSettingsRequest(
-    React.useContext(SettingsRequestContext),
-    settings.setOpen,
-    active
-  );
+  const { setOpen: setSettingsOpen } = settings;
   // The rail's element, where Settings' own button is found for a dialog a
   // request opened.
   const railElement = React.useRef<HTMLElement | null>(null);
@@ -164,7 +160,31 @@ const KeptRailAndDialogs = React.memo(function RailAndDialogsKept({
     [toRail]
   );
   const openHelp = useOpening(help);
-  const openSettings = useOpening(settings);
+  // What opened Settings last, which the host draws it for: the rail's item,
+  // or the host's own request.
+  const [settingsOpenedBy, setSettingsOpenedBy] = React.useState<
+    "rail" | "request"
+  >("rail");
+  const openSettingsFromRail = useOpening(settings);
+  const openSettings = React.useCallback(
+    (button: HTMLElement) => {
+      setSettingsOpenedBy("rail");
+      openSettingsFromRail(button);
+    },
+    [openSettingsFromRail]
+  );
+  const openSettingsOnRequest = React.useCallback(
+    (open: boolean) => {
+      if (open) setSettingsOpenedBy("request");
+      setSettingsOpen(open);
+    },
+    [setSettingsOpen]
+  );
+  useSettingsRequest(
+    React.useContext(SettingsRequestContext),
+    openSettingsOnRequest,
+    active
+  );
   const { opener: helpOpener } = help;
   const returnHelpFocus = React.useCallback(
     () => helpOpener.current,
@@ -205,6 +225,7 @@ const KeptRailAndDialogs = React.memo(function RailAndDialogsKept({
       <HostSettings
         render={renderSettings}
         open={settings.open}
+        openedBy={settingsOpenedBy}
         onOpenChange={settings.setOpen}
         opener={settings.opener}
         rail={railElement}
@@ -227,12 +248,14 @@ const KeptRailAndDialogs = React.memo(function RailAndDialogsKept({
 const HostSettings = React.memo(function HostSettings({
   render,
   open,
+  openedBy,
   onOpenChange,
   opener,
   rail,
 }: {
   render: BuilderShellProps["renderSettings"];
   open: boolean;
+  openedBy: SettingsDialogState["openedBy"];
   onOpenChange: (open: boolean) => void;
   opener: React.RefObject<HTMLElement | null>;
   rail: React.RefObject<HTMLElement | null>;
@@ -240,6 +263,7 @@ const HostSettings = React.memo(function HostSettings({
   if (render === undefined) return null;
   return render({
     open,
+    openedBy,
     onOpenChange,
     returnFocus: () =>
       opener.current?.isConnected === true
