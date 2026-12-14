@@ -399,6 +399,7 @@ import type {
   AdminConfig,
   AuthConfig,
   NextlyConfig,
+  SanitizedAgentsConfig,
   SanitizedRateLimitingConfig,
 } from "../shared/types/config";
 import { DEFAULT_DB_CONFIG } from "../shared/types/config";
@@ -650,6 +651,14 @@ export interface NextlyServiceConfig {
 
   /** Security configuration (headers, CORS, uploads, sanitization). */
   security?: SecurityConfig;
+
+  /**
+   * How the command line and agents may reach this site, with defaults
+   * applied: read by the command line's sign-in routes.
+   *
+   * @experimental
+   */
+  agents?: SanitizedAgentsConfig;
 
   /**
    * Rate limiting, with defaults applied.
