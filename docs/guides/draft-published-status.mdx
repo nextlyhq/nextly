@@ -99,6 +99,11 @@ an empty required field is refused by the database, as before. Turning
 turning it off makes them `NOT NULL` again, and the plan asks what to do about
 rows that hold no value, as it does when a field becomes required.
 
+The types `nextly generate:types` writes say the same: a read that can return a
+draft (`status: "draft"` or `"all"`, or `draft: true`) is typed so a required
+field may be empty, and a published read as always holding it. See
+[Reads that can return a draft](/docs/api-reference/direct-api#reads-that-can-return-a-draft).
+
 ## What a publish checks
 
 Moving a document to `published` validates it as it goes live, not only the
