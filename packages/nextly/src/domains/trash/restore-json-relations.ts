@@ -15,6 +15,7 @@
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import type { TrashedEntry } from "../../schemas/trash";
+import { toColumn } from "../i18n/runtime/companion-schema-build";
 import {
   componentRelationshipStoresJson,
   fieldsStoredOnRow,
@@ -82,7 +83,15 @@ export function jsonRelationColumnsOf(
   const add = (table: string, columns: Map<string, string[]>) => {
     if (columns.size === 0) return;
     all.set(table, columns);
-    all.set(`${table}${companionSuffix}`, columns);
+    // The entity's own row keys a field by its name; its rows per language
+    // by the companion column the name is stored in (`seeAlso` in
+    // `see_also`).
+    all.set(
+      `${table}${companionSuffix}`,
+      new Map(
+        [...columns].map(([field, targets]) => [toColumn(field), targets])
+      )
+    );
   };
   add(
     collection.tableName,

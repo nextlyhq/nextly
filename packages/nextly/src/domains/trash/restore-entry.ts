@@ -40,6 +40,7 @@ import { recordWriteEvent } from "../content-events/write-event";
 import { COMPANION_PARENT_COLUMN } from "../i18n/companion-columns";
 import { isTextKind } from "../i18n/migration/companion-unique-indexes";
 import { fieldToLocalizedColumnSpec } from "../i18n/migration/field-to-column-spec";
+import { toColumn } from "../i18n/runtime/companion-schema-build";
 import {
   builderColumnIsUnique,
   fieldProducesColumn,
@@ -214,6 +215,15 @@ function keptRowsOf(stored: TrashedEntry, table: string): KeptRow[] {
 
 /** The system slug, which every collection holding it indexes as unique. */
 const SLUG = "slug";
+
+/**
+ * A unique field as a conflict names it (`name`) and as the row it is asked
+ * of keys and stores it (`column`).
+ */
+interface UniqueColumn {
+  name: string;
+  column: string;
+}
 
 /**
  * The fields whose value no two entries may share, by name, each with its
@@ -444,7 +454,7 @@ async function groupConflictAt(
   tx: TransactionContext,
   place: UniquePlace,
   group: NonNullable<UniquePlace["group"]>,
-  name: string,
+  { name, column }: UniqueColumn,
   value: unknown
 ): Promise<TrashConflict | undefined> {
   const notThisRow: NonNullable<WhereClause["and"]> =
@@ -459,7 +469,7 @@ async function groupConflictAt(
           },
         ];
   const taken = await valueTaken(tx, place.table, [
-    { column: name, op: "=", value: asParam(value) },
+    { column, op: "=", value: asParam(value) },
     ...notThisRow,
   ]);
   if (!taken) return undefined;
@@ -477,18 +487,18 @@ async function groupConflictAt(
 async function rowConflictAt(
   tx: TransactionContext,
   place: UniquePlace,
-  name: string,
+  { name, column }: UniqueColumn,
   value: unknown,
   itemId: string
 ): Promise<TrashConflict | undefined> {
   const where: NonNullable<WhereClause["and"]> =
     place.locale === undefined
       ? [
-          { column: name, op: "=", value: asParam(value) },
+          { column, op: "=", value: asParam(value) },
           { column: "id", op: "!=", value: itemId },
         ]
       : [
-          { column: name, op: "=", value: asParam(value) },
+          { column, op: "=", value: asParam(value) },
           { column: "_locale", op: "=", value: place.locale },
           { column: COMPANION_PARENT_COLUMN, op: "!=", value: itemId },
         ];
@@ -506,14 +516,14 @@ async function rowConflictAt(
 async function conflictAt(
   tx: TransactionContext,
   place: UniquePlace,
-  name: string,
+  unique: UniqueColumn,
   value: unknown,
   itemId: string
 ): Promise<TrashConflict | undefined> {
   if (value === undefined || value === null) return undefined;
   return place.group === undefined
-    ? rowConflictAt(tx, place, name, value, itemId)
-    : groupConflictAt(tx, place, place.group, name, value);
+    ? rowConflictAt(tx, place, unique, value, itemId)
+    : groupConflictAt(tx, place, place.group, unique, value);
 }
 
 /**
@@ -530,8 +540,18 @@ async function conflictsOf(
 ): Promise<TrashConflict[]> {
   const conflicts: TrashConflict[] = [];
   for (const place of placesOf(record, collection, groups)) {
-    for (const { name, value } of uniqueValuesAt(place, collection, dialect)) {
-      const conflict = await conflictAt(tx, place, name, value, record.itemId);
+    for (const { unique, value } of uniqueValuesAt(
+      place,
+      collection,
+      dialect
+    )) {
+      const conflict = await conflictAt(
+        tx,
+        place,
+        unique,
+        value,
+        record.itemId
+      );
       if (conflict !== undefined) conflicts.push(conflict);
     }
   }
@@ -547,17 +567,23 @@ function uniqueValuesAt(
   place: UniquePlace,
   collection: RestoreCollection,
   dialect: SupportedDialect
-): { name: string; value: unknown }[] {
+): { unique: UniqueColumn; value: unknown }[] {
   const unique =
     place.group === undefined
       ? uniqueFieldsOf(collection.fields, place.locale === undefined)
       : uniqueFieldsOf(place.group.fields, false);
+  // A row per language keeps a field in the companion column its name is
+  // stored in (`externalCode` in `external_code`); the entity's own row keys
+  // it by the name itself.
+  const columnOf =
+    place.locale === undefined ? (name: string) => name : toColumn;
   return [...unique]
-    .filter(([name]) => name in place.row)
-    .map(([name, field]) => ({
-      name,
+    .map(([name, field]) => ({ name, field, column: columnOf(name) }))
+    .filter(({ column }) => column in place.row)
+    .map(({ name, field, column }) => ({
+      unique: { name, column },
       field,
-      value: keptColumn(place.row, name),
+      value: keptColumn(place.row, column),
     }))
     .filter(
       ({ field, value }) =>
@@ -569,7 +595,7 @@ function uniqueValuesAt(
           place.group === undefined ? "collection" : "fieldGroup"
         )
     )
-    .map(({ name, value }) => ({ name, value }));
+    .map(({ unique, value }) => ({ unique, value }));
 }
 
 /**

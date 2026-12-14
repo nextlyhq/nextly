@@ -22,6 +22,7 @@ import type {
   KeptIncoming,
   TrashedEntry,
 } from "../../schemas/trash";
+import { toColumn } from "../i18n/runtime/companion-schema-build";
 import { usesJunctionTable } from "../schema/field-rules";
 import { fieldsStoredOnRow } from "../schema/services/field-column-descriptor";
 
@@ -30,13 +31,17 @@ import { singleRelationTarget } from "./capture-incoming";
 import { keptColumn } from "./kept-values";
 import { idsPresent, relationTargetsOf } from "./put-back-references";
 
-/** For each table a restore writes, its relation columns and their targets. */
-export type RelationColumns = Map<string, Map<string, string>>;
-
-/** A table and its rows per language, as one entity stores its fields. */
-function withCompanion(table: string): [string, string] {
-  return [table, `${table}${STORAGE_FORMAT.companionSuffix}`];
+/** A relation column of a kept row: the field it stores, and its target. */
+interface RelationColumn {
+  field: string;
+  slug: string;
 }
+
+/**
+ * For each table a restore writes, its relation columns, each by the key its
+ * kept rows hold it under.
+ */
+export type RelationColumns = Map<string, Map<string, RelationColumn>>;
 
 /**
  * The relation columns of the entry's own table and of every field group's
@@ -54,7 +59,18 @@ export function relationColumnsOf(
   const add = (table: string, fields: readonly CapturedField[]) => {
     const targets = relationTargetsOf(fields);
     if (targets.size === 0) return;
-    for (const name of withCompanion(table)) columns.set(name, targets);
+    // The entity's own row keys a field by its name; its rows per language
+    // by the companion column the name is stored in (`mainPage` in
+    // `main_page`), so each table gets the keys its rows hold.
+    const keyed = (key: (field: string) => string) =>
+      new Map(
+        [...targets].map(([field, slug]) => [key(field), { field, slug }])
+      );
+    columns.set(
+      table,
+      keyed(field => field)
+    );
+    columns.set(`${table}${STORAGE_FORMAT.companionSuffix}`, keyed(toColumn));
   };
   add(collection.tableName, collection.fields);
   for (const group of fieldGroups) add(group.tableName, group.fields);
@@ -65,7 +81,7 @@ export function relationColumnsOf(
 export function targetSlugsOf(columns: RelationColumns): string[] {
   const slugs = new Set<string>();
   for (const targets of columns.values()) {
-    for (const slug of targets.values()) slugs.add(slug);
+    for (const { slug } of targets.values()) slugs.add(slug);
   }
   return [...slugs];
 }
@@ -97,8 +113,8 @@ function targetIdsHeld(
     const targets = columns.get(kept.table);
     if (targets === undefined) continue;
     for (const row of kept.rows) {
-      for (const [field, slug] of targets) {
-        const id = idHeld(keptColumn(row, field));
+      for (const [column, { slug }] of targets) {
+        const id = idHeld(keptColumn(row, column));
         if (id !== undefined) ask(slug, id);
       }
     }
@@ -147,10 +163,11 @@ export function clearGone(
   const targets = columns.get(table);
   if (targets === undefined) return [];
   const cleared: string[] = [];
-  for (const [field, slug] of targets) {
-    const id = idHeld(row[field]);
+  for (const [column, { field, slug }] of targets) {
+    const id = idHeld(row[column]);
     if (id !== undefined && gone.has(targetKey(slug, id))) {
-      row[field] = null;
+      row[column] = null;
+      // Named by its field, whichever table's column held it.
       cleared.push(field);
     }
   }

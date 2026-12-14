@@ -177,6 +177,14 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
             relationTo: PAGES,
             localized: true,
           }),
+          // A list of two words, kept as JSON per language in a column
+          // named apart from it.
+          relationship({
+            name: "seeAlso",
+            relationTo: PAGES,
+            hasMany: true,
+            localized: true,
+          }),
         ],
       }),
       defineCollection({ slug: TAGS, fields: [text({ name: "title" })] }),
@@ -194,6 +202,9 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
         fields: [
           text({ name: "title", localized: true }),
           text({ name: "slug", localized: true }),
+          // A unique field of two words, kept per language in a column
+          // named apart from it.
+          text({ name: "externalCode", unique: true, localized: true }),
         ],
       }),
       defineCollection({
@@ -1233,6 +1244,54 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(await restoreOf(t, { id })).toMatchObject({ restored: true });
   });
 
+  it("asks again for a translated unique value of two words taken since in its language", async () => {
+    const t = await boot(dialect);
+    const id = await make(t, ARTICLES, {
+      title: "First",
+      slug: "first",
+      externalCode: "ec-1",
+    });
+    await t.nextly.delete({ collection: ARTICLES, id });
+    const other = await make(t, ARTICLES, {
+      title: "Second",
+      slug: "second",
+      externalCode: "ec-1",
+    });
+
+    // Asked by the field's name, though its row per language keeps it in
+    // `external_code`; nothing is written, so no unique index refuses it.
+    expect(await restoreOf(t, { id })).toEqual({
+      restored: false,
+      conflicts: [{ field: "externalCode", value: "ec-1", locale: "en" }],
+    });
+    await t.nextly.update({
+      collection: ARTICLES,
+      id: other,
+      data: { externalCode: "ec-2", _overwrite: true },
+    } as never);
+    expect(await restoreOf(t, { id })).toMatchObject({ restored: true });
+  });
+
+  it("empties a translated relation of two words whose target was deleted since", async () => {
+    const t = await boot(dialect);
+    const page = await make(t, PAGES, { title: "Gone", slug: "gone-main" });
+    const id = await make(t, LNOTES, { title: "Points", mainPage: page });
+    await t.nextly.delete({ collection: LNOTES, id });
+    await t.nextly.delete({ collection: PAGES, id: page });
+    await emptyOf(t, { collection: PAGES });
+
+    // Its row per language keeps it in `main_page`, and names it by the field.
+    expect(await restoreOf(t, { id })).toMatchObject({
+      restored: true,
+      notPutBack: { relationsCleared: ["mainPage"] },
+    });
+    const [language] = await t.adapter.select<{ main_page: unknown }>(
+      `dc_${LNOTES}_locales`,
+      { where: { and: [{ column: "_parent", op: "=", value: id }] } }
+    );
+    expect(language.main_page ?? null).toBeNull();
+  });
+
   it("names a nested group's field by its whole path", async () => {
     const t = await boot(dialect);
     const id = await make(t, NESTED, {
@@ -1432,6 +1491,22 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     await t.nextly.delete({ collection: TAGS, id: tag });
     await emptyOf(t, { collection: TAGS });
 
+    expect(await restoreOf(t, { id })).toMatchObject({
+      restored: true,
+      notPutBack: { links: 1 },
+    });
+  });
+
+  it("counts a translated list of two words' target deleted since as not put back", async () => {
+    const t = await boot(dialect);
+    const gone = await make(t, PAGES, { title: "Gone", slug: "gone-listed" });
+    const kept = await make(t, PAGES, { title: "Kept", slug: "kept-listed" });
+    const id = await make(t, LNOTES, { title: "Lists", seeAlso: [gone, kept] });
+    await t.nextly.delete({ collection: LNOTES, id });
+    await t.nextly.delete({ collection: PAGES, id: gone });
+    await emptyOf(t, { collection: PAGES });
+
+    // Its row per language keeps the list in `see_also`.
     expect(await restoreOf(t, { id })).toMatchObject({
       restored: true,
       notPutBack: { links: 1 },
