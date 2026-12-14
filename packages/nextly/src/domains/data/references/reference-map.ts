@@ -80,22 +80,30 @@ export function mappedId(
 }
 
 /**
+ * The path `url` names on the site `origin` (`/uploads/a.png?v=2`, `/` for
+ * the site itself), or `undefined` when it is on no such site. Matched on
+ * the origin's own spelling followed by the end of it, so
+ * `https://example.com.evil` is not on `https://example.com`.
+ */
+function pathOnSite(origin: string, url: string): string | undefined {
+  if (!url.startsWith(origin)) return undefined;
+  const rest = url.slice(origin.length);
+  if (rest === "") return "/";
+  if (!/^[/?#]/.test(rest)) return undefined;
+  return rest.startsWith("/") ? rest : `/${rest}`;
+}
+
+/**
  * The site `url` is on, when the map moves that site, with the path it names
- * there (`/uploads/a.png?v=2`, `/` for the site itself); `undefined` for any
- * other address. Matched on the origin's own spelling followed by the end of
- * it, so `https://example.com.evil` is not on `https://example.com`.
+ * there (`pathOnSite`); `undefined` for any other address.
  */
 function onMovedOrigin(
   map: ReferenceMap,
   url: string
 ): { readonly to: string; readonly path: string } | undefined {
   for (const [from, to] of map.origins ?? []) {
-    if (!url.startsWith(from)) continue;
-    const rest = url.slice(from.length);
-    if (rest === "") return { to, path: "/" };
-    if (/^[/?#]/.test(rest)) {
-      return { to, path: rest.startsWith("/") ? rest : `/${rest}` };
-    }
+    const path = pathOnSite(from, url);
+    if (path !== undefined) return { to, path };
   }
   return undefined;
 }
@@ -227,6 +235,96 @@ function movesNamedAddress(map: ReferenceMap, url: string): boolean {
 }
 
 /**
+ * Each address a rewrite by `map` can store from one the map names, by name
+ * or by a site it moves: each address it names; each site it moves, each
+ * path it names read on such a site, and each address it names on a new
+ * site read on the old one.
+ */
+function* storableAddresses(
+  map: ReferenceMap,
+  named: readonly string[]
+): Generator<string> {
+  yield* named;
+  for (const [from, to] of map.origins ?? []) {
+    yield from;
+    for (const url of named) {
+      if (isSitePath(url)) yield `${from}${url}`;
+      const path = pathOnSite(to, url);
+      if (path !== undefined) yield `${from}${path}`;
+    }
+  }
+}
+
+/**
+ * The queries and fragments of the addresses the map names, by the address
+ * before each `?`, `&` or `#` in them, each as it would follow that address
+ * (`/b.svg?v=2` gives `/b.svg` the suffix `?v=2`): what a stored address
+ * would carry to become one of them.
+ */
+function suffixesByAddress(named: readonly string[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const url of named) {
+    for (const mark of url.matchAll(/[?&#]/g)) {
+      const before = url.slice(0, mark.index);
+      const suffix = `${mark[0] === "#" ? "#" : "?"}${url.slice(mark.index + 1)}`;
+      out.set(before, [...(out.get(before) ?? []), suffix]);
+    }
+  }
+  return out;
+}
+
+/**
+ * A value a rewrite by `map` stores that a second rewrite would move again,
+ * or `undefined` when none is: a second run would then store something
+ * else. `answer` is the rewrite's own question, what it stores for an
+ * address or `undefined` to keep it, asked of each address it can store
+ * (`storableAddresses`) and of each of those carrying a query or fragment
+ * that turns the value stored into an address the map names.
+ */
+export function addressMovedOnward(
+  map: ReferenceMap,
+  answer: (url: string) => string | undefined
+): string | undefined {
+  const named = [...(map.addresses?.keys() ?? [])];
+  const suffixes = suffixesByAddress(named);
+  const onward = (url: string): string | undefined => {
+    const stored = answer(url);
+    return stored !== undefined && answer(stored) !== undefined
+      ? stored
+      : undefined;
+  };
+  for (const url of storableAddresses(map, named)) {
+    const stored = answer(url);
+    if (stored === undefined) continue;
+    if (answer(stored) !== undefined) return stored;
+    const own = stored.split("#", 1)[0] ?? stored;
+    for (const suffix of suffixes.get(own) ?? []) {
+      const again = onward(`${url}${suffix}`);
+      if (again !== undefined) return again;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Whether the map names the file `url` stands for, kept as it is included:
+ * by the address itself or the one before its query or fragment
+ * (`namedAddress`), or, on a site the map moves, by the path it names there
+ * or the media item its route names. An address the map only answers on the
+ * new site names no file the import brings.
+ */
+function namesAddress(map: ReferenceMap, url: string): boolean {
+  if (namedAddress(map, url) !== undefined) return true;
+  const moved = onMovedOrigin(map, url);
+  if (moved === undefined) return false;
+  if (namedAddress(map, moved.path) !== undefined) return true;
+  const routed = mediaIdOfRouteAddress(moved.path);
+  return (
+    routed !== undefined && map.ids?.get(MEDIA_COLLECTION)?.has(routed) === true
+  );
+}
+
+/**
  * The id that replaces `id` when nothing says which collection it is in:
  * the one every collection the map moves it in agrees on, or `undefined` to
  * keep it when none does, or when two disagree.
@@ -247,7 +345,8 @@ export function mappedIdInAnyCollection(
 
 /**
  * Whether `map` names `reference` at all, kept as it is included: the
- * import brings what it names, whether it moves it or keeps it.
+ * import brings what it names, whether it moves it or keeps it. An address
+ * is named by the rules the rewrite moves it by (`namesAddress`).
  */
 export function mapNames(
   map: ReferenceMap,
@@ -259,7 +358,7 @@ export function mapNames(
       map.ids?.get(reference.collection)?.has(reference.id) === true
     );
   }
-  if (map.addresses?.has(reference.url) === true) return true;
+  if (namesAddress(map, reference.url)) return true;
   return (
     reference.mediaId !== undefined &&
     map.ids?.get(MEDIA_COLLECTION)?.has(reference.mediaId) === true

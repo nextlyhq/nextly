@@ -53,6 +53,7 @@ import {
   mappedReference,
   MEDIA_COLLECTION,
   movesFileAddress,
+  type AddressReference,
   type ContentReference,
   type ReferenceMap,
 } from "./reference-map";
@@ -289,19 +290,29 @@ function walkLinkValue(
     : value;
 }
 
+/**
+ * A stored address as a reference, as the walk reads every one: naming the
+ * media item its route names when it is a path. Only a path names one of
+ * this site's media items: a full address may be on any host, and the same
+ * route on another site names that site's item. Exported so a check of what
+ * a rewrite stores asks the question the walk asks.
+ */
+export function addressReferenceOf(
+  url: string,
+  fieldPath: string
+): AddressReference {
+  const mediaId = mediaIdOfCopySource({ url });
+  return {
+    kind: "address",
+    fieldPath,
+    url,
+    ...(mediaId === undefined ? {} : { mediaId }),
+  };
+}
+
 function visitAddress(url: string, fieldPath: string, walk: Walk): string {
   if (url === "") return url;
-  // Only a path names one of this site's media items: a full address may be
-  // on any host, and the same route on another site names that site's item.
-  const mediaId = mediaIdOfCopySource({ url });
-  return (
-    walk.answer({
-      kind: "address",
-      fieldPath,
-      url,
-      ...(mediaId === undefined ? {} : { mediaId }),
-    }) ?? url
-  );
+  return walk.answer(addressReferenceOf(url, fieldPath)) ?? url;
 }
 
 /**

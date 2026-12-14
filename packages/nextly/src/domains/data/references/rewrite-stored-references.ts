@@ -95,11 +95,13 @@ import { VERSION_PINS_TABLE, versionPinKey } from "../../versions/version-pins";
 import { workingDraftKey } from "../../versions/working-draft-key";
 
 import {
+  addressReferenceOf,
   rewriteContentReferences,
   type ReferenceWalkContext,
 } from "./content-references";
 import type { PluginReferenceShapes } from "./plugin-reference-shapes";
 import {
+  addressMovedOnward,
   mappedId,
   mappedIdInAnyCollection,
   mappedReference,
@@ -868,9 +870,7 @@ async function assertLooselyMovedAddressesAreNotHeld(
     const held = rows.find(row => {
       const url = row[MEDIA_ADDRESS_COLUMN];
       return (
-        typeof url === "string" &&
-        mappedReference(pass.map, { kind: "address", fieldPath: "", url }) !==
-          undefined
+        typeof url === "string" && storedForAddress(pass.map, url) !== undefined
       );
     });
     if (held !== undefined) refuseHeldAddress(String(held.id));
@@ -879,17 +879,30 @@ async function assertLooselyMovedAddressesAreNotHeld(
 }
 
 /**
+ * What the rewrite stores for a stored address, or `undefined` to keep it:
+ * the question the walk asks of every address (`addressReferenceOf`,
+ * `mappedReference`), asked here by the checks of what the rewrite would
+ * move.
+ */
+function storedForAddress(map: ReferenceMap, url: string): string | undefined {
+  return mappedReference(map, addressReferenceOf(url, ""));
+}
+
+/**
  * Refuses, changing nothing, a map that moves an id or an address on to one
  * it moves again: one pass would store the middle value and a second the
  * last, so a rewrite run again would not store what it stored the first time.
- * A map keeping a value as it is moves nothing on.
+ * An address is asked as the rewrite asks it (`storedForAddress`), so one it
+ * moves by the address before its query or fragment, or by a site it moves,
+ * is judged by where it really goes (`addressMovedOnward`). A map keeping a
+ * value as it is moves nothing on.
  */
 function assertMapIsOneStep(map: ReferenceMap): void {
   for (const [collection, moves] of map.ids ?? []) {
     const again = movedOnward(moves);
     if (again !== undefined) refuseOnwardMove({ collection, id: again });
   }
-  const again = movedOnward(map.addresses ?? new Map());
+  const again = addressMovedOnward(map, url => storedForAddress(map, url));
   if (again !== undefined) refuseOnwardMove({ url: again });
 }
 

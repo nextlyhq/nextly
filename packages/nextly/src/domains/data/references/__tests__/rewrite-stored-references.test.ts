@@ -12,6 +12,7 @@ import {
   rewriteStoredReferences,
   type RewriteDb,
 } from "../rewrite-stored-references";
+import type { ReferenceMap } from "../reference-map";
 
 const A = "0b6f4f3e-58a5-4c3e-9a51-0d6c1c1e0a01";
 const NEW_A = "9a9a9a9a-0000-4000-8000-00000000000a";
@@ -503,6 +504,94 @@ describe("rewriteStoredReferences", () => {
         }
       )
     ).resolves.toEqual({ changedRows: {} });
+  });
+
+  // An address moves by the address before its query or fragment, and one on
+  // a site the map moves moves to the new site, so a value the rewrite
+  // stores can be one the map moves again though no key names another's
+  // value: a second run would store something else.
+  it("refuses a map whose rewrite would move again what it stores, by a query, a fragment or a site it moves", async () => {
+    const maps: Record<string, ReferenceMap> = {
+      "a value whose address before its query the map moves": {
+        addresses: new Map([
+          ["/uploads/a.svg", "/uploads/b.svg?v=2"],
+          ["/uploads/b.svg", "/uploads/c.svg"],
+        ]),
+      },
+      "a stored query carried onto a value the map moves with it": {
+        addresses: new Map([
+          ["/uploads/a.svg", "/uploads/b.svg"],
+          ["/uploads/b.svg?v=2", "/uploads/c.svg"],
+        ]),
+      },
+      "a stored fragment carried onto a value the map moves with it": {
+        addresses: new Map([
+          ["/uploads/a.svg", "/uploads/b.svg"],
+          ["/uploads/b.svg#dark", "/uploads/c.svg"],
+        ]),
+      },
+      "a site moved to one the map moves on": {
+        origins: new Map([
+          ["https://a.example", "https://b.example"],
+          ["https://b.example", "https://c.example"],
+        ]),
+      },
+      "a value on a site the map moves": {
+        addresses: new Map([
+          ["/uploads/x.png", "https://a.example/uploads/y.png"],
+        ]),
+        origins: new Map([["https://a.example", "https://b.example"]]),
+      },
+      "an address on the new site the map moves on": {
+        addresses: new Map([["https://b.example/uploads/y.png", "/m/y.png"]]),
+        origins: new Map([["https://a.example", "https://b.example"]]),
+      },
+    };
+    for (const [why, map] of Object.entries(maps)) {
+      const { db, updates } = servingDb({});
+      await expect(
+        rewriteStoredReferences(
+          { db, site: noSite, maxParamsPerQuery: 100 },
+          map
+        ),
+        why
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(updates, why).toEqual([]);
+    }
+    // The controls: a value with a query whose address before it the map
+    // doesn't move, one file's two versions, and a copy's own pairs, each
+    // stored once and left as they are by a second run.
+    for (const map of [
+      {
+        addresses: new Map([
+          ["/uploads/a.svg", "/uploads/b.svg?v=2"],
+          ["/uploads/other.svg", "/m/other.svg"],
+        ]),
+      },
+      {
+        addresses: new Map([
+          ["https://cdn.example/x.png?v=1", "https://cdn.example/x.png?v=2"],
+        ]),
+      },
+      {
+        addresses: new Map([
+          ["/uploads/logo.png", "https://cdn.example/staging/logo-1.png"],
+          [
+            "https://a.example/uploads/logo.png",
+            "https://cdn.example/staging/logo-1.png",
+          ],
+        ]),
+        origins: new Map([["https://a.example", "https://b.example"]]),
+      },
+    ]) {
+      const { db } = servingDb({});
+      await expect(
+        rewriteStoredReferences(
+          { db, site: noSite, maxParamsPerQuery: 100 },
+          map
+        )
+      ).resolves.toEqual({ changedRows: {} });
+    }
   });
 
   it("rewrites a removed child of a group the schema still has, in a snapshot", async () => {
