@@ -25,6 +25,7 @@
  */
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
+import { runDetachedFromRequest } from "../auth/caller-scope";
 import { missingSchemaObject } from "../database/missing-column";
 import { getService } from "../di/service-access";
 import {
@@ -309,17 +310,35 @@ async function recordOwn(
  * a For-you item, the people named who hold it and whom the kind's `visible`
  * lets see it, never the actor. Read on the pool, before any transaction:
  * the same question the list asks of each person.
+ *
+ * Each named person is judged as themselves, detached from the request the
+ * record is made in: a kind's `visible` may ask the access rules about them,
+ * and inside an API-key request a check naming no scope would take the key's
+ * grants and roles for theirs, so a narrow key would hide the item from
+ * everyone and a broad one would show it to someone the rules refuse. Only
+ * this read-only question about someone other than the caller is detached;
+ * the record itself is still made in the request.
  */
 async function recipientsOf(
   kind: NoticeKind<unknown>,
   input: RecordInput,
-  visibleTo: (kind: NoticeKind<unknown>, userId: string) => Promise<boolean>
+  visibleTo: (
+    kind: NoticeKind<unknown>,
+    userId: string,
+    recording: { subjectId: string; data: unknown }
+  ) => Promise<boolean>
 ): Promise<string[]> {
   if (kind.intent === "operational") return holdersOf(kind);
   const people: string[] = [];
   for (const userId of new Set(input.to ?? [])) {
     if (userId === (input.actor ?? null)) continue;
-    if (await visibleTo(kind, userId)) people.push(userId);
+    // Handed the item being recorded, so a kind can judge its subject.
+    const recording = { subjectId: input.subjectId, data: input.data };
+    if (
+      await runDetachedFromRequest(() => visibleTo(kind, userId, recording))
+    ) {
+      people.push(userId);
+    }
   }
   return people;
 }

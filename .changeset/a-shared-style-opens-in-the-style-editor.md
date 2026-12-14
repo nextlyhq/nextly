@@ -27,7 +27,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 A shared style opens in the style editor from Design. A click on its row in Styles shows the "Editing" bar, a sample of the style on a block that wears it on the page (or on a Box holding a heading and text while none does), and the style's settings, judged by the blocks wearing it. The row's new ⋯ menu offers Edit, Rename, Lock, Duplicate, "Where it's used…" and "Remove…"; Rename, Lock, Where it's used and Remove open the style's details beside the row, as a click on the row did before. Duplicate makes a copy named "<name> copy" with a class name of its own, the same copy a block style's Duplicate makes, and Undo takes it away.

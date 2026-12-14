@@ -27,7 +27,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 A Schema Builder save stays quick on a long migration history. The running server reads each migration file once while it stays as it was, rather than on every save, and a save's preview links the history into its scratch folder rather than copying every snapshot.
