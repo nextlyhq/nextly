@@ -51,6 +51,8 @@ import { cn } from "@admin/lib/utils";
 import type { VersionDiff, VersionScope } from "@admin/services/versionApi";
 
 import { ChangeMoveStatus } from "./ChangeNav";
+// The choice's own module, not `history-address`: that one ships in the shell.
+import { useComparedWithAddress } from "./compared-with-address";
 import {
   ChangesLayoutProvider,
   ChangesLayoutToggle,
@@ -66,7 +68,6 @@ import {
   type RestoreAffordance,
   type ViewedVersion,
 } from "./document-history-context";
-import { useComparedWithAddress } from "./history-address";
 import { restoreIntoEditor } from "./restore-into-editor";
 import {
   removedFieldsOf,

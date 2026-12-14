@@ -4,7 +4,7 @@
  * real program runs in-process against a temporary folder, with fake package
  * managers on PATH (see scaffold-harness).
  */
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -50,7 +50,10 @@ let fakes: FakeRun;
 beforeEach(async () => {
   ui.reset();
   captureConsole();
-  dir = await makeWorkdir("nextly-noninteractive-");
+  // A child process reports its folder with links resolved, and macOS's
+  // temporary folder sits behind one (/var is /private/var), so the folder
+  // is resolved here for the fake managers' recorded cwd to compare equal.
+  dir = await realpath(await makeWorkdir("nextly-noninteractive-"));
   fakes = await installFakeManagers(dir);
 });
 afterEach(async () => {

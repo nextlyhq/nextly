@@ -1,6 +1,6 @@
 {
   "name": "@nextlyhq/admin",
-  "version": "0.0.2-alpha.87",
+  "version": "0.0.2-alpha.88",
   "description": "Nextly - Admin dashboard and management interface",
   "license": "MIT",
   "type": "module",
@@ -98,7 +98,7 @@
   "peerDependencies": {
     "@nextlyhq/ui": "workspace:^",
     "next": "^16.4.1",
-    "nextly": "0.0.2-alpha.87",
+    "nextly": "0.0.2-alpha.88",
     "react": "^19.3.0",
     "react-dom": "^19.3.0"
   },
@@ -130,7 +130,7 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "tailwindcss": "^4.3.2",
-    "terser": "^5.44.1",
+    "terser": "^5.51.4",
     "tsdown": "^0.23.1",
     "typescript": "7.0.2",
     "vite-tsconfig-paths": "^5.1.4",
