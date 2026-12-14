@@ -6,7 +6,6 @@ import { createGoogle } from "@ai-sdk/google";
 import { createMistral } from "@ai-sdk/mistral";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { NextlyError } from "@nextlyhq/plugin-sdk";
 import type { EmbeddingModel, LanguageModel } from "ai";
 
 import type { AIProviderKind, ResolvedProvider } from "../options";
@@ -157,51 +156,45 @@ export function providerHost(provider: ResolvedProvider): string {
   return new URL(providerAddress(provider)).host;
 }
 
-/** The refusal a provider gets when the variable its key is read from is unset. */
-function keyMissing(provider: ResolvedProvider, variable: string): NextlyError {
-  return NextlyError.serviceUnavailable({
-    publicMessage: "This AI provider has no key set where the site runs.",
-    logMessage: `@nextlyhq/plugin-ai: the provider "${provider.id}" reads its key from ${variable}, which is not set.`,
-    logContext: {
-      reason: "ai-provider-key-missing",
-      provider: provider.id,
-      variable,
-    },
-  });
+/**
+ * The environment variable a provider's key is read from: the one the owner
+ * named with `apiKeyEnv`, else the kind's usual one, or null for a kind with
+ * none (Bedrock, which reads its own variables, and an OpenAI-compatible
+ * service, which may need no key).
+ */
+export function keyVariable(provider: ResolvedProvider): string | null {
+  const named = "apiKeyEnv" in provider ? provider.apiKeyEnv : undefined;
+  return named ?? KINDS[provider.kind].keyEnv;
 }
 
 /**
- * The key, read from the environment when the provider is built: it is handed
- * to the provider and kept nowhere else.
- *
- * The variable the owner named with `apiKeyEnv`, else the kind's usual one,
- * must be set and not empty, or the provider isn't built and the run is
- * refused, the variable's name going to the log alone. Built without a key, a
- * provider's own code looks for one elsewhere: the usual variable in place of
- * the one the owner chose, or, for Vercel AI Gateway, a token it fetches over
- * the network outside the plugin's transport. A kind with no usual key
- * (Bedrock, which reads its own variables, and an OpenAI-compatible service,
- * which may need none) is built with the owner's key, if any.
+ * The variables that give Amazon Bedrock its credentials when set: a Bedrock
+ * API key, or the AWS key it signs with. Read from the same list the
+ * package's declaration is.
  */
-function keyOf(provider: ResolvedProvider): string | undefined {
-  const named = "apiKeyEnv" in provider ? provider.apiKeyEnv : undefined;
-  const variable = named ?? KINDS[provider.kind].keyEnv;
-  if (variable === null) return undefined;
-  const key = process.env[variable];
-  if (key === undefined || key === "") throw keyMissing(provider, variable);
-  return key;
-}
+export const BEDROCK_CREDENTIAL_VARIABLES: readonly string[] =
+  BEDROCK_VARIABLES.filter(
+    variable =>
+      variable.name === "AWS_BEARER_TOKEN_BEDROCK" ||
+      variable.name === "AWS_ACCESS_KEY_ID"
+  ).map(variable => variable.name);
 
 /**
  * Builds the AI SDK provider for one configured provider, calling out through
  * `fetch` (core's plugin transport) at the address whose host the plugin
- * declares.
+ * declares, with the key the keys folder settled on (`keys/sources.ts`).
+ *
+ * Built for each call and kept nowhere, so a key replaced or removed is never
+ * sent again, and the key lives no longer than the request that carries it.
+ * A kind whose key is required is always handed one: given none, a
+ * provider's own code would look for one elsewhere (its usual variable, or,
+ * for Vercel AI Gateway, a token it fetches outside the plugin's transport).
  */
 export function buildModelSource(
   provider: ResolvedProvider,
-  fetch: FetchFunction
+  fetch: FetchFunction,
+  apiKey: string | undefined
 ): ModelSource {
-  const apiKey = keyOf(provider);
   // Only an address the owner set: given none, each SDK calls its own usual
   // address, which the plugin's declared hosts are held to.
   const at =
@@ -228,10 +221,14 @@ export function buildModelSource(
           : { apiVersion: provider.apiVersion }),
       });
     case "bedrock":
+      // Given no key, Bedrock reads its own variables (an API key, or the
+      // AWS credentials it signs with); a key saved here is a Bedrock API
+      // key, used only when none of those is set.
       return createAmazonBedrock({
         ...at,
         fetch,
         ...(provider.region === undefined ? {} : { region: provider.region }),
+        ...(apiKey === undefined ? {} : { apiKey }),
       });
     case "gateway":
       return createGateway({ ...at, apiKey, fetch });

@@ -113,25 +113,32 @@ async function* streamedFrom(
  */
 export function directRunner(runtime: AIRuntime): AIRunner {
   return {
+    // The role's model, or its fallback when the first provider fails; the
+    // usage names the model that answered.
     run: async request => {
-      const target = runtime.target(request.task.role);
-      const result = await calling(target, () =>
-        generateText({
-          model: target.source.languageModel(target.model),
-          prompt: JSON.stringify(request.input),
-          maxRetries: MAX_RETRIES,
-        })
+      const { result, answeredBy } = await runtime.call(
+        request.task.role,
+        target =>
+          calling(target, () =>
+            generateText({
+              model: target.source.languageModel(target.model),
+              prompt: JSON.stringify(request.input),
+              maxRetries: MAX_RETRIES,
+            })
+          )
       );
       return {
         output: answerOf(result.text),
-        usage: usageOf(target.model, result.usage),
+        usage: usageOf(answeredBy.model, result.usage),
       };
     },
     // Started inside the promise, so a role with no model rejects the stream
-    // as a run is rejected, rather than throwing before a promise exists.
+    // as a run is rejected, rather than throwing before a promise exists. A
+    // stream fails part-way through rather than at its start, so it has no
+    // fallback here: what was already streamed can't be taken back.
     stream: request =>
-      Promise.resolve().then(() => {
-        const target = runtime.target(request.task.role);
+      Promise.resolve().then(async () => {
+        const target = await runtime.target(request.task.role);
         const result = streamText({
           model: target.source.languageModel(target.model),
           prompt: JSON.stringify(request.input),
@@ -148,18 +155,19 @@ export function directRunner(runtime: AIRuntime): AIRunner {
         };
       }),
     embed: async request => {
-      const target = runtime.target("embedding");
-      const result = await calling(target, () =>
-        embedMany({
-          model: target.source.embeddingModel(target.model),
-          values: [...request.texts],
-          maxRetries: MAX_RETRIES,
-        })
+      const { result, answeredBy } = await runtime.call("embedding", target =>
+        calling(target, () =>
+          embedMany({
+            model: target.source.embeddingModel(target.model),
+            values: [...request.texts],
+            maxRetries: MAX_RETRIES,
+          })
+        )
       );
       return {
         vectors: result.embeddings,
         usage: {
-          model: target.model,
+          model: answeredBy.model,
           tokensIn: result.usage.tokens,
           tokensOut: 0,
           estimatedCostMicroUsd: null,
@@ -203,14 +211,15 @@ export function pipelinePendingRunner(runtime: AIRuntime): AIRunner {
 export function createAIProvider(runtime: AIRuntime): AIProvider {
   return {
     permissions: AI_PERMISSION_REFS,
-    status: (): AIProviderStatus => ({
-      roles: Object.fromEntries(
-        AI_MODEL_ROLES.map(role => [
-          role,
-          runtime.roleModel(role) !== undefined,
-        ])
-      ),
-    }),
+    // A role has a model when the config or the AI settings give it one.
+    status: async (): Promise<AIProviderStatus> => {
+      const roles = await runtime.roles();
+      return {
+        roles: Object.fromEntries(
+          AI_MODEL_ROLES.map(role => [role, roles[role] !== undefined])
+        ),
+      };
+    },
     run: request => runtime.runner.run(request),
     stream: request => runtime.runner.stream(request),
     embed: request => runtime.runner.embed(request),
