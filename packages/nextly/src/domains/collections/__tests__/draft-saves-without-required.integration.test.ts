@@ -70,6 +70,40 @@ const requiredFields = () => [
   }),
 ];
 
+/** Runs the pending race, once, between a save's gate and its transaction. */
+async function raceBetweenGateAndWrite({
+  data,
+}: {
+  data?: Record<string, unknown>;
+}): Promise<Record<string, unknown> | undefined> {
+  const race = racedBy;
+  racedBy = null;
+  if (race) await race();
+  return data;
+}
+
+/** A translated collection with drafts, its summary shared by every language. */
+async function bootTranslated(dialect: TestDialect): Promise<TestNextly> {
+  current = await createTestNextly({
+    dialect,
+    localization: { locales: ["en", "de"], defaultLocale: "en" },
+    collections: [
+      defineCollection({
+        slug: "atlases",
+        localized: true,
+        status: true,
+        hooks: { beforeChange: [raceBetweenGateAndWrite] },
+        fields: [
+          text({ name: "title", localized: false }),
+          text({ name: "summary", required: true, localized: false }),
+          text({ name: "heading" }),
+        ],
+      }),
+    ],
+  });
+  return current;
+}
+
 async function boot(dialect: TestDialect): Promise<TestNextly> {
   current = await createTestNextly({
     dialect,
@@ -98,16 +132,7 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
       defineCollection({
         slug: "racers",
         status: true,
-        hooks: {
-          beforeChange: [
-            async ({ data }: { data?: Record<string, unknown> }) => {
-              const race = racedBy;
-              racedBy = null;
-              if (race) await race();
-              return data;
-            },
-          ],
-        },
+        hooks: { beforeChange: [raceBetweenGateAndWrite] },
         fields: [
           text({ name: "title" }),
           text({ name: "summary", required: true }),
@@ -387,6 +412,50 @@ describe.each(getConfiguredTestDialects())(
           overrideAccess: true,
         })
       ).toMatchObject({ status: "published", summary: "Complete" });
+    });
+
+    it("refuses a draft's save that another language's publishing overtook", async () => {
+      const t = await bootTranslated(dialect);
+      const atlas = (
+        await t.nextly.create({
+          collection: "atlases",
+          data: { title: "Atlas", summary: "Shared", heading: "Hello" },
+          overrideAccess: true,
+        })
+      ).item as { id: string };
+      await t.nextly.update({
+        collection: "atlases",
+        id: atlas.id,
+        locale: "de",
+        data: { heading: "Hallo", _overwrite: true },
+        overrideAccess: true,
+      });
+      // German goes live after this save's gate judged a draft in every
+      // language; the main row stays a draft.
+      racedBy = () =>
+        t.nextly.update({
+          collection: "atlases",
+          id: atlas.id,
+          locale: "de",
+          data: { status: "published", _overwrite: true },
+          overrideAccess: true,
+        });
+      await expect(
+        t.nextly.update({
+          collection: "atlases",
+          id: atlas.id,
+          data: { summary: "", _overwrite: true },
+          overrideAccess: true,
+        })
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(racedBy).toBeNull();
+      expect(
+        await t.nextly.findByID({
+          collection: "atlases",
+          id: atlas.id,
+          overrideAccess: true,
+        })
+      ).toMatchObject({ summary: "Shared" });
     });
 
     it("judges a write inside a caller's transaction the same way", async () => {

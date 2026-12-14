@@ -1938,19 +1938,18 @@ export function relationsGoingLive(args: {
 }
 
 /**
- * Refuse a save the gate judged as a draft's when the row, read under its lock,
- * has gone live since: the gate let `required` wait for publishing, and the
- * entry was published by another write in between, so this save would change
- * a live entry unjudged by `required`. Saved again, it is judged as a save of
- * a live entry.
+ * Refuse a save the gate judged as a draft's when the entry, read under its
+ * lock, has gone live since in some language (`live`, the parts live as the
+ * lock reads them): the gate let `required` wait for publishing, and another
+ * write published the entry in between, so this save would change a live
+ * entry unjudged by `required`. Saved again, it is judged as a save of a live
+ * entry.
  */
-function refuseIfWentLive(judgedAsDraft: boolean, lockedRow: unknown): void {
-  if (!judgedAsDraft) return;
-  const status =
-    typeof lockedRow === "object" && lockedRow !== null
-      ? (lockedRow as { status?: unknown }).status
-      : undefined;
-  if (status !== "published") return;
+function refuseIfWentLive(live: {
+  languages: readonly string[];
+  shared: boolean;
+}): void {
+  if (!live.shared && live.languages.length === 0) return;
   throw NextlyError.conflict({
     reason: "state",
     message:
@@ -20007,8 +20006,19 @@ export class CollectionMutationService extends BaseService {
               writeFilters
             )
           );
-          // A draft's save that the entry's publishing overtook.
-          refuseIfWentLive(updatesDraft, preUpdateRow);
+          // A draft's save that the entry's publishing overtook, in any
+          // language: what is live as this lock reads it.
+          if (updatesDraft) {
+            refuseIfWentLive(
+              await this.livePartsOn(tx, {
+                collectionName: params.collectionName,
+                entryId: params.entryId,
+                mainStatus: (preUpdateRow as { status?: unknown } | undefined)
+                  ?.status,
+                companion: gateCompanion,
+              })
+            );
+          }
           // The publish gate's verdict on a save that names a status, on this transaction now the
           // entry is locked: judged on the status its hooks left, of what is live as this lock reads
           // it. A part held back refuses the save before anything is written; what the verdict
