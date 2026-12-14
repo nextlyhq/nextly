@@ -22,7 +22,14 @@
  */
 import { NextlyError } from "../../errors/nextly-error";
 
-import { destinationAllowed, judgeAddress } from "./address-rules";
+import {
+  destinationAllowed,
+  judgeAddress,
+  judgeNamedAddress,
+  namesPrivateHost,
+  type AddressVerdict,
+  type PrivateHostEntry,
+} from "./address-rules";
 import type { SendArgs } from "./transport";
 
 /**
@@ -108,6 +115,13 @@ export interface PluginFetchDeps {
   send: (request: SendArgs) => Promise<Response>;
   /** Development installs may reach localhost, for a fake provider in tests. */
   allowLoopback: boolean;
+  /**
+   * Hosts the SITE OWNER named for this plugin in
+   * `security.pluginPrivateHosts`: each may answer with a loopback or private
+   * address, and may be reached over plain http when it does. Never from the
+   * plugin's manifest, which names public hosts only.
+   */
+  privateHosts?: readonly PrivateHostEntry[];
   /**
    * The `User-Agent` sent when the caller names none. Some APIs refuse a
    * request without one — GitHub's REST API among them — and a name that says
@@ -286,19 +300,49 @@ async function withDeadline<T>(
 }
 
 /**
- * `https:` only, with one exception for a local development server.
+ * `https:` only, with two exceptions that may use plain `http:`: a local
+ * development server, and a host the site owner named as private.
  *
  * A fake identity provider in a test suite has no certificate, and requiring
  * one would mean the only way to test a plugin is to turn this off entirely.
+ * A model server on the owner's LAN usually has none either. For the named
+ * host, whether its answers are actually private is checked once they are
+ * known (`assertPlainHttpPrivate`).
  */
-function assertUsableScheme(
-  url: URL,
-  isLocalhost: boolean,
-  allowLoopback: boolean
-): void {
+function assertUsableScheme(url: URL, plainHttpAllowed: boolean): void {
   if (url.protocol === "https:") return;
-  if (url.protocol === "http:" && isLocalhost && allowLoopback) return;
+  if (url.protocol === "http:" && plainHttpAllowed) return;
   refuse("scheme", { scheme: url.protocol, host: url.hostname });
+}
+
+/**
+ * Refuse plain `http:` to a named host that answers on the public internet.
+ *
+ * The owner's entry opens plain http for a PRIVATE service; a name that
+ * resolves publicly would carry the request unencrypted across the internet,
+ * so it keeps the `https:` rule every other host has.
+ */
+function assertPlainHttpPrivate(
+  answers: readonly ResolvedAddress[],
+  url: URL
+): void {
+  if (url.protocol !== "http:") return;
+  const exposed = answers.find(answer => judgeAddress(answer.address).allowed);
+  if (exposed === undefined) return;
+  refuse("scheme", {
+    scheme: url.protocol,
+    host: url.hostname,
+    address: exposed.address,
+  });
+}
+
+/**
+ * The name to resolve for a URL: its hostname without the brackets an IPv6
+ * literal is written in, which the resolver does not accept.
+ */
+function resolvableName(url: URL): string {
+  const host = url.hostname;
+  return host.startsWith("[") ? host.slice(1, -1) : host;
 }
 
 /**
@@ -311,15 +355,19 @@ function assertUsableScheme(
 function assertAnswersUsable(
   answers: readonly ResolvedAddress[],
   url: URL,
-  isLocalhost: boolean,
-  allowLoopback: boolean
+  access: HopAccess
 ): void {
+  // A host the owner named is judged by the rules for named hosts, which
+  // open loopback and private space and nothing else; every other host by
+  // the ordinary rules.
+  const judge: (address: string) => AddressVerdict = access.named
+    ? judgeNamedAddress
+    : judgeAddress;
   for (const answer of answers) {
-    const verdict = judgeAddress(answer.address);
+    const verdict = judge(answer.address);
     if (verdict.allowed) continue;
 
-    const loopbackInDev =
-      verdict.reason === "loopback" && isLocalhost && allowLoopback;
+    const loopbackInDev = verdict.reason === "loopback" && access.devLoopback;
     if (loopbackInDev) continue;
 
     refuse("address-refused", {
@@ -330,42 +378,80 @@ function assertAnswersUsable(
   }
 }
 
+/** What a hop may reach beyond the ordinary rules, decided from its URL. */
+interface HopAccess {
+  /** A development install reaching its own localhost. */
+  devLoopback: boolean;
+  /** A host and port the site owner named as private. */
+  named: boolean;
+}
+
+/**
+ * The exceptions one URL qualifies for.
+ *
+ * Decided per hop: a redirect reaches this again with its own URL, so a
+ * named host cannot hand a request on to an address nobody named.
+ */
+function hopAccess(url: URL, deps: PluginFetchDeps): HopAccess {
+  const isLocalhost =
+    url.hostname === "localhost" || url.hostname === "127.0.0.1";
+  return {
+    devLoopback: isLocalhost && deps.allowLoopback,
+    named: namesPrivateHost(url, deps.privateHosts ?? []),
+  };
+}
+
+/**
+ * Refuse a host and port neither the manifest nor the owner names.
+ *
+ * The port as well as the host: an entry naming only the host allows its
+ * scheme's default port, and `host:port` names another. A development
+ * loopback target may use any port, since a fake provider's is not known
+ * until it listens.
+ */
+function assertDestinationDeclared(
+  url: URL,
+  allowlist: readonly string[],
+  access: HopAccess
+): void {
+  if (access.named) return;
+  if (destinationAllowed(url, allowlist, access.devLoopback)) return;
+  refuse("host-not-declared", {
+    host: url.hostname,
+    port: url.port === "" ? null : url.port,
+  });
+}
+
+/** Every answer the resolver gives for a URL's host, or a refusal for none. */
+async function resolvedAnswers(
+  url: URL,
+  deps: PluginFetchDeps
+): Promise<ResolvedAddress[]> {
+  const answers = await deps.resolve(resolvableName(url));
+  if (answers.length === 0) {
+    refuse("unresolved", { host: url.hostname });
+  }
+  return answers;
+}
+
 /**
  * Check one URL, and return the address to send it to.
  *
  * Exported for the tests, because this is where every refusal is decided and
  * a redirect has to pass through exactly the same check as the first request.
+ * Each step is its own function, so the order they run in reads here.
  */
 export async function vetUrl(
   url: URL,
   deps: PluginFetchDeps
 ): Promise<ResolvedAddress[]> {
-  // `https:` only, with one exception for a local development server: a fake
-  // identity provider in a test suite has no certificate, and requiring one
-  // would mean the only way to test a plugin is to turn this off entirely.
-  const isLocalhost =
-    url.hostname === "localhost" || url.hostname === "127.0.0.1";
-  assertUsableScheme(url, isLocalhost, deps.allowLoopback);
+  const access = hopAccess(url, deps);
+  assertUsableScheme(url, access.devLoopback || access.named);
+  assertDestinationDeclared(url, deps.allowlist, access);
 
-  // The port as well as the host: an entry naming only the host allows its
-  // scheme's default port, and `host:port` names another. A development
-  // loopback target may use any port, since a fake provider's is not known
-  // until it listens.
-  if (
-    !destinationAllowed(url, deps.allowlist, isLocalhost && deps.allowLoopback)
-  ) {
-    refuse("host-not-declared", {
-      host: url.hostname,
-      port: url.port === "" ? null : url.port,
-    });
-  }
-
-  const answers = await deps.resolve(url.hostname);
-  if (answers.length === 0) {
-    refuse("unresolved", { host: url.hostname });
-  }
-
-  assertAnswersUsable(answers, url, isLocalhost, deps.allowLoopback);
+  const answers = await resolvedAnswers(url, deps);
+  assertAnswersUsable(answers, url, access);
+  if (access.named && !access.devLoopback) assertPlainHttpPrivate(answers, url);
 
   // Every answer, not just the first: a provider publishing several records
   // for failover expects a client to fall back when one is temporarily

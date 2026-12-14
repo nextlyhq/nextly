@@ -555,6 +555,35 @@ export interface SecurityConfig {
    * the password's SHA-1 (20 bits) ever leave the process.
    */
   breachedPasswords?: BreachedPasswordsConfig;
+
+  /**
+   * @experimental Loopback and private hosts a plugin's `ctx.fetch` may
+   * reach, by plugin name: a model server on this machine or the LAN, such
+   * as Ollama or LM Studio, that a plugin cannot name in its own manifest.
+   *
+   * Each entry is ONE exact host, `host[:port]`: a hostname, or a loopback or
+   * private IP address (IPv6 in brackets). Without a port it means the
+   * scheme's default. No wildcards, ranges or CIDR blocks. A named host may
+   * answer with a private address and may be reached over plain `http`; a
+   * host it redirects to is judged by the ordinary rules. Metadata,
+   * link-local and unspecified addresses (`169.254.0.0/16`, `fe80::/10`,
+   * `fd00:ec2::254`, `0.0.0.0`, `::`) are refused even when named, and an
+   * entry that is not accepted stops the start with an error naming it.
+   *
+   * Entries only add to a plugin whose manifest declares
+   * `capabilities.net.outbound`. Read from this config before any plugin's
+   * `setup` runs, so no plugin can add to it.
+   *
+   * @example
+   * ```typescript
+   * security: {
+   *   pluginPrivateHosts: {
+   *     "@acme/plugin-ai": ["localhost:11434", "192.168.1.20:1234"],
+   *   },
+   * }
+   * ```
+   */
+  pluginPrivateHosts?: Readonly<Record<string, readonly string[]>>;
 }
 
 /**

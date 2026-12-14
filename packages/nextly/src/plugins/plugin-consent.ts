@@ -19,6 +19,8 @@
  * @module plugins/plugin-consent
  * @since 1.0.0
  */
+import { z } from "zod";
+
 import { NextlyError } from "../errors/nextly-error";
 import { traceDeclaredEntities } from "../shared/lib/declared-entity-trace";
 import { copyPlainValues, isPlainObject } from "../shared/lib/plain-copy";
@@ -26,6 +28,7 @@ import { copyPlainValues, isPlainObject } from "../shared/lib/plain-copy";
 import { setupConfigKeysOf } from "./plugin-config-view";
 import type { PluginDefinition } from "./plugin-context";
 import { resolutionError } from "./resolution-error";
+import { privateHostEntrySchema } from "./runtime/address-rules";
 
 /**
  * @experimental What the app grants plugins beyond their own manifests, by
@@ -46,6 +49,15 @@ export interface PluginConsent {
    * (`snapshotPluginConsent`) carries it.
    */
   login?: readonly string[];
+  /**
+   * The loopback and private hosts each plugin's `ctx.fetch` may reach, by
+   * plugin name, in each entry's canonical spelling. From
+   * `security.pluginPrivateHosts` in `nextly.config.ts`. They add to a plugin
+   * that declares `capabilities.net.outbound` and give nothing to one that
+   * does not. Optional so a consent written before the listing still reads;
+   * every consent the boot holds (`snapshotPluginConsent`) carries it.
+   */
+  privateHosts?: Readonly<Record<string, readonly string[]>>;
 }
 
 /** No plugin is granted anything: what an app that lists nothing gets. */
@@ -64,10 +76,14 @@ export const NO_PLUGIN_CONSENT: PluginConsent = snapshotPluginConsent({
 export function pluginConsentFromConfig(config: {
   db?: { rawSqlPlugins?: readonly string[] };
   auth?: { loginPlugins?: readonly string[] };
+  security?: {
+    pluginPrivateHosts?: Readonly<Record<string, readonly string[]>>;
+  };
 }): PluginConsent {
   return snapshotPluginConsent({
     rawSql: config.db?.rawSqlPlugins ?? [],
     login: config.auth?.loginPlugins ?? [],
+    privateHosts: config.security?.pluginPrivateHosts,
   });
 }
 
@@ -84,7 +100,125 @@ export function snapshotPluginConsent(consent: PluginConsent): PluginConsent {
   return Object.freeze({
     rawSql: Object.freeze([...consent.rawSql]),
     login: Object.freeze([...(consent.login ?? [])]),
+    privateHosts: snapshotPrivateHosts(consent.privateHosts),
   });
+}
+
+/**
+ * The shape of `security.pluginPrivateHosts`: plugin names to lists of exact
+ * entries, each checked and rewritten to its canonical spelling by the one
+ * entry parser `ctx.fetch` matches with (`privateHostEntrySchema`).
+ */
+const PRIVATE_HOSTS_SHAPE = z.record(
+  z.string().min(1),
+  z.array(privateHostEntrySchema)
+);
+
+/**
+ * The owner's private hosts, checked and frozen, or a start refusal naming
+ * the entry that is wrong and why.
+ *
+ * Checked here because this is where the app's config becomes the grants
+ * the boot and the CLI hold, so a bad entry stops the start rather than
+ * failing quietly on the first request that would have used it.
+ */
+function snapshotPrivateHosts(
+  raw: unknown
+): Readonly<Record<string, readonly string[]>> {
+  if (raw === undefined) return Object.freeze({});
+  const parsed = PRIVATE_HOSTS_SHAPE.safeParse(raw);
+  if (!parsed.success) {
+    throw privateHostsRefusal(raw, parsed.error.issues[0]);
+  }
+  return Object.freeze(
+    Object.fromEntries(
+      Object.entries(parsed.data).map(([name, hosts]) => [
+        name,
+        Object.freeze([...new Set(hosts)]),
+      ])
+    )
+  );
+}
+
+/** The value the owner wrote at an issue's path, when it names an entry. */
+function entryAt(raw: unknown, path: readonly PropertyKey[]): unknown {
+  const [plugin, index] = path;
+  if (typeof plugin !== "string" || typeof index !== "number") return undefined;
+  const list = isPlainObject(raw) ? raw[plugin] : undefined;
+  return Array.isArray(list) ? (list as unknown[])[index] : undefined;
+}
+
+/** The start refusal for a `security.pluginPrivateHosts` that does not parse. */
+function privateHostsRefusal(
+  raw: unknown,
+  issue: { path: PropertyKey[]; message: string }
+): NextlyError {
+  const entry = entryAt(raw, issue.path);
+  const where =
+    typeof entry === "string"
+      ? `the entry ${JSON.stringify(entry)} for plugin "${String(issue.path[0])}"`
+      : `the value at "${issue.path.map(String).join(".")}"`;
+  return resolutionError(
+    "invalid-private-host",
+    `security.pluginPrivateHosts is invalid: ${where} ${issue.message}. ` +
+      `Each entry is one exact host, a hostname or a loopback or private IP address, with an optional port, such as "localhost:11434" or "192.168.1.20:11434".`,
+    {
+      configKey: "security.pluginPrivateHosts",
+      path: issue.path.map(String),
+      problem: issue.message,
+    }
+  );
+}
+
+/** The owner's private hosts for one plugin, by the name the boot resolved. */
+export function privateHostsFor(
+  consent: PluginConsent | undefined,
+  pluginName: string
+): readonly string[] {
+  const hosts = consent?.privateHosts;
+  if (hosts === undefined || !Object.hasOwn(hosts, pluginName)) return [];
+  return hosts[pluginName];
+}
+
+/**
+ * What the start says about `security.pluginPrivateHosts`: one line naming
+ * every private host a configured plugin may reach, and a warning for each
+ * name that opens nothing.
+ *
+ * A name opens something only for an enabled plugin whose manifest declares
+ * `capabilities.net.outbound`; any other name, a misspelling most likely,
+ * is a listing that reads as working and is not, so it is said.
+ */
+export function privateHostsNotices(
+  plugins: readonly PluginDefinition[],
+  consent: PluginConsent
+): { line: string | undefined; warnings: string[] } {
+  const reaching = new Set(
+    plugins
+      .filter(
+        plugin =>
+          plugin.enabled !== false &&
+          plugin.capabilities?.net?.outbound !== undefined
+      )
+      .map(plugin => plugin.name)
+  );
+  const named = Object.entries(consent.privateHosts ?? {}).filter(
+    ([, hosts]) => hosts.length > 0
+  );
+  const granted = named.filter(([name]) => reaching.has(name));
+  const warnings = named
+    .filter(([name]) => !reaching.has(name))
+    .map(
+      ([name]) =>
+        `security.pluginPrivateHosts names "${name}", which matches no enabled plugin that declares capabilities.net.outbound, so it opens nothing. Remove it, or correct the name if it is misspelt.`
+    );
+  const line =
+    granted.length === 0
+      ? undefined
+      : `Plugins may reach these private hosts, as security.pluginPrivateHosts names them: ${granted
+          .map(([name, hosts]) => `"${name}": ${hosts.join(", ")}`)
+          .join("; ")}.`;
+  return { line, warnings };
 }
 
 /**
@@ -284,7 +418,29 @@ export function setupTransformerInput<C extends object>(
   if (isPlainObject(auth) && Array.isArray(auth.loginPlugins)) {
     auth.loginPlugins = Object.freeze([...(auth.loginPlugins as unknown[])]);
   }
+  // The owner's private hosts arrive frozen too. The grant is read from the
+  // consent taken before any transformer ran, so editing them changes
+  // nothing; frozen, an edit in place fails the transformer and the start
+  // names it, rather than reading as if it had worked.
+  const security = input.security;
+  if (isPlainObject(security) && isPlainObject(security.pluginPrivateHosts)) {
+    security.pluginPrivateHosts = frozenLists(security.pluginPrivateHosts);
+  }
   return input as C & { plugins: PluginDefinition[] };
+}
+
+/** A copy of a record of lists, with the record and every list frozen. */
+function frozenLists(
+  record: Record<string, unknown>
+): Readonly<Record<string, unknown>> {
+  return Object.freeze(
+    Object.fromEntries(
+      Object.entries(record).map(([key, value]) => [
+        key,
+        Array.isArray(value) ? Object.freeze([...(value as unknown[])]) : value,
+      ])
+    )
+  );
 }
 
 /**
@@ -342,8 +498,11 @@ interface ConsentRule {
   configLine: (names: readonly string[]) => string;
   /** The config key the app lists names under. */
   configKey: string;
-  /** The `PluginConsent` key the listing is carried under. */
-  consentKey: keyof PluginConsent;
+  /**
+   * The `PluginConsent` key the listing is carried under: one of the
+   * name lists, never the owner's private hosts, which grant per plugin.
+   */
+  consentKey: "rawSql" | "login";
 }
 
 const RAW_SQL_RULE: ConsentRule = {

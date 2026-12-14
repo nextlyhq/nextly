@@ -12,6 +12,10 @@ import { lookup } from "node:dns/promises";
 import { NextlyError } from "../errors/nextly-error";
 
 import type { PluginDefinition } from "./plugin-context";
+import {
+  privateHostEntry,
+  type PrivateHostEntry,
+} from "./runtime/address-rules";
 import { createPluginFetch, type ResolvedAddress } from "./runtime/fetch";
 import { sendVetted } from "./runtime/transport";
 
@@ -65,17 +69,54 @@ function loopbackAllowed(): boolean {
   return mode === "development" || mode === "test";
 }
 
-/** The fetch this plugin gets, or undefined when it declared no hosts. */
+/**
+ * The owner's entries for this plugin, parsed.
+ *
+ * Checked when the config was read (`snapshotPluginConsent`), and parsed
+ * again here by the same function, so an entry that reaches this point by
+ * another path is held to the same rules rather than trusted.
+ */
+function parsedPrivateHosts(
+  plugin: PluginDefinition,
+  entries: readonly string[]
+): PrivateHostEntry[] {
+  return entries.map(text => {
+    const parsed = privateHostEntry(text);
+    if (parsed.ok) return parsed.entry;
+    throw NextlyError.forbidden({
+      logContext: {
+        reason: "outbound-private-host-invalid",
+        plugin: plugin.name,
+        entry: text,
+        problem: parsed.problem,
+      },
+    });
+  });
+}
+
+/**
+ * The fetch this plugin gets, or undefined when it has nothing to reach.
+ *
+ * `privateHosts` are the site owner's entries for this plugin
+ * (`security.pluginPrivateHosts`). They only ADD hosts to a plugin whose
+ * manifest declares `capabilities.net.outbound`: a plugin that never asked
+ * for the network is not given it by the owner's list. A manifest may
+ * declare an empty list, for a plugin that reaches only what the owner names.
+ */
 export function createPluginFetchFor(
-  plugin: PluginDefinition
+  plugin: PluginDefinition,
+  privateHosts: readonly string[] = []
 ):
   | ((input: string | URL | Request, init?: RequestInit) => Promise<Response>)
   | undefined {
   const allowlist = plugin.capabilities?.net?.outbound;
-  if (!allowlist || allowlist.length === 0) return undefined;
+  if (allowlist === undefined) return undefined;
+  const named = parsedPrivateHosts(plugin, privateHosts);
+  if (allowlist.length === 0 && named.length === 0) return undefined;
 
   return createPluginFetch({
     allowlist,
+    privateHosts: named,
     resolve: resolveAll,
     send: sendVetted,
     // A fake provider in a test suite runs on localhost without a

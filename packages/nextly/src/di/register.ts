@@ -279,6 +279,7 @@ import {
   NO_PLUGIN_CONSENT,
   type PluginConsent,
   type PluginGrants,
+  privateHostsNotices,
   setupTransformerInput,
   snapshotPluginConsent,
   unmatchedConsentWarnings,
@@ -4063,6 +4064,21 @@ export async function resolveBootPlugins(config: NextlyServiceConfig): Promise<{
   )) {
     // Masked as every line the services write is (`resolvedLogger`).
     maskingServiceLogger(config.logger ?? consoleLogger).warn(warning);
+  }
+  // Said once per start, from the snapshot the plugin contexts read: which
+  // private hosts the owner opened, and which names in that listing open
+  // nothing. Judged against the final list, as the warnings above are.
+  const privateHosts = privateHostsNotices(
+    transformed.config.plugins,
+    pluginConsent
+  );
+  for (const warning of privateHosts.warnings) {
+    maskingServiceLogger(config.logger ?? consoleLogger).warn(warning);
+  }
+  if (privateHosts.line !== undefined) {
+    maskingServiceLogger(config.logger ?? consoleLogger).info(
+      privateHosts.line
+    );
   }
   return { ...transformed, aiLock };
 }

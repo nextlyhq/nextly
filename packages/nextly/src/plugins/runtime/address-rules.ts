@@ -17,6 +17,7 @@
  * @module plugins/runtime/address-rules
  * @since 1.0.0
  */
+import { z } from "zod";
 
 /** Why an address was refused. Named, so a test asserts the rule that fired. */
 export type AddressRefusal =
@@ -33,6 +34,9 @@ export type AddressRefusal =
   | "unique-local"
   | "site-local"
   | "nat64-local-use"
+  // A cloud metadata service that sits outside the link-local range, refused
+  // by name where naming private addresses would otherwise open it.
+  | "metadata"
   | "malformed";
 
 export type AddressVerdict =
@@ -448,4 +452,196 @@ export function destinationAllowed(
     if (anyPort) return true;
     return port === (declared ?? schemeDefaultPort(url));
   });
+}
+
+/**
+ * The refusals a site owner's naming lifts, and no others.
+ *
+ * An owner who runs a model server on the LAN or on the same machine names
+ * its address in `security.pluginPrivateHosts`; that opens loopback and
+ * private space for that one host. Link-local (the metadata service at
+ * `169.254.169.254` among it), unspecified, multicast, carrier-NAT and the
+ * reserved ranges stay closed whatever is named: none of them is where a
+ * self-hosted service listens, and the first is where credentials are.
+ */
+const NAMEABLE_REFUSALS: ReadonlySet<AddressRefusal> = new Set([
+  "loopback",
+  "private",
+  "unique-local",
+]);
+
+/**
+ * `fd00:ec2::254`, the IPv6 address of AWS's instance metadata service.
+ *
+ * It sits inside the unique-local range an owner may name, so it is refused
+ * by its own bytes: the IPv4 service is already link-local.
+ */
+const METADATA_IPV6: readonly number[] = ipv6Bytes("fd00:ec2::254") ?? [];
+
+/** Whether an address is a metadata service outside the link-local range. */
+function isMetadataAddress(address: string): boolean {
+  if (!address.includes(":")) return false;
+  const bytes = ipv6Bytes(address);
+  return bytes !== null && bytes.every((b, i) => b === METADATA_IPV6[i]);
+}
+
+/**
+ * Whether an address may be reached through a host the site owner named.
+ *
+ * Derived from `judgeAddress`, so every range it refuses stays refused here
+ * unless it is one the owner may open (`NAMEABLE_REFUSALS`); a public address
+ * is allowed as it is anywhere.
+ */
+export function judgeNamedAddress(address: string): AddressVerdict {
+  if (isMetadataAddress(address)) return refuse("metadata");
+  const verdict = judgeAddress(address);
+  if (verdict.allowed || !NAMEABLE_REFUSALS.has(verdict.reason)) {
+    return verdict;
+  }
+  return ALLOWED;
+}
+
+/** One host the site owner named, as `URL.hostname` spells it. */
+export interface PrivateHostEntry {
+  /** A lower-case hostname, a dotted quad, or a bracketed IPv6 address. */
+  host: string;
+  /** The port named; absent means the scheme's default port. */
+  port?: number;
+}
+
+export type PrivateHostParse =
+  | { ok: true; entry: PrivateHostEntry; canonical: string }
+  | { ok: false; problem: string };
+
+/**
+ * `host[:port]`, where host is a name or a bracketed IPv6 address.
+ *
+ * The character set is the whole check against wildcards (`*`), CIDR blocks
+ * (`/`), schemes, credentials and zone ids: none of their characters can get
+ * past it, so no rule further down has to recognise them.
+ */
+const ENTRY_TEXT = /^(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(?::(\d{1,5}))?$/i;
+/** A hostname of one or more labels; a single label is a container name. */
+const NAMED_HOST =
+  /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
+/**
+ * A last label URL parsing reads as a number, which makes the whole host an
+ * IPv4 address (`127.1`, `0x7f000001`, `2130706433`).
+ */
+const NUMERIC_LABEL = /^(0x[0-9a-f]*|\d+)$/;
+
+const SHAPE_PROBLEM =
+  "is not a hostname or an IP address with an optional port; wildcards, ranges, CIDR blocks, schemes and paths are not accepted";
+
+function problem(text: string): PrivateHostParse {
+  return { ok: false, problem: text };
+}
+
+/** Why an IP literal may not be named, or undefined when it may. */
+function literalProblem(address: string): string | undefined {
+  const verdict = judgeNamedAddress(address);
+  if (!verdict.allowed) {
+    return `is a ${verdict.reason} address, which is never reachable, even when named`;
+  }
+  if (judgeAddress(address).allowed) {
+    return "is a public address; this setting names loopback and private addresses, and a public host belongs in the plugin's manifest";
+  }
+  return undefined;
+}
+
+/**
+ * A bracketed IPv6 literal as `URL.hostname` spells it, or why it is refused.
+ *
+ * Spelled by `URL` itself, so the entry compares equal to the hostname of any
+ * request written to the same address however its groups are written.
+ */
+function ipv6Host(bare: string): string | { problem: string } {
+  if (ipv6Bytes(bare) === null) return { problem: "is not an IPv6 address" };
+  const refused = literalProblem(bare);
+  if (refused !== undefined) return { problem: refused };
+  return new URL(`http://[${bare}]`).hostname;
+}
+
+/**
+ * A dotted-quad literal, or why it is refused.
+ *
+ * Only the plain decimal form: URL parsing reads `010` as octal and `127.1` as
+ * `127.0.0.1`, so an entry in any other spelling would name a different
+ * address than it appears to.
+ */
+function ipv4Host(text: string): string | { problem: string } {
+  const octets = ipv4Octets(text);
+  if (octets === null || octets.join(".") !== text) {
+    return {
+      problem:
+        "is an IP address that is not written as four decimal numbers, such as 192.168.1.20",
+    };
+  }
+  const refused = literalProblem(text);
+  return refused === undefined ? text : { problem: refused };
+}
+
+/** The host part of an entry as `URL.hostname` spells it, or why not. */
+function entryHost(raw: string): string | { problem: string } {
+  const text = raw.toLowerCase();
+  if (text.startsWith("[")) return ipv6Host(text.slice(1, -1));
+  const labels = text.split(".");
+  if (NUMERIC_LABEL.test(labels[labels.length - 1])) return ipv4Host(text);
+  if (text.length > 253 || !NAMED_HOST.test(text)) {
+    return { problem: SHAPE_PROBLEM };
+  }
+  return text;
+}
+
+/**
+ * Parse one entry of the site owner's `security.pluginPrivateHosts`.
+ *
+ * An entry is exact: a hostname, or a loopback or private IP literal, with an
+ * optional port. Nothing here matches more than one host, so what an owner
+ * reads in the config is everything it opens.
+ */
+export function privateHostEntry(text: string): PrivateHostParse {
+  const match = ENTRY_TEXT.exec(text);
+  if (!match) return problem(SHAPE_PROBLEM);
+  const port = match[2] === undefined ? undefined : Number(match[2]);
+  if (port !== undefined && (port < 1 || port > 65_535)) {
+    return problem("names a port outside 1-65535");
+  }
+  const host = entryHost(match[1]);
+  if (typeof host !== "string") return problem(host.problem);
+  const entry = port === undefined ? { host } : { host, port };
+  return {
+    ok: true,
+    entry,
+    canonical: port === undefined ? host : `${host}:${port}`,
+  };
+}
+
+/**
+ * One entry, checked at the config boundary and handed on in its canonical
+ * spelling, so the start line and the runtime read the same text.
+ */
+export const privateHostEntrySchema = z.string().transform((text, ctx) => {
+  const parsed = privateHostEntry(text);
+  if (parsed.ok) return parsed.canonical;
+  ctx.addIssue({ code: "custom", message: parsed.problem });
+  return z.NEVER;
+});
+
+/**
+ * Whether a URL's host AND port are one the site owner named.
+ *
+ * Exact on both: an entry naming only the host allows the scheme's default
+ * port, as a manifest entry does (`destinationAllowed`).
+ */
+export function namesPrivateHost(
+  url: URL,
+  entries: readonly PrivateHostEntry[]
+): boolean {
+  const port = effectivePort(url);
+  return entries.some(
+    entry =>
+      entry.host === url.hostname &&
+      port === (entry.port ?? schemeDefaultPort(url))
+  );
 }
