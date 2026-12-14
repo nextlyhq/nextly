@@ -236,6 +236,18 @@ describe("nextly commands", () => {
   );
 
   it(
+    "finds a command by the singular its group also answers to",
+    async () => {
+      const shown = await run(["commands", "site", "add", "--json"], empty);
+      expect(shown.status, shown.stderr).toBe(0);
+      expect(
+        documentOf(shown.stdout).result.commands.map(entry => entry.id)
+      ).toEqual(["sites.add"]);
+    },
+    NEXTLY_RUN_TIMEOUT
+  );
+
+  it(
     "finds commands by words, best first",
     async () => {
       const found = await run(
@@ -257,6 +269,36 @@ describe("nextly commands", () => {
 });
 
 describe("nextly info", () => {
+  it(
+    "reads the environment of the project --cwd names, from another folder",
+    async () => {
+      // A project whose own .env names its SQLite database; the run starts in an empty folder.
+      const elsewhere = definedConfigProject("{}");
+      try {
+        writeFileSync(
+          join(elsewhere, ".env"),
+          "DATABASE_URL=file:./data/from-env.db\nDB_DIALECT=sqlite\n"
+        );
+        const info = await run(["info", "--cwd", elsewhere, "--json"], empty);
+        expect(info.status, info.stderr).toBe(0);
+        const { result } = JSON.parse(info.stdout) as {
+          result: { config: string | null; target: unknown };
+        };
+        expect(result.config).toBe("nextly.config.ts");
+        expect(result.target).toMatchObject({
+          database: join(elsewhere, "data", "from-env.db"),
+          dialect: "SQLite",
+          place: "local",
+        });
+        expect(info.opened).toEqual([]);
+        expect(existsSync(join(elsewhere, "data"))).toBe(false);
+      } finally {
+        rmSync(elsewhere, { recursive: true, force: true });
+      }
+    },
+    NEXTLY_RUN_TIMEOUT
+  );
+
   it(
     "reports versions, configuration, mode, target and counts on SQLite, and writes nothing",
     async () => {

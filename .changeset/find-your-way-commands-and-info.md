@@ -37,3 +37,5 @@
 - `nextly info` reports Nextly's version and each installed Nextly package's, Node, the package manager, the operating system, the configuration file, the mode, the database the run would use as its first line names it (never a user name or password), the plugins, and the collections and Singles counted. It opens no database and writes nothing.
 - A bare `nextly` now shows the project and its database on one line, then the command groups (core's, then the plugins'), then how to get help and JSON, and exits 0, where it printed the full help and exited 1.
 - A command's last argument may take every word left (`nextly commands [words...]`).
+- A command that works only on project files (`commands`, `info`, `sites`, `telemetry`) given `--cwd` now reads that project's environment files too, as `whoami` and `media` already do, so `nextly info --cwd ../site` names that site's database.
+- `nextly commands` finds a command by the words a group also answers to: `nextly commands site add` shows `sites add`.

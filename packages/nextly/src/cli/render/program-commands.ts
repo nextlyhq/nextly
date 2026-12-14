@@ -38,6 +38,17 @@ export interface HandCommand {
 }
 
 /**
+ * A word a group also answers to: `site` for `sites`, each plural group's singular among them.
+ * `group` is the words that lead to the group from `nextly`, by their own names.
+ *
+ * @experimental
+ */
+export interface GroupAlias {
+  readonly group: readonly string[];
+  readonly alias: string;
+}
+
+/**
  * The program's own view of what it offers besides the list.
  *
  * @experimental
@@ -45,6 +56,8 @@ export interface HandCommand {
 export interface ProgramCommands {
   /** Each command registered by hand, in the program's order. */
   readonly hand: readonly HandCommand[];
+  /** Each word a group also answers to, as the program declares it, at any depth. */
+  readonly groupAliases: readonly GroupAlias[];
   /** The help line of each visible word `nextly` answers to first, by the word. */
   readonly topLevel: ReadonlyMap<string, string>;
 }
@@ -83,6 +96,21 @@ function handUnder(parent: Command, before: readonly string[]): HandCommand[] {
   });
 }
 
+/** The other words of each group under `parent`, at any depth, after the words `before`. */
+function groupAliasesUnder(
+  parent: Command,
+  before: readonly string[]
+): GroupAlias[] {
+  return shownUnder(parent).flatMap(command => {
+    if (command.commands.length === 0) return [];
+    const group = [...before, command.name()];
+    return [
+      ...command.aliases().map(alias => ({ group, alias })),
+      ...groupAliasesUnder(command, group),
+    ];
+  });
+}
+
 /**
  * What `program` offers besides the list. Defaults to the program this process runs; undefined
  * where none was built, as on a running site.
@@ -95,6 +123,7 @@ export function programCommands(
   if (program === undefined) return undefined;
   return {
     hand: handUnder(program, []),
+    groupAliases: groupAliasesUnder(program, []),
     topLevel: new Map(
       shownUnder(program).map(command => [
         command.name(),

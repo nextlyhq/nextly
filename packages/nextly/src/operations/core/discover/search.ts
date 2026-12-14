@@ -1,12 +1,32 @@
 /**
  * Finding commands by words: `nextly commands --search <words>`. A command matches when every
- * word searched for starts a word of its command, its summary or its description; the best come
+ * word searched for starts a word of its command (a word its group also answers to included), its
+ * summary or its description; the best come
  * first, a word of the command itself counting most, then the summary, then the description.
  *
  * @module operations/core/discover/search
  * @experimental
  */
+import type { GroupAlias } from "../../../cli/render/program-commands";
+
 import type { CommandEntry } from "./document";
+
+/**
+ * The words a group of `entry`'s also answers to (`site` for `sites add`), as the program
+ * declares them.
+ */
+function groupAliasWords(
+  entry: CommandEntry,
+  groupAliases: readonly GroupAlias[]
+): string[] {
+  return groupAliases
+    .filter(
+      ({ group }) =>
+        group.length < entry.command.length &&
+        group.every((word, index) => entry.command[index] === word)
+    )
+    .map(({ alias }) => alias);
+}
 
 /** What a match counts, by where it was found. */
 const WEIGHTS = Object.freeze({
@@ -25,9 +45,14 @@ function wordsOf(text: string): string[] {
 }
 
 /** How well `term` matches `entry`, or 0 where it does not. */
-function termScore(entry: CommandEntry, term: string): number {
+function termScore(
+  entry: CommandEntry,
+  term: string,
+  groupAliases: readonly GroupAlias[]
+): number {
   const commandWords = [
     ...entry.command,
+    ...groupAliasWords(entry, groupAliases),
     ...(entry.kind === "operation"
       ? entry.aliases.flatMap(alias => alias.command)
       : entry.aliases.flat()),
@@ -53,13 +78,14 @@ function termScore(entry: CommandEntry, term: string): number {
  */
 export function searchCommands(
   entries: readonly CommandEntry[],
-  query: string
+  query: string,
+  groupAliases: readonly GroupAlias[] = []
 ): CommandEntry[] {
   const terms = wordsOf(query);
   if (terms.length === 0) return [];
   return entries
     .map((entry, index) => {
-      const scores = terms.map(term => termScore(entry, term));
+      const scores = terms.map(term => termScore(entry, term, groupAliases));
       return {
         entry,
         index,

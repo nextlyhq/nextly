@@ -13,7 +13,10 @@
  */
 import { relative } from "node:path";
 
-import type { HandCommand } from "../../../cli/render/program-commands";
+import type {
+  GroupAlias,
+  HandCommand,
+} from "../../../cli/render/program-commands";
 import { getCoreVersion } from "../../../plugins/core-version";
 import type { PluginDefinition } from "../../../plugins/plugin-context";
 import { findConfigFile } from "../../../shared/lib/config-file";
@@ -209,6 +212,8 @@ export interface ProjectCatalogue {
   readonly document: CommandsDocument;
   /** The help line of each word `nextly` answers to first. */
   readonly topLevel: ReadonlyMap<string, string>;
+  /** Each word a group also answers to, as the program declares it. */
+  readonly groupAliases: readonly GroupAlias[];
   /** The project's configuration, inside a project. */
   readonly config?: ProjectConfigFacts;
 }
@@ -240,6 +245,7 @@ export async function projectCatalogue(
   const program = programModule.programCommands();
   const hand = program?.hand ?? [];
   const topLevel = program?.topLevel ?? new Map<string, string>();
+  const groupAliases = program?.groupAliases ?? [];
   const version = getCoreVersion();
   if (project === undefined) {
     const list = await assembleOperationList({ core: CORE_OPERATIONS });
@@ -251,6 +257,7 @@ export async function projectCatalogue(
         hand,
       }),
       topLevel,
+      groupAliases,
     };
   }
   const { pluginOperationSources } = await import(
@@ -268,6 +275,7 @@ export async function projectCatalogue(
       hand,
     }),
     topLevel,
+    groupAliases,
     config: project.facts,
   };
 }

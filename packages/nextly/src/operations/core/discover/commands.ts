@@ -15,6 +15,7 @@
 import { z } from "zod";
 
 import { nearestNames } from "../../../cli/render/nearest-names";
+import type { GroupAlias } from "../../../cli/render/program-commands";
 import { NextlyError } from "../../../errors/nextly-error";
 import { defineOperation } from "../../definition";
 
@@ -103,18 +104,45 @@ function named(
   });
 }
 
-/** The document narrowed to `input`'s words, then searched for `input`'s words. */
+/**
+ * `words` with each word a group also answers to (`site`) put back as the group's own name
+ * (`sites`), read from the program's declarations: the words the program would run.
+ */
+function ownWords(
+  words: readonly string[],
+  groupAliases: readonly GroupAlias[]
+): string[] {
+  const own: string[] = [];
+  for (const word of words) {
+    const named = groupAliases.find(
+      ({ group, alias }) =>
+        alias === word &&
+        group.length === own.length + 1 &&
+        own.every((each, index) => group[index] === each)
+    );
+    own.push(named?.group.at(-1) ?? word);
+  }
+  return own;
+}
+
+/**
+ * The document narrowed to `input`'s words, then searched for `input`'s words. `groupAliases` are
+ * the words groups also answer to, so the words that run a command find it too.
+ */
 export function narrowedDocument(
   document: CommandsDocument,
-  input: z.output<typeof INPUT>
+  input: z.output<typeof INPUT>,
+  groupAliases: readonly GroupAlias[] = []
 ): CommandsDocument {
-  const words = input.words ?? [];
+  const words = ownWords(input.words ?? [], groupAliases);
   // A list of every command carries no query.
   if (words.length === 0 && input.search === undefined) return document;
   const chosen =
     words.length > 0 ? named(document.commands, words) : document.commands;
   const found =
-    input.search === undefined ? chosen : searchCommands(chosen, input.search);
+    input.search === undefined
+      ? chosen
+      : searchCommands(chosen, input.search, groupAliases);
   return {
     ...document,
     query: { words: [...words], search: input.search ?? null },
@@ -369,8 +397,8 @@ export const commandsListOperation = defineOperation({
   source: { kind: "core" },
   stability: "experimental",
   run: async (_context, input) => {
-    const { document } = await projectCatalogue(process.cwd());
-    return narrowedDocument(document, input);
+    const { document, groupAliases } = await projectCatalogue(process.cwd());
+    return narrowedDocument(document, input, groupAliases);
   },
   text: document => commandsText(document),
 });
