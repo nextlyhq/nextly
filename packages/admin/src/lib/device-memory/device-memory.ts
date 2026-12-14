@@ -20,8 +20,9 @@
  *   the server answers stands as tall as the part that replaces it;
  * - interface preferences (a folded panel, pinned items), under their own keys;
  * - the record that someone signed in here, which picks the first screen;
- * - the record of whom the server last confirmed here, their user id, so
- *   another person confirmed after them starts from nothing of theirs.
+ * - the record of whom the server last confirmed here, their user id, so a
+ *   preference kept under a person's own id is read for that person alone,
+ *   and a page knows when the server confirms someone else.
  *
  * Never an entry, a media item, a user record, a form's values, a session
  * token or a permission list: {@link remember} refuses every kind not listed,
@@ -41,8 +42,11 @@
  * so the sign-in screen keeps the site's own look. A session can also end
  * with nothing here told (the server could not be reached as it ended, or a
  * host app replaced the cookie): the server then confirming someone other
- * than the person it last confirmed here forgets that person the same way,
- * keeping the record that someone signed in here as well.
+ * than the person it last confirmed here begins a new session, so nothing
+ * asked or waiting for the last person is kept or sent for the next. What is
+ * labelled with the last person is discarded with the labels, and what is
+ * kept under a person's own id stays theirs, read only once they are
+ * confirmed here again.
  *
  * **The off switch.** A site can turn remembering off. The server says so with
  * every startup answer ({@link applyRememberingSwitch}); the admin then removes
@@ -319,6 +323,12 @@ interface PageState {
    */
   tabMemory: Map<string, string>;
   /**
+   * Preferences kept for the person ({@link keepPersonalPreference}) before
+   * this page confirmed anyone, by name: kept under the person's id once the
+   * server confirms them, unless it confirms someone else.
+   */
+  personalPending: Map<string, string>;
+  /**
    * Which of the person's sessions this page is in, counted up each time the
    * person is forgotten. An answer, or a schema read, that was asked for in
    * an earlier one is about someone who has left, and labels or keeps
@@ -337,6 +347,7 @@ const state: PageState = {
   confirmedHere: false,
   person: null,
   tabMemory: new Map(),
+  personalPending: new Map(),
   session: 0,
   revision: 0,
 };
@@ -761,6 +772,42 @@ export function keepHeldPreference(key: string, value: string): void {
   else state.tabMemory.set(key, value);
 }
 
+/** Where a preference named `name` is kept for `person`: under their id. */
+function personalKey(name: string, person: string): string {
+  return `${name}:${person}`;
+}
+
+/**
+ * The preference named `name` kept for the person last confirmed here (by
+ * this page, else by the device's record), under their own id, so two people
+ * taking turns in one browser each find their own; null where none is.
+ */
+export function recallPersonalPreference(name: string): string | null {
+  const person = state.person ?? recordedPerson();
+  return person === null
+    ? null
+    : recallHeldPreference(personalKey(name, person));
+}
+
+/**
+ * Keep a preference named `name`, one of the admin's own, for the person this
+ * page confirmed, under their own id. Before the page confirms anyone it is
+ * held, and kept once the server confirms someone, unless that is someone
+ * other than the person last confirmed here: it was learnt before the switch,
+ * so it is not kept for either. Nor is it kept once another tab confirmed
+ * someone else: the server may have answered for them.
+ */
+export function keepPersonalPreference(name: string, value: string): void {
+  const person = state.person;
+  if (person === null) {
+    state.personalPending.set(name, value);
+    return;
+  }
+  const recorded = recordedPerson();
+  if (recorded !== null && recorded !== person) return;
+  keepHeldPreference(personalKey(name, person), value);
+}
+
 /** Remove the preference under `key`, from storage and this page's memory. */
 export function forgetHeldPreference(key: string): void {
   if (!isPreferenceKey(key)) return;
@@ -776,13 +823,13 @@ export function forgetHeldPreference(key: string): void {
  * The server's answer has given the labels: discard everything kept under
  * other ones, write what was learnt before it, and from now on read only what
  * matches them exactly. Where it confirms someone other than the person last
- * confirmed here, that person is forgotten first ({@link followPerson}).
+ * confirmed here, a new session begins first ({@link followPerson}).
  */
 export function confirmLabels(labels: ServerLabels): void {
   const switched = followPerson(labels.user);
   if (state.remembering === "off") {
-    // Nothing is kept or labelled, but what this page held in memory for the
-    // last person is gone, and whoever draws from it is told.
+    // Nothing is kept or labelled, but a new session began, and whoever
+    // draws from this page's memory is told.
     if (switched) announceChange();
     return;
   }
@@ -808,18 +855,20 @@ function recordedPerson(): string | null {
 }
 
 /**
- * Note that the server confirmed `user`, after forgetting the person last
- * confirmed here when that was someone else. Returns whether it forgot them.
+ * Note that the server confirmed `user`, beginning a new session when the
+ * person last confirmed here was someone else. Returns whether it was.
  *
  * Signing out forgets the person and this record with them, so someone else
  * confirmed here means a session ended with nothing here told: the server
  * could not be reached as it ended and the next person signed in on the
- * sign-in page, or a host app replaced the cookie. Everything kept for the
- * last person goes, as {@link forgetPerson} removes it, but the public
- * branding and the record that someone signed in here stay: someone still is.
- * What this page learnt before the answer goes as well, as it may have been
- * learnt for the last person; whoever keeps the menu keeps it again when
- * {@link confirmLabels} announces the change.
+ * sign-in page, or a host app replaced the cookie. An answer asked for the
+ * last person keeps nothing and a change they left waiting is not sent (a new
+ * session, as {@link forgetPerson} begins), and what this page learnt before
+ * the answer is not written, as it may have been learnt for them. Nothing
+ * else stored is removed: what is labelled with the last person is discarded
+ * with the labels, and what is kept under a person's own id (their copy of
+ * the server's preferences, the Page Builder's settings per author) stays
+ * theirs.
  *
  * The person last confirmed is the one this page confirmed, or the one the
  * device's record names; either differing is a switch: another tab may have
@@ -834,12 +883,17 @@ function followPerson(user: string): boolean {
     person => person !== null && person !== user
   );
   if (switched) {
-    forgetPersonHere(
-      key => key !== REMEMBERED_BRANDING_KEY && key !== SIGNED_IN_HERE_KEY
-    );
+    state.session += 1;
+    state.pending.clear();
+    state.personalPending.clear();
   }
   state.person = user;
   if (state.remembering !== "off") writeRaw(CONFIRMED_PERSON_KEY, user);
+  const personal = [...state.personalPending.entries()];
+  state.personalPending.clear();
+  for (const [name, value] of personal) {
+    keepHeldPreference(personalKey(name, user), value);
+  }
   return switched;
 }
 
@@ -922,30 +976,24 @@ export function applyRememberingSwitch(on: boolean): void {
  */
 export function forgetPerson(): boolean {
   const knewSomeone = hasSignedInHere() || state.confirmedHere;
-  // Only forgetting the person ends what this tab knew of their session: the
-  // off switch removes what is stored, and the session goes on. The record
-  // of whom the server confirmed goes too (it is not the branding), so a
-  // choice made on the sign-in page afterwards is not taken for theirs when
-  // the next person is confirmed.
+  // Only forgetting the person ends what this tab knew of their session, and
+  // its choices held in memory: the off switch removes what is stored, and
+  // the session goes on. The record of whom the server confirmed goes too (it
+  // is not the branding), so a choice made on the sign-in page afterwards is
+  // not taken for theirs when the next person is confirmed.
   state.confirmedHere = false;
   state.person = null;
-  forgetPersonHere(key => key !== REMEMBERED_BRANDING_KEY);
+  state.tabMemory.clear();
+  state.personalPending.clear();
+  // A new session begins: an answer still on its way for the one that ended
+  // labels nothing, a read sent in it keeps nothing, and a change waiting its
+  // turn in it is not sent.
+  state.session += 1;
+  forget(key => key !== REMEMBERED_BRANDING_KEY);
   // What this tab still draws from the person's preferences (the theme
   // among them) returns to the defaults now, not on the next visit.
   announceChange();
   return knewSomeone;
-}
-
-/**
- * Forget the admin's keys `include` names, in both storages, with the
- * person's choices held in memory, and begin a new session: an answer still
- * on its way for the one that ended labels nothing, a read sent in it keeps
- * nothing, and a change waiting its turn in it is not sent.
- */
-function forgetPersonHere(include: (key: string) => boolean): void {
-  state.tabMemory.clear();
-  state.session += 1;
-  forget(include);
 }
 
 /** Remove everything the admin kept on this device. */
@@ -1030,6 +1078,7 @@ export function resetDeviceMemoryForTests(): void {
   state.confirmedHere = false;
   state.person = null;
   state.tabMemory.clear();
+  state.personalPending.clear();
   state.session = 0;
   state.revision = 0;
 }

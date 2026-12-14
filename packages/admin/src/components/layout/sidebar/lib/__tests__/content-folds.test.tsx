@@ -33,8 +33,11 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("@admin/lib/api/protectedApi", () => ({ protectedApi: api }));
 
-/** Where the device keeps the server's last answer. */
-const ANSWERED_KEY = "nextly:admin:preferences-answered";
+/** The person each page here confirms as signed in. */
+const PERSON = "user-a";
+
+/** Where the device keeps the server's last answer, for that person. */
+const ANSWERED_KEY = `nextly:admin:preferences-answered:${PERSON}`;
 
 /** Keep an answer with `contentFolds` on the device, as the server gave it. */
 function keepFoldsOnDevice(contentFolds: string[]): void {
@@ -93,6 +96,13 @@ async function load() {
   const preferencesHook = await import("@admin/hooks/queries/useMyPreferences");
   const memory = await import("@admin/lib/device-memory/device-memory");
   memory.resetDeviceMemoryForTests();
+  // The page has confirmed who is signed in, as it has once the startup
+  // request is answered: the device keeps the answer under their id.
+  memory.confirmLabels({
+    user: PERSON,
+    schemaVersion: "1",
+    permissionVersion: "p1",
+  });
   return { rtl, query, folds, preferencesHook };
 }
 

@@ -31,7 +31,10 @@ import {
   type MyPreferences,
   useMyPreferences,
 } from "@admin/hooks/queries/useMyPreferences";
-import { resetDeviceMemoryForTests } from "@admin/lib/device-memory/device-memory";
+import {
+  confirmLabels,
+  resetDeviceMemoryForTests,
+} from "@admin/lib/device-memory/device-memory";
 import type { PluginMetadata } from "@admin/types/branding";
 
 import {
@@ -67,10 +70,13 @@ vi.mock("@admin/context/providers/BrandingProvider", () => ({
 /** The device storage key a page's fold is kept under. */
 const deviceKey = (key: string) => `nextly:panel-open:${key}`;
 
+/** The person each test is signed in as. */
+const PERSON = "user-a";
+
 /** Keep the server's answer on the device, as an earlier page would have. */
 function keepOnDevice(answer: MyPreferences): void {
   window.localStorage.setItem(
-    "nextly:admin:preferences-answered",
+    `nextly:admin:preferences-answered:${PERSON}`,
     JSON.stringify(answer)
   );
 }
@@ -186,6 +192,8 @@ const toggleButton = () => screen.getByRole("button", { name: "toggle" });
 beforeEach(() => {
   window.localStorage.clear();
   resetDeviceMemoryForTests();
+  // Confirmed as signed in, as the page is once the startup request answers.
+  confirmLabels({ user: PERSON, schemaVersion: "1", permissionVersion: "p1" });
   metadata.answered = undefined;
   api.get.mockReset();
   api.patch.mockReset();

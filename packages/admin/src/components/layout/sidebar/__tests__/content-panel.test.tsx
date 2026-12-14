@@ -42,6 +42,7 @@ import {
   useMyPreferences,
 } from "@admin/hooks/queries/useMyPreferences";
 import {
+  confirmLabels,
   forgetPerson,
   resetDeviceMemoryForTests,
 } from "@admin/lib/device-memory/device-memory";
@@ -394,10 +395,22 @@ function outline(): string[] {
   );
 }
 
+/** The person each test is signed in as. */
+const PERSON = "user-a";
+
+/**
+ * A fresh page, confirmed as signed in as the person, as a page is once the
+ * startup request answers: the device keeps their preferences under their id.
+ */
+function newPage(): void {
+  resetDeviceMemoryForTests();
+  confirmLabels({ user: PERSON, schemaVersion: "1", permissionVersion: "p1" });
+}
+
 beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
-  resetDeviceMemoryForTests();
+  newPage();
   lists.collections = [
     { id: "c1", name: "posts", label: "Posts" },
     { id: "c2", name: "authors", label: "Authors" },
@@ -825,8 +838,8 @@ describe("ContentPanel", () => {
     // client, whose read answers what the server kept. The device holds only
     // the folds it alone kept before the server kept them, which are not
     // the person's any more.
-    resetDeviceMemoryForTests();
-    localStorage.removeItem("nextly:admin:preferences-answered");
+    newPage();
+    localStorage.removeItem(`nextly:admin:preferences-answered:${PERSON}`);
     localStorage.setItem(
       "nextly:admin:content-panel-folds",
       JSON.stringify(["collections"])
@@ -860,7 +873,7 @@ describe("ContentPanel", () => {
 
     // The device keeps the folds the server answered, drawn where the read
     // fails: the control that the copy is there before signing out.
-    resetDeviceMemoryForTests();
+    newPage();
     client = newClient();
     preferencesRead(() => Promise.reject(new Error("offline")));
     const third = await renderPanel();
@@ -869,7 +882,7 @@ describe("ContentPanel", () => {
 
     // Signing out forgets that copy with the person: the next one starts open.
     forgetPerson();
-    resetDeviceMemoryForTests();
+    newPage();
     client = newClient();
     await renderPanel();
     expect(heading("Singles")).toHaveAttribute("aria-expanded", "true");

@@ -18,6 +18,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { MyPreferences } from "@admin/hooks/queries/useMyPreferences";
 import {
+  confirmLabels,
   resetDeviceMemoryForTests,
   type RememberedMenu,
 } from "@admin/lib/device-memory/device-memory";
@@ -29,8 +30,11 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("@admin/lib/api/protectedApi", () => ({ protectedApi: api }));
 
-/** Where the device keeps the server's last answer. */
-const ANSWERED_KEY = "nextly:admin:preferences-answered";
+/** The person each test is signed in as. */
+const PERSON = "user-a";
+
+/** Where the device keeps the server's last answer, for that person. */
+const ANSWERED_KEY = `nextly:admin:preferences-answered:${PERSON}`;
 
 vi.mock("../index", () => ({
   SidebarMenu: ({ children }: { children: React.ReactNode }) => (
@@ -85,6 +89,8 @@ function outline(): string[] {
 beforeEach(() => {
   localStorage.clear();
   resetDeviceMemoryForTests();
+  // Confirmed as signed in, as the page is once the startup request answers.
+  confirmLabels({ user: PERSON, schemaVersion: "1", permissionVersion: "p1" });
   api.get.mockReset();
   api.patch.mockReset();
   api.get.mockReturnValue(new Promise(() => {}));

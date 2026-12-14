@@ -60,17 +60,27 @@ const SERVER: MyPreferences = {
   editorPanel: "open",
 };
 
-/** Where the device keeps the server's last answer. */
-const ANSWERED_KEY = "nextly:admin:preferences-answered";
+/** The person each test is signed in as, unless it says otherwise. */
+const PERSON = "user-a";
 
-/** The answer the device keeps, as stored, or null when none is. */
-function keptOnDevice(): unknown {
-  return JSON.parse(localStorage.getItem(ANSWERED_KEY) ?? "null");
+/** The labels the server's answer gives, for the person named. */
+function labelsFor(user: string) {
+  return { user, schemaVersion: "1", permissionVersion: "p1" };
+}
+
+/** Where the device keeps the server's last answer for `person`. */
+function answeredKey(person = PERSON): string {
+  return `nextly:admin:preferences-answered:${person}`;
+}
+
+/** The answer the device keeps for `person`, as stored, or null when none is. */
+function keptOnDevice(person = PERSON): unknown {
+  return JSON.parse(localStorage.getItem(answeredKey(person)) ?? "null");
 }
 
 /** Keep `answer` on the device, as an earlier page's server answer would. */
-function keepOnDevice(answer: MyPreferences): void {
-  localStorage.setItem(ANSWERED_KEY, JSON.stringify(answer));
+function keepOnDevice(answer: MyPreferences, person = PERSON): void {
+  localStorage.setItem(answeredKey(person), JSON.stringify(answer));
 }
 
 /** A promise settled by the test, for an answer still on its way. */
@@ -135,6 +145,9 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   resetDeviceMemoryForTests();
+  // The page has confirmed who is signed in, as it has once the startup
+  // request is answered: the device keeps the answer under their id.
+  confirmLabels(labelsFor(PERSON));
   api.get.mockResolvedValue(SERVER);
 });
 
@@ -523,11 +536,6 @@ describe("a change", () => {
 });
 
 describe("another person confirmed with no sign-out between", () => {
-  /** The labels the server's answer gives, for the person named. */
-  function labelsFor(user: string) {
-    return { user, schemaVersion: "1", permissionVersion: "p1" };
-  }
-
   /** The first person's answer, kept: no preference at its default. */
   const FIRST: MyPreferences = {
     contentFolds: ["group:shop"],
@@ -542,10 +550,11 @@ describe("another person confirmed with no sign-out between", () => {
     expect(preferencesAnsweredOnDevice()).toEqual(FIRST);
 
     confirmLabels(labelsFor("user-b"));
-    // Fails against a confirm that sweeps only the labelled entries: the
-    // copy carries no labels, and would be drawn for the next person.
+    // Fails against a copy kept under no one's id: it would be drawn for the
+    // next person.
     expect(preferencesAnsweredOnDevice()).toBeUndefined();
-    expect(keptOnDevice()).toBeNull();
+    // The last person's own copy stays theirs, for their next sign-in here.
+    expect(keptOnDevice("user-a")).toEqual(FIRST);
 
     api.get.mockReturnValueOnce(new Promise(() => {}));
     api.patch.mockReturnValueOnce(new Promise(() => {}));
@@ -589,7 +598,9 @@ describe("another person confirmed with no sign-out between", () => {
     // Fails against a confirm that leaves the session as it was: the waiting
     // change would go with the next person's cookies, and change theirs.
     expect(api.patch).toHaveBeenCalledTimes(1);
-    expect(keptOnDevice()).toBeNull();
+    // The answer asked for the last person is kept for neither.
+    expect(keptOnDevice("user-a")).toEqual(SERVER);
+    expect(keptOnDevice("user-b")).toBeNull();
   });
 });
 

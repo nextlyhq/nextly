@@ -20,9 +20,11 @@
  *
  * The frame the admin draws before the server answers (the menu and the
  * outline of a screen) draws from the last answer the server gave on this
- * device, kept with the admin's other interface preferences: written only
- * from the server's answer to the latest change or read, forgotten on
- * signing out, held for the page alone where the site turns remembering off.
+ * device for the person last confirmed here, kept under their own id with
+ * the admin's other interface preferences, so two people taking turns in one
+ * browser each find their own: written only from the server's answer to the
+ * latest change or read, forgotten on signing out, held for the page alone
+ * where the site turns remembering off.
  * The frame never reads the person's preferences itself: a read it sent
  * before the session is known could send a signed-out person elsewhere.
  */
@@ -36,8 +38,8 @@ import { useCallback } from "react";
 import { protectedApi } from "@admin/lib/api/protectedApi";
 import {
   deviceMemorySession,
-  keepHeldPreference,
-  recallHeldPreference,
+  keepPersonalPreference,
+  recallPersonalPreference,
 } from "@admin/lib/device-memory/device-memory";
 
 import type * as Sending from "./my-preferences-sending";
@@ -47,8 +49,12 @@ export const MY_PREFERENCES_PATH = "/me/preferences";
 
 export const MY_PREFERENCES_KEY = ["me", "preferences"] as const;
 
-/** Where the device keeps the server's last answer, for the frame. */
-const ANSWERED_ON_DEVICE_KEY = "nextly:admin:preferences-answered";
+/**
+ * The name the device keeps the server's last answer under, for the frame:
+ * kept under the person's own id, so two people taking turns in one browser
+ * each find their own.
+ */
+const ANSWERED_ON_DEVICE = "nextly:admin:preferences-answered";
 
 /** The signed-in person's preferences, each at its default where unset. */
 export interface MyPreferences {
@@ -100,13 +106,15 @@ export const DEFAULT_PREFERENCES: MyPreferences = {
 };
 
 /**
- * The server's last answer kept on this device, or none: each preference it
- * holds that reads right, the rest at their defaults.
+ * The server's last answer kept on this device for the person last confirmed
+ * here, or none: each preference it holds that reads right, the rest at their
+ * defaults. Where the server then confirms someone else, its answer replaces
+ * what was drawn.
  */
 export function preferencesAnsweredOnDevice(): MyPreferences | undefined {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(recallHeldPreference(ANSWERED_ON_DEVICE_KEY) ?? "null");
+    parsed = JSON.parse(recallPersonalPreference(ANSWERED_ON_DEVICE) ?? "null");
   } catch {
     // A value written by something else, or corrupted: none kept.
     return undefined;
@@ -125,9 +133,9 @@ export function preferencesAnsweredOnDevice(): MyPreferences | undefined {
   };
 }
 
-/** Keep the server's answer on this device, for the next frame drawn. */
+/** Keep the server's answer on this device, for the person's next frame. */
 export function keepAnswer(answer: MyPreferences): void {
-  keepHeldPreference(ANSWERED_ON_DEVICE_KEY, JSON.stringify(answer));
+  keepPersonalPreference(ANSWERED_ON_DEVICE, JSON.stringify(answer));
 }
 
 /** How many changes this page has sent, so only the latest's answer is drawn. */
