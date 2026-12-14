@@ -1,11 +1,24 @@
-import type { AITaskDeclaration } from "@nextlyhq/plugin-sdk";
 import type { Span } from "@opentelemetry/api";
-import type { AIProviderRunRequest, AIRunUsage } from "nextly/ai-contract";
+import type {
+  AIModelRole,
+  AIProviderRunRequest,
+  AIProviderTaskDeclaration,
+  AIRunUsage,
+  AITaskJsonSchema,
+} from "nextly/ai-contract";
 
 import type { ResolvedRole, RoleModelTarget } from "../roles/resolve";
 
-/** A task as the pipeline runs it: what its owner declared, and the owner. */
-export type PipelineTask = AITaskDeclaration & { readonly owner: string };
+/**
+ * A task as the pipeline runs it: the declaration core hands over with the
+ * run (instructions, shapes as JSON Schema, fields read, where the result
+ * goes), with the task's owner, name and role.
+ */
+export type PipelineTask = AIProviderTaskDeclaration & {
+  readonly owner: string;
+  readonly name: string;
+  readonly role: AIModelRole;
+};
 
 /** One run as every step sees it: what core admitted, the task, and the role's model. */
 export interface PipelineRun {
@@ -50,11 +63,18 @@ export interface ModelRequest {
   readonly instructions: string;
   /** The data part: the site's content, marked as data and nothing else. */
   readonly data: string;
+  /**
+   * The answer's shape as JSON Schema, sent as the request's structured
+   * output where the task asks for it; otherwise the shape is told in the
+   * instruction part alone.
+   */
+  readonly shape?: AITaskJsonSchema;
 }
 
 /** The model's answer, before it is checked. */
 export interface ModelAnswer {
-  readonly text: string;
+  /** The answer read as JSON where it is JSON, otherwise its text. */
+  readonly answer: unknown;
   /** What it used; the model named is the one that answered. */
   readonly usage: AIRunUsage;
   readonly answeredBy: RoleModelTarget;

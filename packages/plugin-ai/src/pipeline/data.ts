@@ -17,7 +17,7 @@ export async function gatherData(
   const input = withoutSecrets(run.request.input, "input");
   const leftOut = [...input.leftOut];
   const target = run.request.target;
-  const reads = run.task.reads ?? [];
+  const reads = run.task.reads;
   if (target === null || target.id === undefined || reads.length === 0) {
     return { content: { input: input.value }, leftOut };
   }

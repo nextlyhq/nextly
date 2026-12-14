@@ -210,23 +210,26 @@ export function directRunner(runtime: AIRuntime): AIRunner {
   };
 }
 
-/** The refusal a task's run or stream gets until the run pipeline is in place. */
+/**
+ * The refusal a task's run or stream gets where the run pipeline doesn't
+ * take it: a stream, which the pipeline doesn't run yet, or any run of a
+ * runtime given this runner alone.
+ */
 function pipelineMissing(request: AIProviderRunRequest): NextlyError {
   const task = `${request.task.owner}/${request.task.name}`;
   return NextlyError.serviceUnavailable({
     publicMessage:
-      "AI tasks can't run yet: this version of @nextlyhq/plugin-ai has no task pipeline.",
-    logMessage: `@nextlyhq/plugin-ai: the task "${task}" was refused, since no run pipeline is in place to give the model its instructions and handle its result.`,
+      "This AI task can't be run this way yet: this version of @nextlyhq/plugin-ai runs a task for its whole answer, and doesn't stream its text.",
+    logMessage: `@nextlyhq/plugin-ai: the task "${task}" was refused, since no run pipeline takes it to give the model its instructions and handle its result.`,
     logContext: { reason: "ai-task-pipeline-missing", task },
   });
 }
 
 /**
- * The runner the package starts with. A declared task needs its instructions,
- * abilities and result handling, which the run pipeline supplies through
- * `useRunner`; until it does, a task's run or stream is refused, naming the
- * missing pipeline, and no model is asked. Embedding runs no task, so it goes
- * straight to the embedding role's model.
+ * A runner that refuses every task, naming the missing pipeline, and asks no
+ * model: what the run pipeline answers a stream with, since it runs a task
+ * for its whole answer only. Embedding runs no task, so it goes straight to
+ * the embedding role's model.
  */
 export function pipelinePendingRunner(runtime: AIRuntime): AIRunner {
   return {

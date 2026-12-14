@@ -1,20 +1,18 @@
-import { AI_PLUGIN_NAME } from "../../name";
 import type { RunRecord } from "../types";
 
 import type { StepDeps } from "./deps";
 
 /**
- * The usage step: the run's record, however it ended. Core emits the run's
- * usage event itself once the pipeline hands back; the ledger row is kept
- * here. Until the ledger is in place, a run that left fields out notes how
- * many in the site's log, by count and never by value, so what wasn't sent is
- * on record.
+ * The usage step: the run's record, however it ended, for the ledger row
+ * kept here. Core already emits the run's usage event once the pipeline
+ * hands back, carrying what the run used and how many fields it left out
+ * (`fieldsLeftOut`), so until the ledger is in place there is nothing more
+ * to record. The pipeline's record says `answered` for a run whose answer
+ * core then refuses: the event's result is the run's own.
  */
-export function recordUsage(record: RunRecord, deps: StepDeps): Promise<void> {
-  if (record.leftOutFields > 0) {
-    deps.site.logger.info(
-      `${AI_PLUGIN_NAME}: the run of "${record.task.owner}/${record.task.name}" left ${record.leftOutFields} field(s) out of its request, as the site never sends them.`
-    );
-  }
+export function recordUsage(
+  _record: RunRecord,
+  _deps: StepDeps
+): Promise<void> {
   return Promise.resolve();
 }

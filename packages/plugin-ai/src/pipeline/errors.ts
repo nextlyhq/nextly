@@ -8,6 +8,7 @@ import type { AIModelRole } from "nextly/ai-contract";
  * and a script or a person can look it up in one place.
  */
 export const AI_RUN_CODES = [
+  "AI_TASK_NOT_DESCRIBED",
   "AI_RESULT_TARGET_UNAVAILABLE",
   "AI_PROVIDER_REFUSED",
   "AI_PROVIDER_TIMED_OUT",
@@ -23,6 +24,7 @@ type AIRunCode = (typeof AI_RUN_CODES)[number];
  * the task asks yet.
  */
 const STATUS: Record<AIRunCode, number> = {
+  AI_TASK_NOT_DESCRIBED: 503,
   AI_RESULT_TARGET_UNAVAILABLE: 503,
   AI_PROVIDER_REFUSED: 502,
   AI_PROVIDER_TIMED_OUT: 504,
@@ -109,6 +111,19 @@ export function providerFailed(
     "AI_PROVIDER_FAILED",
     `The AI provider "${call.provider}" failed to answer the "${call.role}" role's request${status === null ? "" : ` (status ${status})`}, ${tries(attempts)}. Nothing was written.`,
     { ...call, status, attempts }
+  );
+}
+
+/**
+ * Core handed the run no description of its task (its instructions, shapes
+ * and fields): a Nextly older than this package. Nothing can be sent without
+ * them, so nothing is.
+ */
+export function taskNotDescribed(task: string): NextlyError {
+  return aiRunError(
+    "AI_TASK_NOT_DESCRIBED",
+    `The AI task "${task}" can't run: this version of Nextly doesn't describe its AI tasks to @nextlyhq/plugin-ai. Upgrade Nextly and @nextlyhq/plugin-ai together. Nothing was sent to a model.`,
+    { task }
   );
 }
 

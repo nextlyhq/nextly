@@ -70,7 +70,6 @@ describe("the call's deadline", () => {
     const started = Date.now();
     const failed = rejection(
       pipelineRunner(runtimeOver(routed, { fallback: true }), {
-        declaration: () => TASK,
         site: siteWith({ "posts/p1": POST }),
         tracer: noTracer,
       }).run(requestFor(TASK))
@@ -97,7 +96,6 @@ describe("the call's deadline", () => {
     const started = Date.now();
     const failed = rejection(
       pipelineRunner(runtimeOver(fetch), {
-        declaration: () => TASK,
         site: siteWith({ "posts/p1": POST }),
         tracer: noTracer,
         limits: { perAttemptMs: 60_000, runMs: 70_000 },

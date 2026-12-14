@@ -587,6 +587,13 @@ exports[`each code, as a command ends with it > AI_RESULT_TARGET_UNAVAILABLE 1`]
   Docs: https://nextlyhq.com/docs/cli/errors/ai-result-target-unavailable  (AI_RESULT_TARGET_UNAVAILABLE)"
 `;
 
+exports[`each code, as a command ends with it > AI_TASK_NOT_DESCRIBED 1`] = `
+"✗ The AI task "@acme/seo/meta-description" can't run: this version of Nextly doesn't describe its AI tasks to @nextlyhq/plugin-ai. Upgrade Nextly and @nextlyhq/plugin-ai together. Nothing was sent to a model.
+  Why:  Nextly describes each AI task to the AI package with every run, and the package builds the model's request from that description. A Nextly older than the package sends none, and a request can't be built without it.
+  Next: Upgrade Nextly and @nextlyhq/plugin-ai together to the same version, then run the task again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-task-not-described  (AI_TASK_NOT_DESCRIBED)"
+`;
+
 exports[`each code, as a command ends with it > APPROVALS_NOT_AVAILABLE 1`] = `
 "✗ \`nextly media orphans\` can't run through a saved site's command door yet: whether a critical run there may go ahead is for approval rules this version of Nextly does not have. Nothing was changed.
   Why:  Whether a run goes ahead, waits for a person's approval or is refused is decided by the approval rules, never by the operation; until they exist for this door, only what they already settle runs there.

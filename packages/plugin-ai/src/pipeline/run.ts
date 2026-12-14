@@ -1,10 +1,26 @@
 import { NextlyError } from "@nextlyhq/plugin-sdk";
 import type { Tracer } from "@opentelemetry/api";
-import type { AIProviderRunOutcome, AIRunUsage } from "nextly/ai-contract";
+import {
+  AI_FIELDS_LEFT_OUT_MAX,
+  type AIProviderRunOutcome,
+  type AIRunUsage,
+} from "nextly/ai-contract";
 
-import { answerOf } from "./answer";
 import { endRunSpan, startRunSpan } from "./spans";
 import type { PipelineRun, PipelineSteps, RunEnd, RunRecord } from "./types";
+
+/**
+ * The usage core is handed, with how many fields the run left out of its
+ * request: core's usage event then carries the count as the run's record,
+ * never which fields or what they held. Capped at the most core reads, which
+ * no real request comes near.
+ */
+function withLeftOut(usage: AIRunUsage, leftOut: number): AIRunUsage {
+  return {
+    ...usage,
+    fieldsLeftOut: Math.min(leftOut, AI_FIELDS_LEFT_OUT_MAX),
+  };
+}
 
 /** The code a failed run's record and span carry: its error's own, when it has one. */
 function codeOf(error: unknown): string {
@@ -100,18 +116,18 @@ export async function runPipeline(
     if (cached !== undefined) {
       const output = await steps.result(run, cached);
       await record("cached", null);
-      return { output, usage };
+      return { output, usage: withLeftOut(usage, leftOutFields) };
     }
 
     const request = steps.request(run, prepared);
     const answer = await steps.call(run, request, span);
     usage = answer.usage;
     provider = answer.answeredBy.provider;
-    const handed = { answer: answerOf(answer.text) };
+    const handed = { answer: answer.answer };
     await steps.cacheKeep(run, prepared, handed, answer);
     const output = await steps.result(run, handed);
     await record("answered", null);
-    return { output, usage };
+    return { output, usage: withLeftOut(usage, leftOutFields) };
   } catch (error) {
     if (!recorded) {
       await record(admitted ? "failed" : "refused", codeOf(error), true);

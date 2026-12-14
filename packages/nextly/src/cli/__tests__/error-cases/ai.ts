@@ -24,6 +24,11 @@ function runError(code: string, publicMessage: string): NextlyError {
 }
 
 export const AI_CASES = {
+  AI_TASK_NOT_DESCRIBED: () =>
+    runError(
+      "AI_TASK_NOT_DESCRIBED",
+      `The AI task "${TASK}" can't run: this version of Nextly doesn't describe its AI tasks to @nextlyhq/plugin-ai. Upgrade Nextly and @nextlyhq/plugin-ai together. Nothing was sent to a model.`
+    ),
   AI_RESULT_TARGET_UNAVAILABLE: () =>
     runError(
       "AI_RESULT_TARGET_UNAVAILABLE",

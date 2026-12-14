@@ -6,7 +6,6 @@
 import { secret } from "@nextlyhq/plugin-sdk";
 import { INVALID_SPAN_CONTEXT, trace, type Tracer } from "@opentelemetry/api";
 import type { AIProviderRunRequest, AITaskRef } from "nextly/ai-contract";
-import { z } from "zod";
 
 import { resolveOptions } from "../../options";
 import { pipelinePendingRunner } from "../../provider";
@@ -76,15 +75,19 @@ export function transport(
  */
 export function runtimeOver(
   fetch: FetchFunction,
-  options: { fallback?: boolean } = {}
+  options: { fallback?: boolean; openai?: boolean } = {}
 ): AIRuntime {
   const resolved = resolveOptions({
     providers: [
-      {
-        kind: "openai-compatible",
-        id: "box",
-        baseURL: "https://models.example.com/v1",
-      },
+      // `box` speaks OpenAI's API at an address of its own, or, with
+      // `openai`, is OpenAI itself, which takes a JSON Schema for an answer.
+      options.openai === true
+        ? { kind: "openai", id: "box" }
+        : {
+            kind: "openai-compatible",
+            id: "box",
+            baseURL: "https://models.example.com/v1",
+          },
       {
         kind: "openai-compatible",
         id: "spare",
@@ -121,31 +124,46 @@ export function altTextTask(
     owner: "@test/media",
     name: "alt-text",
     version: 2,
-    title: "Alt text",
-    description: "Describes an image.",
-    input: z.object({ image: z.string() }),
-    output: z.object({ alt: z.string() }),
+    // The shapes as core describes them to the provider, in JSON Schema.
+    input: {
+      type: "object",
+      properties: { image: { type: "string" } },
+      required: ["image"],
+    },
+    output: {
+      type: "object",
+      properties: { alt: { type: "string" } },
+      required: ["alt"],
+      additionalProperties: false,
+    },
     role: "fast",
     instructions: "Describe the image in one sentence.",
     reads: ["title", "body"],
     resultGoesTo: "caller",
+    cacheable: false,
+    abilities: { structuredOutput: false, imageInput: false },
     ...overrides,
   };
 }
 
-/** What core hands over for one admitted run of `task` on `posts/p1`. */
+/**
+ * What core hands over for one admitted run of `task` on `posts/p1`: the
+ * task's ref and its declaration, as core describes the task to a provider.
+ */
 export function requestFor(
   task: PipelineTask,
   input: unknown = { image: "red-bicycle.jpg" }
 ): AIProviderRunRequest {
+  const { owner, name, role, ...declaration } = task;
   const ref: AITaskRef = {
-    owner: task.owner,
-    name: task.name,
-    role: task.role,
+    owner,
+    name,
+    role,
     writesToTarget: task.resultGoesTo !== "caller",
   };
   return {
     task: ref,
+    declaration,
     input,
     target: { collection: "posts", id: "p1" },
     personId: "person-1",
@@ -158,26 +176,16 @@ export function siteWith(
   entries: Record<string, Record<string, unknown>>,
   neverSend: readonly NeverSendField[] = [],
   passwordFields: Record<string, readonly string[]> = {}
-): PipelineSite & { reads: string[]; logged: string[] } {
+): PipelineSite & { reads: string[] } {
   const reads: string[] = [];
-  const logged: string[] = [];
   return {
     reads,
-    logged,
     readEntry: (collection, id) => {
       reads.push(`${collection}/${id}`);
       return Promise.resolve(entries[`${collection}/${id}`] ?? null);
     },
     neverSend: () => Promise.resolve(neverSend),
     passwordFields: collection => new Set(passwordFields[collection] ?? []),
-    logger: {
-      info: message => {
-        logged.push(message);
-      },
-      warn: message => {
-        logged.push(message);
-      },
-    },
   };
 }
 

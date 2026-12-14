@@ -6,11 +6,12 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { pipelineSteps } from "../runner";
+import { pipelineRunner, pipelineSteps } from "../runner";
 import type { PipelineRun } from "../types";
 
 import {
   altTextTask,
+  completion,
   noTracer,
   requestFor,
   runtimeOver,
@@ -41,7 +42,6 @@ async function gathered(
     accounts: ["pin"],
   });
   const steps = pipelineSteps(runtimeOver(transport(() => Promise.reject())), {
-    declaration: () => task,
     site,
     tracer: noTracer,
   });
@@ -127,5 +127,28 @@ describe("the content a run gathers", () => {
     const { data, site } = await gathered("posts", [], { title: "x" });
     expect(data.content).toEqual({ input: { image: "x.jpg" } });
     expect(site.reads).toEqual([]);
+  });
+});
+
+describe("the count of fields left out", () => {
+  it("is on the usage the run hands back to core, as a count and nothing else", async () => {
+    const task = altTextTask({ reads: ["title", "password", "apiKey"] });
+    const fetch = transport(() =>
+      Promise.resolve(completion('{"alt":"A red bicycle."}'))
+    );
+    const outcome = await pipelineRunner(runtimeOver(fetch), {
+      site: siteWith({
+        "posts/p1": {
+          title: "Spring ride",
+          password: "hunter2-password",
+          apiKey: "sk-live-api-key",
+        },
+      }),
+      tracer: noTracer,
+    }).run(requestFor(task, { image: "x.jpg", accessKey: "sk-live-api-key" }));
+
+    expect(outcome.usage).toMatchObject({ fieldsLeftOut: 3 });
+    expect(JSON.stringify(outcome.usage)).not.toContain("password");
+    expect(JSON.stringify(fetch.bodies)).not.toContain("hunter2-password");
   });
 });

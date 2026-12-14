@@ -1,9 +1,18 @@
 import { NextlyError } from "@nextlyhq/plugin-sdk";
 import type { Span, Tracer } from "@opentelemetry/api";
-import { APICallError, generateText, RetryError } from "ai";
+import {
+  APICallError,
+  generateText,
+  jsonSchema,
+  NoObjectGeneratedError,
+  Output,
+  RetryError,
+  type JSONSchema7,
+} from "ai";
 
 import type { AIRuntime, RoleTarget } from "../runtime";
 
+import { answerOf } from "./answer";
 import {
   providerFailed,
   providerRefused,
@@ -147,6 +156,23 @@ function attemptsFailed(
   });
 }
 
+/**
+ * The structured-output part of a request that has one: the shape core
+ * describes as JSON Schema, with no validator of its own, so the SDK only
+ * reads the answer as JSON and core's check of the task's shape is the one
+ * that judges it. A copy, since core hands the schema over frozen and a
+ * provider may adjust what it sends.
+ */
+function structuredOutput(request: ModelRequest) {
+  return request.shape === undefined
+    ? {}
+    : {
+        output: Output.object({
+          schema: jsonSchema(structuredClone(request.shape) as JSONSchema7),
+        }),
+      };
+}
+
 /** The call's deadline, and the last provider failure, shared by the role's providers. */
 interface CallClock {
   readonly deadline: number;
@@ -154,13 +180,75 @@ interface CallClock {
   last?: NextlyError;
 }
 
+/** What one try came back with: the answer read and what it used. */
+interface Answered {
+  readonly answer: unknown;
+  readonly usage: { inputTokens?: number; outputTokens?: number };
+}
+
 /**
- * One provider asked up to `1 + retries` times, each try stopped at its time
- * limit (the smaller of its own and what is left of the deadline) by a
- * signal of its own and given a span inside the run's. The AI SDK's own
- * retries are off, so these are the only ones, and the role's fallback,
- * which comes after them, is the only other provider asked. No try starts
- * with less than the minimum left: the run ends with the failure it has.
+ * One try at `target`, stopped at `limitMs` by a signal of its own and given
+ * a span inside the run's. Settles with the answer, or with how it failed;
+ * an error that isn't the provider failing (a key missing or unreadable) is
+ * thrown as it is.
+ */
+async function oneTry(
+  target: RoleTarget,
+  request: ModelRequest,
+  limitMs: number,
+  callSpan: Span
+): Promise<{ answered: Answered } | { failure: Failure }> {
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () => controller.abort(new DOMException(TIMED_OUT, "TimeoutError")),
+    limitMs
+  );
+  try {
+    const result = await generateText({
+      model: target.source.languageModel(target.model),
+      instructions: request.instructions,
+      messages: [{ role: "user", content: request.data }],
+      maxRetries: 0,
+      abortSignal: controller.signal,
+      ...structuredOutput(request),
+    });
+    endCallSpan(callSpan, "answered");
+    return {
+      answered: {
+        answer:
+          request.shape === undefined ? answerOf(result.text) : result.output,
+        usage: result.usage,
+      },
+    };
+  } catch (error) {
+    // A structured answer the SDK couldn't read as JSON is still an answer,
+    // and what it cost is known: it goes back as text for core's check to
+    // refuse, with its usage, rather than as a provider failure.
+    if (NoObjectGeneratedError.isInstance(error)) {
+      endCallSpan(callSpan, "answered");
+      return {
+        answered: {
+          answer: answerOf(error.text ?? ""),
+          usage: error.usage ?? {},
+        },
+      };
+    }
+    const failure = failureOf(error, controller.signal.aborted);
+    endCallSpan(callSpan, failure?.outcome ?? "failed");
+    if (failure === undefined) throw error;
+    return { failure };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * One provider asked up to `1 + retries` times, each try's limit the smaller
+ * of its own and what is left of the deadline. The AI SDK's own retries are
+ * off, so these are the only ones, and the role's fallback, which comes after
+ * them, is the only other provider asked. No try starts with less than the
+ * minimum left: the run ends with the failure it has, the last provider's
+ * when this is the fallback.
  */
 async function tries(
   target: RoleTarget,
@@ -169,59 +257,42 @@ async function tries(
   clock: CallClock,
   tracer: Tracer,
   span: Span
-) {
+): Promise<Answered> {
   const left = () => clock.deadline - Date.now();
-  if (left() < limits.minAttemptMs) {
-    throw (
-      clock.last ??
-      attemptsFailed(
-        target,
-        { outcome: "timed-out", retry: false, status: null, keyRefused: false },
-        0
+  if (left() < limits.minAttemptMs) throw clock.last ?? outOfTime(target);
+  for (let attempt = 1; ; attempt += 1) {
+    const outcome = await oneTry(
+      target,
+      request,
+      Math.min(limits.perAttemptMs, left()),
+      startCallSpan(
+        tracer,
+        span,
+        { provider: target.providerId, model: target.model },
+        attempt
       )
     );
-  }
-  for (let attempt = 1; ; attempt += 1) {
-    const callSpan = startCallSpan(
-      tracer,
-      span,
-      { provider: target.providerId, model: target.model },
-      attempt
-    );
-    const controller = new AbortController();
-    const timer = setTimeout(
-      () => controller.abort(new DOMException(TIMED_OUT, "TimeoutError")),
-      Math.min(limits.perAttemptMs, left())
-    );
-    let failure: Failure | undefined;
-    try {
-      const result = await generateText({
-        model: target.source.languageModel(target.model),
-        instructions: request.instructions,
-        messages: [{ role: "user", content: request.data }],
-        maxRetries: 0,
-        abortSignal: controller.signal,
-      });
-      endCallSpan(callSpan, "answered");
-      return result;
-    } catch (error) {
-      failure = failureOf(error, controller.signal.aborted);
-      endCallSpan(callSpan, failure?.outcome ?? "failed");
-      if (failure === undefined) throw error;
-    } finally {
-      clearTimeout(timer);
-    }
+    if ("answered" in outcome) return outcome.answered;
     const wait = limits.retryWaitMs * 2 ** (attempt - 1);
     if (
-      !failure.retry ||
+      !outcome.failure.retry ||
       attempt > limits.retries ||
       left() - wait < limits.minAttemptMs
     ) {
-      clock.last = attemptsFailed(target, failure, attempt);
+      clock.last = attemptsFailed(target, outcome.failure, attempt);
       throw clock.last;
     }
     await new Promise(resolve => setTimeout(resolve, wait));
   }
+}
+
+/** The failure of a provider the deadline left no time to ask at all. */
+function outOfTime(target: RoleTarget): NextlyError {
+  return attemptsFailed(
+    target,
+    { outcome: "timed-out", retry: false, status: null, keyRefused: false },
+    0
+  );
 }
 
 /** The run's failure as people read it, from the last provider's failure. */
@@ -272,7 +343,7 @@ export async function callModel(
       tries(target, request, limits, clock, tracer, span)
     );
     return {
-      text: result.text,
+      answer: result.answer,
       usage: {
         model: answeredBy.model,
         tokensIn: result.usage.inputTokens ?? 0,

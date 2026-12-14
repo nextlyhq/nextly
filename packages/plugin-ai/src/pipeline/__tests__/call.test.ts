@@ -37,7 +37,6 @@ function runOver(
   const handed: unknown[] = [];
   const records: RunRecord[] = [];
   const run = pipelineRunner(runtimeOver(fetch, options), {
-    declaration: () => TASK,
     site: siteWith({ "posts/p1": POST }),
     tracer: noTracer,
     limits: { perAttemptMs: LIMIT_MS, retryWaitMs: 0 },

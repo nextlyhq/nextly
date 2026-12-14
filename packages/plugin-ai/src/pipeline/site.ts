@@ -9,9 +9,9 @@ import { createNeverSendStore } from "./never-send-store";
 
 /**
  * What a run reads from the site it runs in: the entry its target names, the
- * owner's never-send list, which fields the code declares as passwords, and
- * where it notes what it did. Read through the plugin's own context, so a
- * run reads content as the person it runs for.
+ * owner's never-send list, and which fields the code declares as passwords.
+ * Read through the plugin's own context, so a run reads content as the
+ * person it runs for.
  */
 export interface PipelineSite {
   /** The entry's stored fields, read as `personId`; null when there is none. */
@@ -22,10 +22,6 @@ export interface PipelineSite {
   ): Promise<Record<string, unknown> | null>;
   neverSend(): Promise<readonly NeverSendField[]>;
   passwordFields(collection: string): ReadonlySet<string>;
-  readonly logger: {
-    info(message: string): void;
-    warn(message: string): void;
-  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -109,9 +105,5 @@ export function siteOf(ctx: PluginContext): PipelineSite {
     },
     neverSend: () => store.read(),
     passwordFields: collection => passwordFieldsOf(ctx, collection),
-    logger: {
-      info: message => ctx.logger.info(message),
-      warn: message => ctx.logger.warn(message),
-    },
   };
 }

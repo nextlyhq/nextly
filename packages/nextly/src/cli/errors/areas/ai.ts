@@ -1,8 +1,8 @@
 /**
- * Codes for an AI task's run that ended without a result: the provider
- * refused it, took too long, couldn't be reached or failed, the model's
- * answer wasn't in the task's shape, or the task keeps its result somewhere
- * the site can't write yet.
+ * Codes for an AI task's run that ended without a result: the task came
+ * without its description, the provider refused it, took too long, couldn't
+ * be reached or failed, the model's answer wasn't in the task's shape, or
+ * the task keeps its result somewhere the site can't write yet.
  *
  * The AI package's run pipeline throws each as a `NextlyError` under the
  * same code, so a run started from the admin, an agent or the command line
@@ -39,6 +39,15 @@ function from(code: string, why: string, next: string, reason?: string) {
 }
 
 export const AI_CODES = defineCodes({
+  AI_TASK_NOT_DESCRIBED: {
+    cause:
+      "The AI package was handed a run without its task's description (instructions, shapes and fields), which a Nextly older than the package doesn't give, so nothing was sent to a model.",
+    from: from(
+      "AI_TASK_NOT_DESCRIBED",
+      "Nextly describes each AI task to the AI package with every run, and the package builds the model's request from that description. A Nextly older than the package sends none, and a request can't be built without it.",
+      "Upgrade Nextly and @nextlyhq/plugin-ai together to the same version, then run the task again."
+    ),
+  },
   AI_RESULT_TARGET_UNAVAILABLE: {
     cause:
       "An AI task keeps its result as a suggestion or a draft, which this version of the AI package can't write yet, so nothing was sent to a model and nothing was written.",

@@ -29,7 +29,6 @@ function runOver(
   siteInstructions: readonly string[] = []
 ) {
   return pipelineRunner(runtimeOver(fetch), {
-    declaration: () => TASK,
     site: siteWith({ "posts/p1": POST }),
     tracer: noTracer,
     steps: { instructions: () => Promise.resolve(siteInstructions) },

@@ -7,7 +7,6 @@
  */
 import { NextlyError } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it } from "vitest";
-import { z } from "zod";
 
 import { runPipeline } from "../run";
 import type {
@@ -17,33 +16,13 @@ import type {
   RunRecord,
 } from "../types";
 
-import { noTracer } from "./fixtures";
+import { altTextTask, noTracer, requestFor } from "./fixtures";
+
+const TASK = altTextTask({ version: 3 });
 
 const RUN: PipelineRun = {
-  request: {
-    task: {
-      owner: "@test/media",
-      name: "alt-text",
-      role: "fast",
-      writesToTarget: false,
-    },
-    input: { image: "red-bicycle.jpg" },
-    target: null,
-    personId: "person-1",
-    agent: null,
-  },
-  task: {
-    owner: "@test/media",
-    name: "alt-text",
-    version: 3,
-    title: "Alt text",
-    description: "Describes an image.",
-    input: z.object({ image: z.string() }),
-    output: z.object({ alt: z.string() }),
-    role: "fast",
-    instructions: "Describe the image.",
-    resultGoesTo: "caller",
-  },
+  request: { ...requestFor(TASK), target: null },
+  task: TASK,
   role: {
     role: "fast",
     provider: "box",
@@ -79,7 +58,7 @@ function recording(overrides: Partial<PipelineSteps> = {}): {
     request: () => ({ instructions: "i", data: "d" }),
     call: () =>
       Promise.resolve({
-        text: '{"alt":"A red bicycle."}',
+        answer: { alt: "A red bicycle." },
         usage: {
           model: "m1",
           tokensIn: 11,
@@ -129,6 +108,7 @@ describe("the order a run takes its steps in", () => {
         tokensIn: 11,
         tokensOut: 7,
         estimatedCostMicroUsd: null,
+        fieldsLeftOut: 0,
       },
     });
     expect(records).toMatchObject([

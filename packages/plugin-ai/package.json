@@ -38,7 +38,8 @@
         "generativelanguage.googleapis.com",
         "api.mistral.ai",
         "ai-gateway.vercel.sh"
-      ]
+      ],
+      "timeoutSeconds": 75
     },
     "tables": [
       "settings",

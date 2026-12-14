@@ -1,12 +1,12 @@
-import { NextlyError } from "@nextlyhq/plugin-sdk";
 import type { Tracer } from "@opentelemetry/api";
-import type { AITaskRef } from "nextly/ai-contract";
+import type { AIProviderRunRequest } from "nextly/ai-contract";
 
 import { pipelinePendingRunner } from "../provider";
 import type { AIRunner, AIRuntime } from "../runtime";
 
 import { CALL_LIMITS, callModel, type CallLimits } from "./call";
 import { gatherData } from "./data";
+import { taskNotDescribed } from "./errors";
 import { buildRequest } from "./request";
 import { runPipeline } from "./run";
 import type { PipelineSite } from "./site";
@@ -21,8 +21,6 @@ import type { PipelineSteps, PipelineTask } from "./types";
 
 /** What the pipeline runs with besides the package's runtime. */
 export interface PipelineSources {
-  /** A task's declaration as its owner registered it; undefined when it can't be read. */
-  declaration(task: AITaskRef): PipelineTask | undefined;
   /** The site runs read from. */
   readonly site: PipelineSite;
   /** The tracer spans go to; the site's own when not given. */
@@ -64,10 +62,25 @@ export function pipelineSteps(
 }
 
 /**
- * The runner every task's run goes through: the pipeline, with the task's
- * declaration and its role's model. Streaming a task's text isn't run
- * through it yet and stays refused; embedding runs no task, so it goes
- * straight to the embedding role's model as before.
+ * The task a run is for, from what core handed over: the declaration it made
+ * of the task when the task was registered, with the task's owner, name and
+ * role. A run without one comes from a Nextly too old to describe its tasks,
+ * and nothing can be sent without the task's instructions and shapes, so it
+ * is refused before anything is read or sent.
+ */
+function taskOf(request: AIProviderRunRequest): PipelineTask {
+  const { owner, name, role } = request.task;
+  if (request.declaration === undefined) {
+    throw taskNotDescribed(`${owner}/${name}`);
+  }
+  return { ...request.declaration, owner, name, role };
+}
+
+/**
+ * The runner every task's run goes through: the pipeline, with the task core
+ * described and its role's model. Streaming a task's text isn't run through
+ * it yet and stays refused; embedding runs no task, so it goes straight to
+ * the embedding role's model as before.
  */
 export function pipelineRunner(
   runtime: AIRuntime,
@@ -76,18 +89,7 @@ export function pipelineRunner(
   const pending = pipelinePendingRunner(runtime);
   return {
     run: async request => {
-      const task = sources.declaration(request.task);
-      // Core admitted the run from the same registered declaration, so this
-      // holds; checked because a run with the wrong instructions or shape
-      // must never go ahead.
-      if (task === undefined || task.role !== request.task.role) {
-        throw NextlyError.internal({
-          logContext: {
-            reason: "ai-task-declaration-unreadable",
-            task: `${request.task.owner}/${request.task.name}`,
-          },
-        });
-      }
+      const task = taskOf(request);
       const role = await runtime.role(task.role);
       return runPipeline(
         { request, task, role },
