@@ -27,4 +27,37 @@ describe("entityAfterUpdate", () => {
     const after = entityAfterUpdate(previous, { icon: "Store" }, []);
     expect(after.admin).toMatchObject({ group: "Shop", icon: "Store" });
   });
+
+  it("writes a saved group as `group` and drops the old `sidebarGroup`", () => {
+    const legacy = {
+      slug: "products",
+      fields: [],
+      admin: { sidebarGroup: "shop", icon: "Package" },
+    } as unknown as UiSchemaEntity;
+    const after = entityAfterUpdate(legacy, { group: "Shop" }, []);
+    expect(after.admin).toMatchObject({ group: "Shop", icon: "Package" });
+    expect(after.admin).not.toHaveProperty("sidebarGroup");
+  });
+
+  it("saves an empty group as no group, under the default heading", () => {
+    const legacy = {
+      slug: "products",
+      fields: [],
+      admin: { group: "Shop", sidebarGroup: "shop", icon: "Package" },
+    } as unknown as UiSchemaEntity;
+    const after = entityAfterUpdate(legacy, { group: "  " }, []);
+    expect(after.admin).not.toHaveProperty("group");
+    expect(after.admin).not.toHaveProperty("sidebarGroup");
+    expect(after.admin).toMatchObject({ icon: "Package" });
+  });
+
+  it("keeps an old `sidebarGroup` when the update does not name a group", () => {
+    const legacy = {
+      slug: "products",
+      fields: [],
+      admin: { sidebarGroup: "shop", icon: "Package" },
+    } as unknown as UiSchemaEntity;
+    const after = entityAfterUpdate(legacy, { icon: "Store" }, []);
+    expect(after.admin).toMatchObject({ sidebarGroup: "shop", icon: "Store" });
+  });
 });

@@ -52,8 +52,15 @@ export function entityAfterUpdate(
   ] as const) {
     if (update[key] !== undefined) admin[key] = update[key];
   }
-  // The Content menu group is shown as written: only surrounding spaces go.
-  if (update.group !== undefined) admin.group = update.group.trim();
+  // The Content menu group is shown as written: only surrounding spaces go. A
+  // saved group replaces the older `sidebarGroup`, which is only read as an
+  // alias, and an empty one is no group: the default heading.
+  if (update.group !== undefined) {
+    const group = update.group.trim();
+    if (group === "") delete admin.group;
+    else admin.group = group;
+    delete admin.sidebarGroup;
+  }
   const named: Record<string, unknown> = {};
   for (const key of [
     "description",

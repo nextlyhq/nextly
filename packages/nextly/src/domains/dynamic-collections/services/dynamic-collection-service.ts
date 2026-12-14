@@ -1438,8 +1438,15 @@ export class DynamicCollectionService extends BaseService {
       };
 
       if (updates.icon !== undefined) nextAdmin.icon = updates.icon;
-      // Kept as written but for surrounding spaces: it is the shown name.
-      if (updates.group !== undefined) nextAdmin.group = updates.group?.trim();
+      // Kept as written but for surrounding spaces: it is the shown name. A
+      // saved group replaces the older `sidebarGroup`, and an empty one is no
+      // group, as the definition the save writes records it.
+      if (updates.group !== undefined) {
+        const group = updates.group?.trim() ?? "";
+        if (group === "") delete nextAdmin.group;
+        else nextAdmin.group = group;
+        delete nextAdmin.sidebarGroup;
+      }
       if (updates.useAsTitle !== undefined)
         nextAdmin.useAsTitle = updates.useAsTitle;
       if (updates.hidden !== undefined) nextAdmin.hidden = updates.hidden;

@@ -76,4 +76,48 @@ describe("the Content menu group a stored collection keeps", () => {
 
     expect(update.metadataUpdates.admin?.group).toBe("Online Shop");
   });
+
+  /** An update of a stored collection whose admin block is `admin`. */
+  async function updateFrom(
+    admin: Record<string, unknown>,
+    group: string
+  ): Promise<Record<string, unknown> | undefined> {
+    const updating = service();
+    Reflect.set(updating, "registryService", {
+      getCollection: async () => ({
+        slug: "products",
+        tableName: "dc_products",
+        labels: { singular: "Product", plural: "Products" },
+        fields: FIELDS,
+        admin,
+        status: false,
+        localized: false,
+      }),
+    });
+    const update = (await updating.generateCollectionUpdate("products", {
+      group,
+    })) as unknown as {
+      metadataUpdates: { admin?: Record<string, unknown> };
+    };
+    return update.metadataUpdates.admin;
+  }
+
+  it("stores a saved group as `group` and drops the old `sidebarGroup`", async () => {
+    const admin = await updateFrom(
+      { sidebarGroup: "shop", icon: "Box" },
+      "Shop"
+    );
+    expect(admin).toMatchObject({ group: "Shop", icon: "Box" });
+    expect(admin).not.toHaveProperty("sidebarGroup");
+  });
+
+  it("stores an empty group as no group", async () => {
+    const admin = await updateFrom(
+      { group: "Shop", sidebarGroup: "shop", icon: "Box" },
+      " "
+    );
+    expect(admin).not.toHaveProperty("group");
+    expect(admin).not.toHaveProperty("sidebarGroup");
+    expect(admin).toMatchObject({ icon: "Box" });
+  });
 });
