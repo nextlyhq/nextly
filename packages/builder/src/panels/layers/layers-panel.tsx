@@ -974,7 +974,12 @@ function useRowVerbs(
         case "toggle-lock": {
           const status = lockStatusOf(now.document, id, lockViewOf(now));
           if (status.inheritedFrom !== undefined && !status.layers) {
-            return `This block is inside ${status.inheritedFrom}, which is locked. Unlock ${status.inheritedFrom} to change it.`;
+            // Named as the rows name it ("Locked by Box · How it works"),
+            // not by the block's label, which no row here reads.
+            const path = pathTo(now.document, id, titles);
+            const holder =
+              path[path.length - 1]?.lockedBy ?? status.inheritedFrom;
+            return `This block is inside ${holder}, which is locked. Unlock ${holder} to change it.`;
           }
           return layersLockChangeable(status)
             ? undefined

@@ -371,6 +371,32 @@ describe("the lock", () => {
     act(() => action("a", "toggle-lock")?.click());
     expect(findNode(editor().document.nodes, "a")?.locked).toBeUndefined();
   });
+
+  it("names the block holding it as that block's row reads, when refused", () => {
+    // The row says "Locked by Box · How it works"; a refusal naming the
+    // block "Box" would point at a row the panel never shows by that name.
+    register();
+    render(
+      <Host
+        document={page(
+          node("box", "core/box", {
+            locked: true,
+            slots: {
+              children: [
+                node("in", "core/heading", { props: { text: "How it works" } }),
+              ],
+            },
+          })
+        )}
+      />
+    );
+    fireEvent.keyDown(row("box"), { key: "ArrowRight" });
+    expect(row("in").textContent).toContain("Locked by Box · How it works");
+    fireEvent.keyDown(row("in"), { key: "L", ctrlKey: true, shiftKey: true });
+    expect(notice()).toBe(
+      "This block is inside Box · How it works, which is locked. Unlock Box · How it works to change it."
+    );
+  });
 });
 
 describe("renaming", () => {
