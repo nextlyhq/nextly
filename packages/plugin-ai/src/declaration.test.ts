@@ -73,6 +73,14 @@ describe("the package's declaration", () => {
   });
 });
 
+describe("the package's display name", () => {
+  it("is AI, the name the catalogue and the admin show it by", () => {
+    // The declaration check above reads it too, so a key the declaration's
+    // format didn't accept would fail there.
+    expect(manifest.nextly?.displayName).toBe("AI");
+  });
+});
+
 describe("the package's declared outbound hosts", () => {
   it("are each usual provider host, read from the table providers are called from", () => {
     const access = (manifest.nextly?.access ?? {}) as { outbound?: string[] };
