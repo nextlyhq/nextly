@@ -34,6 +34,7 @@ import {
   nextly as PLUGIN_DECLARATION,
   version as PLUGIN_VERSION,
 } from "../package.json";
+
 import {
   CATCH_UP_TRANSACTION_BOUNDS,
   forgetCatchUpFingerprint,

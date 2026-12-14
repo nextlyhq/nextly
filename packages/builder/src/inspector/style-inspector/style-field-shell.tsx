@@ -22,6 +22,7 @@ import * as React from "react";
 import { InheritedFontVariable } from "../../panels/design/font-family-field";
 import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import type { EditorState } from "../../store/editor-state";
+import { fluidReading } from "../../styles/fluid-size";
 import {
   activeTokenMode,
   contrastObscuredAbove,
@@ -56,8 +57,6 @@ import {
   type RenderedLengthsValue,
 } from "./rendered-lengths";
 import type { SourceTagWords } from "./source-tag";
-import { CompactSides, fieldDescribedBy, sideKeysFor } from "./spacing-box";
-import { SpacingSide } from "./spacing-side";
 import { commitsFor, partnerColour } from "./style-colour-field";
 import {
   ControlOrFont,
@@ -78,7 +77,6 @@ import {
   ProvenanceDot,
   sourceWords,
 } from "./style-provenance-indicators";
-import { editableText } from "./style-text-field";
 import { labelFocusOnly } from "./style-value-fields";
 import { lineHeightPairFor, TypeSizeLineHint } from "./type-size-pair";
 
@@ -390,27 +388,22 @@ export function StyleControlField({
   );
   const inherited = shownInBox(plain);
 
-  // A spacing-box side resets by key: see `sideKeysFor`.
-  const inBox = React.useContext(CompactSides);
-  const { asSide, readOnly } = fieldSurface(
-    inBox && side !== undefined,
-    control,
-    stored,
-    clearOnly
-  );
+  const readOnly = showsNoField(control, stored, clearOnly);
   // A site variable reaching the field, shown by its value, painted, and by
-  // its name on the tag, never as the code that reads it. A spacing-box side
-  // names the variable it shows itself.
-  const variable = asSide
-    ? undefined
-    : inheritedVariable(
-        inherited,
-        control.leaf,
-        tokens,
-        tokenPrefix,
-        activeTokenMode(prefersDark)
-      );
-  const inheritedValue = variable?.value ?? inherited;
+  // its name on the tag, never as the code that reads it.
+  const variable = inheritedVariable(
+    inherited,
+    control.leaf,
+    tokens,
+    tokenPrefix,
+    activeTokenMode(prefersDark)
+  );
+  // A variable that grows with the screen by its two ends ("16 → 20 px"),
+  // never the CSS it is written as; any other by its value.
+  const inheritedValue =
+    variable === undefined
+      ? inherited
+      : (fluidReading(variable.value)?.short ?? variable.value);
   // A colour field names the variable itself ("Primary", grayed, its swatch
   // painted), so its tag says only where the value comes from.
   const namedInField = variable !== undefined && control.leaf.kind === "color";
@@ -424,7 +417,6 @@ export function StyleControlField({
     tokenPrefix,
     variable?.label
   );
-  const sideKeys = sideKeysFor(side, inBox, stored, readOnly, id, commit);
   const labelId = `${id}-label`;
   // Computed once and used by both the control and its message: two spellings
   // of "is there an error" is the shape that drifts into a control described by
@@ -465,7 +457,6 @@ export function StyleControlField({
             // Absent when this is not a side: React omits an `undefined` attribute, so
             // the value says whether the field is in a box without a branch here.
             data-side={side}
-            onKeyDown={sideKeys.onKeyDown}
             {...writes.caption}
           >
             {/* The label drags the value the number field below offers it. */}
@@ -496,13 +487,11 @@ export function StyleControlField({
                         {/* Several paths in one edit, for a control that sets more than its own. */}
                         <InheritedFontVariable.Provider value={variable}>
                           <FieldPathWrites.Provider value={writes.commitPaths}>
-                            <FieldValue
-                              asSide={asSide}
+                            <ControlOrFont
                               id={id}
                               labelledBy={labelId}
                               control={control}
                               stored={stored}
-                              inherited={inheritedValue}
                               actionName={actionName}
                               clearOnly={clearOnly}
                               tokens={tokens}
@@ -511,8 +500,6 @@ export function StyleControlField({
                               obscuredBy={obscuredBy}
                               describedBy={describedBy}
                               onCommit={commit}
-                              onCommitSides={writes.commitSides}
-                              refusal={issue}
                             />
                           </FieldPathWrites.Provider>
                         </InheritedFontVariable.Provider>
@@ -550,9 +537,7 @@ export function StyleControlField({
               onReset={() => commit(null)}
               stored={stored}
               readOnly={clearsItself(readOnly, stored)}
-              resetByKey={sideKeys.resetByKey}
             />
-            {sideKeys.hint}
             <SharedValueLine
               target={target}
               answer={answer}
@@ -568,71 +553,6 @@ export function StyleControlField({
       </FieldNamesId.Provider>
     </OptionWrites.Provider>
   );
-}
-
-/**
- * A field's value: a spacing-box side's button, or the control its leaf
- * resolves to.
- */
-function FieldValue({
-  asSide,
-  inherited,
-  refusal,
-  onCommitSides,
-  ...control
-}: Parameters<typeof ControlOrFont>[0] & {
-  refusal: string | null;
-  /** Drawn as a side of the spacing box: see {@link drawnAsSide}. */
-  asSide: boolean;
-  inherited: string | undefined;
-  onCommitSides: React.ComponentProps<typeof SpacingSide>["onCommitSides"];
-}): React.JSX.Element {
-  if (!asSide) return <ControlOrFont {...control} />;
-  return (
-    <SpacingSide
-      id={control.id}
-      labelledBy={control.labelledBy}
-      name={control.actionName}
-      control={control.control}
-      stored={control.stored}
-      inherited={inherited}
-      tokens={control.tokens}
-      describedBy={fieldDescribedBy(control.describedBy, true, control.id)}
-      onCommit={control.onCommit}
-      onCommitSides={onCommitSides}
-      refusal={refusal}
-    />
-  );
-}
-
-/**
- * How a field is drawn: in the spacing box, a side whose value it can show is
- * a button that opens the side's popover, which edits a variable it holds as
- * readily as a number; otherwise read-only where no field can show its value.
- */
-function fieldSurface(
-  inSpacingBox: boolean,
-  control: StyleControl,
-  stored: StyleValue | undefined,
-  clearOnly: boolean
-): { asSide: boolean; readOnly: boolean } {
-  if (inSpacingBox && drawnAsSide(control, stored, clearOnly)) {
-    return { asSide: true, readOnly: false };
-  }
-  return { asSide: false, readOnly: showsNoField(control, stored, clearOnly) };
-}
-
-/**
- * Whether a spacing-box side is drawn as its button: a length it can show,
- * a number or a variable. A value it can only remove keeps its own surface.
- */
-function drawnAsSide(
-  control: StyleControl,
-  stored: StyleValue | undefined,
-  clearOnly: boolean
-): boolean {
-  if (clearOnly || control.leaf.kind !== "dimension") return false;
-  return isTokenRef(stored) || editableText(control, stored) !== undefined;
 }
 
 /**
@@ -752,7 +672,6 @@ function BreakpointAction({
   onReset,
   stored,
   readOnly,
-  resetByKey = false,
 }: {
   answer: ProvenanceAnswer | undefined;
   /**
@@ -773,8 +692,6 @@ function BreakpointAction({
   stored: StyleValue | undefined;
   /** A field drawn as a retained value, whose own Clear already resets it. */
   readOnly: boolean;
-  /** A field that resets by a key of its own: its reset leaves the Tab order. */
-  resetByKey?: boolean;
 }): React.JSX.Element | null {
   /*
    * The row's one way back, so a list or an icon group needs no Clear of its
@@ -798,7 +715,6 @@ function BreakpointAction({
         editing={editing}
         fieldId={fieldId}
         onReset={onReset}
-        outOfTabOrder={resetByKey}
       />
     );
   }
@@ -810,7 +726,6 @@ function BreakpointAction({
         editing={editing}
         fieldId={fieldId}
         onReset={onReset}
-        outOfTabOrder={resetByKey}
       />
     );
   }
@@ -828,7 +743,6 @@ function BreakpointAction({
         editing={editing}
         fieldId={fieldId}
         onReset={onReset}
-        outOfTabOrder={resetByKey}
       />
     );
   if (answer?.jump === undefined) return reset;
@@ -881,10 +795,7 @@ function ResetAction({
   editing,
   fieldId,
   onReset,
-  outOfTabOrder = false,
 }: {
-  /** Out of the Tab order (still clickable): its field resets by key. */
-  outOfTabOrder?: boolean;
   /**
    * What shows once this value is gone: another tier's value, nothing, or
    * `"unknown"` where no ranking of the cascade covers this tier, which the
@@ -919,7 +830,6 @@ function ResetAction({
           data-action="reset"
           {...commitsFor(fieldId)}
           onClick={onReset}
-          tabIndex={outOfTabOrder ? -1 : undefined}
           aria-label={named}
         >
           {/* An icon at the row's end, where a "Reset to unset" line under

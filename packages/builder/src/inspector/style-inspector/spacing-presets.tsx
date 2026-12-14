@@ -1,13 +1,15 @@
 /**
  * The site's spacing variables as presets: which a spacing value offers,
  * smallest first, which one a stored value holds, and how each is named. The
- * one reading both a spacing-box side's popover and a Spacer's Height
- * presets take, so the two offer the same scale the same way.
+ * one reading both the spacing rows' lists and a Spacer's Height presets
+ * take, so the two offer the same scale the same way. And how a spacing
+ * value reads in words: the variable it reads, its range, and its size now.
  *
  * @module spacing-presets
  */
 import {
   isTokenRef,
+  tokenCustomProperty,
   type SiteTokenSet,
   type StyleValue,
 } from "@nextlyhq/blocks-engine";
@@ -15,6 +17,7 @@ import * as React from "react";
 
 import type { useCanvasTokenMode } from "../../canvas/prefers-dark";
 import { variableGroupOf } from "../../panels/design/tokens-studio";
+import { fluidRange, pxAtWidth, readableNumber } from "../../styles/fluid-size";
 import {
   spacingFieldLeaf,
   variableLabel,
@@ -26,9 +29,9 @@ import {
   lengthInPx,
   suitsField,
   variableValueText,
-  variableValueTitle,
 } from "../../styles/style-variables";
 
+import { wholeVariableRead } from "./site-default-source";
 import { storedText } from "./style-text-field";
 
 /** "None", the preset that writes nothing between the edges. */
@@ -120,7 +123,7 @@ export function presetLabels(
   const labels: Record<string, React.ReactNode> = {
     [NONE]: (
       <>
-        None <span className="nx-spacing-popover__preset-value">0</span>
+        None <span className="nx-spacing-preset-value">0</span>
       </>
     ),
   };
@@ -130,7 +133,7 @@ export function presetLabels(
         {/* Qualified where two presets share a name, as every variable
             list here qualifies it. */}
         {variableLabel(preset, presets)}{" "}
-        <span className="nx-spacing-popover__preset-value">
+        <span className="nx-spacing-preset-value">
           {variableValueText(preset)}
         </span>
       </>
@@ -140,20 +143,71 @@ export function presetLabels(
 }
 
 /**
- * What a preset's tooltip says of a value its chip says in brief: a fluid
- * one in full ("48 px on small screens, growing to 80 px on large ones").
- * None for a value the chip says whole.
+ * The site variable a spacing value reads whole: a variable it holds, or one
+ * a written value reads (`var(--site-space-card)`, as a block's default
+ * writes it). `undefined` for any other value.
+ *
+ * @param value - a stored value, or a value as the cascade wrote it
+ * @param offered - the variables to find it among
+ * @param tokenPrefix - the prefix the compile wrote variables under
  */
-export function presetSummaries(
-  presets: readonly SiteVariable[]
-): Readonly<Record<string, string>> {
-  const summaries: Record<string, string> = {};
-  for (const preset of presets) {
-    const full = variableValueTitle(preset);
-    if (full !== variableValueText(preset)) {
-      summaries[presetKey(preset.identity)] = full;
-    }
+export function variableOfValue(
+  value: StyleValue | undefined,
+  offered: readonly SiteVariable[],
+  tokenPrefix: string
+): SiteVariable | undefined {
+  if (isTokenRef(value)) {
+    return offered.find(variable => variable.identity === value.$token);
   }
-  return summaries;
+  if (typeof value !== "string") return undefined;
+  const property = wholeVariableRead(value);
+  if (property === undefined) return undefined;
+  return offered.find(
+    variable => tokenCustomProperty(variable.identity, tokenPrefix) === property
+  );
 }
 
+/** A width past any screen, where a fluid length is at its largest. */
+const FAR_WIDE = 100_000;
+
+/** A fluid length's sizes, rounded to the px, on a phone and on a desktop. */
+interface Growth {
+  readonly small: string;
+  readonly large: string;
+}
+
+/**
+ * How a variable grows with the screen: its size at the narrowest screen and
+ * the widest, or `undefined` for a size that does not change.
+ */
+export function growthOf(variable: SiteVariable): Growth | undefined {
+  if (fluidRange(variable.value) === undefined) return undefined;
+  const narrow = pxAtWidth(variable.value, 0);
+  const wide = pxAtWidth(variable.value, FAR_WIDE);
+  if (narrow === undefined || wide === undefined || narrow === wide) {
+    return undefined;
+  }
+  return { small: readableNumber(narrow), large: readableNumber(wide) };
+}
+
+/** A variable's size at a page width, rounded to the px, if it can be read. */
+export function sizeAt(
+  variable: SiteVariable,
+  width: number
+): string | undefined {
+  const px = pxAtWidth(variable.value, width);
+  return px === undefined ? undefined : readableNumber(px);
+}
+
+/**
+ * A step's size as its list says it beside its name: "48–80 px" for one that
+ * grows with the screen, "16 px" for one size, else its value in words.
+ */
+export function stepRange(variable: SiteVariable): string {
+  const growth = growthOf(variable);
+  if (growth !== undefined) return `${growth.small}–${growth.large} px`;
+  const px = lengthInPx(variable.value);
+  return px === undefined
+    ? variableValueText(variable)
+    : `${readableNumber(px)} px`;
+}

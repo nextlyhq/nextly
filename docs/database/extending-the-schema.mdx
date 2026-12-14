@@ -413,7 +413,11 @@ The schema is created when the first start or `nextly migrate` connects, if
 the database user may create schemas; otherwise create it first and grant that
 user `USAGE` and `CREATE` on it. Every connection uses it as its
 `search_path`, so code that queries Nextly's tables directly reaches them
-without a schema prefix.
+without a schema prefix. Behind a connection pooler that does not pass
+`search_path` on, set it on the database role too
+(`ALTER ROLE <role> SET search_path = cms`): every connect checks that the
+server uses the configured schema, and fails rather than write to `public`.
+See [Behind a connection pooler](/docs/database/postgres#behind-a-connection-pooler).
 
 Choose the schema before the first start and keep it. A start whose configured
 schema holds no installation, while another schema of the same database does,
