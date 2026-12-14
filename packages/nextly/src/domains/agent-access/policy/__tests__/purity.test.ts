@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { AI_ACCESS_LEVELS } from "../../../ai/ai-contract";
-import { RISK_LEVELS } from "../../../../operations/definition";
+import { DOORS, RISK_LEVELS } from "../../../../operations/definition";
 import { APPROVAL_LIST } from "../approval-list";
 import {
   BULK_NUMBER,
@@ -20,47 +20,60 @@ import {
   decide,
   type PolicyAnswer,
   type PolicyInput,
+  type PolicyPlan,
 } from "../policy";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC = resolve(HERE, "../../../..");
 
-/** Every question over the matrix, with and without a plan that needs a copy. */
+/** Every combination of the given lists, one array each. */
+function combinations<T extends readonly (readonly unknown[])[]>(
+  ...lists: T
+): { [K in keyof T]: T[K][number] }[] {
+  let out: unknown[][] = [[]];
+  for (const list of lists) {
+    out = out.flatMap(prefix => list.map(value => [...prefix, value]));
+  }
+  return out as { [K in keyof T]: T[K][number] }[];
+}
+
+/**
+ * Every question over the matrix, through every door, with plans that need
+ * a copy, that don't, and that don't say whether they remove data for good.
+ */
 function everyQuestion(): PolicyInput[] {
-  const questions: PolicyInput[] = [];
-  for (const caller of POLICY_CALLERS)
-    for (const environment of [
-      "local",
-      "staging",
-      "production",
-      "unknown",
-    ] as const)
-      for (const aiAccess of AI_ACCESS_LEVELS)
-        for (const locked of [false, true])
-          for (const level of RISK_LEVELS)
-            for (const plan of [
-              null,
-              { items: BULK_NUMBER + 1, removesData: false },
-              { items: 1, removesData: false },
-            ])
-              questions.push({
-                operation: {
-                  id: "content.publish",
-                  level,
-                  effects: {
-                    destroys: true,
-                    idempotent: false,
-                    outside: false,
-                    spendsAi: false,
-                  },
-                },
-                plan,
-                caller,
-                environment,
-                aiAccess,
-                locked,
-              });
-  return questions;
+  const plans: (PolicyPlan | null)[] = [
+    null,
+    { items: BULK_NUMBER + 1, removesForGood: false },
+    { items: 1, removesForGood: false },
+    { items: 1 },
+  ];
+  return combinations(
+    POLICY_CALLERS,
+    DOORS,
+    ["local", "staging", "production", "unknown"] as const,
+    AI_ACCESS_LEVELS,
+    [false, true] as const,
+    RISK_LEVELS,
+    plans
+  ).map(([caller, door, environment, aiAccess, locked, level, plan]) => ({
+    operation: {
+      id: "content.publish",
+      level,
+      effects: {
+        destroys: true,
+        idempotent: false,
+        outside: false,
+        spendsAi: false,
+      },
+    },
+    plan,
+    caller,
+    door,
+    environment,
+    aiAccess,
+    locked,
+  }));
 }
 
 /** Fails the test the moment anything touches it. */
@@ -138,8 +151,9 @@ describe("the policy's purity", () => {
       "operation.effects.outside",
       "plan",
       "plan.items",
-      "plan.removesData",
+      "plan.removesForGood",
       "caller",
+      "door",
       "environment",
       "aiAccess",
       "locked",

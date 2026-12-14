@@ -6,31 +6,36 @@
  *
  * The rules, in the order they are asked:
  *
- * 1. The CLI on the person's own machine runs everything without asking, as
- *    the local owner, whoever is typing; it may only ever reach a database
- *    on that machine, so asked about any other target it refuses.
- * 2. An environment that could not be read counts as production: a target
- *    that may be the live site is treated as the live site.
- * 3. With AI access Off, or held at Off by the AI lock, agents, AI apps and
- *    command-line sign-ins are refused: the doors they come through are
- *    shut. A person in the admin and an ordinary API key are not reached by
- *    the setting.
- * 4. Above Off the level caps agents and AI apps only: Read only lets them
+ * 1. An environment that could not be read counts as production: a target
+ *    that may be the live site is treated as the live site. A door that
+ *    could not be read counts as the site's command door.
+ * 2. The person's own machine (the `local` door) takes only the CLI there,
+ *    and the CLI there comes through no other door. The deploy door takes
+ *    none of the callers here: a deployment runs only its own short list of
+ *    schema operations, outside this policy. Any other pairing is refused.
+ * 3. The CLI on the person's own machine runs everything without asking, as
+ *    the local owner, whoever is typing, whatever the AI access setting; it
+ *    may only ever reach a database on that machine, so asked about any
+ *    other target it refuses.
+ * 4. With AI access Off, or held at Off by the AI lock, the site's command
+ *    door and the AI apps' door are shut to every caller, ordinary API keys
+ *    and command-line sign-ins included.
+ * 5. Above Off the level caps agents and AI apps only: Read only lets them
  *    read, Drafts adds drafts, and Full lets agents run every level. AI apps
  *    go no higher than Drafts whatever the setting. A command-line sign-in,
  *    a person in the admin and an ordinary API key keep their own
  *    permissions or grants and are not capped.
- * 5. On a site that isn't on the person's machine, a run that changes more
- *    than {@link BULK_NUMBER} items, or removes data only a copy could bring
- *    back, needs a safety copy first. Nothing can take one yet, so such a run
- *    is refused before anything changes (see {@link safetyCopyFirst}).
- * 6. On production, a `critical` run started by an agent, an AI app or any
+ * 6. Through those doors, on a site that isn't on the person's machine, a run
+ *    that changes more than {@link BULK_NUMBER} items, or removes data for
+ *    good, needs a safety copy first. Nothing can take one yet, so such a
+ *    run is refused before anything changes (see {@link safetyCopyFirst}).
+ * 7. On production, a `critical` run started by an agent, an AI app or any
  *    command-line sign-in waits for the approval page. A command-line
  *    sign-in counts whoever is typing, since an agent driving a person's
  *    terminal looks like the person. Staging (a host's preview deployments
  *    included) and the person's own machine never use the page, and a
  *    person in the admin confirms with the admin's own confirmation.
- * 7. Everything else runs, within the caller's permissions, which the run
+ * 8. Everything else runs, within the caller's permissions, which the run
  *    path checks on its own.
  *
  * Pure: nothing here reads configuration, the environment, the database or
@@ -41,11 +46,13 @@
  * @experimental
  */
 
+import type { NEXTLY_ERROR_STATUS } from "../../../errors/error-codes";
 import type {
+  Door,
   OperationEffects,
   RiskLevel,
 } from "../../../operations/definition";
-import { RISK_LEVELS } from "../../../operations/definition";
+import { DOORS, RISK_LEVELS } from "../../../operations/definition";
 import { levelRank } from "../../../operations/levels";
 import {
   AI_ACCESS_LEVELS,
@@ -110,6 +117,9 @@ export type PolicyCaller = (typeof POLICY_CALLERS)[number];
  */
 export type PolicyEnvironment = SiteEnvironment | "unknown";
 
+/** The doors whose callers the AI access setting reaches. */
+const AI_ACCESS_DOORS: ReadonlySet<Door> = new Set(["site", "chat"]);
+
 /**
  * What a run's plan says it would change, as the policy reads it.
  *
@@ -119,12 +129,14 @@ export interface PolicyPlan {
   /** How many items the run would change, or null where the plan can't tell. */
   readonly items: number | null;
   /**
-   * Whether the run would remove data that only a copy taken first could
-   * bring back: a migration that deletes data, a plugin removed with its
-   * data, live content overwritten. A delete into the trash is not, since
-   * the trash brings it back.
+   * Whether the run would remove data for good, so that only a copy taken
+   * first could bring it back: a migration that deletes data, a plugin
+   * removed with its data, live content overwritten. A delete into the
+   * trash is not (`false`), since the trash brings it back. Left out, it is
+   * unknown, and a run whose effects say it removes or overwrites data
+   * counts as removing it for good.
    */
-  readonly removesData: boolean;
+  readonly removesForGood?: boolean;
 }
 
 /**
@@ -142,6 +154,12 @@ export interface PolicyInput {
   /** The run's plan, or null for a run with none, such as a read. */
   readonly plan: PolicyPlan | null;
   readonly caller: PolicyCaller;
+  /**
+   * The door the run came through: `local` (the CLI on the person's
+   * machine), `deploy` (a deploy pipeline), `site` (the site's command door)
+   * or `chat` (the AI apps' door).
+   */
+  readonly door: Door;
   readonly environment: PolicyEnvironment;
   /** The site's AI access level as stored, before the lock is applied. */
   readonly aiAccess: AIAccessLevel;
@@ -150,25 +168,31 @@ export interface PolicyInput {
 }
 
 /**
- * Why the policy refused a run.
+ * Why the policy refused a run, each one of Nextly's error codes
+ * (`errors/error-codes`), so a door throws it with its own status.
  *
- * - `AI_ACCESS_OFF`: AI access is Off, or held there by the lock;
+ * - `RUN_REFUSED_AI_ACCESS_OFF`: AI access is Off, or held there by the
+ *   lock, and the run came through a door the setting shuts;
  * - `AI_ACCESS_LEVEL_EXCEEDED`: the run's level is above what the level
  *   lets this caller run;
  * - `SAFETY_COPY_NOT_AVAILABLE`: the run needs a safety copy first, and
  *   none can be taken;
  * - `NOT_A_LOCAL_DATABASE`: the CLI on the person's machine was asked about
  *   a target that isn't on that machine;
+ * - `CALLER_NOT_ON_DOOR`: the caller doesn't come through that door;
  * - `UNKNOWN_CALLER`: the caller is none the policy knows.
  *
  * @experimental
  */
-export type PolicyRefusalCode =
-  | "AI_ACCESS_OFF"
+export type PolicyRefusalCode = Extract<
+  keyof typeof NEXTLY_ERROR_STATUS,
+  | "RUN_REFUSED_AI_ACCESS_OFF"
   | "AI_ACCESS_LEVEL_EXCEEDED"
   | "SAFETY_COPY_NOT_AVAILABLE"
   | "NOT_A_LOCAL_DATABASE"
-  | "UNKNOWN_CALLER";
+  | "CALLER_NOT_ON_DOOR"
+  | "UNKNOWN_CALLER"
+>;
 
 /**
  * What the policy answers.
@@ -195,14 +219,6 @@ export type PolicyAnswer =
       readonly reason: string;
     };
 
-/** Callers the AI access setting reaches: shut out at Off. */
-const SHUT_OUT_AT_OFF: ReadonlySet<PolicyCaller> = new Set([
-  "cli-sign-in",
-  "agent-pass",
-  "ai-app",
-  "agent-key",
-]);
-
 /** Callers that start a listed run on production only through the page. */
 const PAGE_TRIGGERS: ReadonlySet<PolicyCaller> = new Set([
   "cli-sign-in",
@@ -210,6 +226,14 @@ const PAGE_TRIGGERS: ReadonlySet<PolicyCaller> = new Set([
   "ai-app",
   "agent-key",
 ]);
+
+/** Each door as a refusal names it. */
+const DOOR_WORDS: Readonly<Record<Door, string>> = Object.freeze({
+  local: "command line on this machine",
+  deploy: "deploy pipeline",
+  site: "site's command door",
+  chat: "AI apps' door",
+});
 
 /** The highest level an agent may run at each level above Off. */
 const AGENT_CAP: Readonly<Record<Exclude<AIAccessLevel, "off">, RiskLevel>> =
@@ -242,6 +266,7 @@ interface Settled {
   readonly operation: PolicyInput["operation"];
   readonly plan: PolicyPlan | null;
   readonly caller: PolicyCaller;
+  readonly door: Door;
   readonly environment: SiteEnvironment;
   readonly level: RiskLevel;
   /** The AI access level in force: Off under the lock. */
@@ -257,9 +282,9 @@ type Rule = (question: Settled) => PolicyAnswer | null;
  * order the module's comment lists them, else run.
  *
  * Values from outside the types (a caller written in plain JavaScript) fail
- * closed: an unknown caller is refused, an unknown environment counts as
- * production, an unknown AI access level as Off, and an unknown risk level
- * as `critical`.
+ * closed: an unknown caller is refused, an unknown door counts as the
+ * site's command door, an unknown environment as production, an unknown AI
+ * access level as Off, and an unknown risk level as `critical`.
  *
  * @experimental
  */
@@ -288,6 +313,7 @@ function settle(input: PolicyInput): Settled | null {
     operation: input.operation,
     plan: input.plan,
     caller: input.caller,
+    door: isOneOf(DOORS, input.door) ? input.door : "site",
     environment: isOneOf(SITE_ENVIRONMENTS, input.environment)
       ? input.environment
       : "production",
@@ -298,6 +324,20 @@ function settle(input: PolicyInput): Settled | null {
     locked: input.locked,
   };
 }
+
+/**
+ * The person's machine takes only the CLI there, and the CLI there comes
+ * through no other door; the deploy door takes none of these callers.
+ */
+const callerOnDoor: Rule = ({ caller, door }) => {
+  if (door !== "deploy" && (door === "local") === (caller === "local-cli")) {
+    return null;
+  }
+  return refuse(
+    "CALLER_NOT_ON_DOOR",
+    `${CALLER_WORDS[caller]} doesn't run operations through the ${DOOR_WORDS[door]}, so nothing was changed.`
+  );
+};
 
 /**
  * The command line on the person's machine runs everything there, and
@@ -312,11 +352,11 @@ const localMachine: Rule = ({ caller, environment }) => {
   );
 };
 
-/** AI access Off, or the lock, shuts out the callers that come through the doors. */
-const aiAccessOff: Rule = ({ caller, setting, locked }) => {
-  if (setting !== "off" || !SHUT_OUT_AT_OFF.has(caller)) return null;
+/** AI access Off, or the lock, shuts the site's doors to every caller. */
+const aiAccessOff: Rule = ({ caller, door, setting, locked }) => {
+  if (setting !== "off" || !AI_ACCESS_DOORS.has(door)) return null;
   return refuse(
-    "AI_ACCESS_OFF",
+    "RUN_REFUSED_AI_ACCESS_OFF",
     locked
       ? `${CALLER_WORDS[caller]} can't reach this site while AI is turned off where the site is deployed, so nothing was changed.`
       : `${CALLER_WORDS[caller]} can't reach this site while AI access is Off, so nothing was changed.`
@@ -334,9 +374,16 @@ const levelCap: Rule = ({ caller, setting, level }) => {
   );
 };
 
-/** Off the person's machine, a bulk change or a data loss takes a safety copy first. */
-const safetyCopy: Rule = ({ environment, plan }) =>
-  environment !== "local" && needsSafetyCopy(plan) ? safetyCopyFirst() : null;
+/**
+ * Off the person's machine, a bulk change or a run that removes data for
+ * good takes a safety copy first. Only the site's doors reach this rule:
+ * the CLI on the person's machine has run or been refused, and the deploy
+ * door takes none of these callers.
+ */
+const safetyCopy: Rule = ({ environment, plan, operation }) =>
+  environment !== "local" && needsSafetyCopy(plan, operation.effects)
+    ? safetyCopyFirst()
+    : null;
 
 /** On production, a critical run from a door's caller waits for the page. */
 const approvalPage: Rule = ({ environment, level, caller, operation }) => {
@@ -361,6 +408,7 @@ const approvalPage: Rule = ({ environment, level, caller, operation }) => {
 
 /** The rules, in the order they are asked. */
 const RULES: readonly Rule[] = Object.freeze([
+  callerOnDoor,
   localMachine,
   aiAccessOff,
   levelCap,
@@ -387,13 +435,18 @@ function capFor(
 }
 
 /**
- * Whether a run with this plan needs a safety copy first: it changes more
- * than {@link BULK_NUMBER} items, or removes data only a copy could bring
- * back. A run with no plan changes nothing.
+ * Whether a run needs a safety copy first: its plan counts more than
+ * {@link BULK_NUMBER} items (a count it can't tell skips this), or it
+ * removes data for good. Where the plan doesn't say whether it does, a run
+ * whose effects remove or overwrite data counts as doing so.
  */
-function needsSafetyCopy(plan: PolicyPlan | null): boolean {
-  if (plan === null) return false;
-  return plan.removesData || (plan.items !== null && plan.items > BULK_NUMBER);
+function needsSafetyCopy(
+  plan: PolicyPlan | null,
+  effects: OperationEffects
+): boolean {
+  const items = plan?.items ?? null;
+  if (items !== null && items > BULK_NUMBER) return true;
+  return plan?.removesForGood ?? effects.destroys;
 }
 
 /**

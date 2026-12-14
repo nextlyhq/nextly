@@ -34,6 +34,7 @@ An experimental approval policy, the one rule that will decide whether a run on 
 - On your own machine, everything runs without asking.
 - On a staging or preview site, nothing uses the approval page.
 - On the live site, a critical run (publishing, things that can't be undone, people, roles and keys, data leaving the site, security) waits for the page when an agent, an AI app or any command-line sign-in starts it. A person in the admin and an ordinary API key keep their own permissions and grants.
-- With AI access Off, or the AI lock on, agents, AI apps and command-line sign-ins are refused. Above Off, the level caps agents and AI apps only; AI apps go no higher than Drafts.
-- A change to more than 25 items, or one that removes data for good, on a site that isn't on your machine needs a safety copy first; until safety copies exist, such a run is refused before anything changes.
+- With AI access Off, or the AI lock on, the site's command door and the AI apps' door refuse every caller, ordinary API keys and command-line sign-ins included. The command line on your own machine is not affected. Above Off, the level caps agents and AI apps only; AI apps go no higher than Drafts.
+- Through those doors, on a site that isn't on your machine, a change to more than 25 items, or one that removes data for good, needs a safety copy first; until safety copies exist, such a run is refused before anything changes. A run that removes data without saying whether it's for good counts as for good; a delete into the trash doesn't.
+- Each refusal is one of Nextly's error codes: `RUN_REFUSED_AI_ACCESS_OFF`, `AI_ACCESS_LEVEL_EXCEEDED`, `SAFETY_COPY_NOT_AVAILABLE`, `NOT_A_LOCAL_DATABASE`, `CALLER_NOT_ON_DOOR` and `UNKNOWN_CALLER`.
 - An environment that can't be read counts as production.
