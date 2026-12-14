@@ -56,7 +56,14 @@ import {
   Spinner,
 } from "@nextlyhq/ui";
 import { Info, Lock } from "lucide-react";
-import { useEffect, useId, useRef, useState, type JSX } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type JSX,
+  type KeyboardEvent,
+} from "react";
 
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import {
@@ -428,6 +435,39 @@ function createWaits(
   );
 }
 
+/**
+ * What the dialog asks the site, from what is typed: the address for a
+ * default, the name for an alternate (which sends no address: it is drawn at
+ * the default's), and the create's dry run over them, asked again on Retry.
+ */
+function useCreateAsk(facts: TemplateCreateFacts) {
+  const alternate = facts.alternateTo !== undefined;
+  const address = useAddressState(facts);
+  const name = useAlternateName(alternate);
+  const [attempt, setAttempt] = useState(0);
+  const sent = alternate ? null : address.sent;
+  const asked = alternate ? name.asked : null;
+  const askable = alternate
+    ? name.asked !== ""
+    : address.mode !== "pending" && address.typedAddress !== null;
+  const judgement = useCreateJudgement(
+    facts.collection,
+    sent,
+    askable,
+    attempt,
+    asked
+  );
+  return {
+    alternate,
+    address,
+    name,
+    sent,
+    asked,
+    retry: (): void => setAttempt(attempt + 1),
+    judgement,
+  };
+}
+
 /** The dialog's body: the address, the start and the buttons. */
 function CreateForm({
   facts,
@@ -440,39 +480,23 @@ function CreateForm({
   onCreating: (creating: boolean) => void;
   onCancel: () => void;
 }): JSX.Element {
-  const alternate = facts.alternateTo !== undefined;
-  const address = useAddressState(facts);
-  const name = useAlternateName(alternate);
-  const [attempt, setAttempt] = useState(0);
-  const retry = (): void => setAttempt(attempt + 1);
-  // An alternate sends no address: it is drawn at the default's.
-  const sent = alternate ? null : address.sent;
-  const judgement = useCreateJudgement(
-    facts.collection,
-    sent,
-    alternate
-      ? name.asked !== ""
-      : address.mode !== "pending" && address.typedAddress !== null,
-    attempt,
-    alternate ? name.asked : null
-  );
+  const { alternate, address, name, sent, asked, retry, judgement } =
+    useCreateAsk(facts);
   const { start, connects, choose } = useStart(judgement);
   const { refusal, made, make } = useMakeTemplate(facts, onCreating);
   // Nothing changes while the template is made, or once it is.
   const frozen = creating || made !== null;
   const ready =
     made !== null ||
-    (alternate
-      ? !alternateWaits(name, start, judgement)
-      : !createWaits(address, start, judgement));
+    !(alternate
+      ? alternateWaits(name, start, judgement)
+      : createWaits(address, start, judgement));
   return (
     <form
       className="grid gap-5"
       onSubmit={event => {
         event.preventDefault();
-        if (ready && start !== null) {
-          make(start, sent, alternate ? name.asked : null);
-        }
+        if (ready && start !== null) make(start, sent, asked);
       }}
     >
       {alternate ? (
@@ -517,6 +541,17 @@ function CreateForm({
       />
     </form>
   );
+}
+
+/**
+ * Enter in one of the dialog's inputs submits the dialog itself, once: a host
+ * that contains its side panel sections' keys holds back the browser's own
+ * submit for a form outside the section, which a portaled dialog's is.
+ */
+function submitOnEnter(event: KeyboardEvent<HTMLInputElement>): void {
+  if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+  event.preventDefault();
+  event.currentTarget.form?.requestSubmit();
 }
 
 /** A new alternate's name as the form holds it: typed, and as last asked. */
@@ -585,11 +620,7 @@ function NameSection({
         id={inputId}
         value={name.typed}
         onChange={event => name.setTyped(event.target.value)}
-        onKeyDown={event => {
-          if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
-          event.preventDefault();
-          event.currentTarget.form?.requestSubmit();
-        }}
+        onKeyDown={submitOnEnter}
         disabled={frozen}
         maxLength={255}
         placeholder={WORDS.namePlaceholder(plural)}
@@ -776,14 +807,7 @@ function EditableAddress({
           id={inputId}
           value={address.typed}
           onChange={event => address.setTyped(event.target.value)}
-          // Enter submits the dialog itself, once: a host that contains its
-          // side panel sections' keys holds back the browser's own submit
-          // for a form outside the section, which a portaled dialog's is.
-          onKeyDown={event => {
-            if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
-            event.preventDefault();
-            event.currentTarget.form?.requestSubmit();
-          }}
+          onKeyDown={submitOnEnter}
           disabled={frozen}
           aria-describedby={noteId}
           aria-invalid={wrong || undefined}

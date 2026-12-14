@@ -92,6 +92,7 @@ import {
 import { isAlternate } from "./entry-designs";
 import {
   cutToTitleLength,
+  deleteRefusals,
   dryRunAnswer,
   entryAsCaller,
   everPublished,
@@ -278,45 +279,29 @@ async function deleteTemplate(
   const uses = isAlternate(row) ? await picksOf(guard, action.id) : undefined;
   const fallback = await defaultRefusal(guard, row);
   const collections = ctx.services.collections;
+  const withUses = (
+    answer: ActionAnswer<TemplateActionResult>
+  ): ActionAnswer<TemplateActionResult> =>
+    uses === undefined ? answer : { ...answer, item: { ...answer.item, uses } };
   if (dryRun) {
-    const judged =
+    const refusals =
       fallback === null
-        ? await judgeInTransaction(
-            run => collections.withTransaction(run),
-            (tx: PluginCollectionTransaction) =>
-              collections.deleteEntryInTransaction(tx, templates, action.id, {
-                ...asCaller(ctx),
-                context: { [JUDGEMENT_CONTEXT]: true },
-              })
-          )
-        : null;
-    const answer = dryRunAnswer(
-      "delete-template",
-      asked,
-      fallback !== null
-        ? refusalMessages(fallback)
-        : judged === null || judged.refusal === null
-          ? []
-          : judged.refusal.messages,
-      by
-    );
-    return uses === undefined
-      ? answer
-      : { ...answer, item: { ...answer.item, uses } };
+        ? await deleteRefusals(ctx, templates, action.id)
+        : refusalMessages(fallback);
+    return withUses(dryRunAnswer("delete-template", asked, refusals, by));
   }
   if (fallback !== null) throw fallback;
   await collections.deleteEntry(templates, action.id, asCaller(ctx));
-  return {
+  return withUses({
     message: "The template was deleted.",
     item: {
       dryRun: false,
       kind: "delete-template",
       template: asked,
       refusals: [],
-      ...(uses === undefined ? {} : { uses }),
       by,
     },
-  };
+  });
 }
 
 /**
@@ -391,23 +376,11 @@ async function createTemplate(
   // The guard's own questions, asked up front so an apply refuses before
   // writing, and a dry run answers them as refusals rather than as an error.
   const mayRead = mayReadAsCaller(ctx, templates);
-  const problem = await templateCollectionProblem(
+  const { alternate, refusal } = await createJudgement(
     action.collection,
-    guard.readCollection,
-    guard.ownCollections()
+    { title, address },
+    guard
   );
-  // A collection with its default gets an alternate: a template an entry
-  // may pick, under a name none of the collection's templates has, with no
-  // address of its own.
-  const held =
-    problem === null ? await guard.holderOf(action.collection) : null;
-  const alternate = held !== null;
-  const refusal =
-    problem !== null
-      ? refusedAction([problem])
-      : alternate
-        ? await alternateRefusal(action.collection, title, address, guard)
-        : null;
   if (refusal !== null) {
     if (!dryRun) throw refusal;
     return createAnswer(
@@ -483,6 +456,41 @@ async function createTemplate(
     start,
     facts.article
   );
+}
+
+/**
+ * Whether a new template of `collection` would be an alternate, and why the
+ * site would refuse it, or null: a collection that may not have a template;
+ * else, where it has its default, what an alternate is refused for. A
+ * collection with its default gets an alternate: a template an entry may
+ * pick, under a name none of the collection's templates has, with no
+ * address of its own.
+ */
+async function createJudgement(
+  collection: string,
+  asked: { readonly title: string; readonly address: string | null },
+  guard: TemplateGuardSetup
+): Promise<{ alternate: boolean; refusal: NextlyError | null }> {
+  const problem = await templateCollectionProblem(
+    collection,
+    guard.readCollection,
+    guard.ownCollections()
+  );
+  if (problem !== null) {
+    return { alternate: false, refusal: refusedAction([problem]) };
+  }
+  if ((await guard.holderOf(collection)) === null) {
+    return { alternate: false, refusal: null };
+  }
+  return {
+    alternate: true,
+    refusal: await alternateRefusal(
+      collection,
+      asked.title,
+      asked.address,
+      guard
+    ),
+  };
 }
 
 /**

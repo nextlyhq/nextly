@@ -190,7 +190,7 @@ export function sameNameProblem(
 }
 
 /** The refusal of a template's name, on its title field. */
-export function templateNameRefusal(message: string): NextlyError {
+function templateNameRefusal(message: string): NextlyError {
   return NextlyError.validation({
     errors: [{ path: "title", code: "TEMPLATE_NAME_TAKEN", message }],
     logContext: { reason: "template-name-taken" },
@@ -754,7 +754,6 @@ export async function guardWrite(
 ): Promise<void> {
   const data = recordOf(context.data);
   if (data === null) return;
-  const collection = data[TEMPLATE_COLLECTION_FIELD];
   const creating = context.operation === "create";
   const original = creating ? null : recordOf(context.originalData);
 
@@ -762,22 +761,42 @@ export async function guardWrite(
   // else: an own design names its entry and no collection, an alternate its
   // collection as an alternate, and no template changes what it serves but
   // an own design "Make it a template" turns into an alternate.
-  const converting = isConverting(context.context);
   const shape = designShapeProblem(
     creating ? null : (original ?? {}),
     data,
-    converting
+    isConverting(context.context)
   );
   if (shape !== null) throw designShapeRefusal(shape);
   const row = creating ? data : { ...original, ...data };
-  if (isAlternate(row)) {
-    await judgeAlternate(setup, context, row, creating, original);
+  if (
+    await judgedAsOneEntrysOrAlternate(setup, context, row, {
+      creating,
+      original,
+    })
+  ) {
     return;
   }
-  if (isEntryDesign(row)) {
-    if (creating) await judgeEntryDesign(setup, context, data);
-    return;
+  await judgeDefault(setup, context, data, { creating, original });
+  await judgeName(setup, context, row, original);
+}
+
+/**
+ * Judge a write to a collection's default template: it names its
+ * collection, a new one a collection that may have one and has no other
+ * default, and a saved one keeps its collection but as the retarget rule
+ * allows.
+ */
+async function judgeDefault(
+  setup: TemplateGuardSetup,
+  context: GuardContext,
+  data: Record<string, unknown>,
+  write: {
+    readonly creating: boolean;
+    readonly original: Record<string, unknown> | null;
   }
+): Promise<void> {
+  const { creating, original } = write;
+  const collection = data[TEMPLATE_COLLECTION_FIELD];
   // A collection's template names its collection. The field itself is not
   // required, since an own design leaves it empty, so it is required here.
   if (
@@ -789,34 +808,54 @@ export async function guardWrite(
       "A template names the collection whose entries it draws."
     );
   }
-
-  if (!creating) {
-    const before = original?.[TEMPLATE_COLLECTION_FIELD];
-    if (
-      !Object.prototype.hasOwnProperty.call(data, TEMPLATE_COLLECTION_FIELD) ||
-      collection === before
-    ) {
-      await judgeName(setup, context, row, original);
-      return;
-    }
-    // Allowed only as the retarget rule says, and then judged as a new
-    // template's collection is.
-    const reads = skipsReads(context) ? null : setup.readCollection;
-    const address = retargetAddressOf(data, original);
-    refuseRetarget(await retargetVerdict(before, address, reads), address);
-    if (reads === null) return;
-    const id = original?.id;
-    await judgeCollection(
-      setup,
-      context,
-      collection,
-      typeof id === "string" ? id : null
-    );
+  if (creating) {
+    await judgeCollection(setup, context, collection, null);
     return;
   }
+  const before = original?.[TEMPLATE_COLLECTION_FIELD];
+  if (
+    !Object.prototype.hasOwnProperty.call(data, TEMPLATE_COLLECTION_FIELD) ||
+    collection === before
+  ) {
+    return;
+  }
+  // Allowed only as the retarget rule says, and then judged as a new
+  // template's collection is.
+  const reads = skipsReads(context) ? null : setup.readCollection;
+  const address = retargetAddressOf(data, original);
+  refuseRetarget(await retargetVerdict(before, address, reads), address);
+  if (reads === null) return;
+  const id = original?.id;
+  await judgeCollection(
+    setup,
+    context,
+    collection,
+    typeof id === "string" ? id : null
+  );
+}
 
-  await judgeCollection(setup, context, collection, null);
-  await judgeName(setup, context, row, null);
+/**
+ * Judge `row` where it is an alternate or an entry's own design, answering
+ * whether it was one: neither names a collection as a default does, so the
+ * rest of the guard is not theirs.
+ */
+async function judgedAsOneEntrysOrAlternate(
+  setup: TemplateGuardSetup,
+  context: GuardContext,
+  row: Record<string, unknown>,
+  write: {
+    readonly creating: boolean;
+    readonly original: Record<string, unknown> | null;
+  }
+): Promise<boolean> {
+  const { creating, original } = write;
+  if (isAlternate(row)) {
+    await judgeAlternate(setup, context, row, creating, original);
+    return true;
+  }
+  if (!isEntryDesign(row)) return false;
+  if (creating) await judgeEntryDesign(setup, context, row);
+  return true;
 }
 
 /**
@@ -885,7 +924,12 @@ async function judgeName(
       ? row[TEMPLATE_COLLECTION_FIELD]
       : row[TEMPLATE_ALTERNATE_OF_FIELD];
   if (typeof collection !== "string" || collection === "") return;
-  if (skipsReads(context)) return;
+  // Inside a transaction the read would wait on the connection it holds
+  // (see `skipsReads`): a template action asked the name before it opened
+  // one, and a name, unlike a default, is not held by the database, so a
+  // write made inside another's transaction is let through unasked rather
+  // than refused.
+  if (context.executor !== undefined) return;
   const self = typeof original?.id === "string" ? original.id : null;
   const problem = sameNameProblem(
     collection,

@@ -93,24 +93,13 @@ function recordOf(value: unknown): Record<string, unknown> | null {
 }
 
 /** The where clause finding the pick of the entry keyed `key`. */
-export function pickOfEntryWhere(key: string): Record<string, unknown> {
+function pickOfEntryWhere(key: string): Record<string, unknown> {
   return { [PICK_ENTRY_FIELD]: { equals: key } };
 }
 
 /** The where clause finding the picks naming the alternate `id`. */
-export function picksOfTemplateWhere(id: string): Record<string, unknown> {
+function picksOfTemplateWhere(id: string): Record<string, unknown> {
   return { [PICK_TEMPLATE_FIELD]: { equals: id } };
-}
-
-/**
- * The alternate a stored pick names, compared exactly (a database may compare
- * the key loosely), or null where the row is no pick of the entry keyed `key`.
- */
-export function pickedTemplateOf(row: unknown, key: string): string | null {
-  const pick = recordOf(row);
-  if (pick === null || pick[PICK_ENTRY_FIELD] !== key) return null;
-  const template = pick[PICK_TEMPLATE_FIELD];
-  return typeof template === "string" && template !== "" ? template : null;
 }
 
 /** What a pick's write asks for: an entry, and the alternate, or null for the default. */

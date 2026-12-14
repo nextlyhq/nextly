@@ -168,8 +168,47 @@ export function addressHeldNote(slug: string): string {
 }
 
 /** Said under an alternate's collection. */
-export const ALTERNATE_NOTE =
+const ALTERNATE_NOTE =
   "One of this collection's templates beside its default: entries pick it in their Design section.";
+
+/**
+ * The control's view: the collection's state as `useCollectionFieldState`
+ * answers it, but for an alternate, which names its collection as
+ * `alternateOf`, set when it is made and never changed, and is shown
+ * read-only, by its name, as an alternate's.
+ */
+function useFieldView(
+  field: {
+    readonly readOnly: boolean;
+    readonly value: string;
+    readonly stored: string;
+    readonly defaults: unknown;
+  },
+  savedAddress: string
+): { view: CollectionFieldView; busy: boolean } {
+  const alternateOf = savedAlternateOf(field.defaults);
+  const state = useCollectionFieldState(
+    field.readOnly || alternateOf !== null,
+    alternateOf ?? field.value,
+    alternateOf ?? field.stored,
+    { savedAddress }
+  );
+  return {
+    view: alternateOf === null ? state.view : asAlternate(state.view),
+    busy: state.busy,
+  };
+}
+
+/** The collection a saved alternate names, or null for any other template. */
+function savedAlternateOf(defaults: unknown): string | null {
+  const saved: unknown = get(defaults, TEMPLATE_ALTERNATE_OF_FIELD);
+  return typeof saved === "string" && saved !== "" ? saved : null;
+}
+
+/** An alternate's fixed collection, saying it is an alternate. */
+function asAlternate(view: CollectionFieldView): CollectionFieldView {
+  return view.kind === "fixed" ? { ...view, note: ALTERNATE_NOTE } : view;
+}
 
 /** Said where the collections could not be listed. */
 export const LIST_FAILED_NOTE =
@@ -473,27 +512,10 @@ export function TemplateCollectionField<
     formState.defaultValues,
     TEMPLATE_ADDRESS_FIELD
   );
-  // An alternate names its collection as `alternateOf`, set when it is made
-  // and never changed: shown read-only, by its name, as an alternate's.
-  const savedAlternateOf: unknown = get(
-    formState.defaultValues,
-    TEMPLATE_ALTERNATE_OF_FIELD
+  const { view, busy } = useFieldView(
+    { readOnly, value, stored, defaults: formState.defaultValues },
+    typeof savedAddress === "string" ? savedAddress : ""
   );
-  const alternateOf =
-    typeof savedAlternateOf === "string" && savedAlternateOf !== ""
-      ? savedAlternateOf
-      : null;
-  const state = useCollectionFieldState(
-    readOnly || alternateOf !== null,
-    alternateOf ?? value,
-    alternateOf ?? stored,
-    { savedAddress: typeof savedAddress === "string" ? savedAddress : "" }
-  );
-  const busy = state.busy;
-  const view: CollectionFieldView =
-    alternateOf !== null && state.view.kind === "fixed"
-      ? { ...state.view, note: ALTERNATE_NOTE }
-      : state.view;
   const noteId = useId();
   const handed: CollectionControlProps = {
     label: declaredLabel(declaration),

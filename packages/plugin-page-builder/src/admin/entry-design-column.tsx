@@ -338,9 +338,7 @@ export function DesignCell({
   // Where the collection's answer is capped, its absence of a row says
   // nothing, so the row is named for the lookup of the rows on screen; so
   // too where the collection has alternates, whose picks the lookup answers.
-  const capped =
-    (data?.meta.hasNext === true || (data?.meta.alternates.length ?? 0) > 0) &&
-    lookupNames(id);
+  const capped = asksLookup(data) && lookupNames(id);
   // A server render has no rows on screen yet: the list is drawn there
   // before any cell has named its row, and React asks for this snapshot
   // during it.
@@ -388,24 +386,54 @@ export function DesignCell({
     // A row the lookup cannot name, past a capped answer: nothing claimed.
     return null;
   }
-  // An entry without its own design in a collection with no template is
-  // drawn with nothing: "Collection template" there would name one that does not exist.
-  if (meta.template === null) return null;
-  // An entry that picked an alternate, by the alternate's name, as its
-  // Design section names it.
-  const picked = id === undefined ? undefined : lookup.data?.meta.picks[id];
-  const alternate =
-    picked === undefined
-      ? undefined
-      : (lookup.data?.meta.alternates ?? meta.alternates).find(
-          each => each.id === picked
-        );
+  return (
+    <TemplateMark
+      hasTemplate={meta.template !== null}
+      alternate={pickedAlternateOf(lookup.data, id)}
+    />
+  );
+}
+
+/**
+ * The mark of a row with no design of its own: the alternate it picked, by
+ * the name its Design section shows, else "Collection template"; nothing in
+ * a collection with no template, where that would name one that does not
+ * exist.
+ */
+function TemplateMark({
+  hasTemplate,
+  alternate,
+}: {
+  hasTemplate: boolean;
+  alternate: EntryDesignsResponse["meta"]["alternates"][number] | undefined;
+}): JSX.Element | null {
+  if (!hasTemplate) return null;
   if (alternate !== undefined) {
     return <span className="text-xs text-foreground">{alternate.title}</span>;
   }
   return (
     <span className="text-xs text-muted-foreground">Collection template</span>
   );
+}
+
+/**
+ * Whether a list's rows are looked up by id: where the collection's answer
+ * is capped, so it cannot say a row has none, or where the collection has
+ * alternates, whose picks are answered only for the entries named.
+ */
+function asksLookup(data: EntryDesignsResponse | undefined): boolean {
+  if (data === undefined) return false;
+  return data.meta.hasNext || data.meta.alternates.length > 0;
+}
+
+/** The alternate the lookup says row `id` picked, or undefined. */
+function pickedAlternateOf(
+  lookup: EntryDesignsResponse | undefined,
+  id: string | undefined
+): EntryDesignsResponse["meta"]["alternates"][number] | undefined {
+  if (lookup === undefined || id === undefined) return undefined;
+  const picked = lookup.meta.picks[id];
+  return lookup.meta.alternates.find(each => each.id === picked);
 }
 
 /**

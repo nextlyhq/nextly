@@ -134,7 +134,12 @@ import {
 } from "../templates/template-actions-contract";
 
 import { DESTRUCTIVE_CONFIRM_CLASS } from "./destructive-confirm";
-import { DryRunVerdictWords, useDryRunVerdict } from "./dry-run-verdict";
+import {
+  DryRunVerdictWords,
+  useDryRunVerdict,
+  type DryRunVerdict,
+  type DryRunWords,
+} from "./dry-run-verdict";
 import {
   rememberEntry,
   templatePreviewStore,
@@ -915,16 +920,14 @@ function OwnDesign({
       <p className="text-xs text-muted-foreground">
         {WORDS.goesWithEntry(meta.names.singular)}
       </p>
-      {meta.mayMakeTemplate && meta.template !== null ? (
-        <MakeItATemplate
-          answer={answer}
-          collection={collection}
-          entryId={entryId}
-          design={design}
-          held={held}
-          onChanged={onChanged}
-        />
-      ) : null}
+      <MakeItATemplate
+        answer={answer}
+        collection={collection}
+        entryId={entryId}
+        design={design}
+        held={held}
+        onChanged={onChanged}
+      />
       <AlertDialog
         open={confirming}
         onOpenChange={next => {
@@ -940,29 +943,15 @@ function OwnDesign({
               {WORDS.removeSays(design.title, template, meta.names.plural)}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <DryRunVerdictWords
+          <CheckedNotes
             verdict={verdict}
             words={{
               judging: WORDS.removeJudging,
               refused: WORDS.removeRefused,
             }}
+            onRetry={() => setAttempt(attempt + 1)}
+            refusal={refusal}
           />
-          {verdict.kind === "failed" ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="self-start"
-              onClick={() => setAttempt(attempt + 1)}
-            >
-              {WORDS.retry}
-            </Button>
-          ) : null}
-          {refusal === null ? null : (
-            <Alert variant="destructive">
-              <AlertDescription>{refusal}</AlertDescription>
-            </Alert>
-          )}
           <AlertDialogFooter>
             <AlertDialogCancel disabled={removing}>
               {WORDS.keep}
@@ -1191,12 +1180,71 @@ function MakeItATemplate({
   design: EntryDesignItem;
   held: boolean;
   onChanged: () => void;
-}): JSX.Element {
-  const { names } = answer.meta;
-  const nameId = useId();
+}): JSX.Element | null {
+  const { names, mayMakeTemplate, template } = answer.meta;
   const [open, setOpen] = useState(false);
-  const [name, setName] = useState(design.title);
-  const [asked, setAsked] = useState(design.title);
+  // Offered to someone who may make templates, where there is a default
+  // for the new template to be an alternate to.
+  if (!mayMakeTemplate || template === null) return null;
+  return (
+    <div className="flex flex-col gap-1 border-t border-border pt-2.5">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className={OFFER_BUTTON_CLASS}
+        disabled={held}
+        {...(held ? { title: HELD_REASON } : {})}
+        onClick={() => setOpen(true)}
+      >
+        <Shapes className="h-4 w-4" aria-hidden="true" />
+        {WORDS.makeTemplate}
+      </Button>
+      <p className="text-xs leading-relaxed text-muted-foreground">
+        {WORDS.makeTemplateSays(names.singular, names.plural)}
+      </p>
+      {/* Mounted only while open, so each opening starts from the design's
+        own name and asks the site afresh. */}
+      {open ? (
+        <MakeTemplateDialog
+          names={names}
+          collection={collection}
+          entryId={entryId}
+          title={design.title}
+          held={held}
+          onClose={() => setOpen(false)}
+          onChanged={onChanged}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * The confirmation "Make it a template" opens: the template's name, the
+ * design's title to start with, judged by a dry run a moment after typing
+ * stops, and the action, judged again by the server when confirmed.
+ */
+function MakeTemplateDialog({
+  names,
+  collection,
+  entryId,
+  title,
+  held,
+  onClose,
+  onChanged,
+}: {
+  names: EntryDesignsResponse["meta"]["names"];
+  collection: string;
+  entryId: string;
+  title: string;
+  held: boolean;
+  onClose: () => void;
+  onChanged: () => void;
+}): JSX.Element {
+  const nameId = useId();
+  const [name, setName] = useState(title);
+  const [asked, setAsked] = useState(title);
   const [making, setMaking] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -1208,15 +1256,15 @@ function MakeItATemplate({
   }, [name]);
   const action = useMemo<TemplateAction | null>(
     () =>
-      open && asked !== ""
-        ? {
+      asked === ""
+        ? null
+        : {
             kind: "make-entry-design-a-template",
             collection,
             entry: entryId,
             title: asked,
-          }
-        : null,
-    [open, asked, collection, entryId]
+          },
+    [asked, collection, entryId]
   );
   const verdict = useDryRunVerdict(action, attempt, WORDS.makeJudgeFailed);
   const settled = asked === name.trim();
@@ -1229,7 +1277,7 @@ function MakeItATemplate({
       .then(
         () => {
           toast.success(WORDS.madeToast(asked));
-          setOpen(false);
+          onClose();
           onChanged();
         },
         (error: unknown) => setRefusal(reasonOf(error, WORDS.makeFailed))
@@ -1238,93 +1286,91 @@ function MakeItATemplate({
   };
 
   return (
-    <div className="flex flex-col gap-1 border-t border-border pt-2.5">
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className={OFFER_BUTTON_CLASS}
-        disabled={held}
-        {...(held ? { title: HELD_REASON } : {})}
-        onClick={() => {
-          setName(design.title);
-          setAsked(design.title);
-          setRefusal(null);
-          setOpen(true);
-        }}
-      >
-        <Shapes className="h-4 w-4" aria-hidden="true" />
-        {WORDS.makeTemplate}
-      </Button>
-      <p className="text-xs leading-relaxed text-muted-foreground">
-        {WORDS.makeTemplateSays(names.singular, names.plural)}
-      </p>
-      <AlertDialog
-        open={open}
-        onOpenChange={next => {
-          if (!making) setOpen(next);
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{WORDS.makeTitle}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {WORDS.makeSays(names.singular, names.plural)}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor={nameId}>{WORDS.makeName}</Label>
-            <Input
-              id={nameId}
-              value={name}
-              maxLength={255}
-              disabled={making}
-              onChange={event => setName(event.target.value)}
-            />
-          </div>
-          {settled ? (
-            <DryRunVerdictWords
-              verdict={verdict}
-              words={{
-                judging: WORDS.makeJudging,
-                refused: WORDS.makeRefused,
-              }}
-            />
-          ) : null}
-          {verdict.kind === "failed" ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="self-start"
-              onClick={() => setAttempt(attempt + 1)}
-            >
-              {WORDS.retry}
-            </Button>
-          ) : null}
-          {refusal === null ? null : (
-            <Alert variant="destructive">
-              <AlertDescription>{refusal}</AlertDescription>
-            </Alert>
-          )}
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={making}>
-              {WORDS.cancel}
-            </AlertDialogCancel>
-            <Button
-              type="button"
-              // Offered only once the dry run says the site would accept
-              // this name, and never while the document's changes are held.
-              disabled={
-                making || held || !settled || verdict.kind !== "allowed"
-              }
-              onClick={confirm}
-            >
-              {making ? WORDS.making : WORDS.makeConfirm}
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </div>
+    <AlertDialog
+      open
+      onOpenChange={next => {
+        if (!next && !making) onClose();
+      }}
+    >
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{WORDS.makeTitle}</AlertDialogTitle>
+          <AlertDialogDescription>
+            {WORDS.makeSays(names.singular, names.plural)}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor={nameId}>{WORDS.makeName}</Label>
+          <Input
+            id={nameId}
+            value={name}
+            maxLength={255}
+            disabled={making}
+            onChange={event => setName(event.target.value)}
+          />
+        </div>
+        {settled ? (
+          <CheckedNotes
+            verdict={verdict}
+            words={{ judging: WORDS.makeJudging, refused: WORDS.makeRefused }}
+            onRetry={() => setAttempt(attempt + 1)}
+            refusal={refusal}
+          />
+        ) : null}
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={making}>
+            {WORDS.cancel}
+          </AlertDialogCancel>
+          <Button
+            type="button"
+            // Offered only once the dry run says the site would accept this
+            // name, and never while the document's changes are held.
+            disabled={making || held || !settled || verdict.kind !== "allowed"}
+            onClick={confirm}
+          >
+            {making ? WORDS.making : WORDS.makeConfirm}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+/**
+ * What a confirmation checked first says above its buttons: the dry run's
+ * verdict in the site's words, Retry where it could not be asked, and a
+ * refusal the confirmed action met after it.
+ */
+function CheckedNotes({
+  verdict,
+  words,
+  onRetry,
+  refusal,
+}: {
+  verdict: DryRunVerdict;
+  words: DryRunWords;
+  onRetry: () => void;
+  refusal: string | null;
+}): JSX.Element {
+  return (
+    <>
+      <DryRunVerdictWords verdict={verdict} words={words} />
+      {verdict.kind === "failed" ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="self-start"
+          onClick={onRetry}
+        >
+          {WORDS.retry}
+        </Button>
+      ) : null}
+      {refusal === null ? null : (
+        <Alert variant="destructive">
+          <AlertDescription>{refusal}</AlertDescription>
+        </Alert>
+      )}
+    </>
   );
 }

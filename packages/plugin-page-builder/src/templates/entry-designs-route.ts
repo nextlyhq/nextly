@@ -503,6 +503,60 @@ function alternatesOf(
 }
 
 /**
+ * The collection's alternates the caller may read, by name; which of them
+ * each entry `ask` names picked, only a pick naming one listed (an alternate
+ * the caller may not read, or one deleted since, is no pick); and whether
+ * the caller may pick for the entry asked about.
+ */
+async function readPicking(
+  ask: EntryDesignsAsk,
+  reads: EntryDesignsReads
+): Promise<{
+  alternates: CollectionTemplate[];
+  picks: Readonly<Record<string, string>>;
+  mayPick: boolean;
+}> {
+  const [rows, picks, mayPick] = await Promise.all([
+    reads.templates({
+      where: { [TEMPLATE_ALTERNATE_OF_FIELD]: { equals: ask.collection } },
+      limit: COLLECTION_TEMPLATES_MAX,
+      select: { id: true, title: true, status: true },
+    }),
+    readablePicks(ask, reads),
+    reads.mayPick(ask.collection, ask.entry),
+  ]);
+  const alternates = alternatesOf(rows.rows);
+  const listed = new Set(alternates.map(alternate => alternate.id));
+  return {
+    alternates,
+    picks: Object.fromEntries(
+      Object.entries(picks).filter(([, id]) => listed.has(id))
+    ),
+    mayPick,
+  };
+}
+
+/**
+ * What the read says of picking: the alternates, the picks, whether the
+ * caller may pick (only once there is a default, which every pick falls
+ * back to), and whether they may make an own design a template.
+ */
+function pickingMeta(
+  picking: Awaited<ReturnType<typeof readPicking>>,
+  facts: { readonly hasDefault: boolean; readonly mayMake: boolean }
+): Pick<
+  EntryDesignsResponse["meta"],
+  "alternates" | "picks" | "mayPick" | "mayMakeTemplate"
+> {
+  return {
+    alternates: picking.alternates,
+    picks: picking.picks,
+    mayPick: picking.mayPick && facts.hasDefault,
+    mayMakeTemplate: facts.mayMake,
+  };
+}
+
+/**
  * Which alternate each entry `ask` names picked, for those the caller may
  * read: none for the collection's list, which names no entry.
  */
@@ -605,7 +659,7 @@ export async function readEntryDesigns(
     return withheldAnswer(ask, templates, names, templateAllowed);
   }
 
-  const [base, alternateRows, designs, picks, mayPick] = await Promise.all([
+  const [base, designs, picking] = await Promise.all([
     reads.templates({
       where: { [TEMPLATE_COLLECTION_FIELD]: { equals: collection } },
       limit: 1,
@@ -616,18 +670,11 @@ export async function readEntryDesigns(
         [TEMPLATE_ADDRESS_FIELD]: true,
       },
     }),
-    reads.templates({
-      where: { [TEMPLATE_ALTERNATE_OF_FIELD]: { equals: collection } },
-      limit: COLLECTION_TEMPLATES_MAX,
-      select: { id: true, title: true, status: true },
-    }),
     // Only the own designs of entries the caller may read, page by page.
     readableDesigns(ask, reads),
-    readablePicks(ask, reads),
-    reads.mayPick(collection, ask.entry),
+    readPicking(ask, reads),
   ]);
   const template = templateOf(base.rows[0]);
-  const alternates = alternatesOf(alternateRows.rows);
   const { items } = designs;
   // The page builder serves the entries only at a template address, declared
   // in code (which wins) or stored on the template. Without one, a collection
@@ -707,16 +754,10 @@ export async function readEntryDesigns(
       templateReadable: true,
       templateAllowed,
       mayCreateTemplate: mayCreate && templateAllowed && template === null,
-      alternates,
-      // Only picks naming an alternate listed here: one the caller may not
-      // read, or one deleted since, is not offered as picked.
-      picks: Object.fromEntries(
-        Object.entries(picks).filter(([, id]) =>
-          alternates.some(alternate => alternate.id === id)
-        )
-      ),
-      mayPick: mayPick && template !== null,
-      mayMakeTemplate: mayCreate && mayUpdate && templateAllowed,
+      ...pickingMeta(picking, {
+        hasDefault: template !== null,
+        mayMake: mayCreate && mayUpdate && templateAllowed,
+      }),
       servedBySite,
       address,
       entryPage,

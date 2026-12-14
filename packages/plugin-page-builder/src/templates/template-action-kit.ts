@@ -12,6 +12,7 @@ import {
   getCachedNextly,
   NextlyError,
   readableTitleText,
+  type PluginCollectionTransaction,
   type PluginRouteContext,
 } from "@nextlyhq/plugin-sdk";
 
@@ -22,11 +23,13 @@ import {
   TEMPLATE_ENTRY_ID_FIELD,
 } from "../collections/templates";
 import {
+  asCaller,
   readOrNull,
   type ActionAnswer,
   type CompositionRouteContext,
 } from "../composition-route-kit";
 import { titleFieldIn } from "../entries-route";
+import { JUDGEMENT_CONTEXT, judgeInTransaction } from "../judged-writes";
 import { readingAsUser } from "../library-route";
 
 import { isAlternate } from "./entry-designs";
@@ -169,7 +172,7 @@ export function refusalMessages(error: NextlyError): string[] {
 }
 
 /** A template's address as stored, or as asked where the row holds none. */
-export function summaryAddress(
+function summaryAddress(
   stored: Record<string, unknown> | null,
   asked: TemplateSummary
 ): string | null | undefined {
@@ -282,4 +285,26 @@ export function recordOf(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null
     ? (value as Record<string, unknown>)
     : null;
+}
+
+/**
+ * What the site would refuse a delete of template `id` for, in its own
+ * words, from the delete made as the caller and rolled back; none where it
+ * would accept it.
+ */
+export async function deleteRefusals(
+  ctx: TemplateActionsContext,
+  templates: string,
+  id: string
+): Promise<readonly string[]> {
+  const collections = ctx.services.collections;
+  const judged = await judgeInTransaction(
+    run => collections.withTransaction(run),
+    (tx: PluginCollectionTransaction) =>
+      collections.deleteEntryInTransaction(tx, templates, id, {
+        ...asCaller(ctx),
+        context: { [JUDGEMENT_CONTEXT]: true },
+      })
+  );
+  return judged.refusal === null ? [] : judged.refusal.messages;
 }

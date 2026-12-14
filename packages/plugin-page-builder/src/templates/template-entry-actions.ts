@@ -33,6 +33,7 @@ import { JUDGEMENT_CONTEXT, judgeInTransaction } from "../judged-writes";
 
 import { MAKE_TEMPLATE_CONTEXT } from "./entry-designs";
 import {
+  deleteRefusals,
   dryRunAnswer,
   entryAsCaller,
   entryTitle,
@@ -145,7 +146,7 @@ export async function pickEntryTemplate(
  * this entry, its row filter included, as the update itself would ask. An
  * entry they may not write, or one that is not there, answers no.
  */
-export async function mayPickFor(
+async function mayPickFor(
   ctx: TemplateActionsContext,
   collection: string,
   entry: string
@@ -160,9 +161,7 @@ export async function mayPickFor(
  * the entry's pick: the winner has committed by then, so the second run finds
  * its row and changes it, and the newest pick is the one kept.
  */
-export async function withPickRetried(
-  write: () => Promise<unknown>
-): Promise<void> {
+async function withPickRetried(write: () => Promise<unknown>): Promise<void> {
   try {
     await write();
   } catch (error) {
@@ -196,18 +195,7 @@ export async function makeEntryDesignATemplate(
     { anyEntry: true }
   );
   const title = await designTitle(ctx, action);
-  const key = entryDesignKey(action.collection, action.entry);
-  const held = await templateWhere(
-    templates,
-    { [TEMPLATE_ENTRY_FIELD]: { equals: key } },
-    "all"
-  );
-  const id = held === null ? undefined : idOf(held);
-  if (held === null || id === undefined) {
-    throw NextlyError.notFound({
-      logContext: { reason: "entry-design-missing" },
-    });
-  }
+  const { held, id } = await heldDesign(templates, action);
   const asked: TemplateSummary = {
     id,
     title,
@@ -291,7 +279,7 @@ export async function makeEntryDesignATemplate(
  * published, since an alternate draws only entries the default makes pages,
  * and the entry would stop being one; or a name another of its templates has.
  */
-export async function makeTemplateRefusals(
+async function makeTemplateRefusals(
   collection: string,
   title: string,
   self: string,
@@ -327,7 +315,7 @@ export async function makeTemplateRefusals(
  * Whether template `id` holds a working draft not yet published, read on
  * `tx` with a shared lock, so a save of one meanwhile waits for the write.
  */
-export async function hasWaitingDraft(
+async function hasWaitingDraft(
   guard: TemplateGuardSetup,
   tx: PluginCollectionTransaction,
   id: string
@@ -341,7 +329,7 @@ export async function hasWaitingDraft(
 }
 
 /** The refusal of making a template of a design with unpublished changes. */
-export function waitingDraftRefusal(): NextlyError {
+function waitingDraftRefusal(): NextlyError {
   return refusedAction([
     "This design has unpublished changes. Publish or discard them first, so the template is made from the design the site shows.",
   ]);
@@ -352,7 +340,7 @@ export function waitingDraftRefusal(): NextlyError {
  * or its entry's title. The entry is read as the caller, its id and title
  * field alone, and a caller who may not read it is answered not found.
  */
-export async function designTitle(
+async function designTitle(
   ctx: TemplateActionsContext,
   action: {
     readonly collection: string;
@@ -379,6 +367,32 @@ export async function designTitle(
 }
 
 /**
+ * The entry's own design, read as the system in any state by the unique key
+ * its entry makes, and its id; not found where the entry has none.
+ */
+async function heldDesign(
+  templates: string,
+  entry: { readonly collection: string; readonly entry: string }
+): Promise<{ held: Record<string, unknown>; id: string }> {
+  const held = await templateWhere(
+    templates,
+    {
+      [TEMPLATE_ENTRY_FIELD]: {
+        equals: entryDesignKey(entry.collection, entry.entry),
+      },
+    },
+    "all"
+  );
+  const id = held === null ? undefined : idOf(held);
+  if (held === null || id === undefined) {
+    throw NextlyError.notFound({
+      logContext: { reason: "entry-design-missing" },
+    });
+  }
+  return { held, id };
+}
+
+/**
  * `remove-entry-design`: delete the entry's own design, as the caller, so
  * the entry is drawn with its collection's template again.
  */
@@ -402,21 +416,7 @@ export async function removeEntryDesign(
       logContext: { reason: "entry-design-missing-entry" },
     });
   }
-  const held = await templateWhere(
-    templates,
-    {
-      [TEMPLATE_ENTRY_FIELD]: {
-        equals: entryDesignKey(action.collection, action.entry),
-      },
-    },
-    "all"
-  );
-  const id = held === null ? undefined : idOf(held);
-  if (held === null || id === undefined) {
-    throw NextlyError.notFound({
-      logContext: { reason: "entry-design-missing" },
-    });
-  }
+  const { held, id } = await heldDesign(templates, action);
   const asked = summaryOf(held, {
     title: "",
     collection: action.collection,
@@ -425,18 +425,10 @@ export async function removeEntryDesign(
   });
   const collections = ctx.services.collections;
   if (dryRun) {
-    const judged = await judgeInTransaction(
-      run => collections.withTransaction(run),
-      (tx: PluginCollectionTransaction) =>
-        collections.deleteEntryInTransaction(tx, templates, id, {
-          ...asCaller(ctx),
-          context: { [JUDGEMENT_CONTEXT]: true },
-        })
-    );
     return dryRunAnswer(
       "remove-entry-design",
       asked,
-      judged.refusal === null ? [] : judged.refusal.messages,
+      await deleteRefusals(ctx, templates, id),
       by
     );
   }
