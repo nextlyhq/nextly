@@ -8,7 +8,8 @@
  *   tell it nothing, and keep no attempt for the Connections tab.
  * - A held production site (its `NEXTLY_ENV` names no environment, so its
  *   environment is the host's) tells it nothing either: what it noted waits
- *   in the plugin's settings, and none of it is kept on any other site.
+ *   in the plugin's settings, counted in the held banner's answer as search
+ *   pings, and none of it is kept on any other site.
  * - What waited is told with the next notice of a production site that isn't
  *   held, and then waits no more.
  * - The Connections route, which the Overview reads, says which of these the
@@ -33,6 +34,7 @@ import {
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
 import { defineCollection, text } from "nextly";
+import { createDynamicHandlers } from "nextly/runtime";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { lastCatchUp } from "../../address-record/catch-up";
@@ -140,6 +142,55 @@ async function publishAndTell(t: TestNextly, slug: string): Promise<string[]> {
   return indexNow.notices.flatMap(notice => notice.urlList);
 }
 
+/**
+ * What the held banner counts as waiting (`GET /api/environment/held`),
+ * asked as a signed-in key, as every signed-in person may.
+ */
+async function heldBannerWaiting(
+  t: TestNextly
+): Promise<{ count: number; words?: { one: string } }[]> {
+  const owner = await t.nextly.users.create({
+    data: {
+      email: "owner@example.com",
+      password: "Password123!",
+      name: "Owner",
+      isActive: true,
+    },
+  });
+  const role = await t.nextly.roles.create({
+    data: { name: "Reader", slug: "reader", permissionIds: [] },
+  });
+  const keys = t.getService("apiKeyService") as unknown as {
+    createApiKey(
+      userId: string,
+      input: {
+        name: string;
+        tokenType: string;
+        roleId: string;
+        expiresIn: string;
+      }
+    ): Promise<{ key: string }>;
+  };
+  const { key } = await keys.createApiKey(String(owner.item.id), {
+    name: "reader",
+    tokenType: "role-based",
+    roleId: String(role.item.id),
+    expiresIn: "unlimited",
+  });
+  const segments = ["environment", "held"];
+  const response = await createDynamicHandlers().GET(
+    new Request(`${SITE}/admin/api/${segments.join("/")}`, {
+      headers: { authorization: `Bearer ${key}` },
+    }),
+    { params: Promise.resolve({ params: segments }) }
+  );
+  const body = (await response.json()) as {
+    waiting?: { count: number; words?: { one: string } }[];
+    data?: { waiting?: { count: number; words?: { one: string } }[] };
+  };
+  return body.waiting ?? body.data?.waiting ?? [];
+}
+
 /** The Connections route's answer, as the Overview reads it. */
 async function connections(
   plugin: PluginDefinition,
@@ -188,6 +239,13 @@ describe.each(getConfiguredTestDialects())(
           pings === "held" ? [{ locale: "en", path: "/pricing" }] : undefined
         );
         expect((await connections(plugin, seo)).searchPings).toBe(pings);
+        if (pings === "held") {
+          expect(
+            (await heldBannerWaiting(t)).find(
+              kind => kind.words?.one === "search ping"
+            )?.count
+          ).toBe(1);
+        }
       }
     );
 

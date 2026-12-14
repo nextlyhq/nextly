@@ -293,6 +293,15 @@ async function takeWaiting(ctx: PluginContext): Promise<Noted[]> {
   return indexNowWaiting;
 }
 
+/**
+ * How many addresses wait to be told while the site is held; none on a site
+ * that isn't, whose waiting notes (a held copy's) are never its to send.
+ */
+async function waitingWhileHeld(ctx: PluginContext): Promise<number> {
+  if (searchPingsOf(await ctx.site.read()) !== "held") return 0;
+  return (await readConnections(ctx)).indexNowWaiting?.length ?? 0;
+}
+
 /** The notes taken since the last notice, and when the next one goes. */
 interface IndexNowQueue {
   /** Note pages whose addresses a save recorded. */
@@ -510,6 +519,12 @@ export function watchForIndexNow(
   types: { readonly collections: readonly string[] }
 ): () => Promise<void> {
   const queue = indexNowQueue(ctx, setup);
+  // Counted with what waits on a held site, in its banner and Settings ›
+  // Environments, beside core's own held sends.
+  ctx.site.declareHeld("search-ping", {
+    words: { one: "search ping", other: "search pings" },
+    count: () => waitingWhileHeld(ctx),
+  });
   // Heard on every type and kept to the collections with SEO as each save is
   // made, so a type that gets SEO after the plugin started is noted too.
   ctx.hooks.on(

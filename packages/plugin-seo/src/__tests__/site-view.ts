@@ -22,6 +22,13 @@ export function siteView(options: SiteViewOptions = {}): PluginContext["site"] {
   });
   return Object.freeze({
     read: async () => reading,
+    // Nothing is declared or held through a test's own context: these
+    // answer as a site that sends now.
+    bulkSends: Object.freeze({
+      handle: () => undefined,
+      declare: async () => ({ held: false as const }),
+    }),
+    declareHeld: () => undefined,
     productionAddresses: Object.freeze([
       ...(options.productionAddresses ?? []),
     ]),
