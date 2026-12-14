@@ -1642,7 +1642,7 @@ async function generatePluginPackageJson(
     typescript: PINNED_VERSIONS.typescript,
     // The floors Nextly's own packages build and test with, so a new plugin
     // starts on releases this repository has run.
-    tsdown: "^0.23.10",
+    tsdown: "^0.23.1",
     vitest: "^5.1.2",
     // Vitest's peer, declared because Yarn installs no peers: without it a
     // Yarn-scaffolded plugin installs, and then `yarn test` cannot load Vite.
