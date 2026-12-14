@@ -412,11 +412,11 @@ returns you to the entry with that row's **Open in builder** focused.
 
 The inspector edits the selected block in up to three tabs, in this order:
 
-| Tab      | What it holds                                                                                                                                                                                                             |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Content  | What the block says, shows or links to, and its structure: a Button's label and link, a Heading's text.                                                                                                                   |
-| Style    | How the block looks.                                                                                                                                                                                                      |
-| Advanced | Where and when it shows (**Hide on**, **Show when**, and **Keep out of search previews** on every container), then its HTML: its **HTML tag** where it has a choice, **Anchor (ID)**, **CSS classes** and **Attributes**. |
+| Tab      | What it holds                                                                                                                                                                                                                                 |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Content  | What the block says, shows or links to, and its structure: a Button's label and link, a Heading's text.                                                                                                                                       |
+| Style    | How the block looks.                                                                                                                                                                                                                          |
+| Advanced | Where and when it shows (**Hide on**, **Show when**, and **Leave this text out of Google's search snippets** on every container), then its HTML: its **HTML tag** where it has a choice, **Anchor (ID)**, **CSS classes** and **Attributes**. |
 
 A tab with nothing in it for the selected block isn't shown: a Spacer or a Section,
 which say nothing themselves, have only Style and Advanced. The tab you choose stays
@@ -502,8 +502,10 @@ In Advanced:
 
 - **Show when** reads "Always shown" until you add a condition. Inside a Collection
   list it also names whose fields the conditions read, such as "Each post in the list".
-- **Keep out of search previews** marks the block's element `data-nosnippet`, so Google
-  doesn't quote its text under the page's link or in AI Overviews. Google reads the mark
+- **Leave this text out of Google's search snippets** marks the block's element
+  `data-nosnippet`, so Google doesn't quote its text under the page's link or in AI
+  Overviews. The page itself stays in search. "Find a setting" also finds it by
+  `nosnippet` and by its earlier name, "search previews". Google reads the mark
   on `<section>` and `<div>` only, and the panel says so when the tag is another one.
 - **HTML tag** lists each tag once, with a plain name and what it means: "Section — a
   themed part of the page `<section>`".

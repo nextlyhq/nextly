@@ -1,10 +1,12 @@
 "use client";
 
 /**
- * "Keep out of search previews" in the Advanced tab: one switch that marks a
- * container so its root element carries `data-nosnippet`, which keeps its
- * text out of search snippets, Google's AI Overviews and AI Mode among them,
- * while visitors still see it. A Page Builder setting about the block's own
+ * "Leave this text out of Google's search snippets" in the Advanced tab: one
+ * switch that marks a container so its root element carries `data-nosnippet`,
+ * which keeps its text out of search snippets, Google's AI Overviews and AI
+ * Mode among them, while visitors still see it. Named for what it does,
+ * rather than the "search previews" it was first called, which said neither
+ * whose previews nor that the page stays in search. A Page Builder setting about the block's own
  * HTML, so it works with or without an SEO plugin.
  *
  * Offered on every container: a block that holds other blocks and renders a
@@ -22,6 +24,7 @@ import { containerRootTag } from "@nextlyhq/blocks-react";
 import { Switch } from "@nextlyhq/ui";
 import * as React from "react";
 
+import { SEARCH_SNIPPET_WORDS } from "../glossary/words";
 import type { BuilderOp } from "../op-vocabulary";
 import type { EditorState } from "../store/editor-state";
 
@@ -104,7 +107,7 @@ export function NeverQuote({
     >
       <div className="nx-never-quote__head">
         <h3 id={titleId} className="nx-list-query__title">
-          Keep out of search previews
+          {SEARCH_SNIPPET_WORDS.leaveOut}
         </h3>
         {/* What it writes: `data-nosnippet` on the block's root. */}
         <CssHint writes={BUILT_IN_WRITES.searchPreviews}>
