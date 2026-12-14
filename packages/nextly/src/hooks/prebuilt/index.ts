@@ -21,6 +21,7 @@
 
 import { z } from "zod";
 
+import { collectionDbOptions } from "../../domains/collections/services/collection-id";
 import { NextlyError } from "../../errors/nextly-error";
 import { consoleLogger } from "../../shared/types";
 import { slugify } from "../../slugify";
@@ -217,6 +218,12 @@ export type AutoSlugConfig = z.infer<typeof autoSlugConfigSchema>;
  * Automatically generates a URL-safe slug from another field.
  * Useful for creating SEO-friendly URLs from titles or names.
  *
+ * The slug keeps the letters of every script, by the collection's
+ * `db.slugLetters`. With `overwriteExisting` on, it is made again from the
+ * source field on EVERY save, so a saved address changes whenever its title
+ * does and every link to the old address breaks: leave it off for an address
+ * people link to, which is then only ever changed by someone editing it.
+ *
  * **Runs on:** beforeChange (create and update)
  *
  * @example
@@ -264,9 +271,15 @@ export const autoSlug: PrebuiltHookConfig<AutoSlugConfig> = {
       currentTargetValue === "";
 
     if (shouldGenerate) {
+      // By the letters the collection's addresses keep (`db.slugLetters`), as
+      // the server makes an address where none is given.
+      const letters =
+        collectionDbOptions(context.collection).slugLetters === "latin"
+          ? "latin"
+          : "any";
       return {
         ...data,
-        [targetField]: slugify(sourceValue),
+        [targetField]: slugify(sourceValue, { letters }),
       };
     }
 

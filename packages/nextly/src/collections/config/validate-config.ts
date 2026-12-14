@@ -29,6 +29,7 @@ import { PRESET_ROLE_SLUGS } from "../../auth/role-presets";
 import {
   COLLECTION_DB_OPTION_NAMES,
   COLLECTION_ID_TYPES,
+  COLLECTION_SLUG_LETTERS,
 } from "../../domains/collections/services/collection-db-options";
 import { resolveLocalizedFieldNames } from "../../domains/i18n/classify-fields";
 import {
@@ -77,6 +78,7 @@ import {
   SQL_RESERVED_KEYWORDS,
 } from "../../shared/sql-reserved";
 import { consoleLogger } from "../../shared/types";
+import { slugify } from "../../slugify";
 import { declaresOwnId } from "../fields/repeater-row-identity";
 // RESERVED_SLUGS and SQL_RESERVED_KEYWORDS used to live in this file. They
 // moved to shared/sql-reserved.ts to break a circular dependency with
@@ -178,6 +180,8 @@ export type ValidationErrorCode =
   | "DB_ID_TYPE_INVALID"
   | "DB_ALLOW_ID_ON_CREATE_INVALID"
   | "DB_SLUG_PATHS_INVALID"
+  | "DB_SLUG_LETTERS_INVALID"
+  | "DB_SLUG_FALLBACK_INVALID"
   // Public address errors
   | "PUBLIC_ADDRESS_INVALID"
   // A `files` option that is malformed, or beside a setting a collection of
@@ -820,6 +824,42 @@ function validateDbOptions(db: unknown, errors: ValidationError[]): void {
       path: "db.slugPaths",
       code: "DB_SLUG_PATHS_INVALID",
       message: "db.slugPaths must be true or false.",
+    });
+  }
+  validateSlugRuleOptions(db, errors);
+}
+
+/**
+ * The address rule's two options: which letters a new address keeps, and
+ * the word an entry with nothing to make an address from gets. Read
+ * leniently by the write path (anything but `"latin"` keeps every script),
+ * so a misspelt value would quietly change which addresses are made. The
+ * fallback must already be an address by the collection's own rule, or the
+ * write would store a different one than the config names.
+ */
+function validateSlugRuleOptions(
+  db: Record<string, unknown>,
+  errors: ValidationError[]
+): void {
+  const letters: readonly unknown[] = COLLECTION_SLUG_LETTERS;
+  if (db.slugLetters !== undefined && !letters.includes(db.slugLetters)) {
+    errors.push({
+      path: "db.slugLetters",
+      code: "DB_SLUG_LETTERS_INVALID",
+      message: `db.slugLetters must be ${COLLECTION_SLUG_LETTERS.map(name => `"${name}"`).join(" or ")}.`,
+    });
+  }
+  if (db.slugFallback === undefined) return;
+  const rule = db.slugLetters === "latin" ? "latin" : "any";
+  if (
+    typeof db.slugFallback !== "string" ||
+    db.slugFallback === "" ||
+    slugify(db.slugFallback, { letters: rule }) !== db.slugFallback
+  ) {
+    errors.push({
+      path: "db.slugFallback",
+      code: "DB_SLUG_FALLBACK_INVALID",
+      message: `db.slugFallback must be an address made by the collection's rule, such as "page" or "post"${typeof db.slugFallback === "string" && slugify(db.slugFallback, { letters: rule }) !== "" ? `: use "${slugify(db.slugFallback, { letters: rule })}"` : ""}.`,
     });
   }
 }

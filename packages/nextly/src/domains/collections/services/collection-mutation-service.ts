@@ -215,6 +215,7 @@ import {
   isWriteIntegrityFailure,
   markWriteIntegrityFailure,
 } from "../../../shared/write-integrity";
+import { slugify, slugWithSuffix } from "../../../slugify";
 import type { SupportedDialect } from "../../../types/database";
 import { editsOver } from "../../audit/lifecycle-fields";
 import { willRecordMutationActivity } from "../../audit/record-activity";
@@ -4953,6 +4954,33 @@ export class CollectionMutationService extends BaseService {
     }
   }
 
+  /**
+   * The `slug` a write stores, settled in place on `data`. The address the
+   * entry is saved at (`stored`), sent back unchanged by a save of something
+   * else, is kept exactly as stored: a rule that would read it differently
+   * today (capitals, or a rule that changed since it was saved) must not move
+   * an address the author did not edit. Any other value is stored by the
+   * collection's own slug rule, one segment or a path where it stores paths,
+   * and refused here when it cannot be one; an empty one is dropped so the
+   * saved value stays.
+   */
+  private slugOnWrite(
+    data: Record<string, unknown>,
+    collection: unknown,
+    stored: Record<string, unknown> | undefined
+  ): void {
+    if (stored !== undefined && data.slug === stored.slug) return;
+    if (typeof data.slug === "string" && data.slug.trim()) {
+      const name = (collection as { slug?: unknown }).slug;
+      data.slug =
+        typeof name === "string"
+          ? this.slugAsStored(name, data.slug, true)
+          : generateSlug(data.slug);
+    } else {
+      delete data.slug;
+    }
+  }
+
   private shapeWriteParts(
     data: Record<string, unknown>,
     fields: FieldDefinition[],
@@ -5068,18 +5096,7 @@ export class CollectionMutationService extends BaseService {
     const shouldHandleSlug = isPluginCollection ? hasSlugField : true;
 
     if (shouldHandleSlug && data.slug !== undefined) {
-      if (typeof data.slug === "string" && data.slug.trim()) {
-        // The collection's own slug rule: one segment, or a path where it
-        // stores paths, refused here when it cannot be one.
-        const name = (collection as { slug?: unknown }).slug;
-        data.slug =
-          typeof name === "string"
-            ? this.slugAsStored(name, data.slug, true)
-            : generateSlug(data.slug);
-      } else {
-        // If slug is empty/null, remove it from update to keep existing value
-        delete data.slug;
-      }
+      this.slugOnWrite(data, collection, rowIds.stored);
     }
 
     // Final safety pass: ensure upload field values are IDs, not populated objects.
@@ -9444,15 +9461,20 @@ export class CollectionMutationService extends BaseService {
         finalData.slug as string,
         false
       );
-      // generateSlug strips everything outside [\w-], so an explicit slug of
-      // only non-ASCII/punctuation (e.g. "你好") sanitizes to empty. Treat that
-      // as unset and derive a valid, unique slug instead of persisting "".
+      // An explicit slug of only punctuation or symbols (or, on a
+      // collection set to Latin-only addresses, of no Latin letter) sanitizes
+      // to empty. Treat that as unset and derive a valid, unique slug instead
+      // of persisting "".
       finalData.slug =
         sanitized !== ""
           ? sanitized
-          : await this.deriveSlug(finalData, isSlugTaken);
+          : await this.deriveSlug(finalData, isSlugTaken, collectionName);
     } else {
-      finalData.slug = await this.deriveSlug(finalData, isSlugTaken);
+      finalData.slug = await this.deriveSlug(
+        finalData,
+        isSlugTaken,
+        collectionName
+      );
     }
 
     // The `title` column is NOT NULL: fall back to the name, then the slug.
@@ -9466,21 +9488,28 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
-   * Derive a unique slug from the title (or name), falling back to a
-   * collision-proof token. `generateSlug` strips everything outside [\w-], so a
-   * CJK/emoji/punctuation-only title (or a missing one) yields an empty base;
-   * the `entry-<ts>-<rand>` fallback keeps the required, unique `slug` column
+   * Derive a unique slug from the title (or name) by core's rule, with the
+   * letters the collection's addresses keep (`db.slugLetters`), so an Urdu or
+   * Chinese title keeps its own letters. Where nothing is left (a title of
+   * emoji or symbols, or none) the collection's `db.slugFallback` is used,
+   * numbered when taken; without one, a collision-proof
+   * `entry-<ts>-<rand>` token keeps the required, unique `slug` column
    * populated instead of failing required-field validation.
    */
   private async deriveSlug(
     finalData: Record<string, unknown>,
-    isSlugTaken: (slug: string) => Promise<boolean>
+    isSlugTaken: (slug: string) => Promise<boolean>,
+    collectionName: string
   ): Promise<string> {
+    const options = collectionDbOptions(collectionName);
     const titleValue = finalData.title ?? finalData.name ?? "";
     const derived =
       typeof titleValue === "string" && titleValue.trim()
-        ? generateSlug(titleValue)
-        : "";
+        ? slugify(titleValue, {
+            letters: options.slugLetters === "latin" ? "latin" : "any",
+            fallback: options.slugFallback,
+          })
+        : (options.slugFallback ?? "");
     const baseSlug =
       derived !== ""
         ? derived
@@ -9525,7 +9554,7 @@ export class CollectionMutationService extends BaseService {
     finalData.slug =
       sanitized !== ""
         ? sanitized
-        : await this.deriveSlug(finalData, isSlugTaken);
+        : await this.deriveSlug(finalData, isSlugTaken, collectionName);
   }
 
   /**
@@ -9549,10 +9578,13 @@ export class CollectionMutationService extends BaseService {
 
   /**
    * Return a slug that is free, appending `-2`, `-3`, … until `isSlugTaken`
-   * reports it available. Bounded so a pathological data set can't spin
-   * forever; the final fallback appends a timestamp that is effectively
-   * collision-proof. The unique constraint on the column remains the ultimate
-   * guard against a concurrent race between the check and the insert.
+   * reports it available. Each numbered address is made by the rule's
+   * `slugWithSuffix`, so it keeps within the bounds an address the rule
+   * makes keeps, its suffix included. Bounded so a pathological data set
+   * can't spin forever; the final fallback appends a timestamp that is
+   * effectively collision-proof. The unique constraint on the column remains
+   * the ultimate guard against a concurrent race between the check and the
+   * insert.
    */
   private async dedupeSlug(
     baseSlug: string,
@@ -9561,11 +9593,11 @@ export class CollectionMutationService extends BaseService {
     let candidate = baseSlug;
     for (let suffix = 2; suffix <= 51; suffix++) {
       if (!(await isSlugTaken(candidate))) return candidate;
-      candidate = `${baseSlug}-${suffix}`;
+      candidate = slugWithSuffix(baseSlug, suffix);
     }
     // Check the last generated candidate (`baseSlug-51`) before the fallback.
     if (!(await isSlugTaken(candidate))) return candidate;
-    return `${baseSlug}-${Date.now()}`;
+    return slugWithSuffix(baseSlug, Date.now());
   }
 
   /**
@@ -27243,7 +27275,9 @@ export class CollectionMutationService extends BaseService {
       if (
         collectionDbOptions(params.collectionName).slugPaths === true &&
         typeof finalData.slug === "string" &&
-        finalData.slug.trim() !== ""
+        finalData.slug.trim() !== "" &&
+        // The saved address, sent back unchanged, is kept as stored.
+        finalData.slug !== existingEntry.slug
       ) {
         finalData.slug = this.slugAsStored(
           params.collectionName,

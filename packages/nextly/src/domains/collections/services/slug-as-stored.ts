@@ -11,14 +11,18 @@ import { generateSlug, normalizeSlugPath } from "./collection-utils";
  * `value` as `collection` stores a slug: one segment, normalised by
  * {@link generateSlug}, so a `/` is dropped; or, where the collection's
  * `db.slugPaths` is on, a path of several, each normalised alike
- * ({@link normalizeSlugPath}), with the reason where it can't be one.
+ * ({@link normalizeSlugPath}), with the reason where it can't be one. Either
+ * way by the letters the collection's addresses keep (`db.slugLetters`):
+ * every script's by default, `a` to `z` where it is set to `"latin"`.
  */
 export function slugAsStored(
   collection: string,
   value: string
 ): { readonly slug: string } | { readonly problem: string } {
-  if (collectionDbOptions(collection).slugPaths !== true) {
-    return { slug: generateSlug(value) };
+  const options = collectionDbOptions(collection);
+  const letters = options.slugLetters === "latin" ? "latin" : "any";
+  if (options.slugPaths !== true) {
+    return { slug: generateSlug(value, letters) };
   }
-  return normalizeSlugPath(value);
+  return normalizeSlugPath(value, letters);
 }
