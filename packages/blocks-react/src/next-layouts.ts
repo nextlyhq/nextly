@@ -171,11 +171,12 @@ export function defaultOnlyProvider(
   // only, so a provider whose read is a method of its class would lose it,
   // and the read is called on the provider itself, which its own state may
   // need. `pageFields` is left out, since a Single reads no choice.
+  const readPartDefaults = provider.readPartDefaults;
   const copy: BlocksLayoutsProvider = {
     readDefault: () => provider.readDefault(),
-    ...(provider.readPartDefaults === undefined
+    ...(readPartDefaults === undefined
       ? {}
-      : { readPartDefaults: () => provider.readPartDefaults?.() ?? {} }),
+      : { readPartDefaults: () => readPartDefaults.call(provider) }),
     singles: provider.singles,
     ...(provider.collection === undefined
       ? {}

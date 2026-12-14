@@ -402,7 +402,12 @@ export function sitePageReachSources(
               {
                 id,
                 components: componentsNamedBy(row),
-                regions: regionsOf(row),
+                // The row is read as untrusted data: only its areas count.
+                regions: regionsOf(
+                  typeof row === "object" && row !== null && "areas" in row
+                    ? { areas: row.areas }
+                    : undefined
+                ),
               },
             ];
       });
