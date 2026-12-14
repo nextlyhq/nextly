@@ -29,7 +29,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   fixtureDocument,
@@ -37,18 +37,34 @@ import {
   type FixtureSite,
 } from "../../../../cli/__tests__/helpers/fixture-site";
 import { runProgram } from "../../__tests__/run-program";
+import { SITES_OPERATIONS } from "..";
 
 let project: string;
+let home: string;
 let site: FixtureSite;
 
 beforeEach(async () => {
   project = realpathSync(mkdtempSync(join(tmpdir(), "nextly-sites-")));
+  home = realpathSync(mkdtempSync(join(tmpdir(), "nextly-sites-home-")));
+  // A change to the list takes a lock in the person's settings folder: the test's own.
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("XDG_CONFIG_HOME", join(home, ".config"));
+  vi.stubEnv("APPDATA", join(home, "AppData", "Roaming"));
   site = await startFixtureSite();
 });
 afterEach(async () => {
   await site.close();
+  vi.unstubAllEnvs();
   rmSync(project, { recursive: true, force: true });
+  rmSync(home, { recursive: true, force: true });
 });
+
+/** Escape sequences a site could send: one setting the clipboard (OSC 52), one clearing the screen. */
+const ESCAPES = "\u001b]52;c;aGk=\u0007\u001b[2J";
+
+/** Whether `text` holds a control character a terminal acts on. */
+const holdsControl = (text: string) =>
+  /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(text);
 
 /** `nextly sites <args>` in the test's project. */
 function sites(...args: string[]) {
@@ -216,6 +232,39 @@ describe("nextly sites add", () => {
     }
     expect(site.requests).toEqual([]);
     expect(savedFile()).toBeUndefined();
+  });
+});
+
+describe("a site's own text in the terminal", () => {
+  it("refuses a document whose version is not a version, printing none of its escape sequences", async () => {
+    const document = fixtureDocument(site.url);
+    site.answer = {
+      kind: "document",
+      document: { ...document, nextly: { version: `0.0.2${ESCAPES}` } },
+    };
+    const run = await sites("add", "live", site.url);
+    expect(run.code).toBe(1);
+    expect(run.stderr).toContain("SITE_DISCOVERY_UNREADABLE");
+    expect(holdsControl(run.stdout + run.stderr)).toBe(false);
+    expect(savedFile()).toBeUndefined();
+  });
+
+  it("prints what a site sent with every control character made a space", () => {
+    const added = SITES_OPERATIONS.find(op => op.id === "sites.add");
+    const lines =
+      added?.text?.(
+        {
+          name: "live",
+          url: "https://example.com",
+          issuer: "https://example.com",
+          nextly: `0.0.2${ESCAPES}`,
+        },
+        { color: false, again: [] }
+      ) ?? [];
+    expect(lines[0]).toBe(
+      'Saved "live": https://example.com, running Nextly 0.0.2 ]52;c;aGk=  [2J.'
+    );
+    expect(lines.some(holdsControl)).toBe(false);
   });
 });
 

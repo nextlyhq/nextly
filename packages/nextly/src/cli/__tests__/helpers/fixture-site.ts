@@ -33,6 +33,8 @@ export interface FixtureSite {
   readonly requests: SiteRequest[];
   /** How the next calls for its discovery document are answered. */
   answer: DiscoveryAnswer;
+  /** While set, each call for its discovery document waits for it before it is answered. */
+  hold?: Promise<void>;
   close(): Promise<void>;
 }
 
@@ -54,6 +56,7 @@ export async function startFixtureSite(): Promise<FixtureSite> {
   const requests: SiteRequest[] = [];
   const site = { answer: { kind: "status", status: 404 } } as {
     answer: DiscoveryAnswer;
+    hold?: Promise<void>;
   };
   const server: Server = createServer((req, res) => {
     requests.push({
@@ -70,8 +73,10 @@ export async function startFixtureSite(): Promise<FixtureSite> {
       return;
     }
     const { answer } = site;
-    if (answer.kind === "document") reply(200, answer.document);
-    else reply(answer.status, answer.body ?? {});
+    void (site.hold ?? Promise.resolve()).then(() => {
+      if (answer.kind === "document") reply(200, answer.document);
+      else reply(answer.status, answer.body ?? {});
+    });
   });
   await new Promise<void>(resolve =>
     server.listen(0, "127.0.0.1", () => resolve())

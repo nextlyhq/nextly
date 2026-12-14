@@ -47,37 +47,65 @@ export const COMMAND_DOOR_LIMITS = Object.freeze({
 } as const);
 
 /**
- * The document's shape. Text where a later site may name a value this
+ * A Nextly version as a site names it: a semantic version, such as
+ * `0.0.2-alpha.90`, and nothing else, so a site can put no other text where
+ * the command line prints its version.
+ */
+const NEXTLY_VERSION =
+  /^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-[0-9A-Za-z.-]{1,64})?(?:\+[0-9A-Za-z.-]{1,64})?$/;
+
+/** A short word a later site may add to (a risk level, a way to sign in, a way files move). */
+const WORD = z
+  .string()
+  .regex(/^[a-z][a-z0-9-]{0,31}$/)
+  .max(32);
+
+/**
+ * The document's shape. Words where a later site may name a value this
  * version does not know yet (a risk level, a way to sign in, a way files
  * move), so an older command line still reads a newer site's document; any
- * field it does not know is dropped.
+ * field it does not know is dropped. Every text it may print is bounded and
+ * shaped, since it comes from whatever answers at the address.
  *
  * @experimental
  */
 export const DiscoveryDocumentSchema = z.object({
-  nextly: z.object({ version: z.string().min(1) }),
+  nextly: z.object({ version: z.string().max(140).regex(NEXTLY_VERSION) }),
   protocol: z.object({
     current: z.number().int().min(1),
     served: z.array(z.number().int().min(1)).min(1),
   }),
   signIn: z.object({
     /** Who issues the site's command line sign-ins: the site's own origin. */
-    issuer: z.string().min(1),
+    issuer: z.string().min(1).max(2048),
     /** The ways a command line may sign in: `browser`, and `phone` unless turned off. */
-    methods: z.array(z.string()),
+    methods: z.array(WORD).max(16),
   }),
-  operations: z.array(
-    z.object({
-      id: z.string().min(1),
-      version: z.number().int().min(1),
-      command: z.array(z.string()).min(1),
-      level: z.string().min(1),
-      long: z.boolean(),
-    })
-  ),
+  operations: z
+    .array(
+      z.object({
+        id: z
+          .string()
+          .max(200)
+          .regex(/^[a-z0-9@/._-]+$/),
+        version: z.number().int().min(1),
+        command: z
+          .array(
+            z
+              .string()
+              .max(64)
+              .regex(/^[a-z0-9:_-]+$/)
+          )
+          .min(1)
+          .max(8),
+        level: WORD,
+        long: z.boolean(),
+      })
+    )
+    .max(2000),
   limits: z.object({
     requestBytes: z.number().int().min(1),
-    files: z.string().min(1),
+    files: WORD,
   }),
 });
 

@@ -18,6 +18,7 @@
  */
 import { z } from "zod";
 
+import { terminalText } from "../../../cli/commands/login-site";
 import { readDiscovery } from "../../../cli/door-client/discovery";
 import {
   SITES_FILE,
@@ -26,9 +27,9 @@ import {
 } from "../../../cli/errors/areas/sites";
 import { signInOrigin } from "../../../cli/open-address";
 import {
+  changeSavedSites,
   readSavedSites,
   SITE_NAME_PATTERN,
-  writeSavedSites,
   type SavedSite,
 } from "../../../cli/saved-sites";
 import {
@@ -67,6 +68,15 @@ const SAVED_SITE = z.object({
   url: z.string(),
   issuer: z.string(),
 });
+
+/**
+ * Text read from a site or from the project's file, as the terminal shows it: every control
+ * character a space, so no escape sequence a site sends can move the cursor, set the clipboard or
+ * rewrite what the person reads.
+ */
+function shown(text: string): string {
+  return terminalText(text);
+}
 
 /** The folder the run works in, whose saved-sites file the commands read and change. */
 function project(): string {
@@ -146,20 +156,27 @@ const sitesAddOperation = defineOperation({
   },
   run: async (_context, input) => {
     const url = signInOrigin(input.url) ?? input.url;
-    const sites = await readSavedSites(project());
-    refuseTaken(sites, input.name);
+    // Refused before the site is asked, where the name is taken already.
+    refuseTaken(await readSavedSites(project()), input.name);
+    // The site is asked outside the lock, so a slow site holds up no other change to the list.
     const discovery = await readDiscovery(url);
     const saved: SavedSite = {
       name: input.name,
       url,
       issuer: signInOrigin(discovery.signIn.issuer) ?? url,
     };
-    await writeSavedSites(project(), [...sites, saved]);
+    // Read again under the lock, and the name checked again: another command may have saved
+    // it, or changed the list, while the site was asked.
+    await changeSavedSites(project(), sites => {
+      refuseTaken(sites, input.name);
+      return [...sites, saved];
+    });
     return { ...saved, nextly: discovery.nextly.version };
   },
+  // The version is the site's own text: printed only as text a terminal can't act on.
   text: site => [
-    `Saved "${site.name}": ${site.url}, running Nextly ${site.nextly}.`,
-    `Sign in to it with \`nextly login ${site.url}\`.`,
+    `Saved "${shown(site.name)}": ${shown(site.url)}, running Nextly ${shown(site.nextly)}.`,
+    `Sign in to it with \`nextly login ${shown(site.url)}\`.`,
   ],
 });
 
@@ -172,7 +189,7 @@ const LIST_INPUT = z.object({
 
 /** The width of a list's name column: its longest name. */
 function nameWidth(items: readonly { name?: string }[]): number {
-  return Math.max(...items.map(item => (item.name ?? "").length));
+  return Math.max(...items.map(item => shown(item.name ?? "").length));
 }
 
 const sitesListOperation = defineOperation({
@@ -217,7 +234,10 @@ const sitesListOperation = defineOperation({
     }
     const width = nameWidth(items);
     return items.map(item =>
-      [(item.name ?? "").padEnd(width), item.url ?? item.issuer ?? ""]
+      [
+        shown(item.name ?? "").padEnd(width),
+        shown(item.url ?? item.issuer ?? ""),
+      ]
         .join("  ")
         .trimEnd()
     );
@@ -257,17 +277,24 @@ const sitesRemoveOperation = defineOperation({
     };
   },
   run: async (_context, input) => {
-    const sites = await readSavedSites(project());
-    const site = savedNamed(sites, input.name);
-    await writeSavedSites(
-      project(),
-      sites.filter(each => each.name !== site.name)
-    );
-    return site;
+    // Found and removed under the lock, in the list as it is then.
+    const found: { site?: SavedSite } = {};
+    const left = await changeSavedSites(project(), sites => {
+      const site = savedNamed(sites, input.name);
+      found.site = site;
+      return sites.filter(each => each.name !== site.name);
+    });
+    if (found.site === undefined) {
+      throw siteNotSaved(
+        input.name,
+        left.map(each => each.name)
+      );
+    }
+    return found.site;
   },
   text: site => [
-    `Removed "${site.name}" (${site.url}) from ${SITES_FILE}.`,
-    `A sign-in to it stays on this machine; \`nextly logout ${site.url}\` signs out.`,
+    `Removed "${shown(site.name)}" (${shown(site.url)}) from ${SITES_FILE}.`,
+    `A sign-in to it stays on this machine; \`nextly logout ${shown(site.url)}\` signs out.`,
   ],
 });
 
