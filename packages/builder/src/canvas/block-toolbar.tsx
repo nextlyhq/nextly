@@ -121,6 +121,8 @@ import {
   unionRect,
 } from "./toolbar-actions";
 import {
+  clearOfBlockAbove,
+  coversAnotherBlock,
   measuredPartsOf,
   useHoveredAgainstBar,
   useLookBeneath,
@@ -738,24 +740,32 @@ export function BlockToolbar({
       rects
     );
     // Holding the text buttons, the bar keeps clear of the words being
-    // edited: the selected words, or the passage where nothing is selected.
+    // edited: the selected words, or the passage where nothing is selected;
+    // and of the block above them, the words written just before.
     const placed =
       served === null
         ? anyway
-        : textToolbarPlace(
-            anyway,
+        : clearOfBlockAbove(
+            textToolbarPlace(
+              anyway,
+              block,
+              space.place(selectedWordsRect(served.element, root)),
+              size,
+              screen,
+              TOOLBAR_GAP_PX
+            ),
             block,
-            space.place(selectedWordsRect(served.element, root)),
             size,
             screen,
-            TOOLBAR_GAP_PX
+            TOOLBAR_GAP_PX,
+            at => coversAnotherBlock(element, at, document, selectedIds)
           );
     postBox(root, {
       tabs: [],
       taken: [{ x: placed.x, y: placed.y, ...size }],
     });
     setPlacement({ ...placed, ...size });
-  }, [selectedId, selectedIds, postBox, served]);
+  }, [selectedId, selectedIds, postBox, served, document]);
 
   /*
    * The frame's reading as well — its scale, page and viewport: a zoom moves
