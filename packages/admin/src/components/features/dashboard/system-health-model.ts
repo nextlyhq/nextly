@@ -30,6 +30,9 @@
 import { adminHref } from "@admin/constants/routes";
 import { formatRelativeTime } from "@admin/lib/dashboard";
 
+// Where setting up a runner is explained, kept with the scheduled-work
+// actions that link to it too, so they need not import this model for it.
+import { SCHEDULED_WORK_DOCS } from "../background-jobs/scheduled-work-docs";
 import {
   heldHealthDetail,
   isHeldEnvironment,
@@ -98,10 +101,6 @@ export const MIGRATIONS_DOCS =
 /** Where encrypting the database connection is explained. */
 export const ENCRYPTION_DOCS =
   "https://nextlyhq.com/docs/database/encrypted-connections";
-
-/** Where setting up a runner, and the two levels, are explained. */
-export const SCHEDULED_WORK_DOCS =
-  "https://nextlyhq.com/docs/jobs#when-scheduled-work-stops";
 
 /** Where adding the site's Proxy is explained. */
 export const PROXY_DOCS =
