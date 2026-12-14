@@ -50,6 +50,16 @@ builder the same way, from the sidebar and every other link. Its **⋯** menu
 offers **Open as form**, and its arrow reads **Back to content** and returns to
 the Content screen, asking first if there are unsaved changes.
 
+An entry of any other collection opens in its form, and one collection template draws
+all its entries. Where the collection has a template, the form's side panel says
+which: **Shown with: Blog post**. Under it, **Edit template** opens the template in the
+editor previewing this entry, **Preview** shows the entry drawn with the template, and
+**View page** opens its page on the site once it has one. While the template isn't
+published yet the name is marked **Draft**, and while the collection has
+no address the panel says no entry is shown as a page yet. A collection with no public
+address, such as Categories or a form's submissions, holds data rather than pages, so
+its entries get no Design section and nothing suggests it a template.
+
 To keep a collection's entries, or a Single, opening as a form, set
 `admin: { opensIn: "form" }` on it in code. See
 [Where an entry opens](/docs/plugins/admin-ui#where-an-entry-opens).
@@ -1153,11 +1163,13 @@ templates. Each shows a small picture of its published design, its collection's 
 collection's entries that don't have a design of their own, with **Draft** where it
 isn't published. Choose one to open it in the editor.
 
-**New collection template** lists the collections that have no template yet: first the
-ones that have pages, then every other collection a template could serve under **Other
-collections**, so a collection you made in the Schema Builder can get its first template
-here. Choose one to make its template and open it. You see it only if you may make
-templates, and only while some collection has none.
+**New collection template**, under the templates, lists the collections that have pages
+but no template yet. Choose one to make its template and open it. You see it only if you
+may make templates, and only while some collection with pages has none. A collection with no public address,
+such as Categories or a form's submissions, is never listed: its entries aren't pages.
+To give one a template on purpose, such as a collection you made in the Schema Builder,
+make it from **Collection templates** in the Page Builder menu, choosing its collection
+and setting its **Address**.
 
 A collection has pages when its address is declared in code, either the page builder's
 template address or the collection's own public address, or when it already has a
@@ -1165,7 +1177,7 @@ template. With no template yet, the group explains what one is: "Each post can h
 own page on your site, all with one shared design. Design it once, and every post
 follows.", with a small picture of a post's form, a shared design and the post's page at
 the collection's address. Each collection that has pages gets **+ Design how each post
-looks**, named for that collection. You see this group only if you may read templates.
+looks**, named for that collection, in place of the **New collection template** menu. You see this group only if you may read templates.
 
 Each group folds from its heading, and stays folded for you the next time you open the
 editor on this site.
