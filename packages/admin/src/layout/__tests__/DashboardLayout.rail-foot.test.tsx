@@ -11,7 +11,7 @@
  *
  * @module layout/__tests__/DashboardLayout.rail-foot.test
  */
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@admin/__tests__/utils";
 import userEvent from "@testing-library/user-event";
 import { useEffect, type JSX, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
