@@ -26,8 +26,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { SqliteAdapter } from "@nextlyhq/adapter-sqlite";
 import Database from "better-sqlite3";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { _resetEnvCache } from "../../../shared/lib/env";
 import {
@@ -186,14 +187,22 @@ describe("an open of a SQLite file another connection holds exclusively", () => 
       holdFile(file, "exclusive");
       expect(blocked(file, "read")).toBe(true);
 
-      const started = performance.now();
-      expectBusy(await openFailure(file, how));
-      const waited = performance.now() - started;
+      // Every connect of a SQLite adapter, counted from here on: the busy open's alone.
+      const connects = vi.spyOn(SqliteAdapter.prototype, "connect");
+      try {
+        const started = performance.now();
+        expectBusy(await openFailure(file, how));
+        const waited = performance.now() - started;
 
-      // It waited for the holder, as the adapter's busy timeout says to; and it waited once: an open
-      // that tried again would have waited that long a second time before refusing.
-      expect(waited).toBeGreaterThanOrEqual(BUSY_TIMEOUT_MS * 0.9);
-      expect(waited).toBeLessThan(BUSY_TIMEOUT_MS * 2);
+        // It waited for the holder, as the adapter's busy timeout says to. A clock bounds only
+        // that much: load makes a wait longer, never shorter.
+        expect(waited).toBeGreaterThanOrEqual(BUSY_TIMEOUT_MS * 0.9);
+        // And it connected once: an open that tried the file again before refusing would have
+        // connected a second time.
+        expect(connects).toHaveBeenCalledTimes(1);
+      } finally {
+        connects.mockRestore();
+      }
     },
     30_000
   );
