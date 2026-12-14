@@ -280,8 +280,11 @@ that cannot honour it.
 **The admin says this site has no address configured.** The link has to name a
 host, because it travels by email and chat to someone with no session. Nextly
 takes that host from the **Site URL** setting, and falls back to
-`NEXT_PUBLIC_APP_URL` when it is empty — so this means neither is set, or one of
-them holds something that is not an `http(s)` address. Set either; the setting
+`NEXT_PUBLIC_APP_URL` when it is empty. With neither set, it uses the address
+the admin was opened on, but only one your site has said is its own: an origin
+in `NEXTLY_ALLOWED_ORIGINS`, Vercel's own addresses, or `localhost` under `next
+dev`. So this means none of those answers, or a setting holds something that is
+not an `http(s)` address. Set either; the setting
 is what you want when the admin and the site are on different origins, since it
 is the only one that can name the site rather than the app the admin runs in.
 

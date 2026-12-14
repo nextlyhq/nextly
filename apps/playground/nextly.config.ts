@@ -47,6 +47,7 @@ import { FoldedBlocksPages } from "./src/collections/folded-blocks-pages";
 import { EntryArticles } from "./src/collections/entry-articles";
 import { ContributionStories } from "./src/collections/contribution-stories";
 import { ListStories } from "./src/collections/list-stories";
+import { SummaryStories } from "./src/collections/summary-stories";
 import { e2eFormSends, e2eRateLimit } from "./src/e2e-rate-limit";
 import { E2E_NAMED_QUERIES } from "./src/named-queries";
 import { E2E_STARTER_PAGES } from "./src/starter-pages";
@@ -68,6 +69,11 @@ import { pageCheckFixturePlugin } from "./src/plugins/page-check-fixture/plugin"
 import { contributionsFixturePlugin } from "./src/plugins/contributions-fixture/plugin";
 import { missingWidgetFixturePlugin } from "./src/plugins/missing-widget-fixture/plugin";
 import { pageSummaryFixturePlugin } from "./src/plugins/page-summary-fixture/plugin";
+import { UNPLACED_SLUG } from "./src/plugins/placement-fixture/constants";
+import {
+  placementFixturePlugin,
+  unplacedFixturePlugin,
+} from "./src/plugins/placement-fixture/plugin";
 import { readingListsFixturePlugin } from "./src/plugins/reading-lists-fixture/plugin";
 import { slowWidgetFixturePlugin } from "./src/plugins/slow-widget-fixture/plugin";
 import { startupReadFixturePlugin } from "./src/plugins/startup-read-fixture/plugin";
@@ -316,10 +322,12 @@ export const pageBuilderPlugin = pageBuilder({
   ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
     ? { namedQueries: [...E2E_NAMED_QUERIES] }
     : {}),
-  // The browser tests' starter page, by the same switch: a new page made
-  // from it in the New page dialog, and an empty page started from it.
+  // The browser tests' starter page, by the same switch: an empty page
+  // started from it. The page builder's own five, off by default, are turned
+  // on there too, so the browser tests reach them as a site that turns them
+  // on does; the playground otherwise offers none, as a default install.
   ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
-    ? { starterPages: [...E2E_STARTER_PAGES] }
+    ? { starterPages: [...E2E_STARTER_PAGES], builtInStarterPages: true }
     : {}),
   pagePreviewPath: "/{slug}",
   // Each post is served at `/blog/<its slug>` by the same route as the pages,
@@ -357,6 +365,17 @@ export const pageBuilderPlugin = pageBuilder({
 
 export default definePlaygroundConfig({
   admin: {
+    // Under the e2e suite only: the placement fixture's second plugin put in
+    // the retired Plugins place, as an older site's config would, so its pages
+    // get no menu link and a development start warns about each. The value is
+    // no longer one the type offers, which is the point.
+    ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
+      ? {
+          pluginOverrides: {
+            [UNPLACED_SLUG]: { placement: "plugins" as never },
+          },
+        }
+      : {}),
     branding: {
       logoUrlLight: "/Nextly_Icon_dark.svg",
       logoUrlDark: "/Nextly_Icon_Light.svg",
@@ -469,6 +488,9 @@ export default definePlaygroundConfig({
     // page-built entry holding a public to-many relation; registered for the
     // e2e run only, by the same switch.
     ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1" ? [ListStories] : []),
+    // The browser test of a draft made from its title alone, with a second
+    // required field left for publishing to ask for; by the same switch.
+    ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1" ? [SummaryStories] : []),
     // The one collection the contributions fixture's replacement applies to,
     // for the browser test of a plugin extending a page, by the same switch.
     ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
@@ -550,6 +572,11 @@ export default definePlaygroundConfig({
     mcpPlugin({ enabled: true }),
     ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
       ? [styleFixturePlugin]
+      : []),
+    // A plugin menu item in each place, and pages in none, for the browser
+    // suite's menu-place spec.
+    ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
+      ? [placementFixturePlugin, unplacedFixturePlugin]
       : []),
     // A plugin's own item at the rail's foot and in the person's menu, for the
     // browser suite and the visual checks, which run with the same switch.

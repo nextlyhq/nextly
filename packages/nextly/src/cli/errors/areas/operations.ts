@@ -30,6 +30,20 @@ export const OPERATION_CODES = defineCodes({
     cause:
       "Whether the run may go ahead is for approval rules this version of Nextly does not have yet, so it was refused before anything was changed.",
   },
+  AI_ACCESS_LEVEL_EXCEEDED: {
+    cause:
+      "An agent asked through the site's command door for a run above what the site's AI access level lets agents run, so it was refused before anything was changed.",
+    from: [
+      {
+        code: "AI_ACCESS_LEVEL_EXCEEDED",
+        describe: error => ({
+          what: error.publicMessage,
+          why: "The site's AI access level caps what agents may run through its command door, whatever the person they act for may do; the run's level counts what its input and target raise it to.",
+          next: "Ask someone who manages AI access to raise the level in Settings › AI › Access, or run it with your own sign-in rather than an agent pass.",
+        }),
+      },
+    ],
+  },
   OPERATION_NOT_TRUSTED: {
     cause:
       "The operation declares that it runs without access checks, and it is not one of Nextly's own schema upkeep or project operations, so it was refused before anything was read or changed.",
@@ -195,32 +209,25 @@ export function operationLiveDatabaseRefused(
     what: `\`${line}\` would work on ${database}, which is not on this machine. Nothing was read or changed.`,
     why: "On this machine a command acts as its local owner, on a database on this machine; a live site is reached only through its command door, as the person signed in there, or from its deploy pipeline.",
     next: onSiteDoor
-      ? `Point DATABASE_URL at a database on this machine, then run \`${line}\` again. Reaching the live site with \`--site <name>\` needs its command door, which this version of Nextly does not have yet.`
+      ? `Point DATABASE_URL at a database on this machine, then run \`${line}\` again; or run it on the live site through its command door: save it with \`nextly sites add <name> <url>\`, then add \`--site <name>\`.`
       : `It runs only on this machine: point DATABASE_URL at a database on this machine, then run \`${line}\` again.`,
     context: { database, onSiteDoor },
   });
 }
 
 /**
- * `command` was asked for through `door`, which it runs on, and which this version's command line
- * can't reach yet.
+ * `command` runs in a deploy pipeline as the deployment, which this version's command line can't
+ * do yet.
  */
 export function operationDoorNotAvailable(
-  command: readonly string[],
-  door: Door
+  command: readonly string[]
 ): CliError {
   const line = commandLine(command);
   return new CliError("OPERATION_DOOR_NOT_AVAILABLE", {
-    what: `\`${line}\` can't run ${DOOR_WORDS[door]} from this version of Nextly's command line yet. Nothing was read or changed.`,
-    why:
-      door === "site"
-        ? "Reaching a saved site through its command door needs the site door, which this version does not have."
-        : "Running as the deployment in a deploy pipeline needs the deployment's own identity, which this version does not have.",
-    next:
-      door === "site"
-        ? `Where \`${line}\` also runs on this machine, run it there without --site; otherwise wait for a version of Nextly that reaches saved sites.`
-        : `Where \`${line}\` also runs on this machine, run it against a database there; otherwise wait for a version of Nextly that runs it in a deploy pipeline.`,
-    context: { door },
+    what: `\`${line}\` can't run ${DOOR_WORDS.deploy} from this version of Nextly's command line yet. Nothing was read or changed.`,
+    why: "Running as the deployment in a deploy pipeline needs the deployment's own identity, which this version does not have.",
+    next: `Where \`${line}\` also runs on this machine, run it against a database there; otherwise wait for a version of Nextly that runs it in a deploy pipeline.`,
+    context: { door: "deploy" },
   });
 }
 

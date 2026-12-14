@@ -35,6 +35,7 @@ import type {
 import {
   createStandaloneContext,
   PageRenderer,
+  registeredBlocks,
   type PageRendererProps,
   type PartSheet,
 } from "@nextlyhq/blocks-react";
@@ -68,6 +69,7 @@ import {
   REGION_WAITING_ATTRIBUTE,
   useReservedHeight,
 } from "./canvas-region-reserve";
+import { useDrawnDocument } from "./drawn-document";
 import {
   boxInFrameViewport,
   canvasContentRect,
@@ -328,12 +330,15 @@ const RegionContent = memo(function RegionContent({
   // One context for as long as the region is drawn, where the canvas hands
   // none: what its async blocks drew is kept per context.
   const ownContext = useMemo(() => createStandaloneContext(), []);
+  // Kept on screen while a block's new output is on its way, as the page is,
+  // rather than giving way to the waiting mark for a few frames.
+  const drawn = useDrawnDocument(document, shared.blocks ?? registeredBlocks());
   return (
     <PageRenderer
       {...shared}
       context={shared.context ?? ownContext}
       {...sheet}
-      document={document}
+      document={drawn}
       {...(definitions === undefined || definitions.size === 0
         ? {}
         : { definitions })}

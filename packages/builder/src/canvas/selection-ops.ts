@@ -258,11 +258,14 @@ export function selectionDuplication(
 
   const placed: Placed[] = [];
   const newIds: string[] = [];
+  // The copies' names so far, so each copy is named apart from the others.
+  const named = new Set<string>();
   // Reversed — see the module docblock. Forwards, the second copy's position is
   // computed against a document the first copy has already shifted.
   for (const id of [...ids].reverse()) {
-    const duplication = blockDuplication(document, id);
+    const duplication = blockDuplication(document, id, named);
     if (duplication === null) continue;
+    if (duplication.node.name !== undefined) named.add(duplication.node.name);
     placed.push({ node: duplication.node, at: duplication.at });
     // Unshifted, so the ids come back in document order even though the ops go
     // out in reverse. A caller selecting the copies wants them the way a reader

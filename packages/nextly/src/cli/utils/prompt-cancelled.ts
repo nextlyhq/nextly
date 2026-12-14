@@ -57,10 +57,12 @@ function promptCancelled(said?: CliError): Promise<never> {
 
 /**
  * The answer of a @clack/prompts prompt, or the end of the run when it was
- * cancelled (`promptCancelled`, printing `said` first when given).
+ * cancelled (`promptCancelled`, printing `said` first when given). A cancel
+ * arrives as clack's `CANCEL_SYMBOL`, the one value `isCancel` narrows away,
+ * so `T` is inferred as the answer alone.
  */
 export async function answered<T>(
-  answer: T | symbol,
+  answer: T | typeof clack.CANCEL_SYMBOL,
   said?: CliError
 ): Promise<T> {
   if (clack.isCancel(answer)) return promptCancelled(said);

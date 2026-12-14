@@ -2,8 +2,9 @@
  * Starter pages: where a site and its plugins register them, and how each is
  * judged before the site starts.
  *
- * - **The site** passes `pageBuilder({ starterPages })`, and may hide the
- *   page builder's own set with `builtInStarterPages: false`.
+ * - **The site** passes `pageBuilder({ starterPages })`. The page builder's
+ *   own set is listed only where the site turns it on with
+ *   `builtInStarterPages: true`.
  * - **A plugin** declares them under
  *   `contributes.declarations["@nextlyhq/plugin-page-builder"].starterPages`,
  *   the channel its blocks and named queries already use, read at boot, so
@@ -341,15 +342,15 @@ function judgeStarterPages(
   return registered;
 }
 
-/** What a site gives its starters: its own, and whether the built-in set shows. */
+/** What a site gives its starters: its own, and whether the built-in set shows (off unless `true`). */
 export interface StarterPageOptions {
   readonly starterPages?: readonly StarterPageDefinition[];
   readonly builtInStarterPages?: boolean;
 }
 
 /**
- * This boot's starter pages: the page builder's own unless the site hides
- * them, the site's, and each plugin's declared ones, judged against the
+ * This boot's starter pages: the page builder's own where the site turns
+ * them on, the site's, and each plugin's declared ones, judged against the
  * blocks registered this boot. Throws, naming the starter and its source,
  * for one that is refused.
  */
@@ -360,7 +361,8 @@ export function registerStarterPagesAtBoot(
   judgement: StarterJudgement
 ): RegisteredStarterPage[] {
   const read: ReadStarter[] = [
-    ...(options.builtInStarterPages === false ? [] : builtIn).map(value => ({
+    // Off unless the site says `true`: only an explicit yes lists them.
+    ...(options.builtInStarterPages === true ? builtIn : []).map(value => ({
       value,
       source: BUILT_IN_STARTERS_SOURCE,
       builtIn: true,

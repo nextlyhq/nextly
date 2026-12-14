@@ -92,7 +92,6 @@ import {
   BlockFamilyContext,
   ParentArrangementContext,
 } from "./plain-parent-controls";
-import { SpacingApplyToProvider } from "./spacing-side";
 import {
   BLOCK_TARGET,
   StyleTargetContext,
@@ -421,15 +420,13 @@ export function StyleInspectorPanel(
       <TextStyleLibrary.Provider value={props.classLibrary}>
         {/* The panel's own folds where nothing above lends them. */}
         <PanelFoldsProvider>
-          <SpacingApplyToProvider>
-            <CssNamesProvider>
-              {props.tokenMode === undefined ? (
-                <StyleInspectorOwnMode {...props} />
-              ) : (
-                <StyleInspectorBody {...props} tokenMode={props.tokenMode} />
-              )}
-            </CssNamesProvider>
-          </SpacingApplyToProvider>
+          <CssNamesProvider>
+            {props.tokenMode === undefined ? (
+              <StyleInspectorOwnMode {...props} />
+            ) : (
+              <StyleInspectorBody {...props} tokenMode={props.tokenMode} />
+            )}
+          </CssNamesProvider>
         </PanelFoldsProvider>
       </TextStyleLibrary.Provider>
     </FontChoicesContext.Provider>

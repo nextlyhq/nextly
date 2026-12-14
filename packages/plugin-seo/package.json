@@ -28,6 +28,68 @@
     "dist",
     "README.md"
   ],
+  "nextly": {
+    "format": 1,
+    "core": ">=0.0.2-alpha.88",
+    "databases": [
+      "postgresql",
+      "mysql",
+      "sqlite"
+    ],
+    "plugin": {
+      "export": "seoPlugin",
+      "call": true
+    },
+    "plugins": {
+      "worksWith": {
+        "@nextlyhq/plugin-page-builder": ">=0.0.2-alpha.88"
+      }
+    },
+    "access": {
+      "outbound": [
+        "api.indexnow.org",
+        "oauth2.googleapis.com",
+        "www.googleapis.com",
+        "searchconsole.googleapis.com"
+      ],
+      "secrets": [
+        "indexNowKey",
+        "searchConsole.refreshToken",
+        "searchConsolePending.state",
+        "searchConsolePending.verifier"
+      ]
+    },
+    "tables": [
+      "not_found",
+      "addresses",
+      "notes",
+      "content_dates",
+      "code_addresses"
+    ],
+    "collections": [
+      "nx_seo_addresses",
+      "nx_seo_redirects",
+      "nx_seo_not_found",
+      "nx_seo_problems",
+      "nx_seo_code_pages",
+      "nx_seo_route_values"
+    ],
+    "singles": [
+      "seo-settings"
+    ],
+    "extends": [
+      {
+        "every": [
+          "collection",
+          "single"
+        ]
+      }
+    ],
+    "steps": {
+      "install": true,
+      "uninstall": true
+    }
+  },
   "scripts": {
     "build": "tsdown",
     "dev": "tsdown --watch",
@@ -80,10 +142,10 @@
     "@nextlyhq/tsconfig": "workspace:*",
     "@nextlyhq/ui": "workspace:*",
     "@testing-library/jest-dom": "^6.9.1",
-    "@testing-library/react": "^16.3.0",
-    "@testing-library/user-event": "^14.6.1",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.15",
     "@types/node": "^22.20.5",
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "jsdom": "^27.1.0",
     "lucide-react": "^0.544.0",
@@ -95,7 +157,7 @@
     "sharp": "^0.35.6",
     "tsdown": "^0.23.1",
     "typescript": "7.0.2",
-    "vitest": "^5.0.5"
+    "vitest": "^5.1.2"
   },
   "engines": {
     "node": "^22.22.2 || ^24.15.0 || >=26.0.0"

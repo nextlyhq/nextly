@@ -1,7 +1,7 @@
 /**
- * The starter pages the page builder itself ships, listed beside the ones a
- * site and its plugins register, unless the site hides them with
- * `pageBuilder({ builtInStarterPages: false })`.
+ * The starter pages the page builder itself ships, listed before the ones a
+ * site and its plugins register only where the site turns them on with
+ * `pageBuilder({ builtInStarterPages: true })`.
  *
  * Each is built from core blocks styled only with the site's variables, so
  * it takes the site's look wherever it is used (`first-party/parts`). Their

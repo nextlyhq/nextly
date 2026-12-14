@@ -40,6 +40,7 @@ import type { ExtensionColumn } from "../extension/types";
 import type { ForeignKeySpec } from "../pipeline/diff/types";
 
 import {
+  asDraftRowColumnField,
   getSystemColumnDescriptors,
   type ColumnDescriptor,
   type ColumnKind,
@@ -589,10 +590,13 @@ function buildDrizzleColumnRecord(
     options.isSingle === true
       ? getSingleRowColumnDescriptor
       : getColumnDescriptor;
+  // A collection with Draft/Published keeps its required fields' columns nullable, as the desired
+  // table the diff compares with does (`asDraftRowColumnField`).
+  const keepsDrafts = options.status === true && options.isSingle !== true;
   for (const field of fieldsStoredOnRow(fields)) {
     if (localizedNames.has(field.name)) continue; // companion-owned
     const desc = describeUserColumn(
-      field,
+      asDraftRowColumnField(field, keepsDrafts),
       dialect,
       options.builtBy ?? "codeFirst"
     );

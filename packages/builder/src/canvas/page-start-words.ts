@@ -15,7 +15,12 @@ import { VERB_WORDS } from "../glossary";
 
 /** The start area's words, the same in every kind of document. */
 const START_AREA = {
-  /** The primary button, after its "＋" icon. */
+  /**
+   * A page's first button: the page's title as a heading and a text block,
+   * with the cursor in the text block.
+   */
+  typing: "Start typing",
+  /** The button that opens the block picker, after its "＋" icon. */
   start: "Add a block",
   /** The secondary button: adding is "Add", never "Insert". */
   savedSection: VERB_WORDS.addSavedSection,
@@ -30,6 +35,7 @@ const START_AREA = {
 /** What the start area of an empty document says. */
 export interface StartWords {
   readonly title: string;
+  readonly typing: string;
   readonly start: string;
   readonly savedSection: string;
   readonly drag: string;

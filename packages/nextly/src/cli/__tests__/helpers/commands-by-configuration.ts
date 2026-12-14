@@ -35,6 +35,9 @@ export const READ_ENTITIES: ReadonlyArray<readonly string[]> = [
   ["db:sync", "--demote", "notes"],
   ["plugins", "install", "@acme/seo"],
   ["plugins", "uninstall", "@acme/seo"],
+  ["trash", "list"],
+  ["trash", "restore", "an-id"],
+  ["trash", "empty"],
 ];
 
 /**
@@ -43,6 +46,8 @@ export const READ_ENTITIES: ReadonlyArray<readonly string[]> = [
  * on with the defaults where there is none.
  */
 export const LOAD_CONFIGURATION: ReadonlyArray<readonly string[]> = [
+  ["commands"],
+  ["info"],
   ["generate:manifest"],
   ["migrate:field-groups"],
   ["users:clear-plaintext-passwords"],
@@ -58,6 +63,7 @@ export const LOAD_CONFIGURATION: ReadonlyArray<readonly string[]> = [
   ["media", "move-uploads"],
   ["plugins", "list"],
   ["plugins", "info", "@acme/seo"],
+  ["plugins", "search"],
   ["whoami"],
 ];
 
@@ -76,6 +82,12 @@ export const NOT_CHECKED: ReadonlyMap<string, string> = new Map([
   ],
   ["add", "edits the configuration, and loads it once edited"],
   ["plugins add", "edits the configuration, and loads it once edited"],
+  [
+    "sites add",
+    "the project's saved-sites file and the site's discovery document alone",
+  ],
+  ["sites list", "the project's saved-sites file alone"],
+  ["sites remove", "the project's saved-sites file alone"],
   ["telemetry status", "this machine's telemetry setting alone"],
   ["telemetry enable", "this machine's telemetry setting alone"],
   ["telemetry disable", "this machine's telemetry setting alone"],

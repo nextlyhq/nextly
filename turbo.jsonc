@@ -40,7 +40,7 @@
   //
   // Documentation: https://turborepo.com/docs/reference/configuration
 
-  "$schema": "https://v2-9-7.turborepo.dev/schema.json",
+  "$schema": "https://v2-11-14.turborepo.dev/schema.json",
   "ui": "tui", // Terminal UI for better task visualization
 
   // The local cache's bound. Turbo keeps every task's outputs until told
@@ -644,7 +644,15 @@
       ],
       "outputs": [],
       "cache": false,
-      "env": ["TEST_POSTGRES_URL", "TEST_MYSQL_URL", "TEST_SQLITE_URL"],
+      // TEST_PGBOUNCER_URL: a transaction-mode PgBouncer in front of the
+      // TEST_POSTGRES_URL server, which the suites run behind a pooler read and
+      // skip without.
+      "env": [
+        "TEST_POSTGRES_URL",
+        "TEST_PGBOUNCER_URL",
+        "TEST_MYSQL_URL",
+        "TEST_SQLITE_URL"
+      ],
       // How many workers run nextly's integration files. Passed through
       // rather than hashed: the worker count changes how long a run takes,
       // not its results, and strict environment mode would otherwise drop it.

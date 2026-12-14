@@ -11,6 +11,7 @@ import {
   type BlockDefinition,
   defineBlock,
   itemPropName,
+  listMarkerStyles,
 } from "@nextlyhq/blocks-engine";
 import type { ReactElement } from "react";
 
@@ -166,14 +167,10 @@ export function renderList({
  * author chose. What this value must not do is clip a case a browser would have
  * shown, and at 40px it does not.
  */
-const LIST_BASE_STYLES = {
-  base: {
-    base: {
-      listStyleType: "revert",
-      padding: { inlineStart: "2.5em" },
-    },
-  },
-} as const;
+// The engine's list markers, the same default every `ul` and `ol` on a page
+// takes from the site's text defaults, so a List and a list in rich text
+// cannot differ.
+const LIST_BASE_STYLES = listMarkerStyles();
 
 export const list: BlockDefinition<ListProps, PageContext> = defineBlock({
   name: "core/list",

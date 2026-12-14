@@ -13,8 +13,14 @@ import { definePlugin, type PluginDefinition } from "@nextlyhq/plugin-sdk";
 // value. A static JSON import is inlined by the bundler, so unlike a
 // `createRequire` lookup it adds no Node builtin to this entry — which is
 // isomorphic and reachable from a browser bundle.
-import { version as PLUGIN_VERSION } from "../package.json";
+// The Nextly range is the declaration's beside it, so the definition and what
+// `nextly plugins add` reads before any code runs are one range.
+import {
+  nextly as PLUGIN_DECLARATION,
+  version as PLUGIN_VERSION,
+} from "../package.json";
 
+import { pageBuilderArchive } from "./archive";
 import {
   bindingsToFixAttention,
   bindingsToFixWidget,
@@ -137,7 +143,7 @@ import {
   SITE_CSS_SAVED_AUDIT,
   SITE_CSS_SAVED_METADATA,
 } from "./site-code/css-route";
-import { appOrigin } from "./site-code/page-code";
+import { siteOwnOrigin } from "./site-code/page-code";
 import {
   DOCUMENT_CSS_SAVED_AUDIT,
   DOCUMENT_CSS_SAVED_METADATA,
@@ -239,16 +245,19 @@ export const pageBuilder = (
     // Against a core older than either, the import resolves to nothing and the
     // failure is a crash while the config is evaluated or the field mounts.
     //
-    // Written from this package's OWN version rather than a literal, because
+    // Read from the package's declaration, which the release stamps with this
+    // package's OWN version (`scripts/release/plugin-declarations.mjs`), because
     // every published package here versions in lockstep: a plugin at version X
     // and a core at version X are always released together, so requiring a core
     // at least as new as this build is exactly the compatibility this needs. A
-    // literal cannot say that. The APIs above land in the same release as the
-    // plugin build that first calls them, and that version does not exist while
-    // the change is being written — naming the next one guesses at a release
-    // that has not happened, and leaves the source tree, where core carries the
-    // CURRENT version, unable to satisfy its own plugin.
-    nextly: `>=${PLUGIN_VERSION}`,
+    // hand-typed floor cannot say that. The APIs above land in the same release
+    // as the plugin build that first calls them, and that version does not exist
+    // while the change is being written — naming the next one guesses at a
+    // release that has not happened, and leaves the source tree, where core
+    // carries the CURRENT version, unable to satisfy its own plugin. The version
+    // step stamps the floor as it cuts the release, and its check refuses a
+    // Version PR whose floor names any other version.
+    nextly: PLUGIN_DECLARATION.core,
     // Identity metadata for the admin plugins page, mirroring package.json.
     author: "Nextly",
     homepage: "https://nextlyhq.com",
@@ -405,7 +414,7 @@ export const pageBuilder = (
         mayHoldBlocks: collection =>
           def.state.writeReach.mayHoldBlocks(collection),
         options: opts.siteCode,
-        siteOrigin: () => appOrigin(process.env.NEXT_PUBLIC_APP_URL),
+        siteOrigin: siteOwnOrigin,
         // The bounds pages are drawn under, so CSS on every block a page
         // draws is recorded.
         ...(opts.limits === undefined ? {} : { limits: opts.limits }),
@@ -446,6 +455,7 @@ export const pageBuilder = (
       // and the dirty mark. Tables rather than collections, so no admin
       // screen, REST route or Direct API call reaches them.
       schema: pageBuilderSchema,
+      archive: pageBuilderArchive(def), // Its data in archives (`archive`).
       // The audit rows this plugin writes: one per breakpoint removed, with
       // what removing it dropped, and one per removal undone.
       audit: {
@@ -532,7 +542,7 @@ export const pageBuilder = (
           // judging it.
           {
             options: opts.siteCode,
-            siteOrigin: () => appOrigin(process.env.NEXT_PUBLIC_APP_URL),
+            siteOrigin: siteOwnOrigin,
           }
         ),
       ],
