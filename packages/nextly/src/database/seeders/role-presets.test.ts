@@ -362,7 +362,7 @@ describe("the permissions a workflow seeds", () => {
 });
 
 describe("a plugin's permission that names the presets it is for", () => {
-  const AI = "@nextlyhq/ai";
+  const AI = "@nextlyhq/plugin-ai";
   const useAI = perm("use", "ai", AI);
   const manageAI = perm("manage", "ai-settings", AI);
   const named: Record<string, string[]> = {

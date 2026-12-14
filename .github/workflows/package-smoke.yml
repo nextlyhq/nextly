@@ -141,7 +141,7 @@ jobs:
           "
 
       # A project made without the opt-in packages that may hold AI or MCP
-      # libraries (@nextlyhq/ai, @nextlyhq/mcp, @nextlyhq/plugin-mcp) installs
+      # libraries (@nextlyhq/plugin-ai, @nextlyhq/mcp, @nextlyhq/plugin-mcp) installs
       # none of those libraries: nothing else brings one in.
       # Skipped where the checked-out branch lacks the checker: the nightly
       # smokes `main`, which receives it only at its next promotion. After the
