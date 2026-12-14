@@ -13,6 +13,7 @@ import {
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { filesDrag } from "@admin/__tests__/helpers/file-drag";
 import { renderWithProviders } from "@admin/__tests__/utils";
 
 const api = vi.hoisted(() => ({ uploadMedia: vi.fn() }));
@@ -50,7 +51,7 @@ describe("the media picker's drop area", () => {
     );
     const target = screen.getByRole("button", { name: /^Upload files\./ });
     const files = [png("a.png"), png("b.png"), png("c.png"), png("d.png")];
-    const drag = { dataTransfer: { files, types: ["Files"] } };
+    const drag = filesDrag(files);
 
     fireEvent.dragEnter(target, drag);
     await screen.findByText("Drop files here...");
@@ -82,6 +83,60 @@ describe("the media picker's drop area", () => {
     ).toEqual(["id-a.png", "id-b.png", "id-c.png", "id-d.png"]);
   });
 
+  it("under an image filter, takes any image type and refuses what is not an image", async () => {
+    // A picker for an image field passes `accept="image/*"`. The filter is
+    // the whole family: an install may take an image type this build does
+    // not list, and the server, not this list, is the authority on it.
+    renderWithProviders(
+      <MediaUploadDropzone onUploadComplete={vi.fn()} accept="image/*" />
+    );
+    const target = screen.getByRole("button", { name: /^Upload files\./ });
+    const heic = new File(["x"], "photo.heic", { type: "image/heic" });
+    // The control: a format the server takes, but not under this filter.
+    const brief = new File(["x"], "brief.pdf", { type: "application/pdf" });
+    const drag = filesDrag([heic, brief]);
+
+    fireEvent.dragEnter(target, drag);
+    // Mixed, so the drag already says some of it can't be taken here.
+    await screen.findByText("Some of these files can't be uploaded here");
+    fireEvent.drop(target, drag);
+
+    const tray = await screen.findByRole("region", { name: "Uploads" });
+    await waitFor(() => expect(answers).toHaveLength(1));
+    expect(answers[0].file.name).toBe("photo.heic");
+    const briefRow = within(tray)
+      .getAllByRole("listitem")
+      .find(item => within(item).queryByText("brief.pdf") !== null);
+    expect(
+      within(briefRow as HTMLElement).getByText("File type is not supported")
+    ).toBeVisible();
+  });
+
+  it("draws a dragged file the browser gives no type as one it may take, not as refused", async () => {
+    renderWithProviders(<MediaUploadDropzone onUploadComplete={vi.fn()} />);
+    const target = screen.getByRole("button", { name: /^Upload files\./ });
+    // During a drag the browser shows each item's type and nothing of its
+    // name, and reports no type for a format its platform does not register,
+    // a web font on many. Such an item can only be judged once dropped.
+    const font = new File(["x"], "brand.woff2", { type: "" });
+
+    fireEvent.dragEnter(target, filesDrag([font]));
+    expect(await screen.findByText("Drop files here...")).toBeVisible();
+    expect(
+      screen.queryByText("Some of these files can't be uploaded here")
+    ).toBeNull();
+
+    // The control: an item whose type the drop refuses is drawn as refused.
+    fireEvent.dragLeave(target, filesDrag([font]));
+    const program = new File(["x"], "setup.exe", {
+      type: "application/x-msdownload",
+    });
+    fireEvent.dragEnter(target, filesDrag([program]));
+    expect(
+      await screen.findByText("Some of these files can't be uploaded here")
+    ).toBeVisible();
+  });
+
   it("holds no control inside its one button, with the file input beside it", () => {
     const { container } = renderWithProviders(
       <MediaUploadDropzone onUploadComplete={vi.fn()} />
@@ -102,7 +157,7 @@ describe("the media picker's drop area", () => {
     );
     const target = screen.getByRole("button", { name: /^Upload files\./ });
     const files = [png("a.png"), png("b.png"), png("c.png")];
-    const drag = { dataTransfer: { files, types: ["Files"] } };
+    const drag = filesDrag(files);
 
     fireEvent.dragEnter(target, drag);
     await screen.findByText("Drop files here...");

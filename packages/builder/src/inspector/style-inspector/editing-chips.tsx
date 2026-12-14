@@ -29,7 +29,7 @@ import {
 import { Check, ChevronDown, Lock } from "lucide-react";
 import * as React from "react";
 
-import { BuilderPopoverContent } from "../../popups/builder-popover";
+import { BlockPopoverContent } from "../../popups/block-popover";
 
 /** One shared style the block wears, as the target menu lists it. */
 export interface EditingBarChip {
@@ -206,7 +206,7 @@ export function TargetChip({
         </DropdownMenuContent>
       </DropdownMenu>
       {apply.picker === undefined ? null : (
-        <BuilderPopoverContent
+        <BlockPopoverContent
           side="bottom"
           align="start"
           // Kept clear of the window's edge.
@@ -221,7 +221,7 @@ export function TargetChip({
           }}
         >
           {apply.picker(() => setPicking(false))}
-        </BuilderPopoverContent>
+        </BlockPopoverContent>
       )}
     </Popover>
   );

@@ -27,7 +27,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 The Inbox gains two alerts that can't be dismissed and clear themselves. "Webhook disabled: {name}" reaches everyone who may manage webhooks, one per endpoint: failing from twelve hours into a run of failures, then disabled, with Enable; its email, sent when the site disables the endpoint, is locked on in Account settings › Notifications. "Scheduled work isn't running" reaches super admins and people who may manage background jobs, a warning while late and critical once a scheduled release was missed, with Run now in the alert; its email is off unless turned on, then sent once per incident straight through the email provider.
