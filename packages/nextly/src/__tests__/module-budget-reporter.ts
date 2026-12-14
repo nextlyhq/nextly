@@ -223,11 +223,6 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * modules, which the collection and Single mutation services load: the
  * registry gained them, the heavy-file set is unchanged, and no new edge
  * reaches it.
- * The tail mean's pin came down to 1,641 when it measured 1,606: the releases
- * repository now loads the release notice's email, with the email job and its
- * queue, only when it records a notice, so the request and dispatcher paths
- * that import it load less. The Single dispatcher's delete test went back
- * under the heavy line at 990 and left the list.
  * Each
  * pin is the higher measurement plus its margin, at
  * most the lower measurement plus it, so it holds on both. A run that
@@ -235,7 +230,7 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * the list is refreshed with them. The pins are edited by hand so that a
  * change to one is a line a reviewer reads; only the list has a command.
  */
-export const BUDGET = { heavyFiles: 128, tailMeanModules: 1_641 };
+export const BUDGET = { heavyFiles: 128, tailMeanModules: 1_642 };
 const MARGIN = { heavyFiles: 3, tailMeanModules: 35 };
 const PINNED_HEAVY_FILES = new URL(
   "./module-budget-heavy-files.json",

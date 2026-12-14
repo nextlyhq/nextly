@@ -9,6 +9,11 @@
  * keeps counting. Held mode itself only ends with a deploy or by adopting,
  * which reloads the page.
  *
+ * The page's first answer comes in the admin's startup request, which names
+ * {@link HELD_SITE_PATH} among what every screen needs first
+ * (`adminStartupPaths`), so no screen sends a request of its own for it as it
+ * loads. Each count after that asks the route itself.
+ *
  * This module is in the shell every page shares, so it reads no more of the
  * answer than whether it says held. What the banner says of it is read by
  * `held-banner-model.ts`, fetched with the banner's view only once the site
@@ -29,6 +34,13 @@ const HELD_REFRESH_MS = 60_000;
 
 /** The query's key, one for the whole admin. */
 const HELD_SITE_KEY = ["environment", "held"] as const;
+
+/**
+ * The held route's path within the admin API, spelled once: the query asks
+ * for it, and the startup request names it, so the startup request's part is
+ * the answer the query takes.
+ */
+export const HELD_SITE_PATH = "/environment/held";
 
 /** The server's answer where it says the site is held, the rest unread. */
 export type HeldAnswer = Record<string, unknown> & { held: true };
@@ -54,7 +66,7 @@ export function useHeldSite(
   return useQuery<unknown, Error, HeldAnswer | null>({
     queryKey: HELD_SITE_KEY,
     enabled,
-    queryFn: () => fetcher<unknown>("/environment/held", {}, true),
+    queryFn: () => fetcher<unknown>(HELD_SITE_PATH, {}, true),
     select: heldAnswer,
     refetchInterval: HELD_REFRESH_MS,
   });
