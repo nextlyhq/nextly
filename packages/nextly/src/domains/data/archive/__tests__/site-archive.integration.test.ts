@@ -523,7 +523,6 @@ async function archiveOf(
     ...options,
     madeBy: { kind: "person", id: site.author, name: "Author" },
     madeFor: null,
-    site: { siteId: null, environment: "local" },
   });
   const bytes = await bytesOf(written.stream);
   const opened = await openArchive(Readable.from([bytes]));

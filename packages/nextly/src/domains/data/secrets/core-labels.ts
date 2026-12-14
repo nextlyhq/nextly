@@ -129,6 +129,20 @@ function each(
 }
 
 /**
+ * A table that is this site's own setup as a whole (who may do what on it,
+ * how its workflows are staffed, the shape of its people's accounts): every
+ * column carries `label` and travels in a backup of this site, and none goes
+ * to another site, so a copy into a site never changes them there.
+ */
+function ofThisSite(
+  why: string,
+  label: DataLabel,
+  names: readonly string[]
+): TableLabels {
+  return { why, columns: each(label, names), siteSpecific: names };
+}
+
+/**
  * A stored flag read as set unless it plainly says otherwise.
  *
  * The three dialects hand a boolean back as `true`, `1` or `"1"` depending on
@@ -235,9 +249,13 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
   refresh_tokens: CREDENTIALS(
     "each row is a signed-in session's refresh token"
   ),
-  roles: {
-    why: "the site's roles, which shape who may do what",
-    columns: each("settings", [
+  // Who may do what on this site: its roles, their permissions and who holds
+  // them never go to another site, so a copy keeps the target's own staff
+  // able to sign in and work, and people a copy brings arrive with no role.
+  roles: ofThisSite(
+    "the site's roles, which shape who may do what on it",
+    "settings",
+    [
       "id",
       "name",
       "slug",
@@ -246,43 +264,39 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
       "is_system",
       "created_at",
       "updated_at",
-    ]),
-  },
-  permissions: {
-    why: "the permissions roles are given",
-    columns: each("settings", [
-      "id",
-      "name",
-      "slug",
-      "action",
-      "resource",
-      "description",
-      "owner",
-      "orphaned_at",
-      "permission_group",
-      "danger",
-      "created_at",
-      "updated_at",
-    ]),
-  },
-  role_permissions: {
-    why: "which permissions each role holds",
-    columns: each("settings", ["id", "role_id", "permission_id", "created_at"]),
-  },
-  user_roles: {
-    why: "which person holds which role",
-    columns: each("personal", [
-      "id",
-      "user_id",
-      "role_id",
-      "created_at",
-      "expires_at",
-    ]),
-  },
-  role_inherits: {
-    why: "which role inherits another's permissions",
-    columns: each("settings", ["id", "parent_role_id", "child_role_id"]),
-  },
+    ]
+  ),
+  permissions: ofThisSite("the permissions roles are given", "settings", [
+    "id",
+    "name",
+    "slug",
+    "action",
+    "resource",
+    "description",
+    "owner",
+    "orphaned_at",
+    "permission_group",
+    "danger",
+    "created_at",
+    "updated_at",
+  ]),
+  role_permissions: ofThisSite(
+    "which permissions each role holds",
+    "settings",
+    ["id", "role_id", "permission_id", "created_at"]
+  ),
+  user_roles: ofThisSite("which person holds which role", "personal", [
+    "id",
+    "user_id",
+    "role_id",
+    "created_at",
+    "expires_at",
+  ]),
+  role_inherits: ofThisSite(
+    "which role inherits another's permissions",
+    "settings",
+    ["id", "parent_role_id", "child_role_id"]
+  ),
   api_keys: CREDENTIALS(
     "each row is an API key, which works wherever its hash is stored"
   ),
@@ -453,9 +467,12 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
     },
     siteSpecific: ["site_url", "admin_email"],
   },
-  user_field_definitions: {
-    why: "the extra fields people's accounts have",
-    columns: each("settings", [
+  // The shape of people's accounts is schema, which reaches a site through
+  // its deploy, never through a copy of another site's content.
+  user_field_definitions: ofThisSite(
+    "the extra fields people's accounts have: the schema of this site's accounts, which reaches a site through its deploy and never moves",
+    "settings",
+    [
       "id",
       "name",
       "label",
@@ -476,8 +493,8 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
       "is_active",
       "created_at",
       "updated_at",
-    ]),
-  },
+    ]
+  ),
   email_providers: {
     rest: "secret",
     why: "a mail provider's settings, its password or API key sealed among them, and this site's own sender",
@@ -515,6 +532,10 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
       "created_at",
       "updated_at",
     ]),
+    // The provider a template sends through is one of this site's own email
+    // providers, which never move: a copied template keeps the target's
+    // choice, or the target's default where the target never had it.
+    siteSpecific: ["provider_id"],
   },
   email_deliveries: RUNTIME(
     "sent emails' records, with the provider's own message about a failure"
@@ -625,9 +646,12 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
       "updated_at",
     ]),
   },
-  nextly_workflow_settings: {
-    why: "how each workflow is set up",
-    columns: each("settings", [
+  // What admins set for a workflow on this site: each stage's default
+  // reviewer, a person or a role of this site, beside its labels and emails.
+  nextly_workflow_settings: ofThisSite(
+    "how each workflow is set up on this site: its stages' default reviewers are this site's own user and role ids",
+    "settings",
+    [
       "id",
       "workflow",
       "settings",
@@ -635,8 +659,8 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
       "updated_by",
       "created_at",
       "updated_at",
-    ]),
-  },
+    ]
+  ),
   nextly_translation_provenance: {
     why: "where each translated value came from",
     columns: each("content", [

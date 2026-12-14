@@ -47,6 +47,7 @@ import {
 import { entityPermissionSpelling } from "../../auth/services/entity-permission-spelling";
 import { DynamicCollectionRegistryService } from "../../dynamic-collections/services/dynamic-collection-registry-service";
 import { recordContentEvent } from "../../content-events/record";
+import { holdWrite } from "../../data/held-effects/held-writes";
 import { documentLockKey } from "../../document-lock/lock-key";
 import { fieldUnit, unitKey } from "../../i18n/pipeline/unit-address";
 import {
@@ -309,6 +310,15 @@ async function seedHistory(
       parts: { locales: ["es"], shared: true },
       kind: "saved",
       actor: { kind: "person", id: ANA.id, name: ANA.name },
+    });
+    // A data run's held write of the document, recorded as the restore write
+    // records one, so the rename has a held row to carry to the new slug.
+    await holdWrite(tx, randomUUID(), {
+      scopeKind: kind,
+      scopeSlug: slug,
+      entryId,
+      action: "updated",
+      expires: undefined,
     });
   });
   const releases = new ReleasesRepository(adapter);

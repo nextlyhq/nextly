@@ -1,5 +1,6 @@
 import { CACHE_TAG_EXPIRIES_TABLE } from "../schemas/cache-tag-expiries/table-name";
 import { CLI_CREDENTIALS_TABLE } from "../schemas/cli-credentials/table-name";
+import { CLI_SIGN_IN_REQUESTS_TABLE } from "../schemas/cli-sign-in-requests/table-name";
 import { DASHBOARD_PINS_TABLE } from "../schemas/dashboard-pins/table-name";
 import { DASHBOARD_PREFERENCES_TABLE } from "../schemas/dashboard-preferences/table-name";
 import { DATA_RUNS_TABLE } from "../schemas/data-runs/table-name";
@@ -970,6 +971,33 @@ export function generateSqliteCoreTableStatements(): string[] {
       ON "${CLI_CREDENTIALS_TABLE}" ("family_id")`,
     `CREATE INDEX IF NOT EXISTS "ncc_ends_at_idx"
       ON "${CLI_CREDENTIALS_TABLE}" ("ends_at")`,
+    // The command line's sign-ins waiting to be approved. Columns match
+    // schemas/cli-sign-in-requests/sqlite.ts; times are integers of
+    // milliseconds, and every secret is a hash.
+    `CREATE TABLE IF NOT EXISTS "${CLI_SIGN_IN_REQUESTS_TABLE}" (
+      "id" TEXT PRIMARY KEY NOT NULL,
+      "flow" TEXT NOT NULL,
+      "code_challenge" TEXT,
+      "redirect_uri" TEXT,
+      "state" TEXT,
+      "user_code_hash" TEXT,
+      "poll_token_hash" TEXT,
+      "machine" TEXT,
+      "system" TEXT,
+      "place" TEXT,
+      "created_at" INTEGER NOT NULL,
+      "expires_at" INTEGER NOT NULL,
+      "approved_by" TEXT REFERENCES "users"("id") ON DELETE CASCADE,
+      "approved_at" INTEGER,
+      "approver_session_epoch" INTEGER,
+      "denied_at" INTEGER,
+      "exchange_code_hash" TEXT,
+      "spent_at" INTEGER
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "ncsr_user_code_hash_unique"
+      ON "${CLI_SIGN_IN_REQUESTS_TABLE}" ("user_code_hash")`,
+    `CREATE INDEX IF NOT EXISTS "ncsr_expires_at_idx"
+      ON "${CLI_SIGN_IN_REQUESTS_TABLE}" ("expires_at")`,
     // One row per long data run. Columns match schemas/data-runs/sqlite.ts;
     // JSON is text and times are integer timestamps, as on nextly_jobs.
     `CREATE TABLE IF NOT EXISTS "${DATA_RUNS_TABLE}" (
