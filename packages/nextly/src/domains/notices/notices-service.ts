@@ -1467,10 +1467,14 @@ export class NoticesService {
     if (!(await this.tablePresent())) return null;
     // Those they receive, less those they turned off in the app: hidden from
     // their Inbox, counts and marks, though still recorded (and emailed,
-    // where their Email is on).
-    const kinds = (
-      await this.settings.shownInApp(userId, await visibleKinds(userId))
-    ).map(kind => kind.key);
+    // where their Email is on). A kind they hold nothing of adds nothing
+    // here, so its own check is not asked (see visibleKinds).
+    const seen = await visibleKinds(userId, keys =>
+      NoticeQuery.kindsHeld(this.deps.db, userId, keys)
+    );
+    const kinds = (await this.settings.shownInApp(userId, seen)).map(
+      kind => kind.key
+    );
     return kinds.length === 0 ? null : kinds;
   }
 
@@ -1960,10 +1964,30 @@ const UNSHOWN_NOTICE_TITLE = "This notice can no longer be shown.";
  * The registered kinds a person may see now ({@link kindVisibleTo}), in the
  * order they were registered: what every read and mark covers, and what the
  * kind filter offers.
+ *
+ * `heldOf`, when given, answers which kinds the person holds a notice of, and
+ * a kind with a `visible` of its own that they hold none of is left out
+ * without asking it. A read, a count or a mark finds nothing of such a kind
+ * whatever `visible` would say, and the kind's check can cost several reads
+ * of its own (a plugin's, read as the person), on every Inbox read. The kind
+ * filter and the notification settings pass none: they offer a kind before
+ * any item of it exists.
  */
-async function visibleKinds(userId: string): Promise<NoticeKind<unknown>[]> {
+async function visibleKinds(
+  userId: string,
+  heldOf?: (kinds: string[]) => Promise<ReadonlySet<string>>
+): Promise<NoticeKind<unknown>[]> {
+  const registered = registeredNoticeKinds();
+  const checked = registered
+    .filter(kind => kind.visible !== undefined)
+    .map(kind => kind.key);
+  const held =
+    heldOf === undefined || checked.length === 0 ? null : await heldOf(checked);
   const kinds: NoticeKind<unknown>[] = [];
-  for (const kind of registeredNoticeKinds()) {
+  for (const kind of registered) {
+    if (held !== null && kind.visible !== undefined && !held.has(kind.key)) {
+      continue;
+    }
     if (await kindVisibleTo(kind, userId)) kinds.push(kind);
   }
   return kinds;
