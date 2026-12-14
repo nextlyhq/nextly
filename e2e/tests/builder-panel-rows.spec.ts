@@ -240,21 +240,40 @@ test.describe("the block panel's rows", () => {
   }) => {
     const inspector = await openBuilder(page);
     await setInspectorWidth(page, inspector, 300);
-    await select(page, inspector, "button");
-    await inspector.getByRole("tab", { name: "Content", exact: true }).click();
-    await openSections(inspector);
+    // The full-width fields of the Content tab, Heading's, Button's and
+    // Menu's: those that can be connected to data (in a binding row, its
+    // button beside them) and those that can't. Both kinds must be measured,
+    // and all must end at one edge.
+    const ends: { connectable: boolean; right: number }[] = [];
+    for (const name of ["heading", "button", "menu"] as const) {
+      await select(page, inspector, name);
+      await inspector
+        .getByRole("tab", { name: "Content", exact: true })
+        .click();
+      await openSections(inspector);
+      ends.push(
+        ...(await inspector.evaluate(root =>
+          [
+            ...root.querySelectorAll<HTMLElement>(
+              "[role=tabpanel] .nx-inspector__field > :is(input, textarea, [role=combobox])"
+            ),
+          ]
+            .filter(field => field.getClientRects().length > 0)
+            .map(field => ({
+              connectable: field.closest(".nx-binding-row") !== null,
+              right: Math.round(field.getBoundingClientRect().right),
+            }))
+        ))
+      );
+    }
+    expect(ends.some(end => end.connectable)).toBe(true);
+    expect(ends.some(end => !end.connectable)).toBe(true);
+    expect(new Set(ends.map(end => end.right)).size).toBe(1);
+
     const rightEdge = (locator: Locator) =>
       locator.evaluate(element =>
         Math.round(element.getBoundingClientRect().right)
       );
-    const content = [
-      inspector.getByRole("textbox", { name: "Label", exact: true }),
-      inspector.getByRole("textbox", { name: "Screen reader label" }),
-    ];
-    const contentEdges = new Set<number>();
-    for (const field of content) contentEdges.add(await rightEdge(field));
-    expect([...contentEdges]).toHaveLength(1);
-
     await select(page, inspector, "section");
     await inspector.getByRole("tab", { name: "Advanced", exact: true }).click();
     await openSections(inspector);

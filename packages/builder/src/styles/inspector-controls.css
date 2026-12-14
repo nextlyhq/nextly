@@ -113,15 +113,6 @@
 }
 
 /*
- * An on/off row's switch at the start of the control column, its own size,
- * rather than stretched across it.
- */
-.nx-inspector__field[data-content-control="checkbox"] > [role="switch"],
-.nx-inspector__field[data-display="switch"] > [role="switch"] {
-  justify-self: start;
-}
-
-/*
  * A loop's sort on one row: the field menu takes the room, the direction
  * toggle beside it keeps its own square.
  */

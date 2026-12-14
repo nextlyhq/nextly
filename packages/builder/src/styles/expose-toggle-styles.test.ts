@@ -65,6 +65,18 @@ describe("the expose icon beside a property", () => {
     );
   });
 
+  it("goes to the row's end where the label sits above its field", () => {
+    // At the label column's end it would sit on the label spanning the row.
+    const at = CHROME.indexOf(
+      '.nx-inspector__prop:has([data-row="above"]) .nx-expose__toggle,'
+    );
+    expect(at).toBeGreaterThan(-1);
+    const open = CHROME.indexOf("{", at);
+    const body = CHROME.slice(open + 1, CHROME.indexOf("}", open));
+    expect(body).toContain("justify-self: end;");
+    expect(body).toContain("margin-left: 0;");
+  });
+
   it("leaves the label room for it, held or not", () => {
     // Found by the rule's first selector: a long selector list is wrapped
     // across lines by the formatter, so the whole list is read up to `{`.

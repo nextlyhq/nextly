@@ -22,9 +22,7 @@ opens it in the editor, with nothing to fill in or save first.
 A collection with two Page Builder fields names the one its entries open on:
 
 ```ts
-admin: {
-  mainField: "body";
-}
+admin: { mainField: "body" }
 ```
 
 Startup is refused, naming the collection and both fields, when it names none,
@@ -438,11 +436,11 @@ chosen as you select other blocks. A block without it opens on its first tab, an
 next block that has it opens on yours again. If the editor opens with a state such as
 Hover already chosen, it opens on Style.
 
-Every setting is drawn in one of three rows, alike in every block and every tab:
+Every setting is drawn in one of three rows, alike in every block:
 
 - **Label beside the field**, for short settings: a choice, a switch, a number, a word.
-  The labels share one column, so the fields start at one edge, and a long label takes
-  a second line rather than being cut.
+  In **Content** and **Advanced** the labels share one column, so the fields start at
+  one edge, and a long label takes a second line rather than being cut.
 - **Label above the field**, for values that need the width: long text, links (a
   Form's **Send to**, an Embed's **Link**), images, lists, code and conditions.
 - **Side by side**, for values that belong together, each labelled above its field:
