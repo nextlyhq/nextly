@@ -524,9 +524,14 @@ describe("the outgoing filter over every core table", () => {
           const raw = await dumpCoreTables(fresh, (_table, rows) => rows);
           expect(placesFound(raw, seeds)).toEqual(every);
 
+          // The seeded plugin labels its one setting that is not secret,
+          // `theme`, as settings: a plugin's setting it labels nothing would
+          // stay home, with a warning, whatever the profile.
+          const pluginSettings = { fixture: { theme: "settings" as const } };
           const exported = createOutgoingFilter({
             dialect,
             profile: { kind: "export", includePersonal: true },
+            pluginSettings,
           });
           const exportParts = await dumpCoreTables(fresh, (table, rows) =>
             exported.rows(table, rows)
@@ -538,6 +543,7 @@ describe("the outgoing filter over every core table", () => {
           const withoutPeople = createOutgoingFilter({
             dialect,
             profile: { kind: "export", includePersonal: false },
+            pluginSettings,
           });
           const contentParts = await dumpCoreTables(fresh, (table, rows) =>
             withoutPeople.rows(table, rows)
@@ -549,6 +555,7 @@ describe("the outgoing filter over every core table", () => {
           const backup = createOutgoingFilter({
             dialect,
             profile: { kind: "backup" },
+            pluginSettings,
           });
           const backupParts = await dumpCoreTables(fresh, (table, rows) =>
             backup.rows(table, rows)

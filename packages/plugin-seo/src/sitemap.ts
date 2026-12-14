@@ -66,8 +66,11 @@ export interface SitemapOptions {
   /** Collections whose published entries appear in the sitemap. */
   collections: string[];
   /**
-   * The production addresses the SEO settings hold, read as the page's head
-   * reads them: `NEXTLY_PRODUCTION_ADDRESSES` still wins where it is set.
+   * The site's production addresses, which a typed canonical may name: a
+   * plugin passes its rules' (core's for the deploy, else the SEO
+   * settings'), and a site's own route the list it serves, such as its
+   * `NEXTLY_PRODUCTION_ADDRESSES` split at the commas. Only what is passed
+   * is read: this reads no variable itself.
    */
   productionAddresses?: readonly string[];
   /**

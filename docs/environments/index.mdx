@@ -118,8 +118,8 @@ set, as above.
 
 ## In plugins
 
-A plugin reads the environment and whether the site is held through its context, and can't change
-either:
+A plugin reads the environment, whether the site is held and its production addresses through its
+context, and can't change any of them:
 
 ```ts
 import { definePlugin } from "@nextlyhq/plugin-sdk";
@@ -136,6 +136,10 @@ export default definePlugin({
   },
 });
 ```
+
+`ctx.site.productionAddresses` lists the origins the deploy names in
+`NEXTLY_PRODUCTION_ADDRESSES` (in order, each once; none where it is unset). It needs no database,
+so a plugin may read it anywhere, inside a save included, and never reads the variable itself.
 
 The types are `PluginSiteView`, `PluginSiteReading` and `SiteEnvironment` from
 `@nextlyhq/plugin-sdk`.

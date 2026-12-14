@@ -15,7 +15,7 @@
  * - **Held newsletters and scheduled sends,** off production, to release or
  *   discard.
  *
- * A reader who may not change settings sees the same page read-only. Colours
+ * A reader who may not change settings sees the same page read-only. Colors
  * are tokens only, in light and dark: the environment's tag uses the info
  * (local) and warning (staging) tokens, and red is only ever "Held".
  *
@@ -131,7 +131,7 @@ function Fact({
   );
 }
 
-/** The tag's colours by environment: local blue, staging amber, live plain. */
+/** The tag's colors by environment: local blue, staging amber, live plain. */
 const TAG_TONE: Readonly<Record<HeldEnvironment, string>> = {
   local: "border-info-border bg-info-surface text-info-text",
   staging: "border-warning-border bg-warning-surface text-warning-text",
@@ -146,7 +146,7 @@ const TAG_DOT: Readonly<Record<HeldEnvironment, string | null>> = {
 };
 
 /**
- * The environment's tag: its name in its colour, and "HELD" beside it while
+ * The environment's tag: its name in its color, and "HELD" beside it while
  * the site is held. Red is held's alone. A bad `NEXTLY_ENV` has no
  * environment, so its tag is plain.
  */
@@ -214,7 +214,7 @@ function ThisSite({
             <code className="font-mono text-[0.92em]">
               admin.environment.label
             </code>{" "}
-            in the config. The colour always comes from the environment.
+            in the config. The color always comes from the environment.
           </Hint>
         </Fact>
         <Fact label="Stamp">

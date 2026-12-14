@@ -205,7 +205,7 @@ jobs:
       #
       # Asked from the SCAFFOLD directory rather than the checkout, and the difference is not a
       # detail: pnpm 10+ reads `packageManager` and re-executes itself as that version, so a
-      # freshly installed pnpm answers `12.5.1` — the repo's pin — anywhere inside this
+      # freshly installed pnpm answers with the repo's pin (`packageManager`) anywhere inside this
       # repository, while the scaffold, which runs outside it, is genuinely on the matrix
       # version. The version that governs an install is the one resolved where that install
       # happens. (pnpm 9 does not re-execute at all, so the 9.0 leg is on it either way; the
