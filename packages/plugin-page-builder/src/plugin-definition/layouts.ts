@@ -1,8 +1,8 @@
 /**
- * Layouts: the guard refusing to delete a component a Layout still names, the
- * notice for a page published naming an unpublished Layout, and the routes
- * that choose the site's default Layout, remove a Layout, and list the
- * Layouts an author may choose.
+ * Layouts: the guards refusing to delete a component a Layout, or the site as
+ * its default header or footer, still names, the notice for a page published
+ * naming an unpublished Layout, and the routes that choose the site's default
+ * Layout, remove a Layout, and list the Layouts an author may choose.
  */
 import { DEFAULT_LIMITS } from "@nextlyhq/blocks-engine";
 import type { PluginRoute } from "@nextlyhq/plugin-sdk";
@@ -14,6 +14,7 @@ import { PAGES_SLUG } from "../collections/pages";
 import { createInAreaRoute } from "../default-layout/create-in-area-route";
 import { fillNoticesRoute } from "../default-layout/fill-notice-route";
 import { makeDefaultRoute } from "../default-layout/make-default-route";
+import { registerPartDefaultGuard } from "../default-layout/part-default-guard";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
 import { layoutAreaRoutes } from "../layout-area-route";
 import { layoutChoicesRoute } from "../layout-choices-route";
@@ -34,18 +35,27 @@ import type { Definition } from "./state";
  * component that is missing or being deleted (`layout-area-guard.ts`).
  */
 export function installLayoutComponentGuard(ctx: InitContext): void {
+  // RESOLVED slugs. A host may rename either, and a guard holding the
+  // declared name would register on a collection nothing deletes from
+  // and scan one that does not exist — refusing nothing, silently.
+  const componentsCollection =
+    ctx.self.collections[COMPONENTS_SLUG] ?? COMPONENTS_SLUG;
+  const layoutsCollection = ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG;
+  const settingsSingle =
+    ctx.self.singles[PAGE_BUILDER_SETTINGS_SLUG] ?? PAGE_BUILDER_SETTINGS_SLUG;
   registerLayoutComponentGuard({
     ctx,
-    // RESOLVED slugs. A host may rename either, and a guard holding the
-    // declared name would register on a collection nothing deletes from
-    // and scan one that does not exist — refusing nothing, silently.
-    componentsCollection:
-      ctx.self.collections[COMPONENTS_SLUG] ?? COMPONENTS_SLUG,
-    layoutsCollection: ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG,
+    componentsCollection,
+    layoutsCollection,
     // So a refusal calls the site default that, not by its stored name.
-    settingsSingle:
-      ctx.self.singles[PAGE_BUILDER_SETTINGS_SLUG] ??
-      PAGE_BUILDER_SETTINGS_SLUG,
+    settingsSingle,
+  });
+  // The other way a component is drawn on every page that follows the site:
+  // as the site's own default header or footer.
+  registerPartDefaultGuard({
+    ctx,
+    componentsCollection,
+    slugs: { layouts: layoutsCollection, settings: settingsSingle },
   });
 }
 

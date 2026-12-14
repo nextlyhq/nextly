@@ -32,6 +32,37 @@ the site's default, and a page whose default is not usable gets no header or foo
 `effectiveLayoutFor` from `@nextlyhq/plugin-page-builder` answers this for a stored
 page; it is experimental.
 
+### A header and a footer, each chosen on its own
+
+A page can also choose its header and its footer separately. For each part it stores one of
+three choices:
+
+- **Site default**: nothing stored for the part. The page draws the site's default header (or
+  footer), so it follows the site when the default changes.
+- **A component**: the header (or footer) component the page names, in the page's `header` (or
+  `footer`) field.
+- **None**: the page's `noHeader` (or `noFooter`) switch. None wins over a component the same
+  part also names.
+
+The site keeps one default header and one default footer, each a component or None, in the Page
+Builder's settings beside the homepage.
+
+Each part is resolved on its own, by one rule that the page route, the "shown on" page counts and
+the binding report use: None first, then the component the page names while it is published,
+then the site's default for that part while it is published, and otherwise none. So a page
+that names the Promo header keeps following the site's footer, and when the site's default
+footer changes, that page draws the new one.
+
+While a page still names a header & footer (or has **No header or footer** switched on), a part
+it has not chosen on its own is drawn as that header & footer draws it, exactly as before. In
+the same way, a site default the site has not chosen on its own is read from the site's default
+header & footer. A page or site that never chooses a part separately draws exactly what it drew
+before.
+
+`effectivePartsFor` from `@nextlyhq/plugin-page-builder` answers, for a stored page, which
+header and which footer it draws and why; the rule itself is `resolvePageParts` from
+`@nextlyhq/blocks-engine`. Both are experimental.
+
 ### Choose a page's header & footer
 
 Both settings are one choice, made in one place. The **Header & footer** menu sits in the
@@ -479,8 +510,13 @@ header is wrapped in a `<header>` element and the footer in a `<footer>` element
 each with a `data-nextly-region` attribute naming its area, so you can style or test
 them. Without the option, the route serves the page exactly as before.
 
-- **Which header & footer:** the one the page names while it is published, otherwise the
-  site's default, or none when the page has **No header or footer** switched on.
+- **Which header & footer:** each part by the rule in [A header and a footer, each chosen
+  on its own](#a-header-and-a-footer-each-chosen-on-its-own): the page's own choice for the
+  part, otherwise the header & footer it names, otherwise the site's default for the part.
+  A page that chose both parts, each as None or as a published component, reads nothing about
+  the default, and is not refreshed when the default changes. A part naming a component that is
+  not published yet falls back to the site's default, so that page reads the default, and is
+  refreshed when it changes.
 - **No JavaScript added:** the header and footer are drawn on the server, like the
   rest of the page.
 - **Titles stay the page's own:** a heading in your header never becomes a page's
