@@ -40,6 +40,6 @@ const definition: PluginDefinition = definePlugin({
 });
 
 // Loaded by its path, not imported: `nextly migrate:create --plugin` reads
-// this file's default export.
-// fallow-ignore-next-line unused-export
+// this file's default export, and the repository's fallow config names the file
+// as an entry for that reason.
 export default definition;
