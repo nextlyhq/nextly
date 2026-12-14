@@ -774,8 +774,9 @@ describe("off means no connection at all", () => {
         [["telemetry", "status", "--json"], 0],
         [["telemetry", "enable"], 0],
         [["telemetry", "reset"], 0],
-        // Refused by Commander before any action.
-        [["telemetry", "disable", "--json"], 1],
+        // Refused by Commander before any action: a flag it does not take (every command takes
+        // `--json`).
+        [["telemetry", "disable", "--no-such-flag"], 1],
         [["telemetry", "enabel"], 1],
         [["telemetry", "disable"], 0],
       ] as const) {
