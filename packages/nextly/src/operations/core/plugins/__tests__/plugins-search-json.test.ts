@@ -8,9 +8,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
+import { PLUGIN_CATALOGUE } from "../../../../plugins/catalogue/catalogue";
 import { runProgram } from "../../__tests__/run-program";
 
-// Held below the AI plugin's floor (0.0.2-alpha.88), so the document carries a plugin that fits
+// Held below the AI plugin's floor (the release's, 0.0.2-alpha.88 or later), so the document carries a plugin that fits
 // and one that doesn't.
 vi.mock("../../../../plugins/core-version", () => ({
   getCoreVersion: () => "0.0.2-alpha.80",
@@ -23,6 +24,20 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllEnvs();
 });
+
+/**
+ * The Nextly floor a catalogue plugin declares, read from the catalogue the release stamps, so
+ * these expectations hold at every version.
+ */
+function coreOf(shortName: string): string {
+  const declaration = PLUGIN_CATALOGUE.find(
+    entry => entry.shortName === shortName
+  )?.declaration;
+  if (declaration?.kind !== "declared") {
+    throw new Error(`the catalogue's ${shortName} has no declaration`);
+  }
+  return declaration.declaration.core;
+}
 
 /** A plugin that fits: no `whyNot`. */
 const FITS = z.strictObject({
@@ -94,7 +109,7 @@ describe("nextly plugins search --json", () => {
           shortName: "ai",
           fits: false,
           whyNot: [
-            "It needs Nextly >=0.0.2-alpha.88, and this site has 0.0.2-alpha.80.",
+            `It needs Nextly ${coreOf("ai")}, and this site has 0.0.2-alpha.80.`,
           ],
           add: "nextly plugins add ai",
         }),

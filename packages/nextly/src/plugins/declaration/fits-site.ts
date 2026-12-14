@@ -32,6 +32,7 @@ export type PluginSiteFitReasonKind =
   | "database"
   | "requires-missing"
   | "requires-version"
+  | "works-with-version"
   | "conflicts";
 
 /** @experimental One reason a plugin does not fit, in a sentence a person reads. */
@@ -116,6 +117,27 @@ function requiredPluginReasons(
   return reasons;
 }
 
+/**
+ * Each plugin the declaration works with that the site has outside the range
+ * it accepts. One the site lacks is fine: it is optional. A site's start
+ * refuses a present one out of range (`validatePluginVersions`, through
+ * `optionalDependsOn`), so it is a reason here too.
+ */
+function worksWithReasons(
+  declaration: PluginPackageDeclaration,
+  site: PluginSiteFacts
+): PluginSiteFitReason[] {
+  return Object.entries(declaration.plugins?.worksWith ?? {})
+    .filter(([name, range]) => {
+      const version = site.plugins[name];
+      return version !== undefined && !satisfiesRange(version, range);
+    })
+    .map(([name, range]) => ({
+      kind: "works-with-version",
+      message: `It works with ${name} ${range}, and this site has ${site.plugins[name]}.`,
+    }));
+}
+
 /** Each plugin the declaration says it can't run beside that the site has. */
 function conflictReasons(
   declaration: PluginPackageDeclaration,
@@ -148,8 +170,9 @@ const UNDECLARED: Readonly<
 /**
  * @experimental Whether the package whose declaration `reading` is fits
  * `site`: its Nextly range holds the site's Nextly, it lists the site's
- * database, each plugin it requires is there in its range, and none it can't
- * run beside is. Only a declaration this Nextly reads can fit: none to check,
+ * database, each plugin it requires is there in its range, each plugin it
+ * works with is in its range where the site has it, and none it can't run
+ * beside is. Only a declaration this Nextly reads can fit: none to check,
  * one in a newer format and one that doesn't read each give their one reason.
  * Every reason is named, in the order a person would fix them.
  */
@@ -165,6 +188,7 @@ export function pluginFitsSite(
     ...coreReasons(declaration, site),
     ...databaseReasons(declaration, site),
     ...requiredPluginReasons(declaration, site),
+    ...worksWithReasons(declaration, site),
     ...conflictReasons(declaration, site),
   ];
   return reasons.length === 0 ? { fits: true } : { fits: false, reasons };

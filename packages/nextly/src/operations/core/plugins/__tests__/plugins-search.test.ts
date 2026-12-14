@@ -4,13 +4,14 @@
  * made by other people aren't listed yet. Run through the real program, as the operation the list
  * builds it from.
  *
- * This Nextly is held at 0.0.2-alpha.80, so the plugins whose declarations need 0.0.2-alpha.88
- * (SEO, Page Builder, AI) don't fit and Forms (from alpha.21) and MCP (from alpha.65) do: a
+ * This Nextly is held at 0.0.2-alpha.80, so the plugins whose declarations take the release's
+ * floor (SEO, Page Builder, AI; 0.0.2-alpha.88 or later) don't fit and Forms (from alpha.21) and MCP (from alpha.65) do: a
  * search must hide the first three until `--all`, and say why when it shows them. Nothing may
  * reach the network: `fetch` and the registry client throw, and the answer is the same.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { PLUGIN_CATALOGUE } from "../../../../plugins/catalogue/catalogue";
 import { runProgram } from "../../__tests__/run-program";
 import { PLUGINS_SEARCH_CLOSING_LINE } from "../index";
 
@@ -22,6 +23,20 @@ vi.mock("../../../../plugins/core-version", () => ({
 vi.mock("../../../../cli/commands/upgrade-packages/registry-releases", () => {
   throw new Error("the registry client was loaded");
 });
+
+/**
+ * The Nextly floor a catalogue plugin declares, read from the catalogue the release stamps, so
+ * these expectations hold at every version.
+ */
+function coreOf(shortName: string): string {
+  const declaration = PLUGIN_CATALOGUE.find(
+    entry => entry.shortName === shortName
+  )?.declaration;
+  if (declaration?.kind !== "declared") {
+    throw new Error(`the catalogue's ${shortName} has no declaration`);
+  }
+  return declaration.declaration.core;
+}
 
 /** Any use of the network ends the test. */
 const fetchSpy = vi.fn(() => {
@@ -71,7 +86,7 @@ describe("nextly plugins search", () => {
     expect(await printed(["plugins", "search", "SEO", "--all"])).toEqual([
       "seo · @nextlyhq/plugin-seo · Official · doesn't fit this site",
       "  First-party SEO plugin for Nextly: adds an SEO meta field group to content collections",
-      "  It needs Nextly >=0.0.2-alpha.88, and this site has 0.0.2-alpha.80.",
+      `  It needs Nextly ${coreOf("seo")}, and this site has 0.0.2-alpha.80.`,
       "Add one with: nextly plugins add <short name>",
       PLUGINS_SEARCH_CLOSING_LINE,
     ]);

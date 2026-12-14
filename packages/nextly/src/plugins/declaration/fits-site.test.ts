@@ -147,6 +147,44 @@ describe("pluginFitsSite", () => {
     });
   });
 
+  it("does not fit beside a plugin it works with whose version is outside the range it accepts", () => {
+    // A site's start refuses the pair (`validatePluginVersions`), so search says so first.
+    const fit = pluginFitsSite(
+      declared({
+        plugins: {
+          worksWith: { "@nextlyhq/plugin-page-builder": ">=0.0.2-alpha.91" },
+        },
+      }),
+      SITE
+    );
+    expect(fit).toEqual({
+      fits: false,
+      reasons: [
+        {
+          kind: "works-with-version",
+          message:
+            "It works with @nextlyhq/plugin-page-builder >=0.0.2-alpha.91, and this site has 0.0.2-alpha.90.",
+        },
+      ],
+    });
+  });
+
+  it("fits without a plugin it works with, or with one in the range it accepts", () => {
+    // A plugin it works with is optional: absent, or in range, it fits.
+    expect(
+      kindsFor(
+        declared({
+          plugins: {
+            worksWith: {
+              "@nextlyhq/plugin-seo": ">=9.0.0",
+              "@nextlyhq/plugin-page-builder": ">=0.0.2-alpha.88",
+            },
+          },
+        })
+      )
+    ).toBe("fits");
+  });
+
   it("does not fit beside a plugin it says it can't run with", () => {
     const fit = pluginFitsSite(
       declared({

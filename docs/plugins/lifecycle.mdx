@@ -293,7 +293,8 @@ Each plugin shows its short name, its package, its tier (Official, or Labs · Ex
 its one line, and whether it fits this site. A plugin fits when its declaration says it works
 with your version of Nextly and your database (read from `DB_DIALECT` or `DATABASE_URL`;
 not checked when neither is set), every plugin it requires is in your config at a version
-it accepts, and no plugin it can't run beside is. Words match in any case, and a plugin is
+it accepts, any plugin it works with that your config has is at a version it accepts, and
+no plugin it can't run beside is. Words match in any case, and a plugin is
 listed only when every word matches. Plugins that don't fit are left out, with a count;
 `--all` lists them with the reasons.
 
