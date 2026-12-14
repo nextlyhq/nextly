@@ -2,10 +2,10 @@
 /**
  * The Pages panel's "Collection templates" group: a row per template with
  * its picture, its collection's name and the entries it draws, opening it in
- * the builder; "+ New collection template" only for collections with none,
- * to an author who may make one, those with pages first and the rest under
- * "Other collections", each asked for in the dialog a first template is
- * made from; the empty state, which explains templates and offers one for
+ * the builder; "+ New collection template" only for collections with pages
+ * and none yet, to an author who may make one, never for a collection with
+ * no public address, each asked for in the dialog a first template is made
+ * from; the empty state, which explains templates and offers one for
  * each collection with pages; folding; and hidden from an author who may not
  * read templates.
  */
@@ -136,9 +136,11 @@ beforeEach(() => {
         templatesCollection: "templates",
         canCreateTemplates: mayCreate,
         definitions: {},
+        // Products: served by the site's own route, with no address in code.
         withPages: [
           { collection: "events", label: "Event", address: null },
           { collection: "posts", label: "Blog post", address: "/blog" },
+          { collection: "products", label: "Product", address: null },
         ],
       },
     },
@@ -216,10 +218,11 @@ describe("the Collection templates group", () => {
       },
     };
     render(<CollectionTemplatesGroup folds={folds} />);
+    // No collection has pages, so Products, the one with no template, is
+    // not offered one: no "New collection template" row.
     expect(rows().map(row => row.textContent)).toEqual([
       expect.stringContaining("Blog postUsed by 10 entries · No address"),
       expect.stringContaining("EventUsed by 1 entry · Draft"),
-      expect.stringContaining("New collection template"),
     ]);
     expect(rows()[1]?.textContent).not.toContain("No address");
     // No read per row: the panel's read and the collection choices alone.
@@ -250,8 +253,8 @@ describe("the Collection templates group", () => {
     });
     expect(actions.run).not.toHaveBeenCalled();
     await userEvent.click(await createButton(dialog));
-    // Another collection, with no address in code: offered filled with its
-    // own name to someone who may manage template routing, and sent.
+    // A collection the site serves with no address in code: offered filled
+    // with its own name to someone who may manage template routing, and sent.
     expect(actions.run).toHaveBeenCalledWith({
       kind: "create-template",
       collection: "products",
@@ -451,7 +454,7 @@ describe("the Collection templates group", () => {
     ).toBeTruthy();
   });
 
-  it("explains templates for any entry, with no offer, where no collection has pages", () => {
+  it("explains templates for any entry, with no offer at all, where no collection has pages", () => {
     panel = {
       data: {
         items: [],
@@ -475,9 +478,11 @@ describe("the Collection templates group", () => {
     expect(
       screen.queryByRole("button", { name: /^Design how each/ })
     ).toBeNull();
+    // Every collection lacks a public address: none is offered a template,
+    // so the menu is not drawn either.
     expect(
-      screen.getByRole("button", { name: /New collection template/ })
-    ).toBeTruthy();
+      screen.queryByRole("button", { name: /New collection template/ })
+    ).toBeNull();
   });
 
   it("offers no ‘Design how each’ button to an author who may not make a template", () => {
@@ -503,9 +508,9 @@ describe("the Collection templates group", () => {
     ).toBeNull();
   });
 
-  it("lists collections with pages first in the menu, then the others under ‘Other collections’, and none that has a template", async () => {
+  it("offers only collections with pages and no template, never one with no public address", async () => {
     // Posts has a template; Articles' address is declared in code; Products
-    // has neither.
+    // has no public address at all.
     panel = {
       data: {
         items: [template("t1", "posts", "Blog post")],
@@ -535,30 +540,19 @@ describe("the Collection templates group", () => {
       screen.getByRole("button", { name: /New collection template/ })
     );
     const menu = screen.getByRole("menu");
-    // Collections with pages first, then the others in a group the
-    // heading names.
     expect(
       within(menu)
         .getAllByRole("menuitem")
         .map(entry => entry.textContent)
-    ).toEqual(["Articles", "Products"]);
-    const others = within(menu).getByRole("group", {
-      name: "Other collections",
-    });
-    expect(
-      within(others)
-        .getAllByRole("menuitem")
-        .map(entry => entry.textContent)
-    ).toEqual(["Products"]);
-    await userEvent.click(screen.getByRole("menuitem", { name: "Products" }));
-    // Another collection, with no address in code: the dialog offers it for
-    // typing to someone who may manage template routing.
+    ).toEqual(["Articles"]);
+    expect(within(menu).queryByRole("group")).toBeNull();
+    expect(within(menu).queryByText("Other collections")).toBeNull();
+    await userEvent.click(screen.getByRole("menuitem", { name: "Articles" }));
+    // The dialog, with the address the collection's code sets, read-only.
     const dialog = await screen.findByRole("dialog", {
-      name: "Design how each product looks",
+      name: "Design how each article looks",
     });
-    expect(
-      within(dialog).getByRole("textbox", { name: "Address" })
-    ).toBeTruthy();
+    expect(within(dialog).queryByRole("textbox")).toBeNull();
     expect(actions.run).not.toHaveBeenCalled();
   });
 

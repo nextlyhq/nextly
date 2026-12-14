@@ -252,8 +252,6 @@ export const TEMPLATE_INTRO_WORDS = {
   /** The picture, read aloud as one image. */
   pictureLabel: (singular: string, page: string): string =>
     `${singular} form, then one shared design, then the ${inSentence(singular)}'s page at ${page}`,
-  /** The new-template menu's heading over collections with no pages yet. */
-  otherCollections: "Other collections",
 } as const;
 
 /** What the Article line calls each part it names. */
@@ -351,8 +349,15 @@ export const OWN_DESIGN_WORDS = {
     `Own design created as a copy of ${template}`,
   givenNote:
     "It starts as a copy of the published template. Later changes to the template won't reach it.",
-  /** The Design card's heading, naming the collection template that draws the entry. */
+  /**
+   * The Design card's heading while its collection template is not published
+   * yet: no entry is shown with it, so the line names the design only.
+   */
   heading: (template: string): string => `Design: ${template}`,
+  /** The Design card's heading, naming the published collection template that shows the entry. */
+  shownWith: (template: string): string => `Shown with: ${template}`,
+  /** The card's line's way to the collection template, opened in the builder. */
+  editTemplate: "Edit template",
   /**
    * Said under the card's line, and in place of what visitors see of an own
    * design, while the collection has no address: no entry is a page yet,

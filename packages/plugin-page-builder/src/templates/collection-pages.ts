@@ -6,9 +6,8 @@
  * page builder's template address (`pageBuilder({ templates: { addresses } })`)
  * or the collection's own public address, which the site's own route serves,
  * or when it already has a template. Only those get the entry's Design card
- * and come first in the new-template menu; any other collection a template
- * could draw, such as one the Schema Builder made for pages, is listed under
- * "Other collections" and gets its first template from the Pages panel.
+ * and are offered a template in the new-template menu; a collection with no
+ * public address is offered none, since none of its entries is a page.
  *
  * Decided from what the plugin already knows, with no stored setting: the
  * declared addresses from its options, the site's own declarations

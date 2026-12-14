@@ -121,19 +121,19 @@ on the page's collection. A collection with a Draft/Published lifecycle but no w
 drafts saves an edit straight onto the published entry, so there the caller needs
 **publish** too. `action` is one of:
 
-| `kind`                    | Fields                                      | What it does                                                                                                                                 |
-| ------------------------- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `insert-pattern`          | `patternId`, `at?`                          | Copies a published saved section's blocks into the page, as the editor's insert panel does.                                                  |
-| `place-component`         | `componentId`, `variant?`, `values?`, `at?` | Places a component by reference, with a variant's id and values keyed by exposed field id.                                                   |
-| `set-placement-values`    | `instanceId`, `values?`, `reset?`           | Sets a placement's values. `{ "$unset": true }` empties a field; `reset` lists fields to restore.                                            |
-| `choose-variant`          | `instanceId`, `variant`                     | Chooses a variant by its id, or `null` for the component's defaults.                                                                         |
+| `kind`                    | Fields                                      | What it does                                                                                                                             |
+| ------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `insert-pattern`          | `patternId`, `at?`                          | Copies a published saved section's blocks into the page, as the editor's insert panel does.                                              |
+| `place-component`         | `componentId`, `variant?`, `values?`, `at?` | Places a component by reference, with a variant's id and values keyed by exposed field id.                                               |
+| `set-placement-values`    | `instanceId`, `values?`, `reset?`           | Sets a placement's values. `{ "$unset": true }` empties a field; `reset` lists fields to restore.                                        |
+| `choose-variant`          | `instanceId`, `variant`                     | Chooses a variant by its id, or `null` for the component's defaults.                                                                     |
 | `set-layout`              | `layout`, `noHeaderFooter?`                 | Chooses the page's header & footer by id, or `null` for the site default. `noHeaderFooter: true` switches it off. Pages collection only. |
-| `set-list-query`          | `listId`, `query`                           | Changes a Collection list's query: `collection`, `relation`, `filters`, `sort`, `limit`, `offset`, `paginate`, `namedQuery`. See below.      |
-| `set-conditions`          | `nodeId`, `conditions`                      | Sets a block's visibility conditions, or `null` to show it to everyone. See below.                                                           |
-| `place-entry-content`     | `field?`, `at?`                             | On a template, places Entry content, which draws the entry's own blocks field `field`. See below.                                            |
-| `set-entry-content-field` | `nodeId`, `field`                           | On a template, chooses the blocks field the Entry content block `nodeId` draws.                                                              |
-| `bind-prop`               | `nodeId`, `prop`, `binding`                 | Binds a block's prop to a field. See below.                                                                                                  |
-| `unbind-prop`             | `nodeId`, `prop`, `keep?`                   | Unbinds a block's prop, keeping in its place what a visitor sees now. See below.                                                             |
+| `set-list-query`          | `listId`, `query`                           | Changes a Collection list's query: `collection`, `relation`, `filters`, `sort`, `limit`, `offset`, `paginate`, `namedQuery`. See below.  |
+| `set-conditions`          | `nodeId`, `conditions`                      | Sets a block's visibility conditions, or `null` to show it to everyone. See below.                                                       |
+| `place-entry-content`     | `field?`, `at?`                             | On a template, places Entry content, which draws the entry's own blocks field `field`. See below.                                        |
+| `set-entry-content-field` | `nodeId`, `field`                           | On a template, chooses the blocks field the Entry content block `nodeId` draws.                                                          |
+| `bind-prop`               | `nodeId`, `prop`, `binding`                 | Binds a block's prop to a field. See below.                                                                                              |
+| `unbind-prop`             | `nodeId`, `prop`, `keep?`                   | Unbinds a block's prop, keeping in its place what a visitor sees now. See below.                                                         |
 
 `at` is `{ "index": 2 }` for the page's top level, or `{ "parentId", "slot", "index" }`
 inside a block; without it the block goes at the end of the page. The answer holds the
@@ -284,14 +284,14 @@ A template is a builder document of kind `template`, stored in the page builder'
 has one template, whatever its state: a second is refused when it is created, naming the
 first by its title, or by its id to someone who may not read it.
 
-| `kind`                 | Fields                                             | Rights on templates                                                       |
-| ---------------------- | -------------------------------------------------- | ------------------------------------------------------------------------- |
-| `create-template`      | `collection`, and `title`, `start` and `address`   | **create**, and **Manage template routing** where `address` is given      |
-| `publish-template`     | `id`                                               | **read** and **publish**                                                  |
-| `give-entry-design`    | `collection`, `entry`, and `title`                 | **create**                                                                |
-| `remove-entry-design`  | `collection`, `entry`                              | **delete**                                                                |
-| `delete-template`      | `id`                                               | **read** and **delete**                                                   |
-| `set-template-address` | `id`, `address`                                    | **read** and **update**, and **Manage template routing**                  |
+| `kind`                 | Fields                                           | Rights on templates                                                  |
+| ---------------------- | ------------------------------------------------ | -------------------------------------------------------------------- |
+| `create-template`      | `collection`, and `title`, `start` and `address` | **create**, and **Manage template routing** where `address` is given |
+| `publish-template`     | `id`                                             | **read** and **publish**                                             |
+| `give-entry-design`    | `collection`, `entry`, and `title`               | **create**                                                           |
+| `remove-entry-design`  | `collection`, `entry`                            | **delete**                                                           |
+| `delete-template`      | `id`                                             | **read** and **delete**                                              |
+| `set-template-address` | `id`, `address`                                  | **read** and **update**, and **Manage template routing**             |
 
 A template is always created as a draft: publish it with `publish-template`. It is named
 after its collection unless `title` is given. `start` is `"article"` or `"blank"`, by
@@ -399,9 +399,9 @@ entries the caller can see.
   card first in its side panel. A collection has pages when its address is declared in
   code (the page builder's template address, or the collection's own public address), or
   when it already has a template. Collections such as Categories and Tags get no card. While the template draws the
-  entry, the card is headed with the template's name (**Design: Blog post**) and says "Every
-  post uses it. Edit the template to change all posts.", with **Preview** and **Give this post its own
-  design**. **Preview** opens the entry's preview beside the form and folds the side
+  entry, the card is one line naming the template (**Shown with: Blog post**), with **Edit
+  template**, which opens the template in the editor, **Preview**, **View page** where the
+  entry has a page, and **Give this post its own design** in its **⋯** menu. **Preview** opens the entry's preview beside the form and folds the side
   panel, as the document bar's Preview does. An entry with its own design says so, with
   **Edit design**, **Preview** and **Remove own design…**; while the own design is not
   published, the card says visitors still see the template. Where the collection has no

@@ -251,21 +251,25 @@ describe("the entry's Design section", () => {
     expect(container.innerHTML).toBe("");
   });
 
-  it("draws one line, Design: Blog post · Preview, its other actions in its menu", async () => {
+  it("draws one line, Shown with: Blog post · Edit template · Preview, the own design in its menu", async () => {
     read = { data: answer(), error: null };
     section();
 
     // The card's heading, so a reader moving by headings reaches the name.
     expect(
-      screen.getByRole("heading", { name: "Design: Blog post" })
+      screen.getByRole("heading", { name: "Shown with: Blog post" })
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Preview" })).toBeTruthy();
-    // One line: no sentence under it, and no other action on its face.
+    // One line: no sentence under it, and the own design not on its face.
     expect(screen.queryByText(/Every post uses it/)).toBeNull();
     expect(screen.queryByText(/It starts as a copy/)).toBeNull();
     expect(screen.queryByRole("button", { name: GIVE })).toBeNull();
 
     await openDesignMenu();
+    // The template is on the line itself, so the menu holds only the offer.
+    expect(
+      screen.queryByRole("menuitem", { name: "Open the Blog post template" })
+    ).toBeNull();
     // What the copy means, said where it is offered.
     expect(screen.getByRole("menuitem", { name: GIVE }).textContent).toContain(
       "It starts as a copy of the published template. Later changes to the template won't reach it."
@@ -282,9 +286,8 @@ describe("the entry's Design section", () => {
     );
 
     expect(previewedWith("t1")).toBeUndefined();
-    await openDesignMenu();
     await userEvent.click(
-      screen.getByRole("menuitem", { name: "Open the Blog post template" })
+      screen.getByRole("button", { name: "Edit template" })
     );
     expect(navigated).toEqual(["/admin/collections/templates/t1/builder"]);
     // The builder previews the post it was opened from.
@@ -432,12 +435,11 @@ describe("the entry's Design section", () => {
   it("offers no own design to an author who may not give one", async () => {
     read = { data: answer({ mayGiveDesign: false }), error: null };
     section();
-    await openDesignMenu();
-    expect(screen.queryByRole("menuitem", { name: GIVE })).toBeNull();
-    // The menu still holds the template.
     expect(
-      screen.getByRole("menuitem", { name: "Open the Blog post template" })
-    ).toBeTruthy();
+      screen.queryByRole("button", { name: "More design actions" })
+    ).toBeNull();
+    // The template is still one press away, on the line.
+    expect(screen.getByRole("button", { name: "Edit template" })).toBeTruthy();
   });
 
   it("holds the offer while the document's changes are held", async () => {
@@ -752,7 +754,7 @@ describe("a collection with no address", () => {
     section();
     expect(screen.queryByRole("link", { name: "View page" })).toBeNull();
     expect(
-      screen.getByRole("heading", { name: "Design: Blog post" })
+      screen.getByRole("heading", { name: "Shown with: Blog post" })
     ).toBeTruthy();
     expect(screen.getByText(NOT_SHOWN)).toBeTruthy();
     // Never the line that says every post is drawn with it.
@@ -834,7 +836,7 @@ describe("a collection with no address", () => {
     read = { data: answer({ address: "/blog" }), error: null };
     section();
     expect(
-      screen.getByRole("heading", { name: "Design: Blog post" })
+      screen.getByRole("heading", { name: "Shown with: Blog post" })
     ).toBeTruthy();
     expect(screen.queryByText(NOT_SHOWN)).toBeNull();
     expect(

@@ -7,12 +7,12 @@
  * A row opens the template in the builder, and says "No address" while the
  * page builder serves its collection nowhere, so no entry is a page yet.
  *
- * "+ New collection template" is offered only while some collection has no
- * template and the author may make one, and offers only those collections:
- * first the ones that have pages (`collectionHasPages`: an address in code
- * or the site's own route), then every other one a template could draw under
- * "Other collections", so a Schema Builder collection meant for pages gets
- * its first template here. Choosing one opens the dialog its template is
+ * "+ New collection template" is offered only while some collection with
+ * pages (`collectionHasPages`: an address in code or the site's own route)
+ * has no template and the author may make one, and offers only those
+ * collections. A collection with no public address is never offered one:
+ * its entries are pages nowhere, so a template would draw nothing a visitor
+ * sees. Choosing one opens the dialog its template is
  * made from (`TemplateCreateDialog`), which opens it in the builder,
  * previewing the most recent entry.
  *
@@ -32,9 +32,7 @@ import {
   Button,
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuGroup,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "@nextlyhq/ui";
 import { Plus } from "lucide-react";
@@ -217,14 +215,11 @@ function GroupRows({
       />
     );
   // Offered to an author who may create a template, for the collections
-  // that have none: those with pages first, then the others.
+  // with pages that have none; one with no public address never is.
+  const offered = without.filter(each => paged.has(each.slug));
   const add =
-    !meta.canCreateTemplates || without.length === 0 ? null : (
-      <NewTemplateMenu
-        withPages={without.filter(each => paged.has(each.slug))}
-        others={without.filter(each => !paged.has(each.slug))}
-        onChoose={ask}
-      />
+    !meta.canCreateTemplates || offered.length === 0 ? null : (
+      <NewTemplateMenu choices={offered} onChoose={ask} />
     );
   if (items.length === 0) {
     const offerable = new Set(without.map(each => each.slug));
@@ -358,26 +353,17 @@ function EmptyGroup({
 }
 
 /**
- * "+ New collection template": the collections with no template, those
- * with pages first and the rest under "Other collections", and the one
- * chosen asked for in the dialog its first template is made from.
+ * "+ New collection template": the collections with pages and no template,
+ * and the one chosen asked for in the dialog its first template is made from.
  */
 function NewTemplateMenu({
-  withPages,
-  others,
+  choices,
   onChoose,
 }: {
-  withPages: readonly TemplateCollectionChoice[];
-  others: readonly TemplateCollectionChoice[];
+  choices: readonly TemplateCollectionChoice[];
   /** Ask for `collection`'s first template, in the dialog. */
   onChoose: (collection: string) => void;
 }): React.JSX.Element {
-  const othersHeading = React.useId();
-  const item = (choice: TemplateCollectionChoice) => (
-    <DropdownMenuItem key={choice.slug} onSelect={() => onChoose(choice.slug)}>
-      {choice.label}
-    </DropdownMenuItem>
-  );
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -388,23 +374,17 @@ function NewTemplateMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="start"
-        // Outside the panel: the builder's tokens its heading is drawn with.
+        // Outside the panel: drawn with the builder's tokens, as the panel is.
         className="nx-builder-tokens"
       >
-        {withPages.map(item)}
-        {others.length === 0 ? null : (
-          // A group named by its heading, so a screen reader announces the
-          // heading as the arrow keys enter the other collections.
-          <DropdownMenuGroup aria-labelledby={othersHeading}>
-            <DropdownMenuLabel
-              id={othersHeading}
-              className="nx-pb-templates-group__other-heading"
-            >
-              {TEMPLATE_INTRO_WORDS.otherCollections}
-            </DropdownMenuLabel>
-            {others.map(item)}
-          </DropdownMenuGroup>
-        )}
+        {choices.map(choice => (
+          <DropdownMenuItem
+            key={choice.slug}
+            onSelect={() => onChoose(choice.slug)}
+          >
+            {choice.label}
+          </DropdownMenuItem>
+        ))}
       </DropdownMenuContent>
     </DropdownMenu>
   );

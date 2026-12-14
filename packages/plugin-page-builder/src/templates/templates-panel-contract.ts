@@ -80,10 +80,9 @@ export interface TemplatesPanelResponse {
     /** The published definitions the templates' documents reach, by id. */
     readonly definitions: Readonly<Record<string, BlockDocument>>;
     /**
-     * The collections the caller may read that have pages, by name: those
-     * the Collection templates group offers first, and explains with. Any
-     * other collection a template could draw is offered under "Other
-     * collections".
+     * The collections the caller may read that have pages, by name: the
+     * only ones the Collection templates group offers a template for, and
+     * explains with. A collection with no public address is offered none.
      *
      * @experimental Settles when collection templates ship.
      */

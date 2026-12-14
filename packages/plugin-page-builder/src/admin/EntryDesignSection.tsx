@@ -19,10 +19,11 @@
  *
  * What it shows, from the one read every own-design surface shares:
  *
- * - **Uses the template**: one line, "Design: <template> · Preview · View
- *   page" ("View page" where the entry has a page of its own), with
+ * - **Uses the template**: one line, "Shown with: <template> · Edit
+ *   template · Preview · View page" ("View page" where the entry has a page
+ *   of its own), "Edit template" opening the template in the builder, and
  *   its ⋯ menu holding the offer to give the entry its own design (a copy of
- *   the published template, said under the offer) and the template to open.
+ *   the published template, said under the offer).
  * - **No address**: the template is published, but the page builder serves
  *   the collection nowhere (no address in code nor on the template) and the
  *   site declares no page of its own, so no entry is a page yet. The card
@@ -483,8 +484,10 @@ function followEntryPage(
 
 /**
  * The card while the entry follows its collection's template: one line,
- * "Design: Post template · Preview · View page", its other actions in its ⋯
- * menu. "View page" only where the entry has a page of its own.
+ * "Shown with: Post template · Edit template · Preview · View page", the
+ * offer of an own design in its ⋯ menu. The template is on the line itself,
+ * since editing it is how every entry of the collection changes its look.
+ * "View page" only where the entry has a page of its own.
  * Without an address it keeps saying no entry is a page yet, under the line.
  */
 function UsesTemplate({
@@ -508,7 +511,7 @@ function UsesTemplate({
   const { meta } = answer;
   const template = meta.template;
   const title = template?.title ?? "";
-  const heading = WORDS.heading(title);
+  const heading = WORDS.shownWith(title);
   const giving = useGiveOwnDesign({
     collection,
     entryId,
@@ -522,6 +525,22 @@ function UsesTemplate({
         <h4 className="min-w-0 truncate font-semibold" title={heading}>
           {heading}
         </h4>
+        {template === null ? null : (
+          <>
+            <span aria-hidden="true" className="text-muted-foreground">
+              ·
+            </span>
+            <Button
+              type="button"
+              variant="link"
+              size="sm"
+              className="h-auto shrink-0 px-0"
+              onClick={() => openTemplate(template.id)}
+            >
+              {WORDS.editTemplate}
+            </Button>
+          </>
+        )}
         {showPreview === null ? null : (
           <>
             <span aria-hidden="true" className="text-muted-foreground">
@@ -562,7 +581,7 @@ function UsesTemplate({
             </a>
           </>
         )}
-        {offersGive || template !== null ? (
+        {offersGive ? (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -576,32 +595,24 @@ function UsesTemplate({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              {offersGive ? (
-                <DropdownMenuItem
-                  disabled={giving.busy || held}
-                  {...(held ? { title: HELD_REASON } : {})}
-                  onSelect={giving.give}
-                >
-                  <Brush className="h-4 w-4 self-start" aria-hidden="true" />
-                  {/* What the copy means, said where it is offered. */}
-                  <span className="flex flex-col gap-0.5">
-                    <span>
-                      {giving.busy
-                        ? WORDS.giving
-                        : WORDS.give(meta.names.singular)}
-                    </span>
-                    <span className="text-xs text-muted-foreground">
-                      {WORDS.givenNote}
-                    </span>
+              <DropdownMenuItem
+                disabled={giving.busy || held}
+                {...(held ? { title: HELD_REASON } : {})}
+                onSelect={giving.give}
+              >
+                <Brush className="h-4 w-4 self-start" aria-hidden="true" />
+                {/* What the copy means, said where it is offered. */}
+                <span className="flex flex-col gap-0.5">
+                  <span>
+                    {giving.busy
+                      ? WORDS.giving
+                      : WORDS.give(meta.names.singular)}
                   </span>
-                </DropdownMenuItem>
-              ) : null}
-              {template === null ? null : (
-                <DropdownMenuItem onSelect={() => openTemplate(template.id)}>
-                  <LayoutTemplate className="h-4 w-4" aria-hidden="true" />
-                  {WORDS.openTemplate(title)}
-                </DropdownMenuItem>
-              )}
+                  <span className="text-xs text-muted-foreground">
+                    {WORDS.givenNote}
+                  </span>
+                </span>
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         ) : null}

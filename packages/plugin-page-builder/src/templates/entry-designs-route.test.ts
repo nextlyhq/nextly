@@ -634,8 +634,8 @@ describe("readEntryDesigns", () => {
       reads(ALL_RIGHTS).injected
     );
     expect(neither.meta.hasPages).toBe(false);
-    // Still a collection a template could draw: the Pages panel offers it
-    // under "Other collections".
+    // Still a collection a template could draw, though with no public
+    // address the Pages panel offers it none.
     expect(neither.meta.templateAllowed).toBe(true);
   });
 
