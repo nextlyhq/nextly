@@ -83,6 +83,23 @@ describe("changing the test inbox", () => {
     expect(recorded).toEqual(["the-transaction"]);
   });
 
+  it("keeps the row on removal, holding nothing, so every later change locks a row that is there", async () => {
+    const { meta, calls } = inboxMeta();
+    const deps = { meta, transaction, recordChange: async () => undefined };
+    await changeTestInbox(deps, { address: "qa@harborcafe.com", actor: ACTOR });
+
+    expect(
+      await changeTestInbox(deps, { address: null, actor: ACTOR })
+    ).toEqual({ changed: true, address: null });
+
+    // A removal that deleted the row would leave the next change nothing to
+    // lock between its insert and its read: a third change could slip in.
+    expect(calls).not.toContain("delete");
+    expect(meta.rows.has("site.catch-all-address")).toBe(true);
+    const entry = await meta.getEntry("site.catch-all-address");
+    expect(entry).toEqual({ present: true, value: null });
+  });
+
   it("records nothing where the address is already the one asked for", async () => {
     const { meta } = inboxMeta();
     const recorded: unknown[] = [];

@@ -6,9 +6,11 @@
  * row commits with the change and a row that cannot be written undoes it.
  * The address is read again under the transaction, locked, so a change that
  * sets what is already there writes no row: an entry means something moved.
- * Where no address is set there is no row to lock, so one is made first,
- * holding nothing: a second change racing from no address then waits on it
- * and reads what the first left, rather than both reading "none".
+ * Where no address was ever set there is no row to lock, so one is made
+ * first, holding nothing: a second change racing from no address then waits
+ * on it and reads what the first left, rather than both reading "none". A
+ * removal keeps the row, holding nothing, so once made it is always there to
+ * lock: no change can slip in between another's insert and its read.
  *
  * @module domains/environments/settings/test-inbox
  * @experimental
@@ -23,7 +25,7 @@ import { recordTestInboxChange } from "./activity";
 
 /** What changing the test inbox reads and writes through. */
 export interface TestInboxChangeDeps {
-  meta: Pick<MetaService, "getEntry" | "insertIfAbsent" | "upsert" | "delete">;
+  meta: Pick<MetaService, "getEntry" | "insertIfAbsent" | "upsert">;
   /** One transaction, run again by the adapter where it loses a deadlock. */
   transaction: <T>(work: (tx: unknown) => Promise<T>) => Promise<T>;
   recordChange?: (actor: RequestActor, tx: unknown) => Promise<void>;
