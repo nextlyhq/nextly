@@ -18,6 +18,7 @@
 import {
   changesStatus,
   isSettingsChange,
+  isTranslationReview,
   publishes,
   updateLeavesOperationOpen,
 } from "./activity-changes";
@@ -98,6 +99,9 @@ export function runKeyOf(row: Record<string, unknown>): string | undefined {
   }
   if (isSettingsChange(row)) return undefined;
   if (changesStatus(row.metadata) || publishes(row.metadata)) return undefined;
+  // A review of a translation stands on its own: never joined to the saves
+  // around it.
+  if (isTranslationReview(row.metadata)) return undefined;
   // It cannot show it was not a publish or an unpublish, so a run would hide one if it was.
   if (updateLeavesOperationOpen(row)) return undefined;
   return JSON.stringify([

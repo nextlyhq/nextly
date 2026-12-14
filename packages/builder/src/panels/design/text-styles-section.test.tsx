@@ -41,7 +41,7 @@ import type {
   PageClassBlocks,
   SharedStylesAccess,
 } from "./shared-styles-types";
-import { labelNotInName } from "../../label-in-name.fixture";
+import { labelNotInName } from "../../shared/label-in-name.fixture";
 import type { GroupFolds } from "./design-group-toggle";
 import { FontChoicesContext } from "./font-family-field";
 import { textStyleOptions } from "./text-style-choice";

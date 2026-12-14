@@ -14,12 +14,12 @@ import { chromeStylesheetSource } from "./chrome-stylesheet";
  * field the list no longer has. AA asks 4.5:1 of them on the panel they sit
  * on, in light and dark.
  *
- * The admin's `--nx-destructive` is the red of a fill and a border. As words
- * on the light panel it reads 3.73:1. The editor's `--nx-builder-destructive-
- * text` is that red made to read as words: deepened in the light theme, the
- * solid red in the dark. So no rule draws its words in the bare token, and
- * the one they draw in is measured here on the panel and the page ground, in
- * both themes.
+ * The editor's `--nx-builder-destructive-text` is the red its words are
+ * drawn in: deepened in the light theme, the solid red in the dark. No rule
+ * draws its words in the admin's bare `--nx-destructive`, so the editor's
+ * words have one red, tuned for text on the editor's own grounds, whatever
+ * the admin's token later becomes. That red is measured here on the panel and
+ * the page ground, in both themes.
  *
  * jsdom computes no stylesheet, so this reads the editor's sheet and the
  * design system's theme and resolves each token as the browser would.
@@ -239,9 +239,11 @@ describe("the editor's words in the destructive red", () => {
     );
   });
 
-  it("would not read in the bare token, so the measure can tell", () => {
-    // The control: the same measure fails the token the words left.
-    const { ratio } = lowestContrast("var(--nx-destructive)");
+  it("fails a red too light to read, so the measure can tell", () => {
+    // The control: the same measure fails a red that reads about 3.7:1 as
+    // words on the light panel (the palette's red-500), so the pass above is
+    // the colour's, not a measure that passes everything.
+    const { ratio } = lowestContrast("oklch(0.63 0.19 23.03)");
     expect(ratio).toBeLessThan(SMALL_TEXT);
   });
 });

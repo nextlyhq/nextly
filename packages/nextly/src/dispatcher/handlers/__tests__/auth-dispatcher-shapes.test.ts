@@ -401,7 +401,7 @@ describe("dispatchIdentities — a user's external identities", () => {
     expect(listExternalIdentities).toHaveBeenCalledWith("u1");
   });
 
-  it("unlinkUserIdentity returns { message, item } and unlinks through the service with both ids", async () => {
+  it("unlinkUserIdentity returns { message, item } and unlinks through the service with both ids and the caller", async () => {
     const unlinkExternalIdentity = vi.fn().mockResolvedValue(undefined);
     const container = {
       identities: { unlinkExternalIdentity },
@@ -419,6 +419,8 @@ describe("dispatchIdentities — a user's external identities", () => {
       message: "Identity unlinked.",
       item: { id: "i1" },
     });
-    expect(unlinkExternalIdentity).toHaveBeenCalledWith("u1", "i1");
+    // No request caller here: `null`, server code, which the unlink's
+    // security row names as core.
+    expect(unlinkExternalIdentity).toHaveBeenCalledWith("u1", "i1", null);
   });
 });

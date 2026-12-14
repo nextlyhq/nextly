@@ -77,6 +77,24 @@ export function nextlyJobsPgColumns() {
     /** Why a `failed` row failed. Surfaced in the admin. */
     lastError: text("last_error"),
 
+    // When a person cancelled this job while an attempt was running. The
+    // attempt is not interrupted: the runner reads this when it records the
+    // outcome, so a success stays a success and a failure ends the job as
+    // `cancelled` instead of being retried. NULL on every other row.
+    cancelRequestedAt: timestamp("cancel_requested_at", { withTimezone: true }),
+
+    // Who retried or cancelled this job, and when: a short JSON list kept as
+    // text, the latest last, which the jobs screen shows on the row. Text on
+    // every dialect, so each stores and reads it the same way. NULL until a
+    // person acts on the job.
+    personActions: text("person_actions"),
+
+    // The dedupe key a failed job held before its failure released it, kept
+    // so a person's Retry gives the same job its key back: the retried job is
+    // the same work, and a newer copy queued under the key meanwhile is found
+    // by the unique index rather than run twice. NULL on every other row.
+    releasedDedupeKey: text("released_dedupe_key"),
+
     createdAt: timestamp("created_at", { withTimezone: true })
       .$defaultFn(() => new Date())
       .notNull(),

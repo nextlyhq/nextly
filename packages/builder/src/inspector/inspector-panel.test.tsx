@@ -42,7 +42,7 @@ import {
 import type { ContentServices } from "./content/content-controls";
 import { editedStyleState, InspectorPanel } from "./inspector-panel";
 import { applyOp } from "../ops";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import type { SharedBlockVerbs } from "../shell/keyboard-actions";
 
 /** Verbs as a host shares them: the menu's locked answers are the same list. */

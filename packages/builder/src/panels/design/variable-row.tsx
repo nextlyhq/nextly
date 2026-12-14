@@ -27,7 +27,7 @@ import * as React from "react";
 
 import { useCanvasWidth } from "../../canvas/canvas-frame-context";
 import { DESKTOP_PREVIEW_WIDTH } from "../../canvas/canvas-width";
-import { COLOUR_SELECTION_WORDS } from "../../editor-words";
+import { COLOUR_SELECTION_WORDS } from "../../glossary/editor-words";
 import {
   fluidRange,
   previewTextPx,

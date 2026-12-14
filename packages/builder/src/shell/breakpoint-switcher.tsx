@@ -52,8 +52,8 @@ import {
   previewWidth,
   previewWidthRange,
 } from "../canvas/canvas-width";
-import { ChromeTooltip } from "../chrome-tooltip";
-import { radioGroupStep } from "../roving-radios";
+import { ChromeTooltip } from "../shared/chrome-tooltip";
+import { radioGroupStep } from "../shared/roving-radios";
 import { authoredBreakpoints, BASE_DEVICE_LABEL } from "../styles/breakpoints";
 
 /**

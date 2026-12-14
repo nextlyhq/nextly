@@ -3,11 +3,17 @@
  *
  * Loaded against the real `nextly.config.ts`: a plain run keeps the product's
  * defaults (100 reads and 30 writes a minute per address), and the switch the
- * suite's own server sets (`NEXTLY_E2E_RATE_LIMIT=1`) raises both tenfold.
+ * suite's own server sets (`NEXTLY_E2E_RATE_LIMIT=1`) raises both tenfold,
+ * and the page builder's form sends a minute with them.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { E2E_RATE_LIMIT, e2eRateLimit } from "./e2e-rate-limit";
+import {
+  E2E_FORM_SENDS_PER_MINUTE,
+  E2E_RATE_LIMIT,
+  e2eFormSends,
+  e2eRateLimit,
+} from "./e2e-rate-limit";
 
 /** Loading the config loads every plugin it names, which takes a while cold. */
 const LOAD_TIMEOUT = 60_000;
@@ -22,6 +28,14 @@ async function limitsWith(value: string) {
     writeLimit: config.rateLimit?.writeLimit,
     enabled: config.rateLimit?.enabled,
   };
+}
+
+/** The page builder's form sends a minute with the switch set to `value`. */
+async function formSendsWith(value: string) {
+  vi.resetModules();
+  vi.stubEnv("NEXTLY_E2E_RATE_LIMIT", value);
+  const { pageBuilderPlugin } = await import("../nextly.config");
+  return pageBuilderPlugin.contributes?.limits?.["form-sends"];
 }
 
 afterEach(() => {
@@ -59,6 +73,41 @@ describe("the e2e suite's REST limits", () => {
         readLimit: 1_000,
         writeLimit: 300,
         enabled: true,
+      });
+    },
+    LOAD_TIMEOUT
+  );
+});
+
+describe("the e2e suite's form sends", () => {
+  it("are ten times the page builder's default", () => {
+    expect(E2E_FORM_SENDS_PER_MINUTE).toBe(100);
+  });
+
+  it("apply only when the switch reads 1", () => {
+    expect(e2eFormSends("1")).toEqual({ formSendsPerMinute: 100 });
+    for (const off of [undefined, "", "0", "true"]) {
+      expect(e2eFormSends(off)).toEqual({});
+    }
+  });
+
+  it(
+    "leave a plain run on the page builder's default",
+    async () => {
+      expect(await formSendsWith("")).toEqual({
+        type: "window",
+        windows: [{ max: 10, perMs: 60_000 }],
+      });
+    },
+    LOAD_TIMEOUT
+  );
+
+  it(
+    "raise the suite's server, which still limits",
+    async () => {
+      expect(await formSendsWith("1")).toEqual({
+        type: "window",
+        windows: [{ max: 100, perMs: 60_000 }],
       });
     },
     LOAD_TIMEOUT

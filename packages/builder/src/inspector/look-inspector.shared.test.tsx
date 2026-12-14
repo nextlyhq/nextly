@@ -28,7 +28,7 @@ import {
 } from "vitest";
 
 import { BLANK_PAGE_ATTRIBUTE } from "../canvas/canvas-frame-sheet";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { SHARED_LOOK_TYPE } from "../panels/design/block-look-rows";
 import type { SampleRender } from "../specimen/sample-document";
 

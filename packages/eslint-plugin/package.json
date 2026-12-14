@@ -1,6 +1,6 @@
 {
   "name": "@nextlyhq/eslint-plugin",
-  "version": "0.0.2-alpha.84",
+  "version": "0.0.2-alpha.88",
   "description": "ESLint rules that keep Nextly admin UI on the design-token system and flag experimental plugin SDK use — for first-party packages and for plugins built by anyone else.",
   "license": "MIT",
   "repository": {
@@ -36,7 +36,7 @@
     "vitest": "^5.0.5"
   },
   "engines": {
-    "node": "^22.12.0 || >=24.0.0"
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "publishConfig": {
     "access": "public",

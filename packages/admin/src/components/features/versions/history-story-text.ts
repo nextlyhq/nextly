@@ -85,6 +85,60 @@ export function eventActor(event: DocumentEvent): StoryActor {
 }
 
 /**
+ * The release that made an event, as a document's history shows it: its id
+ * and the name recorded with the event, whether that name may link to the
+ * release, and the line saying who started its run.
+ */
+export interface EventRelease {
+  id: string;
+  name: string;
+  /** False once the release is deleted, or for a reader who may not read releases. */
+  link: boolean;
+  /** "Scheduled by Ali Hassan" or "Published now by Dev User"; null when not shown. */
+  startedBy: string | null;
+}
+
+/** The `release` the history read adds beside a release's event, checked. */
+function releaseViewOf(
+  event: DocumentEvent
+): { link: boolean; startedBy: { how: string; name: unknown } | null } | null {
+  const view: unknown = (event as { release?: unknown }).release;
+  if (typeof view !== "object" || view === null) return null;
+  const { link, startedBy } = view as { link?: unknown; startedBy?: unknown };
+  const started =
+    typeof startedBy === "object" &&
+    startedBy !== null &&
+    typeof (startedBy as { how?: unknown }).how === "string"
+      ? (startedBy as { how: string; name: unknown })
+      : null;
+  return { link: link === true, startedBy: started };
+}
+
+/** Who started a release's run, in words. */
+function startedByText(started: { how: string; name: unknown }): string {
+  const lead = started.how === "publish-now" ? "Published now" : "Scheduled";
+  return typeof started.name === "string" && started.name.length > 0
+    ? `${lead} by ${started.name}`
+    : lead;
+}
+
+/**
+ * The release an event names as its actor, or null when no release made it.
+ * A server that sends nothing beside the event gives a name without a link
+ * and without the line under it.
+ */
+export function eventRelease(event: DocumentEvent): EventRelease | null {
+  if (event.actorKind !== "release" || event.actorId === null) return null;
+  const view = releaseViewOf(event);
+  return {
+    id: event.actorId,
+    name: event.actorName || "Not recorded",
+    link: view?.link ?? false,
+    startedBy: view?.startedBy ? startedByText(view.startedBy) : null,
+  };
+}
+
+/**
  * The parts something applied to, in words: "English, Spanish and shared
  * fields". `languageName` names a language code.
  */

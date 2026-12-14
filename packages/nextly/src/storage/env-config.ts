@@ -53,21 +53,21 @@ async function ensureEnvLoaded(): Promise<void> {
  *
  * Uses a cascade detection approach (first match wins):
  * 1. BLOB_READ_WRITE_TOKEN → Vercel Blob
- * 2. S3_BUCKET → S3 (also covers R2, MinIO, Supabase)
+ * 2. S3_BUCKET → S3 (also covers S3-compatible services: R2, Supabase, self-hosted)
  * 3. UPLOADTHING_TOKEN → Uploadthing
  * 4. Nothing detected → Local disk (zero-config default)
  *
  * For Vercel Blob:
  * - `BLOB_READ_WRITE_TOKEN`: Required token
  *
- * For S3/R2/MinIO:
+ * For S3 and S3-compatible services:
  * - `S3_BUCKET`: Required bucket name
  * - `S3_REGION`: Required region
  * - `AWS_ACCESS_KEY_ID`: Required access key
  * - `AWS_SECRET_ACCESS_KEY`: Required secret key
- * - `S3_ENDPOINT`: Optional custom endpoint (for R2, MinIO)
+ * - `S3_ENDPOINT`: Optional custom endpoint (for R2 and self-hosted servers)
  * - `S3_PUBLIC_URL`: Optional public URL prefix
- * - `S3_FORCE_PATH_STYLE`: Optional "true" for path-style URLs (MinIO)
+ * - `S3_FORCE_PATH_STYLE`: Optional "true" for path-style URLs (most self-hosted servers)
  *
  * For Uploadthing:
  * - `UPLOADTHING_TOKEN`: Required API token
@@ -98,7 +98,7 @@ export async function getStorageFromEnv(): Promise<StoragePlugin[]> {
     }
   }
 
-  // --- Cascade 2: S3 (also R2, MinIO, Supabase, DigitalOcean Spaces) ---
+  // --- Cascade 2: S3 (also R2, Supabase, DigitalOcean Spaces, self-hosted servers) ---
   const s3Bucket = process.env.S3_BUCKET;
   if (s3Bucket) {
     const region = process.env.S3_REGION;
@@ -171,7 +171,7 @@ export async function getStorageFromEnv(): Promise<StoragePlugin[]> {
   // This enables zero-config development: just run `pnpm dev` and uploads work.
   const { localStorage } = await import("./adapters/local-plugin");
   consoleLogger.info(
-    "[Nextly] Storage: Local disk (no cloud env vars detected, using ./public/uploads)"
+    "[Nextly] Storage: Local disk (no cloud env vars detected, using ./.nextly/uploads)"
   );
   return [localStorage({ collections: { media: true } })];
 }

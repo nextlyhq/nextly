@@ -51,7 +51,7 @@ import {
   isSelect,
   isTextArea,
 } from "./dom-kind";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { BlockKeyboardActions } from "../shell/keyboard-actions";
 import {
   commitsFor,

@@ -41,6 +41,11 @@ export type DropdownMenuItemProps = React.ComponentPropsWithoutRef<
    * Whether to add left padding (for alignment with items that have icons)
    */
   inset?: boolean;
+  /**
+   * @experimental `"destructive"` draws an action that deletes or discards
+   * in the destructive red, which it keeps while highlighted.
+   */
+  variant?: "default" | "destructive";
 };
 
 /**

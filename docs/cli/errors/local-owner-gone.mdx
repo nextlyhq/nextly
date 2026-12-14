@@ -1,0 +1,24 @@
+---
+title: LOCAL_OWNER_GONE
+description: "The person chosen with `nextly whoami --set` for this project and database is deactivated, deleted or has not finished signing up, so the command line acts as no one."
+---
+
+## Cause
+
+The person chosen with `nextly whoami --set` for this project and database is deactivated, deleted or has not finished signing up, so the command line acts as no one.
+
+The person chosen with `nextly whoami --set` for this project folder and database is the only one the command line acts as there. When that person is deactivated, deleted, or was invited and never finished signing up, commands that need a person stop with exit code 2 rather than act as someone else.
+
+## Fix
+
+- Run `nextly whoami --set <email>` with the email of an active person on this database.
+- Or reactivate the person on the admin's Users screen, if they were deactivated.
+
+## Example
+
+```text
+✗ The command line acts as ed@example.com on this database, and ed@example.com is deactivated.
+  Why:  The person chosen with `nextly whoami --set` is the only one the command line acts as here: it never falls back to someone else.
+  Next: Choose an active person with `nextly whoami --set <email>`, or reactivate this one in the admin.
+  Docs: https://nextlyhq.com/docs/cli/errors/local-owner-gone  (LOCAL_OWNER_GONE)
+```

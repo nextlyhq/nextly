@@ -38,7 +38,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 
 import type { ContentServices, LoopCollection } from "./content-controls";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { InspectorPanel } from "../inspector-panel";
 import type { CustomSource } from "./named-query-model";
 

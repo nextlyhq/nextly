@@ -51,25 +51,40 @@ for (const dialect of getConfiguredTestDialects()) {
         }
       ).ensureBuiltInTemplates();
       const found = await nextly.emailTemplates.findBySlug({
+        overrideAccess: true,
         slug: "orders-paid",
       });
       const id = found!.id;
 
-      const overridden = await nextly.emailTemplates.override({ id });
+      const overridden = await nextly.emailTemplates.override({
+        overrideAccess: true,
+        id,
+      });
       expect(overridden.item.overridden).toBe(true);
 
-      const comparison = await nextly.emailTemplates.compare({ id });
+      const comparison = await nextly.emailTemplates.compare({
+        overrideAccess: true,
+        id,
+      });
       expect(comparison.changes).toEqual([]);
 
       const { undo } = await nextly.emailTemplates.applyUpdate({
+        overrideAccess: true,
         id,
         choices: {},
         review: comparison.review,
       });
-      const undone = await nextly.emailTemplates.undoUpdate({ id, undo });
+      const undone = await nextly.emailTemplates.undoUpdate({
+        overrideAccess: true,
+        id,
+        undo,
+      });
       expect(undone.item.overridden).toBe(true);
 
-      const reset = await nextly.emailTemplates.reset({ id });
+      const reset = await nextly.emailTemplates.reset({
+        overrideAccess: true,
+        id,
+      });
       expect(reset.item.overridden).toBe(false);
     });
   });

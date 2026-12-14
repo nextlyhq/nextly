@@ -234,7 +234,7 @@ function EditableItems({
       </DropdownMenuItem>
       <DropdownMenuSeparator />
       <DropdownMenuItem
-        className="text-destructive"
+        variant="destructive"
         onSelect={() => actions.remove(id)}
       >
         Delete

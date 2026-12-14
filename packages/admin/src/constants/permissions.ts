@@ -42,6 +42,8 @@ export const SYSTEM_RESOURCES_IN_DISPLAY_ORDER = [
   "users",
   "roles",
   "permissions",
+  // Who did what on the site: read alongside the people and roles it names.
+  "activity-log",
   "media",
   "content-releases",
   "settings",

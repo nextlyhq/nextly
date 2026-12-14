@@ -33,7 +33,10 @@ import {
   Download,
 } from "@admin/components/icons";
 import type { PaginationProps } from "@admin/components/shared/pagination/types";
-import { DataTableView } from "@admin/components/ui/table/data-table";
+import {
+  DataTableView,
+  rowActionsName,
+} from "@admin/components/ui/table/data-table";
 import type {
   DataTableSelection,
   NextlyColumn,
@@ -365,6 +368,7 @@ export function MediaListView({
       selection={selection}
       onRowClick={onItemClick ?? onEdit}
       rowActions={rowActions}
+      rowActionsLabel={item => rowActionsName(item.originalFilename)}
       primaryColumn="originalFilename"
       bordered={false}
       registryKey="media"

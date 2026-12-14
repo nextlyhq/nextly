@@ -18,18 +18,19 @@
  * where no workflow is attached.
  *
  * @module components/features/entries/review/ReviewSection
- * @experimental
  */
 
 import { Button } from "@nextlyhq/ui";
 import { Fragment, type JSX } from "react";
 import type React from "react";
 
+import { STAGE_SWATCHES } from "@admin/components/features/settings/workflows/stage-colours";
 import { StagePill } from "@admin/components/features/settings/workflows/StagePill";
 import { useReviewState } from "@admin/hooks/queries/useReviewState";
 import { useAdminDateFormatter } from "@admin/hooks/useAdminDateFormatter";
 import { useHasPermission } from "@admin/hooks/useHasPermission";
 import { useLocalization } from "@admin/hooks/useLocalization";
+import { cn } from "@admin/lib/utils";
 import type { ReleaseDocumentRef } from "@admin/types/releases";
 import type { PartReview, ReviewStep } from "@admin/types/workflows";
 
@@ -38,13 +39,20 @@ import { PanelSection } from "../EntryForm/panels/PanelSection";
 
 import { AssignPicker } from "./AssignPicker";
 import {
+  REREADING_LOOK,
+  REREADING_WORDS,
+  rereadingAttributes,
+} from "./rereading-busy";
+import {
   partsOnScreen,
   takeableOnEvery,
   waitingForWords,
 } from "./review-words";
 import { approves, useSharedApprovalHold } from "./shared-hold";
+import { StageGlyph, stageShapeOf } from "./StageShape";
+import { useAnnouncedStepTaker } from "./step-announcement";
 import { StepRefusalNote } from "./StepRefusalNote";
-import { useStepTaker, type StepTaker } from "./useStepTaker";
+import type { StepTaker } from "./useStepTaker";
 
 export interface ReviewSectionProps {
   document: ReleaseDocumentRef;
@@ -65,7 +73,8 @@ export function ReviewSection({
 }: ReviewSectionProps): JSX.Element | null {
   const { data } = useReviewState(document);
   const { defaultLocale, getLocale } = useLocalization();
-  const taker = useStepTaker(document);
+  // Each step said to assistive technology as well as in a toast.
+  const taker = useAnnouncedStepTaker(document);
   // Held where the shared fields' version under review is hidden from this
   // person: see `shared-hold`.
   const sharedHeld = useSharedApprovalHold(
@@ -93,7 +102,9 @@ export function ReviewSection({
   const headerOffers = (step: ReviewStep): boolean =>
     takeableOnEvery(step, onScreen);
   return (
-    <PanelSection title="Review">
+    // Focusable as a whole, so a step that leaves the person no action of their own (one who may
+    // only read and approve has approved) hands focus back here rather than to the page's body.
+    <PanelSection title="Review" focusTarget="data-review-focus">
       <div className="space-y-4">
         {parts.map(part => (
           <PartBlock
@@ -168,6 +179,18 @@ function PartBlock({
 }
 
 /**
+ * The colour a removed stage's pill is drawn in: the red swatch, as the design draws a stage the
+ * workflow no longer has, rather than the colour of the stage it reads as.
+ */
+const REMOVED_STAGE_COLOUR = STAGE_SWATCHES.find(
+  swatch => swatch.id === "danger"
+)?.value;
+
+/** The colour a part's stage pill is drawn in: red for a removed stage, else the stage's own. */
+const stagePillColour = (part: PartReview): string | null | undefined =>
+  part.removedStage === null ? part.stageColour : REMOVED_STAGE_COLOUR;
+
+/**
  * Where a part in review stands, as label and value rows: its stage (as
  * Settings shows it, its saved label on its colour), who it waits for, who it
  * is assigned to, and when it is due.
@@ -175,13 +198,17 @@ function PartBlock({
 function PartFacts({ part }: { part: PartReview }): JSX.Element {
   const { formatDate } = useAdminDateFormatter();
   const waiting = waitingForWords(part.waitingFor);
+  // The stage's kind as a shape in place of its colour dot, so it never
+  // rests on colour alone.
+  const shape = stageShapeOf(part);
   const rows: { term: string; value: React.ReactNode }[] = [
     {
       term: "Stage",
       value: (
         <StagePill
           label={part.stageLabel ?? part.stage ?? ""}
-          colour={part.stageColour}
+          colour={stagePillColour(part)}
+          mark={shape === null ? undefined : <StageGlyph shape={shape} />}
         />
       ),
     },
@@ -200,14 +227,23 @@ function PartFacts({ part }: { part: PartReview }): JSX.Element {
         ]),
   ];
   return (
-    <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 text-xs">
-      {rows.map(row => (
-        <Fragment key={row.term}>
-          <dt className="text-muted-foreground">{row.term}</dt>
-          <dd className="min-w-0 text-foreground">{row.value}</dd>
-        </Fragment>
-      ))}
-    </dl>
+    <>
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 text-xs">
+        {rows.map(row => (
+          <Fragment key={row.term}>
+            <dt className="text-muted-foreground">{row.term}</dt>
+            <dd className="min-w-0 text-foreground">{row.value}</dd>
+          </Fragment>
+        ))}
+      </dl>
+      {/* The stage it reads as is the pill's; the stage it was left in, which
+          the workflow no longer has, is named under it. */}
+      {part.removedStage === null ? null : (
+        <p className="text-xs text-muted-foreground">
+          Was in {part.removedStage.label}, which no longer exists
+        </p>
+      )}
+    </>
   );
 }
 
@@ -247,16 +283,21 @@ function PartSteps({
           type="button"
           size="sm"
           variant={step.primary ? "default" : "outline"}
-          className="h-7 px-2 text-xs"
+          className={cn("h-7 px-2 text-xs", taker.rereading && REREADING_LOOK)}
           disabled={
             taker.pending ||
             hold !== undefined ||
             part.version === null ||
             (approvalHeld !== undefined && approves(step))
           }
-          onClick={() => take(step)}
+          // Busy, not disabled, while the review is read again: focus stays
+          // on the step, which is sent once the read lands.
+          {...rereadingAttributes(taker.rereading)}
+          onClick={taker.rereading ? undefined : () => take(step)}
         >
-          {step.label}
+          <span className={cn(taker.rereading && REREADING_WORDS)}>
+            {step.label}
+          </span>
         </Button>
       ))}
       {/* What holds every step is said first, and the shared approval's

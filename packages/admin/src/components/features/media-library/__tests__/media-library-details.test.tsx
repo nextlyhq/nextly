@@ -359,7 +359,10 @@ describe("an item's details in the list view", () => {
     expect(thumbnails.length).toBeGreaterThan(0);
     for (const thumbnail of thumbnails) {
       // The light stored thumbnail, as a tile draws it, not the original.
-      expect(thumbnail).toHaveAttribute("src", "/uploads/thumb_photo-1.jpg");
+      expect(thumbnail).toHaveAttribute(
+        "src",
+        "/admin/api/media/file/uploads/thumb_photo-1.jpg"
+      );
     }
   });
 });

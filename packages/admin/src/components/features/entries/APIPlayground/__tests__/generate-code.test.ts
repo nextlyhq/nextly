@@ -273,7 +273,7 @@ describe("sdk — the version an update sends", () => {
       req({ action: "update", entryId: "abc123", body: '{"title":"New"}' })
     );
     expect(out).toContain(
-      'const current = await nextly.findByID({ collection: "posts", id: "abc123" });'
+      'const current = await nextly.findByID({ collection: "posts", id: "abc123", user: { id: "your-user-id" } });'
     );
     expect(out).toContain('"title": "New",\n    "_rev": current?._rev\n  }');
     expect(out.indexOf("nextly.findByID(")).toBeLessThan(
@@ -291,7 +291,7 @@ describe("sdk — the version an update sends", () => {
       req({ isSingle: true, action: "update", body: '{"title":"Home"}' })
     );
     expect(out).toContain(
-      'const current = await nextly.findSingle({ slug: "posts", createIfMissing: false });'
+      'const current = await nextly.findSingle({ slug: "posts", createIfMissing: false, user: { id: "your-user-id" } });'
     );
     expect(out).toContain(
       '"title": "Home",\n    ...(current ? { _rev: current._rev } : { _overwrite: true })\n  }'
@@ -448,5 +448,59 @@ describe("sdk — numeric arguments", () => {
     expect(out).not.toContain("limit:");
     expect(out).not.toContain("page:");
     expect(out).not.toContain("depth:");
+  });
+});
+
+// A server call naming nobody is judged as a signed-out visitor, so a snippet
+// without a caller is refused where the request it mirrors, made as the
+// signed-in person, was allowed. Every call names that person, the read an
+// update is made from too, and none asks for trust it was not given.
+describe("sdk — the caller every call names", () => {
+  const as = (over: Partial<CodeRequest>): string =>
+    toSdk({ ...base, userId: "u-1", ...over });
+  const calls = (out: string) => out.match(/nextly\.\w+\(/g) ?? [];
+  const named = (out: string) => out.match(/user: \{ id: "u-1" \}/g) ?? [];
+
+  const cases: [string, Partial<CodeRequest>][] = [
+    ["list", { action: "list" }],
+    ["get", { action: "get", entryId: "e1" }],
+    ["count", { action: "count", params: {} }],
+    ["create", { action: "create", body: '{"title":"Hi"}' }],
+    ["update, read first", { action: "update", entryId: "e1", body: "{}" }],
+    [
+      "update with its version",
+      { action: "update", entryId: "e1", body: '{"_rev":"2"}' },
+    ],
+    ["delete", { action: "delete", entryId: "e1" }],
+    ["duplicate", { action: "duplicate", entryId: "e1" }],
+    ["bulk delete", { action: "bulk-delete", body: '{"ids":["a"]}' }],
+    [
+      "bulk update by query",
+      { action: "bulk-update", body: '{"ids":["a"],"data":{}}' },
+    ],
+    [
+      "bulk update with versions",
+      {
+        action: "bulk-update",
+        body: '{"ids":["a"],"revs":{"a":"3"},"data":{}}',
+      },
+    ],
+    ["Single read", { isSingle: true, action: "get" }],
+    [
+      "Single update, read first",
+      { isSingle: true, action: "update", body: "{}" },
+    ],
+  ];
+
+  it.each(cases)("%s names the signed-in person in each call", (_, over) => {
+    const out = as(over);
+    expect(calls(out).length).toBeGreaterThan(0);
+    expect(named(out)).toHaveLength(calls(out).length);
+    expect(out).not.toMatch(/overrideAccess: true,|overrideAccess: true }/);
+  });
+
+  it("names a placeholder for the person while who is signed in is unknown", () => {
+    const out = toSdk({ ...base, action: "delete", entryId: "e1" });
+    expect(out).toContain('user: { id: "your-user-id" },');
   });
 });

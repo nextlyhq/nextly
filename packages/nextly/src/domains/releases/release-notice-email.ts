@@ -65,14 +65,16 @@ const RELEASE_NOTICE_EMAIL: NoticeEmail = {
 
 /**
  * Hand a newly recorded notice's email to the job queue, in the notice's own
- * transaction, so the job exists only if the notice does.
+ * transaction, so the job exists only if the notice does: when its kind's
+ * timing says, at once for the release alerts.
  */
 export async function enqueueReleaseNoticeEmail(
   tx: Pick<TransactionContext, "insert">,
+  kind: Pick<NoticeKind<unknown>, "channels">,
   noticeId: string,
   now: Date
 ): Promise<void> {
-  await enqueueNoticeEmail(tx, RELEASE_NOTICE_EMAIL_JOB, noticeId, now);
+  await enqueueNoticeEmail(tx, RELEASE_NOTICE_EMAIL_JOB, noticeId, now, kind);
 }
 
 /**

@@ -22,6 +22,7 @@ import { expect, type Page } from "@playwright/test";
 import { test } from "./support/test";
 import { gotoAdmin } from "./support/admin";
 import { canvasFrame } from "./support/canvas-frame";
+import { headerSettled } from "./canvas/editor-driver";
 import { LOCK } from "./support/locks";
 
 /*
@@ -42,6 +43,9 @@ const OPEN_BUILDER_ACTION = /^Open in builder$/;
 const PAGE_BUILDER_CARD = '[data-slot="page-builder-card"]';
 
 const HOMEPAGE = "/admin/api/singles/homepage";
+
+/** The passage block's id in the seeded document. */
+const PASSAGE_ID = "passage";
 
 /** The element the renderer marks as carrying the passage. */
 const PASSAGE = '[data-nx-prop="content"]';
@@ -99,7 +103,7 @@ function documentWith(children: unknown[]) {
     kind: "page",
     nodes: [
       {
-        id: "passage",
+        id: PASSAGE_ID,
         type: "core/rich-text",
         version: 1,
         props: {
@@ -139,6 +143,9 @@ async function openBuilderWith(page: Page, children: unknown[]): Promise<void> {
   await expect(canvasFrame(page).locator(PASSAGE).first()).toBeVisible({
     timeout: 30_000,
   });
+  // And where it stays: the site header arrives after the page's blocks and
+  // pushes them down, so a point measured before then lands on the header.
+  await headerSettled(page, PASSAGE_ID);
 }
 
 /**

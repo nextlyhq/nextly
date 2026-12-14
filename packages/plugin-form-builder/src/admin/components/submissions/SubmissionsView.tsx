@@ -41,11 +41,13 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 
 import type { FormField } from "../../../types";
 import { readPermissions } from "../../use-admin-permissions";
 import { SUBMISSION_COUNT_KEY } from "../editor/useSubmissionCount";
+import { VisitorFilesMoveNotice } from "../visitor-files-move-notice";
 
 import {
   type BulkChange,
@@ -184,15 +186,29 @@ async function readOneForm(
   return [formOptionOf(json.item ?? json)];
 }
 
-/** The collections' installed names, or the defaults when they cannot be read. */
-async function readSlugs(): Promise<Slugs> {
+/**
+ * The names the list falls back to when the installed ones cannot be read: the
+ * submissions collection is the one this view is drawn for, whatever the host
+ * named it, and only the forms collection falls back to its default.
+ */
+function fallbackSlugs(collectionSlug: string | undefined): Slugs {
+  return collectionSlug === undefined
+    ? DEFAULT_SLUGS
+    : { ...DEFAULT_SLUGS, submissions: collectionSlug };
+}
+
+/**
+ * The collections' installed names. Someone who may read submissions but not
+ * forms is refused them, and still reads this view's own collection.
+ */
+async function readSlugs(collectionSlug: string | undefined): Promise<Slugs> {
   const response = await fetch(
     "/admin/api/plugins/@nextlyhq/plugin-form-builder/builder-config",
     { credentials: "include" }
   );
-  if (!response.ok) return DEFAULT_SLUGS;
+  if (!response.ok) return fallbackSlugs(collectionSlug);
   const config = (await response.json()) as { slugs?: Slugs };
-  return config.slugs ?? DEFAULT_SLUGS;
+  return config.slugs ?? fallbackSlugs(collectionSlug);
 }
 
 /** What the person may do with `submissions`; nothing while unknown. */
@@ -213,7 +229,10 @@ async function readRights(submissions: string): Promise<Rights> {
  * or known to be unreadable: until then the list cannot tell which columns
  * and tick boxes to draw.
  */
-function useBootstrap(formId: string | undefined) {
+function useBootstrap(
+  formId: string | undefined,
+  collectionSlug: string | undefined
+) {
   const [slugs, setSlugs] = useState<Slugs>();
   const [forms, setForms] = useState<FormOption[]>([]);
   const [rights, setRights] = useState<Rights>(NO_RIGHTS);
@@ -223,7 +242,7 @@ function useBootstrap(formId: string | undefined) {
     setReady(false);
     void (async () => {
       try {
-        const resolved = await readSlugs();
+        const resolved = await readSlugs(collectionSlug);
         if (cancelled) return;
         setSlugs(resolved);
         // Read together, since the list waits for both.
@@ -239,7 +258,9 @@ function useBootstrap(formId: string | undefined) {
       } catch {
         // Bootstrap failures degrade to the default slugs — without them
         // the list fetch would wait forever and the loading state never end.
-        if (!cancelled) setSlugs(current => current ?? DEFAULT_SLUGS);
+        if (!cancelled) {
+          setSlugs(current => current ?? fallbackSlugs(collectionSlug));
+        }
       } finally {
         if (!cancelled) setReady(true);
       }
@@ -247,7 +268,7 @@ function useBootstrap(formId: string | undefined) {
     return () => {
       cancelled = true;
     };
-  }, [formId]);
+  }, [formId, collectionSlug]);
   return { slugs, forms, rights, ready };
 }
 
@@ -521,19 +542,73 @@ function useFittedColumns(
   return { columns, hidden, toggle };
 }
 
+/**
+ * The admin's signals that the address changed without a page load: `popstate`
+ * for back and forward, and the `locationchange` its router sends on each
+ * in-app navigation, which its own `useSearchParams` follows too.
+ */
+function subscribeToAddress(onChange: () => void): () => void {
+  window.addEventListener("popstate", onChange);
+  window.addEventListener("locationchange", onChange);
+  return () => {
+    window.removeEventListener("popstate", onChange);
+    window.removeEventListener("locationchange", onChange);
+  };
+}
+
+/** The form a deep link names (`?form=<id>`), as the address says now. */
+function formInAddress(): string {
+  return new URLSearchParams(window.location.search).get("form") ?? "";
+}
+
+/** The form the address names, following in-app navigation; none on the server. */
+function useFormInAddress(): string {
+  return useSyncExternalStore(subscribeToAddress, formInAddress, () => "");
+}
+
+/**
+ * `formId` written into the address as `?form=`, or taken out for every form,
+ * in place of the current entry, so the address always names the form shown.
+ */
+function writeFormToAddress(formId: string): void {
+  const url = new URL(window.location.href);
+  if (formId === "") url.searchParams.delete("form");
+  else url.searchParams.set("form", formId);
+  window.history.replaceState(window.history.state, "", url);
+  window.dispatchEvent(new Event("locationchange"));
+}
+
+/**
+ * The form the list of all submissions is filtered to: the one the address
+ * names (`?form=<id>`). Choosing a form writes it there, so a link naming a
+ * form followed while the list is open, such as an Inbox item's, always
+ * changes the address when it names another form than the one shown; the
+ * list, still mounted, then switches to it and calls `onFollowed`, as
+ * choosing it would.
+ */
+function useChosenForm(
+  onFollowed: () => void
+): [string, (formId: string) => void] {
+  const addressForm = useFormInAddress();
+  const [chosen, setChosen] = useState<string>(addressForm);
+  const [seen, setSeen] = useState(addressForm);
+  if (seen !== addressForm) {
+    setSeen(addressForm);
+    setChosen(addressForm);
+    onFollowed();
+  }
+  const choose = useCallback((formId: string) => {
+    setChosen(formId);
+    writeFormToAddress(formId);
+  }, []);
+  return [chosen, choose];
+}
+
 export function SubmissionsView({
   collectionSlug,
   formId,
 }: SubmissionsViewProps): JSX.Element {
-  const { slugs, forms, rights, ready } = useBootstrap(formId);
-  const [chosenFormId, setChosenFormId] = useState<string>(() => {
-    // Deep links (?form=<id>) preselect the form filter.
-    if (typeof window === "undefined") return "";
-    return new URLSearchParams(window.location.search).get("form") ?? "";
-  });
-  // A form's own tab names its form; the list of all submissions offers the
-  // choice.
-  const selectedFormId = formId ?? chosenFormId;
+  const { slugs, forms, rights, ready } = useBootstrap(formId, collectionSlug);
   const [statusTab, setStatusTab] = useState<StatusTab>("all");
   const [date, setDate] = useState<{ choice: DateChoice; range: SentRange }>({
     choice: { kind: "any" },
@@ -541,6 +616,13 @@ export function SubmissionsView({
   });
   const [page, setPage] = useState(1);
   const [notice, setNotice] = useState<Notice>({});
+  const [chosenFormId, setChosenFormId] = useChosenForm(() => {
+    setPage(1);
+    setNotice({});
+  });
+  // A form's own tab names its form; the list of all submissions offers the
+  // choice.
+  const selectedFormId = formId ?? chosenFormId;
   const [busy, setBusy] = useState(false);
 
   const submissionsSlug =
@@ -731,6 +813,10 @@ export function SubmissionsView({
           <div className="ml-auto flex items-center">{exportAll}</div>
         </TopBarPlace>
       ) : null}
+
+      {/* Where the files visitors sent before files were private are, and
+          what the owner can do about any that stay in the media library. */}
+      <VisitorFilesMoveNotice />
 
       <SubmissionsToolbar
         forms={formId === undefined ? forms : undefined}

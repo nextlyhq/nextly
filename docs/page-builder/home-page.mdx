@@ -135,7 +135,10 @@ await service.choose(pageId); // set it; null leaves the site with none
 ## Move a homepage Single into Pages
 
 A site that draws `/` from a Single (`createSinglePage`) keeps working exactly as it
-did. To move it to a page, so it gets the header and footer and placed components:
+did. To give it the site's default header and footer without moving it, pass
+`layouts: pageBuilderLayouts()` to its route (see
+[Singles](/docs/page-builder/layouts#singles)). To move it to a page, so it can choose
+its own header and footer and place components:
 
 1. In the admin, create a page (for example **Home**) and copy the Single's blocks
    into it: open the Single in the builder, select all, copy, and paste into the page.

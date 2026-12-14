@@ -164,7 +164,7 @@ describe("the calendar screen", () => {
     const marked = document.querySelectorAll('[aria-current="date"]');
     expect(marked).toHaveLength(1);
     expect(marked[0]?.getAttribute("data-day")).toBe("2026-10-21");
-    expect(marked[0]?.getAttribute("aria-label")).toMatch(/, today, /);
+    expect(screen.getByRole("button", { name: /, today, / })).toBe(marked[0]);
     expect(screen.getByRole("button", { name: "Today" })).toBeTruthy();
   });
 
@@ -182,9 +182,15 @@ describe("the calendar screen", () => {
     expect(
       within(cell).getByRole("button", { name: /^\+5 more/ })
     ).toBeTruthy();
-    expect(dayButton("2026-10-23").getAttribute("aria-label")).toMatch(
-      /7 releases, 1 stopped$/
-    );
+    // Named by what it draws, the day of the month and the count among the
+    // rest of the date, never by a label set apart from them: a person who
+    // says the words they see to use a button must reach it.
+    expect(dayButton("2026-10-23").hasAttribute("aria-label")).toBe(false);
+    expect(
+      screen.getByRole("button", {
+        name: "Friday, October 23, 2026, 7 releases, 1 stopped",
+      })
+    ).toBe(dayButton("2026-10-23"));
   });
 
   it("moves by arrow key, and pages by Page Down", () => {

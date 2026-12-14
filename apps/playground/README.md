@@ -51,7 +51,7 @@ The dev scripts override `DB_DIALECT` and `DATABASE_URL` for the run; your `.env
   - `Posts` - title, slug, excerpt, rich-text content, categories (relation), tags (relation), featuredImage (upload), publishedAt, status (draft/published).
   - `Categories` - title, slug, description.
   - `Tags` - title, slug, description.
-- **Storage** - falls through to the local-disk adapter built into `nextly` when no cloud env vars are set. Uploads go to `apps/playground/public/uploads/` (gitignored).
+- **Storage** - falls through to the local-disk adapter built into `nextly` when no cloud env vars are set. Uploads go to `apps/playground/.nextly/uploads/` (gitignored) and are served by the uploads route at `/uploads/...`.
 - **Plugins** - none. The playground stays minimal so a broken plugin can't break the playground.
 
 ## Collection field choices

@@ -21,7 +21,7 @@ import {
   type BlockDocument,
 } from "@nextlyhq/blocks-engine";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 
 import type { FormatTurnInto } from "./format-bar-state";
 import type { InlineEditOutcome } from "./inline-edit-outcome";

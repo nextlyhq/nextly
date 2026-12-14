@@ -7,8 +7,12 @@
 import { expect } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
+import { deleteFormsAfterThisFile } from "./support/made-forms";
 import { ok } from "./support/releases-api";
 import { test } from "./support/test";
+
+// The forms this file makes go when it ends (`support/made-forms`).
+const made = deleteFormsAfterThisFile();
 
 const API = "/admin/api";
 
@@ -56,6 +60,7 @@ test("opens a notification at its own address and saves an edit", async ({
       },
     })
   );
+  made.add(form.item.id);
   const base = `/collections/forms/${form.item.id}/notifications`;
 
   // The list.

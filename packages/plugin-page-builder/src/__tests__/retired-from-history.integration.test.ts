@@ -68,7 +68,10 @@ const refusingRetired = definePlugin({
             scopeSlug: COMPONENTS_SLUG,
             entryId: componentId,
           },
-          { limit: 200 }
+          { limit: 200 },
+          // The plugin reading as itself: a history read naming nobody is a
+          // signed-out visitor's, and is refused.
+          { as: "system" }
         )
       ).flatMap(row => (row.versionNo === null ? [] : [row.versionNo]));
     ctx.hooks.on("beforeCreate", COMPONENT_RETIRED_SLUG, hook => {

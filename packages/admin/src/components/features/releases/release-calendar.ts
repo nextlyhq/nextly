@@ -240,38 +240,93 @@ export function releaseCalendarStatus(
   );
 }
 
-/** "Wednesday, October 21, 2026", in the reader's locale. */
-export function longDayLabel(day: DayKey): string {
+/** The long date, as the reader's locale writes it. */
+const LONG_DAY = new Intl.DateTimeFormat(undefined, {
+  weekday: "long",
+  month: "long",
+  day: "numeric",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
+/**
+ * A day's long date in three pieces: the words before its day of the month,
+ * the day of the month, and the words after it ("Wednesday, October ", "21",
+ * ", 2026"), in the order the reader's locale writes them.
+ */
+function longDayPieces(day: DayKey): {
+  before: string;
+  dayOfMonth: string;
+  after: string;
+} {
   // Noon UTC, rendered in UTC: a label, never an instant, so no zone can move
   // it onto the day either side.
-  return new Date(`${day}T12:00:00.000Z`).toLocaleDateString(undefined, {
-    weekday: "long",
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-    timeZone: "UTC",
-  });
+  const parts = LONG_DAY.formatToParts(new Date(`${day}T12:00:00.000Z`));
+  const at = parts.findIndex(part => part.type === "day");
+  const text = (from: number, to?: number) =>
+    parts
+      .slice(from, to)
+      .map(part => part.value)
+      .join("");
+  return {
+    before: text(0, at),
+    dayOfMonth: parts[at]?.value ?? String(Number(day.slice(8, 10))),
+    after: text(at + 1),
+  };
+}
+
+/** "Wednesday, October 21, 2026", in the reader's locale. */
+export function longDayLabel(day: DayKey): string {
+  const { before, dayOfMonth, after } = longDayPieces(day);
+  return `${before}${dayOfMonth}${after}`;
 }
 
 /**
- * What a day cell says out loud: its date, whether it is today, and its
- * complete count, with how many of them stopped.
+ * What a day cell says out loud, in the pieces its button draws: the date
+ * around its day of the month, whether it is today, and the day's count with
+ * how many of its releases stopped.
  *
- * One sentence, so the spoken day and the drawn one cannot drift: a cell that
- * shows a count and announces nothing is how a calendar becomes unusable
- * without looking broken.
+ * The button draws the day of the month and, on a narrow screen, the count;
+ * the rest it keeps for assistive technology alone. Its name is its content,
+ * so what a person sees is always part of what the button is called, and a
+ * person who speaks a button's visible words to use it reaches it.
  */
-export function calendarDayLabel(
-  day: Pick<ReleaseCalendarDay, "date" | "total" | "counts">,
+export interface CalendarDayName {
+  /** Before the day of the month: "Wednesday, October ". */
+  beforeDay: string;
+  /** The day of the month, drawn in the cell's corner: "21". */
+  dayOfMonth: string;
+  /** After it: ", 2026", then ", today" on today. */
+  afterDay: string;
+  /** The count, drawn on a narrow screen; absent until the day is read and on an empty day. */
+  total?: number;
+  /** After the count (" releases, 1 stopped"), or ", no releases" on an empty day. */
+  afterCount: string;
+}
+
+/**
+ * A day's spoken name in pieces (`CalendarDayName`). `day` is null until the
+ * day's read answers, when the name is the date alone: never "no releases"
+ * about a day not yet read.
+ */
+export function calendarDayName(
+  date: DayKey,
+  day: Pick<ReleaseCalendarDay, "total" | "counts"> | null,
   { isToday }: { isToday: boolean }
-): string {
-  const parts = [longDayLabel(day.date)];
-  if (isToday) parts.push("today");
-  if (day.total === 0) {
-    parts.push("no releases");
-  } else {
-    parts.push(`${day.total} ${day.total === 1 ? "release" : "releases"}`);
-    if (day.counts.blocked > 0) parts.push(`${day.counts.blocked} stopped`);
-  }
-  return parts.join(", ");
+): CalendarDayName {
+  const pieces = longDayPieces(date);
+  const name = {
+    beforeDay: pieces.before,
+    dayOfMonth: pieces.dayOfMonth,
+    afterDay: `${pieces.after}${isToday ? ", today" : ""}`,
+  };
+  if (day === null) return { ...name, afterCount: "" };
+  if (day.total === 0) return { ...name, afterCount: ", no releases" };
+  const stopped =
+    day.counts.blocked > 0 ? `, ${day.counts.blocked} stopped` : "";
+  return {
+    ...name,
+    total: day.total,
+    afterCount: ` ${day.total === 1 ? "release" : "releases"}${stopped}`,
+  };
 }

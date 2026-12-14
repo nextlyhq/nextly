@@ -19,9 +19,14 @@
  * @module components/features/entries/fields/special/rich-text-kit
  */
 import { CodeNode, CodeHighlightNode } from "@lexical/code-core";
+// The rule's node from `@lexical/extension`, not the React subclass in
+// `@lexical/react/LexicalHorizontalRuleNode`, which Lexical deprecated in its
+// favour. Same `horizontalrule` type and the same JSON, so stored documents
+// read unchanged; it draws its `<hr>` from `createDOM`, and the field editor's
+// `HorizontalRuleExtension` adds the click-to-select the React one gave it.
+import { HorizontalRuleNode } from "@lexical/extension";
 import { LinkNode, AutoLinkNode } from "@lexical/link";
 import { ListNode, ListItemNode } from "@lexical/list";
-import { HorizontalRuleNode } from "@lexical/react/LexicalHorizontalRuleNode";
 import { HeadingNode, QuoteNode } from "@lexical/rich-text";
 import { TableCellNode, TableNode, TableRowNode } from "@lexical/table";
 import type { Klass, LexicalNode } from "lexical";

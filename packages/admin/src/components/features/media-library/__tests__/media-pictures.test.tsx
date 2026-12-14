@@ -167,7 +167,7 @@ describe("a picture still downloading", () => {
     );
     expect(listTable().getByRole("img", { name: "Photo 1" })).toHaveAttribute(
       "src",
-      "/uploads/thumb_photo-1-v2.jpg"
+      "/admin/api/media/file/uploads/thumb_photo-1-v2.jpg"
     );
   });
 
@@ -183,7 +183,7 @@ describe("a picture still downloading", () => {
     );
     expect(screen.getByRole("img", { name: "Photo 1" })).toHaveAttribute(
       "src",
-      "/uploads/thumb_photo-1-v2.jpg"
+      "/admin/api/media/file/uploads/thumb_photo-1-v2.jpg"
     );
   });
 
@@ -221,7 +221,7 @@ describe("which pictures load at once", () => {
     expect(loadingModes()).toEqual(FIRST_SCREEN);
     expect(screen.getByRole("img", { name: "Photo 1" })).toHaveAttribute(
       "src",
-      "/uploads/photo-1.jpg"
+      "/admin/api/media/file/uploads/photo-1.jpg"
     );
   });
 

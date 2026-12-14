@@ -129,6 +129,9 @@ export const EDITORIAL: WorkflowSummary = {
   configPath: "src/nextly.config.ts",
   collections: ["posts", "pages"],
   singles: ["banner"],
+  // Attached in code, every one: none is chosen in the Schema Builder.
+  setInBuilder: { collections: [], singles: [] },
+  builtIn: false,
 };
 
 /**

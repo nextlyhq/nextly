@@ -1,6 +1,6 @@
 {
   "name": "@nextlyhq/plugin-accounts",
-  "version": "0.0.2-alpha.84",
+  "version": "0.0.2-alpha.88",
   "description": "Experimental site accounts for Nextly: visitors who sign up, sign in and keep their own account, never staff",
   "license": "MIT",
   "type": "module",
@@ -45,10 +45,10 @@
     "zod": "^4.6.7"
   },
   "peerDependencies": {
-    "@nextlyhq/admin": "0.0.2-alpha.84",
+    "@nextlyhq/admin": "0.0.2-alpha.88",
     "@nextlyhq/plugin-sdk": "workspace:*",
     "next": "^16.4.1",
-    "nextly": "0.0.2-alpha.84",
+    "nextly": "0.0.2-alpha.88",
     "react": "^19.3.0"
   },
   "peerDependenciesMeta": {
@@ -80,7 +80,7 @@
     "vitest": "^5.0.5"
   },
   "engines": {
-    "node": "^22.12.0 || >=24.0.0"
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "keywords": [
     "nextly",

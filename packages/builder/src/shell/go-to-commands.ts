@@ -11,7 +11,7 @@
  * @module go-to-commands
  */
 
-import { EDITOR_WORDS } from "../editor-words";
+import { EDITOR_WORDS } from "../glossary/editor-words";
 import { ADD_PANEL_WORDS, SCREEN_SIZE_WORDS } from "../glossary/words";
 
 import type { BuilderCommand } from "./command-palette";

@@ -28,6 +28,14 @@ vi.mock("@admin/hooks/queries/useReleases", () => ({
   }),
 }));
 
+const { scheduledWork } = vi.hoisted(() => ({
+  scheduledWork: { answer: undefined as unknown },
+}));
+vi.mock("@admin/hooks/queries/useScheduledWork", async importOriginal => ({
+  ...(await importOriginal<object>()),
+  useScheduledWork: () => ({ data: scheduledWork.answer }),
+}));
+
 import { readerZone } from "../release-timezone";
 import { ScheduleReleaseDialog } from "../ScheduleReleaseDialog";
 
@@ -87,6 +95,7 @@ beforeEach(() => {
   blockersMock.mockReset();
   scheduleMock.mockReset();
   blockersMock.mockReturnValue(answer());
+  scheduledWork.answer = undefined;
 });
 
 describe("the schedule preflight", () => {
@@ -287,5 +296,47 @@ describe("the moment control", () => {
       ""
     );
     expect(submit().disabled).toBe(false);
+  });
+});
+
+describe("while scheduled work isn't running", () => {
+  const line = () => screen.queryByTestId("scheduled-work-schedule-note");
+
+  it("says so before the release is confirmed, without blocking it", () => {
+    scheduledWork.answer = { access: "releases", level: "not-running" };
+    render(
+      <ScheduleReleaseDialog release={RELEASE} open onOpenChange={() => {}} />
+    );
+    withAnInstant();
+    expect(line()).toHaveTextContent(
+      "Scheduled publishing isn’t running right now, so this won’t go out on time until it’s fixed. You can still schedule it.Ask an administrator to fix it."
+    );
+    expect(submit().disabled).toBe(false);
+    fireEvent.click(submit());
+    expect(scheduleMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells someone who can fix it when the queue last ran, and leads to Background Jobs", () => {
+    scheduledWork.answer = {
+      access: "manage",
+      level: "late",
+      lastPassStartedAt: null,
+      missedReleases: 0,
+    };
+    render(
+      <ScheduleReleaseDialog release={RELEASE} open onOpenChange={() => {}} />
+    );
+    expect(line()).toHaveTextContent("Never ran.");
+    expect(
+      screen.getByRole("link", { name: "Open Background Jobs" })
+    ).toBeTruthy();
+  });
+
+  it("says nothing while scheduled work is running", () => {
+    scheduledWork.answer = { access: "releases", level: "none" };
+    render(
+      <ScheduleReleaseDialog release={RELEASE} open onOpenChange={() => {}} />
+    );
+    expect(line()).toBeNull();
   });
 });

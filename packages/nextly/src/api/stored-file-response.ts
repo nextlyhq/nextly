@@ -20,7 +20,12 @@ import {
   DEFAULT_ALLOWED_MIME_TYPES,
 } from "../services/upload-validation/mime";
 import { isGeneratedStorageKey } from "../storage/adapters/base-adapter";
-import type { OpenedStoredFile } from "../storage/adapters/local-adapter";
+// The stream every opened local file is handed over through, one for the
+// uploads route and the private store alike.
+import {
+  openedFileStream,
+  type OpenedStoredFile,
+} from "../storage/adapters/local-adapter";
 import { getSvgSecurityHeaders, isSvgMimeType } from "../storage/svg-security";
 
 import { buildErrorResponse } from "./error-response";
@@ -96,12 +101,25 @@ export function servedFileHeaders(type: string | undefined): Headers {
 // ============================================================
 
 /**
- * A generated key names bytes written once (see `isGeneratedStorageKey`),
- * so a year and `immutable` is true of it. Anything else in the folder can
- * change under the same name, so it is revalidated on every use.
+ * How a stored file may be kept, in `scope`: who may keep it (`public`, any
+ * cache; `private`, the browser alone). A generated key names bytes written
+ * once (see `isGeneratedStorageKey`), so a year and `immutable` is true of
+ * it. Anything else in the folder can change under the same name, so it is
+ * revalidated on every use. The one rule for every route that sends a stored
+ * file by its key.
+ *
+ * @param storedPath - The canonical stored path of the file sent
+ * @param scope - Whether a shared cache may keep it, or the browser alone
+ * @experimental
  */
-const IMMUTABLE = "public, max-age=31536000, immutable";
-const REVALIDATE = "public, max-age=0, must-revalidate";
+export function storedFileCacheControl(
+  storedPath: string,
+  scope: "public" | "private"
+): string {
+  return isGeneratedStorageKey(storedPath)
+    ? `${scope}, max-age=31536000, immutable`
+    : `${scope}, max-age=0, must-revalidate`;
+}
 
 /**
  * A validator from the descriptor's own size and modification time, as
@@ -217,42 +235,9 @@ function fileHeaders(
   headers.set("Last-Modified", file.modified.toUTCString());
   headers.set(
     "Cache-Control",
-    cacheControl ?? (isGeneratedStorageKey(storedPath) ? IMMUTABLE : REVALIDATE)
+    cacheControl ?? storedFileCacheControl(storedPath, "public")
   );
   return headers;
-}
-
-/**
- * The bytes from `start` to `end` inclusive, read from the open descriptor
- * as the client takes them, and the descriptor closed when the last one is
- * sent or the client goes away. Memory holds one chunk at a time, whatever
- * the file's size.
- */
-function bodyStream(
-  file: OpenedStoredFile,
-  start: number,
-  end: number
-): ReadableStream<Uint8Array> {
-  const stream = file.handle.createReadStream({ start, end, autoClose: true });
-  return new ReadableStream<Uint8Array>({
-    start(controller) {
-      stream.on("data", (chunk: Buffer | string) => {
-        const bytes = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
-        controller.enqueue(new Uint8Array(bytes));
-        // Paused until the client asks for more, so a slow reader is not
-        // fed the file faster than it can take it.
-        if ((controller.desiredSize ?? 0) <= 0) stream.pause();
-      });
-      stream.once("end", () => controller.close());
-      stream.once("error", error => controller.error(error));
-    },
-    pull() {
-      stream.resume();
-    },
-    cancel() {
-      stream.destroy();
-    },
-  });
 }
 
 /** The span a range answer sends, the whole file when it names none. */
@@ -303,10 +288,11 @@ export interface StoredFileAnswerOptions {
   /** False for HEAD, which states the headers and sends nothing. */
   withBody: boolean;
   /**
-   * How a copy may be kept, where the address decides it rather than the
-   * stored key: an address that names an item by id goes on answering
-   * after the item's file is replaced, so its answer is not kept as if it
-   * could not change.
+   * How a copy may be kept, in place of the public rule by the stored key
+   * (`storedFileCacheControl(storedPath, "public")`): where the address
+   * decides it, as an address naming an item by id does (it goes on
+   * answering after the item's file is replaced, so its answer is not kept
+   * as if it could not change), or where the answer is the caller's alone.
    */
   cacheControl?: string;
 }
@@ -349,5 +335,5 @@ export async function answerWithStoredFile(
   if (!options.withBody || file.size === 0) {
     return headersOnly(file, status, headers);
   }
-  return new Response(bodyStream(file, start, end), { status, headers });
+  return new Response(openedFileStream(file, start, end), { status, headers });
 }

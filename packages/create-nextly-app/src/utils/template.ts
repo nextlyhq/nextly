@@ -12,10 +12,12 @@ import { EXACT_VERSION } from "../lib/exact-version";
 import { nextlySource, type NextlySource } from "../lib/nextly-release";
 import { packageVersion } from "../lib/package-version";
 import { getAvailableTemplateNames } from "../lib/templates";
+import type { Host } from "../plan/values";
 // The one source of the Next.js and React versions a project declares.
 import { SUPPORTED_RANGES, scaffoldRange } from "../supported-versions";
 import type {
   DatabaseConfig,
+  DatabaseType,
   PackageManager,
   ProjectApproach,
   ProjectType,
@@ -1004,11 +1006,9 @@ async function restoreShippedNames(
  *
  * Resolution order:
  * 1. Explicit localTemplatePath (--local-template flag, for development)
- * 2. Bundled templates in the package (fallback for blank template)
+ * 2. Bundled templates in the package
  *
- * For content templates (blog, etc.), the CLI downloads templates from
- * GitHub Codeload at runtime. This function is used for bundled/local
- * template resolution only.
+ * Every template a run can start from is bundled; nothing is downloaded.
  *
  * @param localTemplatePath - Optional explicit path (from --local-template flag)
  */
@@ -1185,7 +1185,34 @@ const PINNED_VERSIONS: Record<string, string> = {
   // that serves a request needs it: a production install omitting dev
   // dependencies never downloads it.
   esbuild: "^0.28.1",
+  // Dependencies
+  // Vercel's function helpers, for a project on Vercel with PostgreSQL or
+  // MySQL (see `hostingDependencies`). One major, inside the range the
+  // PostgreSQL and MySQL adapters accept as their optional peer; a test holds
+  // it there, so a widened or bumped range cannot leave the adapters' peer.
+  "@vercel/functions": "^4",
 };
+
+/**
+ * The packages a project needs for where it will run, as name and range: the
+ * one rule a fresh scaffold's package.json and the install into an existing
+ * app both read, so the two cannot disagree.
+ *
+ * On Vercel with PostgreSQL or MySQL that is `@vercel/functions`. The adapter
+ * hands its pool to `attachDatabasePool`, which keeps a function instance
+ * alive until its idle connections have closed rather than suspending it with
+ * them open; without the package the adapter only warns and relies on its
+ * short idle timeout. SQLite has no pool to attach, and another host, or one
+ * not chosen yet, needs nothing.
+ */
+export function hostingDependencies(
+  host: Host | undefined,
+  databaseType: DatabaseType
+): Record<string, string> {
+  if (host !== "vercel") return {};
+  if (databaseType !== "postgresql" && databaseType !== "mysql") return {};
+  return { "@vercel/functions": PINNED_VERSIONS["@vercel/functions"] };
+}
 
 /**
  * Dev dependencies a project needs so the dev server and the CLI can read
@@ -1312,7 +1339,13 @@ export async function generatePackageJson(
    * than what its templates ship — see {@link projectHasSearchIndexScript}. Omitting it means
    * "there is no project on disk to ask", and no search step is emitted.
    */
-  targetDir?: string
+  targetDir?: string,
+  /**
+   * Where the site will run, which adds what that host needs (see
+   * {@link hostingDependencies}). Left out, the host is not known and nothing
+   * is added.
+   */
+  host?: Host
 ): Promise<string> {
   // Plugins are a publishable library, not an app — different package.json.
   if (projectType === "plugin") {
@@ -1377,6 +1410,10 @@ export async function generatePackageJson(
   // version visible and correct from day one. Must match
   // scripts/drizzle-version.cjs.
   dependencies["drizzle-orm"] = "1.0.0-rc.4";
+
+  // What the host needs, from the rule the existing-app install reads too.
+  // Added under yalc as well: these come from the registry, not Nextly.
+  Object.assign(dependencies, hostingDependencies(host, database.type));
 
   // DB drivers are regular deps of their respective adapter packages and
   // will be installed as transitive deps. No need to list them here.
@@ -1603,7 +1640,9 @@ async function generatePluginPackageJson(
     vitest: "^5.0.5",
     // Vitest's peer, declared because Yarn installs no peers: without it a
     // Yarn-scaffolded plugin installs, and then `yarn test` cannot load Vite.
-    vite: "^7.3.5",
+    // 7.3.8 is the first 7.x past GHSA-p4f5-76q4-ffq7, a remote code execution
+    // through the dev server, so the range admits no version before it.
+    vite: "^7.3.8",
     eslint: PINNED_VERSIONS.eslint,
     "@eslint/js": PINNED_VERSIONS.eslint,
     "typescript-eslint": "^8.0.0",
@@ -1634,8 +1673,9 @@ async function generatePluginPackageJson(
     // Only the built library ships. The dev/ playground is never published.
     files: ["dist"],
     keywords: ["nextly", "nextly-plugin"],
-    // The Node its build and test tools both run on, so a plugin never
-    // promises one its own `build` or `test` script refuses.
+    // The Node its build and test tools and the Nextly packages it installs
+    // all run on, so a plugin never promises one its own `build` or `test`
+    // script refuses or its install warns about.
     engines: { node: PLUGIN_NODE_ENGINES },
     scripts: {
       build: "tsdown",
@@ -1886,7 +1926,7 @@ export interface CopyTemplateOptions {
   useYalc?: boolean;
   /** Schema approach for content templates (code-first, visual) */
   approach?: ProjectApproach;
-  /** Explicit paths to base and template directories (from download or --local-template) */
+  /** Explicit paths to base and template directories (from --local-template) */
   templateSource?: { basePath: string; templatePath: string };
   /**
    * The package manager the project will be installed with, which decides
@@ -1919,6 +1959,11 @@ export interface CopyTemplateOptions {
    * default path's: this CLI's own release, or yalc with `useYalc`.
    */
   nextlySource?: NextlySource;
+  /**
+   * Where the site will run, from `--host` or the guided questions; it decides
+   * the hosting packages the project's package.json declares. Left out, none.
+   */
+  host?: Host;
 }
 
 /**
@@ -2143,7 +2188,9 @@ export async function copyTemplate(
     source,
     projectType,
     [baseDir, typeDir],
-    targetDir
+    targetDir,
+    // The hosting packages, read by the same rule as the existing-app install.
+    options.host
   );
   await fs.writeFile(
     path.join(targetDir, "package.json"),
@@ -2230,13 +2277,10 @@ async function copyPluginTemplate(opts: {
     );
   }
 
-  // Copy the whole template tree, minus skip-files and the manifest.
+  // Copy the whole template tree, minus skip-files.
   await fs.copy(typeDir, targetDir, {
     overwrite: true,
-    filter: src => {
-      const basename = path.basename(src);
-      return !SKIP_FILES.has(basename) && basename !== "template.json";
-    },
+    filter: src => !SKIP_FILES.has(path.basename(src)),
   });
 
   const packageJsonContent = await generatePluginPackageJson(

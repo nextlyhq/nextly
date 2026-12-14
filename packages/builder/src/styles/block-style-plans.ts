@@ -23,7 +23,7 @@ import {
   type NamedClass,
 } from "@nextlyhq/blocks-engine";
 
-import { STYLE_COPY_WORDS } from "../editor-words";
+import { STYLE_COPY_WORDS } from "../glossary/editor-words";
 
 import { sharedStyleName, sharedStyleSlug } from "./shared-style-library";
 

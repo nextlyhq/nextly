@@ -68,3 +68,15 @@ expectTypeOf<{
   label: "Email";
   kind: "email";
 }>().toExtend<FormFieldDescription>();
+
+// A choice field's layout is one of four, and its Other choice names what it
+// sends and where its box posts, so the Form block draws it as the provider
+// reads it back.
+expectTypeOf<FormFieldDescription["layout"]>().toEqualTypeOf<
+  "list" | "2-columns" | "3-columns" | "inline" | undefined
+>();
+expectTypeOf<{
+  label: "Other";
+  value: "__other";
+  textName: "colour:other";
+}>().toExtend<NonNullable<FormFieldDescription["other"]>>();

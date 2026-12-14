@@ -130,12 +130,28 @@ describe("NewEntityDialog", () => {
   it("chooses no icon for the person, whatever the name", async () => {
     const { user } = renderDialog();
     expect(
-      screen.getByRole("button", { name: "Icon: none chosen" })
+      screen.getByRole("button", { name: "Icon: Select icon..." })
     ).toBeVisible();
     await user.type(nameInput(), "Product");
     expect(
-      screen.getByRole("button", { name: "Icon: none chosen" })
+      screen.getByRole("button", { name: "Icon: Select icon..." })
     ).toBeVisible();
+  });
+
+  /**
+   * The icon button's name holds the words it draws (WCAG 2.5.3), chosen or
+   * not, so a person who says what they see to press it reaches it.
+   */
+  it("names the icon button by the words it shows, chosen or not", async () => {
+    const { user } = renderDialog();
+    const button = () => screen.getByRole("button", { name: /^Icon:/ });
+    const shown = () => (button().textContent ?? "").trim();
+    expect(button().getAttribute("aria-label")).toContain(shown());
+    await user.click(button());
+    await user.type(screen.getByPlaceholderText("Search icons..."), "cart");
+    await user.click(screen.getByTitle("Cart"));
+    expect(shown()).not.toBe("");
+    expect(button().getAttribute("aria-label")).toContain(shown());
   });
 
   it("searches icons, and keeps the one picked", async () => {

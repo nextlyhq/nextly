@@ -12,6 +12,10 @@
  * while it is visible, so it agrees on every browser and device. Nothing else
  * is read until the Inbox is opened, and opening it marks nothing read.
  *
+ * On a phone (narrower than 768px) the Inbox is in the menu drawer, where a
+ * popover would open over the drawer it came from; there the button leads to
+ * the Inbox page instead, which has room for it.
+ *
  * @module components/features/notifications/InboxButton
  */
 import { Popover, PopoverContent, PopoverTrigger } from "@nextlyhq/ui";
@@ -19,6 +23,9 @@ import { Inbox } from "lucide-react";
 import type { JSX } from "react";
 import { useId, useState } from "react";
 
+import { Link } from "@admin/components/ui/link";
+import { ROUTES } from "@admin/constants/routes";
+import { useMediaQuery } from "@admin/hooks/useMediaQuery";
 import { cn } from "@admin/lib/utils";
 
 import { InboxPopover } from "./InboxPopover";
@@ -46,6 +53,36 @@ export function InboxButton({
   // outside parentheses, which Label in Name sets aside.
   const shownUnread = unread > 9 ? "9+" : String(unread);
   const name = inboxName(shownUnread, unread, critical);
+  // The phone width, below which the admin's menu is a drawer.
+  const phone = useMediaQuery(PHONE_QUERY);
+  // A popover left open as the window narrows to a phone's width goes with
+  // the button that opened it, so widening again never brings it back unasked.
+  if (phone && open) setOpen(false);
+  const buttonClass = cn(
+    "relative flex items-center justify-center h-11 w-11 rounded-md transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary hover-subtle-row group",
+    className
+  );
+  const face = (
+    <InboxButtonFace
+      unread={unread}
+      shownUnread={shownUnread}
+      critical={critical}
+    />
+  );
+
+  if (phone) {
+    return (
+      <Link
+        href={ROUTES.INBOX}
+        aria-label={name}
+        title="Inbox"
+        data-testid="inbox-button"
+        className={buttonClass}
+      >
+        {face}
+      </Link>
+    );
+  }
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -55,37 +92,9 @@ export function InboxButton({
           aria-label={name}
           title="Inbox"
           data-testid="inbox-button"
-          className={cn(
-            "relative flex items-center justify-center h-11 w-11 rounded-md transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary hover-subtle-row group",
-            className
-          )}
+          className={buttonClass}
         >
-          {/* Muted foreground so the resting icon meets contrast; a faint primary alpha did not. */}
-          <Inbox
-            aria-hidden="true"
-            className="h-5 w-5 text-muted-foreground group-hover:text-foreground transition-colors"
-          />
-          {/* The count is text, so the badge draws the danger status's text and surface colors swapped: the pair the contrast suite already holds to 4.5:1 in both modes. White on the solid red would be 3.84:1. */}
-          {unread > 0 && (
-            <span
-              data-testid="inbox-badge"
-              className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-sm bg-danger-text text-danger-surface text-danger-surface! text-xs font-bold leading-[18px] text-center"
-            >
-              {shownUnread}
-            </span>
-          )}
-          {/* The red mark of an open critical alert: a shape in the solid
-              danger color at the opposite corner, so it reads apart from the
-              count and needs no text contrast. The button's name says it. It
-              sits in the button's padding, clear of the icon, so it needs no
-              ring of the page color to stand apart from it. */}
-          {critical > 0 && (
-            <span
-              aria-hidden="true"
-              data-testid="inbox-critical-mark"
-              className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-danger-solid"
-            />
-          )}
+          {face}
         </button>
       </PopoverTrigger>
       <PopoverContent
@@ -101,6 +110,54 @@ export function InboxButton({
         />
       </PopoverContent>
     </Popover>
+  );
+}
+
+/** Below this width the Inbox is in the menu drawer, and opens its page. */
+const PHONE_QUERY = "(max-width: 767px)";
+
+/**
+ * What the button draws, whether it opens the popover or the page: the tray,
+ * the unread count, and the mark of an open critical alert.
+ */
+function InboxButtonFace({
+  unread,
+  shownUnread,
+  critical,
+}: {
+  unread: number;
+  shownUnread: string;
+  critical: number;
+}): JSX.Element {
+  return (
+    <>
+      {/* Muted foreground so the resting icon meets contrast; a faint primary alpha did not. */}
+      <Inbox
+        aria-hidden="true"
+        className="h-5 w-5 text-muted-foreground group-hover:text-foreground transition-colors"
+      />
+      {/* The count is text, so the badge draws the danger status's text and surface colors swapped: the pair the contrast suite already holds to 4.5:1 in both modes. White on the solid red would be 3.84:1. */}
+      {unread > 0 && (
+        <span
+          data-testid="inbox-badge"
+          className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-sm bg-danger-text text-danger-surface text-danger-surface! text-xs font-bold leading-[18px] text-center"
+        >
+          {shownUnread}
+        </span>
+      )}
+      {/* The red mark of an open critical alert: a shape in the solid
+              danger color at the opposite corner, so it reads apart from the
+              count and needs no text contrast. The button's name says it. It
+              sits in the button's padding, clear of the icon, so it needs no
+              ring of the page color to stand apart from it. */}
+      {critical > 0 && (
+        <span
+          aria-hidden="true"
+          data-testid="inbox-critical-mark"
+          className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-danger-solid"
+        />
+      )}
+    </>
   );
 }
 

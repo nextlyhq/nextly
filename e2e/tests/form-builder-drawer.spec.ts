@@ -31,7 +31,9 @@ async function formWithField(page: Page, width: number, height = 900) {
     .getByRole("link", { name: /^Builder/ })
     .click();
   await page.getByRole("button", { name: "Add field" }).first().click();
-  const picker = page.getByRole("dialog");
+  // The picker by its name: on a narrow window the new field's settings
+  // open as a dialog of their own as the picker closes.
+  const picker = page.getByRole("dialog", { name: "Add a field" });
   const search = picker.getByRole("combobox", { name: "Search field types" });
   await search.fill("text");
   await search.press("Enter");

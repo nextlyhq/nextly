@@ -31,7 +31,7 @@ import {
   type LayersPlacement,
   type LayersRow,
 } from "./layers-drop";
-import type { LockRefusalFacts } from "../../lock-refusal";
+import type { LockRefusalFacts } from "../../store/lock-refusal";
 import type { BuilderOp } from "../../ops";
 
 const base = {

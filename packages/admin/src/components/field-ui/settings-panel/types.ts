@@ -62,6 +62,12 @@ export type FieldSettingsConditionsProps = FieldSettingsSurfaceControlProps;
  */
 export interface FieldTypeSettings {
   defining?: ComponentType<FieldSettingsControlProps>;
+  /**
+   * @experimental Whether `defining` sets the field's default itself (marked
+   * on a choice's own row, say), so General draws no Default value of its
+   * own: one place edits the default. Drawn when absent.
+   */
+  definesDefault?: boolean;
   tabs?: Partial<
     Record<FieldSettingsTab, ComponentType<FieldSettingsControlProps>>
   >;

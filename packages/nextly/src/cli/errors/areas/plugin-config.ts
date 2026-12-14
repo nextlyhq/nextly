@@ -719,6 +719,18 @@ export const PLUGIN_CONFIG_CODES = defineCodes({
         why: `The provider's version is outside the range in the \`requires\` of "${field(error, "plugin")}".`,
         next: `Install a version of "${field(error, "provider")}" in ${field(error, "range")}, or a release of "${field(error, "plugin")}" that accepts ${field(error, "providerVersion")}.`,
       })),
+      ...resolved("ai-plugin-with-setup", error => {
+        const named = names(error, "plugins");
+        const quotedNames = named.map(name => `"${name}"`).join(" and ");
+        return {
+          what: detail(error),
+          why: "A plugin that provides AI stays quiet while AI is turned off, and none of its start-up or request code runs then, `setup` included, so everything it adds to the site must be declared in `contributes`, which core reads and keeps.",
+          next:
+            named.length > 1
+              ? `Move what the \`setup\` functions of ${quotedNames} add into their \`contributes\`, then remove each \`setup\`, or install releases of them that do.`
+              : `Move what the \`setup\` of ${quotedNames} adds into its \`contributes\`, then remove \`setup\`, or install a release of it that does.`,
+        };
+      }),
     ],
   },
 

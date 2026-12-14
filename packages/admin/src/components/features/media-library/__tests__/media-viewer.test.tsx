@@ -67,7 +67,7 @@ describe("the media viewer", () => {
     const { viewer } = openViewer();
     expect(
       within(viewer).getByRole("img", { name: "Coastline at dusk" })
-    ).toHaveAttribute("src", "/uploads/coast.jpg");
+    ).toHaveAttribute("src", "/admin/api/media/file/uploads/coast.jpg");
     expect(
       within(viewer).getByRole("complementary", { name: "Media details" })
     ).toBeInTheDocument();

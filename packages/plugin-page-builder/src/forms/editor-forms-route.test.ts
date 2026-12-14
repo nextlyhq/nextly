@@ -195,6 +195,101 @@ describe("describing a picked form for the canvas", () => {
     ]);
   });
 
+  it("carries every field property a provider describes, the choice extras included", async () => {
+    // One field holding every property the description type names, so the
+    // canvas draws a picked form as its page does.
+    const whole: FormDescription = {
+      ...QUOTE,
+      fields: [
+        {
+          name: "colour",
+          label: "Colour",
+          kind: "radio",
+          required: true,
+          help: "Pick one",
+          placeholder: "Choose…",
+          defaultValue: "red",
+          startEmpty: false,
+          options: [
+            {
+              value: "red",
+              label: "Red",
+              description: "Warm",
+              image: "media-red",
+            },
+            { value: "blue", label: "Blue", icon: "lucide:droplet" },
+          ],
+          layout: "2-columns",
+          other: {
+            label: "Something else",
+            placeholder: "Please say",
+            value: "__other",
+            textName: "colour:other",
+          },
+          accept: "image/*",
+          maxSize: 1024,
+          maxFiles: 2,
+          min: 1,
+          max: 9,
+          pattern: "[a-z]+",
+          provider: { "shown-if": "x" },
+          refusal: "Please say what your other answer is.",
+          width: "50%",
+        },
+      ],
+      // The words the block writes itself, in the form's language.
+      words: {
+        choose: "Elige…",
+        required: "obligatorio",
+        requiredNote: "Obligatorio",
+        sent: "Gracias.",
+        invalid: "Revisa las respuestas.",
+        closed: "Cerrado.",
+        error: "Algo ha fallado.",
+        refused: "Revisa esta respuesta.",
+      },
+    };
+    const forms = provider([
+      {
+        listing: { ref: "7", title: "Quote", state: "published" },
+        asAuthor: whole,
+        asVisitor: whole,
+      },
+    ]);
+    expect(await ask(registered(forms))).toEqual({
+      state: "published",
+      drawing: whole,
+    });
+  });
+
+  it("leaves out a choice extra it cannot read, and still draws the form", async () => {
+    const odd = {
+      ...QUOTE,
+      fields: [
+        {
+          name: "colour",
+          label: "Colour",
+          kind: "radio",
+          options: [{ value: "red", label: "Red", image: 42 }],
+          layout: "diagonal",
+          other: { label: "Other" },
+        },
+      ],
+    } as never;
+    const forms = provider([
+      {
+        listing: { ref: "7", title: "Quote", state: "published" },
+        asAuthor: odd,
+        asVisitor: odd,
+      },
+    ]);
+    const answer = await ask(registered(forms));
+    const [field] = (answer as { drawing: FormDescription }).drawing.fields;
+    expect(field?.options).toEqual([{ value: "red", label: "Red" }]);
+    expect(field?.layout).toBeUndefined();
+    expect(field?.other).toBeUndefined();
+  });
+
   it("refuses a description that doesn't read as a form", async () => {
     const broken = { ...QUOTE, fields: [null] } as never;
     const forms = provider([

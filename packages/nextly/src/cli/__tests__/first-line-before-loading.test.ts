@@ -25,6 +25,7 @@ import {
   afterAll,
   afterEach,
   beforeAll,
+  beforeEach,
   describe,
   expect,
   it,
@@ -35,6 +36,7 @@ import { loadCliEnvironment } from "../environment";
 import { declaredFirstLine } from "../first-line";
 import { createProgram } from "../program";
 
+import { withoutAgentMarkers } from "./helpers/agent-markers";
 import { commandAt } from "./helpers/answer-only-invocations";
 import { hasAction } from "./helpers/first-line-invocations";
 // The same judges the start-up timing script loads, from the one module it loads them from.
@@ -52,6 +54,9 @@ const KEPT = [
   "NODE_ENV",
   "NEXTLY_TELEMETRY_DISABLED",
   "XDG_CONFIG_HOME",
+  "HOME",
+  "USERPROFILE",
+  "APPDATA",
 ] as const;
 
 let folder: string;
@@ -70,8 +75,9 @@ beforeAll(() => {
 /**
  * The settings every run here starts from, set once, before the first: the
  * database from the test's own `.env`, which a variable already in the process
- * would win over, and the consent the program's telemetry keeps in a folder of
- * the test's own rather than the user's configuration folder. Once: Next.js's
+ * would win over, and the machine's usage-data setting, which `telemetry
+ * status` reads, in a folder of the test's own on every platform rather than
+ * the user's settings folder. Once: Next.js's
  * loader reads the files on its first call and hands later calls in the same
  * process what it read then, so the variables it set must stay set.
  */
@@ -79,11 +85,21 @@ function isolate(): void {
   delete process.env.DATABASE_URL;
   delete process.env.DB_DIALECT;
   process.env.XDG_CONFIG_HOME = folder;
+  process.env.HOME = folder;
+  process.env.USERPROFILE = folder;
+  process.env.APPDATA = folder;
   process.env.NEXTLY_TELEMETRY_DISABLED = "1";
 }
 
+beforeEach(() => {
+  // A run reads as a person's, so no agent hint comes before a command's own
+  // first line however this suite is run.
+  withoutAgentMarkers();
+});
+
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 afterAll(() => {
@@ -177,7 +193,7 @@ describe("every command prints its first line before its code loads", () => {
       wrongFirstLine(
         program,
         path,
-        "Telemetry is disabled (stdout is not a TTY)."
+        "Telemetry is off: NEXTLY_TELEMETRY_DISABLED is set."
       )
     ).toBeUndefined();
   });

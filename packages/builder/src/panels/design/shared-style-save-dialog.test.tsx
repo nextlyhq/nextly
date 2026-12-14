@@ -16,7 +16,7 @@ import {
 import * as React from "react";
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import {
   SAVE_AS_DRAWN_WAIT_MS,
   SaveSharedStyleDialog,

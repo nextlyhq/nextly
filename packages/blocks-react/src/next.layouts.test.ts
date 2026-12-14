@@ -23,6 +23,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { afterOverrunLines } from "./__tests__/overrun-quiet";
 
 import { coreBlocks } from "./blocks";
+import type { BlocksLayoutsProvider } from "./next-layouts";
 import { createBlockResolver } from "./resolver";
 import { throughBoundary } from "./__tests__/through-boundary";
 
@@ -999,27 +1000,86 @@ describe("the layouts option at boot", () => {
       })
     ).toThrow(/singles/);
   });
+});
 
-  it("is not taken by a Single's route", async () => {
+describe("a Single drawn inside the site's default", () => {
+  /** A Single's route over `single`, with the default named, or none. */
+  async function renderSingle(
+    single: Record<string, unknown>,
+    defaultLayout: string | null | false,
+    given?: BlocksLayoutsProvider
+  ) {
+    cached.mockClear();
     const r = siteReader({ page: {} });
-    const layouts = provider("main");
+    const layouts =
+      given ?? provider(defaultLayout === false ? null : defaultLayout);
     const route = createSinglePage({
-      slug: "homepage",
+      slug: "landing-page",
       field: "content",
-      // No blocks registered, as the page needs none.
-      blocks: createBlockResolver([]),
+      blocks: createBlockResolver(coreBlocks),
+      styleContext: { breakpoints: BREAKPOINTS },
       nextly: {
         ...(r.nextly as object),
-        findSingle: async () => ({ id: "h", content: PAGE_BODY }),
+        findSingle: async () => ({ id: "s", content: PAGE_BODY, ...single }),
       } as never,
-      ...({ layouts } as object),
+      ...(defaultLayout === false ? {} : { layouts }),
     });
     const element = await throughBoundary(route.SinglePage());
-    expect(renderToStaticMarkup(element as ReactElement)).not.toContain(
-      "data-nextly-region"
+    return {
+      html: renderToStaticMarkup(element as ReactElement),
+      tags: cached.mock.calls.flatMap(
+        call => (call[0] as { tags: string[] }).tags
+      ),
+    };
+  }
+
+  it("draws the default's header, the Single, then its footer, tagged by the default", async () => {
+    const { html, tags } = await renderSingle({}, "main");
+
+    const header = html.indexOf('<header data-nextly-region="header">');
+    const body = html.indexOf("Page body");
+    const footer = html.indexOf('<footer data-nextly-region="footer">');
+    expect(header).toBeGreaterThanOrEqual(0);
+    expect(body).toBeGreaterThan(header);
+    expect(footer).toBeGreaterThan(body);
+    for (const tag of DEFAULT_TAGS) expect(tags).toContain(tag);
+  });
+
+  it("offers a Single no choice: its own fields never pick or drop the set", async () => {
+    // Fields named as a page's picker and switch, on a Single that happens to
+    // hold them: neither chooses anything there.
+    const named = await renderSingle({ layout: "landing" }, "main");
+    expect(named.html).toContain("Main header");
+    expect(named.html).not.toContain("Landing header");
+
+    const off = await renderSingle({ noHeaderFooter: true }, "main");
+    expect(off.html).toContain("Main header");
+  });
+
+  it("takes a provider whose read is a method of its own class", async () => {
+    // A provider is any object of the right shape, a class instance among
+    // them: its read lives on the prototype and reads the instance's state.
+    class SettingsProvider implements BlocksLayoutsProvider {
+      readonly singles = [SETTINGS];
+      constructor(private readonly id: string) {}
+      async readDefault(): Promise<string | null> {
+        return this.id;
+      }
+    }
+    const { html } = await renderSingle(
+      {},
+      "main",
+      new SettingsProvider("main")
     );
-    expect(layouts.readDefault).not.toHaveBeenCalled();
-    expect(layoutReads(r.calls)).toEqual([]);
+    expect(html).toContain("Main header");
+  });
+
+  it("draws the Single exactly as before while the site has no default", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const none = await renderSingle({}, null);
+    const before = await renderSingle({}, false);
+    expect(none.html).not.toContain("data-nextly-region");
+    expect(none.html).toBe(before.html);
   });
 });
 

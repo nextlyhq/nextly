@@ -13,7 +13,12 @@
  * @packageDocumentation
  */
 
-import type { PluginContext, AITaskDeclaration, AITaskShape } from "nextly";
+import type {
+  PluginContext,
+  AITaskDeclaration,
+  AITaskShape,
+  PluginAuditDeclaration,
+} from "nextly";
 
 /** @public The plugin entry point — wraps a definition for `defineConfig({ plugins })`. */
 export { definePlugin } from "nextly";
@@ -440,6 +445,66 @@ export type {
   PluginCapabilities,
   PluginAuditDeclaration,
   PluginHookPointDeclaration,
+} from "nextly";
+
+/**
+ * @experimental One kind a plugin writes, as `contributes.audit.kinds` lists
+ * it: `{ kind, metadataKeys?, type, label }`, where `type` is the Type the
+ * kind's rows are filed under in the activity log and `label` says what the
+ * kind is in plain words; or, the older way, `{ kind, metadataKeys? }`, filed
+ * under "Data and system" by its raw name. A `type` and a `label` come
+ * together or not at all, and once one kind gives them every kind of the
+ * plugin must, or the app refuses to start. Read off `PluginAuditDeclaration`
+ * itself, so it cannot drift from what core accepts. Additive and
+ * experimental with the rest of `contributes.audit`.
+ */
+export type PluginAuditKindDeclaration =
+  PluginAuditDeclaration["kinds"][number];
+
+/**
+ * @experimental The Types a plugin's kind may be filed under: `content`,
+ * `settings`, `people` (people and access), `security` (sign-ins and
+ * security), `agents` (agents and AI access) and `data` (data and system).
+ */
+export type PluginAuditKindType = NonNullable<
+  PluginAuditKindDeclaration["type"]
+>;
+
+/**
+ * @experimental One filter a plugin adds to the Activity log's agent filter,
+ * as `contributes.audit.filters` lists it: `{ name, label, column, choices? }`.
+ * It matches one of the columns that record who stood behind a row by
+ * equality, and the log's read takes it as `<plugin>.<name>`. Read off
+ * `PluginAuditDeclaration` itself, so it cannot drift from what core accepts.
+ * Additive and experimental with the rest of `contributes.audit`.
+ */
+export type PluginAuditFilterDeclaration = NonNullable<
+  PluginAuditDeclaration["filters"]
+>[number];
+
+/**
+ * @experimental The columns a plugin's Activity log filter may match:
+ * `agentName`, `credentialId`, `door` and `agentSessionId`.
+ */
+export type PluginAuditFilterColumn = PluginAuditFilterDeclaration["column"];
+
+/**
+ * Private files in a plugin's own collections.
+ * @experimental `CollectionFilesConfig`, the `files` option a plugin's
+ *   collection may declare as an app's may (`visibility: "private"`,
+ *   `accept`, `maxSize`, ...); `PluginFilesApi` (`ctx.files`), present when
+ *   the plugin declares such a collection, with `StoreFileInput`,
+ *   `StoredFileInfo`, `StoredFileContent` and `PrivateFileStorageInfo`
+ *   (what `ctx.files.storageOf` answers). Held experimental until the
+ *   private files feature is complete (see STABILITY.md).
+ */
+export type {
+  CollectionFilesConfig,
+  PluginFilesApi,
+  StoreFileInput,
+  StoredFileInfo,
+  StoredFileContent,
+  PrivateFileStorageInfo,
 } from "nextly";
 
 /**
@@ -890,6 +955,17 @@ export type {
 } from "nextly";
 
 /**
+ * @experimental A dry run of `ctx.services.collections.updateEntry`
+ * (`ServiceOpts.dryRun`): the update made in full and rolled back.
+ * `PluginUpdateDryRun` is what the option takes, `PluginUpdateResult` what
+ * the update resolves to, and `DRY_RUN_CONTEXT` the hook context key a dry
+ * run's hooks are handed, `true`, so a hook whose effect a rollback cannot
+ * undo leaves it to the update that commits. See STABILITY.md.
+ */
+export type { PluginUpdateDryRun, PluginUpdateResult } from "nextly";
+export { DRY_RUN_CONTEXT } from "nextly";
+
+/**
  * A document's history for a plugin: `ctx.services.versions` (`PluginVersionsService`: reading
  * versions and content events, naming, restoring, discarding a working draft and recording a
  * recovery point) and its version pins, `ctx.services.versions.pins` (`PluginVersionPins`,
@@ -926,6 +1002,52 @@ export type {
   SubjectEventsQuery,
   ContentEventRecord,
 } from "nextly";
+
+/**
+ * @experimental The site a plugin runs in, to read and never to set:
+ * `ctx.site` (`PluginSiteView`), whose `read()` answers the site's environment
+ * and whether it is held (`PluginSiteReading`), the environment being one of
+ * `local`, `staging` and `production` (`SiteEnvironment`). A plugin holds its
+ * own outgoing side effects outside `production` and while the site is held. Read
+ * off the context's own type, so these cannot drift from what core hands a
+ * plugin. Experimental until held mode and adopting a copy are finished: the
+ * reading may gain fields.
+ */
+export type PluginSiteView = PluginContext["site"];
+/** @experimental What `ctx.site.read()` answers. */
+export type PluginSiteReading = Awaited<ReturnType<PluginSiteView["read"]>>;
+/** @experimental One of the three environments a site can be in. */
+export type SiteEnvironment = PluginSiteReading["environment"];
+/**
+ * @experimental A plugin's bulk and scheduled sends (`ctx.site.bulkSends`): a
+ * newsletter or a campaign is declared before it is sent
+ * (`PluginBulkSendDeclaration`), and is answered to send it now, or that it
+ * is held (`PluginBulkSendDecision`): outside production and while the site
+ * is held, it waits in Settings › Environments until a person releases it
+ * (the kind's `release`, declared with `handle`, sends it through core's
+ * email, which follows the site's email rule) or discards it. Intended to
+ * become stable with the environments; experimental until then.
+ */
+export type PluginBulkSends = PluginSiteView["bulkSends"];
+/** @experimental A bulk or scheduled send, as `ctx.site.bulkSends.declare` takes it. */
+export type PluginBulkSendDeclaration = Parameters<
+  PluginBulkSends["declare"]
+>[0];
+/** @experimental What `ctx.site.bulkSends.declare` answers: send it now, or it is held. */
+export type PluginBulkSendDecision = Awaited<
+  ReturnType<PluginBulkSends["declare"]>
+>;
+/** @experimental What releasing and discarding one held send of a kind does, and what it is called. */
+export type PluginBulkSendHandlers = Parameters<PluginBulkSends["handle"]>[1];
+/** @experimental A held send, as a kind's `release` and `discard` are handed it. */
+export type PluginHeldSend = Parameters<PluginBulkSendHandlers["release"]>[0];
+/**
+ * @experimental A kind of outgoing side effect a plugin holds itself while the
+ * site is held (`ctx.site.declareHeld`): what it is called and how many wait,
+ * so the held banner and Settings › Environments count it. What the plugin
+ * holds stays in its own package. Experimental with the environments.
+ */
+export type PluginHeldKind = Parameters<PluginSiteView["declareHeld"]>[1];
 
 /**
  * @experimental Review state for the person or API key a plugin acts for:
@@ -1482,6 +1604,28 @@ export type {
  * ```
  */
 export { recordAdvisoryNotice, type AdvisoryNotice } from "nextly";
+/**
+ * @experimental `defineNoticeKind(kind)` — declare one of the plugin's own
+ * Inbox kinds, and list it in `contributes.notices`. A kind says what it is
+ * for (`intent`, a `NoticeIntent`: `activity`, listed in a person's For you,
+ * or `operational`, an alert listed in Alerts until it is fixed), the
+ * permission a person must hold to receive it (`audience`), its default
+ * channels (`channels`: in the app, email, and its `NoticeEmailTiming`,
+ * `ifUnread`, the one a plugin's kind may use), its words (`label` and
+ * `render`), and for an alert, how it is found fixed (`resolve`). Its key
+ * starts with the plugin's admin slug and a dot. There is no `promotional`
+ * intent and a plugin's kind is never critical; startup refuses either, a key
+ * outside the plugin's namespace or in core's, a key declared twice, an
+ * audience the site doesn't have, and more than 10 kinds. `NoticeKind` is the
+ * declaration's type. The plugin records and fixes its own items through
+ * `ctx.notices`.
+ */
+export {
+  definePluginNoticeKind as defineNoticeKind,
+  type NoticeEmailTiming,
+  type NoticeIntent,
+  type PluginNoticeKindDeclaration as NoticeKind,
+} from "nextly";
 
 /**
  * Event bus (D8/D51) — `ctx.events` surface + types. A plugin's `ctx.events`
@@ -1530,10 +1674,12 @@ export {
 /**
  * Resized copies of stored images, for a plugin showing an image at a known
  * width: `ctx.services.media.copyOf(source, width)` answers a copy's address
- * (`MediaCopy`), or `null` when the image is to be used as it is. Copies come
- * only at `MEDIA_COPY_WIDTHS`, and any other width is served the nearest
- * (`nearestMediaCopyWidth`), so a plugin can build `srcset` from the same
- * list the server keeps.
+ * (`MediaCopy`), or `null` when the image is to be used as it is. It is a
+ * media read, checked as the call's options name it: called naming nobody on a
+ * site whose Public role may not read media, it is refused, so a plugin acting
+ * as itself passes `{ as: "system" }`. Copies come only at `MEDIA_COPY_WIDTHS`,
+ * and any other width is served the nearest (`nearestMediaCopyWidth`), so a
+ * plugin can build `srcset` from the same list the server keeps.
  * @experimental until a first-party plugin serves them on a deployed site.
  */
 export {
@@ -1613,6 +1759,28 @@ export type {
  *   is solid but unexercised (see STABILITY.md).
  */
 export { Secret, secret, isSecret } from "./secret";
+
+/**
+ * How a plugin's own data goes into an archive (an export, a backup) and
+ * comes back out of one (an import, a restore): the types
+ * `contributes.archive` is written in, read off `PluginContributions` so they
+ * cannot drift from what core accepts.
+ * @experimental Every name here, until the archive, backup and restore built
+ *   on the declaration have shipped; its shape may still change.
+ */
+export type {
+  PluginArchiveBatch,
+  PluginArchiveDeclaration,
+  PluginArchiveIds,
+  PluginArchiveImported,
+  PluginArchiveLabel,
+  PluginArchivePage,
+  PluginArchiveRows,
+  PluginArchiveTable,
+  PluginDataImported,
+  PluginFieldReference,
+  PluginReferenceShape,
+} from "./archive";
 
 /**
  * Build a contributable email provider.

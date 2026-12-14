@@ -189,15 +189,19 @@ test.describe("pictures drawn inside a link or an option", () => {
       // The Pages panel: its header & footer rows are links around pictures.
       await openPanel(page, "Pages");
       const sets = page.getByRole("list", { name: "Headers & footers" });
-      await expect(
-        sets.locator('.nx-picture[data-drawn="true"]').first()
-      ).toBeVisible({ timeout: 30_000 });
+      // The site default's row, the starter header with its links and
+      // buttons: other specs' sets sort before it, some holding a heading
+      // alone.
+      const picture = sets
+        .getByRole("listitem")
+        .filter({ has: page.getByRole("link", { name: /^Site default/ }) })
+        .locator('.nx-picture[data-drawn="true"]');
+      await expect(picture).toBeVisible({ timeout: 30_000 });
       // The header's drawing holds a link or a button once its blocks have
       // settled (a button's link to an entry is read after it is drawn): so
       // "no control in the row" below is the copy's doing, not a header with
       // nothing to draw. Then the row holds none, and the copy looks as the
       // settled drawing does.
-      const picture = sets.locator('.nx-picture[data-drawn="true"]').first();
       await expect
         .poll(
           () =>
@@ -218,7 +222,10 @@ test.describe("pictures drawn inside a link or an option", () => {
       // The Add panel's saved sections: options around pictures.
       await openPanel(page, "Add");
       await page.getByRole("tab", { name: "Saved sections" }).click();
-      const tile = page.getByRole("option", { name: title, exact: true });
+      const tile = page.getByRole("option", {
+        name: `${title}, Copy`,
+        exact: true,
+      });
       await tile.scrollIntoViewIfNeeded();
       const drawn = tile.locator(
         '.nx-picture[data-drawn="true"] .nx-picture__page'
@@ -261,7 +268,10 @@ test.describe("pictures drawn inside a link or an option", () => {
       });
       await openPanel(page, "Add");
       await page.getByRole("tab", { name: "Saved sections" }).click();
-      const video = page.getByRole("option", { name: embedTitle, exact: true });
+      const video = page.getByRole("option", {
+        name: `${embedTitle}, Copy`,
+        exact: true,
+      });
       await video.scrollIntoViewIfNeeded();
       const poster = video.locator(
         '.nx-picture[data-drawn="true"] .nx-picture__page'
@@ -347,7 +357,10 @@ test.describe("pictures drawn inside a link or an option", () => {
       });
       await page.getByRole("tab", { name: "Saved sections" }).click();
       for (const title of titles) {
-        const tile = page.getByRole("option", { name: title, exact: true });
+        const tile = page.getByRole("option", {
+          name: `${title}, Copy`,
+          exact: true,
+        });
         await tile.scrollIntoViewIfNeeded();
         await expect(
           tile.locator('.nx-picture[data-drawn="true"] .nx-picture__page')

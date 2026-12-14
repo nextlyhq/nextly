@@ -31,6 +31,7 @@ const INDEX = "class-index";
 const COMPONENT_INDEX = "component-index";
 /** The VARIABLE index's store, wired like the plugin wires it. */
 const TOKEN_INDEX = "token-index";
+const FORM_INDEX = "form-index";
 
 /**
  * A document whose single node applies the given classes, and uses one
@@ -137,6 +138,7 @@ function harness(
       classIndex: store(INDEX),
       componentIndex: store(COMPONENT_INDEX),
       tokenIndex: store(TOKEN_INDEX),
+      formIndex: store(FORM_INDEX),
     }),
     single: options.single ?? (async () => undefined),
     draftSplit: options.draftSplit ?? (async () => ({ eligible: false })),

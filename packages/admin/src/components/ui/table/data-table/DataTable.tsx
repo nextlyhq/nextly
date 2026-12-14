@@ -51,6 +51,8 @@ export interface DataTableProps<Row extends object> {
   enableSelection?: boolean;
   /** Per-row action menu (three-dots). */
   rowActions?: (row: Row) => RowAction<Row>[];
+  /** A row's actions button's accessible name. See DataTableView. */
+  rowActionsLabel?: (row: Row) => string | undefined;
   /** Bulk actions (shown when rows are selected). */
   bulkActions?: BulkAction<Row>[];
   title?: string;
@@ -127,6 +129,7 @@ export function DataTable<Row extends object>({
   primaryColumn,
   enableSelection = false,
   rowActions,
+  rowActionsLabel,
   bulkActions,
   title = "",
   searchPlaceholder = "Search...",
@@ -296,6 +299,7 @@ export function DataTable<Row extends object>({
             primaryColumn={primaryColumn}
             selection={selection}
             rowActions={rowActions}
+            rowActionsLabel={rowActionsLabel}
             registryKey={registryKey}
             registryCollection={registryCollection}
             loading={loading}

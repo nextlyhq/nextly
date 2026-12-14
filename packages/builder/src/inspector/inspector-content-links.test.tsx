@@ -46,7 +46,7 @@ import {
   vi,
 } from "vitest";
 
-import { useEditorState, type EditorState } from "../editor-state";
+import { useEditorState, type EditorState } from "../store/editor-state";
 
 import { InspectorPanel } from "./inspector-panel";
 

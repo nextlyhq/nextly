@@ -147,7 +147,7 @@ describe.each(getConfiguredTestDialects())(
           }),
         ],
       } as never);
-      trusted = new Nextly();
+      trusted = new Nextly({ overrideAccess: true });
       checked = new Nextly({ overrideAccess: false });
       const reader = (
         await trusted.users.create({
@@ -383,7 +383,7 @@ describe.each(getConfiguredTestDialects())(
           }),
         ],
       } as never);
-      trusted = new Nextly();
+      trusted = new Nextly({ overrideAccess: true });
     }, 180_000);
 
     afterAll(async () => {

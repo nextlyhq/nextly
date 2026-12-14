@@ -852,6 +852,8 @@ json({ name: "metadata" });
 
 **Database storage:** PostgreSQL uses `JSONB`, MySQL uses `JSON`, SQLite uses `TEXT`. Schema validation happens at the application level so behavior is consistent across adapters.
 
+**Media named by id (experimental):** the media library counts a JSON value's media by the addresses it holds under `src` and `url`. A value that names media items by their id instead says so with `mediaReferences`: a function given the stored value that returns `{ path, mediaId }` pairs, such as `[{ path: "options.image", mediaId: "…" }]`. Those items then list the document under "Used in", and the library says so before one is deleted. The function is read from your configuration on each save and on `nextly media reindex-usage`, and only for a collection's or Single's own top-level `json` fields. Anything it throws or returns that isn't such a pair is ignored.
+
 ```typescript
 json({
   name: "settings",
@@ -939,7 +941,7 @@ text({
 
 Each function receives the same context a collection's rule does — the caller (`user`, `roles`, `principal`), its `permissions`, the `operation` and the `target` the field belongs to — together with `req`, and the entry's `id` and `data` where they are known. It returns `boolean | Promise<boolean>`. `permissions` is the caller's, spelled as the Roles screen spells them (`update-users`); decide by it rather than by a role's name. Field-level access is checked **in addition to** collection/single access.
 
-A rule can also be `true` or `false`, for a field always allowed or always refused. Like a function rule, it decides reads and writes that are checked (REST, and the Direct API with `overrideAccess: false`); a trusted Direct API call, the default, skips field rules. So `read: false` keeps a field out of every checked response. The keys are `create`, `read` and `update`. Any other key, such as a misspelt `reed`, is refused when the collection is defined, naming the key.
+A rule can also be `true` or `false`, for a field always allowed or always refused. Like a function rule, it decides reads and writes that are checked (REST, and the Direct API with `overrideAccess: false`); a trusted Direct API call (`overrideAccess: true`) skips field rules. So `read: false` keeps a field out of every checked response. The keys are `create`, `read` and `update`. Any other key, such as a misspelt `reed`, is refused when the collection is defined, naming the key.
 
 ### `hooks`
 
@@ -963,6 +965,11 @@ collection-level `afterRead` before it.
 Every handler receives its own `value` and a `data` object at the field's own
 nesting level: for a field inside a group or a repeater, the containing row
 rather than the top-level document.
+
+A field's hooks are not handed the hook `context`, so they cannot tell an
+[update's dry run](/docs/configuration/collections#an-updates-dry-run-and-outside-effects)
+from an update. Its `beforeValidate` and `beforeChange` run in a dry run, so
+keep them to working out the value; its `afterChange` does not run in one.
 
 **Before the write** (`beforeValidate`, `beforeChange`), `data` is the record
 as transformed so far, not a copy of what the caller sent. On an ordinary

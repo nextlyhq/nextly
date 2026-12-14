@@ -33,6 +33,7 @@ import {
 } from "../../media/retired-image-sizes-constants";
 import { fillExistingNotices } from "../../notices/fill-existing-notices";
 import { markUnrecordedVerifications } from "../../users/services/email-verification-write";
+import { sealStoredWebhookUrls } from "../../webhooks/seal-stored-urls";
 import { SchemaEventsRepository } from "../events/schema-events-repository";
 import {
   coreContributions,
@@ -211,6 +212,21 @@ export interface ReconcileCoreDeps {
    * rows it changed.
    */
   fillExistingNotices?: (db: unknown, dialect: Dialect) => Promise<number>;
+  /**
+   * Injectable for tests. Default: `sealStoredWebhookUrls`, which seals the
+   * webhook addresses stored before addresses were sealed. Returns how many
+   * rows it changed.
+   */
+  sealStoredWebhookUrls?: (
+    db: unknown,
+    dialect: Dialect,
+    key: string | undefined
+  ) => Promise<number>;
+  /**
+   * The site's main secret, which seals them. Default: `NEXTLY_SECRET` from
+   * the environment the command loaded.
+   */
+  mainSecret?: string;
 }
 
 /**
@@ -832,7 +848,7 @@ function withRetainedSizesColumn(
  * step only touches rows still missing their value, so a second run changes
  * nothing.
  *
- * Three steps:
+ * Four steps:
  * - `users.email_verified_via` for addresses verified before that column
  *   existed, marked `"legacy"` so a later decision keyed on how an address was
  *   verified can tell an unknown origin from a known one;
@@ -842,30 +858,67 @@ function withRetainedSizesColumn(
  * - the notices written before the Inbox had tabs: release notices become
  *   alerts, and each notice's place in the list starts at when it was written
  *   (`domains/notices/fill-existing-notices`).
+ * - the webhook addresses stored before addresses were sealed: each is sealed
+ *   with the site's main secret and given its prefix
+ *   (`domains/webhooks/seal-stored-urls`).
  */
 async function fillCoreData(deps: ReconcileCoreDeps): Promise<boolean> {
-  const mark = deps.markUnrecordedVerifications ?? markUnrecordedVerifications;
-  const marked = await mark(deps.db, deps.dialect);
-  if (marked > 0) {
-    deps.logger?.info?.(
-      `Marked ${marked} previously verified email address${marked === 1 ? "" : "es"} as verified by "legacy" (no record of how).`
-    );
+  let changed = false;
+  // In order, each to the end: a step's line is what it changed, or null when
+  // it found nothing to do.
+  for (const step of coreDataSteps(deps)) {
+    const line = await step();
+    if (line === null) continue;
+    deps.logger?.info?.(line);
+    changed = true;
   }
-  const bind = deps.bindIssuedTokens ?? bindIssuedTokens;
-  const tokens = await bind(deps.db, deps.dialect);
-  if (tokens.bound + tokens.removed > 0) {
-    deps.logger?.info?.(
-      `Bound ${tokens.bound} outstanding password-reset or email-verification link${tokens.bound === 1 ? "" : "s"} to ${tokens.bound === 1 ? "its account" : "their accounts"}; removed ${tokens.removed} that could not be tied to one safely.`
-    );
-  }
-  const fillNotices = deps.fillExistingNotices ?? fillExistingNotices;
-  const notices = await fillNotices(deps.db, deps.dialect);
-  if (notices > 0) {
-    deps.logger?.info?.(
-      `Carried ${notices} existing Inbox item${notices === 1 ? "" : "s"} over to the Inbox's tabs.`
-    );
-  }
-  return marked > 0 || tokens.bound + tokens.removed > 0 || notices > 0;
+  return changed;
+}
+
+/** `fillCoreData`'s steps, each answering with its log line or null. */
+function coreDataSteps(
+  deps: ReconcileCoreDeps
+): Array<() => Promise<string | null>> {
+  const { db, dialect } = deps;
+  const plural = (n: number, one: string, many: string) =>
+    n === 1 ? one : many;
+  return [
+    async () => {
+      const mark =
+        deps.markUnrecordedVerifications ?? markUnrecordedVerifications;
+      const marked = await mark(db, dialect);
+      return marked === 0
+        ? null
+        : `Marked ${marked} previously verified email ${plural(marked, "address", "addresses")} as verified by "legacy" (no record of how).`;
+    },
+    async () => {
+      const bind = deps.bindIssuedTokens ?? bindIssuedTokens;
+      const { bound, removed } = await bind(db, dialect);
+      return bound + removed === 0
+        ? null
+        : `Bound ${bound} outstanding password-reset or email-verification ${plural(bound, "link", "links")} to ${plural(bound, "its account", "their accounts")}; removed ${removed} that could not be tied to one safely.`;
+    },
+    async () => {
+      const fill = deps.fillExistingNotices ?? fillExistingNotices;
+      const notices = await fill(db, dialect);
+      return notices === 0
+        ? null
+        : `Carried ${notices} existing Inbox ${plural(notices, "item", "items")} over to the Inbox's tabs.`;
+    },
+    async () => {
+      const seal = deps.sealStoredWebhookUrls ?? sealStoredWebhookUrls;
+      // The environment the command loaded (`cli/environment`), read here
+      // rather than through `lib/env`, whose validation is the running site's.
+      const sealed = await seal(
+        db,
+        dialect,
+        deps.mainSecret ?? process.env.NEXTLY_SECRET
+      );
+      return sealed === 0
+        ? null
+        : `Sealed ${sealed} webhook ${plural(sealed, "address", "addresses")} with NEXTLY_SECRET; screens and logs now show only the start of each.`;
+    },
+  ];
 }
 
 /**

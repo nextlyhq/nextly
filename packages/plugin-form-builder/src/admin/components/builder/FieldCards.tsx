@@ -174,7 +174,8 @@ function FieldActions({
         ) : (
           <DropdownMenuItem
             onClick={onDelete}
-            className="gap-2 text-destructive focus:text-destructive"
+            variant="destructive"
+            className="gap-2"
           >
             <Lucide.Trash2 className="h-4 w-4" />
             Delete

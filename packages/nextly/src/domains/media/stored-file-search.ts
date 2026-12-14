@@ -36,6 +36,8 @@ export class StoredFileSearchReader extends BaseService {
             mimeType: media.mimeType,
             url: media.url,
             thumbnailUrl: media.thumbnailUrl,
+            thumbnail96Url: media.thumbnail96Url,
+            thumbnail320Url: media.thumbnail320Url,
             ...(sizes === undefined ? {} : { sizes: sql<unknown>`${sizes}` }),
           })
           .from(media)

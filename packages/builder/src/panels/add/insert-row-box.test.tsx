@@ -19,7 +19,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 
 import { EMPTY_SELECTION } from "../../canvas/selection";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { readChildWidth, type LayoutValues } from "../../styles/plain-layout";
 import { InsertPanel } from "./insert-panel";
 

@@ -8,7 +8,7 @@
 import { describe, expect, it } from "vitest";
 
 import { instantFor } from "../release-timezone";
-import { defaultScheduleWall } from "../schedule-publish";
+import { defaultScheduleWall } from "../schedule-dialog";
 import {
   SCHEDULE_QUICK_CHOICES,
   quickChoiceWall,

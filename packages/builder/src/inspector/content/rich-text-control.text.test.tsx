@@ -18,7 +18,7 @@ import { TEXT_FORMAT } from "@nextlyhq/blocks-engine";
 
 import type { ContentServices } from "./content-services";
 import { ONE_PARAGRAPH_DROPPED, RichTextField } from "./rich-text-control";
-import { typingRunNow } from "../../typing-run";
+import { typingRunNow } from "../../store/typing-run";
 
 afterEach(() => cleanup());
 

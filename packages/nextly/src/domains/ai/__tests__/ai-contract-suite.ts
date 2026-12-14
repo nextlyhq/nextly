@@ -14,6 +14,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import type { CollectionConfig } from "../../../collections/config/define-collection";
 import { NextlyError } from "../../../errors/nextly-error";
+import { capabilityProvider } from "../../../plugins/capabilities";
 import { definePlugin } from "../../../plugins/plugin-context";
 import {
   createTestNextly,
@@ -254,11 +255,27 @@ export function describeAIContract(dialect: TestDialect): void {
           recordAITasks([]);
         });
 
-        it("reports turned off for the whole boot, asks the provider nothing, and keeps every setting for the next start", async () => {
+        it("starts with the AI provider quiet, reports turned off for the whole boot, and keeps every setting for the next start", async () => {
           const ai = stubAI();
-          process.env[AI_LOCK_VARIABLE] = "off";
-          const locked = await boot(dialect, [ai.plugin]);
           const before = structuredClone(ai.settings);
+          process.env[AI_LOCK_VARIABLE] = "off";
+          // With the provider in the config, the site starts and the provider
+          // stays quiet: it is never asked anything.
+          const quiet = await boot(dialect, [ai.plugin]);
+          try {
+            expect(
+              await quiet.nextly.ai.status({ user: { id: ownerOf(quiet) } })
+            ).toMatchObject({ configured: false, reason: "turned-off" });
+            expect(ai.asked).toEqual([]);
+            // The provider did not start: nothing provides AI on this site,
+            // where the start with AI on below has it.
+            expect(capabilityProvider("ai")).toBeUndefined();
+          } finally {
+            await quiet.destroy();
+          }
+
+          // Without it, the site starts with AI turned off for the whole boot.
+          const locked = await boot(dialect, []);
           try {
             recordAITasks([ALT_TEXT]);
             const owner = ownerOf(locked);
@@ -289,6 +306,7 @@ export function describeAIContract(dialect: TestDialect): void {
             expect(
               await open.nextly.ai.status({ user: { id: ownerOf(open) } })
             ).toMatchObject({ configured: true });
+            expect(capabilityProvider("ai")).toBe("@test/ai");
           } finally {
             await open.destroy();
           }

@@ -38,10 +38,15 @@ export async function loadSiteStyle(
     readonly blocks?: Pick<BlockRegistryReader, "all">;
   }
 ): Promise<SiteStyleData> {
-  // The slug alone, never an access override: this is published, and its
-  // read keeps the posture of the reader it was handed.
+  // Read as the server, whoever the page is drawn for: this returns only the
+  // stored tokens, fonts, classes and breakpoints, which every published page
+  // compiles into the public CSS a signed-out visitor is served. Nothing else
+  // the Single's read permission guards (its version list, a version, a diff
+  // or the autosave) is read here. The trust stays inside this loader; a
+  // caller has no option to change it.
   const stored = await readStoredSiteStyle({
     nextly: args.nextly,
+    overrideAccess: true,
     ...(args.slug === undefined ? {} : { slug: args.slug }),
   });
   // The looks are taken after the read, not before it: a host's reader may

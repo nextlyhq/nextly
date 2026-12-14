@@ -42,9 +42,9 @@ import type {
   LinkTarget,
   LinkTargetQuery,
 } from "./content-controls";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { InspectorPanel } from "../inspector-panel";
-import { labelNotInName } from "../../label-in-name.fixture";
+import { labelNotInName } from "../../shared/label-in-name.fixture";
 import { commitLinkChanges } from "./link-control";
 
 beforeAll(() => {
@@ -527,6 +527,70 @@ describe("the link group", () => {
     fireEvent.change(search(), { target: { value: "example.com" } });
     fireEvent.keyDown(search(), { key: "Enter" });
     expect(written(editor)).toEqual({ link: "https://example.com" });
+  });
+});
+
+describe("the link's popup, which keeps what is typed however it closes", () => {
+  /** Open the list, and wait the tick after which it hears a press outside. */
+  async function openAndSettle(): Promise<void> {
+    fireEvent.click(trigger());
+    await act(() => new Promise(resolve => setTimeout(resolve, 0)));
+  }
+
+  /** The author types `text` into the search, focus in it. */
+  function typeAddress(text: string): void {
+    act(() => search().focus());
+    fireEvent.input(search(), { target: { value: text } });
+  }
+
+  it("writes an address typed and left by a click outside", async () => {
+    const editor = mount("acme/heading", {}, undefined);
+    await openAndSettle();
+    typeAddress("https://example.com/about");
+    act(() => {
+      fireEvent.pointerDown(document.body);
+    });
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(written(editor)).toEqual({ href: "https://example.com/about" });
+  });
+
+  it("writes a domain typed and left, as the address it offers", async () => {
+    const editor = mount("acme/heading", {}, undefined);
+    await openAndSettle();
+    typeAddress("example.com");
+    act(() => {
+      fireEvent.pointerDown(document.body);
+    });
+    expect(written(editor)).toEqual({ href: "https://example.com" });
+  });
+
+  it("writes nothing for words left in the search: a search, not an address", async () => {
+    const editor = mount(
+      "acme/heading",
+      {},
+      {
+        findLinkTargets: targetsService(),
+      }
+    );
+    await openAndSettle();
+    typeAddress("pricing");
+    act(() => {
+      fireEvent.pointerDown(document.body);
+    });
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(editor.apply).not.toHaveBeenCalled();
+  });
+
+  it("puts the address back on Escape while typing, and stays open", async () => {
+    const editor = mount("acme/heading", { href: "/pricing" }, undefined);
+    await openAndSettle();
+    expect((search() as HTMLInputElement).value).toBe("/pricing");
+    typeAddress("/pricing-2026");
+    fireEvent.keyDown(search(), { key: "Escape" });
+    expect((search() as HTMLInputElement).value).toBe("/pricing");
+    fireEvent.keyDown(search(), { key: "Escape" });
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(editor.apply).not.toHaveBeenCalled();
   });
 });
 

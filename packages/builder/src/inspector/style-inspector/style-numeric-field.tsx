@@ -25,7 +25,7 @@ import {
 import * as React from "react";
 
 import { useCanvasTokenMode } from "../../canvas/prefers-dark";
-import { UNIT_MENU_WORDS } from "../../editor-words";
+import { UNIT_MENU_WORDS } from "../../glossary/editor-words";
 import { VariableChoice } from "../../panels/design/variable-choice";
 import type { StyleControl } from "../../styles/style-controls";
 import {

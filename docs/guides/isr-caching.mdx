@@ -321,15 +321,16 @@ Nextly runs with Cache Components and Partial Prefetching on. An app made by
 config can't be changed safely: then the report prints the lines to add
 ([Installation](/docs/getting-started/installation#cache-components)). Three
 things keep its cached reads fresh; with only some of them, a page read right
-after a write can still show the previous version. A new blog has all three. An
+after a write can still show the previous version. A new project has all three. An
 app made by an earlier Nextly release, which turned Cache Components off, needs
 each of them.
 
 1. **Read through the app's own `"use cache"` function.** Once Cache Components
    is on, Next.js caches non-fetch reads with `"use cache"` and `cacheTag`, and
-   the directive works only in code Next.js compiles. A scaffolded blog keeps
-   that function in `src/nextly/cached-read.ts`. In a blog made by an earlier
-   release that file is a stub that registers nothing: replace it with this.
+   the directive works only in code Next.js compiles. A new project keeps that
+   function in `src/nextly/cached-read.ts`. In a project made from the removed
+   Blog template by an earlier release that file is a stub that registers
+   nothing: replace it with this.
    Where a copy of it made earlier has an expiry of
    `Math.max(revalidate * 2, 60)`, change the `60` to `300`: Next.js leaves an
    entry that expires within 5 minutes out of a static prerender, and a route

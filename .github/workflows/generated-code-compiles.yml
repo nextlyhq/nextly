@@ -253,7 +253,9 @@ jobs:
             esac
           }
 
-          NEXTLY_TELEMETRY_DISABLED=1 run nextly generate:types
+          # `--zod`: the Zod schemas are written only when asked for, and
+          # whether they compile here is half of what this job checks.
+          NEXTLY_TELEMETRY_DISABLED=1 run nextly generate:types --zod
 
           test ! -d src || { echo "generate:types created a src/ folder in an app without one"; exit 1; }
           schemas=$(find db -name '*.zod.ts' 2>/dev/null | wc -l | tr -d ' ')

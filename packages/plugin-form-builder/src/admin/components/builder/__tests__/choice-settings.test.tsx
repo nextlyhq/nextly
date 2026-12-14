@@ -11,7 +11,7 @@
  */
 import { TooltipProvider } from "@nextlyhq/ui";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   afterEach,
@@ -266,5 +266,296 @@ describe("a radio list's option descriptions", () => {
 
     await save(user);
     expect(saved()[0]).toStrictEqual({ ...PLAN, label: "Pricing" });
+  });
+});
+
+describe("a choice field's pictures, Other choice and layout", () => {
+  it("draws its choices with images, set under each choice, three to a row", async () => {
+    const { user, saved } = view([PLAN]);
+    await open(user, "Plan");
+    const pictures = screen.getByRole("radiogroup", { name: "Pictures" });
+    expect(
+      screen.getByRole("radio", { name: "None" }).getAttribute("aria-checked")
+    ).toBe("true");
+    expect(
+      screen.queryByRole("button", { name: "Add image to Pay by the hour" })
+    ).not.toBeInTheDocument();
+    await user.click(within(pictures).getByRole("radio", { name: "Images" }));
+    // Each choice offers its image where it is edited.
+    expect(
+      screen.getByRole("button", { name: "Add image to Pay by the hour" })
+    ).toBeInTheDocument();
+
+    await save(user);
+    // Images suggest three to a row, until the author lays them out otherwise.
+    expect(saved()[0]).toStrictEqual({
+      ...PLAN,
+      choicePictures: "images",
+      choiceLayout: "3-columns",
+    });
+  });
+
+  it("keeps a choice's image with it when the list is edited", async () => {
+    const pictured = {
+      ...PLAN,
+      choicePictures: "images",
+      options: [
+        { label: "Pay by the hour", value: "hourly", image: "m1" },
+        { label: "Fixed price", value: "fixed" },
+      ],
+    } as AnyFormField;
+    const { user, saved } = view([pictured]);
+    await open(user, "Plan");
+    await user.type(screen.getByDisplayValue("Fixed price"), "!");
+    await save(user);
+    expect((saved()[0] as { options: unknown[] }).options[0]).toStrictEqual({
+      label: "Pay by the hour",
+      value: "hourly",
+      image: "m1",
+    });
+  });
+
+  it("adds an Other choice with its own words, and takes it away", async () => {
+    const { user, saved } = view([PLAN]);
+    await open(user, "Plan");
+    await user.click(
+      screen.getByRole("button", { name: "Add “Other” choice" })
+    );
+    const label = screen.getByRole("textbox", { name: "Other choice's words" });
+    expect(label).toHaveAttribute("placeholder", "Other");
+    expect(
+      screen.getByRole("textbox", { name: "Other box's example text" })
+    ).toHaveAttribute("placeholder", "Please say");
+    await user.type(label, "Something else");
+
+    await save(user);
+    expect(saved()[0]).toStrictEqual({
+      ...PLAN,
+      otherChoice: { label: "Something else" },
+    });
+
+    await user.click(
+      screen.getByRole("button", { name: "Remove the Other choice" })
+    );
+    await save(user);
+    expect(saved()[0]).toStrictEqual(PLAN);
+  });
+
+  it("lays its choices out in columns or in a row, and back to a list", async () => {
+    const { user, saved } = view([PLAN]);
+    await open(user, "Plan");
+    const layout = screen.getByRole("radiogroup", { name: "Layout" });
+    for (const name of ["List", "2 columns", "3 columns", "Inline"]) {
+      expect(within(layout).getByRole("radio", { name })).toBeInTheDocument();
+    }
+    await user.click(within(layout).getByRole("radio", { name: "Inline" }));
+    await save(user);
+    expect(saved()[0]).toStrictEqual({ ...PLAN, choiceLayout: "inline" });
+
+    // A list is the default, stored as nothing.
+    await user.click(within(layout).getByRole("radio", { name: "List" }));
+    await save(user);
+    expect(saved()[0]).toStrictEqual(PLAN);
+  });
+
+  it("offers none of them on a one-choice dropdown", async () => {
+    const { user } = view([LOCATION]);
+    await open(user, "Location");
+    expect(screen.getByDisplayValue("North")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("radiogroup", { name: "Pictures" })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("radiogroup", { name: "Layout" })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Add “Other” choice" })
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe("a choice field's default, marked on its row", () => {
+  it("makes one choice of a dropdown the default, and saves it", async () => {
+    const { user, saved } = view([LOCATION]);
+    await open(user, "Location");
+    // One place sets it: the panel's own Default value is not drawn.
+    expect(screen.queryByText("Default value")).not.toBeInTheDocument();
+    await user.click(
+      screen.getByRole("radio", { name: "Make South the default" })
+    );
+    await save(user);
+    expect(saved()[0]).toMatchObject({ defaultValue: "south" });
+
+    await user.click(screen.getByRole("button", { name: "Clear default" }));
+    await save(user);
+    expect(saved()[0]).not.toHaveProperty("defaultValue");
+  });
+
+  it("ticks several defaults once the dropdown takes several, and keeps the first if it stops", async () => {
+    const { user, saved } = view([{ ...LOCATION, defaultValue: "north" }]);
+    await open(user, "Location");
+    await user.click(
+      screen.getByRole("checkbox", { name: "Allow several choices" })
+    );
+    // The one default carries over as the first of several.
+    expect(
+      screen.getByRole("checkbox", { name: "Make North a default" })
+    ).toBeChecked();
+    await user.click(
+      screen.getByRole("checkbox", { name: "Make South a default" })
+    );
+    await save(user);
+    expect(saved()[0]).toMatchObject({
+      allowMultiple: true,
+      defaultValue: ["north", "south"],
+    });
+
+    await user.click(
+      screen.getByRole("checkbox", { name: "Allow several choices" })
+    );
+    await save(user);
+    expect(saved()[0]).toMatchObject({ defaultValue: "north" });
+  });
+
+  it("marks a radio list's default on its row", async () => {
+    const { user, saved } = view([
+      { ...PLAN, defaultValue: "fixed" } as AnyFormField,
+    ]);
+    await open(user, "Plan");
+    expect(
+      screen.getByRole("radio", { name: "Make Fixed price the default" })
+    ).toBeChecked();
+    await user.click(
+      screen.getByRole("radio", { name: "Make Pay by the hour the default" })
+    );
+    await save(user);
+    expect(saved()[0]).toMatchObject({ defaultValue: "hourly" });
+  });
+});
+
+describe("a choice field's values", () => {
+  it("keeps them out of sight until Show values is on", async () => {
+    const { user } = view([LOCATION]);
+    await open(user, "Location");
+    // Must-be-found: the labels are drawn.
+    expect(screen.getByDisplayValue("North")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("north")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("switch", { name: "Show values" }));
+    expect(screen.getByDisplayValue("north")).toBeInTheDocument();
+  });
+});
+
+describe("a choice field's shuffle and number of picks", () => {
+  const DAYS: AnyFormField = {
+    ...LOCATION,
+    name: "days",
+    label: "Days",
+    allowMultiple: true,
+  } as AnyFormField;
+
+  it("shuffles a radio list's choices once switched on, and stops again", async () => {
+    const { user, saved } = view([PLAN]);
+    await open(user, "Plan");
+    const shuffle = screen.getByRole("checkbox", { name: /Shuffle choices/ });
+    await user.click(shuffle);
+    await save(user);
+    expect(saved()[0]).toMatchObject({ shuffleChoices: true });
+
+    await user.click(screen.getByRole("checkbox", { name: /Shuffle choices/ }));
+    await save(user);
+    expect(saved()[0]).not.toHaveProperty("shuffleChoices");
+  });
+
+  it("keeps a choice in place from its row, offered only while the choices shuffle", async () => {
+    const { user, saved } = view([PLAN]);
+    await open(user, "Plan");
+    // Must-be-found: the choices are drawn, with no box while unshuffled.
+    expect(screen.getByDisplayValue("Fixed price")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("checkbox", { name: /^Keep in place/ })
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("checkbox", { name: /Shuffle choices/ }));
+    await user.click(
+      screen.getByRole("checkbox", { name: "Keep in place: Fixed price" })
+    );
+    await save(user);
+    expect(saved()[0]).toMatchObject({
+      shuffleChoices: true,
+      options: [
+        { label: "Pay by the hour", value: "hourly" },
+        {
+          label: "Fixed price",
+          value: "fixed",
+          description: "One price for the whole job",
+          keepInPlace: true,
+        },
+      ],
+    });
+    expect((saved()[0] as { options: object[] }).options[0]).not.toHaveProperty(
+      "keepInPlace"
+    );
+
+    // Shuffle off: the box is gone, and the choice's place kept, unread,
+    // for when the choices shuffle again.
+    await user.click(screen.getByRole("checkbox", { name: /Shuffle choices/ }));
+    expect(
+      screen.queryByRole("checkbox", { name: /^Keep in place/ })
+    ).not.toBeInTheDocument();
+    await save(user);
+    expect(saved()[0]).not.toHaveProperty("shuffleChoices");
+    expect((saved()[0] as { options: object[] }).options[1]).toMatchObject({
+      keepInPlace: true,
+    });
+  });
+
+  it("saves the fewest and most picks a dropdown taking several asks for", async () => {
+    const { user, saved } = view([DAYS]);
+    await open(user, "Days");
+    await user.type(
+      screen.getByRole("spinbutton", { name: "Fewest picks" }),
+      "1"
+    );
+    await user.type(
+      screen.getByRole("spinbutton", { name: "Most picks" }),
+      "2"
+    );
+    await save(user);
+    expect(saved()[0]).toMatchObject({ choiceLimits: { min: 1, max: 2 } });
+
+    // Both cleared: no limits at all, stored as nothing.
+    await user.clear(screen.getByRole("spinbutton", { name: "Fewest picks" }));
+    await user.clear(screen.getByRole("spinbutton", { name: "Most picks" }));
+    await save(user);
+    expect(saved()[0]).not.toHaveProperty("choiceLimits");
+  });
+
+  it("says when the picks asked for can't be met", async () => {
+    const { user } = view([DAYS]);
+    await open(user, "Days");
+    await user.type(
+      screen.getByRole("spinbutton", { name: "Fewest picks" }),
+      "2"
+    );
+    await user.type(
+      screen.getByRole("spinbutton", { name: "Most picks" }),
+      "1"
+    );
+    expect(
+      screen.getByText("The most picks can't be fewer than the fewest.")
+    ).toBeInTheDocument();
+  });
+
+  it("offers no number of picks on a one-choice dropdown or a radio list", async () => {
+    const { user } = view([LOCATION, PLAN]);
+    await open(user, "Location");
+    // Must-be-found: its choices are drawn.
+    expect(screen.getByDisplayValue("North")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("spinbutton", { name: "Fewest picks" })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("checkbox", { name: /Shuffle choices/ })
+    ).not.toBeInTheDocument();
   });
 });

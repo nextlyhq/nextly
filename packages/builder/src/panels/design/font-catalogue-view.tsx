@@ -23,7 +23,7 @@ import {
 import { ArrowLeft, Search } from "lucide-react";
 import * as React from "react";
 
-import { EDITOR_WORDS } from "../../editor-words";
+import { EDITOR_WORDS } from "../../glossary/editor-words";
 import { BuilderPopoverContent } from "../../popups/builder-popover";
 import type { PreferenceStore } from "../../shell-state";
 

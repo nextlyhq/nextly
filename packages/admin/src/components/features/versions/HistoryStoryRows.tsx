@@ -20,16 +20,20 @@ import {
 import type { JSX } from "react";
 import { useState } from "react";
 
+import { Link } from "@admin/components/ui/link";
+import { buildRoute, ROUTES } from "@admin/constants/routes";
 import { cn } from "@admin/lib/utils";
 import type { VersionMeta, VersionScope } from "@admin/services/versionApi";
 
 import type { StoryEvent, StoryRemoval, StoryVersion } from "./history-story";
 import {
   eventActor,
+  eventRelease,
   eventSentence,
   removedCount,
   timeOfDay,
   versionActor,
+  type EventRelease,
   type PartsLabel,
   type StoryActor,
 } from "./history-story-text";
@@ -78,15 +82,57 @@ export function StoryNode({ shape }: { shape: StoryShape }): JSX.Element {
   );
 }
 
+/** A release's page, where its name may link to it. */
+function releaseHref(release: EventRelease | null): string | undefined {
+  return release?.link
+    ? // Encoded: the id comes from the record, and is part of a path here.
+      buildRoute(ROUTES.RELEASES_DETAIL, { id: encodeURIComponent(release.id) })
+    : undefined;
+}
+
+/** The line under a release's row saying who started its run. */
+function StartedBy({ release }: { release: EventRelease | null }) {
+  return release?.startedBy ? (
+    <span className="text-xs text-muted-foreground">{release.startedBy}</span>
+  ) : null;
+}
+
+/**
+ * Under a release's publish: who started its run, and the release's name as a
+ * link to it. Drawn just outside the row's button, as part of the row, since a
+ * link inside the button would be a control within a control.
+ */
+function ReleaseRunLine({ release }: { release: EventRelease | null }) {
+  const href = releaseHref(release);
+  if (!release || (!release.startedBy && href === undefined)) return null;
+  return (
+    <p className="col-start-2 -mt-1.5 px-2.5 pb-2 text-xs text-muted-foreground">
+      {release.startedBy}
+      {release.startedBy && href !== undefined ? " · " : null}
+      {href !== undefined ? (
+        <Link
+          href={href}
+          className="rounded-sm font-medium text-foreground underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          Release “{release.name}”
+        </Link>
+      ) : null}
+    </p>
+  );
+}
+
 /** The first line of a row: when, who, and the version number last. */
 function RowLead({
   at,
   actor,
   versionNo,
+  href,
 }: {
   at: string;
   actor: StoryActor;
   versionNo?: number | null;
+  /** Where the actor's name links, where the row is not itself a control. */
+  href?: string;
 }) {
   return (
     <span className="flex min-w-0 items-baseline gap-2">
@@ -98,7 +144,7 @@ function RowLead({
       >
         {timeOfDay(at)}
       </time>{" "}
-      <StoryActorName actor={actor} />{" "}
+      <StoryActorName actor={actor} href={href} />{" "}
       {typeof versionNo === "number" ? (
         <span className="ml-auto shrink-0 text-xs tabular-nums text-muted-foreground">
           {/* Shown as "v3", read as "Version 3": the short form fits the row,
@@ -134,7 +180,12 @@ function VersionTag({ version }: { version: VersionMeta }) {
 
 export interface VersionStoryRowProps {
   scope: VersionScope;
-  entry: Pick<StoryVersion, "version" | "parts" | "publish" | "folded">;
+  /**
+   * The row's version; `publishedBy` names a release that published it, and a
+   * save folded under a publish has none.
+   */
+  entry: Pick<StoryVersion, "version" | "parts" | "publish" | "folded"> &
+    Partial<Pick<StoryVersion, "publishedBy">>;
   /** The version this one is compared with, for its changed fields. */
   previous: (version: VersionMeta) => Predecessor;
   partsLabel: PartsLabel;
@@ -174,6 +225,9 @@ export function VersionStoryRow(props: VersionStoryRowProps): JSX.Element {
           <RenameButton versionNo={versionNo} onRename={onRename} />
         ) : null}
       </div>
+      <ReleaseRunLine
+        release={entry.publishedBy ? eventRelease(entry.publishedBy) : null}
+      />
       {entry.folded.length > 0 ? <FoldedSaves {...props} /> : null}
     </div>
   );
@@ -188,11 +242,17 @@ function VersionRowBody({
   summarised,
 }: VersionStoryRowProps) {
   const { version } = entry;
+  // A release's publish is the release's, not the author the write acted for.
+  const release = entry.publishedBy ? eventRelease(entry.publishedBy) : null;
   return (
     <>
       <RowLead
         at={version.createdAt}
-        actor={versionActor(version)}
+        actor={
+          release && entry.publishedBy
+            ? eventActor(entry.publishedBy)
+            : versionActor(version)
+        }
         versionNo={version.versionNo}
       />{" "}
       <VersionTag version={version} />{" "}
@@ -279,15 +339,21 @@ export function EventStoryRow({
   partsLabel: PartsLabel;
 }): JSX.Element {
   const { event } = entry;
+  const release = eventRelease(event);
   return (
     <div className="relative grid grid-cols-[20px_minmax(0,1fr)] gap-x-1">
       <StoryNode shape="event" />
       <div className="grid min-w-0 gap-0.5 px-2.5 py-2 text-[13px] leading-[18px]">
-        <RowLead at={event.occurredAt} actor={eventActor(event)} />
+        <RowLead
+          at={event.occurredAt}
+          actor={eventActor(event)}
+          href={releaseHref(release)}
+        />
         <span className="text-muted-foreground">
           {eventSentence(event, partsLabel)}
           {event.note ? ` · “${event.note}”` : ""}
         </span>
+        <StartedBy release={release} />
       </div>
     </div>
   );

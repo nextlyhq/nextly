@@ -11,7 +11,14 @@
  * with, or the group order the panel draws, fails here.
  */
 import { TooltipProvider } from "@nextlyhq/ui";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -38,6 +45,8 @@ type FixtureCollection = {
     order?: number;
   };
   workflow?: { slug: string; label: string } | null;
+  /** Marked as the server marks a collection removed from code. */
+  removedFromCode?: true;
 };
 type FixtureSingle = {
   id: string;
@@ -156,9 +165,13 @@ vi.mock("@admin/hooks/useSidebarContentLists", async () => {
     }),
   };
 });
-const scope = vi.hoisted(() => ({ reviews: false }));
+const scope = vi.hoisted(() => ({ reviews: false, pending: false }));
 vi.mock("@admin/hooks/queries/useWaitingForMe", () => ({
-  useWaitingScope: () => ({ data: { reviews: scope.reviews, stages: 0 } }),
+  // A pending scope answers nothing yet, as a read on its way does.
+  useWaitingScope: () =>
+    scope.pending
+      ? { data: undefined, isPending: true }
+      : { data: { reviews: scope.reviews, stages: 0 }, isPending: false },
 }));
 vi.mock("@admin/context/providers/BrandingProvider", () => ({
   useBranding: () => lists.branding,
@@ -281,6 +294,7 @@ beforeEach(() => {
   lists.collectionsComplete = true;
   lists.branding = {};
   scope.reviews = false;
+  scope.pending = false;
 });
 
 afterEach(cleanup);
@@ -294,6 +308,28 @@ describe("ContentPanel — Waiting for my review", () => {
     expect(
       within(contentNav()).getByRole("link", { name: "Waiting for my review" })
     ).toHaveAttribute("href", "/admin/content/waiting");
+  });
+
+  it("holds its headings back while the review scope is on its way, then draws the link above them in one go", () => {
+    // The headings first and the link a moment later moved every heading down
+    // by the link's height: the panel keeps its neutral rows until both are known.
+    scope.reviews = true;
+    scope.pending = true;
+    const { rerender } = renderPanel();
+
+    expect(outline()).toEqual([]);
+    expect(
+      within(contentNav()).getAllByTestId("panel-ghost-row").length
+    ).toBeGreaterThan(0);
+
+    scope.pending = false;
+    rerender(<Panel />);
+
+    expect(outline()[0]).toBe("Waiting for my review");
+    expect(heading("Collections")).toBeInTheDocument();
+    expect(
+      within(contentNav()).queryAllByTestId("panel-ghost-row")
+    ).toHaveLength(0);
   });
 
   it("draws no Waiting for my review where nothing can wait for the reader", () => {
@@ -686,5 +722,50 @@ describe("ContentPanel", () => {
     renderPanel();
 
     expect(outline()).toEqual(["Collections 2", "Authors", "Posts"]);
+  });
+});
+
+/**
+ * A collection removed from code is listed under Removed, last and folded.
+ * A reader on one of its pages would then find no link saying where they
+ * are, so arriving there opens Removed, as a press would, and a press folds
+ * it again there as on any heading.
+ */
+describe("ContentPanel — Removed, on one of its pages", () => {
+  const RETIRED_LIST = "/admin/collections/retired";
+
+  beforeEach(() => {
+    lists.collections = [
+      { id: "c1", name: "posts", label: "Posts" },
+      { id: "c9", name: "retired", label: "Retired", removedFromCode: true },
+    ];
+  });
+
+  const retiredLink = () =>
+    within(contentNav()).queryByRole("link", { name: /^Retired/ });
+
+  it("stays folded on any other page", () => {
+    renderPanel();
+    expect(heading("Removed")).toHaveAttribute("aria-expanded", "false");
+    expect(retiredLink()).toBeNull();
+  });
+
+  it("opens on arriving at one of its collections, showing where the reader is", async () => {
+    renderPanel({ isActive: href => href === RETIRED_LIST });
+    await waitFor(() =>
+      expect(heading("Removed")).toHaveAttribute("aria-expanded", "true")
+    );
+    expect(retiredLink()).not.toBeNull();
+  });
+
+  it("is folded again by a press there, and stays folded", async () => {
+    renderPanel({ isActive: href => href === RETIRED_LIST });
+    await waitFor(() =>
+      expect(heading("Removed")).toHaveAttribute("aria-expanded", "true")
+    );
+    fireEvent.click(heading("Removed"));
+    expect(heading("Removed")).toHaveAttribute("aria-expanded", "false");
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(heading("Removed")).toHaveAttribute("aria-expanded", "false");
   });
 });

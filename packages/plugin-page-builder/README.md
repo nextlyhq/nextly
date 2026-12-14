@@ -293,6 +293,61 @@ newer definition than this build registers is left exactly as found.
 Rendering lives in `@nextlyhq/blocks-react`, and the document model in
 `@nextlyhq/blocks-engine`. This package registers them rather than reimplementing them.
 
+## Where the editor's code lives
+
+The editor itself (the shell, canvas, inspector, panels, undo history and the op store)
+is [`@nextlyhq/builder`](../builder), which knows nothing of Nextly and is mounted by a
+host. This package is that host for Nextly.
+
+- **`src/admin/editor/` connects the builder to Nextly, and it is where Nextly specifics
+  live:** loading the document, save and publish, the plugin's own routes, permissions,
+  media, the session and locale, and the parts that exist only because of this plugin,
+  such as the Pages panel, Page settings, site code, header and footer editing and
+  templates. It fills the builder's shell slots and implements the host interfaces the
+  builder publishes, and it reaches the builder only through its published entries
+  (`@nextlyhq/builder`, `@nextlyhq/builder/shell`, `@nextlyhq/builder/ops`). The
+  builder's `exports` map refuses any deeper import.
+
+  The folder is grouped by area. `BlocksEditor.tsx`, `PageBuilderView.tsx` and
+  `editor-view.ts` stay at its top and assemble the screen from the areas:
+  - `mount/`: start-up, mounting the editor, the stored document, its commit to the
+    entry form, and the builder's address.
+  - `top-bar/`: the top bar: the page title switcher, undo and redo, search, Preview
+    and the ⋯ menu.
+  - `canvas/`: what the canvas draws with: its page context and render inputs, the
+    light and dark preview, the site's canvas route and the canvas's empty states.
+  - `conditions/`: visibility conditions and "Preview as visitor".
+  - `templates/`: a collection template's preview strip and the entry it previews.
+  - `inspector/`: the inspector and the services its Content tab is handed.
+  - `components/`: a component's own view, making a setting of it, and what the
+    library's writes name.
+  - `panels/`: the left panels: the Pages panel and the Add panel's sources.
+  - `design/`: the Design panel and the site style's studios and writers.
+  - `header-footer/`: header and footer editing, in place and on a set's own screen.
+  - `page-settings/`: Page settings and the right panel's page settings.
+  - `site-settings/`: Site settings: the homepage, site code, the CSS prefix and
+    breakpoints.
+  - `page-checks/`: Page checks and the page data meter.
+  - `shared/`: small helpers more than one area uses.
+
+- **The rest of `src/admin/`** holds the plugin's other admin screens, such as the
+  overview, fonts, new page and the bindings report, and most of the clients for the
+  plugin's routes (`*-client.ts`).
+- **`src/` outside `admin/`** holds the server side: the routes (`*-route.ts`), the
+  contracts the admin and the routes share (`*-contract.ts`), and the plugin definition.
+
+**Generic editor parts go in the builder.** Before adding a file to `src/admin/editor/`,
+ask whether it needs Nextly, the plugin's routes, permissions, the document's save or
+publish, or the plugin SDK. If it does, it belongs here. If it needs none of them, it is
+a generic editor part: write it in `@nextlyhq/builder` and hand it what it needs as a
+prop, a slot or a host interface. The builder's layering test
+(`packages/builder/src/layering.test.ts`) checks imports, not placement: it fails a
+builder file that imports `nextly`, the plugin, `react-hook-form`, the SDK root or
+`@nextlyhq/plugin-sdk/client`. It admits one Nextly import, `@nextlyhq/plugin-sdk/admin`,
+so a builder part reaching for the admin facade passes the test, and keeping it out is
+left to review. See the builder README's
+[where editor code goes](../builder#this-package-or-the-plugin-where-editor-code-goes).
+
 ## Environment note
 
 Two steps require a real terminal (not a headless CI sandbox): applying the plugin's DB

@@ -43,7 +43,7 @@ import {
   type RefObject,
 } from "react";
 
-import { ManageSetsContext } from "./editor/manage-sets";
+import { ManageSetsContext } from "./editor/header-footer/manage-sets";
 import {
   OWN_HEADER_VALUE,
   SITE_DEFAULT_VALUE,
@@ -328,8 +328,11 @@ export function PictureMenuPopover({
       <BuilderPopoverContent
         align="start"
         // As wide as the trigger, and never narrower than a name and its
-        // note read comfortably.
-        className="w-[var(--radix-popover-trigger-width)] min-w-64 p-0"
+        // note read comfortably. Its own token scope for the builder tokens
+        // its rows and tiles read: in the editor the shell's overlay host
+        // gives one too, but the same menu opens in the content editor's
+        // form, where nothing does.
+        className="nx-builder-tokens w-[var(--radix-popover-trigger-width)] min-w-64 p-0"
         onOpenAutoFocus={event => {
           // Into the list, so the arrow keys move through it at once: the
           // search field when there is one, else the list's own root.

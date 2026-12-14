@@ -56,6 +56,11 @@ type Props = {
   definingLabel?: string;
   /** Whether Width is offered; the surface decides. */
   width?: boolean;
+  /**
+   * Whether Default value is drawn; false where the type's defining settings
+   * set the default themselves.
+   */
+  defaultValue?: boolean;
   /** Drawn after the common settings: the type's and the surface's own. */
   children?: ReactNode;
 };
@@ -113,6 +118,7 @@ export function GeneralTab({
   defining,
   definingLabel,
   width = true,
+  defaultValue = true,
   children,
 }: Props): JSX.Element {
   const set = <K extends keyof BuilderField>(key: K, value: BuilderField[K]) =>
@@ -179,20 +185,22 @@ export function GeneralTab({
         />
       )}
 
-      <DefaultValueField
-        field={field}
-        readOnly={readOnly}
-        help={words.defaultValueHelp}
-        onChange={v => {
-          if (v === null) {
-            const { defaultValue: _drop, ...rest } = field;
-            void _drop;
-            onChange(rest);
-          } else {
-            set("defaultValue", v);
-          }
-        }}
-      />
+      {defaultValue && (
+        <DefaultValueField
+          field={field}
+          readOnly={readOnly}
+          help={words.defaultValueHelp}
+          onChange={v => {
+            if (v === null) {
+              const { defaultValue: _drop, ...rest } = field;
+              void _drop;
+              onChange(rest);
+            } else {
+              set("defaultValue", v);
+            }
+          }}
+        />
+      )}
 
       {children}
     </div>

@@ -10,10 +10,11 @@ import * as Icons from "@admin/components/icons";
 import { BulkDeleteDialog } from "@admin/components/shared/bulk-action-dialogs";
 import { toast } from "@admin/components/ui";
 import { Link } from "@admin/components/ui/link";
-import type {
-  DataTableSelection,
-  NextlyColumn,
-  RowAction,
+import {
+  type DataTableSelection,
+  type NextlyColumn,
+  type RowAction,
+  rowActionsName,
 } from "@admin/components/ui/table/data-table";
 import {
   ListView,
@@ -495,6 +496,7 @@ export default function FieldGroupTable(): JSX.Element {
         primaryColumn="label"
         selection={selection}
         rowActions={rowActions}
+        rowActionsLabel={fieldGroup => rowActionsName(fieldGroup.label)}
         // Storage identifier, not copy: this addresses the registry the API serves.
         registryKey="components"
         ariaLabel="Field Groups table"

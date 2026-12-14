@@ -4,7 +4,7 @@
  * over it. None of these exist in core; they stand in for the operations
  * that will, with the same shapes an operation declares.
  */
-import { Client } from "@modelcontextprotocol/client";
+import { Client, type ClientCapabilities } from "@modelcontextprotocol/client";
 import { InMemoryTransport, Server } from "@modelcontextprotocol/server";
 import { NextlyError, type PublicData } from "nextly/errors";
 import { z } from "zod";
@@ -12,6 +12,7 @@ import { z } from "zod";
 import type {
   AgentOperation,
   DescribedSchema,
+  Door,
   OperationEffects,
   OperationOutcome,
   OperationSource,
@@ -165,6 +166,17 @@ interface FixtureOptions {
   readonly raise?: AgentOperation["raise"];
 }
 
+/**
+ * The doors a fixture operation runs on unless it says otherwise: every door
+ * an agent server builds tools for, so one operation can be judged on each.
+ */
+const AGENT_DOORS: AgentOperation["doors"] = [
+  "chat",
+  "local",
+  "site",
+  "deploy",
+];
+
 /** A simple operation that takes `{ id }` and answers `{ id, done }`. */
 function simpleOperation(options: FixtureOptions): AgentOperation {
   return {
@@ -175,7 +187,7 @@ function simpleOperation(options: FixtureOptions): AgentOperation {
     output: z.object({ id: z.string(), done: z.boolean() }).strict(),
     level: options.level,
     effects: { ...NONE, ...options.effects },
-    doors: options.doors ?? ["chat", "local"],
+    doors: options.doors ?? AGENT_DOORS,
     chatExposed: options.chatExposed ?? true,
     ...(options.toolNameAliases
       ? { toolNameAliases: options.toolNameAliases }
@@ -193,7 +205,7 @@ export const FIND_ENTRIES: AgentOperation = {
   output: FIND_OUTPUT,
   level: "read",
   effects: { ...NONE, idempotent: true },
-  doors: ["chat", "local"],
+  doors: AGENT_DOORS,
   chatExposed: true,
 };
 
@@ -206,7 +218,7 @@ export const GET_ENTRY: AgentOperation = {
   output: ENTRY,
   level: "read",
   effects: { ...NONE, idempotent: true },
-  doors: ["chat", "local"],
+  doors: AGENT_DOORS,
   chatExposed: true,
 };
 
@@ -246,6 +258,14 @@ export const KIND_OPERATIONS: Readonly<Record<string, AgentOperation>> = {
     level: "read",
     effects: { spendsAi: true },
   }),
+  // A change some inputs raise to critical (a published entry, say): such a
+  // run waits for the approval page, so the tool is judged as critical.
+  update_published: simpleOperation({
+    id: "published.update",
+    level: "change",
+    effects: { idempotent: true },
+    raise: [{ level: "critical" }],
+  }),
   run_webhook: simpleOperation({
     id: "webhooks.run",
     level: "critical",
@@ -267,7 +287,7 @@ export const LIST_TAGS: AgentOperation = {
   output: z.array(z.string()),
   level: "read",
   effects: { ...NONE, idempotent: true },
-  doors: ["chat", "local"],
+  doors: AGENT_DOORS,
   chatExposed: true,
 };
 
@@ -422,13 +442,14 @@ export function fixtureSource(
   };
 }
 
-/** The fixture chat door's tools. */
+/** The fixture tools of `door`, the chat door unless another is named. */
 export function fixtureToolSet(
-  runOptions: FixtureRunOptions = {}
+  runOptions: FixtureRunOptions = {},
+  door: Door = "chat"
 ): ToolSet<FixtureCaller> {
   return toolSetWithTable(
     fixtureSource(FIXTURE_OPERATIONS, runOptions),
-    { door: "chat" },
+    { door },
     FIXTURE_TABLE
   );
 }
@@ -454,16 +475,27 @@ export interface LoggedLine {
   readonly context: Record<string, unknown>;
 }
 
+/** What the fixture client says it can do, and what it does when the server asks it something. */
+export interface FixtureClientOptions {
+  /** The capabilities the client declares when it connects. */
+  readonly capabilities?: ClientCapabilities;
+  /** Called with the client before it connects, to answer the server's requests. */
+  readonly prepare?: (client: Client) => void;
+}
+
 /**
  * An SDK client connected over an in-memory transport to a server that
  * serves `toolSet` for one caller. The caller defaults to one fixture person
- * allowed every tool.
+ * allowed every tool. The server is returned too, for a test that has it
+ * ask the client something directly.
  */
 export async function connectedClient(
   toolSet: ToolSet<FixtureCaller>,
-  binding: Partial<ToolBinding<FixtureCaller>> = {}
+  binding: Partial<ToolBinding<FixtureCaller>> = {},
+  clientOptions: FixtureClientOptions = {}
 ): Promise<{
   client: Client;
+  server: Server;
   logged: LoggedLine[];
   close: () => Promise<void>;
 }> {
@@ -481,10 +513,15 @@ export async function connectedClient(
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
-  const client = new Client({ name: "fixture-client", version: "0.0.0" });
+  const client = new Client(
+    { name: "fixture-client", version: "0.0.0" },
+    { capabilities: clientOptions.capabilities ?? {} }
+  );
+  clientOptions.prepare?.(client);
   await client.connect(clientTransport);
   return {
     client,
+    server,
     logged,
     close: async () => {
       await client.close();
