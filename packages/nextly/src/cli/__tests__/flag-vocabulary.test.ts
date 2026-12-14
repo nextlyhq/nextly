@@ -195,9 +195,11 @@ const PREVIEWS = [
 const READS = [
   "codemods",
   "codemods run",
+  "commands",
   "events",
   "events report",
   "generate:schema",
+  "info",
   "media",
   "migrate:check",
   "migrate:status",
