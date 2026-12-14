@@ -8,12 +8,9 @@
  * log, activity row or table holds one after a provider echoes it, and no
  * export or backup carries the keys table.
  *
- * SEALING: these cases seal with core's `ctx.security.sealed` when the
- * running Nextly has it, and otherwise with the test stand-in
- * (`test-support/stand-in-sealing.ts`), which keeps the same promises. Each
- * case's first assertion names the sealing it ran on. The two cases that change
- * `NEXTLY_SECRET` after the start ("no secret", "a changed secret") need
- * core's sealing to read the secret at each call, as the stand-in does.
+ * Keys are sealed by core's own sealing, `ctx.security.sealed`, which reads
+ * `NEXTLY_SECRET` at each call: the cases that unset or change it after the
+ * start see core's answer to that.
  */
 import {
   definePlugin,
@@ -37,13 +34,11 @@ import { resolveOptions, type AIOptions } from "../options";
 import { aiPlugin } from "../plugin";
 import { directRunner } from "../provider";
 import {
-  withSealing,
-  type SealingInUse,
-} from "../test-support/stand-in-sealing";
-import {
   startFailingModelServer,
   startStubModelServer,
 } from "../test-support/stub-model-server";
+
+import { keys } from "../schema/tables";
 
 import { sealedValuesOf } from "./sealing";
 import { createKeyStore } from "./store";
@@ -51,6 +46,8 @@ import { createKeyStore } from "./store";
 const SLOW = 180_000;
 const SAVED_KEY = "sk-saved-here-7d41c9e2b8a05f3a";
 const SERVER_KEY = "sk-on-the-server-0b9e66d1c3f2a817";
+const FIRST_SECRET = "the-first-site-secret-0123456789abcdef0123";
+const OTHER_SECRET = "another-site-secret-entirely-abcdef0123456789";
 const PREFIX = ["plugins", "@nextlyhq", "plugin-ai"];
 const TASK = { owner: "@test/media", name: "alt-text" };
 const trusted = { overrideAccess: true } as const;
@@ -98,12 +95,11 @@ function stubOptions(
   };
 }
 
-/** A started site with the package, its started context and its sealing. */
+/** A started site with the package, and its started context. */
 interface Site {
   site: TestNextly;
   definition: PluginDefinition;
   ctx: PluginContext;
-  sealing: SealingInUse;
   /** A full-access API key of the site's super admin, and the admin's id. */
   bearer: string;
   ownerId: string;
@@ -122,14 +118,18 @@ async function start(dialect: TestDialect, options: AIOptions): Promise<Site> {
   // The direct runner stands in for the run pipeline the package doesn't
   // have yet, so a run reaches the provider with the key settled for it.
   const definition = aiPlugin(options, directRunner);
-  let started: { ctx: PluginContext; sealing: SealingInUse } | undefined;
+  let started: { ctx: PluginContext } | undefined;
   const site = await createTestNextly({
     ...(dialect === "sqlite" ? {} : { dialect }),
     plugins: [
       mediaTasks(),
-      withSealing(definition, (ctx, sealing) => {
-        started = { ctx, sealing };
-      }),
+      {
+        ...definition,
+        init: async (ctx: PluginContext) => {
+          await definition.init?.(ctx);
+          started = { ctx };
+        },
+      },
     ],
     seedPublic: true,
   });
@@ -242,14 +242,14 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
       const server = await startStubModelServer({ alt: "A red bicycle." });
       try {
         vi.stubEnv("AI_STUB_KEY", undefined);
-        const { site, bearer, sealing } = await start(
+        const { site, bearer } = await start(
           dialect,
           stubOptions(server.baseURL)
         );
         const saved = await call("PUT", ["keys", "stub"], bearer, {
           key: SAVED_KEY,
         });
-        expect(saved.status, `${sealing}: ${saved.text}`).toBe(200);
+        expect(saved.status, saved.text).toBe(200);
         expect(saved.text).not.toContain(SAVED_KEY);
         expect(saved.json).toMatchObject({
           item: { provider: "stub", source: "stored", lastFour: "5f3a" },
@@ -302,15 +302,16 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
   it(
     "refuses to save a key when the site has no secret, naming NEXTLY_SECRET",
     async () => {
-      const { site, bearer, sealing } = await start(
+      // A site run without a secret, as development allows.
+      vi.stubEnv("NEXTLY_SECRET", "");
+      const { site, bearer } = await start(
         dialect,
         stubOptions("http://localhost:9/v1")
       );
-      vi.stubEnv("NEXTLY_SECRET", undefined);
       const refused = await call("PUT", ["keys", "stub"], bearer, {
         key: SAVED_KEY,
       });
-      expect(refused.status, sealing).toBeGreaterThanOrEqual(400);
+      expect(refused.status, refused.text).toBeGreaterThanOrEqual(400);
       expect(refused.text).toContain("NEXTLY_SECRET");
       expect(refused.text).not.toContain(SAVED_KEY);
       expect(await site.adapter.executeQuery("SELECT * FROM ai__keys")).toEqual(
@@ -321,20 +322,49 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
     SLOW
   );
 
+  /**
+   * A key saved and sealed on a site run with `FIRST_SECRET`, as its row
+   * holds it, for a second start that holds the same row under another
+   * secret: what a changed `NEXTLY_SECRET`, or a database moved to another
+   * machine, leaves.
+   */
+  async function rowSealedUnder(dialect: TestDialect) {
+    vi.stubEnv("NEXTLY_SECRET", FIRST_SECRET);
+    const first = await start(dialect, stubOptions("http://localhost:9/v1"));
+    const saved = await call("PUT", ["keys", "stub"], first.bearer, {
+      key: SAVED_KEY,
+    });
+    expect(saved.status, saved.text).toBe(200);
+    const [row] = await first.ctx.db.select(keys).all();
+    await first.site.destroy();
+    current = undefined;
+    if (row === undefined) throw new Error("the key wasn't saved");
+    return row;
+  }
+
+  /** The saved row as another start inserts it, under its own id. */
+  function copyOf(row: Awaited<ReturnType<typeof rowSealedUnder>>) {
+    return {
+      provider: row.provider,
+      sealedKey: row.sealedKey,
+      lastFour: row.lastFour,
+      setBy: null,
+      setAt: row.setAt,
+    };
+  }
+
   it(
     "says a saved key can't be read once the site's secret changes, asks for it again, and refuses its runs",
     async () => {
       vi.stubEnv("AI_STUB_KEY", undefined);
-      const { site, bearer, sealing } = await start(
+      const row = await rowSealedUnder(dialect);
+
+      vi.stubEnv("NEXTLY_SECRET", OTHER_SECRET);
+      const { site, bearer, ctx } = await start(
         dialect,
         stubOptions("http://localhost:9/v1")
       );
-      const saved = await call("PUT", ["keys", "stub"], bearer, {
-        key: SAVED_KEY,
-      });
-      expect(saved.status, `${sealing}: ${saved.text}`).toBe(200);
-
-      vi.stubEnv("NEXTLY_SECRET", "another-secret-entirely-0123456789abcdef");
+      await ctx.db.insert(keys, copyOf(row));
       const status = await call("GET", ["settings"], bearer);
       expect(status.json).toMatchObject({
         providers: [
@@ -363,17 +393,49 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
   );
 
   it(
+    "opens a key sealed under the previous secret, and seals it again under the current one",
+    async () => {
+      const server = await startStubModelServer({ alt: "A red bicycle." });
+      try {
+        vi.stubEnv("AI_STUB_KEY", undefined);
+        const row = await rowSealedUnder(dialect);
+
+        vi.stubEnv("NEXTLY_SECRET", OTHER_SECRET);
+        vi.stubEnv("NEXTLY_SECRET_PREVIOUS", FIRST_SECRET);
+        const { site, ctx } = await start(dialect, stubOptions(server.baseURL));
+        await ctx.db.insert(keys, copyOf(row));
+        await runAltText(site);
+        expect(server.requests.map(r => r.authorization)).toEqual([
+          `Bearer ${SAVED_KEY}`,
+        ]);
+        const [resealed] = await ctx.db.select(keys).all();
+        expect(resealed?.sealedKey).not.toBe(row.sealedKey);
+        expect(resealed?.sealedKey).not.toContain(SAVED_KEY);
+
+        // Sealed again under the current secret: it opens as current.
+        expect(
+          ctx.security.sealed.open(resealed?.sealedKey ?? "", [
+            "ai__keys",
+            "stub",
+          ])
+        ).toMatchObject({ readable: true, stale: false });
+      } finally {
+        await server.close();
+      }
+    },
+    SLOW
+  );
+
+  it(
     "records adding, replacing and removing a key in the activity log: who and when, never the key",
     async () => {
-      const { site, bearer, ownerId, sealing } = await start(
+      const { site, bearer, ownerId } = await start(
         dialect,
         stubOptions("http://localhost:9/v1")
       );
       const replacement = "sk-the-replacement-key-44c0e1";
       expect(
-        (await call("PUT", ["keys", "stub"], bearer, { key: SAVED_KEY }))
-          .status,
-        sealing
+        (await call("PUT", ["keys", "stub"], bearer, { key: SAVED_KEY })).status
       ).toBe(200);
       expect(
         (await call("PUT", ["keys", "stub"], bearer, { key: replacement }))
@@ -456,7 +518,7 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
     "answers no route and no status with a key, read as a super admin",
     async () => {
       vi.stubEnv("OPENAI_API_KEY", SERVER_KEY);
-      const { site, bearer, definition, sealing } = await start(dialect, {
+      const { site, bearer, definition } = await start(dialect, {
         providers: [
           {
             kind: "openai-compatible",
@@ -474,9 +536,7 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
       // A saved key and a server key are both in place while every route
       // answers.
       expect(
-        (await call("PUT", ["keys", "stub"], bearer, { key: SAVED_KEY }))
-          .status,
-        sealing
+        (await call("PUT", ["keys", "stub"], bearer, { key: SAVED_KEY })).status
       ).toBe(200);
 
       // Every route the package has, its parameters and bodies filled in: a
@@ -559,14 +619,13 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
       vi.spyOn(process.stderr, "write").mockImplementation(write);
       try {
         vi.stubEnv("AI_STUB_KEY", undefined);
-        const { site, bearer, ctx, sealing } = await start(
+        const { site, bearer, ctx } = await start(
           dialect,
           stubOptions(failing.baseURL)
         );
         expect(
           (await call("PUT", ["keys", "stub"], bearer, { key: SAVED_KEY }))
-            .status,
-          sealing
+            .status
         ).toBe(200);
 
         // Nextly's logger, which the package and core both log through, is
@@ -606,14 +665,12 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
   it(
     "leaves the keys table out of every export and backup",
     async () => {
-      const { site, bearer, sealing } = await start(
+      const { site, bearer } = await start(
         dialect,
         stubOptions("http://localhost:9/v1")
       );
       expect(
-        (await call("PUT", ["keys", "stub"], bearer, { key: SAVED_KEY }))
-          .status,
-        sealing
+        (await call("PUT", ["keys", "stub"], bearer, { key: SAVED_KEY })).status
       ).toBe(200);
       const [row] = await site.adapter.executeQuery<{ sealed_key: string }>(
         "SELECT sealed_key FROM ai__keys"

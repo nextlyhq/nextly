@@ -326,11 +326,13 @@ describe("saving a key", () => {
     expect(sealing.seal).not.toHaveBeenCalled();
   });
 
-  it("writes nothing when sealing refuses (the site has no secret)", async () => {
+  it("writes nothing when the site has no secret, and names the setting", async () => {
     const sealing = fakeSealing();
+    // Core's refusal names the setting in its log only.
     sealing.seal.mockImplementation(() => {
-      throw NextlyError.serviceUnavailable({
-        publicMessage: "Set NEXTLY_SECRET to save secrets.",
+      throw NextlyError.configuration({
+        logMessage: "NEXTLY_SECRET is not set.",
+        logContext: { reason: "sealed-value-no-secret" },
       });
     });
     const { store, calls, written } = storeOver({
@@ -338,6 +340,35 @@ describe("saving a key", () => {
       sealing,
       environment: {},
     });
+    const refused = await store
+      .save({
+        provider: "openai",
+        key: SAVED_KEY,
+        actorUserId: null,
+        via: "api",
+      })
+      .then(
+        () => undefined,
+        (error: unknown) => error
+      );
+    expect(NextlyError.is(refused) ? refused.publicMessage : refused).toContain(
+      "NEXTLY_SECRET"
+    );
+    expect(
+      NextlyError.is(refused) ? refused.logContext : refused
+    ).toMatchObject({
+      reason: "ai-key-no-secret",
+    });
+    expect(calls).toEqual({ inserted: 0, updated: 0, deleted: 0 });
+    expect(written).toEqual([]);
+  });
+
+  it("passes any other refusal from sealing on as it is, writing nothing", async () => {
+    const sealing = fakeSealing();
+    sealing.seal.mockImplementation(() => {
+      throw NextlyError.invalidInput({ message: "Not well-formed text." });
+    });
+    const { store, calls } = storeOver({ rows: [], sealing, environment: {} });
     await expect(
       store.save({
         provider: "openai",
@@ -345,11 +376,8 @@ describe("saving a key", () => {
         actorUserId: null,
         via: "api",
       })
-    ).rejects.toMatchObject({
-      publicMessage: "Set NEXTLY_SECRET to save secrets.",
-    });
+    ).rejects.toMatchObject({ publicMessage: "Not well-formed text." });
     expect(calls).toEqual({ inserted: 0, updated: 0, deleted: 0 });
-    expect(written).toEqual([]);
   });
 
   it("is refused for a provider the site doesn't configure", async () => {

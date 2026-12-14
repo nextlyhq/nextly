@@ -138,6 +138,35 @@ function refused(
   });
 }
 
+/**
+ * `key` sealed for its provider's row. Core refuses to seal without the
+ * site's secret, naming it only in its log; the owner saving a key is told
+ * which setting is missing, since a setting's name is no secret.
+ */
+function sealedFor(
+  sealed: SealedValues,
+  key: string,
+  providerId: string
+): string {
+  try {
+    return sealed.seal(key, keyPath(providerId));
+  } catch (error) {
+    if (
+      NextlyError.is(error) &&
+      error.logContext?.["reason"] === "sealed-value-no-secret"
+    ) {
+      throw new NextlyError({
+        code: "CONFIGURATION_ERROR",
+        publicMessage:
+          "Keys can't be saved here until the site has a secret: set NEXTLY_SECRET (at least 32 characters) where the site runs, or keep the key on the server.",
+        logContext: { reason: "ai-key-no-secret", provider: providerId },
+        cause: error,
+      });
+    }
+    throw error;
+  }
+}
+
 /** Where the key in use comes from: the server's first, then a saved one. */
 function sourceOf(
   serverPresent: boolean,
@@ -334,9 +363,9 @@ export function createKeyStore(
           { provider: provider.id }
         );
       }
-      // Refuses, naming NEXTLY_SECRET, when the site has no secret: nothing
-      // is written until the key is sealed.
-      const sealedKey = deps.sealed().seal(parsed.data, keyPath(provider.id));
+      // Sealed before anything is written: refused, naming NEXTLY_SECRET,
+      // when the site has no secret.
+      const sealedKey = sealedFor(deps.sealed(), parsed.data, provider.id);
       const values = {
         sealedKey,
         lastFour: lastFourOf(parsed.data),
