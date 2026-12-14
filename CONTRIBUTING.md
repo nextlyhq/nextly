@@ -45,7 +45,7 @@ We don't yet have a formal RFC process; significant proposals are discussed in G
   23.x and 25.x lines are excluded rather than merely untested, and Node 20 is
   not supported. That range is what the PUBLISHED packages support; 24.24.0 is
   what contributors and CI run, and the two move independently.
-- pnpm 12.5.1, pinned as `packageManager` in `package.json`. Do not install a
+- pnpm 12.29.0, pinned as `packageManager` in `package.json`. Do not install a
   pnpm yourself: `corepack enable` once, and every `pnpm` in the repo resolves
   to the pinned version. pnpm 10+ also self-corrects to it. Settings live in
   `pnpm-workspace.yaml`, since pnpm reads only auth and registry settings from

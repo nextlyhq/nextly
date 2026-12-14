@@ -43,10 +43,13 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../../plugins/test-nextly";
+import { consoleLogger } from "../../../../shared/types";
 import { LocalStorageAdapter } from "../../../../storage/adapters/local-adapter";
 import { getMediaStorage } from "../../../../storage/storage";
 import { getActiveExtensionSchema } from "../../../schema/extension/active-schema";
+import { AI_ACCESS_META_KEY } from "../../../command-door/ai-access-level";
 import { contentHashOf } from "../../../media/hash-backfill/content-hash";
+import { MetaService } from "../../../meta/services/meta-service";
 import { VersionsRepository } from "../../../versions/versions-repository";
 import { findSeededSecrets } from "../../secrets/scan";
 import { mediaFilePath } from "../format";
@@ -798,6 +801,40 @@ describeEachDialect("a site written as one .nextly file", dialect => {
       expect(
         settings.tables.nextly_plugin_settings?.map(row => row.key)
       ).toEqual(["greeting"]);
+    }
+  });
+
+  it("never writes the site's AI access level, which stays with the site it was set on", async () => {
+    const meta = new MetaService(site.t.adapter, consoleLogger);
+    const mark = `ai-access-change-${randomUUID()}`;
+    await meta.set(AI_ACCESS_META_KEY, {
+      changeId: mark,
+      level: "full",
+      changedAt: new Date().toISOString(),
+      changedBy: null,
+      via: "settings",
+    });
+    try {
+      const seeds = [{ label: "aiAccessLevel", value: mark }];
+      // The control: the database holds it, and the scan sees it there.
+      const stored = await site.t.adapter.select("nextly_meta", {});
+      expect(
+        findSeededSecrets(
+          [{ where: "nextly_meta", content: JSON.stringify(stored) }],
+          seeds
+        ).map(found => found.label)
+      ).toContain("aiAccessLevel");
+      const read = await archiveOf(site, { history: true, mediaFiles: false });
+      const parts = (await tarFiles(read.bytes)).map(file => ({
+        where: file.name,
+        content: file.body,
+      }));
+      expect(findSeededSecrets(parts, seeds)).toEqual([]);
+      expect(
+        parts.filter(part => String(part.content).includes(AI_ACCESS_META_KEY))
+      ).toEqual([]);
+    } finally {
+      await meta.delete(AI_ACCESS_META_KEY);
     }
   });
 

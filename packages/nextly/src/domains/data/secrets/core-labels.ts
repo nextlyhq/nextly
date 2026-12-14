@@ -299,7 +299,7 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
       decidedBy: "key",
       labelFor: key => (isSecretMetaKey(key) ? "secret" : undefined),
     },
-    why: "the site's own markers and settings that never move, such as its environment's stamp and the catch-all address a staging site sends email to, beside the setup token, the setup claim, the audit digest key and each plugin's digest key, which are secrets",
+    why: "the site's own markers and settings that never move, such as its environment's stamp, the catch-all address a staging site sends email to and its AI access level, beside the setup token, the setup claim, the audit digest key and each plugin's digest key, which are secrets",
   },
   nextly_field_group_lock: RUNTIME("a migration's lock row"),
   nextly_schema_lock: RUNTIME("the schema change lock row"),

@@ -138,6 +138,7 @@ jobs:
             plugin-page-builder
             plugin-seo
             plugin-sdk
+            plugin-ai
             create-nextly-app
             eslint-config
             eslint-plugin

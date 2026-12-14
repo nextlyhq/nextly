@@ -71,6 +71,9 @@
     // apps/playground/next.config.ts sets when that setting is off.
     "apps/playground/src/nextly/cached-read.ts",
     "apps/playground/src/nextly/cached-read.cache-components-off.ts",
+    // Loaded by its path by `nextly migrate:create --plugin`, which reads its
+    // default export to write the AI plugin's migrations; nothing imports it.
+    "packages/plugin-ai/src/schema/definition.ts",
   ],
 
   // A lazy import, an `import()` inside a function, loads nothing when the
