@@ -5,13 +5,14 @@
  * account fields: the switch, its label, the line on what is sent with "What
  * we collect", and, while a server variable locks it, the sentence naming
  * the variable. Controlled, so the screen holds the choice it sends with the
- * account, and so a question shown only while sharing is on can follow it.
+ * account, and so a question shown only while sharing is on can follow it:
+ * `children`, drawn under the switch inside the same block.
  *
  * @module components/features/auth-setup/UsageDataSwitch
  */
 
 import { Switch } from "@nextlyhq/ui";
-import { useId, type JSX } from "react";
+import { useId, type JSX, type ReactNode } from "react";
 
 import {
   USAGE_DATA_LABEL,
@@ -25,11 +26,14 @@ export function UsageDataSwitch({
   checked,
   lockedBy,
   onCheckedChange,
+  children,
 }: {
   checked: boolean;
   /** The server variable locking the switch off, or null. */
   lockedBy: UsageDataLock | null;
   onCheckedChange: (checked: boolean) => void;
+  /** What follows the switch in its block, such as a question it governs. */
+  children?: ReactNode;
 }): JSX.Element {
   const id = useId();
   const lineId = useId();
@@ -76,6 +80,7 @@ export function UsageDataSwitch({
           )}
         </div>
       </div>
+      {children}
     </div>
   );
 }

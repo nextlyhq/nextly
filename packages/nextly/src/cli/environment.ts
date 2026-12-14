@@ -210,6 +210,19 @@ function sourceOf(environment: CliEnvironment, name: string): string {
 }
 
 /**
+ * `name`'s value where the process environment set it, and undefined where it
+ * is unset or only an environment file set it: for a setting a project's file
+ * must never decide, such as which live site a command reaches. With no
+ * environment loaded, as in a test that calls a command directly, no file was
+ * read, so the process's own value is the answer.
+ */
+export function fromProcessEnvironment(name: string): string | undefined {
+  if (current !== undefined && !current.preset.has(name)) return undefined;
+  const value = process.env[name];
+  return value === undefined || value.trim() === "" ? undefined : value.trim();
+}
+
+/**
  * The environment files this run read, as absolute paths, highest precedence
  * first; none when no environment was loaded, as in a test that calls a
  * command directly.

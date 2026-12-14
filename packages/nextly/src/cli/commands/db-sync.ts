@@ -90,16 +90,16 @@ import {
 } from "../../domains/schema/migrate/data-loss-consent";
 import { introspectLiveSnapshot } from "../../domains/schema/pipeline/diff/introspect-live";
 import { assertPluginFieldDeclarations } from "../../shared/lib/assert-plugin-field-declarations";
+import {
+  createContext,
+  type CommandContext,
+  type GlobalOptions,
+} from "../context";
 import { reportDryRun } from "../dry-run";
 import { exitWithError } from "../errors";
 import { entitiesNotSynced } from "../errors/areas/sync";
 import { CliError } from "../errors/cli-error";
 import { formatCliError } from "../errors/render";
-import {
-  createContext,
-  type CommandContext,
-  type GlobalOptions,
-} from "../program";
 import {
   createCliAdapter,
   getDialectDisplayName,

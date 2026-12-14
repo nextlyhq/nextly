@@ -12,6 +12,7 @@ import {
 import type {
   JobActionRefusalPublicData,
   NotMigratedPublicData,
+  ProtocolVersionPublicData,
   PublicData,
   ReleaseNotDeletablePublicData,
   ReleaseProblemsPublicData,
@@ -469,6 +470,42 @@ export class NextlyError extends Error {
   }
 
   /**
+   * A restore or an emptying of a collection whose trash permission's name
+   * (`restore-<collection>` or `empty-<collection>`) another permission holds:
+   * one the trash's own seeding did not make, such as one made by hand
+   * through the permissions API or by a review workflow's step. That row
+   * keeps its grants, and the trash does not take it for its own, so it
+   * refuses that collection until the permission is renamed or deleted,
+   * which the admin has no control for: a super admin does it through the
+   * REST permissions API. The message names the permission and those calls;
+   * `publicData` carries both names.
+   */
+  static trashPermissionHeldByAnother(opts: {
+    permission: string;
+    collection: string;
+  }): NextlyError {
+    return new NextlyError({
+      code: "TRASH_PERMISSION_HELD_BY_ANOTHER",
+      publicMessage:
+        `The permission \`${opts.permission}\` was not made by the trash, so the ` +
+        `trash does not use it, and deleted entries of "${opts.collection}" cannot ` +
+        `be restored or removed for good. As a super admin, rename it with ` +
+        `\`PATCH /admin/api/permissions/{id}\`, or delete it with ` +
+        `\`DELETE /admin/api/permissions/{id}\` once no role holds it: the next ` +
+        `start makes the trash's own.`,
+      publicData: {
+        permission: opts.permission,
+        collection: opts.collection,
+      },
+      logContext: {
+        permission: opts.permission,
+        collection: opts.collection,
+        reason: "trash-permission-held-by-another",
+      },
+    });
+  }
+
+  /**
    * A read or write of a collection or Single the database has not been
    * migrated for: the column of one of its declared fields is missing, its
    * table is missing, or this running instance never registered it (an
@@ -577,6 +614,68 @@ export class NextlyError extends Error {
       code: "API_KEY_ROLE_ABOVE_CREATOR",
       publicMessage: genericPublicMessage("FORBIDDEN"),
       logContext: opts?.logContext,
+    });
+  }
+
+  /**
+   * An agent's run refused because it is above what the site's AI access
+   * level lets agents run. The message names the level, what it lets agents
+   * run, the run's own level and where the level is changed: the agent's
+   * caller authenticated with a credential of this site, and the level is
+   * what they would ask an owner to change.
+   */
+  static aiAccessLevelExceeded(opts: {
+    /** The level's name as a person reads it: "Read only". */
+    setting: string;
+    /** What it lets agents run: "reads and drafts". */
+    agentsMayRun: string;
+    /** The command the run is of: "nextly posts publish". */
+    command: string;
+    /** The run's own level: "change". */
+    level: string;
+  }): NextlyError {
+    return new NextlyError({
+      code: "AI_ACCESS_LEVEL_EXCEEDED",
+      publicMessage: `This site's AI access is ${opts.setting}, which lets agents run ${opts.agentsMayRun}, and this run of \`${opts.command}\` is a ${opts.level}. Nothing was changed. Someone who manages AI access can change the level in Settings › AI › Access.`,
+      logContext: { setting: opts.setting, level: opts.level },
+    });
+  }
+
+  /**
+   * A call to the command door naming a protocol version the site does not
+   * serve (`asked`), or none (null). The message names the versions the site
+   * serves and which side to upgrade: the command line when it speaks an
+   * older version than any served, or named none, and the site when it
+   * speaks a newer one. The versions are public: the site's discovery
+   * document names them to anyone who may reach the door.
+   *
+   * @experimental
+   */
+  static protocolVersionUnsupported(opts: {
+    asked: number | null;
+    /** The versions the site serves, newest first. */
+    served: readonly number[];
+  }): NextlyError {
+    const served = [...opts.served];
+    const serves = `This site serves command protocol ${served.join(" and ")}`;
+    const newest = Math.max(...served);
+    let publicMessage: string;
+    if (opts.asked === null) {
+      publicMessage = `${serves}, and the request named no version in its Nextly-Protocol-Version header. Upgrade the command line (nextly) and try again.`;
+    } else if (opts.asked > newest) {
+      publicMessage = `${serves}, and the request speaks ${opts.asked}, which is newer. Upgrade Nextly on the site, or use a command line of the site's Nextly version.`;
+    } else {
+      publicMessage = `${serves}, and the request speaks ${opts.asked}, which is older. Upgrade the command line (nextly) and try again.`;
+    }
+    const publicData: ProtocolVersionPublicData = {
+      served,
+      asked: opts.asked,
+    };
+    return new NextlyError({
+      code: "PROTOCOL_VERSION_UNSUPPORTED",
+      publicMessage,
+      publicData,
+      logContext: { asked: opts.asked, served },
     });
   }
 

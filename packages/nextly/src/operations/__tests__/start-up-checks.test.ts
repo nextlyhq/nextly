@@ -15,6 +15,12 @@ import { readOperation, settingsSetLike, writeOperation } from "./fixtures";
 
 const SEO_PLUGIN = "@nextlyhq/plugin-seo";
 
+/**
+ * What the SEO fixture plugin owns: the permission the fixtures declare, so a
+ * test about another rule meets no refusal of a permission it does not own.
+ */
+const SEO_OWNS = { collections: [], permissions: ["read-posts"] };
+
 /** The problems assembling `sources` is refused with; fails when it is not refused. */
 async function refusal(sources: OperationListSources): Promise<string[]> {
   const error = await assembleOperationList(sources).then(
@@ -60,6 +66,7 @@ describe("two operations claiming one name", () => {
       plugins: [
         {
           name: SEO_PLUGIN,
+          owns: SEO_OWNS,
           operations: [fromPlugin(readOperation({ command: ["seo", "list"] }))],
         },
       ],
@@ -75,12 +82,15 @@ describe("two operations claiming one name", () => {
       plugins: [
         {
           name: SEO_PLUGIN,
+          owns: SEO_OWNS,
           operations: [fromPlugin(readOperation({ id: "seo.list" }))],
         },
       ],
     });
+    // Its noun is core's too, which is refused on its own (`plugin-claims`).
     expect(problems).toEqual([
       `Two operations claim the command words "nextly posts list": "posts.list" from core and "seo.list" from plugin "${SEO_PLUGIN}"`,
+      `Operation "seo.list" from plugin "${SEO_PLUGIN}": its command "nextly posts list" leads with "posts", one of core's nouns; a plugin's commands go under a noun of its own`,
     ]);
   });
 
@@ -121,6 +131,7 @@ describe("two operations claiming one name", () => {
       plugins: [
         {
           name: SEO_PLUGIN,
+          owns: SEO_OWNS,
           operations: [
             fromPlugin(
               readOperation({ id: "seo.audit", command: ["seo", "audit"] })
@@ -304,6 +315,7 @@ describe("the doors an operation declares", () => {
       plugins: [
         {
           name: SEO_PLUGIN,
+          owns: SEO_OWNS,
           operations: [
             fromPlugin(
               readOperation({ id: "seo.audit", doors: ["local", "deploy"] })
@@ -397,7 +409,7 @@ describe("other rules of a declaration", () => {
     ) => {
       const { name, op } = declared;
       const sources: OperationListSources = name
-        ? { core: [], plugins: [{ name, operations: [op] }] }
+        ? { core: [], plugins: [{ name, operations: [op], owns: SEO_OWNS }] }
         : { core: [op] };
       const problems = await refusal(sources);
       expect(problems).toHaveLength(1);
@@ -535,6 +547,7 @@ describe("who registered an operation", () => {
       plugins: [
         {
           name: "",
+          owns: SEO_OWNS,
           operations: [
             readOperation({ id: "seo.audit", command: ["seo", "audit"] }),
           ],
@@ -556,6 +569,7 @@ describe("a plugin whose operations are not a list", () => {
         plugins: [
           {
             name: SEO_PLUGIN,
+            owns: SEO_OWNS,
             operations: operations as unknown as OperationDefinition[],
           },
         ],

@@ -5,6 +5,7 @@
  * registered by hand. A group not named here, a plugin's among them, has no line of its own.
  */
 const CORE_GROUP_DESCRIPTIONS: Readonly<Record<string, string>> = {
+  sites: "Save live sites by name, and list and remove them (experimental)",
   telemetry: "Manage anonymous CLI telemetry",
 };
 

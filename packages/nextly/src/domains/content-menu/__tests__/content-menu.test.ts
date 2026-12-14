@@ -289,4 +289,39 @@ describe("readContentMenu's groups", () => {
       { kind: "collections", items: [{ kind: "collection", slug: "posts" }] },
     ]);
   });
+
+  // A plugin placed nowhere, or in the retired Plugins place, keeps its
+  // collections out of Content: they are listed in no menu, by choice or
+  // with a development warning, never moved under Collections instead.
+  it.each(["none", "plugins"])(
+    "leaves out the plugin collections of a plugin placed %s",
+    async placement => {
+      withConfig({
+        collections: [{ slug: "posts" }],
+        plugins: [{ name: "@acme/forms", admin: { placement } }],
+      });
+      listCollections.mockResolvedValue({
+        ...collectionsPage([], { page: 1, totalPages: 1, limit: 100 }),
+        data: [
+          { slug: "posts", name: "posts" },
+          {
+            slug: "forms",
+            name: "forms",
+            source: "plugin:@acme/forms",
+            admin: { isPlugin: true },
+          },
+        ],
+      });
+      listSingles.mockResolvedValue({ data: [], total: 0 });
+
+      const menu = await readContentMenu(caller as never);
+
+      expect(menu.groups).toEqual([
+        {
+          kind: "collections",
+          items: [{ kind: "collection", slug: "posts" }],
+        },
+      ]);
+    }
+  );
 });

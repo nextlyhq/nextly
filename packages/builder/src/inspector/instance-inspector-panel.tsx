@@ -380,8 +380,13 @@ function InstanceInspectorBody({
           <NoFieldsNote verbs={verbs} />
         ) : (
           <section aria-labelledby={headingId}>
-            {/* "Feature card · 2 properties": what each page may change. */}
-            <h3 id={headingId} className="nx-inspector__heading">
+            {/* "Feature card · 2 properties": what each page may change,
+                led by the component's name as the author typed it, so it
+                is not set in the capitals of the panel's own headings. */}
+            <h3
+              id={headingId}
+              className="nx-inspector__heading nx-inspector__heading--typed"
+            >
               {propertyCount(inspection.label, inspection.rows.length)}
             </h3>
             <HeldByLock reasonId={locked ? lockedReasonId : undefined}>

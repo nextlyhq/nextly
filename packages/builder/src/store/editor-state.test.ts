@@ -946,7 +946,7 @@ describe("the locks an edit is held to", () => {
       expect.objectContaining({
         reason: "locked",
         sentence:
-          "This area of Fixed row is locked. Its blocks can't be added, removed or moved.",
+          "This part of Fixed row is locked. Its blocks can't be added, removed or moved.",
       })
     );
     expect(onRoom).not.toHaveBeenCalled();
@@ -1460,7 +1460,7 @@ describe("the locks an edit is held to", () => {
     expect(onLockRefused).toHaveBeenCalledWith(
       expect.objectContaining({
         sentence:
-          "This area of Fixed row is locked. Its blocks can't be added, removed or moved.",
+          "This part of Fixed row is locked. Its blocks can't be added, removed or moved.",
       })
     );
   });

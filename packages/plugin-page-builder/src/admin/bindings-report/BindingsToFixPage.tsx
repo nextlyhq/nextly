@@ -40,7 +40,7 @@ import { boundTo, visitorsSee, whatChanged, whereBound } from "./words";
 const PLACES: readonly { readonly value: string; readonly label: string }[] = [
   { value: "pages", label: "Pages" },
   { value: "components", label: "Components" },
-  { value: "patterns", label: "Saved sections" },
+  { value: "patterns", label: "Sections" },
   { value: "layouts", label: "Header & footer" },
   { value: "entries", label: "Entries" },
   { value: "singles", label: "Singles" },
@@ -50,7 +50,7 @@ const PLACES: readonly { readonly value: string; readonly label: string }[] = [
 const PLACE_LABEL: Readonly<Record<string, string>> = {
   pages: "Page",
   components: "Component",
-  patterns: "Saved section",
+  patterns: "Section",
   layouts: "Header & footer",
   entries: "Entry",
   singles: "Single",

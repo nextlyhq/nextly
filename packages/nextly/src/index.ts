@@ -199,7 +199,10 @@ export { slugify } from "./hooks/prebuilt";
 // sets `db.slugPaths`. Core's writes store by it, so a plugin that says where
 // an entry will land before it writes says what core will store.
 // @experimental
-export { slugAsStored } from "./domains/collections/services/slug-as-stored";
+export {
+  slugAsStored,
+  slugLettersOf,
+} from "./domains/collections/services/slug-as-stored";
 
 // Direct API types - type-safe slug resolution (for generated types integration)
 export type {
@@ -625,6 +628,14 @@ export {
   type KeyedDigests,
   type OneTimeSecrets,
   type SecretData,
+  // `ctx.security.sealed`, and the redacting value its `open` answers, the
+  // one class the SDK re-exports as `Secret`.
+  type OpenedSealedValue,
+  type PluginSealedValues,
+  type SealedValueUnreadableReason,
+  Secret,
+  secret,
+  isSecret,
   type TxOption,
   type PluginAuthApi,
   type PluginCapabilities,
@@ -772,6 +783,9 @@ export {
   type AdminPlaces,
   type CoreAdminPlaceId,
 } from "./plugins";
+// The site's own origin while a request is handled, for a plugin judging
+// what the request writes. @experimental while the address rule settles.
+export { currentSiteOrigin } from "./shared/lib/get-base-url";
 // A plugin package's declaration in its package.json: the format, reading
 // it, and the check a plugin's own tests run against its definition.
 // @experimental while the format settles.
@@ -1389,6 +1403,18 @@ export type {
   AITaskResultTarget,
   AITaskShape,
 } from "./plugins/ai-tasks/types";
+// @experimental What a plugin declares in `contributes.operations`, and the
+// facts each states: its risk level, its effects and the doors it runs on,
+// with the schema interface its input and output meet. Types only; the
+// plugin SDK defines `defineOperation` over them. See
+// `plugins/plugin-operations`.
+export type { PluginOperationDefinition } from "./plugins/plugin-operations";
+export type {
+  Door,
+  OperationEffects,
+  RiskLevel,
+} from "./operations/definition";
+export type { StandardSchema } from "./operations/standard-schema";
 // The QUEUE side. `nextly.jobs.queue` is the call almost every application
 // makes; everything above it is the machinery that then runs the work, and only
 // an application assembling its own runner needs those.

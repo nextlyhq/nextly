@@ -478,8 +478,10 @@ DATABASE_URL=postgresql://user:password@localhost:5432/nextly
 # Generate with: openssl rand -base64 32
 NEXTLY_SECRET=change-me-generate-a-secure-secret
 
-# Application URL
-NEXT_PUBLIC_APP_URL=http://localhost:3000
+# The site's address. Leave it unset while you develop: links are built from
+# the address the site is served on (`next dev -p 3001` gives port 3001).
+# Set it where links must point at one fixed address, such as production.
+# NEXT_PUBLIC_APP_URL=https://example.com
 ```
 
 That's the minimum. For storage, email, and other optional settings see [Environment Variables](/docs/configuration/environment).

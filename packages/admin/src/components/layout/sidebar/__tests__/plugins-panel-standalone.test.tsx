@@ -1,8 +1,8 @@
 /**
- * The Plugins panel lists no item of a plugin placed standalone: the Page
- * Builder, with its own rail item, has its libraries and its bindings report
- * in its own panel, and the Plugins panel keeps listing the items of plugins
- * that stay there.
+ * The Plugins panel lists no plugin's items: the Page Builder, with its own
+ * rail item, has its libraries and its bindings report in its own panel, and
+ * neither it nor any other plugin has items in the Plugins panel, whatever
+ * its placement.
  */
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -59,7 +59,7 @@ function pageBuilder(placement?: string): PluginMetadata {
   } as PluginMetadata;
 }
 
-/** A plugin that stays in the Plugins section. */
+/** A plugin naming no place, which an older server sends as it is. */
 const SEO = {
   name: "@acme/seo",
   version: "1.0.0",
@@ -129,31 +129,26 @@ function renderPluginsPanel(plugins: PluginMetadata[]) {
         canAccessWebhooks
         pluginCollectionsForSection={[]}
         showBuilder
-        hasPanel={() => true}
       />
     </SidebarProvider>
   );
 }
 
 describe("the Plugins panel beside a standalone Page Builder", () => {
-  it("lists none of the Page Builder's items, and keeps the others'", () => {
-    renderPluginsPanel([pageBuilder("standalone"), SEO]);
-    for (const label of PAGE_BUILDER_ITEMS) {
+  it.each([
+    ["placed standalone", "standalone"],
+    ["placed nowhere", "none"],
+    ["placed in the retired Plugins place", "plugins"],
+    ["naming no place", undefined],
+  ])("lists none of the Page Builder's items when it is %s", (_why, place) => {
+    renderPluginsPanel([pageBuilder(place), SEO]);
+    for (const label of [...PAGE_BUILDER_ITEMS, "Redirects"]) {
       expect(screen.queryByRole("link", { name: label }), label).toBeNull();
     }
     expect(screen.queryByText("Page Builder")).toBeNull();
-    // The control: a plugin left in Plugins is still listed there.
+    // The control: the panel drew its own links.
     expect(
-      screen.getByRole("link", { name: "Redirects" }).getAttribute("href")
-    ).toBe("/admin/plugins/acme-seo/redirects");
-  });
-
-  it("lists the same items there when the plugin is not placed standalone", () => {
-    // The control for the case above: identical items, only the placement
-    // differs, so their absence there is the placement's doing.
-    renderPluginsPanel([pageBuilder(), SEO]);
-    for (const label of PAGE_BUILDER_ITEMS) {
-      expect(screen.getByRole("link", { name: label }), label).toBeDefined();
-    }
+      screen.getByRole("link", { name: /installed plugins/i })
+    ).toBeDefined();
   });
 });

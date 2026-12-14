@@ -50,10 +50,10 @@ import {
   Switch,
   Textarea,
 } from "@nextlyhq/ui";
-import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, GripVertical, Trash2 } from "lucide-react";
 import * as React from "react";
 
-import { NO_ICON_WORDS } from "../../glossary/editor-words";
+import { LIST_ITEM_WORDS, NO_ICON_WORDS } from "../../glossary/editor-words";
 import { radioGroupStep } from "../../shared/roving-radios";
 import { typedNumber, useLiveDraft } from "../../store/live-draft";
 import {
@@ -81,6 +81,7 @@ import { MenuPhoneMenuOnControl } from "./menu-phone-control";
 import { useRecentIcons } from "./recent-icons";
 import { RelationControl } from "./relation-control";
 import { RichTextControl } from "./rich-text-control";
+import { useLimitedField } from "./text-limit";
 
 // The host's services and what every control takes, the media controls and
 // the rich text control live in modules of their own beside it; every name
@@ -150,7 +151,11 @@ function TextishControl({
   disabled,
   onCommit,
   label,
-}: ContentControlProps): React.JSX.Element {
+  placeholder,
+}: ContentControlProps & {
+  /** What the field shows, muted, while it holds no text; never its value. */
+  placeholder?: string | undefined;
+}): React.JSX.Element {
   // Only a primitive becomes text. `String({})` is "[object Object]", and a
   // field showing that would WRITE it, turning a prop the panel cannot
   // represent into a string that permanently replaces it. An unrepresentable
@@ -183,11 +188,22 @@ function TextishControl({
   };
 
   const hint = propHint(prop);
+  const name = label ?? propLabel(prop.name, prop.schema);
+  // The limit the block declares on this text: counted near it, refused
+  // past it, never cut. Described by the hint too.
+  const limited = useLimitedField({
+    id,
+    name,
+    schema: prop.schema,
+    text: live.draft,
+    hint,
+  });
   const shared = {
     id,
     disabled,
     value: live.draft,
-    ...(hint === undefined ? {} : { "aria-describedby": `${id}-hint` }),
+    placeholder,
+    ...limited.inputProps,
     onBlur: send,
     onChange: (
       event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
@@ -199,7 +215,7 @@ function TextishControl({
       className="nx-inspector__field"
       data-content-control={prop.schema.type}
     >
-      <Label htmlFor={id}>{label ?? propLabel(prop.name, prop.schema)}</Label>
+      <Label htmlFor={id}>{name}</Label>
       {prop.schema.type === "textarea" ? (
         <Textarea {...shared} rows={3} />
       ) : takesLineBreaks(prop.schema) ? (
@@ -231,6 +247,7 @@ function TextishControl({
           {hint}
         </p>
       )}
+      {limited.notes}
     </div>
   );
 }
@@ -627,7 +644,74 @@ function ArrayControl({
   );
 }
 
-/** A list's items and its actions, inside the bound {@link ArrayControl} keeps. */
+/**
+ * How long a moved item stays highlighted at its new place: long enough to
+ * find it after the list redraws, short enough to be gone before the next
+ * edit. Its wash fades in and out with the editor's opt-in motion
+ * (`base.css`); its edge comes and goes at once.
+ */
+const MOVED_HIGHLIGHT_MS = 1200;
+
+/**
+ * The type a dragged item's handle carries, so only a drag that began at one
+ * of this list's own handles is taken, and a drop elsewhere inserts no text.
+ */
+const ITEM_DRAG_TYPE = "application/x-nextly-list-item";
+
+/** The item last moved: where it is now, and which button moved it. */
+interface MovedItem {
+  readonly index: number;
+  /**
+   * The list the move wrote. The highlight shows only while the list drawn
+   * is that one: an undo, or a change from the canvas, puts another item at
+   * `index`, and the highlight would then mark the wrong one.
+   */
+  readonly list: readonly unknown[];
+  /** Counts moves, so a second move to the same place starts its moment afresh. */
+  readonly turn: number;
+  /** The button that moved it, which keeps focus on the item; none for a drag. */
+  readonly by?: "up" | "down" | undefined;
+}
+
+/** An item's Move up and Move down, as drawn. */
+interface MoveButtons {
+  up: HTMLButtonElement | null;
+  down: HTMLButtonElement | null;
+}
+
+/** Whether two lists hold the same items in the same order. */
+function sameItems(a: readonly unknown[], b: readonly unknown[]): boolean {
+  if (a === b) return true;
+  return (
+    a.length === b.length &&
+    a.every(
+      (item, at) =>
+        Object.is(item, b[at]) || JSON.stringify(item) === JSON.stringify(b[at])
+    )
+  );
+}
+
+/**
+ * Where focus goes once an item has moved: the button that moved it, at its
+ * new place, or the other where that one is off (Move down on the last).
+ */
+function focusAfterMove(
+  at: MoveButtons | undefined,
+  by: "up" | "down"
+): HTMLButtonElement | null | undefined {
+  if (at === undefined) return undefined;
+  const [same, other] = by === "up" ? [at.up, at.down] : [at.down, at.up];
+  return same?.disabled === false ? same : other;
+}
+
+/**
+ * A list's items and its actions, inside the bound {@link ArrayControl} keeps.
+ *
+ * An item moves by its Move up and Move down, the keyboard's way, or by
+ * dragging its handle, the pointer's. However it moves, it is highlighted for
+ * a moment at its new place and "Moved to position N" is said, so a move of
+ * two items that look alike (two empty ones) can be seen and heard.
+ */
 function ArrayItems({
   id,
   prop,
@@ -640,13 +724,23 @@ function ArrayItems({
   const list = Array.isArray(prop.value) ? prop.value : [];
   const records = prop.schema.of === "object";
   const fields = records ? itemSchemaOf(prop.schema) : undefined;
+  const [moved, setMoved] = React.useState<MovedItem | null>(null);
+  const [dragged, setDragged] = React.useState<number | null>(null);
+  // What the live region says of the last move; it outlasts the highlight.
+  const [said, setSaid] = React.useState<{
+    readonly words: string;
+    readonly turn: number;
+  } | null>(null);
+  const turns = React.useRef(0);
+  // Each item's Move up and Move down, so focus can follow a moved item.
+  const buttons = React.useRef<MoveButtons[]>([]);
   // The list as last written, not as this render drew it. Clicking an
   // action blurs the item being typed in first, and that blur commits it; an
   // action built from the drawn list would then write over the words just
   // committed. Every write goes through here and every action reads from it.
   const latest = React.useRef(list);
   latest.current = list;
-  const write = (next: unknown[]) => {
+  const store = (next: unknown[]) => {
     // Advanced only when the write lands: a refused one (a cap, a lock that
     // arrived) changed nothing, and the next action must not start from it.
     const outcome = onCommit(prop.name, next);
@@ -655,15 +749,48 @@ function ArrayItems({
     // and does not take the next stored value for its own write's echo.
     return outcome;
   };
+  // Any other change (an edit, an add, a removal) ends the highlight, whose
+  // place would otherwise point at an item that is no longer the moved one.
+  const write = (next: unknown[]) => {
+    setMoved(null);
+    return store(next);
+  };
   // "Item 1", "Item 2": each item sits in the group the setting's own name
   // labels, so repeating that name ("Items, item 1") says it twice.
   const position = (index: number) => `Item ${index + 1}`;
-  const move = (index: number, by: -1 | 1) => {
+  // Whether `at` is a place in the list as last written.
+  const inList = (at: number) => at >= 0 && at < latest.current.length;
+  const moveTo = (from: number, to: number, by?: "up" | "down") => {
+    if (from === to || !inList(from) || !inList(to)) return;
     const next = [...latest.current];
-    const [taken] = next.splice(index, 1);
-    next.splice(index + by, 0, taken);
-    write(next);
+    const [taken] = next.splice(from, 1);
+    next.splice(to, 0, taken);
+    // A refused move moved nothing, so nothing is highlighted or said.
+    if (store(next) === null) return;
+    turns.current += 1;
+    setMoved({ index: to, list: next, turn: turns.current, by });
+    setSaid({ words: LIST_ITEM_WORDS.movedTo(to + 1), turn: turns.current });
   };
+
+  // The place of the item to highlight: the one moved, while the list drawn
+  // is still the one its move wrote.
+  const highlighted =
+    moved !== null && sameItems(moved.list, list) ? moved.index : undefined;
+
+  // Focus stays with the item a button moved, on the same button at its new
+  // place, so pressing again moves it on; at an end, where that button is
+  // off, on the other.
+  React.useLayoutEffect(() => {
+    if (moved?.by === undefined) return;
+    focusAfterMove(buttons.current[moved.index], moved.by)?.focus();
+  }, [moved]);
+
+  // The highlight is a moment's, not a state the item keeps.
+  React.useEffect(() => {
+    if (moved === null) return;
+    const timer = setTimeout(() => setMoved(null), MOVED_HIGHLIGHT_MS);
+    return () => clearTimeout(timer);
+  }, [moved]);
 
   return (
     <div
@@ -691,17 +818,57 @@ function ArrayItems({
                 className="nx-inspector__array-item"
                 role="group"
                 aria-label={position(index)}
+                data-builder-animates=""
+                data-moved={highlighted === index ? "" : undefined}
+                data-dragged={dragged === index ? "" : undefined}
+                onDragOver={event => {
+                  // Only a drag from this list's own handles is taken.
+                  if (dragged === null) return;
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = "move";
+                }}
+                onDrop={event => {
+                  if (dragged === null) return;
+                  event.preventDefault();
+                  moveTo(dragged, index);
+                  setDragged(null);
+                }}
               >
+                {/* The pointer's way to move an item. Hidden from assistive
+                    technology and out of the tab order: Move up and Move
+                    down are the keyboard's way, and say what they do. */}
+                <span
+                  className="nx-inspector__array-grip"
+                  aria-hidden="true"
+                  draggable={!disabled}
+                  data-disabled={disabled ? "" : undefined}
+                  onDragStart={event => {
+                    setDragged(index);
+                    event.dataTransfer.effectAllowed = "move";
+                    event.dataTransfer.setData(ITEM_DRAG_TYPE, String(index));
+                  }}
+                  onDragEnd={() => setDragged(null)}
+                >
+                  <GripVertical />
+                </span>
                 <div className="nx-inspector__array-fields">
                   {fields === undefined ? (
                     <TextishControl
                       id={`${id}-${index}`}
+                      // Each item held to the limit the list declares
+                      // for its texts, as the page's save holds it.
                       prop={itemProp(
                         `${prop.name}.${index}`,
-                        { type: "text" },
+                        prop.schema.maxLength === undefined
+                          ? { type: "text" }
+                          : { type: "text", maxLength: prop.schema.maxLength },
                         item
                       )}
                       label={position(index)}
+                      // Shown, muted, only while the item has no text: two
+                      // empty items are told apart from a missing field, and
+                      // the word is never written to the list.
+                      placeholder={LIST_ITEM_WORDS.empty}
                       disabled={disabled}
                       onCommit={(_, value) =>
                         write(
@@ -743,22 +910,32 @@ function ArrayItems({
                 </div>
                 <div className="nx-inspector__array-actions">
                   <Button
+                    ref={element => {
+                      (buttons.current[index] ??= { up: null, down: null }).up =
+                        element;
+                    }}
                     type="button"
                     size="icon-sm"
                     variant="ghost"
                     disabled={disabled || index === 0}
                     aria-label={`Move ${position(index)} up`}
-                    onClick={() => move(index, -1)}
+                    onClick={() => moveTo(index, index - 1, "up")}
                   >
                     <ArrowUp aria-hidden="true" />
                   </Button>
                   <Button
+                    ref={element => {
+                      (buttons.current[index] ??= {
+                        up: null,
+                        down: null,
+                      }).down = element;
+                    }}
                     type="button"
                     size="icon-sm"
                     variant="ghost"
                     disabled={disabled || index === list.length - 1}
                     aria-label={`Move ${position(index)} down`}
-                    onClick={() => move(index, 1)}
+                    onClick={() => moveTo(index, index + 1, "down")}
                   >
                     <ArrowDown aria-hidden="true" />
                   </Button>
@@ -789,6 +966,12 @@ function ArrayItems({
             </Button>
           </>
         )}
+        {/* Where a move is said. Each announcement is a new node, so a
+            second move to the same place is read again rather than taken
+            for text that did not change. */}
+        <p className="nx-sr-only" role="status">
+          {said === null ? null : <span key={said.turn}>{said.words}</span>}
+        </p>
       </div>
     </div>
   );
