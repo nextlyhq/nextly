@@ -25,6 +25,7 @@ import type {
 
 import { binaryRunner, scriptRunner } from "./package-manager-commands";
 import { PLUGIN_NODE_ENGINES } from "./plugin-node";
+import { findEnclosingWorkspace } from "./workspace";
 
 /**
  * Templates whose `nextly.config.ts` registers `formBuilderPlugin`. The
@@ -1640,8 +1641,10 @@ async function generatePluginPackageJson(
     "@types/react": PINNED_VERSIONS["@types/react"],
     "@types/react-dom": PINNED_VERSIONS["@types/react-dom"],
     typescript: PINNED_VERSIONS.typescript,
+    // The floors Nextly's own packages build and test with, so a new plugin
+    // starts on releases this repository has run.
     tsdown: "^0.23.1",
-    vitest: "^5.0.5",
+    vitest: "^5.1.2",
     // Vitest's peer, declared because Yarn installs no peers: without it a
     // Yarn-scaffolded plugin installs, and then `yarn test` cannot load Vite.
     // 7.3.8 is the first 7.x past GHSA-p4f5-76q4-ffq7, a remote code execution
@@ -1759,9 +1762,9 @@ export const NEXTLY_NATIVE_BUILD_DEPENDENCIES: Exclude<
  *     reads the `pnpm` field from package.json at all.
  *   - pnpm 10.6+ reads `onlyBuiltDependencies` (an array; deprecated in 11).
  *
- * Both keys are emitted so native deps compile on any pnpm 10.6+/11. npm and
- * yarn ignore the file entirely, and pnpm 9 runs build scripts by default, so
- * it is safe to ship in every scaffold regardless of package manager.
+ * Both keys are emitted so native deps compile on any pnpm 10.6+/11. pnpm 9
+ * runs build scripts by default. npm, Yarn and Bun never read the file, so it
+ * is written only for a pnpm project (see writePnpmWorkspaceFile).
  *
  * `packages` is emitted for pnpm 9 specifically. Before pnpm repurposed this
  * file as the general settings home, its mere presence declared a workspace
@@ -1808,6 +1811,28 @@ export function generatePnpmWorkspaceYaml(): string {
     `allowBuilds:\n${allowBuilds}\n` +
     `onlyBuiltDependencies:\n${onlyBuilt}\n`
   );
+}
+
+/**
+ * Write the project's `pnpm-workspace.yaml`, when it is one pnpm reads on its
+ * own: only for pnpm, since npm, Yarn and Bun never read the file, and never
+ * inside another workspace, where a file of its own would make the project a
+ * second, separate workspace (the installer says how to join that one).
+ * Says whether it was written, since the `.npmrc` only undoes a side effect
+ * of this file and is not wanted without it.
+ */
+async function writePnpmWorkspaceFile(
+  targetDir: string,
+  packageManager: PackageManager
+): Promise<boolean> {
+  if (packageManager !== "pnpm") return false;
+  if (await findEnclosingWorkspace(targetDir)) return false;
+  await fs.writeFile(
+    path.join(targetDir, "pnpm-workspace.yaml"),
+    generatePnpmWorkspaceYaml(),
+    "utf-8"
+  );
+  return true;
 }
 
 /**
@@ -2213,11 +2238,11 @@ export async function copyTemplate(
   // Step 6b: Write pnpm-workspace.yaml carrying the native-dependency build
   // allowlist. pnpm 10+ blocks dependency build scripts by default and pnpm 11
   // ignores the package.json `pnpm` field, so this file is what lets
-  // better-sqlite3/sharp/esbuild compile. Harmless for npm/yarn/pnpm 9.
-  await fs.writeFile(
-    path.join(targetDir, "pnpm-workspace.yaml"),
-    generatePnpmWorkspaceYaml(),
-    "utf-8"
+  // better-sqlite3/sharp/esbuild compile. Only for a pnpm project that is not
+  // inside another workspace: no other manager reads it.
+  const wroteWorkspaceFile = await writePnpmWorkspaceFile(
+    targetDir,
+    packageManager
   );
 
   // Step 6c: Give the project the real names for the files the template ships renamed — the
@@ -2239,8 +2264,8 @@ export async function copyTemplate(
 
   // Step 6d: Undo the side effect of the workspace file above for the pnpm versions that
   // read it as a workspace declaration. Only for pnpm, because npm warns about the setting
-  // on every command — see generateNpmrc.
-  await writeScaffoldNpmrc(targetDir, packageManager);
+  // on every command — see generateNpmrc — and only when that file was written.
+  if (wroteWorkspaceFile) await writeScaffoldNpmrc(targetDir, packageManager);
 
   // Step 7: Create SQLite data directory if needed
   // SQLite stores its database file at ./data/nextly.db and the parent
@@ -2314,10 +2339,10 @@ async function copyPluginTemplate(opts: {
   // pnpm 11 ignores the package.json `pnpm` field, and the embedded dev/
   // playground uses better-sqlite3 (native build) — so this file is what lets
   // `pnpm install` build it instead of aborting with ERR_PNPM_IGNORED_BUILDS.
-  await fs.writeFile(
-    path.join(targetDir, "pnpm-workspace.yaml"),
-    generatePnpmWorkspaceYaml(),
-    "utf-8"
+  // Only for a pnpm project outside another workspace, as for an app.
+  const wroteWorkspaceFile = await writePnpmWorkspaceFile(
+    targetDir,
+    packageManager
   );
 
   // The plugin scaffold is a git repository too, and npm strips its ignore file the same way. It
@@ -2335,8 +2360,9 @@ async function copyPluginTemplate(opts: {
   );
 
   // It installs like any other project too, so it meets the same workspace-root refusal the
-  // pnpm workspace file provokes on pnpm 9 — through the same writer as the app path.
-  await writeScaffoldNpmrc(targetDir, packageManager);
+  // pnpm workspace file provokes on pnpm 9 — through the same writer as the app path, and
+  // only when that file was written.
+  if (wroteWorkspaceFile) await writeScaffoldNpmrc(targetDir, packageManager);
 
   // Fill plugin placeholders across the copied tree (src/ + dev/), leaving alone whatever was
   // rendered while merging into a file the developer already had.

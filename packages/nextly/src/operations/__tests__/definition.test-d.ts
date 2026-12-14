@@ -47,7 +47,6 @@ expectTypeOf<RequiredKeys<OperationDefinition>>().toEqualTypeOf<
 
 // Off unless declared, or only present to replace a derived value.
 expectTypeOf<OptionalKeys<OperationDefinition>>().toEqualTypeOf<
-  | "alwaysAllow"
   | "raise"
   | "chatExposed"
   | "toolName"
@@ -55,6 +54,7 @@ expectTypeOf<OptionalKeys<OperationDefinition>>().toEqualTypeOf<
   | "docs"
   | "printsSecret"
   | "content"
+  | "positional"
   | "plan"
   | "text"
 >();
@@ -115,7 +115,7 @@ expectTypeOf<
 expectTypeOf(update).toExtend<OperationDefinition>();
 
 // The list's view of an operation decides a run's level as its declaration
-// does: the view's "Always allow" mark is a plain yes or no.
+// does.
 declare const listedOp: ListedOperation;
 expectTypeOf(levelForRun(listedOp, { input: {} })).toEqualTypeOf<RunLevel>();
 

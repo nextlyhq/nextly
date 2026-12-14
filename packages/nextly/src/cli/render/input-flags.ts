@@ -74,6 +74,8 @@ interface CommandInput {
   readonly shape: InputShape;
   /** Each field flag's option attribute, by the field it sets. */
   readonly fieldFlags: ReadonlyMap<string, string>;
+  /** The fields the command takes as words after its own, in order. */
+  readonly positional: readonly string[];
 }
 
 const inputOfCommand = new WeakMap<Command, CommandInput>();
@@ -190,11 +192,14 @@ function fieldOption(flag: string, name: string, kind: FieldKind): Option {
  */
 function addFieldFlags(
   command: Command,
-  shape: Extract<InputShape, { kind: "object" }>
+  shape: Extract<InputShape, { kind: "object" }>,
+  words: ReadonlySet<string>
 ): Map<string, string> {
   const fieldFlags = new Map<string, string>();
   const taken = flagsTaken(command);
   for (const [name, kind] of shape.fields) {
+    // A field the command takes as a word takes no flag besides.
+    if (words.has(name)) continue;
     const flag = flagFor(name);
     if (kind === undefined || flag === undefined || taken.has(flag)) continue;
     const option = fieldOption(flag, name, kind);
@@ -212,18 +217,60 @@ function addFieldFlags(
  */
 export function addInputFlags(
   command: Command,
-  operation: Partial<Pick<OperationDefinition, "input">>
+  operation: Partial<Pick<OperationDefinition, "input" | "positional">>
 ): void {
   if (operation.input === undefined) return;
   const shape = inputShapeOf(operation.input);
+  const positional = addPositionalArguments(
+    command,
+    operation.positional ?? [],
+    fieldDescriptions(operation.input)
+  );
   const noFields =
     shape.kind === "object" && shape.fields.size === 0 && !shape.open;
   if (!noFields) command.option("--data <json>", INPUT_FLAG_HELP.data);
   const fieldFlags =
     shape.kind === "object" && !noFields
-      ? addFieldFlags(command, shape)
+      ? addFieldFlags(command, shape, new Set(positional))
       : new Map<string, string>();
-  inputOfCommand.set(command, { shape, fieldFlags });
+  inputOfCommand.set(command, { shape, fieldFlags, positional });
+}
+
+/** Each field's own description, as the input's JSON Schema publishes it, by its name. */
+function fieldDescriptions(input: unknown): ReadonlyMap<string, string> {
+  const json = inputJsonSchema(input);
+  const properties = isRecord(json?.properties) ? json.properties : {};
+  const descriptions = new Map<string, string>();
+  for (const [name, field] of Object.entries(properties)) {
+    if (isRecord(field) && typeof field.description === "string") {
+      descriptions.set(name, field.description);
+    }
+  }
+  return descriptions;
+}
+
+/** A field's name as a command's usage shows its word: `siteName` is `<site-name>`. */
+function argumentName(field: string): string {
+  return field.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`);
+}
+
+/**
+ * Declares each of `fields` as a word `command` takes after its own, in order, each required, with
+ * the field's own description where its schema gives one. That each is a text field of the input
+ * is the list's start-up check, made where the list is assembled.
+ */
+function addPositionalArguments(
+  command: Command,
+  fields: readonly string[],
+  descriptions: ReadonlyMap<string, string>
+): readonly string[] {
+  for (const field of fields) {
+    command.argument(
+      `<${argumentName(field)}>`,
+      descriptions.get(field) ?? INPUT_FLAG_HELP.field(field)
+    );
+  }
+  return fields;
 }
 
 /** The refusal of input given as it can't be taken: exit 1, nothing read. */
@@ -344,6 +391,11 @@ function flaggedInput(
     const value = typed(command, attribute);
     if (value !== undefined) flagged[field] = value;
   }
+  // The words after the command's own, in the order they were declared.
+  recorded?.positional.forEach((field, index) => {
+    const word: unknown = command.processedArgs[index];
+    if (typeof word === "string") flagged[field] = word;
+  });
   return flagged;
 }
 

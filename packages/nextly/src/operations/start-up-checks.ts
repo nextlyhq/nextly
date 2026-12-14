@@ -108,6 +108,10 @@ export const OPERATIONS_WITHOUT_PERMISSION: Readonly<
   "migrations.create": "project",
   "plugins.add": "project",
   "schema.pull": "project",
+  // The project's saved-sites file: read or changed with no site data reached.
+  "sites.add": "project",
+  "sites.list": "project",
+  "sites.remove": "project",
   // This machine's own usage-data setting: read or changed with no site data reached.
   "telemetry.disable": "project",
   "telemetry.enable": "project",
@@ -169,15 +173,6 @@ function quoted(value: unknown): string {
   } catch {
     return Object.prototype.toString.call(value);
   }
-}
-
-/**
- * Whether an "Always allow" mark is one the list reads as declared: left out,
- * or `false`. Anything else (`"false"`, `true`) would be read as allowing it,
- * which is not what a declarer who wrote it meant to say.
- */
-function isAbsentOrFalse(value: unknown): boolean {
-  return value === undefined || value === false;
 }
 
 /**
@@ -291,21 +286,11 @@ const schemaProblems: DefinitionCheck = op =>
     })
     .map(name => `its ${name} schema is not a Standard Schema`);
 
-/** Its level, and where it refuses "Always allow". */
+/** Its level: one of the known levels. */
 const levelProblems: DefinitionCheck = op => {
   if (!RISK_LEVELS.includes(op.level)) {
     return [
       `its level ${quoted(op.level)} is not one of ${RISK_LEVELS.join(", ")}`,
-    ];
-  }
-  if (!isAbsentOrFalse(op.alwaysAllow)) {
-    return [
-      `its "Always allow" mark is ${quoted(op.alwaysAllow)}; it may only be false, or left out`,
-    ];
-  }
-  if (op.alwaysAllow === false && op.level !== "critical") {
-    return [
-      `it refuses "Always allow" but its level is ${op.level}, not critical`,
     ];
   }
   return [];
@@ -313,7 +298,7 @@ const levelProblems: DefinitionCheck = op => {
 
 /** A raise rule as plain JavaScript may hand it over: any value in any field. */
 type UncheckedRule = Readonly<
-  Partial<Record<"when" | "level" | "alwaysAllow" | "applies", unknown>>
+  Partial<Record<"when" | "level" | "applies", unknown>>
 >;
 
 function isRiskLevel(value: unknown): value is RiskLevel {
@@ -334,16 +319,6 @@ function raiseLevelProblems(
   if (isRiskLevel(op.level) && levelRank(rule.level) < levelRank(op.level)) {
     return [
       `its raise rule "${when}" would lower the level from ${op.level} to ${rule.level}; an input may only raise it`,
-    ];
-  }
-  if (!isAbsentOrFalse(rule.alwaysAllow)) {
-    return [
-      `its raise rule "${when}" has the "Always allow" mark ${quoted(rule.alwaysAllow)}; it may only be false, or left out`,
-    ];
-  }
-  if (rule.alwaysAllow === false && rule.level !== "critical") {
-    return [
-      `its raise rule "${when}" refuses "Always allow" at ${rule.level}, not critical`,
     ];
   }
   return [];
@@ -791,6 +766,44 @@ const contentMarkProblems: DefinitionCheck = op => {
   return [];
 };
 
+/**
+ * The fields its command takes as words: a list of field names, each once, and each a text field
+ * of the input, which every example gives as text. A field a word can't carry would be refused by
+ * the input schema on every run that gave it.
+ */
+const positionalProblems: DefinitionCheck = op => {
+  if (op.positional === undefined) return [];
+  if (
+    !Array.isArray(op.positional) ||
+    !op.positional.every(name => isNonEmptyText(name))
+  ) {
+    return [
+      `its positional fields are ${quoted(op.positional)}, not a list of field names`,
+    ];
+  }
+  if (new Set(op.positional).size !== op.positional.length) {
+    return ["it names one positional field twice"];
+  }
+  const examples: readonly unknown[] = Array.isArray(op.examples)
+    ? op.examples
+    : [];
+  return op.positional
+    .filter(field =>
+      examples.some(example => {
+        const input = (example as { input?: unknown } | null)?.input;
+        return (
+          typeof input !== "object" ||
+          input === null ||
+          typeof (input as Record<string, unknown>)[field] !== "string"
+        );
+      })
+    )
+    .map(
+      field =>
+        `it takes ${quoted(field)} as a word, and an example does not give it as text`
+    );
+};
+
 /** Every rule a declaration keeps on its own, in the order a refusal lists them. */
 const DEFINITION_CHECKS: readonly DefinitionCheck[] = [
   sourceProblems,
@@ -808,6 +821,7 @@ const DEFINITION_CHECKS: readonly DefinitionCheck[] = [
   longProblems,
   secretMarkProblems,
   contentMarkProblems,
+  positionalProblems,
   exampleShapeProblems,
   exitCodesProblems,
   versionProblems,

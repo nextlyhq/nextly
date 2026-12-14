@@ -26350,9 +26350,7 @@ export class CollectionMutationService extends BaseService {
     const declared = columnsDeclaredBy(args.fields);
     const given = new Set(Object.keys(args.row).map(key => toSnakeCase(key)));
     const emptied: Record<string, null> = {};
-    for (const column of Object.values(getColumns(table)) as {
-      name: string;
-    }[]) {
+    for (const column of Object.values<{ name: string }>(getColumns(table))) {
       if (declared.has(column.name) && !given.has(column.name)) {
         emptied[column.name] = null;
       }

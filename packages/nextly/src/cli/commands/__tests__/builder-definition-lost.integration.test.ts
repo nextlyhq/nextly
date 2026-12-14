@@ -38,7 +38,7 @@ import { runMigrateCreate } from "../migrate-create";
 
 const loaded = vi.hoisted(() => ({ config: undefined as unknown }));
 // `cli/program` imports every command; the commands driven here are handed their context.
-vi.mock("../../program", () => ({
+vi.mock("../../context", () => ({
   createContext: () => ({ logger: createQuietLogger() }),
 }));
 // The commands load the project's configuration through this loader; here it is the one the

@@ -132,7 +132,7 @@ export async function fixtureParts(contents: FixtureContents = {}): Promise<{
     madeAt: MADE_AT,
     madeBy: { kind: "person", id: "u1", name: "Sara" },
     madeFor: null,
-    source: { database: "sqlite", siteId: null, environment: "local" },
+    source: { database: "sqlite" },
     schemaHash: parts[0].sha256,
     languages: null,
     plugins: [],

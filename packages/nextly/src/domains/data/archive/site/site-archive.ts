@@ -30,7 +30,6 @@ import type { PluginContextOf } from "../../../../plugins/archive/calls";
 import type { PluginArchives } from "../../../../plugins/archive/collect";
 import { getCoreVersion } from "../../../../plugins/core-version";
 import type { Logger } from "../../../../shared/types";
-import type { SiteEnvironment } from "../../../environments/environments";
 import type { StoredFileReading } from "../../../media/hash-backfill/content-hash";
 import { labelLeaves, type OutgoingProfile } from "../../secrets/labels";
 import {
@@ -111,11 +110,6 @@ export interface SiteArchiveOptions {
   readonly readAs: ReadAs;
   readonly madeBy: ArchiveActor | null;
   readonly madeFor: ArchiveActor | null;
-  /** The site the file is made from. */
-  readonly site: {
-    readonly siteId: string | null;
-    readonly environment: SiteEnvironment | null;
-  };
   /** Where parts are kept until the file is put together; a temporary folder unless given. */
   readonly spool?: ArchiveSpool;
   readonly now?: () => Date;
@@ -484,11 +478,9 @@ export async function writeSiteArchive(
       madeAt: (options.now ?? (() => new Date()))().toISOString(),
       madeBy: options.madeBy,
       madeFor: options.madeFor,
-      source: {
-        database: source.dialect,
-        siteId: options.site.siteId,
-        environment: options.site.environment,
-      },
+      // The database alone: the site's ID and environment are its stamp,
+      // which no file carries.
+      source: { database: source.dialect },
       // The schema part's own SHA-256: a site that describes its schema the
       // same way gets the same hash, so one comparison says whether it fits.
       schemaHash: schema?.sha256 ?? "",

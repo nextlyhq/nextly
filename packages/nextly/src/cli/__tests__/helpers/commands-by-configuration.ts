@@ -76,8 +76,16 @@ export const NOT_CHECKED: ReadonlyMap<string, string> = new Map([
   ],
   ["add", "edits the configuration, and loads it once edited"],
   ["plugins add", "edits the configuration, and loads it once edited"],
+  [
+    "sites add",
+    "the project's saved-sites file and the site's discovery document alone",
+  ],
+  ["sites list", "the project's saved-sites file alone"],
+  ["sites remove", "the project's saved-sites file alone"],
   ["telemetry status", "this machine's telemetry setting alone"],
   ["telemetry enable", "this machine's telemetry setting alone"],
   ["telemetry disable", "this machine's telemetry setting alone"],
   ["telemetry reset", "this machine's telemetry setting alone"],
+  ["login", "this machine's sign-in to a site alone"],
+  ["logout", "this machine's sign-in to a site alone"],
 ]);

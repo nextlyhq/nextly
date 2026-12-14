@@ -91,6 +91,7 @@ import type {
   MigrationErrorJson,
   MigrationRecordStatus,
 } from "../../schemas/dynamic-collections/types";
+import type { CommandContext } from "../context";
 import { databaseEnvError, exitWithError, exitWithJsonError } from "../errors";
 import { connectionFailure } from "../errors/areas/database";
 import {
@@ -98,7 +99,6 @@ import {
   migrationLockUnreadable,
 } from "../errors/areas/migrations";
 import { pluginNotListedForCheck } from "../errors/areas/plugins";
-import type { CommandContext } from "../program";
 import {
   cameAfterConnecting,
   openDryRunAdapter,
