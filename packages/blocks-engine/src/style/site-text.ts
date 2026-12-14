@@ -192,37 +192,41 @@ function heading(): NodeStyles {
 }
 
 /**
- * A list's own default: no outer margin on the block axis, and its bullets or
- * numbers, with room for them inside its edge.
+ * A list's bullets or numbers, with room for them inside its edge: what
+ * every list on a page is drawn with, by the List block's own default and by
+ * the site's text defaults for every `ul` and `ol` (a list in rich text, or
+ * any block's). One definition for both, so the two lists never differ.
  *
  * `revert` rather than a marker, so one rule gives a `ul` its bullets and an
  * `ol` its numbers (and a list inside a list the browser's next marker): a
  * host's reset takes them away (Tailwind's Preflight sets `list-style: none`
  * on both), and a list without them reads as plain lines. The padding is
- * where the marker is drawn, `2.5em` as a browser reserves, the List block's
- * own value. A block drawing a list as something else (a menu, a table of
- * contents, a gallery) states its own, which outweighs this tier.
+ * where the marker is drawn: `2.5em`, what a browser reserves, which carries
+ * a three-digit number at 16px. A block drawing a list as something else (a
+ * menu, a table of contents, a gallery) states its own, which outweighs both.
+ *
+ * Built per call, as the tier is: a caller adjusting its copy in place moves
+ * no one else's.
  */
-function list(): NodeStyles {
+export function listMarkerStyles(): NodeStyles {
   return {
     base: {
-      base: {
-        margin: flushMargin(),
-        listStyleType: "revert",
-        padding: { inlineStart: "2.5em" },
-      },
+      base: { listStyleType: "revert", padding: { inlineStart: "2.5em" } },
     },
   };
 }
 
 /**
- * A quote's own default: the Quote block's line, so a quote in rich text is
- * told from its paragraphs as that block is. A line on the inline start in
- * the site's accent colour, following writing direction, and the words
- * indented from it; no outer margin on any side, since a browser's own 40px
- * either side would add to the indent.
+ * A quotation's line: a line on the inline start in the site's accent
+ * colour, following writing direction, the words indented from it, and no
+ * outer margin on any side, since a browser's own 40px either side would add
+ * to the indent. The Quote block's own default (its "Line" style), and every
+ * `blockquote`'s in the site's text defaults, so a quote in rich text is told
+ * from its paragraphs as that block is. One definition for both.
+ *
+ * Built per call, as {@link listMarkerStyles} is.
  */
-function quote(): NodeStyles {
+export function quoteLineStyles(): NodeStyles {
   return {
     base: {
       base: {
@@ -240,6 +244,14 @@ function quote(): NodeStyles {
         },
       },
     },
+  };
+}
+
+/** A list's own default: no outer margin on the block axis, and its markers. */
+function list(): NodeStyles {
+  const markers = listMarkerStyles();
+  return {
+    base: { base: { ...markers.base?.base, margin: flushMargin() } },
   };
 }
 
@@ -273,7 +285,7 @@ function elementDefaults(): Partial<Record<ElementBaseKey, NodeStyles>> {
     p: flush(),
     // Rendered by Quote and rich text, with a browser margin a host without
     // a reset keeps, and no line a reader tells it by once a reset ran.
-    blockquote: quote(),
+    blockquote: quoteLineStyles(),
     // Flush on every side: a browser also indents a figure inline, and an
     // image with no caption is a bare `img` with no such inset.
     figure: {

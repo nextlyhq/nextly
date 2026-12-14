@@ -17,7 +17,11 @@
  *
  * @module blocks/quote
  */
-import { type BlockDefinition, defineBlock } from "@nextlyhq/blocks-engine";
+import {
+  type BlockDefinition,
+  defineBlock,
+  quoteLineStyles,
+} from "@nextlyhq/blocks-engine";
 import type { ReactElement, ReactNode } from "react";
 
 import type { BlockRenderArgs, PageContext } from "../context";
@@ -234,38 +238,14 @@ const QUOTE_RENAMES = { 1: { citeUrl: "href" } } as const;
  */
 const QUOTE_BLOCK = "core/quote";
 
-const QUOTE_BASE_STYLES = {
-  base: {
-    base: {
-      // The inline sides are zeroed, not left alone. A user agent indents a
-      // `<blockquote>` and a `<figure>` by about 40px of its own, so in a host
-      // with no reset that margin ADDS to the padding below and the indent is
-      // whatever the browser happened to choose plus whatever this states.
-      // The block sides are zeroed too: the quote is spaced from its
-      // neighbours by the gap of whatever holds it, like every other block.
-      margin: {
-        blockStart: "0",
-        blockEnd: "0",
-        inlineStart: "0",
-        inlineEnd: "0",
-      },
-      padding: { inlineStart: "1.5em" },
-      // Line, the quote's own block style: a line on the inline start in the
-      // site's accent colour, following writing direction. Plain and Large
-      // are the looks that take it away.
-      border: {
-        width: {
-          blockStart: "0",
-          blockEnd: "0",
-          inlineStart: "4px",
-          inlineEnd: "0",
-        },
-        style: "solid",
-        color: { $token: "color.primary" },
-      },
-    },
-  },
-} as const;
+// The engine's quotation line, the same default every `blockquote` on a page
+// takes from the site's text defaults: margins zeroed on all four sides (a
+// user agent's own 40px would add to the indent, and the quote is spaced
+// from its neighbours by the gap of whatever holds it), the words indented
+// `1.5em`, and Line, the quote's own block style, a line on the inline start
+// in the site's accent colour. Plain and Large are the looks that take it
+// away.
+const QUOTE_BASE_STYLES = quoteLineStyles();
 
 /**
  * The elements the attributed branch renders inside its `<figure>`.

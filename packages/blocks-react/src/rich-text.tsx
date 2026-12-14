@@ -588,7 +588,8 @@ function RichTextNodeView({
     const holdsOnlyAList =
       node.type === "listitem" &&
       kidsOf(node).length > 0 &&
-      kidsOf(node).every(kid => kid.type === "list");
+      // Guarded as every child is: stored JSON can hold a null here.
+      kidsOf(node).every(kid => isRichTextNode(kid) && kid.type === "list");
     return (
       <Element
         {...(holdsOnlyAList ? { style: { listStyleType: "none" } } : {})}

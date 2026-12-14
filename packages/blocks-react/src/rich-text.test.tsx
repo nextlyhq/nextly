@@ -173,6 +173,26 @@ describe("RichText", () => {
     expect(inner?.hasAttribute("style")).toBe(false);
   });
 
+  it("draws a list item holding a null beside its words, keeping the words", () => {
+    const markup = renderToStaticMarkup(
+      <RichText
+        value={doc([
+          {
+            type: "list",
+            listType: "bullet",
+            children: [
+              {
+                type: "listitem",
+                children: [null, { type: "text", text: "kept" }],
+              },
+            ],
+          } as never,
+        ])}
+      />
+    );
+    expect(markup).toBe("<ul><li>kept</li></ul>");
+  });
+
   it("renders ordered and unordered lists by listType", () => {
     const list = (listType: string) =>
       doc([
