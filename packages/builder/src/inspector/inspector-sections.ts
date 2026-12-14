@@ -47,7 +47,7 @@
 
 import type { StyleGroup, StyleState } from "@nextlyhq/blocks-engine";
 
-import { POSITION_WORDS } from "../glossary/words";
+import { MENU_WORDS, POSITION_WORDS } from "../glossary/words";
 
 /** The Style tab's sections, by key. */
 export type InspectorSectionKey =
@@ -300,7 +300,7 @@ export const INSPECTOR_SECTIONS: readonly InspectorSectionDef[] = [
   },
   {
     key: "menu-current",
-    label: "Current link",
+    label: MENU_WORDS.currentLink,
     properties: [
       ["menuCurrentColor", "normal-state"],
       ["menuCurrentBackground", "normal-state"],
@@ -309,7 +309,7 @@ export const INSPECTOR_SECTIONS: readonly InspectorSectionDef[] = [
   },
   {
     key: "menu-area",
-    label: "Current area",
+    label: MENU_WORDS.currentPageLink,
     properties: [
       ["menuAreaColor", "normal-state"],
       ["menuAreaBackground", "normal-state"],

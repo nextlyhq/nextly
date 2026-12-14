@@ -156,7 +156,7 @@ function pictures() {
   );
 }
 
-function openTab(name: "Blocks" | "Saved sections"): void {
+function openTab(name: "Blocks" | "Sections"): void {
   fireEvent.mouseDown(screen.getByRole("tab", { name }), { button: 0 });
 }
 
@@ -184,7 +184,7 @@ describe("the Saved sections tab's pictures", () => {
       />
     );
 
-    openTab("Saved sections");
+    openTab("Sections");
     act(() => show());
 
     for (const title of ["Hero", "Pricing"]) {
@@ -236,7 +236,7 @@ describe("the Saved sections tab's pictures", () => {
       />
     );
 
-    openTab("Saved sections");
+    openTab("Sections");
     // The tab is open with every tile and its picture's frame, and no page
     // drawn in any of them yet.
     expect(tile("Hero").querySelector(".nx-picture")).not.toBeNull();
@@ -250,7 +250,7 @@ describe("the Saved sections tab's pictures", () => {
     registerBlocks([TEXT], { source: "acme" });
     render(<InsertPanel editor={editor()} patterns={SECTIONS} />);
 
-    openTab("Saved sections");
+    openTab("Sections");
     expect(tile("Hero").querySelector(".nx-picture")).toBeNull();
     expect(tile("Hero").querySelector(".nx-block-icon")).not.toBeNull();
     expect(columns()).toBe("2");
@@ -267,7 +267,7 @@ describe("the Saved sections tab's pictures", () => {
         renderPicture={pictures()}
       />
     );
-    openTab("Saved sections");
+    openTab("Sections");
     expect(tile("Hero").getAttribute("data-insert-tile")).toBe("picture");
     view.unmount();
 
@@ -278,7 +278,7 @@ describe("the Saved sections tab's pictures", () => {
         renderPicture={() => false}
       />
     );
-    openTab("Saved sections");
+    openTab("Sections");
     expect(tile("Hero").hasAttribute("data-insert-tile")).toBe(false);
   });
 
@@ -293,7 +293,7 @@ describe("the Saved sections tab's pictures", () => {
       />
     );
 
-    openTab("Saved sections");
+    openTab("Sections");
     expect(tile("Hero").querySelector(".nx-picture")).toBeNull();
     expect(tile("Hero").querySelector(".nx-block-icon")).not.toBeNull();
   });
@@ -305,7 +305,7 @@ describe("the Saved sections tab's pictures", () => {
         heading => heading.textContent
       );
     const view = render(<InsertPanel editor={editor()} patterns={SECTIONS} />);
-    openTab("Saved sections");
+    openTab("Sections");
     // One group: a heading over the only list says nothing.
     expect(headings()).toEqual([]);
     expect(tile("Hero")).toBeTruthy();
@@ -320,7 +320,7 @@ describe("the Saved sections tab's pictures", () => {
         ]}
       />
     );
-    openTab("Saved sections");
+    openTab("Sections");
     expect(headings().length).toBe(2);
   });
 
@@ -336,7 +336,7 @@ describe("the Saved sections tab's pictures", () => {
         ]}
       />
     );
-    openTab("Saved sections");
+    openTab("Sections");
     fireEvent.change(screen.getByRole("combobox"), {
       target: { value: "Footer" },
     });

@@ -208,6 +208,8 @@ const FAILS = {
   ],
   "page-data": ["Page data: {…} of {…}", "Over the page data limit"],
   "bare-template": ["Templates", "Template"],
+  "saved-section": ["Saved sections", "Add a saved section"],
+  area: ["This area of {…} is locked", "Current area", "Some locked areas"],
   ...Object.fromEntries(
     Object.keys(BRITISH_SPELLINGS).map(british => [
       british,

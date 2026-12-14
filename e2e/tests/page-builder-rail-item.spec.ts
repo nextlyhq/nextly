@@ -19,7 +19,7 @@ import { test } from "./support/test";
 const OVERVIEW = "/plugins/nextlyhq-plugin-page-builder/overview";
 
 const LIBRARIES = [
-  "Saved sections",
+  "Sections",
   "Components",
   "Header & footer",
   "Collection templates",
@@ -30,7 +30,7 @@ const OVERVIEW_LINES: ReadonlyArray<readonly [string, string, string]> = [
   ["layouts", "Header & footer", "The header and footer around your pages."],
   [
     "patterns",
-    "Saved sections",
+    "Sections",
     "Ready-made parts of a page. Add one, then change it freely.",
   ],
   [
