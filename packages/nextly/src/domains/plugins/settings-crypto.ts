@@ -93,15 +93,17 @@ function associatedData(owner: string, path: readonly string[]): Buffer {
  * other sealed rows) and its own data fails authentication in either
  * direction. The namespace after it names this use and its version.
  *
- * The owner and path follow as for a setting. The path is JSON, which writes
- * no raw NUL, so the last NUL always ends the owner and two different owners
- * or paths never share an encoding.
+ * The owner and path follow as one JSON array. JSON escapes a lone UTF-16
+ * surrogate rather than writing it, so two owners or paths that differ only
+ * there, which UTF-8 would turn into the same U+FFFD, still encode apart,
+ * and the array's own delimiters keep the owner and the path from running
+ * into each other.
  */
 function sealedValueData(owner: string, path: readonly string[]): Buffer {
   return Buffer.concat([
     SEALED_VALUE_MARKER,
     Buffer.from(
-      `${SEALED_VALUE_NAMESPACE}\u0000${owner}\u0000${JSON.stringify(path)}`,
+      `${SEALED_VALUE_NAMESPACE}\u0000${JSON.stringify([owner, path])}`,
       "utf8"
     ),
   ]);

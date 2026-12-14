@@ -268,9 +268,13 @@ function apiKeyStore(sealed: PluginSealedValues, providerId: string) {
   `auth-failed` (changed, or sealed somewhere else).
 - `stale: true` means the value was sealed under the secret in
   `NEXTLY_SECRET_PREVIOUS`. Seal it again and store the result, so the old
-  secret can be removed.
+  secret can be removed. Sealing again needs `NEXTLY_SECRET`, so while it is
+  unset, `stale` is always `false`.
+- The text you seal must be well-formed: a string with an unpaired surrogate
+  is refused.
 - Every plugin has it; no capability is needed, because it reaches only your
-  plugin's own values.
+  plugin's own values. A context built without a plugin, such as the one an
+  auth strategy receives, refuses both calls.
 
 ## One-purpose secrets
 

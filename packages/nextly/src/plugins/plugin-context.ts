@@ -222,6 +222,7 @@ import {
   type ReceivedWebhooksAdapter,
 } from "./security/received-webhooks";
 import {
+  createPluginlessSealedValues,
   createPluginSealedValues,
   type PluginSealedValues,
 } from "./security/sealed-values";
@@ -3561,12 +3562,17 @@ export function createPluginContext(
       }),
       // Bound to this plugin's boot name, so it opens only what this plugin
       // sealed. The secrets are read per call, as its settings read them, so
-      // a rotation applies at once.
-      sealed: createPluginSealedValues({
-        owner,
-        current: () => env.NEXTLY_SECRET,
-        secrets: () => pluginSettingsSecrets(env),
-      }),
+      // a rotation applies at once. A context built without a plugin (the
+      // auth strategies', an app hook's) gets one that refuses: those share
+      // one owner, and a package's auth strategy is handed one, so it could
+      // otherwise open what another of them sealed.
+      sealed: plugin
+        ? createPluginSealedValues({
+            owner,
+            current: () => env.NEXTLY_SECRET,
+            secrets: () => pluginSettingsSecrets(env),
+          })
+        : createPluginlessSealedValues(),
     },
     // Kept within this plugin's name, which decides the types it may record.
     // The adapter is read per call and through this context's own resolver,

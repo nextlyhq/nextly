@@ -37,8 +37,9 @@ export type OpenedSealedValue =
       value: Secret<string>;
       /**
        * Sealed under a secret that is no longer the current one
-       * (`NEXTLY_SECRET_PREVIOUS`): seal it again and store the new envelope,
-       * so the old secret can be retired.
+       * (`NEXTLY_SECRET_PREVIOUS`) while the site has a current one: seal it
+       * again and store the new envelope, so the old secret can be retired.
+       * Re-sealing needs `NEXTLY_SECRET`, so with none set this is false.
        */
       stale: boolean;
     }
@@ -74,6 +75,37 @@ export interface PluginSealedValuesDeps {
   secrets: () => readonly string[];
 }
 
+/**
+ * The refusal for a context built without a plugin.
+ *
+ * Every such context shares one owner, and an auth strategy or app hook
+ * installed from a package is handed one of them, so a value one of them
+ * sealed could be opened by any other. Sealed values belong to a plugin's
+ * boot name; a context without one has nothing to bind them to.
+ */
+function noPlugin(): NextlyError {
+  return NextlyError.invalidInput({
+    message:
+      "Sealed values belong to a plugin; this context has none. Seal values from a plugin's own context.",
+    logContext: { reason: "sealed-value-no-plugin" },
+  });
+}
+
+/**
+ * `ctx.security.sealed` on a context built without a plugin: present, so
+ * the member stays required on every context, and refusing both calls.
+ */
+export function createPluginlessSealedValues(): PluginSealedValues {
+  return {
+    seal() {
+      throw noPlugin();
+    },
+    open() {
+      throw noPlugin();
+    },
+  };
+}
+
 /** A path is a list of strings; anything else is a mistake in the caller. */
 function assertPath(owner: string, path: unknown): void {
   if (!Array.isArray(path) || !path.every(part => typeof part === "string")) {
@@ -97,6 +129,14 @@ export function createPluginSealedValues(
         throw NextlyError.invalidInput({
           message: `Plugin "${owner}" can seal only a string.`,
           logContext: { reason: "sealed-value-not-string", owner },
+        });
+      }
+      // A lone surrogate has no UTF-8 encoding: it would be sealed as U+FFFD
+      // and open as a different string than the one given.
+      if (!plaintext.isWellFormed()) {
+        throw NextlyError.invalidInput({
+          message: `Plugin "${owner}" can seal only well-formed text; this value has an unpaired surrogate.`,
+          logContext: { reason: "sealed-value-not-well-formed", owner },
         });
       }
       // Only the current secret writes. A retired one never does, even when
@@ -125,8 +165,9 @@ export function createPluginSealedValues(
       return {
         readable: true,
         value: new Secret(opened.plaintext),
-        // With no current secret, every generation listed is a retired one.
-        stale: opened.stale || !deps.current(),
+        // Advice to re-seal, so only when re-sealing can work: with no
+        // current secret, `seal` refuses, whichever generation opened it.
+        stale: opened.stale && Boolean(deps.current()),
       };
     },
   };

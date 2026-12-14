@@ -13,7 +13,10 @@ import {
 } from "../../domains/plugins/settings-crypto";
 import { NextlyError } from "../../errors/nextly-error";
 
-import { createPluginSealedValues } from "./sealed-values";
+import {
+  createPluginlessSealedValues,
+  createPluginSealedValues,
+} from "./sealed-values";
 import { isSecret } from "./secret-value";
 
 const CURRENT = "c".repeat(40);
@@ -176,6 +179,29 @@ describe("a rotated secret", () => {
   });
 });
 
+describe("a site with only a previous secret", () => {
+  // `stale` advises re-sealing, and `seal` refuses without NEXTLY_SECRET, so
+  // with none set nothing is stale, whichever generation opened it.
+  it("opens a value sealed under it, not as stale", () => {
+    const envelope = site(PREVIOUS).sealedFor("@acme/ai").seal(PLAINTEXT, PATH);
+    const opened = site(undefined, [PREVIOUS])
+      .sealedFor("@acme/ai")
+      .open(envelope, PATH);
+    expect(opened).toMatchObject({ readable: true, stale: false });
+    expect(opened.readable && opened.value.reveal()).toBe(PLAINTEXT);
+  });
+
+  it("opens a value sealed under the older of two, not as stale", () => {
+    const older = "o".repeat(40);
+    const envelope = site(older).sealedFor("@acme/ai").seal(PLAINTEXT, PATH);
+    expect(
+      site(undefined, [PREVIOUS, older])
+        .sealedFor("@acme/ai")
+        .open(envelope, PATH)
+    ).toMatchObject({ readable: true, stale: false });
+  });
+});
+
 describe("a sealed value and a setting", () => {
   // Same owner, same path, same secret: only the namespace tells them apart.
   it("a setting's envelope does not open as a sealed value", () => {
@@ -194,19 +220,58 @@ describe("a sealed value and a setting", () => {
     });
   });
 
-  it("no owner a setting could be stored under spells a sealed value's binding", () => {
-    // A plugin named to start with the sealed values' namespace, as though a
-    // NUL-joined prefix were all that told the two apart.
+  it("no owner and path a setting could be bound to spell a sealed value's binding", () => {
+    // Without the leading 0xFF these would be byte-for-byte a sealed value's
+    // associated data: the namespace as the setting's owner, and the sealed
+    // value's [owner, path] as the setting's path.
     const envelope = site(CURRENT).sealedFor("@acme/ai").seal(PLAINTEXT, PATH);
-    const forged = "nextly/plugin-sealed-value/v1\u0000@acme/ai";
-    expect(openSetting(envelope, [CURRENT], forged, [...PATH])).toEqual({
+    const namespace = "nextly/plugin-sealed-value/v1";
+    const forgedPath = ["@acme/ai", [...PATH]] as unknown as string[];
+    expect(openSetting(envelope, [CURRENT], namespace, forgedPath)).toEqual({
       readable: false,
       reason: "auth-failed",
     });
-    expect(openSetting(envelope, [CURRENT], `ÿ${forged}`, [...PATH])).toEqual({
+    // The marker as text is U+00FF, two bytes in UTF-8, never the byte 0xFF.
+    expect(
+      openSetting(envelope, [CURRENT], `\u00ff${namespace}`, forgedPath)
+    ).toEqual({ readable: false, reason: "auth-failed" });
+  });
+});
+
+describe("owners that differ only in an unpaired surrogate", () => {
+  // UTF-8 writes a lone surrogate as U+FFFD, so binding the owner as raw
+  // text would give these two plugins one binding.
+  it("do not open each other's values", () => {
+    const s = site(CURRENT);
+    const envelope = s.sealedFor("x\uD800").seal(PLAINTEXT, PATH);
+    expect(s.sealedFor("x\uFFFD").open(envelope, PATH)).toEqual({
       readable: false,
       reason: "auth-failed",
     });
+    expect(s.sealedFor("x\uD800").open(envelope, PATH)).toMatchObject({
+      readable: true,
+    });
+  });
+});
+
+describe("a context built without a plugin", () => {
+  it("refuses to seal and to open, naming why", () => {
+    const sealed = createPluginlessSealedValues();
+    for (const call of [
+      () => sealed.seal(PLAINTEXT, PATH),
+      () => sealed.open("v2:x", PATH),
+    ]) {
+      let thrown: unknown;
+      try {
+        call();
+      } catch (error) {
+        thrown = error;
+      }
+      expect(NextlyError.is(thrown)).toBe(true);
+      expect((thrown as NextlyError).message).toContain(
+        "Sealed values belong to a plugin; this context has none."
+      );
+    }
   });
 });
 
@@ -228,5 +293,24 @@ describe("arguments a plugin gets wrong", () => {
     }
     expect(NextlyError.is(thrown)).toBe(true);
     expect((thrown as NextlyError).message).not.toContain(PLAINTEXT);
+  });
+});
+
+describe("plaintext that is not well-formed", () => {
+  it("is refused, naming nothing from the value", () => {
+    const sealed = site(CURRENT).sealedFor("@acme/ai");
+    const value = `${PLAINTEXT}\uD800`;
+    let thrown: unknown;
+    try {
+      sealed.seal(value, PATH);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(NextlyError.is(thrown)).toBe(true);
+    const error = thrown as NextlyError;
+    expect(error.message).toContain("unpaired surrogate");
+    expect(
+      `${error.message} ${error.logMessage ?? ""} ${JSON.stringify(error.logContext)}`
+    ).not.toContain(PLAINTEXT);
   });
 });

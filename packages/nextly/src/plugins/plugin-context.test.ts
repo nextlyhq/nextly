@@ -1126,3 +1126,23 @@ describe("ctx.security.sealed", () => {
     );
   });
 });
+
+describe("ctx.security.sealed on a context built without a plugin", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    _resetEnvCache();
+  });
+
+  // Such contexts (the auth strategies', app hooks') share one owner, so
+  // sealing there would let any of them open another's values.
+  it("is present and refuses both calls", () => {
+    vi.stubEnv("NEXTLY_SECRET", "c".repeat(40));
+    _resetEnvCache();
+    const { ctx } = makeCtx();
+    const refusal = expect.objectContaining({
+      message: expect.stringContaining("Sealed values belong to a plugin"),
+    });
+    expect(() => ctx.security.sealed.seal("sk-1", ["k"])).toThrow(refusal);
+    expect(() => ctx.security.sealed.open("v2:x", ["k"])).toThrow(refusal);
+  });
+});
