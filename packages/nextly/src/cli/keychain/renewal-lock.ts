@@ -25,7 +25,8 @@
  * The file sign-ins are kept in, where there is no keychain, is changed
  * under the same kind of lock, one for the whole file: each change reads
  * the file, changes one site and writes it all back, and two at once would
- * each write back a copy without the other's change.
+ * each write back a copy without the other's change. Any other file changed
+ * that way takes a lock of its own through `withFileLock`.
  *
  * @module cli/keychain/renewal-lock
  */
@@ -195,7 +196,7 @@ export function withRenewalLock<T>(
   renew: () => Promise<T>,
   options: RenewalLockOptions = {}
 ): Promise<T> {
-  return withLock(
+  return withFileLock(
     renewalLockPath(settingsFolder, issuer),
     {
       reason: "sign-in-renewal-lock-busy",
@@ -212,7 +213,7 @@ export function withSignInFileLock<T>(
   change: () => Promise<T>,
   options: RenewalLockOptions = {}
 ): Promise<T> {
-  return withLock(
+  return withFileLock(
     join(settingsFolder, "locks", "sign-in-file.lock"),
     {
       reason: "sign-in-file-lock-busy",
@@ -223,8 +224,13 @@ export function withSignInFileLock<T>(
   );
 }
 
-/** Run `work` holding the lock at `path`, made in its own locks folder. */
-async function withLock<T>(
+/**
+ * Run `work` holding the lock at `path`, made in its own locks folder: for a
+ * file whose every change reads it, changes it and writes it all back. Past
+ * the wait, refused with `refusal`: its `reason` for the log, and `busy`
+ * saying what holds it, followed by how to clear a lock left behind.
+ */
+export async function withFileLock<T>(
   path: string,
   refusal: { reason: string; busy: string },
   work: () => Promise<T>,

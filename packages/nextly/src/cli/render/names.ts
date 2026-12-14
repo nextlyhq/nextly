@@ -130,6 +130,19 @@ export function singularAliasOf(noun: string): string | undefined {
     : undefined;
 }
 
+/**
+ * Whether `word` is one of core's nouns, which no plugin's command may lead with: a word that
+ * stands alone, a mass noun, an exempt group, or a core plural group or its singular.
+ */
+export function isCoreNoun(word: string): boolean {
+  return (
+    STANDALONE.has(word) ||
+    UNPLURALED.has(word) ||
+    singularAliasOf(word) !== undefined ||
+    PLURAL_OF.has(word)
+  );
+}
+
 /** Why `noun`, the first of several words, cannot lead a command; or undefined. */
 function groupNounProblem(
   noun: string,
