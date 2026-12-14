@@ -274,7 +274,7 @@ export function pagesCollection(
  * through every save that leaves the title alone (its content, its address,
  * a publish), and meets the rule once the title itself is edited.
  */
-export function refuseChangedTitleOutsideRule(hook: {
+function refuseChangedTitleOutsideRule(hook: {
   operation?: string;
   data?: Record<string, unknown>;
   originalData?: Record<string, unknown>;

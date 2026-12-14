@@ -42,7 +42,11 @@ import {
 import { PAGE_TITLE_WORDS } from "../../../pages-write-contract";
 import { useIsHomePage } from "../../home-page-client";
 import { PageLayoutPicker } from "../../page-layout";
-import { CharactersLeft, useTitleLimit } from "../shared/title-limit";
+import {
+  CharactersLeft,
+  useTitleLimit,
+  type TitleLimit,
+} from "../shared/title-limit";
 
 import { useSavedAddress, type SettingsAddress } from "./settings-address";
 import type { SettingsPlace } from "./settings-place";
@@ -248,25 +252,17 @@ function TitleRow({
   const value = titleText(field.value);
   const limit = useTitleLimit(value);
   const form = useFormState({ control, name: TITLE_FIELD });
-  // The title as last loaded or saved: a save that leaves it as it is keeps
-  // it, so it is judged only once changed.
-  const changed =
-    limit.settled !== titleText(form.defaultValues?.[TITLE_FIELD]);
-  const refused = form.errors[TITLE_FIELD]?.message;
-  const problem = !judged
-    ? undefined
-    : typeof refused === "string" && refused !== ""
-      ? refused
-      : !changed
-        ? undefined
-        : isInvisibleText(limit.settled)
-          ? PAGE_TITLE_WORDS.needed
-          : limit.tooLong;
+  const problem = judged
+    ? titleProblem(
+        limit,
+        // The title as last loaded or saved: a save that leaves it as it is
+        // keeps it, so it is judged only once changed.
+        titleText(form.defaultValues?.[TITLE_FIELD]),
+        form.errors[TITLE_FIELD]?.message
+      )
+    : undefined;
   const left = judged ? limit.left : undefined;
-  const describedBy = [
-    problem === undefined ? undefined : `${id}-problem`,
-    left === undefined ? undefined : `${id}-left`,
-  ].filter(part => part !== undefined);
+  const describedBy = describedByOf(id, problem, left);
   return (
     <div className="nx-inspector__field">
       <Label htmlFor={id}>Title</Label>
@@ -295,6 +291,34 @@ function TitleRow({
       )}
     </div>
   );
+}
+
+/**
+ * Why a page's title is refused on its field: the save's own refusal, else,
+ * once it differs from `stored`, a blank title or one over the limit.
+ */
+function titleProblem(
+  limit: TitleLimit,
+  stored: string,
+  refused: unknown
+): string | undefined {
+  if (typeof refused === "string" && refused !== "") return refused;
+  if (limit.settled === stored) return undefined;
+  return isInvisibleText(limit.settled)
+    ? PAGE_TITLE_WORDS.needed
+    : limit.tooLong;
+}
+
+/** A title field's description: its refusal and its count, where shown. */
+function describedByOf(
+  id: string,
+  problem: string | undefined,
+  left: number | undefined
+): string[] {
+  return [
+    problem === undefined ? undefined : `${id}-problem`,
+    left === undefined ? undefined : `${id}-left`,
+  ].filter(part => part !== undefined);
 }
 
 /**

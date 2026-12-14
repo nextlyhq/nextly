@@ -64,7 +64,7 @@ export function useTitleLimit(
 }
 
 /** How many characters are left, in the admin's words for every count it shows. */
-export function charactersLeftWords(left: number): string {
+function charactersLeftWords(left: number): string {
   const count = Math.abs(left);
   const noun = count === 1 ? "character" : "characters";
   return left >= 0
