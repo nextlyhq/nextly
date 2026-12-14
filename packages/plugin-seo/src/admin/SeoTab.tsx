@@ -28,7 +28,12 @@ import type { DISPLAY_FIELDS } from "./display-rows";
 import { SeoPanel } from "./SeoPanel";
 import { useShareImages } from "./share-images";
 import { publishSeoStatus, statusKeyOf } from "./status";
-import { judgedDocument, useTabDocument, withValueAt } from "./tab-document";
+import {
+  judgedDocument,
+  judgedPastDocument,
+  useTabDocument,
+  withValueAt,
+} from "./tab-document";
 import { useSeoTabContext } from "./use-seo-tab-context";
 import {
   panelAnswers,
@@ -275,7 +280,7 @@ function PastVersionSeoTab({
   ...elsewhere
 }: PastVersionTabProps & SeoTabElsewhere): ReactNode {
   const document = useMemo(
-    () => judgedDocument(pastVersion.values, entry),
+    () => judgedPastDocument(pastVersion.values, entry),
     [pastVersion.values, entry]
   );
   const { target, documentKey } = useTabDocument(context, entry);

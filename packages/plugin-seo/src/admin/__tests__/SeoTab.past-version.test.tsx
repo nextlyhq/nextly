@@ -15,6 +15,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const seen = vi.hoisted(() => ({
   /** What the panel was last drawn with. */
   panel: undefined as Record<string, unknown> | undefined,
+  /** The document the tab judged the version's levels from. */
+  document: undefined as Record<string, unknown> | undefined,
   /** Each time the side panel's SEO line was told something. */
   statusLine: [] as unknown[],
 }));
@@ -40,12 +42,15 @@ vi.mock("../use-seo-tab-context", () => ({
   useSeoTabContext: () => ({ context: undefined, status: "ready" }),
 }));
 vi.mock("../share-images", () => ({
-  useShareImages: () => ({
-    imageId: undefined,
-    chosenImage: undefined,
-    contentImage: undefined,
-    make: undefined,
-  }),
+  useShareImages: (document: Record<string, unknown>) => {
+    seen.document = document;
+    return {
+      imageId: undefined,
+      chosenImage: undefined,
+      contentImage: undefined,
+      make: undefined,
+    };
+  },
 }));
 vi.mock("../status", async importOriginal => ({
   ...(await importOriginal<object>()),
@@ -59,6 +64,7 @@ const { SeoTab } = await import("../SeoTab");
 afterEach(() => {
   cleanup();
   seen.panel = undefined;
+  seen.document = undefined;
   seen.statusLine = [];
 });
 
@@ -103,5 +109,35 @@ describe("the SEO tab on a past version", () => {
     pastVersionTab({ loading: true });
 
     expect(seen.panel?.status).toBe("loading");
+  });
+
+  it("shows a version stored before the group existed as empty, not the live entry's", () => {
+    render(
+      <SeoTab
+        context={context}
+        entry={{
+          id: "e1",
+          title: "Live title",
+          seo: { metaTitle: "Live SEO" },
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-02-02T00:00:00.000Z",
+        }}
+        setBadge={vi.fn()}
+        setLeftOut={() => {}}
+        pastVersion={{ values: { title: "Old title" }, loading: false }}
+        documentLock={{ readOnly: true, actionsDisabled: true }}
+      />
+    );
+
+    // No authored field of the live entry rides under the version's values,
+    // so a version from before the group existed shows none of today's;
+    // the built-in stamps still do, for the details that read them.
+    expect(seen.panel?.values).toEqual({});
+    expect(seen.document).toEqual({
+      id: "e1",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-02-02T00:00:00.000Z",
+      title: "Old title",
+    });
   });
 });
