@@ -1,18 +1,16 @@
 /**
- * Every tint a plugin's tile can take exists in both themes, and its glyph
- * reads on its tile in both.
+ * Every tint the theme declares for a plugin's tile reads in both themes.
  *
- * A plugin names one of eight tints and the admin draws its icon in
- * `--nx-tint-<name>-fg` on a solid tile of `--nx-tint-<name>-bg`. A tint
- * missing from the light rule resolves to nothing, and one missing from the
- * dark rule keeps its light tile in dark mode, a pale square on a dark page:
- * both look like a choice rather than a defect. So each of the sixteen tokens
- * is looked for in each rule itself, not in the merged dark map, which would
- * quietly lend a light value to a dark token the theme never declared.
+ * The admin draws a plugin's icon in `--nx-tint-<name>-fg` on a solid tile of
+ * `--nx-tint-<name>-bg`. The tints are read here from the theme itself, every
+ * `--nx-tint-<name>-bg` it declares, rather than from a list kept beside it,
+ * so a tint added to the theme is measured without anyone listing it. That
+ * each tint a plugin can name has its tokens is the admin's tile test's
+ * check, against the palette core declares.
  *
- * The glyph's 3:1 is asserted with every other pairing in
- * `token-contrast.test.ts`; this checks those pairings cover each tint, so a
- * tint added to the palette without one cannot pass unmeasured.
+ * Each token is looked for in each rule itself, not in the merged dark map,
+ * which would quietly lend a light value to a dark token the theme never
+ * declared: a light tile left in dark mode is a pale square on a dark page.
  */
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -22,7 +20,7 @@ import postcss from "postcss";
 import { describe, expect, it } from "vitest";
 
 import { contrastRatio } from "../color";
-import { PAIRINGS, PLUGIN_TILE_TINTS } from "../pairings";
+import { THRESHOLDS } from "../pairings";
 import { parseThemeScale, parseThemeTokens } from "../parse-theme";
 import { resolveColor } from "../resolve";
 
@@ -41,51 +39,48 @@ function declaredIn(selector: string): Set<string> {
   return names;
 }
 
-const TOKENS = PLUGIN_TILE_TINTS.flatMap(tint => [
-  `--nx-tint-${tint}-bg`,
-  `--nx-tint-${tint}-fg`,
-]);
+/** Every tint the light or the dark rule declares a tile or a glyph for. */
+const TINTS = [
+  ...new Set(
+    [...declaredIn(":root"), ...declaredIn(".dark")].flatMap(name => {
+      const match = /^--nx-tint-([a-z]+)-(?:bg|fg)$/.exec(name);
+      return match?.[1] === undefined ? [] : [match[1]];
+    })
+  ),
+];
 
-describe("the plugin tile tints", () => {
-  it("are the eight the palette names", () => {
-    expect([...PLUGIN_TILE_TINTS]).toEqual([
-      "blue",
-      "teal",
-      "green",
+describe("the plugin tile tints the theme declares", () => {
+  it("are the eight of the approved palette", () => {
+    expect([...TINTS].sort()).toEqual([
       "amber",
-      "rust",
+      "blue",
+      "green",
       "rose",
-      "violet",
+      "rust",
       "slate",
+      "teal",
+      "violet",
     ]);
   });
 
   it.each([
     ["light", ":root"],
     ["dark", ".dark"],
-  ])("each has its tile and glyph declared in the %s theme", (_, selector) => {
+  ])("each has its tile and glyph in the %s theme", (_, selector) => {
     const declared = declaredIn(selector);
-    expect(TOKENS.filter(token => !declared.has(token))).toEqual([]);
-  });
-
-  it("each has a glyph pairing the contrast check asserts", () => {
-    const paired = new Set(
-      PAIRINGS.filter(pairing => pairing.kind === "ui").map(
-        pairing => `${pairing.fg} on ${pairing.bg}`
+    const missing = TINTS.flatMap(tint =>
+      [`--nx-tint-${tint}-bg`, `--nx-tint-${tint}-fg`].filter(
+        token => !declared.has(token)
       )
     );
-    expect(
-      PLUGIN_TILE_TINTS.filter(
-        tint => !paired.has(`--nx-tint-${tint}-fg on --nx-tint-${tint}-bg`)
-      )
-    ).toEqual([]);
+    expect(missing).toEqual([]);
   });
 
-  it("each glyph clears 3:1 on its tile in both themes, with the margins the palette was tuned to", () => {
+  it("each glyph clears the graphic minimum on its tile in both themes, with the margins the palette was tuned to", () => {
     const { light, dark } = parseThemeTokens(css);
     const scale = parseThemeScale(css);
     const ratios = (tokens: typeof light) =>
-      PLUGIN_TILE_TINTS.map(tint => {
+      TINTS.map(tint => {
         const ctx = { tokens, scale };
         return contrastRatio(
           resolveColor(`var(--nx-tint-${tint}-fg)`, ctx),
@@ -93,8 +88,12 @@ describe("the plugin tile tints", () => {
         );
       });
     // Measured on the approved palette: 5.3 to 6.0:1 in light, 8.0 to 8.3:1
-    // in dark. The floors sit just under those, so a retuned tint that drops
-    // toward the 3:1 minimum is seen here before it reaches it.
+    // in dark, against the 3:1 a graphic needs. The floors sit just under the
+    // measured values, so a retuned tint that drifts toward 3:1 is seen here
+    // before it reaches it.
+    for (const ratio of [...ratios(light), ...ratios(dark)]) {
+      expect(ratio).toBeGreaterThanOrEqual(THRESHOLDS.ui);
+    }
     for (const ratio of ratios(light)) expect(ratio).toBeGreaterThan(5);
     for (const ratio of ratios(dark)) expect(ratio).toBeGreaterThan(7.5);
   });

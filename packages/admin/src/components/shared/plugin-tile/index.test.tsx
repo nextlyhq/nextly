@@ -2,14 +2,39 @@
  * The tile a plugin's icon sits on: the tint the plugin names, drawn from the
  * theme's tokens for that tint; slate when it names none or a name outside
  * the eight; and flat, with nothing but its tint and its glyph.
+ *
+ * The palette is core's (`PLUGIN_TILE_TINTS`, the one a declaration may
+ * name), so each tint is checked against the theme here: the ui package's
+ * contrast test measures every tint the theme declares, and this holds that
+ * the theme declares every tint a plugin can name.
  */
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { render } from "@testing-library/react";
+import { PLUGIN_TILE_TINTS } from "nextly/config";
+import postcss from "postcss";
 import { describe, expect, it } from "vitest";
 
-import {
-  PLUGIN_TILE_TINTS,
-  PluginTile,
-} from "@admin/components/shared/plugin-tile";
+import { PluginTile } from "@admin/components/shared/plugin-tile";
+
+const THEME = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../../../ui/src/styles/theme.css"
+);
+
+/** The custom properties the theme declares directly in one rule. */
+function declaredIn(selector: string): Set<string> {
+  const names = new Set<string>();
+  postcss.parse(readFileSync(THEME, "utf8")).walkRules(rule => {
+    if (rule.selector !== selector) return;
+    rule.walkDecls(decl => {
+      if (decl.prop.startsWith("--")) names.add(decl.prop);
+    });
+  });
+  return names;
+}
 
 const SEO = { appearance: { icon: "Search" } };
 
@@ -22,7 +47,7 @@ function tileOf(tint?: string) {
 }
 
 describe("PluginTile", () => {
-  it("offers the eight tints of the palette", () => {
+  it("draws the eight tints of core's palette", () => {
     expect([...PLUGIN_TILE_TINTS]).toEqual([
       "blue",
       "teal",
@@ -34,6 +59,22 @@ describe("PluginTile", () => {
       "slate",
     ]);
   });
+
+  it.each([
+    ["light", ":root"],
+    ["dark", ".dark"],
+  ])(
+    "finds each tint's tile and glyph declared in the %s theme",
+    (_, selector) => {
+      const declared = declaredIn(selector);
+      const missing = PLUGIN_TILE_TINTS.flatMap(tint =>
+        [`--nx-tint-${tint}-bg`, `--nx-tint-${tint}-fg`].filter(
+          token => !declared.has(token)
+        )
+      );
+      expect(missing).toEqual([]);
+    }
+  );
 
   it.each(PLUGIN_TILE_TINTS)(
     "draws the %s tile and glyph from the theme's tokens",

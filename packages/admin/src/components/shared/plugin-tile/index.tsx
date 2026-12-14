@@ -14,30 +14,18 @@
  * @experimental The tile and its tints are new with plugin installs.
  * @module components/shared/plugin-tile
  */
+import { PLUGIN_TILE_TINTS, type PluginTileTint } from "nextly/config";
 import type React from "react";
 
 import { PluginIcon } from "@admin/components/shared/plugin-icon";
 import { cn } from "@admin/lib/utils";
 import type { PluginMetadata } from "@admin/types/branding";
 
-/** The tints a tile can take, as a plugin names them. */
-export const PLUGIN_TILE_TINTS = [
-  "blue",
-  "teal",
-  "green",
-  "amber",
-  "rust",
-  "rose",
-  "violet",
-  "slate",
-] as const;
-
-/** One of the tints a tile can take. */
-type PluginTileTint = (typeof PLUGIN_TILE_TINTS)[number];
-
 /**
  * Each tint's tile and glyph, written out in full so each token the tile
- * reads is one the theme declares and the admin's token check can see.
+ * reads is one the theme declares and the admin's token check can see. Keyed
+ * by the palette core declares (`PLUGIN_TILE_TINTS`), so a tint added there
+ * without its colours here does not compile.
  */
 const TINT_COLOURS: Record<PluginTileTint, { bg: string; fg: string }> = {
   blue: { bg: "var(--nx-tint-blue-bg)", fg: "var(--nx-tint-blue-fg)" },
@@ -52,8 +40,8 @@ const TINT_COLOURS: Record<PluginTileTint, { bg: string; fg: string }> = {
 
 /** The tint a tile is drawn in: the one named when it is one of the eight, else slate. */
 function tileTint(named: unknown): PluginTileTint {
-  // Matched against the list, not the colour table, so an inherited key such
-  // as `toString` is not read as a tint.
+  // Matched against the palette, not the colour table, so an inherited key
+  // such as `toString` is not read as a tint.
   return PLUGIN_TILE_TINTS.find(tint => tint === named) ?? "slate";
 }
 
