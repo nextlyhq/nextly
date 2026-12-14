@@ -33,6 +33,22 @@ const PLAIN = {
 
 /** Core's rows, by operation ID. */
 export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
+  // Lists the project's commands: reads its configuration and Nextly's declarations only.
+  "commands.list": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local"],
+    chatExposed: false,
+  },
+  // Reports versions, configuration and target: reads the project's files only.
+  info: {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local"],
+    chatExposed: false,
+  },
   // Saves a site in the project's file, after reading the site's discovery document over the
   // network; \`sites remove\` puts it back. A second run with the same name is refused.
   "sites.add": {
@@ -133,6 +149,8 @@ export const MAINTENANCE_ROWS: readonly string[] = [
  * adding plugins and the usage-data setting.
  */
 export const PROJECT_ROWS: readonly string[] = [
+  "commands.list",
+  "info",
   "migrations.create",
   "plugins.add",
   "schema.pull",

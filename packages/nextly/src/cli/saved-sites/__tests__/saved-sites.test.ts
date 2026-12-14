@@ -13,7 +13,12 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { changeSavedSites, readSavedSites, type SavedSite } from "..";
+import {
+  changeSavedSites,
+  readSavedSites,
+  siteAddressOf,
+  type SavedSite,
+} from "..";
 
 let project: string;
 let settings: string;
@@ -104,5 +109,20 @@ describe("changes to a project's saved sites", () => {
     );
     await change(sites => [...sites, site("staging")]);
     expect(await readSavedSites(project)).toHaveLength(2);
+  });
+});
+
+describe("a site named by its saved name", () => {
+  it("is its saved address; an address stays itself; an unknown name is refused", async () => {
+    await change(() => [site("live")]);
+    expect(await siteAddressOf("live", project)).toBe(
+      "https://live.example.com"
+    );
+    expect(await siteAddressOf("https://example.com", project)).toBe(
+      "https://example.com"
+    );
+    await expect(siteAddressOf("staging", project)).rejects.toMatchObject({
+      code: "SITE_NOT_SAVED",
+    });
   });
 });
