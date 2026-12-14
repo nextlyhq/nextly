@@ -10,16 +10,17 @@
  * passes on the ids the plugin reports; and one plugin's failed rebuild does
  * not stop the next one's.
  */
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { loadDialectTables } from "../../../database/dialect-tables";
 import type { ReferenceMap } from "../../../domains/data/references/reference-map";
 import { createOutgoingFilter } from "../../../domains/data/secrets/outgoing-filter";
 import type { ExtensionTable } from "../../../domains/schema/extension/types";
-import type { PluginContext } from "../../plugin-context";
+import type { PluginContext, PluginDefinition } from "../../plugin-context";
 import {
   exportPluginRows,
   importPluginRows,
+  prepareReferenceShapes,
   rebuildPluginData,
   type PluginContextOf,
   type PluginImportIds,
@@ -115,7 +116,7 @@ const ROW = { id: "n1", title: "First", apiToken: "tok-secret-value-0001" };
 
 async function exported(
   answer: (page: PluginArchivePage) => unknown,
-  page: PluginArchivePage = { cursor: null, limit: 10 },
+  page: Omit<PluginArchivePage, "profile"> = { cursor: null, limit: 10 },
   backup = false
 ) {
   const { archives } = hooked(answer);
@@ -152,7 +153,10 @@ describe("exportPluginRows", () => {
       filter: filterFor(archives, true),
     });
 
-    expect(seen).toEqual([{ ctx: CONTEXT, page }]);
+    // Told the profile the filter applies, beside where the page starts.
+    expect(seen).toEqual([
+      { ctx: CONTEXT, page: { ...page, profile: { kind: "backup" } } },
+    ]);
     expect(out).toEqual({
       table: "p__notes",
       rows: [{ id: "n1", title: "First", api_token: ROW.apiToken }],
@@ -479,6 +483,150 @@ describe("importPluginRows", () => {
     );
     expect(await reporting(undefined)).toEqual({ written: true, ids: [] });
     expect(await reporting({})).toEqual({ written: true, ids: [] });
+  });
+});
+
+describe("prepareReferenceShapes", () => {
+  const SHAPES = "@test/shapes";
+  const shapesContext = { marker: "shapes" } as unknown as PluginContext;
+
+  /** A plugin adding a field type whose shape reads lookups, and one that reads none. */
+  function shaping(prepare: (ctx: PluginContext) => Promise<unknown>) {
+    return collectPluginArchives({
+      plugins: [
+        {
+          name: SHAPES,
+          version: "1.0.0",
+          nextly: "*",
+          contributes: {
+            fieldTypes: [
+              { type: "links", storage: "json", component: "x/admin#Links" },
+              { type: "plain", storage: "json", component: "x/admin#Plain" },
+            ],
+            archive: {
+              references: {
+                // Names an item only where the lookups say so.
+                links: {
+                  prepare,
+                  visit(value, at, lookups) {
+                    const kinds = lookups as ReadonlySet<string>;
+                    const link = value as { kind: string; id: string };
+                    if (!kinds.has(link.kind)) return value;
+                    const next = at({ collection: "items", id: link.id });
+                    return next === undefined ? value : { ...link, id: next };
+                  },
+                },
+                plain: {
+                  visit(value, at, lookups) {
+                    return lookups === undefined ? value : "lookups were read";
+                  },
+                },
+              },
+            },
+          },
+        },
+      ],
+      schema: null,
+    });
+  }
+
+  it("asks no context of a turned-off plugin whose collection declares a visit that prepares", async () => {
+    const archives = collectPluginArchives({
+      plugins: [
+        {
+          name: SHAPES,
+          version: "1.0.0",
+          nextly: "*",
+          enabled: false,
+          contributes: {
+            collections: [
+              { slug: "items", fields: [{ name: "links", type: "json" }] },
+            ] as unknown as NonNullable<
+              PluginDefinition["contributes"]
+            >["collections"],
+            archive: {
+              collections: {
+                items: {
+                  label: "content",
+                  references: {
+                    links: { prepare: async () => "never", visit: v => v },
+                  },
+                },
+              },
+            },
+          },
+        },
+      ],
+      schema: null,
+    });
+    const contextOf = vi.fn<PluginContextOf>(() => undefined);
+
+    const prepared = await prepareReferenceShapes({ archives, contextOf });
+
+    expect(contextOf).not.toHaveBeenCalled();
+    // Its visit is left out, so nothing of it is prepared.
+    expect([...prepared.fields.collections.keys()]).toEqual([]);
+  });
+
+  it("reads a shape's lookups once per run, with its plugin's context, and hands them to every visit", async () => {
+    const calls: unknown[] = [];
+    const archives = shaping(async ctx => {
+      calls.push(ctx);
+      return new Set(["item"]);
+    });
+    const prepared = await prepareReferenceShapes({
+      archives,
+      contextOf: name => (name === SHAPES ? shapesContext : undefined),
+    });
+    const links = prepared.fieldTypes.get("links");
+    const rewrite = (value: unknown) =>
+      links?.visit(value, reference =>
+        "id" in reference && reference.id === "old" ? "new" : undefined
+      );
+
+    expect(rewrite({ kind: "item", id: "old" })).toEqual({
+      kind: "item",
+      id: "new",
+    });
+    expect(rewrite({ kind: "item", id: "other" })).toEqual({
+      kind: "item",
+      id: "other",
+    });
+    // A kind the lookups do not name holds no item.
+    expect(rewrite({ kind: "note", id: "old" })).toEqual({
+      kind: "note",
+      id: "old",
+    });
+    // Three values, one read.
+    expect(calls).toEqual([shapesContext]);
+  });
+
+  it("visits a shape without prepare with no lookups, and asks no context for it", async () => {
+    const archives = shaping(async () => new Set<string>());
+    let asked = 0;
+    const prepared = await prepareReferenceShapes({
+      archives,
+      contextOf: name => {
+        asked += 1;
+        return name === SHAPES ? shapesContext : undefined;
+      },
+    });
+
+    expect(prepared.fieldTypes.get("plain")?.visit("v", () => undefined)).toBe(
+      "v"
+    );
+    // Asked once, for the one shape that reads lookups.
+    expect(asked).toBe(1);
+  });
+
+  it("refuses a shape that reads lookups when its plugin is not running", async () => {
+    const archives = shaping(async () => new Set<string>());
+
+    expect(
+      await refusal(() =>
+        prepareReferenceShapes({ archives, contextOf: () => undefined })
+      )
+    ).toBe("archive-plugin-not-running");
   });
 });
 

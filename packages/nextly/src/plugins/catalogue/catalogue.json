@@ -20,6 +20,102 @@
       "package": "@nextlyhq/plugin-mcp",
       "shortName": "mcp",
       "description": "Serves a Model Context Protocol endpoint for AI agents, off by default and authenticated like every other Nextly route. Agents read what their credential may read and where documents stand in review, and may submit for review; no tool approves or publishes"
+    },
+    {
+      "package": "@nextlyhq/plugin-ai",
+      "shortName": "ai",
+      "description": "AI for Nextly: the site's AI providers, model roles and AI permissions, added as one plugin",
+      "nextly": {
+        "format": 1,
+        "displayName": "AI",
+        "core": ">=0.0.2-alpha.88",
+        "databases": ["postgresql", "mysql", "sqlite"],
+        "plugin": { "export": "ai", "call": true },
+        "access": {
+          "outbound": [
+            "api.openai.com",
+            "api.anthropic.com",
+            "generativelanguage.googleapis.com",
+            "api.mistral.ai",
+            "ai-gateway.vercel.sh"
+          ]
+        },
+        "tables": [
+          "settings",
+          "usage",
+          "usage_monthly",
+          "suggestions",
+          "cache"
+        ],
+        "env": [
+          {
+            "name": "OPENAI_API_KEY",
+            "description": "The OpenAI key, read when the site lists an OpenAI provider without an apiKeyEnv of its own.",
+            "required": false,
+            "secret": true
+          },
+          {
+            "name": "ANTHROPIC_API_KEY",
+            "description": "The Anthropic key, read when the site lists an Anthropic provider without an apiKeyEnv of its own.",
+            "required": false,
+            "secret": true
+          },
+          {
+            "name": "GOOGLE_GENERATIVE_AI_API_KEY",
+            "description": "The Google key, read when the site lists a Google provider without an apiKeyEnv of its own.",
+            "required": false,
+            "secret": true
+          },
+          {
+            "name": "MISTRAL_API_KEY",
+            "description": "The Mistral key, read when the site lists a Mistral provider without an apiKeyEnv of its own.",
+            "required": false,
+            "secret": true
+          },
+          {
+            "name": "AZURE_API_KEY",
+            "description": "The Azure OpenAI key, read when the site lists an Azure OpenAI provider without an apiKeyEnv of its own.",
+            "required": false,
+            "secret": true
+          },
+          {
+            "name": "AI_GATEWAY_API_KEY",
+            "description": "The Vercel AI Gateway key, read when the site lists a Vercel AI Gateway provider without an apiKeyEnv of its own.",
+            "required": false,
+            "secret": true
+          },
+          {
+            "name": "AWS_BEARER_TOKEN_BEDROCK",
+            "description": "A Bedrock API key, read by an Amazon Bedrock provider in place of the AWS credentials.",
+            "required": false,
+            "secret": true
+          },
+          {
+            "name": "AWS_ACCESS_KEY_ID",
+            "description": "The AWS access key an Amazon Bedrock provider signs its requests with.",
+            "required": false,
+            "secret": true
+          },
+          {
+            "name": "AWS_SECRET_ACCESS_KEY",
+            "description": "The AWS secret key an Amazon Bedrock provider signs its requests with.",
+            "required": false,
+            "secret": true
+          },
+          {
+            "name": "AWS_SESSION_TOKEN",
+            "description": "The AWS session token, for temporary credentials an Amazon Bedrock provider signs with.",
+            "required": false,
+            "secret": true
+          },
+          {
+            "name": "AWS_REGION",
+            "description": "The AWS region an Amazon Bedrock provider signs for, when the site gives it a baseURL and no region.",
+            "required": false,
+            "secret": false
+          }
+        ]
+      }
     }
   ]
 }
