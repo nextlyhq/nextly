@@ -74,7 +74,7 @@ describe("the upload field's preview", () => {
     );
   });
 
-  it("draws an SVG from its original, which scales, whatever thumbnails it has", () => {
+  it("draws an SVG as a library tile does: its 320 px thumbnail when made", () => {
     render(
       <UploadPreview
         file={{
@@ -82,6 +82,25 @@ describe("the upload field's preview", () => {
           filename: "logo.svg",
           url: "/uploads/logo.svg",
           thumbnail320Url: "/uploads/logo-320.webp",
+          mimeType: "image/svg+xml",
+        }}
+        onRemove={vi.fn()}
+      />
+    );
+
+    expect(screen.getByRole("img", { name: "logo.svg" })).toHaveAttribute(
+      "src",
+      "/admin/api/media/file/uploads/logo-320.webp"
+    );
+  });
+
+  it("draws an SVG with no thumbnail from its original", () => {
+    render(
+      <UploadPreview
+        file={{
+          id: "m1",
+          filename: "logo.svg",
+          url: "/uploads/logo.svg",
           mimeType: "image/svg+xml",
         }}
         onRemove={vi.fn()}

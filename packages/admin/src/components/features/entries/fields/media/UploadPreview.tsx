@@ -239,16 +239,14 @@ export function UploadPreview({
   className,
 }: UploadPreviewProps): JSX.Element {
   const isImage = file.mimeType?.startsWith("image/");
-  const isSvg = file.mimeType === "image/svg+xml";
-  // SVGs scale natively — Nextly's media pipeline sometimes leaves
-  // thumbnailUrl null for them, so always serve the full URL. Other
-  // images are chosen as a library tile chooses (`mediaImageSrc`): the
-  // admin's 320 px thumbnail, else the stored one, else the full URL,
-  // which is also the fallback when the one chosen fails to load (see
-  // onError below). Each is drawn through the admin's own media route,
-  // which its session reaches.
+  // An image is chosen as a library tile chooses it (`mediaImageSrc`), so
+  // the field and the library never draw one item differently: the admin's
+  // 320 px thumbnail, else the stored one, else the full URL. An SVG with no
+  // thumbnail falls to its full URL there too, and the full URL is also the
+  // fallback when the one chosen fails to load (see onError below). Each is
+  // drawn through the admin's own media route, which its session reaches.
   const thumbnailSrc =
-    isImage && !isSvg && file.url
+    isImage && file.url
       ? mediaImageSrc(
           {
             url: file.url,
@@ -257,7 +255,7 @@ export function UploadPreview({
           },
           { purpose: "tile" }
         )
-      : adminMediaSrc(isSvg ? file.url : file.thumbnailUrl);
+      : adminMediaSrc(file.thumbnailUrl);
   const dimensions = formatDimensions(file.width, file.height);
   const fileSize = formatFileSize(file.filesize);
 

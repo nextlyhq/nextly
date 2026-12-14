@@ -15,7 +15,7 @@
  * test fires its `load`.
  */
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Media } from "@admin/types/media";
 
@@ -208,10 +208,69 @@ describe("the color a picture's space holds while it downloads", () => {
 
   it("draws the picture above the color, at the box's size", () => {
     const picture = tilePicture(photo());
+    const placeholder = placeholderOf(picture);
 
-    // The color and the picture are both positioned: the later one, the
-    // picture, is drawn on top, and the square keeps its size.
+    // Neither sets a z-index, so of two positioned siblings the later one is
+    // drawn on top: the color must come first and the picture after it.
+    expect(placeholder).not.toBeNull();
+    expect(placeholder?.compareDocumentPosition(picture) ?? 0).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    );
     expect(picture).toHaveClass("relative", "h-full", "w-full");
+    expect(placeholder?.className).not.toMatch(/(^|\s)-?z-/);
+    expect(picture.className).not.toMatch(/(^|\s)-?z-/);
     expect(picture.parentElement).toHaveClass("aspect-square");
+  });
+});
+
+describe("a picture the browser already holds", () => {
+  /** jsdom's own answers, put back after each test. */
+  const jsdomAnswers = {
+    complete: Object.getOwnPropertyDescriptor(
+      HTMLImageElement.prototype,
+      "complete"
+    ),
+    naturalWidth: Object.getOwnPropertyDescriptor(
+      HTMLImageElement.prototype,
+      "naturalWidth"
+    ),
+  };
+
+  beforeEach(() => {
+    // Every image says it already holds its picture, as a cached one does.
+    Object.defineProperty(HTMLImageElement.prototype, "complete", {
+      configurable: true,
+      get: () => true,
+    });
+    Object.defineProperty(HTMLImageElement.prototype, "naturalWidth", {
+      configurable: true,
+      get: () => 320,
+    });
+  });
+
+  afterEach(() => {
+    for (const [name, descriptor] of Object.entries(jsdomAnswers)) {
+      if (descriptor) {
+        Object.defineProperty(HTMLImageElement.prototype, name, descriptor);
+      }
+    }
+  });
+
+  const FADE = ["transition-opacity", "duration-100"];
+
+  it("never shows the main color in a grid tile, which would flash on a revisit", () => {
+    const picture = tilePicture(photo());
+    const placeholder = placeholderOf(picture);
+
+    expect(picture).toHaveClass("opacity-100");
+    expect(placeholder).toHaveClass("opacity-0");
+    for (const name of FADE) expect(placeholder).not.toHaveClass(name);
+  });
+
+  it("never shows the main color in a list row either", () => {
+    const placeholder = placeholderOf(rowPicture(photo()));
+
+    expect(placeholder).toHaveClass("opacity-0");
+    for (const name of FADE) expect(placeholder).not.toHaveClass(name);
   });
 });
