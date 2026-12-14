@@ -48,10 +48,17 @@ any service speaking OpenAI's API at an address you give
 
 Several providers can serve one site, each role (`fast`, `writer`, `vision`,
 `embedding`, `image`) mapped to one provider's model. Requests go only to the
-providers listed: every provider calls out through a guard that refuses any
-other address, and refuses redirects. A cloud provider's `baseURL` must be
-`https`; plain `http` is accepted only for `openai-compatible`, for a model you
-run yourself.
+providers listed: the package declares their hosts as its outbound hosts, and
+every request goes through Nextly's plugin transport, which reaches no other
+host, follows a redirect only to one of them, and refuses an address inside
+your network. Give an address by its host name, not an IP address. A cloud
+provider's `baseURL` must be `https`.
+
+A model on the same machine (Ollama, LM Studio) works while the site runs in
+development: give it as `http://localhost:<port>/v1`. Outside development and
+tests, and for a name on your own network (`.local`, `.lan`, `.internal`,
+`.home.arpa`), the site doesn't start, and the error names the provider and
+its address.
 
 In this version a plugin's AI task can't run yet: its run is refused, saying
 the task pipeline isn't in place, and no model is asked.

@@ -34,22 +34,13 @@ describe("a provider's warnings", () => {
       ["local-model-best-effort"],
     ],
     [
-      "LM Studio on the loopback address",
+      "LM Studio on this machine over https",
       {
         kind: "openai-compatible",
         id: "lm-studio",
-        baseURL: "http://127.0.0.1:1234/v1",
+        baseURL: "https://localhost:1234/v1",
       },
       ["local-model-best-effort"],
-    ],
-    [
-      "a model on the local network over http",
-      {
-        kind: "openai-compatible",
-        id: "box",
-        baseURL: "http://192.168.1.20:11434/v1",
-      },
-      ["local-model-best-effort", "unencrypted-address"],
     ],
     [
       "OpenRouter over https",
@@ -59,15 +50,6 @@ describe("a provider's warnings", () => {
         baseURL: "https://openrouter.ai/api/v1",
       },
       [],
-    ],
-    [
-      "a remote service over plain http",
-      {
-        kind: "openai-compatible",
-        id: "remote",
-        baseURL: "http://models.example.com/v1",
-      },
-      ["unencrypted-address"],
     ],
   ] satisfies Array<[string, AIProviderOptions, string[]]>)(
     "%s: %j",

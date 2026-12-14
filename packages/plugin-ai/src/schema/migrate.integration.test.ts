@@ -42,7 +42,7 @@ describe("the AI package's migration, by nextly migrate", () => {
           `import { ai } from ${JSON.stringify(join(packageRoot, "src/index.ts"))};`,
           "export default defineConfig({",
           "  plugins: [",
-          '    ai({ providers: [{ kind: "openai-compatible", id: "unused", baseURL: "http://127.0.0.1:9/v1" }] }),',
+          '    ai({ providers: [{ kind: "openai-compatible", id: "unused", baseURL: "http://localhost:9/v1" }] }),',
           "  ],",
           "});",
           "",

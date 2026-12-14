@@ -8,11 +8,10 @@ import type {
   AIProviderStream,
 } from "nextly/ai-contract";
 
-import { guardedFetch, type FetchFunction } from "./guard/guarded-fetch";
 import type { AIRoleModel, ResolvedOptions, ResolvedProvider } from "./options";
 import {
   buildModelSource,
-  providerOrigin,
+  type FetchFunction,
   type ModelSource,
 } from "./providers/catalog";
 
@@ -39,8 +38,6 @@ export interface RoleTarget {
 export interface AIRuntime {
   /** The checked options. */
   readonly options: ResolvedOptions;
-  /** The origins requests may go to: the configured providers' and no other. */
-  readonly allowedOrigins: ReadonlySet<string>;
   /** Which provider's model serves a role, or undefined when none is set. */
   roleModel(role: AIModelRole): AIRoleModel | undefined;
   /** A role's provider and model, built on first use; throws when unset. */
@@ -49,22 +46,39 @@ export interface AIRuntime {
   readonly runner: AIRunner;
   /** Replaces the runner; the provider core calls answers through the new one. */
   useRunner(runner: AIRunner): void;
+  /**
+   * Hands over the transport every provider request goes out through: core's
+   * plugin transport, `ctx.fetch`, which the plugin is given when it starts.
+   */
+  useTransport(transport: FetchFunction): void;
+}
+
+/** The refusal a provider request gets before the plugin has started. */
+function transportMissing(): NextlyError {
+  return NextlyError.serviceUnavailable({
+    publicMessage: "AI isn't ready yet: the AI plugin hasn't started.",
+    logContext: { reason: "ai-transport-missing" },
+  });
 }
 
 /**
  * Builds the runtime for one set of checked options. Providers are built on
- * first use, each handed the guarded fetch over `transport`, so a request can
- * reach only the configured providers' addresses.
+ * first use, each handed the plugin transport as its `fetch`, so a request
+ * reaches only the hosts the plugin declared, at an address core has vetted.
  */
 export function createAIRuntime(
   options: ResolvedOptions,
-  transport: FetchFunction,
   initialRunner: (runtime: AIRuntime) => AIRunner
 ): AIRuntime {
-  const allowedOrigins: ReadonlySet<string> = new Set(
-    options.providers.map(providerOrigin)
-  );
-  const fetch = guardedFetch(allowedOrigins, transport);
+  let transport: FetchFunction | undefined;
+  // What every provider is handed as its `fetch`: the transport the plugin
+  // was given at its start, read at each request, so a provider built once
+  // keeps using the one in place. Before the start there is none, and a
+  // request is refused rather than sent any other way.
+  const fetch: FetchFunction = (input, init) =>
+    transport === undefined
+      ? Promise.reject(transportMissing())
+      : transport(input, init);
   const byId = new Map<string, ResolvedProvider>(
     options.providers.map(provider => [provider.id, provider])
   );
@@ -89,7 +103,6 @@ export function createAIRuntime(
   let runner: AIRunner | undefined;
   const runtime: AIRuntime = {
     options,
-    allowedOrigins,
     roleModel: role => options.roles[role],
     target: role => {
       const model = options.roles[role];
@@ -112,6 +125,9 @@ export function createAIRuntime(
     },
     useRunner: next => {
       runner = next;
+    },
+    useTransport: next => {
+      transport = next;
     },
   };
   return runtime;

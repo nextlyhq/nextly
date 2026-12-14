@@ -87,6 +87,40 @@ describe("ai(...)'s options", () => {
     ).toBe("ai-options-invalid");
   });
 
+  // The plugin declares each provider's host for core's transport, which takes
+  // host names only and sends plain http to `localhost` alone.
+  it.each([
+    ["an IPv4 address", "https://203.0.113.7/v1"],
+    ["the loopback IPv4 address", "http://127.0.0.1:1234/v1"],
+    ["an IPv6 address", "https://[2001:db8::7]/v1"],
+    [
+      "plain http to a host other than localhost",
+      "http://models.example.com/v1",
+    ],
+    [
+      "plain http to a host on the local network",
+      "http://gpu-box.lan:11434/v1",
+    ],
+  ])("refuses %s for an OpenAI-compatible service", (_label, baseURL) => {
+    expect(
+      reasonOf(() =>
+        resolveOptions({
+          providers: [{ kind: "openai-compatible", id: "own", baseURL }],
+        })
+      )
+    ).toBe("ai-options-invalid");
+  });
+
+  it("refuses an IP address for a cloud kind, even over https", () => {
+    expect(
+      reasonOf(() =>
+        resolveOptions({
+          providers: [{ kind: "openai", baseURL: "https://203.0.113.7/v1" }],
+        })
+      )
+    ).toBe("ai-options-invalid");
+  });
+
   it("takes an https address for a cloud kind, and an http one for a self-hosted service", () => {
     const resolved = resolveOptions({
       providers: [

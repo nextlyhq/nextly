@@ -10,40 +10,31 @@ import { providerOrigin } from "./catalog";
  *   sent to train its models (Google, Mistral).
  * - `gateway-falls-back-to-vercel-keys`: Vercel AI Gateway, given the owner's
  *   own key, falls back to Vercel's keys unless that is turned off there.
- * - `local-model-best-effort`: a model run on this machine or the local
- *   network follows a structured answer on a best-effort basis.
- * - `unencrypted-address`: the address is neither HTTPS nor on this machine,
- *   so content travels to it unencrypted.
+ * - `local-model-best-effort`: a model run on this machine (`localhost`)
+ *   follows a structured answer on a best-effort basis.
+ *
+ * Every address is https or `localhost` (the options refuse any other), so no
+ * warning is needed for content travelling unencrypted.
  */
 export type AIProviderWarning =
   | "free-tier-may-train"
   | "gateway-falls-back-to-vercel-keys"
-  | "local-model-best-effort"
-  | "unencrypted-address";
-
-/** Hosts that are this machine. */
-const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+  | "local-model-best-effort";
 
 /**
- * Whether a host is on the local network rather than this machine: a private
- * IPv4 range or a `.local` name. Such a server is usually a model the owner
- * runs themselves, as loopback is.
+ * Whether a host is a model the owner runs themselves: this machine, named
+ * `localhost`. A name on their own network is refused at the plugin's start
+ * (`./reach`), since provider requests never reach inside it.
  */
-function isLocalNetwork(host: string): boolean {
-  if (host.endsWith(".local")) return true;
-  const octets = host.split(".").map(Number);
-  if (octets.length !== 4 || octets.some(n => !Number.isInteger(n)))
-    return false;
-  const [a, b] = octets as [number, number, number, number];
-  return (
-    a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31)
-  );
+function isOwnModel(host: string): boolean {
+  return host === "localhost";
 }
 
 /**
  * The warnings that apply to one configured provider, in the order above. Read
  * from the provider's kind and the address it is called at, the same address
- * the guard admits, so a warning always describes where content really goes.
+ * whose host the plugin declares, so a warning always describes where content
+ * really goes.
  */
 export function providerWarnings(
   provider: ResolvedProvider
@@ -56,15 +47,8 @@ export function providerWarnings(
     warnings.push("gateway-falls-back-to-vercel-keys");
   }
   const url = new URL(providerOrigin(provider));
-  const loopback = LOOPBACK.has(url.hostname) || LOOPBACK.has(url.host);
-  if (
-    provider.kind === "openai-compatible" &&
-    (loopback || isLocalNetwork(url.hostname))
-  ) {
+  if (provider.kind === "openai-compatible" && isOwnModel(url.hostname)) {
     warnings.push("local-model-best-effort");
-  }
-  if (url.protocol !== "https:" && !loopback) {
-    warnings.push("unencrypted-address");
   }
   return warnings;
 }

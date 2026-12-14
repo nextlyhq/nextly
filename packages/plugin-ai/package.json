@@ -30,6 +30,15 @@
       "export": "ai",
       "call": true
     },
+    "access": {
+      "outbound": [
+        "api.openai.com",
+        "api.anthropic.com",
+        "generativelanguage.googleapis.com",
+        "api.mistral.ai",
+        "ai-gateway.vercel.sh"
+      ]
+    },
     "tables": [
       "settings",
       "keys",

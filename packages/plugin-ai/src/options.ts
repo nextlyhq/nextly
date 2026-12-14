@@ -40,25 +40,56 @@ const ENV_NAME = z
   .regex(/^[A-Z_][A-Z0-9_]*$/, "an environment variable's name");
 
 /**
- * An address the provider is called at, given by the owner. The guard admits
- * exactly this origin, so it must be a whole http or https URL.
+ * Whether an address names its host rather than giving an IP address. The
+ * plugin declares each provider's host for core's transport, which takes host
+ * names only: an IP address is not who a provider is, and the transport looks
+ * the name up itself so the answer can't be swapped underneath its check.
+ */
+function namesItsHost(value: string): boolean {
+  const hostname = parsedURL(value)?.hostname ?? "";
+  return !hostname.startsWith("[") && !/^\d{1,3}(\.\d{1,3}){3}$/.test(hostname);
+}
+
+/**
+ * The address as a URL, or undefined when it isn't one. Zod runs every
+ * refinement even after `.url()` has refused the value, so each reads the
+ * address through this rather than a `new URL` that would throw.
+ */
+function parsedURL(value: string): URL | undefined {
+  return URL.canParse(value) ? new URL(value) : undefined;
+}
+
+const HOST_NAME_MESSAGE =
+  "a host name, not an IP address (localhost for this machine)";
+
+/**
+ * An OpenAI-compatible service's address, given by the owner: https, or plain
+ * http on `localhost`, which is how a model run on the same machine (Ollama,
+ * LM Studio) is reached. Core's transport sends plain http to `localhost`
+ * alone, and only while the site runs in development or a test.
  */
 const ADDRESS = z
   .string()
   .url()
-  .refine(value => /^https?:$/.test(new URL(value).protocol), "http or https");
+  .refine(namesItsHost, HOST_NAME_MESSAGE)
+  .refine(value => {
+    const url = parsedURL(value);
+    return (
+      url?.protocol === "https:" ||
+      (url?.protocol === "http:" && url.hostname === "localhost")
+    );
+  }, "https, or http on localhost for a model on this machine");
 
 /**
  * A cloud provider's address, given by the owner: https only, since the key
- * goes with every request and plain http would carry it in clear. Plain http
- * is left to an OpenAI-compatible service, which is how a self-hosted model
- * (Ollama, LM Studio) on the same host or network is reached.
+ * goes with every request and plain http would carry it in clear.
  */
 const SECURE_ADDRESS = z
   .string()
   .url()
+  .refine(namesItsHost, HOST_NAME_MESSAGE)
   .refine(
-    value => new URL(value).protocol === "https:",
+    value => parsedURL(value)?.protocol === "https:",
     "https, since the provider's key goes with every request"
   );
 

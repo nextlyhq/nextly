@@ -10,13 +10,25 @@ import { describe, expect, it } from "vitest";
 
 import * as entry from "./index";
 import { ai } from "./index";
-import { usualKeyVariables } from "./providers/catalog";
+import { usualHosts, usualKeyVariables } from "./providers/catalog";
 
 const manifest = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8")
 ) as { nextly?: Record<string, unknown> };
 
-const plugin = () => ai({ providers: [{ kind: "openai" }] });
+// Every kind with one usual address, so the definition declares exactly the
+// hosts the declaration lists: a site's own addresses (Azure's resource,
+// Bedrock's region, a `baseURL`) come from its configuration alone.
+const plugin = () =>
+  ai({
+    providers: [
+      { kind: "openai" },
+      { kind: "anthropic" },
+      { kind: "google" },
+      { kind: "mistral" },
+      { kind: "gateway" },
+    ],
+  });
 
 describe("the package's declaration", () => {
   it("agrees with the plugin's definition and the entry it is placed from", () => {
@@ -52,6 +64,31 @@ describe("the package's declaration", () => {
     );
     expect(env.every(variable => !variable.required && variable.secret)).toBe(
       true
+    );
+  });
+});
+
+describe("the package's declared outbound hosts", () => {
+  it("are each usual provider host, read from the table providers are called from", () => {
+    const access = (manifest.nextly?.access ?? {}) as { outbound?: string[] };
+    expect([...(access.outbound ?? [])].sort()).toEqual(usualHosts().sort());
+  });
+
+  it("are held to the definition: a site's own provider host is one the declaration leaves out", () => {
+    // The control: a definition with an owner-given address differs from the
+    // declaration, so the agreement above is the check's verdict, not a
+    // comparison that ignores outbound hosts.
+    const own = ai({
+      providers: [
+        {
+          kind: "openai-compatible",
+          id: "own",
+          baseURL: "https://models.example.com/v1",
+        },
+      ],
+    });
+    expect(checkPluginPackageDeclaration(manifest, own)).toEqual(
+      expect.arrayContaining([expect.stringContaining('"models.example.com"')])
     );
   });
 });

@@ -9,8 +9,13 @@ import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { NextlyError } from "@nextlyhq/plugin-sdk";
 import type { EmbeddingModel, LanguageModel } from "ai";
 
-import type { FetchFunction } from "../guard/guarded-fetch";
 import type { AIProviderKind, ResolvedProvider } from "../options";
+
+/**
+ * The shape of `fetch`, which every provider is handed in place of its own:
+ * core's plugin transport (`ctx.fetch`) has it.
+ */
+export type FetchFunction = typeof globalThis.fetch;
 
 /**
  * What the package needs of a built provider: a language model and an
@@ -25,8 +30,8 @@ export interface ModelSource {
 /**
  * Each kind's usual address and the environment variable its key is read from
  * when the owner names no other. One table, so the address a provider is
- * called at and the address the guard admits can't come apart: the guard's
- * list is derived from {@link providerOrigin}, which reads this.
+ * called at and the host the plugin declares can't come apart: the declared
+ * hosts are derived from {@link providerHost}, which reads this.
  */
 const KINDS: Record<
   AIProviderKind,
@@ -85,6 +90,28 @@ export function usualKeyVariables(): string[] {
     .filter((name): name is string => name !== null);
 }
 
+/** The kinds called at one address for every site, whatever else the owner sets. */
+const FIXED_ADDRESS_KINDS = [
+  "openai",
+  "anthropic",
+  "google",
+  "mistral",
+  "gateway",
+] as const;
+
+/**
+ * The host of every kind with one usual address, read from the same table the
+ * provider is called at, so the package's declaration lists exactly the hosts
+ * a provider named without `baseURL` reaches. Azure's resource, Bedrock's
+ * region and any `baseURL` are the owner's, so their hosts come from the
+ * site's configuration alone.
+ */
+export function usualHosts(): string[] {
+  return FIXED_ADDRESS_KINDS.map(
+    kind => new URL(KINDS[kind].defaultAddress({ kind, id: kind })).host
+  );
+}
+
 /** The address a provider is called at: the owner's, else the kind's usual one. */
 function providerAddress(provider: ResolvedProvider): string {
   return provider.baseURL ?? KINDS[provider.kind].defaultAddress(provider);
@@ -96,6 +123,16 @@ function providerAddress(provider: ResolvedProvider): string {
  */
 export function providerOrigin(provider: ResolvedProvider): string {
   return new URL(providerAddress(provider)).origin;
+}
+
+/**
+ * The host a provider's requests go to, as the plugin declares it for core's
+ * transport: the name, with the port when it isn't the scheme's usual one
+ * (`URL.host` leaves that out), which is how `capabilities.net.outbound`
+ * reads an entry.
+ */
+export function providerHost(provider: ResolvedProvider): string {
+  return new URL(providerAddress(provider)).host;
 }
 
 /**
@@ -132,7 +169,8 @@ function keyOf(provider: ResolvedProvider): string | undefined {
 
 /**
  * Builds the AI SDK provider for one configured provider, calling out through
- * `fetch` (the package's guarded fetch) and at the address the guard admits.
+ * `fetch` (core's plugin transport) at the address whose host the plugin
+ * declares.
  */
 export function buildModelSource(
   provider: ResolvedProvider,

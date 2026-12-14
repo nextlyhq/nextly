@@ -1,9 +1,10 @@
 /**
  * Each provider kind against a recorded response, through the package's own
- * path: the options, the runtime, the guarded fetch and the runner core calls.
- * The transport answers from the recording and keeps what it was sent, so each
- * case shows where the request went, how it carried the key, that it named the
- * model and carried the input, and how the answer and its usage came back.
+ * path: the options, the runtime, the transport the plugin is given at its
+ * start (core's `ctx.fetch`) and the runner core calls. The transport answers
+ * from the recording and keeps what it was sent, so each case shows where the
+ * request went, how it carried the key, that it named the model and carried
+ * the input, and how the answer and its usage came back.
  *
  * The recordings follow each provider's documented response; nothing here
  * reaches the network.
@@ -11,10 +12,11 @@
 import type { AIProviderRunRequest } from "nextly/ai-contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { FetchFunction } from "../guard/guarded-fetch";
 import { resolveOptions, type AIProviderOptions } from "../options";
 import { createAIProvider, directRunner } from "../provider";
-import { createAIRuntime } from "../runtime";
+import { createAIRuntime, type AIRuntime } from "../runtime";
+
+import type { FetchFunction } from "./catalog";
 
 interface Sent {
   url: string;
@@ -43,6 +45,16 @@ function recorded(
     });
   };
   return { transport, sent };
+}
+
+/** The runtime for `options`, sending through `transport` as it does once started. */
+function runtimeOver(
+  options: Parameters<typeof createAIRuntime>[0],
+  transport: FetchFunction
+): AIRuntime {
+  const runtime = createAIRuntime(options, directRunner);
+  runtime.useTransport(transport);
+  return runtime;
 }
 
 /** The answer every recording carries, and the input every run sends. */
@@ -251,9 +263,7 @@ describe.each(Object.entries(CASES))(
         roles: { writer: { provider: providerId, model: "m1" } },
       };
       const { transport, sent } = recorded(c.response);
-      const provider = createAIProvider(
-        createAIRuntime(withRole, transport, directRunner)
-      );
+      const provider = createAIProvider(runtimeOver(withRole, transport));
 
       const outcome = await provider.run(runRequest());
 
@@ -291,9 +301,9 @@ describe("a key the owner names", () => {
       providers: [{ kind: "openai", apiKeyEnv: "SITE_OPENAI_KEY" }],
     });
     const { transport, sent } = recorded(openAIResponse);
-    await createAIProvider(
-      createAIRuntime(withRole(options), transport, directRunner)
-    ).run(runRequest());
+    await createAIProvider(runtimeOver(withRole(options), transport)).run(
+      runRequest()
+    );
     expect(sent[0]?.headers.get("authorization")).toBe("Bearer site-key");
   });
 
@@ -305,7 +315,7 @@ describe("a key the owner names", () => {
     });
     const { transport, sent } = recorded(openAIResponse);
     const provider = createAIProvider(
-      createAIRuntime(withRole(options), transport, directRunner)
+      runtimeOver(withRole(options), transport)
     );
     await expect(provider.run(runRequest())).rejects.toMatchObject({
       logContext: {
@@ -353,7 +363,7 @@ describe("an OpenAI-compatible service, streamed and embedding", () => {
       "data: [DONE]\n\n";
     const { transport, sent } = recorded(body, "text/event-stream");
     const provider = createAIProvider(
-      createAIRuntime({ ...options, roles }, transport, directRunner)
+      runtimeOver({ ...options, roles }, transport)
     );
 
     const stream = await provider.stream(runRequest());
@@ -383,7 +393,7 @@ describe("an OpenAI-compatible service, streamed and embedding", () => {
       })
     );
     const provider = createAIProvider(
-      createAIRuntime({ ...options, roles }, transport, directRunner)
+      runtimeOver({ ...options, roles }, transport)
     );
 
     const outcome = await provider.embed({

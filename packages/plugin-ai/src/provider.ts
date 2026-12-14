@@ -48,7 +48,7 @@ function answerOf(text: string): unknown {
  * the model the task's role is mapped to, and hands back the answer and its
  * usage. It knows nothing of the task's instructions, abilities or where its
  * result goes, so the package never runs a declared task through it: the
- * package's own tests use it to check providers, roles and the guard.
+ * package's own tests use it to check providers, roles and the transport.
  */
 export function directRunner(runtime: AIRuntime): AIRunner {
   return {

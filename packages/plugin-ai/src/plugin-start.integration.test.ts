@@ -1,8 +1,8 @@
 /**
  * The package on a real start, on each configured dialect: a site with and
  * without it, two packages offering AI, providers serving roles through core's
- * own run, the addresses a run reaches, what removing the package keeps, the
- * package staying quiet while AI is turned off, and which roles its
+ * own run, the transport a run goes through, what removing the package keeps,
+ * the package staying quiet while AI is turned off, and which roles its
  * permissions reach.
  */
 import {
@@ -212,7 +212,7 @@ describe.each(getConfiguredTestDialects())(
           contributes: { services: { ai: () => ({}) } },
         });
         const refused = await boot(dialect, [
-          ai(oneStubProvider("http://127.0.0.1:9/v1")),
+          ai(oneStubProvider("http://localhost:9/v1")),
           other,
         ]).then(
           async site => {
@@ -236,7 +236,7 @@ describe.each(getConfiguredTestDialects())(
       "refuses a declared task's run and stream, naming the missing pipeline, and asks no model",
       async () => {
         const server = await startStubModelServer({ alt: "unused" });
-        const guard = installNetworkGuard([server.baseURL]);
+        const guard = installNetworkGuard([]);
         const site = await boot(dialect, [
           mediaTasks(),
           ai(oneStubProvider(server.baseURL)),
@@ -281,7 +281,7 @@ describe.each(getConfiguredTestDialects())(
     );
 
     it(
-      "runs each role on its own provider, added by configuration, reaching no other address",
+      "runs each role on its own provider, added by configuration, through core's transport alone",
       async () => {
         const fast = await startStubModelServer({ alt: "A red bicycle." });
         const writer = await startStubModelServer({
@@ -289,35 +289,41 @@ describe.each(getConfiguredTestDialects())(
         });
         // Through the direct runner, standing in for the run pipeline the
         // shipped package doesn't have yet: this checks providers, roles and the
-        // guard, which a pipeline runs on unchanged.
+        // transport, which a pipeline runs on unchanged.
+        let started: PluginContext | undefined;
         const site = await boot(dialect, [
           mediaTasks(),
-          aiPlugin(
-            {
-              providers: [
-                {
-                  kind: "openai-compatible",
-                  id: "fast-box",
-                  baseURL: fast.baseURL,
+          capturing(
+            aiPlugin(
+              {
+                providers: [
+                  {
+                    kind: "openai-compatible",
+                    id: "fast-box",
+                    baseURL: fast.baseURL,
+                  },
+                  {
+                    kind: "openai-compatible",
+                    id: "writer-box",
+                    baseURL: writer.baseURL,
+                  },
+                ],
+                roles: {
+                  fast: { provider: "fast-box", model: "small" },
+                  writer: { provider: "writer-box", model: "large" },
                 },
-                {
-                  kind: "openai-compatible",
-                  id: "writer-box",
-                  baseURL: writer.baseURL,
-                },
-              ],
-              roles: {
-                fast: { provider: "fast-box", model: "small" },
-                writer: { provider: "writer-box", model: "large" },
               },
-            },
-            (input, init) => globalThis.fetch(input, init),
-            directRunner
+              directRunner
+            ),
+            ctx => {
+              started = ctx;
+            }
           ),
         ]);
-        // Every request the process makes while the tasks run passes through here,
-        // and any address but the two configured ones fails.
-        const guard = installNetworkGuard([fast.baseURL, writer.baseURL]);
+        // The requests leave through core's transport, the `ctx.fetch` the
+        // plugin is given at its start, so the process's own `fetch` is never
+        // called: any call to it is kept here, and fails.
+        const guard = installNetworkGuard([]);
         try {
           const alt = await site.nextly.ai.run({
             ...trusted,
@@ -340,10 +346,16 @@ describe.each(getConfiguredTestDialects())(
           expect(writer.requests.map(request => request.body.model)).toEqual([
             "large",
           ]);
-          expect(guard.requested.map(url => new URL(url).origin)).toEqual([
-            new URL(fast.baseURL).origin,
-            new URL(writer.baseURL).origin,
-          ]);
+          expect(guard.requested).toEqual([]);
+          // The same transport refuses any host the plugin didn't declare
+          // for its providers, before a name is looked up.
+          const undeclared = await started
+            ?.fetch?.("https://models.example.com/v1/chat/completions")
+            .then(
+              () => undefined,
+              (error: unknown) => error
+            );
+          expect(NextlyError.is(undeclared)).toBe(true);
         } finally {
           guard.restore();
           await site.destroy();
@@ -426,7 +438,8 @@ describe.each(getConfiguredTestDialects())(
       "starts the site under NEXTLY_AI=off with the package quiet: none of its code runs and nothing calls out",
       async () => {
         const server = await startStubModelServer({ alt: "unused" });
-        // No address is allowed: any request the package makes is recorded and fails.
+        // No address is allowed: any request sent outside core's transport is
+        // recorded here and fails.
         const guard = installNetworkGuard([]);
         const locked = counted(ai(oneStubProvider(server.baseURL)));
         try {
@@ -502,7 +515,7 @@ describe.each(getConfiguredTestDialects())(
           // seeding an upgrade or a later install runs.
           const after = await createTestNextly({
             adapter: await connectedSqlite(url),
-            plugins: [ai(oneStubProvider("http://127.0.0.1:9/v1"))],
+            plugins: [ai(oneStubProvider("http://localhost:9/v1"))],
             seedPublic: true,
           });
           try {
@@ -554,7 +567,7 @@ describe.each(getConfiguredTestDialects())(
         const sealed = `v2:k1:${"A".repeat(1_000)}`;
         let ctx: PluginContext | undefined;
         const site = await boot(dialect, [
-          capturing(ai(oneStubProvider("http://127.0.0.1:9/v1")), started => {
+          capturing(ai(oneStubProvider("http://localhost:9/v1")), started => {
             ctx = started;
           }),
         ]);

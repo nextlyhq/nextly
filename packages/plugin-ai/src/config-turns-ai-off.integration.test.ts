@@ -72,7 +72,8 @@ describe('the config\'s ai: "off" on a start with @nextlyhq/plugin-ai (sqlite)',
 
   it("starts the site with the package quiet: none of its code runs and nothing calls out", async () => {
     const server = await startStubModelServer({ alt: "unused" });
-    // No address is allowed: any request the package makes is recorded and fails.
+    // No address is allowed: any request sent outside core's transport is
+    // recorded here and fails.
     const guard = installNetworkGuard([]);
     const options = {
       providers: [
