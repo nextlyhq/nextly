@@ -1,9 +1,11 @@
 /**
- * One template per collection: which collections may have one, and the
- * guard that keeps a second out and names the first.
+ * One default template per collection, and any named alternates: which
+ * collections may have one, and the guard that keeps a second default out
+ * and names the first, gives an alternate only to a collection with a
+ * default, and keeps one collection's templates' names apart.
  *
  * The `collection` field is unique, so the database itself refuses a second
- * template for a collection, on every dialect, under concurrent writes, and
+ * default template for a collection, on every dialect, under concurrent writes, and
  * whatever a hook running after this guard does to the data: the invariant
  * lives in the index over the value stored, not in anything a hook computes.
  * It holds whatever a template's state, so publishing, unpublishing, a
@@ -25,6 +27,7 @@ import {
 } from "@nextlyhq/plugin-sdk";
 
 import {
+  TEMPLATE_ALTERNATE_OF_FIELD,
   TEMPLATE_COLLECTION_FIELD,
   TEMPLATE_ENTRY_COLLECTION_FIELD,
   TEMPLATE_ENTRY_ID_FIELD,
@@ -35,10 +38,13 @@ import { JUDGEMENT_CONTEXT } from "../judged-writes";
 import {
   designShapeProblem,
   designShapeRefusal,
+  isAlternate,
+  isConverting,
   isEntryDesign,
   withoutEmptyEntryFields,
 } from "./entry-designs";
 import type { TemplateRetargetVerdict } from "./template-actions-contract";
+import type { PickServices } from "./template-picks";
 import {
   TEMPLATE_ENTRY_ADDRESS_FIELD,
   TEMPLATE_TARGET_FIELDS,
@@ -97,6 +103,98 @@ export function templateHolderReader(
     if (row === undefined || typeof row.id !== "string") return null;
     return { id: row.id, title: titleOf(row.title) };
   };
+}
+
+/** One of a collection's templates, its default or an alternate, by its name. */
+export interface NamedTemplate {
+  readonly id: string;
+  readonly title: string;
+  /** Whether it is the collection's default template. */
+  readonly isDefault: boolean;
+}
+
+/** A collection's templates, read as the system in every state, or none. */
+export type CollectionTemplatesRead = (
+  collection: string
+) => Promise<readonly NamedTemplate[]>;
+
+/**
+ * The most templates one collection's read lists: far past what a picker
+ * offers, and the bound Shopify keeps a whole theme to.
+ */
+export const COLLECTION_TEMPLATES_MAX = 1000;
+
+/**
+ * The reader of a collection's templates over the plugin's own reads, hook-free
+ * and as the system, as the holder lookup is: its default and every alternate,
+ * each by its title, so a second template given a name the collection already
+ * uses is refused whoever may see the first.
+ */
+export function collectionTemplatesReader(
+  own: OwnTemplateReads,
+  templatesCollection: string
+): CollectionTemplatesRead {
+  return async collection => {
+    const found = await own.listEntries(templatesCollection, {
+      where: {
+        or: [
+          { [TEMPLATE_COLLECTION_FIELD]: { equals: collection } },
+          { [TEMPLATE_ALTERNATE_OF_FIELD]: { equals: collection } },
+        ],
+      },
+      pagination: { limit: COLLECTION_TEMPLATES_MAX },
+      depth: 0,
+    });
+    return found.data.flatMap(value => {
+      const row = recordOf(value);
+      if (row === null || typeof row.id !== "string") return [];
+      // Compared again exactly: a database may compare the text loosely.
+      const isDefault = row[TEMPLATE_COLLECTION_FIELD] === collection;
+      if (!isDefault && row[TEMPLATE_ALTERNATE_OF_FIELD] !== collection) {
+        return [];
+      }
+      return [{ id: row.id, title: titleOf(row.title), isDefault }];
+    });
+  };
+}
+
+/**
+ * A template's name as two are compared: trimmed, composed and without case,
+ * so "Jobs · Featured" and " jobs · featured" are one name.
+ */
+export function nameKeyOf(title: unknown): string {
+  return typeof title === "string"
+    ? title.trim().normalize("NFC").toLowerCase()
+    : "";
+}
+
+/**
+ * The refusal of a name another of the collection's templates already has,
+ * naming that template, or null where the name is free. `self` is the
+ * template being written, never its own rival.
+ */
+export function sameNameProblem(
+  collection: string,
+  title: unknown,
+  templates: readonly NamedTemplate[],
+  self: string | null
+): string | null {
+  const key = nameKeyOf(title);
+  if (key === "") return null;
+  const rival = templates.find(
+    template => template.id !== self && nameKeyOf(template.title) === key
+  );
+  return rival === undefined
+    ? null
+    : `The collection "${collection}" already has a template named "${rival.title}". Give this one another name.`;
+}
+
+/** The refusal of a template's name, on its title field. */
+export function templateNameRefusal(message: string): NextlyError {
+  return NextlyError.validation({
+    errors: [{ path: "title", code: "TEMPLATE_NAME_TAKEN", message }],
+    logContext: { reason: "template-name-taken" },
+  });
 }
 
 /**
@@ -399,7 +497,12 @@ export const GUARDED_COLLECTIONS_CONTEXT =
 export const TEMPLATE_COLLECTION_FIELDS: readonly [
   typeof TEMPLATE_COLLECTION_FIELD,
   typeof TEMPLATE_ENTRY_COLLECTION_FIELD,
-] = [TEMPLATE_COLLECTION_FIELD, TEMPLATE_ENTRY_COLLECTION_FIELD] as const;
+  typeof TEMPLATE_ALTERNATE_OF_FIELD,
+] = [
+  TEMPLATE_COLLECTION_FIELD,
+  TEMPLATE_ENTRY_COLLECTION_FIELD,
+  TEMPLATE_ALTERNATE_OF_FIELD,
+] as const;
 
 /** A collection field's value as it is compared: text, or null for none. */
 export function namedCollection(value: unknown): string | null {
@@ -439,6 +542,10 @@ export interface TemplateGuardSetup {
   readonly ownCollections: () => ReadonlySet<string>;
   readonly readCollection: CollectionRecordRead;
   readonly holderOf: TemplateHolderRead;
+  /** A collection's templates, its default and its alternates, by name. */
+  readonly templatesOf: CollectionTemplatesRead;
+  /** The reads and writes an entry's pick is kept with. */
+  readonly picks: PickServices<PluginCollectionTransaction>;
   /** Whether `collection` holds an entry `id`, in any state, read as the system. */
   readonly entryExists: (collection: string, id: string) => Promise<boolean>;
   /**
@@ -652,11 +759,22 @@ export async function guardWrite(
   const original = creating ? null : recordOf(context.originalData);
 
   // What the template serves, read from the write alone, before anything
-  // else: an own design names its entry and no collection, and no template
-  // changes what it serves.
-  const shape = designShapeProblem(creating ? null : (original ?? {}), data);
+  // else: an own design names its entry and no collection, an alternate its
+  // collection as an alternate, and no template changes what it serves but
+  // an own design "Make it a template" turns into an alternate.
+  const converting = isConverting(context.context);
+  const shape = designShapeProblem(
+    creating ? null : (original ?? {}),
+    data,
+    converting
+  );
   if (shape !== null) throw designShapeRefusal(shape);
-  if (isEntryDesign(creating ? data : { ...original, ...data })) {
+  const row = creating ? data : { ...original, ...data };
+  if (isAlternate(row)) {
+    await judgeAlternate(setup, context, row, creating, original);
+    return;
+  }
+  if (isEntryDesign(row)) {
     if (creating) await judgeEntryDesign(setup, context, data);
     return;
   }
@@ -678,6 +796,7 @@ export async function guardWrite(
       !Object.prototype.hasOwnProperty.call(data, TEMPLATE_COLLECTION_FIELD) ||
       collection === before
     ) {
+      await judgeName(setup, context, row, original);
       return;
     }
     // Allowed only as the retarget rule says, and then judged as a new
@@ -697,6 +816,84 @@ export async function guardWrite(
   }
 
   await judgeCollection(setup, context, collection, null);
+  await judgeName(setup, context, row, null);
+}
+
+/**
+ * Judge an alternate template: a new one is given only to a collection that
+ * may have a template and has its default, under a name none of the
+ * collection's templates has; a saved one keeps its name apart from theirs
+ * when it is renamed. "Make it a template" asked all of this before its
+ * write, which turns an own design into one.
+ */
+async function judgeAlternate(
+  setup: TemplateGuardSetup,
+  context: GuardContext,
+  row: Record<string, unknown>,
+  creating: boolean,
+  original: Record<string, unknown> | null
+): Promise<void> {
+  const collection = row[TEMPLATE_ALTERNATE_OF_FIELD];
+  // Text here: the shape check refused an empty value.
+  if (typeof collection !== "string") return;
+  if (creating) {
+    if (skipsReads(context)) return;
+    const problem = await templateCollectionProblem(
+      collection,
+      setup.readCollection,
+      setup.ownCollections()
+    );
+    if (problem !== null) throw templateCollectionRefusal(problem);
+    if ((await setup.holderOf(collection)) === null) {
+      throw templateCollectionRefusal(noDefaultMessage(collection));
+    }
+  }
+  await judgeName(setup, context, row, creating ? null : original);
+}
+
+/**
+ * The refusal of an alternate for a collection with no default template: the
+ * default is what every entry that picks nothing is drawn with.
+ */
+export function noDefaultMessage(collection: string): string {
+  return `The collection "${collection}" has no template yet. Give it its default template first; another template is an alternate to it.`;
+}
+
+/**
+ * Judge a collection's template's name against the collection's other
+ * templates, where the write gives one (every create does, an update only
+ * when it renames). An own design is named for its entry and is not judged.
+ */
+async function judgeName(
+  setup: TemplateGuardSetup,
+  context: GuardContext,
+  row: Record<string, unknown>,
+  original: Record<string, unknown> | null
+): Promise<void> {
+  const data = recordOf(context.data) ?? {};
+  if (original !== null && !Object.prototype.hasOwnProperty.call(data, "title"))
+    return;
+  if (
+    original !== null &&
+    nameKeyOf(original.title) === nameKeyOf(data.title)
+  ) {
+    return;
+  }
+  const collection =
+    typeof row[TEMPLATE_COLLECTION_FIELD] === "string" &&
+    row[TEMPLATE_COLLECTION_FIELD] !== ""
+      ? row[TEMPLATE_COLLECTION_FIELD]
+      : row[TEMPLATE_ALTERNATE_OF_FIELD];
+  if (typeof collection !== "string" || collection === "") return;
+  if (skipsReads(context)) return;
+  const self = typeof original?.id === "string" ? original.id : null;
+  const problem = sameNameProblem(
+    collection,
+    row.title,
+    await setup.templatesOf(collection),
+    self
+  );
+  if (problem !== null) throw templateNameRefusal(problem);
 }
 
 /**
@@ -839,6 +1036,9 @@ export function addressHolderProblem(
   // served at that entry's address.
   if (isEntryDesign(row)) {
     return "An entry's own design has no address of its own: it is drawn at its entry's address.";
+  }
+  if (isAlternate(row)) {
+    return "An alternate template has no address of its own: its entries are served at the address of the collection's default template.";
   }
   const collection = row[TEMPLATE_COLLECTION_FIELD];
   return typeof collection === "string" && collection !== ""

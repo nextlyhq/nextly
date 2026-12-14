@@ -20,6 +20,7 @@ import {
   registerTemplateGuard,
   type TemplateGuardSetup,
 } from "./template-guard";
+import { noPickServices } from "../__tests__/template-pick-services";
 
 const TX = { token: "the write's transaction" };
 
@@ -240,7 +241,11 @@ describe("an update, in its transaction", () => {
 const guarded = (collections: {
   collection: string | null;
   entryCollection: string | null;
-}) => Object.freeze({ [GUARDED_COLLECTIONS_CONTEXT]: { ...collections } });
+  alternateOf?: string | null;
+}) =>
+  Object.freeze({
+    [GUARDED_COLLECTIONS_CONTEXT]: { alternateOf: null, ...collections },
+  });
 
 /** The path a refusal names. */
 function pathOf(error: NextlyError): string | undefined {
@@ -354,6 +359,8 @@ describe("a collection a hook names after the guard", () => {
           ? { slug, fields: [{ name: "slug", type: "text" }] }
           : null,
       holderOf: async () => null,
+      templatesOf: async () => [],
+      picks: noPickServices(),
       holdEntry: async () => true,
       entryExists: async () => true,
       declaredAddresses: new Map(),

@@ -10,13 +10,18 @@
 import { NextlyError } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it, vi } from "vitest";
 
+import { MAKE_TEMPLATE_CONTEXT } from "./entry-designs";
 import {
+  addressHolderProblem,
   GUARDED_COLLECTIONS_CONTEXT,
   guardWrite,
+  nameKeyOf,
   registerTemplateGuard,
   templateCollectionProblem,
+  type NamedTemplate,
   type TemplateGuardSetup,
 } from "./template-guard";
+import { noPickServices } from "../__tests__/template-pick-services";
 
 const POSTS = {
   slug: "posts",
@@ -34,6 +39,8 @@ function setup(
     ownCollections: () => new Set(["pages", "templates", "components"]),
     readCollection: async slug => (slug === "posts" ? POSTS : null),
     holderOf: async () => null,
+    templatesOf: async () => [],
+    picks: noPickServices(),
     holdEntry: async () => true,
     entryExists: async (collection, id) =>
       collection === "posts" && id === "p1",
@@ -452,6 +459,7 @@ describe("what the guard leaves for the write's transaction", () => {
     expect(shared[GUARDED_COLLECTIONS_CONTEXT]).toEqual({
       collection: "posts",
       entryCollection: null,
+      alternateOf: null,
     });
   });
 
@@ -468,6 +476,7 @@ describe("what the guard leaves for the write's transaction", () => {
     expect(shared[GUARDED_COLLECTIONS_CONTEXT]).toEqual({
       collection: "posts",
       entryCollection: null,
+      alternateOf: null,
     });
   });
 
@@ -483,5 +492,236 @@ describe("what the guard leaves for the write's transaction", () => {
     );
 
     expect(shared).toEqual({});
+  });
+});
+
+describe("an alternate template", () => {
+  /** Posts' default and one alternate, as the collection's read lists them. */
+  const POSTS_TEMPLATES: readonly NamedTemplate[] = [
+    { id: "t1", title: "Jobs", isDefault: true },
+    { id: "a1", title: "Jobs · Featured", isDefault: false },
+  ];
+  const withDefault = (overrides: Partial<TemplateGuardSetup> = {}) =>
+    setup({
+      holderOf: async () => ({ id: "t1", title: "Jobs" }),
+      templatesOf: async collection =>
+        collection === "posts" ? POSTS_TEMPLATES : [],
+      ...overrides,
+    });
+  const alternate = (extra: Record<string, unknown> = {}) => ({
+    title: "Jobs · Internship",
+    alternateOf: "posts",
+    ...extra,
+  });
+
+  it("is let through for a collection that has its default, under a name none of its templates has", async () => {
+    const templatesOf = vi.fn(async () => POSTS_TEMPLATES);
+    await guardWrite(withDefault({ templatesOf }), {
+      operation: "create",
+      data: alternate(),
+    });
+    expect(templatesOf).toHaveBeenCalledWith("posts");
+  });
+
+  it("is refused for a collection with no default yet, which every entry picking none is drawn with", async () => {
+    const refused = await refusalOf(() =>
+      guardWrite(setup(), { operation: "create", data: alternate() })
+    );
+    expect(messagesOf(refused)).toEqual([
+      'The collection "posts" has no template yet. Give it its default template first; another template is an alternate to it.',
+    ]);
+  });
+
+  it("is refused under a name one of the collection's templates has, whatever its case and spacing, naming it", async () => {
+    for (const title of ["Jobs", " jobs · FEATURED "]) {
+      const refused = await refusalOf(() =>
+        guardWrite(withDefault(), {
+          operation: "create",
+          data: alternate({ title }),
+        })
+      );
+      expect(refused.code).toBe("VALIDATION_ERROR");
+      expect(messagesOf(refused)[0]).toMatch(
+        /^The collection "posts" already has a template named "Jobs( · Featured)?"\. Give this one another name\.$/
+      );
+    }
+  });
+
+  it("is refused for a collection that may not have a template", async () => {
+    const refused = await refusalOf(() =>
+      guardWrite(withDefault(), {
+        operation: "create",
+        data: alternate({ alternateOf: "pages" }),
+      })
+    );
+    expect(messagesOf(refused)[0]).toContain("belongs to the page builder");
+  });
+
+  it("is refused when it also names its collection as the default does, or names an entry", async () => {
+    const asDefault = await refusalOf(() =>
+      guardWrite(withDefault(), {
+        operation: "create",
+        data: alternate({ collection: "posts" }),
+      })
+    );
+    expect(messagesOf(asDefault)).toEqual([
+      "An alternate template names its collection as an alternate, not as the default: leave its collection out.",
+    ]);
+    const asDesign = await refusalOf(() =>
+      guardWrite(withDefault(), {
+        operation: "create",
+        data: alternate({
+          entry: "posts/p1",
+          entryCollection: "posts",
+          entryId: "p1",
+        }),
+      })
+    );
+    expect(asDesign.code).toBe("VALIDATION_ERROR");
+  });
+
+  it("keeps its collection, and a default never becomes one", async () => {
+    const moved = await refusalOf(() =>
+      guardWrite(withDefault(), {
+        operation: "update",
+        originalData: { id: "a1", ...alternate() },
+        data: { alternateOf: "events" },
+      })
+    );
+    expect(moved.code).toBe("VALIDATION_ERROR");
+    const turned = await refusalOf(() =>
+      guardWrite(withDefault(), {
+        operation: "update",
+        originalData: { id: "t1", title: "Jobs", collection: "posts" },
+        data: { collection: null, alternateOf: "posts" },
+      })
+    );
+    expect(turned.code).toBe("VALIDATION_ERROR");
+    const named = await refusalOf(() =>
+      guardWrite(withDefault(), {
+        operation: "update",
+        originalData: { id: "a1", ...alternate() },
+        data: { collection: "posts" },
+      })
+    );
+    expect(named.code).toBe("VALIDATION_ERROR");
+  });
+
+  it("is refused a rename to a name the collection's templates have, and kept under its own", async () => {
+    const refused = await refusalOf(() =>
+      guardWrite(withDefault(), {
+        operation: "update",
+        originalData: { id: "a2", ...alternate() },
+        data: { title: "Jobs" },
+      })
+    );
+    expect(refused.code).toBe("VALIDATION_ERROR");
+    // Its own name, or one only it has, is free: it is never its own rival.
+    await guardWrite(withDefault(), {
+      operation: "update",
+      originalData: { id: "a1", ...alternate({ title: "Jobs · Featured" }) },
+      data: { title: "jobs · featured" },
+    });
+  });
+
+  it("keeps a default's name apart from its alternates' when the default is renamed", async () => {
+    const refused = await refusalOf(() =>
+      guardWrite(withDefault(), {
+        operation: "update",
+        originalData: { id: "t1", title: "Jobs", collection: "posts" },
+        data: { title: "Jobs · Featured" },
+      })
+    );
+    expect(refused.code).toBe("VALIDATION_ERROR");
+  });
+
+  it("has no address of its own", () => {
+    expect(addressHolderProblem(alternate())).toBe(
+      "An alternate template has no address of its own: its entries are served at the address of the collection's default template."
+    );
+  });
+
+  it("compares names trimmed, composed and without case", () => {
+    expect(nameKeyOf(" Caf\u0065\u0301 · Featured ")).toBe(
+      nameKeyOf("café · featured")
+    );
+    expect(nameKeyOf("Jobs")).not.toBe(nameKeyOf("Jobs · Featured"));
+  });
+});
+
+describe("an own design made a template", () => {
+  const design = {
+    id: "d1",
+    title: "Hello world design",
+    entry: "posts/p1",
+    entryCollection: "posts",
+    entryId: "p1",
+  };
+  const conversion = {
+    title: "Jobs · Hello",
+    entry: null,
+    entryCollection: null,
+    entryId: null,
+    alternateOf: "posts",
+  };
+  const withDefault = () =>
+    setup({
+      holderOf: async () => ({ id: "t1", title: "Jobs" }),
+      templatesOf: async () => [{ id: "t1", title: "Jobs", isDefault: true }],
+    });
+
+  it("becomes an alternate of its entry's collection, by the action that makes it one", async () => {
+    await guardWrite(withDefault(), {
+      operation: "update",
+      originalData: design,
+      data: conversion,
+      context: { [MAKE_TEMPLATE_CONTEXT]: true },
+    });
+  });
+
+  it("is refused by any other write", async () => {
+    const refused = await refusalOf(() =>
+      guardWrite(withDefault(), {
+        operation: "update",
+        originalData: design,
+        data: conversion,
+      })
+    );
+    expect(refused.code).toBe("VALIDATION_ERROR");
+  });
+
+  it("is refused as an alternate of another collection, or still naming its entry", async () => {
+    const elsewhere = await refusalOf(() =>
+      guardWrite(withDefault(), {
+        operation: "update",
+        originalData: design,
+        data: { ...conversion, alternateOf: "events" },
+        context: { [MAKE_TEMPLATE_CONTEXT]: true },
+      })
+    );
+    expect(messagesOf(elsewhere)).toEqual([
+      "A design made a template becomes an alternate of its entry's own collection.",
+    ]);
+    const kept = await refusalOf(() =>
+      guardWrite(withDefault(), {
+        operation: "update",
+        originalData: design,
+        data: { ...conversion, entryId: "p1" },
+        context: { [MAKE_TEMPLATE_CONTEXT]: true },
+      })
+    );
+    expect(kept.code).toBe("VALIDATION_ERROR");
+  });
+
+  it("is refused under a name the collection's templates have", async () => {
+    const refused = await refusalOf(() =>
+      guardWrite(withDefault(), {
+        operation: "update",
+        originalData: design,
+        data: { ...conversion, title: "JOBS" },
+        context: { [MAKE_TEMPLATE_CONTEXT]: true },
+      })
+    );
+    expect(refused.code).toBe("VALIDATION_ERROR");
   });
 });

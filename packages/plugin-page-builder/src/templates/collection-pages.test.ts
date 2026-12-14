@@ -13,6 +13,7 @@ import {
 } from "./entry-designs-route";
 import type { TemplateGuardSetup } from "./template-guard";
 import { readTemplatesPanel } from "./templates-panel-route";
+import { noPickServices } from "../__tests__/template-pick-services";
 
 const declared = new Map([["posts", "/blog"]]);
 const none = { declared, servedBySite: false, templated: false };
@@ -67,6 +68,8 @@ describe("the Design card and the Pages panel", () => {
       ownCollections: () => new Set(["templates", "pages"]),
       readCollection: async slug => records[slug] ?? null,
       holderOf: async () => null,
+      templatesOf: async () => [],
+      picks: noPickServices(),
       entryExists: async () => true,
       holdEntry: async () => true,
       declaredAddresses,

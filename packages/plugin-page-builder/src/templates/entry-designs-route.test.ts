@@ -25,6 +25,7 @@ import {
   type EntryDesignsReads,
 } from "./entry-designs-route";
 import type { TemplateGuardSetup } from "./template-guard";
+import { noPickServices } from "../__tests__/template-pick-services";
 
 /** A collection record with an address field, so it may have a template. */
 const POSTS = {
@@ -58,6 +59,8 @@ function guard(
     ownCollections: () => new Set(["templates", "pages"]),
     readCollection,
     holderOf: () => Promise.resolve(null),
+    templatesOf: async () => [],
+    picks: noPickServices(),
     entryExists: () => Promise.resolve(true),
     holdEntry: () => Promise.resolve(true),
     declaredAddresses,

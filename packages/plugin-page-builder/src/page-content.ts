@@ -20,13 +20,19 @@ import {
 } from "./address-claims/content-addresses";
 import {
   entryDesignKey,
+  TEMPLATE_ALTERNATE_OF_FIELD,
   TEMPLATE_COLLECTION_FIELD,
   TEMPLATE_CONTENT_FIELD,
   TEMPLATE_ENTRY_FIELD,
+  TEMPLATE_PICKS_SLUG,
   TEMPLATES_SLUG,
 } from "./collections/templates";
 import { PAGE_BUILDER_PLUGIN_NAME } from "./library-contract";
 import { drawingDesign } from "./templates/entry-designs";
+import {
+  PICK_ENTRY_FIELD,
+  PICK_TEMPLATE_FIELD,
+} from "./templates/template-picks-contract";
 
 export type { ContentAddressHolder } from "./address-claims/content-addresses";
 
@@ -52,6 +58,13 @@ export interface PageBuilderContentOptions {
   readonly nextly?: PageBuilderContentDirectApi;
   /** The templates collection's slug, where the host renamed it. */
   readonly templatesCollection?: string;
+  /**
+   * The slug entries' picks of an alternate template are kept under, where
+   * the host renamed it.
+   *
+   * @experimental Settles when collection templates ship.
+   */
+  readonly templatePicksCollection?: string;
   /**
    * The site's per-request nonce, where its policy uses one: read once per
    * page and handed to the page's own code in both places, as a site hands
@@ -146,8 +159,9 @@ export interface PageBuilderContentProvider {
       locale: string | undefined
     ) => Promise<PageBuilderContentTemplate | null>;
     /**
-     * The entry's own published design, else its collection's published
-     * template, else null, as the public reads them.
+     * The entry's own published design, else the published alternate
+     * template it picked, else its collection's published default template,
+     * else null, as the public reads them.
      *
      * @experimental Settles with entries' own designs.
      */
@@ -171,6 +185,7 @@ const DESIGN_SELECT = {
   id: true,
   [TEMPLATE_COLLECTION_FIELD]: true,
   [TEMPLATE_ENTRY_FIELD]: true,
+  [TEMPLATE_ALTERNATE_OF_FIELD]: true,
   [TEMPLATE_CONTENT_FIELD]: true,
 };
 
@@ -223,6 +238,7 @@ export function pageBuilderContent(
   options: PageBuilderContentOptions = {}
 ): PageBuilderContentProvider {
   const templates = options.templatesCollection ?? TEMPLATES_SLUG;
+  const picks = options.templatePicksCollection ?? TEMPLATE_PICKS_SLUG;
   // Resolved per read rather than captured, for the reason
   // `pageBuilderLayouts` gives: a route module is loaded before Nextly has
   // booted, and `getCachedNextly` waits for the boot.
@@ -311,9 +327,12 @@ export function pageBuilderContent(
       },
       readFor: async (collection, id, locale) => {
         const key = entryDesignKey(collection, id);
-        // The own design and the collection's template in one read: each
-        // field is unique, so at most one row answers each, even where the
-        // database compares text loosely, and two rows are all there are.
+        const picked = await pickedBy(await nextly(), picks, key);
+        // The own design, the picked alternate and the collection's default
+        // in one read: the first two are found by unique fields and the
+        // alternate by its id, so at most one row answers each, even where
+        // the database compares text loosely, and three rows are all there
+        // are.
         const { items } = await (
           await nextly()
         ).find({
@@ -322,19 +341,29 @@ export function pageBuilderContent(
             or: [
               { [TEMPLATE_ENTRY_FIELD]: { equals: key } },
               { [TEMPLATE_COLLECTION_FIELD]: { equals: collection } },
+              ...(picked === null ? [] : [{ id: { equals: picked } }]),
             ],
           },
           status: "published",
           overrideAccess: false,
           select: DESIGN_SELECT,
-          limit: 2,
+          limit: 3,
           depth: 0,
           ...(locale === undefined ? {} : { locale }),
         });
         const rows = items as readonly Record<string, unknown>[];
-        // Compared again exactly, as `read` compares, the own design first.
+        // Compared again exactly, as `read` compares: the own design, then
+        // the pick where it names an alternate of this collection, then the
+        // default.
         const row = await drawingDesign(
           rows.find(found => found[TEMPLATE_ENTRY_FIELD] === key),
+          () =>
+            rows.find(
+              found =>
+                picked !== null &&
+                String(found.id) === picked &&
+                found[TEMPLATE_ALTERNATE_OF_FIELD] === collection
+            ),
           () =>
             rows.find(found => found[TEMPLATE_COLLECTION_FIELD] === collection)
         );
@@ -342,6 +371,33 @@ export function pageBuilderContent(
       },
     },
   };
+}
+
+/**
+ * The alternate the entry keyed `key` picked, by id, or null where it picked
+ * none. Read as the system: a pick names entries by id, a draft's among them,
+ * so no visitor may list picks, and this read answers one template id for an
+ * entry the route is already serving. The template itself is then read as
+ * the public reads it, published only.
+ */
+async function pickedBy(
+  nextly: PageBuilderContentDirectApi,
+  picks: string,
+  key: string
+): Promise<string | null> {
+  const { items } = await nextly.find({
+    collection: picks,
+    where: { [PICK_ENTRY_FIELD]: { equals: key } },
+    overrideAccess: true,
+    select: { [PICK_ENTRY_FIELD]: true, [PICK_TEMPLATE_FIELD]: true },
+    limit: 1,
+    depth: 0,
+  });
+  const row = items[0] as Record<string, unknown> | undefined;
+  // Compared again exactly: a database may compare the key loosely.
+  if (row === undefined || row[PICK_ENTRY_FIELD] !== key) return null;
+  const template = row[PICK_TEMPLATE_FIELD];
+  return typeof template === "string" && template !== "" ? template : null;
 }
 
 /**

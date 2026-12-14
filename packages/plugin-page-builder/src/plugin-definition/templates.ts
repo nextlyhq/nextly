@@ -1,6 +1,7 @@
 /**
- * Collection templates: the guard that gives each collection one template and
- * names the one holding its place, the cascade of an entry's own design, the
+ * Collection templates: the guard that gives each collection one default
+ * template and names the one holding its place, keeps its alternates' names
+ * apart, the cascades of an entry's own design and its pick, the
  * holds a template write and a collection's delete take on each other, and
  * the routes for the template actions, previews, routing, collection choices
  * and an entry's designs.
@@ -13,7 +14,11 @@ import {
   type PluginRoute,
 } from "@nextlyhq/plugin-sdk";
 
-import { TEMPLATES_SLUG } from "../collections/templates";
+import {
+  TEMPLATE_COLLECTION_FIELD,
+  TEMPLATE_PICKS_SLUG,
+  TEMPLATES_SLUG,
+} from "../collections/templates";
 import { conditionsPreviewEntryRoute } from "../conditions-preview-route";
 import { titleFieldIn } from "../entries-route";
 import {
@@ -34,9 +39,14 @@ import {
 import { templateCollectionChoicesRoute } from "../templates/template-collection-choices-route";
 import {
   addressHolderReader,
+  collectionTemplatesReader,
   registerTemplateGuard,
   templateHolderReader,
 } from "../templates/template-guard";
+import {
+  registerTemplatePickCascade,
+  type PickServices,
+} from "../templates/template-picks";
 import {
   templatePreviewEntriesRoute,
   templatePreviewEntryRoute,
@@ -58,7 +68,10 @@ export function installTemplates(ctx: InitContext, def: Definition): string {
   // place and names the template already holding it. RESOLVED slugs, for
   // the reason the Layout component guard takes them (`layouts.ts`).
   const templates = ctx.self.collections[TEMPLATES_SLUG] ?? TEMPLATES_SLUG;
+  const picks =
+    ctx.self.collections[TEMPLATE_PICKS_SLUG] ?? TEMPLATE_PICKS_SLUG;
   state.templateGuard = {
+    picks: templatePickServices(ctx, templates, picks),
     templatesCollection: templates,
     ownCollections: () => new Set(Object.values(ctx.self.collections)),
     readCollection: async slug => {
@@ -73,6 +86,10 @@ export function installTemplates(ctx: InitContext, def: Definition): string {
       }
     },
     holderOf: templateHolderReader(ctx.services.ownCollections, templates),
+    templatesOf: collectionTemplatesReader(
+      ctx.services.ownCollections,
+      templates
+    ),
     holdEntry: (tx, collection, id) =>
       ctx.services.collections.holdEntryInTransaction(tx, collection, id),
     // Read as the system and in any state: whether the entry exists is
@@ -104,6 +121,13 @@ export function installTemplates(ctx: InitContext, def: Definition): string {
     ),
   };
   registerTemplateGuard(ctx, state.templateGuard);
+  // An entry's pick goes with its entry, an alternate takes the picks naming
+  // it, and a default is not deleted while its collection has an alternate,
+  // each in the delete's transaction.
+  registerTemplatePickCascade(ctx.hooks, {
+    services: state.templateGuard.picks,
+    ownCollections: () => new Set(Object.values(ctx.self.collections)),
+  });
   // An entry's own design is deleted with its entry, in the delete's
   // transaction, and a deleted template's copies lose their link to it.
   registerEntryDesignCascade(ctx.hooks, {
@@ -188,7 +212,25 @@ export function installTemplates(ctx: InitContext, def: Definition): string {
           collection,
           id
         ),
-      templates
+      templates,
+      // Whether the collection has its default, its row held for share.
+      async (transaction, collection) => {
+        const found =
+          await ctx.services.ownCollections.listEntriesInTransaction(
+            transaction,
+            templates,
+            {
+              where: { [TEMPLATE_COLLECTION_FIELD]: { equals: collection } },
+              pagination: { limit: 1 },
+              depth: 0,
+            }
+          );
+        return found.data.some(
+          row =>
+            (row as Record<string, unknown>)[TEMPLATE_COLLECTION_FIELD] ===
+            collection
+        );
+      }
     )
   );
   // A collection's template and its entries' own designs go with the
@@ -253,6 +295,41 @@ export function installTemplates(ctx: InitContext, def: Definition): string {
     })
   );
   return templates;
+}
+
+/**
+ * The reads and writes picks are kept with: the plugin's own reads on the
+ * write's transaction, and its writes as the system.
+ */
+function templatePickServices(
+  ctx: InitContext,
+  templates: string,
+  picks: string
+): PickServices<PluginCollectionTransaction> {
+  return {
+    picks,
+    templates,
+    listForUpdate: (tx, slug, options) =>
+      ctx.services.ownCollections.listEntriesInTransaction(tx, slug, options, {
+        lock: "update",
+      }),
+    list: (tx, slug, options) =>
+      ctx.services.ownCollections.listEntriesInTransaction(tx, slug, options),
+    create: (tx, data) =>
+      ctx.services.collections.createEntryInTransaction(tx, picks, data, {
+        as: "system",
+      }),
+    update: (tx, id, data) =>
+      ctx.services.collections.updateEntryInTransaction(tx, picks, id, data, {
+        as: "system",
+      }),
+    delete: (tx, id) =>
+      ctx.services.collections.deleteEntryInTransaction(tx, picks, id, {
+        as: "system",
+      }),
+    hold: (tx, collection, id) =>
+      ctx.services.collections.holdEntryInTransaction(tx, collection, id),
+  };
 }
 
 /** The routes templates contribute, by name. */

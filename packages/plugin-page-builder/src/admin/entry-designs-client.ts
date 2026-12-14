@@ -288,6 +288,15 @@ export const TEMPLATE_CREATE_WORDS = {
     `Design how each ${inSentence(singular)} looks`,
   says: (singular: string): string =>
     `One design for every ${inSentence(singular)}. It starts as a draft, so nothing changes on your site until you publish.`,
+  /** The same dialog making a collection's further template. */
+  alternateTitle: (plural: string): string =>
+    `Another template for ${inSentence(plural)}`,
+  alternateSays: (plural: string, fallback: string): string =>
+    `${capitalized(inSentence(plural))} pick it in their Design section. ${fallback} stays the default for the rest. It starts as a draft.`,
+  name: "Name",
+  namePlaceholder: (plural: string): string => `${plural} · Featured`,
+  nameSays: (plural: string): string =>
+    `What ${inSentence(plural)} pick it by. Each template of ${inSentence(plural)} has its own name.`,
   address: "Address",
   /** Where each entry gets its page, with its own part of the address. */
   pageAt: (singular: string, address: string): string =>
@@ -333,6 +342,48 @@ export const TEMPLATE_CREATE_WORDS = {
   failed: "The collection template couldn't be created.",
 } as const;
 
+/** One of a collection's templates as the Design card names it. */
+export interface PickableTemplate {
+  readonly id: string;
+  readonly title: string;
+  readonly status: "draft" | "published";
+  /** Whether it is the collection's default. */
+  readonly isDefault: boolean;
+}
+
+/**
+ * The templates an entry may pick, as the Design card's picker lists them:
+ * the default first, then the alternates by name, as the read orders them.
+ * None where the collection has no default, which every pick falls back to.
+ */
+export function pickableTemplates(
+  answer: EntryDesignsResponse
+): readonly PickableTemplate[] {
+  const { template, alternates } = answer.meta;
+  if (template === null) return [];
+  return [
+    { ...template, isDefault: true },
+    ...alternates.map(alternate => ({ ...alternate, isDefault: false })),
+  ];
+}
+
+/**
+ * The template the entry picked, else the default: the one the card names,
+ * edits and selects in its picker. Null where the collection has no default.
+ */
+export function pickedTemplateOf(
+  answer: EntryDesignsResponse,
+  entryId: string
+): PickableTemplate | null {
+  const listed = pickableTemplates(answer);
+  const picked = answer.meta.picks[entryId];
+  return (
+    listed.find(template => !template.isDefault && template.id === picked) ??
+    listed[0] ??
+    null
+  );
+}
+
 /** The words every surface of an own design says, in one place. */
 export const OWN_DESIGN_WORDS = {
   pill: "Own design",
@@ -342,13 +393,40 @@ export const OWN_DESIGN_WORDS = {
     template === null
       ? "Not published yet: visitors don't see it"
       : `Not published yet: visitors see ${theTemplate(template)}`,
-  give: (singular: string): string =>
-    `Give this ${inSentence(singular)} its own design`,
-  giving: "Creating its own design…",
-  givenToast: (template: string): string =>
-    `Own design created as a copy of ${template}`,
-  givenNote:
-    "It starts as a copy of the published template. Later changes to the template won't reach it.",
+  /**
+   * The picker's name for a reader, as the agreed design labels it: which
+   * of the collection's templates draws the entry.
+   */
+  pickLabel: "Template",
+  /** The default's option in the picker, first: "Jobs (default)". */
+  defaultOption: (template: string): string => `${template} (default)`,
+  pickedToast: (template: string): string => `Now shown with ${template}`,
+  pickFailed: "The template couldn't be changed.",
+  /**
+   * Said under the line while the picked template is not published: the
+   * site draws the entry with the default until it is.
+   */
+  pickedUnpublished: (picked: string, fallback: string): string =>
+    `${picked} isn't published yet. Visitors see ${theTemplate(fallback)} until it is.`,
+  /** The Pages panel's offer of a further template for a collection. */
+  anotherTemplate: (plural: string): string =>
+    `Another template for ${inSentence(plural)}…`,
+  /** The offer on an own design's card to turn it into a named template. */
+  makeTemplate: "Make it a template",
+  makeTemplateSays: (singular: string, plural: string): string =>
+    `Turn this design into a template other ${inSentence(plural)} can pick. This ${inSentence(singular)} keeps using it.`,
+  makeTitle: "Make this design a template?",
+  makeSays: (singular: string, plural: string): string =>
+    `It becomes one of the templates ${inSentence(plural)} can pick, under the name below. This ${inSentence(singular)} uses it and looks the same on the site. Changes to it then reach every ${inSentence(singular)} that picks it.`,
+  makeName: "Template name",
+  makeConfirm: "Make it a template",
+  making: "Making it a template…",
+  makeJudging: "Checking whether it can be made a template…",
+  makeJudgeFailed: "Whether it can be made a template couldn't be checked.",
+  makeRefused: "This can't be made a template.",
+  makeFailed: "The design couldn't be made a template.",
+  madeToast: (template: string): string => `${template} is now a template`,
+  cancel: "Cancel",
   /**
    * What the Design card's line starts with, before the name of the
    * collection's template: "Shown with: Blog post".

@@ -1,9 +1,10 @@
 "use client";
 
 /**
- * The entry list's Design column: which entries have their own design,
- * marked with the one own-design pill, on the lists of collections that have
- * a template or own designs, and no others.
+ * The entry list's Design column: which design draws each entry, on the
+ * lists of collections that have a template or own designs, and no others:
+ * the one own-design pill for an entry with its own design, the alternate's
+ * name for an entry that picked one, and "Collection template" for the rest.
  *
  * A column is registered for a list by its key, synchronously, before the
  * plugin can know whether that collection has a template. So a provider on
@@ -28,7 +29,9 @@
  * might still have an own design. Each cell then also names its row as on
  * screen, and every cell of the list reads one lookup of the rows on screen
  * by their ids (`useEntriesDesigns`): one more request for the page, asked
- * again when the page changes, and never one per row.
+ * again when the page changes, and never one per row. A collection with
+ * alternate templates is looked up the same way whatever its answer's size:
+ * which alternate an entry picked is answered only for the entries named.
  *
  * On a narrow list the column rides on each card, as every list column
  * does. A provider's column is appended after every field's, off screen on a
@@ -333,8 +336,11 @@ export function DesignCell({
   // cached answer stands in only where no settled one is known.
   const data = settled ?? decidedFrom.get(collection) ?? read.data;
   // Where the collection's answer is capped, its absence of a row says
-  // nothing, so the row is named for the lookup of the rows on screen.
-  const capped = data?.meta.hasNext === true && lookupNames(id);
+  // nothing, so the row is named for the lookup of the rows on screen; so
+  // too where the collection has alternates, whose picks the lookup answers.
+  const capped =
+    (data?.meta.hasNext === true || (data?.meta.alternates.length ?? 0) > 0) &&
+    lookupNames(id);
   // A server render has no rows on screen yet: the list is drawn there
   // before any cell has named its row, and React asks for this snapshot
   // during it.
@@ -385,6 +391,18 @@ export function DesignCell({
   // An entry without its own design in a collection with no template is
   // drawn with nothing: "Collection template" there would name one that does not exist.
   if (meta.template === null) return null;
+  // An entry that picked an alternate, by the alternate's name, as its
+  // Design section names it.
+  const picked = id === undefined ? undefined : lookup.data?.meta.picks[id];
+  const alternate =
+    picked === undefined
+      ? undefined
+      : (lookup.data?.meta.alternates ?? meta.alternates).find(
+          each => each.id === picked
+        );
+  if (alternate !== undefined) {
+    return <span className="text-xs text-foreground">{alternate.title}</span>;
+  }
   return (
     <span className="text-xs text-muted-foreground">Collection template</span>
   );

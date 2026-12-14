@@ -61,7 +61,10 @@ import {
   type TemplateCollectionChoicesResponse,
   type TemplateCollectionRetarget,
 } from "../templates/template-actions-contract";
-import { TEMPLATE_ADDRESS_FIELD } from "../templates/template-preview-contract";
+import {
+  TEMPLATE_ADDRESS_FIELD,
+  TEMPLATE_ALTERNATE_OF_FIELD,
+} from "../templates/template-preview-contract";
 
 import { loopCollectionsOf } from "./loop-collections-client";
 
@@ -163,6 +166,10 @@ export function clearAddressNote(slug: string): string {
 export function addressHeldNote(slug: string): string {
   return `The collection "${slug}" was removed or renamed, but this template still has an address. Someone who can manage template addresses must clear it before another collection can be chosen.`;
 }
+
+/** Said under an alternate's collection. */
+export const ALTERNATE_NOTE =
+  "One of this collection's templates beside its default: entries pick it in their Design section.";
 
 /** Said where the collections could not be listed. */
 export const LIST_FAILED_NOTE =
@@ -466,9 +473,27 @@ export function TemplateCollectionField<
     formState.defaultValues,
     TEMPLATE_ADDRESS_FIELD
   );
-  const { view, busy } = useCollectionFieldState(readOnly, value, stored, {
-    savedAddress: typeof savedAddress === "string" ? savedAddress : "",
-  });
+  // An alternate names its collection as `alternateOf`, set when it is made
+  // and never changed: shown read-only, by its name, as an alternate's.
+  const savedAlternateOf: unknown = get(
+    formState.defaultValues,
+    TEMPLATE_ALTERNATE_OF_FIELD
+  );
+  const alternateOf =
+    typeof savedAlternateOf === "string" && savedAlternateOf !== ""
+      ? savedAlternateOf
+      : null;
+  const state = useCollectionFieldState(
+    readOnly || alternateOf !== null,
+    alternateOf ?? value,
+    alternateOf ?? stored,
+    { savedAddress: typeof savedAddress === "string" ? savedAddress : "" }
+  );
+  const busy = state.busy;
+  const view: CollectionFieldView =
+    alternateOf !== null && state.view.kind === "fixed"
+      ? { ...state.view, note: ALTERNATE_NOTE }
+      : state.view;
   const noteId = useId();
   const handed: CollectionControlProps = {
     label: declaredLabel(declaration),

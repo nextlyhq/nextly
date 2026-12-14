@@ -27,6 +27,7 @@ import {
   servedAddressOf,
   storedAddressProblem,
 } from "./template-routing";
+import { noPickServices } from "../__tests__/template-pick-services";
 
 function setup(
   overrides: Partial<TemplateGuardSetup> = {}
@@ -40,6 +41,8 @@ function setup(
       fields: [{ name: "slug", type: "text" }],
     }),
     holderOf: async () => null,
+    templatesOf: async () => [],
+    picks: noPickServices(),
     declaredAddresses: new Map([["posts", "/blog"]]),
     holdEntry: async () => true,
     entryExists: async () => false,

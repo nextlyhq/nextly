@@ -26,6 +26,7 @@ import {
   type TemplateRetargetReads,
 } from "./template-actions-route";
 import type { TemplateGuardSetup } from "./template-guard";
+import { noPickServices } from "../__tests__/template-pick-services";
 
 const stored = vi.hoisted(() => ({
   row: null as Record<string, unknown> | null,
@@ -107,6 +108,8 @@ function setupWith(guard: Partial<TemplateGuardSetup> = {}) {
         fields: [{ name: "slug", type: "text" }],
       }),
       holderOf: async () => null,
+      templatesOf: async () => [],
+      picks: noPickServices(),
       declaredAddresses: new Map([["posts", "/blog"]]),
       holdEntry: async () => true,
       entryExists: async () => false,

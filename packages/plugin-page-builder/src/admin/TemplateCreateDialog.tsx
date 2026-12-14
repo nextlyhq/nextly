@@ -3,7 +3,10 @@
 /**
  * "Design how each post looks": the short dialog a collection's first
  * template starts from, on an entry's Design card and in the builder's Pages
- * panel. Nothing is made until "Create and open builder".
+ * panel. Nothing is made until "Create and open builder". The same dialog
+ * makes a collection's further templates (alternates) from the Pages panel:
+ * it then asks the new template's name, which entries pick it by, in place
+ * of the address, which stays the default's.
  *
  * It holds three things:
  *
@@ -92,6 +95,12 @@ export interface TemplateCreateFacts {
   readonly templatesCollection: string;
   /** The entry the builder previews; null for the most recent. */
   readonly previewEntry: string | null;
+  /**
+   * Set where the collection has its default template already: the dialog
+   * then makes a named alternate of it, and names the default it is an
+   * alternate to.
+   */
+  readonly alternateTo?: { readonly defaultTitle: string };
 }
 
 /** How the address is offered, from the facts and the routing answer. */
@@ -160,13 +169,15 @@ function useCreateJudgement(
   collection: string,
   address: string | null,
   asking: boolean,
-  attempt: number
+  attempt: number,
+  /** An alternate's name, judged as the address is; null for a default. */
+  title: string | null = null
 ): CreateJudgement {
   const [held, setHeld] = useState<{
     readonly key: string;
     readonly judgement: CreateJudgement;
   } | null>(null);
-  const key = JSON.stringify([collection, address, attempt]);
+  const key = JSON.stringify([collection, address, title, attempt]);
   const first = useRef(true);
   useEffect(() => {
     if (!asking) return undefined;
@@ -179,6 +190,7 @@ function useCreateJudgement(
         kind: "create-template",
         collection,
         ...(address === null ? {} : { address }),
+        ...(title === null ? {} : { title }),
       };
       runTemplateAction(action, true).then(
         result => {
@@ -212,7 +224,7 @@ function useCreateJudgement(
       live = false;
       clearTimeout(timer);
     };
-  }, [asking, collection, address, key]);
+  }, [asking, collection, address, title, key]);
   return held !== null && held.key === key
     ? held.judgement
     : { kind: "judging" };
@@ -251,10 +263,17 @@ export function TemplateCreateDialog({
       >
         <div className="grid gap-1 pr-6">
           <DialogTitle className="text-lg">
-            {WORDS.title(facts.singular)}
+            {facts.alternateTo === undefined
+              ? WORDS.title(facts.singular)
+              : WORDS.alternateTitle(facts.plural)}
           </DialogTitle>
           <DialogDescription className="text-[13px]">
-            {WORDS.says(facts.singular)}
+            {facts.alternateTo === undefined
+              ? WORDS.says(facts.singular)
+              : WORDS.alternateSays(
+                  facts.plural,
+                  facts.alternateTo.defaultTitle
+                )}
           </DialogDescription>
         </div>
         {/* Mounted only while open, so each opening starts afresh. */}
@@ -337,7 +356,11 @@ function useMakeTemplate(
 ): {
   readonly refusal: string | null;
   readonly made: { readonly id: string; readonly title: string } | null;
-  readonly make: (start: TemplateStart, address: string | null) => void;
+  readonly make: (
+    start: TemplateStart,
+    address: string | null,
+    title: string | null
+  ) => void;
 } {
   const userId = useCurrentUserId();
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -346,7 +369,11 @@ function useMakeTemplate(
   const [made, setMade] = useState<{ id: string; title: string } | null>(null);
   const open = (id: string): void =>
     navigateTo(builderHref(facts.templatesCollection, id));
-  const make = (start: TemplateStart, address: string | null): void => {
+  const make = (
+    start: TemplateStart,
+    address: string | null,
+    title: string | null
+  ): void => {
     if (made !== null) {
       open(made.id);
       return;
@@ -358,6 +385,7 @@ function useMakeTemplate(
       collection: facts.collection,
       start,
       ...(address === null ? {} : { address }),
+      ...(title === null ? {} : { title }),
     })
       .then(
         result => {
@@ -412,35 +440,57 @@ function CreateForm({
   onCreating: (creating: boolean) => void;
   onCancel: () => void;
 }): JSX.Element {
+  const alternate = facts.alternateTo !== undefined;
   const address = useAddressState(facts);
+  const name = useAlternateName(alternate);
   const [attempt, setAttempt] = useState(0);
   const retry = (): void => setAttempt(attempt + 1);
+  // An alternate sends no address: it is drawn at the default's.
+  const sent = alternate ? null : address.sent;
   const judgement = useCreateJudgement(
     facts.collection,
-    address.sent,
-    address.mode !== "pending" && address.typedAddress !== null,
-    attempt
+    sent,
+    alternate
+      ? name.asked !== ""
+      : address.mode !== "pending" && address.typedAddress !== null,
+    attempt,
+    alternate ? name.asked : null
   );
   const { start, connects, choose } = useStart(judgement);
   const { refusal, made, make } = useMakeTemplate(facts, onCreating);
   // Nothing changes while the template is made, or once it is.
   const frozen = creating || made !== null;
-  const ready = made !== null || !createWaits(address, start, judgement);
+  const ready =
+    made !== null ||
+    (alternate
+      ? !alternateWaits(name, start, judgement)
+      : !createWaits(address, start, judgement));
   return (
     <form
       className="grid gap-5"
       onSubmit={event => {
         event.preventDefault();
-        if (ready && start !== null) make(start, address.sent);
+        if (ready && start !== null) {
+          make(start, sent, alternate ? name.asked : null);
+        }
       }}
     >
-      <AddressSection
-        facts={facts}
-        address={address}
-        judgement={judgement}
-        onRetry={retry}
-        frozen={frozen}
-      />
+      {alternate ? (
+        <NameSection
+          plural={facts.plural}
+          name={name}
+          judgement={judgement}
+          frozen={frozen}
+        />
+      ) : (
+        <AddressSection
+          facts={facts}
+          address={address}
+          judgement={judgement}
+          onRetry={retry}
+          frozen={frozen}
+        />
+      )}
       <StartSection
         start={start}
         // Until the site has said, the line names every part.
@@ -451,7 +501,7 @@ function CreateForm({
       {/* What the site says of the create where the address line does not
           say it: a refusal of anything but a typed address (the collection
           has a template by now, say), or a check that could not be made. */}
-      {address.sent !== null ? null : (
+      {sent !== null ? null : (
         <JudgementAlert judgement={judgement} onRetry={retry} />
       )}
       {refusal === null ? null : (
@@ -466,6 +516,96 @@ function CreateForm({
         onCancel={onCancel}
       />
     </form>
+  );
+}
+
+/** A new alternate's name as the form holds it: typed, and as last asked. */
+interface AlternateName {
+  readonly typed: string;
+  readonly setTyped: (typed: string) => void;
+  /** The trimmed name the site was last asked about, once typing rests. */
+  readonly asked: string;
+}
+
+/**
+ * The name a new alternate is made under: what is typed, and the trimmed
+ * name asked about a moment after typing stops, so the dry run is not asked
+ * once per key. Empty to start with: an alternate's name is the author's.
+ */
+function useAlternateName(alternate: boolean): AlternateName {
+  const [typed, setTyped] = useState("");
+  const [asked, setAsked] = useState("");
+  useEffect(() => {
+    if (!alternate) return undefined;
+    const timer = setTimeout(() => setAsked(typed.trim()), JUDGE_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [alternate, typed]);
+  return { typed, setTyped, asked };
+}
+
+/** Whether an alternate's create waits: on a name, the start, or the site's yes. */
+function alternateWaits(
+  name: AlternateName,
+  start: TemplateStart | null,
+  judgement: CreateJudgement
+): boolean {
+  return (
+    name.asked === "" ||
+    name.asked !== name.typed.trim() ||
+    start === null ||
+    judgement.kind !== "judged" ||
+    judgement.refusals.length > 0
+  );
+}
+
+/** A new alternate's name, the one entries pick it by. */
+function NameSection({
+  plural,
+  name,
+  judgement,
+  frozen,
+}: {
+  plural: string;
+  name: AlternateName;
+  judgement: CreateJudgement;
+  frozen: boolean;
+}): JSX.Element {
+  const inputId = useId();
+  const noteId = useId();
+  const wrong =
+    judgement.kind === "judged" &&
+    judgement.refusals.length > 0 &&
+    name.asked === name.typed.trim();
+  return (
+    <div className="grid gap-2">
+      <label htmlFor={inputId} className="text-[13px] font-semibold">
+        {WORDS.name}
+      </label>
+      <input
+        id={inputId}
+        value={name.typed}
+        onChange={event => name.setTyped(event.target.value)}
+        onKeyDown={event => {
+          if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          event.currentTarget.form?.requestSubmit();
+        }}
+        disabled={frozen}
+        maxLength={255}
+        placeholder={WORDS.namePlaceholder(plural)}
+        aria-describedby={noteId}
+        aria-invalid={wrong || undefined}
+        autoComplete="off"
+        autoFocus
+        className={[
+          "h-9 rounded-md border bg-background px-2.5 text-[13px] text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          wrong ? "border-destructive" : "border-input",
+        ].join(" ")}
+      />
+      <p id={noteId} className="m-0 text-xs text-muted-foreground">
+        {WORDS.nameSays(plural)}
+      </p>
+    </div>
   );
 }
 
