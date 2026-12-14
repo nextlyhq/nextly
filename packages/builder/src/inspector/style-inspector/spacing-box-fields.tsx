@@ -1,40 +1,569 @@
 "use client";
 
 /**
- * The spacing box as the Style tab draws it: margin the outer ring and
- * padding the inner, around the element, with each side's field in a frame.
- * Which properties form the box, and its keyboard order, live in
- * `spacing-box.tsx`.
+ * Padding and Margin as the Style tab draws them: each a group of rows, two
+ * linked ("Top & bottom" and "Sides") or four once split with "Set each
+ * side", and, under the rows, how a step that grows with the screen grows.
+ * How the sides pair into rows and what a row reads live in
+ * `spacing-box.tsx`; a row's picker in `spacing-side.tsx`. Also the frame a
+ * property drawn as a box of sides is placed in (`SideBoxFrame`).
  *
  * @module spacing-box-fields
  */
-import { isTokenRef } from "@nextlyhq/blocks-engine";
-import { TooltipProvider } from "@nextlyhq/ui";
-import { Info } from "lucide-react";
+import {
+  defaultSiteTokens,
+  findNode,
+  getBlock,
+  isTokenRef,
+  PADDING_PRESET_PROP,
+  PADDING_PRESETS,
+  type SiteTokenSet,
+  type StyleValue,
+} from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
-import { ChromeTooltip } from "../../shared/chrome-tooltip";
-import type { StyleControl } from "../../styles/style-controls";
+import { useCanvasWidth } from "../../canvas/canvas-frame-context";
+import { useCanvasTokenMode } from "../../canvas/prefers-dark";
 import {
-  physicalSideName,
-  sideBoxFor,
-  sideOf,
-  type SideBox,
-} from "../../styles/style-sides";
+  customSpacing,
+  SPACING_ROW_WORDS,
+  spacingGrows,
+  spacingInForce,
+} from "../../glossary/editor-words";
+import {
+  spacingFieldLeaf,
+  variableLabel,
+  variablesFor,
+  type SiteVariable,
+} from "../../styles/style-colour";
+import type { StyleControl } from "../../styles/style-controls";
+import { logicalSideGroup, type SideBox } from "../../styles/style-sides";
 import { readStyleValue } from "../../styles/style-values";
-import { fieldLabel } from "../inspector";
 
-import { siteDefaultSource } from "./site-default-source";
-import { CompactSides } from "./spacing-box";
-import { SpacingRingContext } from "./spacing-side";
-import { StyleControlField } from "./style-field-shell";
+import { SectionHeld } from "./section-held";
+import {
+  heldPreset,
+  planPresetRelease,
+  SECTION_STEPS,
+  sectionAxisOf,
+  sectionStepOf,
+  type SectionAxis,
+} from "./section-padding";
+import {
+  linkingKeeps,
+  rowShown,
+  sideOfControl,
+  spacingRows,
+  type RowShown,
+  type SideShown,
+  type SpacingRow as SpacingRowSpec,
+} from "./spacing-box";
+import {
+  growthOf,
+  sizeAt,
+  spacingPresets,
+  stepRange,
+  variableOfValue,
+} from "./spacing-presets";
+import {
+  CUSTOM,
+  SpacingRow,
+  type SpacingStep,
+  type SpacingSteps,
+} from "./spacing-side";
 import {
   StyleTargetContext,
   TokenPrefixContext,
   type StyleFieldSurroundings,
 } from "./style-field-surroundings";
-import { fieldStyles } from "./style-field-target";
+import {
+  targetKey,
+  targetReadOnly,
+  useFieldTarget,
+} from "./style-field-target";
 import type { InspectedStyleProperty } from "./style-inspector";
+import { describeProvenance } from "./style-provenance-indicators";
+import { storedText } from "./style-text-field";
+
+/**
+ * Padding, then Margin where the block offers it, each as its rows.
+ */
+export function SpacingRows({
+  margin,
+  padding,
+  surroundings,
+}: {
+  margin: InspectedStyleProperty | undefined;
+  padding: InspectedStyleProperty;
+  surroundings: StyleFieldSurroundings;
+}): React.JSX.Element {
+  return (
+    <div className="nx-spacing-rows">
+      <SpacingGroup property={padding} surroundings={surroundings} />
+      {margin === undefined ? null : (
+        <SpacingGroup property={margin} surroundings={surroundings} />
+      )}
+    </div>
+  );
+}
+
+/** A record a walk may read keys from. */
+function isRecord(value: unknown): value is Record<string, StyleValue> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A zero length as it may be stored or written: "0", "0px", "0rem". */
+const ZERO = /^[+-]?0*(?:\.0*)?(?:[a-z%]+)?$/i;
+
+/** A length as a row says it: "24 px", "1.5 rem", "10%". */
+function lengthWords(text: string): string {
+  const match = /^(-?[\d.]+)([a-z]+)$/i.exec(text.trim());
+  return match === null ? text.trim() : `${match[1]} ${match[2]}`;
+}
+
+/** What a row reads its values against: the site's variables, and its steps. */
+interface RowReading {
+  /** The spacing variables a value may read, to name it by. */
+  readonly offered: readonly SiteVariable[];
+  /** The axis a Section's steps are read on, for a Section's padding. */
+  readonly sectionAxis: SectionAxis | undefined;
+  /** The prefix the compile wrote variables under. */
+  readonly tokenPrefix: string;
+}
+
+/** A value, named: a step or variable by its name, a number as written. */
+interface Named {
+  readonly name: string;
+  /** The list item it is, where it is one. */
+  readonly key: string | undefined;
+  /** A number of its own, said with "Custom" when set here. */
+  readonly custom: boolean;
+  /** The site variable it reads, for how it grows. */
+  readonly variable: SiteVariable | undefined;
+}
+
+/** The list key of a site variable, under a prefix so none is taken for None. */
+function variableKey(identity: string): string {
+  return `token:${identity}`;
+}
+
+/** The list key of one of a Section's steps. */
+function stepKey(step: string): string {
+  return `step:${step}`;
+}
+
+/** None: a side holding no space, or nothing set at all. */
+const NONE_NAMED: Named = {
+  name: SPACING_ROW_WORDS.none,
+  key: "none",
+  custom: false,
+  variable: undefined,
+};
+
+/**
+ * A site variable a value reads, named: one of a Section's steps by the
+ * step's name ("Roomy"), any other by its own ("Card padding").
+ */
+function variableNamed(
+  identity: string,
+  variable: SiteVariable | undefined,
+  reading: RowReading
+): Named {
+  const step =
+    reading.sectionAxis === undefined
+      ? undefined
+      : sectionStepOf(identity, reading.sectionAxis);
+  const name =
+    step?.label ??
+    (variable === undefined
+      ? identity
+      : variableLabel(variable, reading.offered));
+  return {
+    name,
+    key: step === undefined ? variableKey(identity) : stepKey(step.key),
+    custom: false,
+    variable,
+  };
+}
+
+/** How a value is named in a row, from what the row reads against. */
+function nameOf(value: StyleValue | undefined, reading: RowReading): Named {
+  if (value === undefined) return NONE_NAMED;
+  const variable = variableOfValue(value, reading.offered, reading.tokenPrefix);
+  if (isTokenRef(value)) {
+    const named = variableNamed(value.$token, variable, reading);
+    // A multiple of a variable is no step of the list.
+    return value.times === undefined
+      ? named
+      : {
+          ...named,
+          name: `${named.name} × ${String(value.times)}`,
+          key: undefined,
+          variable: undefined,
+        };
+  }
+  if (variable !== undefined) {
+    return variableNamed(variable.identity, variable, reading);
+  }
+  const text = storedText(value);
+  if (ZERO.test(text) && /\d/.test(text)) return NONE_NAMED;
+  return {
+    name: lengthWords(text),
+    key: CUSTOM,
+    custom: true,
+    variable: undefined,
+  };
+}
+
+/** What a row's picker says of what its sides show. */
+function rowText(shown: RowShown, named: Named): string {
+  if (shown.kind === "mixed") return SPACING_ROW_WORDS.mixed;
+  if (!shown.own) {
+    return spacingInForce(
+      named.name,
+      shown.source ?? SPACING_ROW_WORDS.siteDefault
+    );
+  }
+  return named.custom ? customSpacing(named.name) : named.name;
+}
+
+/** A row's list: None and a Section's steps first, then the site's values. */
+function stepsFor(
+  control: StyleControl,
+  reading: RowReading,
+  tokens: SiteTokenSet,
+  mode: ReturnType<typeof useCanvasTokenMode>
+): SpacingSteps {
+  const none: SpacingStep = {
+    key: "none",
+    label: SPACING_ROW_WORDS.none,
+    value: "0",
+    size: undefined,
+  };
+  const axis = reading.sectionAxis;
+  const own = new Set<string>();
+  const lead: SpacingStep[] = [none];
+  if (axis !== undefined) {
+    for (const step of SECTION_STEPS) {
+      if (step.tokens === undefined) continue;
+      own.add(step.tokens.blocks);
+      own.add(step.tokens.sides);
+      const variable = reading.offered.find(
+        each => each.identity === step.tokens?.[axis]
+      );
+      lead.push({
+        key: stepKey(step.key),
+        label: step.label,
+        value: { $token: step.tokens[axis] },
+        size: variable === undefined ? undefined : stepRange(variable),
+      });
+    }
+  }
+  const presets = spacingPresets(control, tokens, mode).filter(
+    variable => !own.has(variable.identity)
+  );
+  const rest = presets.map(
+    (variable): SpacingStep => ({
+      key: variableKey(variable.identity),
+      label: variableLabel(variable, presets),
+      value: { $token: variable.identity },
+      size: stepRange(variable),
+    })
+  );
+  // Without a Section's steps the site's values are the steps themselves.
+  return axis === undefined
+    ? { lead: [...lead, ...rest], rest: [] }
+    : { lead, rest };
+}
+
+/** What a side's value in force is read with. */
+interface InForceContext {
+  readonly provenanceOf: StyleFieldSurroundings["provenanceOf"];
+  readonly editing: StyleFieldSurroundings["editing"];
+  readonly nodeId: string;
+  /** A Section's own stored step, where the block itself is edited. */
+  readonly preset: keyof typeof PADDING_PRESETS | undefined;
+  readonly tokenPrefix: string;
+}
+
+/**
+ * What a side shows: its own value where it holds one here; a Section's own
+ * stored step, as set on it; else the value in force and where it comes
+ * from; and where nothing sets it, CSS's own none.
+ */
+function sideShownOf(
+  control: StyleControl,
+  own: StyleValue | undefined,
+  context: InForceContext
+): SideShown {
+  if (own !== undefined) return { own: true, value: own, source: undefined };
+  const provenance = context.provenanceOf(control.leaf)?.provenance;
+  if (provenance?.kind !== "inherited") {
+    return {
+      own: false,
+      value: undefined,
+      source: SPACING_ROW_WORDS.siteDefault,
+    };
+  }
+  const { from, entry } = provenance;
+  if (
+    context.preset !== undefined &&
+    from.kind === "blockType" &&
+    from.node === context.nodeId
+  ) {
+    const axis = sectionAxisOf(sideOfControl(control));
+    return {
+      own: true,
+      value: { $token: PADDING_PRESETS[context.preset][axis] },
+      source: undefined,
+    };
+  }
+  const described = describeProvenance(
+    provenance,
+    context.editing,
+    control.leaf.descendant,
+    context.tokenPrefix
+  );
+  return {
+    own: false,
+    value: entry.value,
+    source: described?.kind === "inherited" ? described.source : undefined,
+  };
+}
+
+/**
+ * One property's rows, with the button that splits or links them and the
+ * line under them for a step that grows with the screen.
+ */
+function SpacingGroup({
+  property,
+  surroundings,
+}: {
+  property: InspectedStyleProperty;
+  surroundings: StyleFieldSurroundings;
+}): React.JSX.Element {
+  const id = React.useId();
+  const { editor, nodeId, state, breakpoint, policy, orientation } =
+    surroundings;
+  const target = React.useContext(StyleTargetContext);
+  const sectionHeld = React.useContext(SectionHeld);
+  const tokenPrefix = React.useContext(TokenPrefixContext);
+  const mode = useCanvasTokenMode();
+  const width = useCanvasWidth();
+  // Split by the author, for the block, target, device and state it was
+  // split on: another block opens linked.
+  const at = [targetKey(target), nodeId, state, breakpoint].join(" ");
+  const [splitAt, setSplitAt] = React.useState<string | undefined>();
+  const linked = splitAt !== at;
+  // The whole property, so a row's sides are written, and cleared, as one.
+  const writes = useFieldTarget({
+    editor,
+    nodeId,
+    address: { state, breakpoint, property: property.property, path: [] },
+    policy,
+  });
+  const node = findNode(editor.document.nodes, nodeId);
+  const sides = logicalSideGroup(property.controls) ?? property.controls;
+  const readOnly =
+    sectionHeld || targetReadOnly(target, editor, nodeId) !== undefined;
+  const tokens = surroundings.tokens ?? { tokens: defaultSiteTokens() };
+  const first = sides[0];
+  const offered =
+    first === undefined
+      ? []
+      : variablesFor(spacingFieldLeaf(first.leaf), tokens, mode);
+  // A Section's padding reads its own steps; its stored step, where the
+  // block itself is edited, reads as set on it.
+  const section =
+    property.property === "padding" &&
+    node !== undefined &&
+    getBlock(node.type)?.props?.[PADDING_PRESET_PROP] !== undefined;
+  const preset =
+    section && node !== undefined && target.kind === "block"
+      ? heldPreset(node)
+      : undefined;
+  const ownAt = (control: StyleControl) =>
+    readStyleValue(writes.styles, {
+      state,
+      breakpoint,
+      property: property.property,
+      path: control.path,
+    });
+  const sideShown = (control: StyleControl): SideShown =>
+    sideShownOf(control, ownAt(control), {
+      provenanceOf: surroundings.provenanceOf,
+      editing: surroundings.editing,
+      nodeId,
+      preset,
+      tokenPrefix,
+    });
+  const readingOf = (row: SpacingRowSpec): RowReading => ({
+    offered,
+    tokenPrefix,
+    sectionAxis:
+      section && row.controls[0] !== undefined
+        ? sectionAxisOf(sideOfControl(row.controls[0]))
+        : undefined,
+  });
+  // The whole property written in one edit: a record of its sides, or
+  // nothing once none is left.
+  const writeWhole = (next: Record<string, StyleValue>) =>
+    Object.keys(next).length === 0 ? writes.commit(null) : writes.commit(next);
+  const stored = isRecord(writes.stored) ? writes.stored : {};
+  const reset = (row: SpacingRowSpec) => {
+    if (readOnly) return;
+    const set = row.controls.filter(control => ownAt(control) !== undefined);
+    if (set.length > 0) {
+      const next = { ...stored };
+      for (const control of set) delete next[sideOfControl(control)];
+      writeWhole(next);
+      return;
+    }
+    // The Section's own step: released, the other sides kept as they look.
+    if (node === undefined || preset === undefined) return;
+    const resetSides = new Set(row.controls.map(sideOfControl));
+    const kept = sides.map(sideOfControl).filter(side => !resetSides.has(side));
+    const op = planPresetRelease(node, kept);
+    if (op !== null) editor.apply(op);
+  };
+  const toggle = () => {
+    if (linked) {
+      setSplitAt(at);
+      return;
+    }
+    // Linked again: the top's value to the bottom, the left's to the right.
+    const next = { ...stored };
+    for (const pair of linkingKeeps(sides, orientation)) {
+      const kept = next[pair.keep];
+      if (kept === undefined) delete next[pair.across];
+      else next[pair.across] = kept;
+    }
+    const changed = JSON.stringify(next) !== JSON.stringify(stored);
+    if (changed && writeWhole(next) === "refused") return;
+    setSplitAt(undefined);
+  };
+  const rows = spacingRows(sides, orientation, linked).map(row => {
+    const reading = readingOf(row);
+    const each = row.controls.map(sideShown);
+    const shown = rowShown(each);
+    const named =
+      shown.kind === "one"
+        ? nameOf(shown.value, reading)
+        : nameOf(undefined, reading);
+    return { row, reading, shown, named };
+  });
+  const growing = rows.find(
+    ({ shown, named }) =>
+      shown.kind === "one" &&
+      named.variable !== undefined &&
+      growthOf(named.variable) !== undefined
+  );
+  const headingId = `${id}-heading`;
+  return (
+    <div
+      className="nx-spacing-group"
+      role="group"
+      aria-labelledby={headingId}
+      data-property={property.property}
+      data-linked={linked ? "" : "false"}
+    >
+      <div className="nx-spacing-group__head">
+        <span className="nx-spacing-group__title" id={headingId}>
+          {property.label}
+        </span>
+        <button
+          type="button"
+          className="nx-spacing-group__link"
+          disabled={readOnly}
+          onClick={toggle}
+          aria-label={`${
+            linked ? SPACING_ROW_WORDS.setEachSide : SPACING_ROW_WORDS.linkSides
+          }: ${property.label}`}
+        >
+          {linked ? SPACING_ROW_WORDS.setEachSide : SPACING_ROW_WORDS.linkSides}
+        </button>
+      </div>
+      {rows.map(({ row, reading, shown, named }) => {
+        const [control] = row.controls;
+        if (control === undefined) return null;
+        const own = shown.own;
+        return (
+          <SpacingRow
+            key={row.key}
+            id={`${id}-${row.key}`}
+            label={row.label}
+            actionName={`${row.label} ${property.label.toLowerCase()}`}
+            text={rowText(shown, named)}
+            own={own}
+            chosen={shown.kind === "one" && own ? named.key : undefined}
+            steps={stepsFor(control, reading, tokens, mode)}
+            control={control}
+            custom={
+              shown.kind === "one" && own && named.custom
+                ? shown.value
+                : undefined
+            }
+            inForce={inForceHint(shown, named, width)}
+            tokens={surroundings.tokens}
+            readOnly={readOnly}
+            resetWords={SPACING_ROW_WORDS.backToDefault}
+            cssNames={row.controls.map(each => each.leaf.cssProperty)}
+            onPick={value =>
+              writes.commitSides(
+                row.controls.map(each => each.path),
+                value
+              )
+            }
+            onReset={() => reset(row)}
+          />
+        );
+      })}
+      <GrowthLine named={growing?.named} width={width} />
+      {writes.issue === null ? null : (
+        <p className="nx-inspector__error" role="alert">
+          {writes.issue}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The value in force as a custom number's hint: its size now, in px. */
+function inForceHint(
+  shown: RowShown,
+  named: Named,
+  width: number
+): string | undefined {
+  if (shown.kind !== "one") return undefined;
+  if (named.variable !== undefined) {
+    const now = sizeAt(named.variable, width);
+    return now === undefined ? undefined : `${now}px`;
+  }
+  return typeof shown.value === "string" ? shown.value : undefined;
+}
+
+/**
+ * Under the rows, for the first that shows a step growing with the screen:
+ * how it grows, and its size at the width the canvas shows now.
+ */
+function GrowthLine({
+  named,
+  width,
+}: {
+  named: Named | undefined;
+  width: number;
+}): React.JSX.Element | null {
+  const variable = named?.variable;
+  if (named === undefined || variable === undefined) return null;
+  const growth = growthOf(variable);
+  const now = sizeAt(variable, width);
+  if (growth === undefined || now === undefined) return null;
+  return (
+    <p className="nx-spacing-group__growth">
+      {spacingGrows(named.name, growth.small, growth.large, now)}
+    </p>
+  );
+}
 
 /**
  * The element that carries the box arrangement, wrapping ONLY the four sides.
@@ -59,12 +588,9 @@ import type { InspectedStyleProperty } from "./style-inspector";
  */
 export function SideBoxFrame({
   box,
-  ring,
   children,
 }: {
   box: SideBox;
-  /** Which ring of the spacing box this is, when it is one. */
-  ring?: "margin" | "padding";
   children: React.ReactNode;
 }): React.JSX.Element {
   if (!box.boxed || box.axes === undefined) return <>{children}</>;
@@ -73,7 +599,6 @@ export function SideBoxFrame({
       className="nx-style-inspector__side-box"
       // Read by the stylesheet, which owns the arrangement.
       data-sides="logical"
-      data-ring={ring}
       /*
        * The EDITED ELEMENT's axes, so this grid's own placement resolves in
        * them: columns run along the inline axis and rows along the block axis,
@@ -97,212 +622,4 @@ export function SideBoxFrame({
       {children}
     </div>
   );
-}
-
-/**
- * The spacing section as the design draws it: one box, margin the outer ring
- * and padding the inner, around the element.
- *
- * Each side keeps its own field, so it commits on its own, undoes on its own,
- * and shows where its value comes from, exactly as a side drawn in a row does.
- * The box is the drawing alone.
- */
-export function SpacingBox({
-  margin,
-  padding,
-  surroundings,
-}: {
-  margin: InspectedStyleProperty | undefined;
-  padding: InspectedStyleProperty;
-  surroundings: StyleFieldSurroundings;
-}): React.JSX.Element {
-  const inner = (
-    <SpacingRing
-      property={padding}
-      ring="padding"
-      surroundings={surroundings}
-    />
-  );
-  const bound = useAnySideBound([margin, padding], surroundings);
-  const siteDefault = useSiteDefaultSource(padding, surroundings);
-  return (
-    <div className="nx-spacing-box">
-      <CompactSides.Provider value={true}>
-        {margin === undefined ? (
-          inner
-        ) : (
-          <SpacingRing
-            property={margin}
-            ring="margin"
-            surroundings={surroundings}
-          >
-            <div className="nx-spacing-box__centre">{inner}</div>
-          </SpacingRing>
-        )}
-      </CompactSides.Provider>
-      {siteDefault === undefined ? null : (
-        <p className="nx-spacing-box__note" data-site-default="">
-          {siteDefault}
-        </p>
-      )}
-      {bound ? <GreenLegend /> : null}
-    </div>
-  );
-}
-
-/** What a green value in the box means, said by its mark's tooltip. */
-const GREEN_LEGEND = "Green values come from your spacing variables.";
-
-/**
- * What green means, in the tooltip of one small mark at the box's corner,
- * which hover, keyboard focus and a tap all open: a standing line under the
- * box said it on every block holding a variable.
- */
-function GreenLegend(): React.JSX.Element {
-  return (
-    <TooltipProvider delayDuration={300}>
-      <ChromeTooltip content={GREEN_LEGEND} opensOnTap>
-        <button
-          type="button"
-          className="nx-spacing-box__legend"
-          aria-label="What green values mean"
-        >
-          <Info size={14} aria-hidden="true" />
-        </button>
-      </ChromeTooltip>
-    </TooltipProvider>
-  );
-}
-
-/**
- * The site setting the padding comes from, once, under the box: "Site
- * default: Section spacing" on a new Section, whose padding reads the site's
- * section spacing variables. `undefined` when no side takes its value from a
- * site setting, or the sides take it from two.
- */
-function useSiteDefaultSource(
-  padding: InspectedStyleProperty,
-  surroundings: StyleFieldSurroundings
-): string | undefined {
-  const tokenPrefix = React.useContext(TokenPrefixContext);
-  const sources = new Set<string>();
-  for (const control of padding.controls) {
-    const provenance = surroundings.provenanceOf(control.leaf)?.provenance;
-    if (provenance?.kind !== "inherited") continue;
-    const source = siteDefaultSource(
-      provenance.from,
-      provenance.entry,
-      tokenPrefix
-    );
-    if (source !== undefined) sources.add(source);
-  }
-  return sources.size === 1 ? [...sources][0] : undefined;
-}
-
-/** Whether any side of the box holds a variable, at the tier being edited. */
-function useAnySideBound(
-  properties: readonly (InspectedStyleProperty | undefined)[],
-  surroundings: StyleFieldSurroundings
-): boolean {
-  const target = React.useContext(StyleTargetContext);
-  const { styles } = fieldStyles(
-    target,
-    surroundings.editor,
-    surroundings.nodeId
-  );
-  const { state, breakpoint } = surroundings;
-  return properties.some(property =>
-    (property?.controls ?? []).some(control =>
-      isTokenRef(
-        readStyleValue(styles, {
-          state,
-          breakpoint,
-          property: control.property,
-          path: control.path,
-        })
-      )
-    )
-  );
-}
-
-/** One ring of the spacing box: a property's four sides, and what it holds. */
-function SpacingRing({
-  property,
-  ring,
-  surroundings,
-  children,
-}: {
-  property: InspectedStyleProperty;
-  ring: "margin" | "padding";
-  surroundings: StyleFieldSurroundings;
-  children?: React.ReactNode;
-}): React.JSX.Element {
-  const { orientation, state, breakpoint } = surroundings;
-  const box = sideBoxFor(property.controls, orientation);
-  return (
-    <div
-      className="nx-style-inspector__property"
-      data-property={property.property}
-    >
-      <SpacingRingContext.Provider value={box}>
-        <SideBoxFrame box={box} ring={ring}>
-          {/* Seen, not heard: every side's own name already says it. */}
-          <span className="nx-spacing-box__caption" aria-hidden="true">
-            {property.label}
-          </span>
-          {box.controls.map(control => {
-            const name = spacingSideName(property, box, control);
-            return (
-              <StyleControlField
-                key={[
-                  state,
-                  breakpoint,
-                  property.property,
-                  ...control.path,
-                ].join(".")}
-                control={control}
-                side={sideOf(box, control)}
-                label={name}
-                // What the ring does, then what the side writes, on hover.
-                summary={property.summary}
-                // The side's whole name, so its actions say "Reset Margin top"
-                // rather than naming the property twice.
-                propertyLabel={name}
-                clearOnly={control.withheld}
-                nodeId={surroundings.nodeId}
-                state={state}
-                breakpoint={breakpoint}
-                editor={surroundings.editor}
-                policy={surroundings.policy}
-                tokens={surroundings.tokens}
-                prefersDark={surroundings.prefersDark}
-                provenanceOf={surroundings.provenanceOf}
-                editing={surroundings.editing}
-              />
-            );
-          })}
-          {children}
-        </SideBoxFrame>
-      </SpacingRingContext.Provider>
-    </div>
-  );
-}
-
-/**
- * "Margin top": the property and the side in plain words, where the element's
- * axes give the side a physical name, and the logical one where they do not.
- */
-function spacingSideName(
-  property: InspectedStyleProperty,
-  box: SideBox,
-  control: StyleControl
-): string {
-  const side = sideOf(box, control);
-  const physical =
-    side === undefined || box.axes === undefined
-      ? undefined
-      : physicalSideName(side, box.axes);
-  const sideName =
-    physical ?? fieldLabel(control.path[control.path.length - 1] ?? "");
-  return `${property.label} ${sideName.toLowerCase()}`;
 }

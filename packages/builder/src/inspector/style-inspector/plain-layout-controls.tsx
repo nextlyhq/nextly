@@ -13,6 +13,9 @@
 import {
   BASE_BREAKPOINT,
   findNode,
+  getBlock,
+  isTokenRef,
+  tokenCustomProperty,
   type BreakpointSet,
   type NodeStyles,
   type StyleState,
@@ -77,8 +80,10 @@ import {
   AppliedAtTier,
   BeneathAtTier,
   StyleTargetContext,
+  TokenPrefixContext,
   TypesLiveContext,
   type CascadeAt,
+  type ProvenanceOf,
   type StyleFieldSurroundings,
 } from "./style-field-surroundings";
 import type { InspectedStyleProperty } from "./style-inspector";
@@ -1323,6 +1328,48 @@ function spaceWriters(
 }
 
 /**
+ * What the gap fields read of where their value comes from, with the space
+ * a container puts between its blocks where nothing else sets the gap.
+ *
+ * A container's type spaces its blocks by a site variable of its own
+ * (`childGap`, the Default gap), written as a top margin on each block after
+ * the first in plain block flow and as the gap once the blocks are laid out
+ * flex or grid. Neither is a gap the cascade records for the container, so
+ * an empty gap field would show nothing at all, though that space is in
+ * force: here it reads as the container type's default, the site variable
+ * it reads, so the field shows it greyed, with where it comes from.
+ */
+function withChildGap(
+  provenanceOf: ProvenanceOf,
+  blockType: string | undefined,
+  tokenPrefix: string
+): ProvenanceOf {
+  const childGap =
+    blockType === undefined ? undefined : getBlock(blockType)?.childGap;
+  if (blockType === undefined || !isTokenRef(childGap)) return provenanceOf;
+  const origin = { kind: "blockType", type: blockType } as const;
+  return leaf => {
+    const answer = provenanceOf(leaf);
+    if (answer !== undefined && answer.provenance.kind !== "unset") {
+      return answer;
+    }
+    const provenance = {
+      kind: "inherited",
+      from: origin,
+      entry: {
+        origin,
+        property: leaf.cssProperty,
+        value: `var(${tokenCustomProperty(childGap.$token, tokenPrefix)})`,
+        state: "base",
+        breakpoint: BASE_BREAKPOINT,
+      },
+    } as const;
+    // Nothing of the block's own beneath it either: the same default shows.
+    return { provenance, badge: { kind: "none" }, beneath: provenance };
+  };
+}
+
+/**
  * Gap: the section's own gap field, so a variable or a token works
  * as on any spacing field, named in plain words. A Grid can set rows and
  * columns apart, which writes `row-gap` and `column-gap`.
@@ -1339,6 +1386,7 @@ function GapFields({
   apartOffered: boolean;
 }): React.JSX.Element | null {
   const target = React.useContext(StyleTargetContext);
+  const tokenPrefix = React.useContext(TokenPrefixContext);
   const space = readSpace(reading.tiers, reading.editing);
   const setApart = space.rowGap !== undefined || space.columnGap !== undefined;
   const [apartAsked, setApartAsked] = React.useState(false);
@@ -1348,6 +1396,11 @@ function GapFields({
   const { editor, written } = spaceWriters(surroundings, reading, target);
   const drawn = properties.filter(property =>
     apart ? property.property !== "gap" : property.property === "gap"
+  );
+  const provenanceOf = withChildGap(
+    surroundings.provenanceOf,
+    findNode(surroundings.editor.document.nodes, surroundings.nodeId)?.type,
+    tokenPrefix
   );
   if (drawn.length === 0) return null;
   return (
@@ -1361,6 +1414,7 @@ function GapFields({
             namesSection={false}
             {...surroundings}
             editor={editor}
+            provenanceOf={provenanceOf}
           />
         ))}
         {apartOffered && !apart ? (

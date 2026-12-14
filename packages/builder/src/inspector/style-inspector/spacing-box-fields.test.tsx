@@ -1,0 +1,510 @@
+// @vitest-environment jsdom
+
+/**
+ * Padding and Margin in Style › Spacing: two linked rows, "Top & bottom" and
+ * "Sides", split by "Set each side" and linked again by "Link sides"; each
+ * row picking one of the site's named steps or "Custom…"; and what a row
+ * shows while nothing is set on it: the value in force, greyed, with where
+ * it comes from. The editor is the real one and the cascade the one the
+ * canvas compiles, from the core blocks.
+ */
+import {
+  BASE_BREAKPOINT,
+  clearBlocks,
+  defaultSiteTokens,
+  DOCUMENT_FORMAT_VERSION,
+  findNode,
+  registerBlocks,
+  type BlockDocument,
+  type BlockNode,
+  type NodeStyles,
+} from "@nextlyhq/blocks-engine";
+import { createBlockResolver, pageStyleTrace } from "@nextlyhq/blocks-react";
+import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
+import * as React from "react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+
+import { useEditorState, type EditorState } from "../../store/editor-state";
+import { CssNamesContext } from "../css-names-context";
+import { InspectorPanel } from "../inspector-panel";
+
+beforeAll(() => {
+  const element = window.Element.prototype as unknown as Record<
+    string,
+    unknown
+  >;
+  element.scrollIntoView = function scrollIntoView(): void {};
+  element.hasPointerCapture = () => false;
+  element.releasePointerCapture = () => {};
+  (window as unknown as Record<string, unknown>).ResizeObserver =
+    class ResizeObserver {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    };
+});
+
+beforeEach(() => registerBlocks(coreBlocks as never, { source: "core" }));
+afterEach(() => {
+  cleanup();
+  clearBlocks();
+  cssNamesShown = false;
+});
+
+/** Whether "Show CSS names" is on for the next mount; off, as by default. */
+let cssNamesShown = false;
+
+function nodeOf(
+  id: string,
+  type: string,
+  extra: Partial<BlockNode> = {}
+): BlockNode {
+  const block = coreBlocks.find(each => each.name === type);
+  if (block === undefined) throw new Error(`${type} is not a core block`);
+  return {
+    id,
+    type,
+    version: block.version,
+    props: { ...(block.defaultProps as object) },
+    slots: { children: [] },
+    ...extra,
+  } as BlockNode;
+}
+
+function pageOf(...nodes: BlockNode[]): BlockDocument {
+  return { formatVersion: DOCUMENT_FORMAT_VERSION, kind: "page", nodes };
+}
+
+/** Styles at the base state and breakpoint. */
+function at(values: Record<string, unknown>): NodeStyles {
+  return { base: { [BASE_BREAKPOINT]: values } } as NodeStyles;
+}
+
+let editorRef: EditorState | null = null;
+const editor = (): EditorState => editorRef!;
+
+const BLOCKS = createBlockResolver(coreBlocks as never);
+const TOKENS = { tokens: defaultSiteTokens() };
+
+/** The panel, over the cascade the canvas compiles for the page as it stands. */
+function Host({ page }: { page: BlockDocument }): React.JSX.Element {
+  const state = useEditorState({ initialDocument: page });
+  editorRef = state;
+  const cascade = React.useMemo(
+    () =>
+      pageStyleTrace({
+        document: state.document,
+        styleContext: {
+          breakpoints: {
+            viewport: [{ id: BASE_BREAKPOINT, label: "Desktop" }],
+            container: [],
+          },
+        },
+        site: undefined,
+        blocks: BLOCKS,
+      }),
+    [state.document]
+  );
+  const cssNames = React.useMemo(
+    () => ({ shown: cssNamesShown, set: () => {} }),
+    []
+  );
+  return (
+    <CssNamesContext.Provider value={cssNames}>
+      <InspectorPanel
+        editor={state}
+        breakpoint={BASE_BREAKPOINT}
+        cascade={cascade}
+        tokens={TOKENS}
+      />
+    </CssNamesContext.Provider>
+  );
+}
+
+/** The panel on a block's Style tab, with Spacing open. */
+function mount(page: BlockDocument, id = "s"): void {
+  render(<Host page={page} />);
+  act(() => editor().select(id));
+  fireEvent.mouseDown(screen.getByRole("tab", { name: /^Style/ }));
+  const spacing = screen.getByRole("button", { name: /^Spacing/ });
+  if (spacing.getAttribute("aria-expanded") !== "true")
+    fireEvent.click(spacing);
+}
+
+/** A property's rows, by its name: "Padding". */
+function group(name: string): HTMLElement {
+  return screen.getByRole("group", { name });
+}
+
+/** The names of a property's rows, in order. */
+function rowNames(name: string): string[] {
+  return [...group(name).querySelectorAll(".nx-spacing-row__label")].map(
+    each => each.textContent ?? ""
+  );
+}
+
+/** A row's picker, by the row's name: "Top & bottom". */
+function picker(groupName: string, row: string): HTMLElement {
+  const label = [
+    ...group(groupName).querySelectorAll(".nx-spacing-row__label"),
+  ].find(each => each.textContent === row);
+  const found =
+    label?.parentElement?.querySelector<HTMLElement>('[role="combobox"]');
+  if (found === null || found === undefined) {
+    throw new Error(`no ${row} row in ${groupName}`);
+  }
+  return found;
+}
+
+/** The row around a picker. */
+function rowOf(groupName: string, row: string): HTMLElement {
+  return picker(groupName, row).closest<HTMLElement>(".nx-spacing-row")!;
+}
+
+/** What a row's picker shows. */
+function shown(groupName: string, row: string): string {
+  return (
+    picker(groupName, row).querySelector(".nx-spacing-row__value")
+      ?.textContent ?? ""
+  );
+}
+
+/** Whether a row's picker shows its value greyed, as the value in force. */
+function inForce(groupName: string, row: string): boolean {
+  return (
+    picker(groupName, row)
+      .querySelector(".nx-spacing-row__value")
+      ?.hasAttribute("data-in-force") === true
+  );
+}
+
+/** Whether a row is marked as set on the block, with its dot. */
+function dotted(groupName: string, row: string): boolean {
+  return (
+    within(picker(groupName, row)).queryByRole("img", {
+      name: "Set on this block",
+    }) !== null
+  );
+}
+
+/** The options a row's list offers, by name. */
+function options(groupName: string, row: string): string[] {
+  fireEvent.click(picker(groupName, row));
+  const names = screen.getAllByRole("option").map(option => {
+    // The name, without the size said beside it.
+    const copy = option.cloneNode(true) as HTMLElement;
+    copy.querySelector(".nx-spacing-row__size")?.remove();
+    return copy.textContent?.trim() ?? "";
+  });
+  fireEvent.keyDown(document.activeElement ?? document.body, {
+    key: "Escape",
+  });
+  return names;
+}
+
+/** Choose an option from a row's list. */
+function choose(groupName: string, row: string, option: RegExp): void {
+  fireEvent.click(picker(groupName, row));
+  fireEvent.click(screen.getByRole("option", { name: option }));
+}
+
+/** What the block stores at base for a property. */
+function stored(property: string, id = "s"): unknown {
+  const node = findNode(editor().document.nodes, id);
+  const styles = node?.styles as
+    | Record<string, Record<string, Record<string, unknown>>>
+    | undefined;
+  return styles?.base?.[BASE_BREAKPOINT]?.[property];
+}
+
+const SECTION = () => pageOf(nodeOf("s", "core/section"));
+
+describe("Padding and Margin as rows", () => {
+  it("shows each as two linked rows, Top & bottom and Sides, with no box", () => {
+    mount(SECTION());
+    expect(rowNames("Padding")).toEqual(["Top & bottom", "Sides"]);
+    expect(rowNames("Margin")).toEqual(["Top & bottom", "Sides"]);
+    expect(document.querySelector(".nx-spacing-box")).toBeNull();
+    expect(document.querySelector(".nx-spacing-side")).toBeNull();
+  });
+
+  it("splits into Top, Right, Bottom and Left with Set each side, each with its value", () => {
+    mount(SECTION());
+    fireEvent.click(
+      within(group("Padding")).getByRole("button", { name: /Set each side/ })
+    );
+    expect(rowNames("Padding")).toEqual(["Top", "Right", "Bottom", "Left"]);
+    expect(shown("Padding", "Top")).toBe("Normal · site default");
+    expect(shown("Padding", "Right")).toBe("Normal · site default");
+    // Margin stays linked: the choice is the property's own.
+    expect(rowNames("Margin")).toEqual(["Top & bottom", "Sides"]);
+  });
+
+  it("links again with Link sides, keeping the top and left values", () => {
+    mount(
+      pageOf(
+        nodeOf("s", "core/section", {
+          styles: at({
+            padding: {
+              blockStart: "40px",
+              blockEnd: "8px",
+              inlineStart: "24px",
+              inlineEnd: "12px",
+            },
+          }),
+        })
+      )
+    );
+    expect(shown("Padding", "Top & bottom")).toBe("Mixed");
+    fireEvent.click(
+      within(group("Padding")).getByRole("button", { name: /Set each side/ })
+    );
+    expect(shown("Padding", "Right")).toBe("Custom · 12 px");
+    fireEvent.click(
+      within(group("Padding")).getByRole("button", { name: /Link sides/ })
+    );
+    expect(rowNames("Padding")).toEqual(["Top & bottom", "Sides"]);
+    expect(stored("padding")).toEqual({
+      blockStart: "40px",
+      blockEnd: "40px",
+      inlineStart: "24px",
+      inlineEnd: "24px",
+    });
+    expect(shown("Padding", "Top & bottom")).toBe("Custom · 40 px");
+    expect(shown("Padding", "Sides")).toBe("Custom · 24 px");
+    // One edit: one undo takes the linking back.
+    act(() => editor().undo());
+    expect(stored("padding")).toEqual({
+      blockStart: "40px",
+      blockEnd: "8px",
+      inlineStart: "24px",
+      inlineEnd: "12px",
+    });
+  });
+
+  it("opens linked again on the next block", () => {
+    mount(pageOf(nodeOf("s", "core/section"), nodeOf("t", "core/section")));
+    fireEvent.click(
+      within(group("Padding")).getByRole("button", { name: /Set each side/ })
+    );
+    act(() => editor().select("t"));
+    expect(rowNames("Padding")).toEqual(["Top & bottom", "Sides"]);
+  });
+});
+
+describe("a row's steps", () => {
+  it("offers a Section's None, Compact, Normal and Roomy, the site's other values after them, and Custom…", () => {
+    mount(SECTION());
+    const offered = options("Padding", "Top & bottom");
+    expect(offered.slice(0, 4)).toEqual(["None", "Compact", "Normal", "Roomy"]);
+    expect(offered.at(-1)).toBe("Custom…");
+    expect(offered).toContain("Card padding");
+    // Each of the Section's variables is offered once, as its step.
+    expect(offered).not.toContain("Section padding (top and bottom)");
+  });
+
+  it("writes a picked step to both sides of the row, as the site's variable", () => {
+    mount(SECTION());
+    choose("Padding", "Top & bottom", /^Roomy/);
+    expect(stored("padding")).toEqual({
+      blockStart: { $token: "space.section-y-roomy" },
+      blockEnd: { $token: "space.section-y-roomy" },
+    });
+    expect(shown("Padding", "Top & bottom")).toBe("Roomy");
+    expect(dotted("Padding", "Top & bottom")).toBe(true);
+    expect(inForce("Padding", "Top & bottom")).toBe(false);
+  });
+
+  it("says how a step grows with the screen, under the rows", () => {
+    mount(SECTION());
+    choose("Padding", "Top & bottom", /^Roomy/);
+    expect(group("Padding").textContent).toContain(
+      "Roomy grows with the screen: 72 px on phones to 120 px on desktop. Now"
+    );
+  });
+
+  it("offers a Box the site's spacing values, with no Section steps", () => {
+    mount(pageOf(nodeOf("s", "core/box")));
+    const offered = options("Padding", "Top & bottom");
+    expect(offered[0]).toBe("None");
+    expect(offered).not.toContain("Roomy");
+    expect(offered).toContain("Card padding");
+    expect(offered.at(-1)).toBe("Custom…");
+  });
+
+  it('reads a custom number as "Custom · 24 px", typed after Custom…', () => {
+    mount(SECTION());
+    choose("Padding", "Sides", /^Custom…/);
+    const input = within(rowOf("Padding", "Sides")).getByRole("textbox");
+    fireEvent.change(input, { target: { value: "24" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(stored("padding")).toEqual({
+      inlineStart: "24px",
+      inlineEnd: "24px",
+    });
+    expect(shown("Padding", "Sides")).toBe("Custom · 24 px");
+    expect(dotted("Padding", "Sides")).toBe(true);
+  });
+
+  it("shows units only for a custom value", () => {
+    mount(SECTION());
+    choose("Padding", "Top & bottom", /^Compact/);
+    expect(shown("Padding", "Top & bottom")).toBe("Compact");
+    expect(shown("Padding", "Sides")).toBe("Normal · site default");
+    for (const row of ["Top & bottom", "Sides"]) {
+      expect(shown("Padding", row)).not.toMatch(/px|rem/);
+    }
+  });
+});
+
+describe("a row with no value of its own", () => {
+  it("shows the value in force, greyed, with where it comes from, never a blank or a dash", () => {
+    mount(SECTION());
+    expect(shown("Padding", "Top & bottom")).toBe("Normal · site default");
+    expect(shown("Padding", "Sides")).toBe("Normal · site default");
+    expect(shown("Margin", "Top & bottom")).toBe("None · site default");
+    for (const name of ["Padding", "Margin"]) {
+      for (const row of ["Top & bottom", "Sides"]) {
+        expect(inForce(name, row)).toBe(true);
+        expect(dotted(name, row)).toBe(false);
+        expect(shown(name, row)).not.toMatch(/^\s*$|^–$/);
+      }
+    }
+    expect(group("Padding").textContent).not.toContain("var(");
+    // Nothing set, nothing to reset.
+    expect(
+      within(group("Padding")).queryByRole("button", { name: /^Reset/ })
+    ).toBeNull();
+  });
+
+  it("shows a Section's stored step as set on it, and Reset keeps the other row as it looks", () => {
+    mount(
+      pageOf(nodeOf("s", "core/section", { props: { paddingPreset: "roomy" } }))
+    );
+    expect(shown("Padding", "Top & bottom")).toBe("Roomy");
+    expect(dotted("Padding", "Top & bottom")).toBe(true);
+    fireEvent.click(
+      within(rowOf("Padding", "Top & bottom")).getByRole("button", {
+        name: "Reset Top & bottom padding",
+      })
+    );
+    const node = findNode(editor().document.nodes, "s");
+    expect(node?.props.paddingPreset).toBeUndefined();
+    expect(stored("padding")).toEqual({
+      inlineStart: { $token: "space.gutter-roomy" },
+      inlineEnd: { $token: "space.gutter-roomy" },
+    });
+    expect(shown("Padding", "Top & bottom")).toBe("Normal · site default");
+    expect(shown("Padding", "Sides")).toBe("Roomy");
+  });
+});
+
+describe("Reset beside a row", () => {
+  it("takes the row's value off both its sides in one edit, back to the site's value", () => {
+    mount(
+      pageOf(
+        nodeOf("s", "core/section", {
+          styles: at({
+            padding: {
+              blockStart: "40px",
+              blockEnd: "40px",
+              inlineStart: "24px",
+              inlineEnd: "24px",
+            },
+          }),
+        })
+      )
+    );
+    const reset = within(rowOf("Padding", "Top & bottom")).getByRole("button", {
+      name: "Reset Top & bottom padding",
+    });
+    fireEvent.click(reset);
+    expect(stored("padding")).toEqual({
+      inlineStart: "24px",
+      inlineEnd: "24px",
+    });
+    expect(shown("Padding", "Top & bottom")).toBe("Normal · site default");
+    act(() => editor().undo());
+    expect(shown("Padding", "Top & bottom")).toBe("Custom · 40 px");
+  });
+});
+
+describe("CSS names on the rows", () => {
+  it("are not shown while Show CSS names is off", () => {
+    mount(SECTION());
+    expect(group("Padding").textContent).not.toMatch(/padding-(block|inline)/);
+  });
+
+  it("are shown under each row while Show CSS names is on", () => {
+    cssNamesShown = true;
+    mount(SECTION());
+    expect(
+      rowOf("Padding", "Top & bottom").querySelector(".nx-css-names")
+        ?.textContent
+    ).toBe("padding-block-start, padding-block-end");
+  });
+});
+
+describe("the gap's value in force", () => {
+  /** A Box's Layout open, its Gap field's row. */
+  function gapRow(styles?: NodeStyles): HTMLElement {
+    render(
+      <Host
+        page={pageOf(
+          nodeOf("s", "core/box", styles === undefined ? {} : { styles })
+        )}
+      />
+    );
+    act(() => editor().select("s"));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /^Style/ }));
+    const layout = screen.getByRole("button", { name: /^Layout/ });
+    if (layout.getAttribute("aria-expanded") !== "true")
+      fireEvent.click(layout);
+    const label = [
+      ...document.querySelectorAll(".nx-style-inspector__field-label-text"),
+    ].find(each => each.textContent === "Gap");
+    const row = label?.closest<HTMLElement>(".nx-inspector__field");
+    if (row === null || row === undefined) throw new Error("no Gap");
+    return row;
+  }
+
+  /** What the gap's empty box shows of the value in force. */
+  function hint(row: HTMLElement): string {
+    return row.querySelector("input")?.getAttribute("placeholder") ?? "";
+  }
+
+  it("shows the space between blocks in normal block flow, greyed, with where it comes from", () => {
+    const row = gapRow();
+    expect(hint(row)).toBe("16 → 20 px");
+    const tag = row.querySelector("[data-source-tag]");
+    expect(tag?.textContent).toBe("Default gap · site");
+    expect(tag?.getAttribute("aria-label")).toBe(
+      "Comes from this block's defaults, as the Default gap variable"
+    );
+    expect(row.textContent).not.toContain("clamp(");
+  });
+
+  it("shows the same once the blocks are laid out flex", () => {
+    const row = gapRow(at({ display: "flex", flexDirection: "column" }));
+    expect(hint(row)).toBe("16 → 20 px");
+    expect(row.querySelector("[data-source-tag]")?.textContent).toBe(
+      "Default gap · site"
+    );
+  });
+
+  it("shows a gap set on the block as its own, with no source", () => {
+    const row = gapRow(
+      at({ display: "flex", flexDirection: "column", gap: "12px" })
+    );
+    expect(row.querySelector("input")?.value).toBe("12");
+    expect(row.querySelector("[data-source-tag]")).toBeNull();
+  });
+});
