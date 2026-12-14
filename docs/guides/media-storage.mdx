@@ -1,9 +1,9 @@
 ---
 title: Media & Storage
-description: Configure storage adapters (local disk, S3, Vercel Blob, Uploadthing), and how uploaded images, their thumbnails and their focus points are stored.
+description: Configure storage adapters (local disk, S3, Vercel Blob), and how uploaded images, their thumbnails and their focus points are stored.
 ---
 
-Nextly's media system is plugin-based. The default is local disk storage -- zero configuration, files written to `./.nextly/uploads/` and served at `/uploads/...` by Nextly's uploads route in your app. For production deployments where the filesystem isn't durable (Vercel, container runtimes without a volume), opt into S3, Vercel Blob, or Uploadthing.
+Nextly's media system is plugin-based. The default is local disk storage -- zero configuration, files written to `./.nextly/uploads/` and served at `/uploads/...` by Nextly's uploads route in your app. For production deployments where the filesystem isn't durable (Vercel, container runtimes without a volume), opt into S3 or Vercel Blob.
 
 ## Storage adapters at a glance
 
@@ -12,7 +12,6 @@ Nextly's media system is plugin-based. The default is local disk storage -- zero
 | Built-in (local disk)            | Local filesystem under `./.nextly/uploads/`                         | Development, single-server self-host with a persistent disk |
 | `@nextlyhq/storage-s3`           | Amazon S3 and S3-compatible services (Cloudflare R2, DigitalOcean Spaces, Supabase Storage, self-hosted servers) | Most production deployments          |
 | `@nextlyhq/storage-vercel-blob`  | Vercel Blob                                                         | Vercel deployments                    |
-| `@nextlyhq/storage-uploadthing`  | Uploadthing                                                         | Uploadthing users                     |
 
 Storage adapters are plugins added to the `storage` array in `defineConfig()`. Each plugin declares which collections it handles, and the `MediaStorage` manager routes uploads accordingly:
 
@@ -47,7 +46,7 @@ An upload's URL works the moment the upload finishes, under `next dev` and `next
 
 The route:
 
-- serves only from the local adapter's folder, and only below its `baseUrl`. It answers 404 for a path that leaves the folder, for a link inside it that points outside, and for a name starting with `.`. With S3, Vercel Blob or UploadThing holding media it answers 404 for everything, and their URLs don't change.
+- serves only from the local adapter's folder, and only below its `baseUrl`. It answers 404 for a path that leaves the folder, for a link inside it that points outside, and for a name starting with `.`. With S3 or Vercel Blob holding media it answers 404 for everything, and their URLs don't change.
 - serves a file to whoever may read the collection it belongs to (the media library's files as `/api/media/<id>/raw` does). That collection is one routed to the local storage holding the address, narrowed by the longest `prefix` the file's path starts with. When more than one is still possible, the reader must be able to read every one:
   - while visitors may read it (the Public role holds `read-media` by default), to anyone, with the caching below;
   - otherwise to a caller whose credential may read it, such as an API key (`Authorization: Bearer ...`), with `Cache-Control: private, no-store`, so no shared cache or CDN ever keeps a file visitors may not read;
@@ -147,8 +146,7 @@ Detection cascade (first match wins):
 
 1. `BLOB_READ_WRITE_TOKEN` set -> **Vercel Blob**.
 2. `S3_BUCKET` (+ `S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`) set -> **S3** (also covers S3-compatible services: Cloudflare R2, DigitalOcean Spaces, Supabase Storage and self-hosted servers).
-3. `UPLOADTHING_TOKEN` set -> **Uploadthing**.
-4. None of the above -> **Local disk** (`./.nextly/uploads/`).
+3. None of the above -> **Local disk** (`./.nextly/uploads/`).
 
 If an env var is set but the matching adapter package isn't installed, Nextly logs a warning and falls back to the next cascade tier.
 
@@ -334,50 +332,6 @@ If `token` is omitted, the adapter uses `storeId` with the short-lived identity 
 
 A Blob store is public or private from the day it is created, and this store is public. Collections of private files go in a second, private store (`access: "private"`): see [Private Files](/docs/guides/private-files#vercel-blob).
 
-## Uploadthing adapter
-
-Install:
-
-<Tabs items={["pnpm", "npm", "yarn", "bun"]}>
-<Tab value="pnpm">
-```bash
-pnpm add @nextlyhq/storage-uploadthing
-```
-</Tab>
-<Tab value="npm">
-```bash
-npm install @nextlyhq/storage-uploadthing
-```
-</Tab>
-<Tab value="yarn">
-```bash
-yarn add @nextlyhq/storage-uploadthing
-```
-</Tab>
-<Tab value="bun">
-```bash
-bun add @nextlyhq/storage-uploadthing
-```
-</Tab>
-</Tabs>
-
-```typescript
-// nextly.config.ts
-import { defineConfig } from "nextly/config";
-import { uploadthingStorage } from "@nextlyhq/storage-uploadthing";
-
-export default defineConfig({
-  storage: [
-    uploadthingStorage({
-      token: process.env.UPLOADTHING_TOKEN,
-      collections: { media: true },
-    }),
-  ],
-});
-```
-
-Files are served via Uploadthing's CDN (`utfs.io`).
-
 ## Per-collection routing and overrides
 
 Each plugin's `collections` map controls which collection slugs it handles. Pass `true` to enable with defaults, or an object to customise per-collection behaviour:
@@ -466,7 +420,6 @@ back to it, downloads none of the thumbnails it already showed.
   whole header, so it can't mark them `immutable`. Chrome doesn't ask again for
   a fresh image on a normal reload, but Firefox still sends a conditional
   request for each one (answered `304`).
-- **UploadThing** sets its own headers, and Nextly leaves them as they are.
 
 If a CDN in front of your storage, or in front of `/uploads/`, sets its own
 `Cache-Control`, have it pass on the header the storage sends, or set
@@ -548,8 +501,8 @@ by `GET /api/media/:id`.
 ```
 
 Each URL is as your storage adapter wrote it: on local disk a path on the
-adapter's own base (`/uploads/...` by default), and on S3, Vercel Blob or
-UploadThing an absolute URL. See [Media URLs](#media-urls) for how they are formed,
+adapter's own base (`/uploads/...` by default), and on S3 or Vercel Blob an
+absolute URL. See [Media URLs](#media-urls) for how they are formed,
 and how to get an absolute one.
 
 - **For a page, use `url` with `next/image`.** It resizes the original on request
@@ -662,7 +615,6 @@ answers, with the new picture, and is checked again rather than kept.
 | Local disk        | Yes                                                        |
 | S3 and compatible | Yes                                                        |
 | Vercel Blob       | Yes, for files in the store its token writes to            |
-| Uploadthing       | No: it chooses every file's key, so the original is served |
 
 When a copy cannot be made at the moment it is asked for (an original too large
 to resize or to read, an animated WebP or PNG, which is sent whole rather than
@@ -713,7 +665,7 @@ Once no item holds sizes, `nextly media remove-sizes --apply --drop` drops the `
 Back up the database and the media storage first, then run again with --apply.
 ```
 
-The command removes files only from the media storage configured now. An item whose sizes were uploaded to another storage, bucket or host, before you moved media, is listed as `leave its stored sizes as they are`, with where its files are. A size recorded under a URL relative to your site was written by local disk, so with S3, Vercel Blob or UploadThing configured it is listed the same way. Run the command for those items with the storage they were uploaded to configured; until then they keep their `sizes`, and the drop waits for them.
+The command removes files only from the media storage configured now. An item whose sizes were uploaded to another storage, bucket or host, before you moved media, is listed as `leave its stored sizes as they are`, with where its files are. A size recorded under a URL relative to your site was written by local disk, so with S3 or Vercel Blob configured it is listed the same way. Run the command for those items with the storage they were uploaded to configured; until then they keep their `sizes`, and the drop waits for them.
 
 A size recorded by its path alone, with no URL, shows no storage at all: a Replace may since have stored the item's original elsewhere. The command never deletes such a file. It lists the item as `leave its stored sizes as they are`, naming the path, and exits non-zero. Clean these up by hand: delete the file at that path from the storage it was uploaded to, then clear that item's sizes (`UPDATE media SET sizes = NULL WHERE id = '<the item's id>'`). The drop waits until you have.
 
@@ -736,7 +688,7 @@ cp -R .nextly/uploads uploads-before-sizes                # local disk (and publ
 aws s3 sync s3://your-bucket ./bucket-before-sizes        # S3 and S3-compatible services
 ```
 
-On Vercel Blob or UploadThing, download the files from the provider's dashboard or API. Only the size files are deleted, so a copy of those is enough; the dry run lists them.
+On Vercel Blob, download the files from the provider's dashboard or API. Only the size files are deleted, so a copy of those is enough; the dry run lists them.
 
 ### 4. Remove the size files
 
@@ -762,7 +714,7 @@ Once no item names a size file, this drops `image_sizes` and then `media.sizes`.
 
 ### Restoring
 
-To undo the removal, restore both backups from step 3 together: the database dump (`psql "$DATABASE_URL" < nextly-before-sizes.sql`, `mysql --host=your-host --port=3306 --user=your-user --password your-database < nextly-before-sizes.sql`, or the copied SQLite file, with the app stopped), and the storage copy (`cp -R uploads-before-sizes/. .nextly/uploads/`, or `aws s3 sync ./bucket-before-sizes s3://your-bucket`, or upload the files again to Vercel Blob or UploadThing under the same paths). Restoring one without the other leaves records and files that disagree.
+To undo the removal, restore both backups from step 3 together: the database dump (`psql "$DATABASE_URL" < nextly-before-sizes.sql`, `mysql --host=your-host --port=3306 --user=your-user --password your-database < nextly-before-sizes.sql`, or the copied SQLite file, with the app stopped), and the storage copy (`cp -R uploads-before-sizes/. .nextly/uploads/`, or `aws s3 sync ./bucket-before-sizes s3://your-bucket`, or upload the files again to Vercel Blob under the same paths). Restoring one without the other leaves records and files that disagree.
 
 ## Focus point
 
@@ -829,7 +781,7 @@ A media URL is where the storage adapter that holds the file serves it.
   });
   ```
 
-- **S3, Vercel Blob and UploadThing** return absolute URLs on their own hosts,
+- **S3 and Vercel Blob** return absolute URLs on their own hosts,
   unchanged.
 
 A URL is never rewritten onto `NEXT_PUBLIC_APP_URL` when it is read, so a project
@@ -842,7 +794,7 @@ whose `.env` still says `http://localhost:3000` shows its images on any other po
 - **Fonts** are served to anyone, with no sign-in, once their bytes check out as a font.
 - **Every other type** is served to whoever may read the item, as a resized copy is. On the public route that means a visitor gets it while the Public role may read media (`read-media`), which a new site's Public role can. A caller who may not read it gets `404`, the same answer as an item that doesn't exist.
 - **The headers are the uploads route's:** the file's type, `X-Content-Type-Options: nosniff`, and on an SVG the policy that stops it running script or loading anything when opened directly. An SVG is shown, not downloaded.
-- **Local disk** streams the file and answers `Range` requests. **S3, Vercel Blob and UploadThing** have an SVG read through your site, so it gets the same headers. Every other type is redirected to the file's own URL on the storage host.
+- **Local disk** streams the file and answers `Range` requests. **S3 and Vercel Blob** have an SVG read through your site, so it gets the same headers. Every other type is redirected to the file's own URL on the storage host.
 - **Caching:** the answer is revalidated on each use (`no-cache`, with an `ETag`), since the address outlives a replaced file. An address that adds the file's current version, `?v=<version>` as a resized copy's address carries it, is kept for a year. Fonts are cached the same way, and a published Page Builder page loads each font at its versioned address. `mediaRawAddress({ id, filename })` from `nextly/runtime` builds that address for your own pages, from the item as you read it, so it changes when the file is replaced.
 
 ### An absolute URL, for somewhere outside your app
@@ -877,7 +829,6 @@ layout's `metadataBase`, which the starter templates set from your site's URL.
 |-------------------------|--------------------|
 | `BLOB_READ_WRITE_TOKEN` | Vercel Blob       |
 | `S3_BUCKET`             | S3 adapter        |
-| `UPLOADTHING_TOKEN`     | Uploadthing       |
 | (none of the above)     | Local disk         |
 
 ### S3 and S3-compatible services
@@ -898,17 +849,11 @@ layout's `metadataBase`, which the starter templates set from your site's URL.
 |---------------------------|-----------------------------------|
 | `BLOB_READ_WRITE_TOKEN`   | Vercel Blob read-write token.     |
 
-### Uploadthing
-
-| Variable             | Description                       |
-|----------------------|-----------------------------------|
-| `UPLOADTHING_TOKEN`  | Uploadthing v7+ API token.        |
-
 ## Deleting media, and thumbnails left behind
 
 Deleting a media item, singly or in bulk, removes every file stored for it: the original, the thumbnail made at upload, and any resized copy an earlier release stored for it. A file the storage refuses to remove is logged with its path and the item, so it can be found.
 
-Earlier releases left the thumbnail behind when an item was deleted. On local disk that file stays in the uploads folder, and on a public S3 bucket or Vercel Blob store it stays publicly reachable. UploadThing was not affected: there the delete found the thumbnail by its key. To find those thumbnails, run:
+Earlier releases left the thumbnail behind when an item was deleted. On local disk that file stays in the uploads folder, and on a public S3 bucket or Vercel Blob store it stays publicly reachable. To find those thumbnails, run:
 
 ```bash
 npx nextly media orphans
@@ -922,7 +867,7 @@ Run it from the project's own directory to remove files: with `--cwd` naming ano
 
 What it looks at:
 
-- Only files where media uploads put a thumbnail, in the form they give it: under the media collection's `prefix`, if you set one. Another collection's folder is never touched. On UploadThing, which keeps no folders, a thumbnail is known only by the name it was uploaded under, which anything else uploading to the same app can give a file too. So there the command lists what it finds, by file key and uploaded name, as files nothing shows are media's, and removes none of it, even with `--apply`: remove the ones that are media's from the UploadThing dashboard.
+- Only files where media uploads put a thumbnail, in the form they give it: under the media collection's `prefix`, if you set one. Another collection's folder is never touched.
 - Only thumbnails stored more than an hour ago. A newer one may belong to an upload still in progress. If, before upgrading, you deleted an item uploaded less than an hour before you run the command, run it again an hour later.
 - Only the storage the media collection uses now. If you moved to another adapter, bucket or folder, point the media storage at the old one and run it there to clean that up.
 
@@ -943,10 +888,20 @@ A common pattern is to switch automatically based on env vars:
 
 `getStorageFromEnv()` makes this a one-liner in `nextly.config.ts`.
 
+### Moving from UploadThing
+
+`@nextlyhq/storage-uploadthing` is no longer maintained and has been removed. The `uploadthing` library it was built on has had no release since August 2025 and pins versions of `effect` and `@effect/platform` that have published security advisories, so a site using it inherits them. Move to the [S3 adapter](#s3-adapter), which also covers S3-compatible services such as [Cloudflare R2](#cloudflare-r2), or to the [Vercel Blob adapter](#vercel-blob-adapter).
+
+1. Install the new adapter and remove the old one, for example `pnpm add @nextlyhq/storage-s3` and `pnpm remove @nextlyhq/storage-uploadthing`.
+2. In `nextly.config.ts`, replace `uploadthingStorage({ ... })` in the `storage` array with `s3Storage({ ... })` or `vercelBlobStorage({ ... })`, keeping the same `collections`.
+3. If you use `getStorageFromEnv()`, it no longer reads `UPLOADTHING_TOKEN`, and with nothing else set it falls back to local disk, which a serverless host does not keep. Set `S3_BUCKET` and its variables, or `BLOB_READ_WRITE_TOKEN`, before you deploy. Then remove `UPLOADTHING_TOKEN`.
+
+Files already stored in UploadThing stay there, and Nextly does not move them. Items uploaded before the switch keep their UploadThing URLs, which work for as long as the files stay in your UploadThing app, so keep the app until those files are moved. Nextly no longer reaches those files through its storage: deleting such an item removes it from Nextly but leaves its files in UploadThing, to remove from the UploadThing dashboard. To move them, copy the files to the new storage and rewrite their URLs in the `media` table, as above.
+
 ## Limits
 
 - **Image processing needs `sharp` in your app.** `sharp` is an optional peer dependency of `nextly`, so Nextly does not install it: add it to your app's dependencies (`npm install sharp`) rather than relying on another package to bring it. Without it, uploads are still stored, but images get no thumbnail and no width or height.
-- **Four places to store files.** The built-in local disk, or one of three adapter packages: `@nextlyhq/storage-s3` for S3 and S3-compatible services, `@nextlyhq/storage-vercel-blob` and `@nextlyhq/storage-uploadthing`.
+- **Three places to store files.** The built-in local disk, or one of two adapter packages: `@nextlyhq/storage-s3` for S3 and S3-compatible services, and `@nextlyhq/storage-vercel-blob`.
 - **Local disk is for one long-lived server.** Files written to `./.nextly/uploads/` do not survive a restart on a serverless or ephemeral host.
 - **Switching adapters moves nothing.** Existing files and their stored URLs stay where they were; see [Migrating between adapters](#migrating-between-adapters).
 
