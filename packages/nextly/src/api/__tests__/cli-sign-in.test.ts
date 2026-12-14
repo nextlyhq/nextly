@@ -166,6 +166,19 @@ async function json(response: Response) {
   };
 }
 
+/**
+ * The pass an agent-pass answer issued: a stored credential is made, so it
+ * comes in the mutation envelope, `{ message, item }`, and nothing beside it.
+ */
+async function issuedPass(response: Response) {
+  const body = await json(response);
+  expect(body).toEqual({
+    message: expect.any(String),
+    item: expect.any(Object),
+  });
+  return body.item as Record<string, unknown>;
+}
+
 async function startBrowser(headers: Record<string, string> = {}) {
   const response = await call(
     "startBrowserSignIn",
@@ -876,7 +889,7 @@ describe("an agent pass made from the command line's sign-in", () => {
     });
     expect(response.status).toBe(201);
     expect(response.headers.get("cache-control")).toBe("no-store");
-    const issued = await json(response);
+    const issued = await issuedPass(response);
     expect(issued).toMatchObject({
       kind: "agent-pass",
       agentName: "Claude Code",
@@ -901,7 +914,7 @@ describe("an agent pass made from the command line's sign-in", () => {
 
   it('names an agent that gave no name "an agent", and keeps the sign-in\'s machine when none is given', async () => {
     const signedIn = await signedInThroughTheBrowser("user-1");
-    const issued = await json(
+    const issued = await issuedPass(
       await askForPass(signedIn.accessToken, { agentName: "   " })
     );
     expect(issued.agentName).toBe("an agent");
@@ -950,7 +963,7 @@ describe("an agent pass made from the command line's sign-in", () => {
 
   it("is refused to a pass, to no token, and to a token that is not one", async () => {
     const signedIn = await signedInThroughTheBrowser("user-1");
-    const pass = await json(await askForPass(signedIn.accessToken));
+    const pass = await issuedPass(await askForPass(signedIn.accessToken));
     const fromPass = await askForPass(String(pass.accessToken));
     expect(fromPass.status).toBe(403);
     expect((await askForPass(undefined)).status).toBe(401);

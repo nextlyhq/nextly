@@ -69,6 +69,7 @@ import {
   respondData,
   respondDoc,
   respondList,
+  respondMutation,
 } from "./response-shapes";
 import { withErrorHandler } from "./with-error-handler";
 
@@ -667,7 +668,11 @@ export function createCliSignInHandlers(
         logContext: { reason: `agent-pass-${issued.reason}` },
       });
     }
-    return respondData(
+    // A pass is a stored credential this call makes, so it answers in the
+    // mutation envelope, `{ message, item }`; the sign-in exchanges above
+    // answer bare, as the device sign-in protocol they follow does.
+    return respondMutation(
+      "Agent pass issued.",
       {
         kind: "agent-pass",
         credentialId: issued.credentialId,

@@ -231,7 +231,9 @@ for (const dialect of getConfiguredTestDialects()) {
       if (answer.status !== 201) {
         throw new Error(`pass refused: ${JSON.stringify(answer.body)}`);
       }
-      return answer.body as { credentialId: string; accessToken: string };
+      return (
+        answer.body as { item: { credentialId: string; accessToken: string } }
+      ).item;
     }
 
     /** Call the command door with `token`. */
@@ -385,16 +387,24 @@ for (const dialect of getConfiguredTestDialects()) {
         machine: "build-box",
       });
       expect(answer.status).toBe(201);
-      expect(answer.body).toMatchObject({
-        kind: "agent-pass",
-        agentName: "Claude Code",
-        machine: "build-box",
+      // A stored credential made: the mutation envelope, `{ message, item }`.
+      expect(answer.body).toEqual({
+        message: expect.any(String),
+        item: expect.objectContaining({
+          kind: "agent-pass",
+          agentName: "Claude Code",
+          machine: "build-box",
+        }),
       });
-      const issued = answer.body as {
-        credentialId: string;
-        accessToken: string;
-        expiresAt: string;
-      };
+      const issued = (
+        answer.body as {
+          item: {
+            credentialId: string;
+            accessToken: string;
+            expiresAt: string;
+          };
+        }
+      ).item;
 
       const row = await storedCredential(issued.credentialId);
       expect(row).toMatchObject({
