@@ -123,10 +123,11 @@ function railButton(page: Page, name: string) {
     .getByRole("button", { name, exact: true });
 }
 
-const MENU = { name: "Header & footer" } as const;
+/** The page's Header row, the first of its two rows. */
+const MENU = { name: "Header", exact: true } as const;
 
 /**
- * Whether `place` ever shows the menu while it is watched. Each place draws
+ * Whether `place` ever shows the Header row while it is watched. Each place draws
  * its menu only once its own reads answer (the page's form, a lazy tab), so
  * a single look on opening would pass on a site that does show it; this
  * watches for a while instead. The control run, on a Page Builder site,
