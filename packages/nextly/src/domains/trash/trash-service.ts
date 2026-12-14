@@ -91,14 +91,24 @@ export interface TrashListQuery {
   collection?: string;
   /** 1 to 100; 25 when left out. */
   limit?: number;
-  /** From 1; 1 when left out. Not read where `after` is given. */
-  page?: number;
   /**
-   * The cursor a page before gave as its `next`: this page starts after the
-   * record that page ended on, so a record trashed or removed between the two
-   * pages neither repeats one nor skips one.
+   * The `nextBefore` the page before answered: this page holds the records
+   * trashed before the one that page ended on, so a record trashed or removed
+   * between the two pages neither repeats one nor skips one.
    */
-  after?: string;
+  before?: string;
+}
+
+/** A page of the trash, as the service reads it. */
+export interface TrashListPage {
+  items: TrashListItem[];
+  /** Every record the caller may see under the query, whichever page this is. */
+  total: number;
+  limit: number;
+  /** Whether the query named a `before`: this is not the first page. */
+  continued: boolean;
+  /** The `before` that reads the next page; absent on the last. */
+  nextBefore?: string;
 }
 
 /** A cursor as `trashCursorOf` writes it: the record's trash time and id. */
@@ -106,7 +116,7 @@ const TrashCursor = z.tuple([z.string().datetime(), z.string().min(1)]);
 
 /**
  * The cursor naming where a page that ended on `item` stops: opaque to its
- * caller, who hands it back as `after`. It carries the record's place in the
+ * caller, who hands it back as `before`. It carries the record's place in the
  * list's order, not a count, so it stays right as the trash changes.
  */
 function trashCursorOf(item: Pick<TrashListItem, "trashedAt" | "id">): string {
@@ -117,7 +127,7 @@ function trashCursorOf(item: Pick<TrashListItem, "trashedAt" | "id">): string {
 
 /**
  * The place `cursor` names, parsed rather than trusted; one this list did
- * not write is refused naming `after`.
+ * not write is refused naming `before`.
  */
 function positionOfCursor(cursor: string): TrashPosition {
   let decoded: unknown;
@@ -131,10 +141,10 @@ function positionOfCursor(cursor: string): TrashPosition {
     throw NextlyError.validation({
       errors: [
         {
-          path: "after",
+          path: "before",
           code: "invalid",
           message:
-            "`after` takes the cursor a page of the trash gave for its next page.",
+            "`before` takes the `nextBefore` a page of the trash answered.",
         },
       ],
     });
@@ -267,18 +277,14 @@ async function keptByCollectionNow(record: TrashRecord): Promise<boolean> {
   return now !== null && now.id === kept;
 }
 
-/** A page of the trash the caller may see, newest first. */
+/**
+ * A page of the trash the caller may see, newest first, walked by cursor:
+ * from the newest, or from the record before the one `before` names.
+ */
 export async function listTrashFor(
   caller: TrashCaller,
   query: TrashListQuery = {}
-): Promise<{
-  items: TrashListItem[];
-  total: number;
-  page: number;
-  limit: number;
-  /** The cursor of the next page, to hand back as `after`; null on the last. */
-  next: string | null;
-}> {
+): Promise<TrashListPage> {
   await requireTrash();
   const limit = Math.min(
     Math.max(Math.trunc(query.limit ?? DEFAULT_PAGE_SIZE), 1),
@@ -287,25 +293,25 @@ export async function listTrashFor(
   // Read before anything else: a cursor this list did not write is refused
   // whoever asks.
   const after =
-    query.after === undefined ? undefined : positionOfCursor(query.after);
-  const page =
-    after === undefined ? Math.max(Math.trunc(query.page ?? 1), 1) : 1;
+    query.before === undefined ? undefined : positionOfCursor(query.before);
   const collections = await visibleCollections(caller, query.collection);
   // One record past the page, read to know whether another page follows.
   const { items: read, total } = await listTrash(
     adapter(),
     await ofCollectionsNow(caller, collections),
-    {
-      limit: limit + 1,
-      offset: after === undefined ? (page - 1) * limit : 0,
-      ...(after === undefined ? {} : { after }),
-    }
+    { limit: limit + 1, offset: 0, ...(after === undefined ? {} : { after }) }
   );
   const items = read.slice(0, limit);
   const last = items.at(-1);
-  const next =
-    read.length > limit && last !== undefined ? trashCursorOf(last) : null;
-  return { items, total, page, limit, next };
+  return {
+    items,
+    total,
+    limit,
+    continued: after !== undefined,
+    ...(read.length > limit && last !== undefined
+      ? { nextBefore: trashCursorOf(last) }
+      : {}),
+  };
 }
 
 /** The collection `slug` as a restore reads it now; undefined where gone. */

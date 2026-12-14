@@ -87,9 +87,11 @@ A restore names its record by exactly one of `id` and `trashId`.
 
 | Route | Body | Answer |
 |---|---|---|
-| `GET /api/trash` | `?collection=&limit=&page=` | the trashed entries |
+| `GET /api/trash` | `?collection=&limit=&before=` | the trashed entries, newest first |
 | `POST /api/trash/restore` | `{ id, collection? }` or `{ trashId }` | `{ message, item }` |
 | `POST /api/trash/empty` | `{ collection?, ids? }` | `{ message, item: { removed } }` |
+
+The list is walked by cursor. When there is a next page, `meta.nextBefore` is the `before` that reads it; `nextly.trash.list({ before })` takes it the same way.
 
 A restore that meets a taken value answers **200** with `item: { restored: false, conflicts }`, not an error.
 

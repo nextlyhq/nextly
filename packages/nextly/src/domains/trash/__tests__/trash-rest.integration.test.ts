@@ -167,6 +167,49 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(after.body.items).toEqual([]);
   });
 
+  it("REST walks the trash by cursor: two pages by `before` are the whole list, `meta.nextBefore` on the first alone", async () => {
+    const t = await boot(dialect);
+    for (const title of ["One", "Two", "Three"]) {
+      const made = await t.nextly.create({
+        collection: POSTS,
+        data: { title },
+      });
+      await t.nextly.delete({ collection: POSTS, id: String(made.item.id) });
+    }
+    const idsOf = (body: Record<string, unknown>) =>
+      (body.items as { itemId: string }[]).map(item => item.itemId);
+
+    const whole = await rest("GET", ["trash"], {
+      query: `?collection=${POSTS}`,
+    });
+    expect(idsOf(whole.body)).toHaveLength(3);
+    expect(whole.body.meta).not.toHaveProperty("nextBefore");
+
+    const first = await rest("GET", ["trash"], {
+      query: `?collection=${POSTS}&limit=2`,
+    });
+    const meta = first.body.meta as { nextBefore?: string; hasNext: boolean };
+    expect(idsOf(first.body)).toHaveLength(2);
+    expect(meta.hasNext).toBe(true);
+    expect(typeof meta.nextBefore).toBe("string");
+
+    const second = await rest("GET", ["trash"], {
+      query: `?collection=${POSTS}&limit=2&before=${encodeURIComponent(String(meta.nextBefore))}`,
+    });
+    expect(second.body.meta).not.toHaveProperty("nextBefore");
+    expect(second.body.meta).toMatchObject({ hasNext: false, hasPrev: true });
+    // Neither repeated nor skipped, in the list's own order.
+    expect([...idsOf(first.body), ...idsOf(second.body)]).toEqual(
+      idsOf(whole.body)
+    );
+
+    // A cursor the list did not write is refused, naming `before`.
+    const forged = await rest("GET", ["trash"], {
+      query: `?collection=${POSTS}&before=not-a-cursor`,
+    });
+    expect(forged.status).toBe(400);
+  });
+
   it("a REST restore that meets a taken value says to free it, then restore again", async () => {
     const t = await boot(dialect);
     const made = await t.nextly.create({

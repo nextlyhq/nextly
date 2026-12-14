@@ -336,7 +336,10 @@ export async function runTrashListCommand(
         ? {}
         : { collection: options.collection }),
       limit: wholeNumber("limit", options.limit, 20),
-      ...(options.after === undefined ? {} : { after: options.after }),
+      // The command line's own `--after <cursor>`, as every list's next-page
+      // line names it, is the trash's `before`: the list is newest first, so
+      // the next page holds the entries trashed before the last one shown.
+      ...(options.after === undefined ? {} : { before: options.after }),
     });
     if (page.items.length === 0 && options.after === undefined) {
       logger.info("The trash is empty.");
@@ -363,10 +366,11 @@ export async function runTrashListCommand(
     // How many of how many, and the command for the next page where there
     // is one, as every list from the operation list ends.
     const shown = `${page.items.length} of ${page.meta.total}.`;
+    const next = page.meta.nextBefore;
     logger.info(
-      page.next === null
+      next === undefined
         ? `${shown} Bring one back with \`nextly trash restore <id>\`.`
-        : `${shown} Next page: \`${nextPageLine(options, page.next)}\``
+        : `${shown} Next page: \`${nextPageLine(options, next)}\``
     );
   });
 }

@@ -46,18 +46,11 @@ export type TrashListArgs = DirectAPIConfig & {
   collection?: string;
   /** 1 to 100; 25 when left out. */
   limit?: number;
-  /** From 1. Not read where `after` is given. */
-  page?: number;
-  /** The `next` cursor of the page before: this page starts after it. */
-  after?: string;
-};
-
-/**
- * A page of the trash: the list's own `{ items, meta }`, and the cursor of
- * the next page, to pass back as `after`, or null on the last page.
- */
-export type TrashListResult = ListResult<TrashListItem> & {
-  next: string | null;
+  /**
+   * The `meta.nextBefore` the page before answered: this page holds the
+   * entries trashed before the last one it showed.
+   */
+  before?: string;
 };
 
 /** What `trash.restore` takes: the entry by its own id, or its trash record's. */
@@ -98,8 +91,12 @@ export type TrashEmptyArgs = DirectAPIConfig & {
 
 /** @experimental */
 export interface TrashNamespace {
-  /** A page of the deleted entries the caller may see, newest first. */
-  list(args?: TrashListArgs): Promise<TrashListResult>;
+  /**
+   * A page of the deleted entries the caller may see, newest first, walked by
+   * cursor: `meta.nextBefore`, where there is a next page, is the `before`
+   * that reads it.
+   */
+  list(args?: TrashListArgs): Promise<ListResult<TrashListItem>>;
   /**
    * Bring a deleted entry back as it was, as a draft where it had been
    * published. Where a unique value it held is taken, nothing is written and
@@ -152,14 +149,9 @@ export function createTrashNamespace(ctx: NextlyContext): TrashNamespace {
             ? {}
             : { collection: callArgs.collection }),
           ...(callArgs.limit === undefined ? {} : { limit: callArgs.limit }),
-          ...(callArgs.page === undefined ? {} : { page: callArgs.page }),
-          ...(callArgs.after === undefined ? {} : { after: callArgs.after }),
+          ...(callArgs.before === undefined ? {} : { before: callArgs.before }),
         });
-        return {
-          items: page.items,
-          meta: paginationMetaOf(page),
-          next: page.next,
-        };
+        return { items: page.items, meta: paginationMetaOf(page) };
       }),
     restore: async <A extends TrashRestoreArgs>(args: A) =>
       runAsCaller(ctx.defaultConfig, args, async callArgs => {

@@ -2,8 +2,10 @@
  * The trash over REST, each route asked of the same checks the Direct API
  * makes (`domains/trash/trash-service`):
  *
- * - `GET /trash?collection=&limit=&page=`: a page of the deleted entries the
- *   caller may see, newest first, as `{ items, meta }`.
+ * - `GET /trash?collection=&limit=&before=`: a page of the deleted entries
+ *   the caller may see, newest first, as `{ items, meta }`, walked by cursor:
+ *   `meta.nextBefore`, where there is a next page, is the `before` that reads
+ *   it.
  * - `POST /trash/restore` with `{ id, collection? }` or `{ trashId }`: the
  *   entry back as it was. Where a value it held is taken, nothing is
  *   written, and the answer is `restored: false` with the values taken,
@@ -54,7 +56,8 @@ import { paginationMetaOf } from "./trash-page";
 const ListQuery = z.object({
   collection: z.string().min(1).optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
-  page: z.coerce.number().int().min(1).optional(),
+  // The `meta.nextBefore` of the page before; the service parses it.
+  before: z.string().min(1).optional(),
 });
 
 const RestoreBody = z.object({
