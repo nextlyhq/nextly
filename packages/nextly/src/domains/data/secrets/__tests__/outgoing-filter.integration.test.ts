@@ -97,8 +97,12 @@ function byColumnName(
 
 /** One seeded value, the place it was written and that place's label. */
 interface Seed extends SeededSecret {
-  /** What the place is labelled, written here by hand as the oracle. */
-  readonly expect: DataLabel | "log";
+  /**
+   * What the place is labelled, written here by hand as the oracle: a label,
+   * `log` for a log a backup carries, or `site` for a setting of this site
+   * alone, which a backup carries and no export does.
+   */
+  readonly expect: DataLabel | "log" | "site";
 }
 
 type Insert = (table: string, row: Record<string, unknown>) => Promise<void>;
@@ -368,7 +372,8 @@ const SEEDERS: ReadonlyArray<
     return [agent];
   },
   async insert => {
-    const name = at("roles.name", "settings");
+    // Who may do what on this site is a setting of this site alone.
+    const name = at("roles.name", "site");
     await insert("roles", {
       id: randomUUID(),
       name: name.value,
@@ -561,6 +566,7 @@ describe("the outgoing filter over every core table", () => {
               "credential",
               "secret",
               "log",
+              "site",
             ])
           );
           // Core's own tables are all labelled, so nothing is kept home for

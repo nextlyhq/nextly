@@ -1,0 +1,259 @@
+/**
+ * Whether a site has everything a copy's content needs, read from two schema
+ * descriptions shaped as an archive's schema part is.
+ *
+ * Each gap case has its control beside it: the same descriptions with the
+ * gap closed fit, so a check that refused everything would fail there.
+ */
+import { describe, expect, it } from "vitest";
+
+import { NextlyError } from "../../../errors/nextly-error";
+import type { ArchiveManifest } from "../../data/archive/schemas/manifest";
+import {
+  assertSchemaFits,
+  carriedEntities,
+  schemaGaps,
+  type DescribedSchema,
+} from "../moves/schema-fit";
+
+type Entity = DescribedSchema["collections"][number];
+
+function entity(slug: string, fields: unknown[]): Entity {
+  return {
+    slug,
+    schemaHash: null,
+    localized: false,
+    status: false,
+    versions: false,
+    fields: fields as Entity["fields"],
+  };
+}
+
+function schema(parts: Partial<DescribedSchema>): DescribedSchema {
+  return { collections: [], singles: [], fieldGroups: [], ...parts };
+}
+
+const TITLE = { name: "title", type: "text" };
+const SUBTITLE = { name: "subtitle", type: "text" };
+
+const POSTS_ONLY = { collections: ["posts"], singles: [] };
+
+describe("what a copy's content needs of the target's schema", () => {
+  it("is every field the copy describes, so a field added on the source only is a gap", () => {
+    const copy = schema({ collections: [entity("posts", [TITLE, SUBTITLE])] });
+    expect(
+      schemaGaps({
+        copy,
+        target: schema({ collections: [entity("posts", [TITLE])] }),
+        carried: POSTS_ONLY,
+      })
+    ).toEqual([{ kind: "collection", slug: "posts", field: "subtitle" }]);
+    // The control: the target that has the field fits.
+    expect(schemaGaps({ copy, target: copy, carried: POSTS_ONLY })).toEqual([]);
+  });
+
+  it("is not a field the target has and the copy lacks", () => {
+    expect(
+      schemaGaps({
+        copy: schema({ collections: [entity("posts", [TITLE])] }),
+        target: schema({ collections: [entity("posts", [TITLE, SUBTITLE])] }),
+        carried: POSTS_ONLY,
+      })
+    ).toEqual([]);
+  });
+
+  it("names a collection or Single the target lacks as a whole", () => {
+    const copy = schema({
+      collections: [entity("posts", [TITLE])],
+      singles: [entity("home", [TITLE])],
+    });
+    expect(
+      schemaGaps({
+        copy,
+        target: schema({}),
+        carried: { collections: ["posts"], singles: ["home"] },
+      })
+    ).toEqual([
+      { kind: "collection", slug: "posts" },
+      { kind: "single", slug: "home" },
+    ]);
+  });
+
+  it("counts only what the copy carries content for", () => {
+    const copy = schema({ collections: [entity("posts", [TITLE, SUBTITLE])] });
+    const target = schema({ collections: [entity("posts", [TITLE])] });
+    expect(
+      schemaGaps({ copy, target, carried: { collections: [], singles: [] } })
+    ).toEqual([]);
+    expect(schemaGaps({ copy, target, carried: POSTS_ONLY })).toHaveLength(1);
+  });
+
+  it("names a field both have under another type, with each side's type", () => {
+    expect(
+      schemaGaps({
+        copy: schema({
+          collections: [entity("posts", [{ name: "rank", type: "number" }])],
+        }),
+        target: schema({
+          collections: [entity("posts", [{ name: "rank", type: "text" }])],
+        }),
+        carried: POSTS_ONLY,
+      })
+    ).toEqual([
+      {
+        kind: "collection",
+        slug: "posts",
+        field: "rank",
+        types: { copy: "number", target: "text" },
+      },
+    ]);
+  });
+
+  it("reads inside groups and repeaters, and a nameless group's fields where it keeps them", () => {
+    const copy = schema({
+      collections: [
+        entity("posts", [
+          { name: "hero", type: "group", fields: [TITLE, SUBTITLE] },
+          { name: "lines", type: "repeater", fields: [TITLE, SUBTITLE] },
+          { type: "group", fields: [SUBTITLE] },
+        ]),
+      ],
+    });
+    const target = schema({
+      collections: [
+        entity("posts", [
+          { name: "hero", type: "group", fields: [TITLE] },
+          { name: "lines", type: "repeater", fields: [TITLE] },
+        ]),
+      ],
+    });
+    expect(
+      schemaGaps({ copy, target, carried: POSTS_ONLY }).map(gap => gap.field)
+    ).toEqual(["hero.subtitle", "lines.subtitle", "subtitle"]);
+  });
+
+  it("reads the field groups a carried entity uses, each once however deep, under either spelling", () => {
+    const copy = schema({
+      collections: [
+        entity("posts", [
+          { name: "card", type: "component", component: "card" },
+          { name: "zone", type: "fieldGroup", components: ["card", "quote"] },
+        ]),
+      ],
+      fieldGroups: [
+        entity("card", [
+          TITLE,
+          SUBTITLE,
+          { name: "inner", type: "component", component: "card" },
+        ]),
+        entity("quote", [TITLE]),
+      ],
+    });
+    const target = schema({
+      collections: [
+        entity("posts", [
+          { name: "card", type: "fieldGroup", component: "card" },
+          { name: "zone", type: "component", components: ["card", "quote"] },
+        ]),
+      ],
+      fieldGroups: [
+        entity("card", [
+          TITLE,
+          { name: "inner", type: "component", component: "card" },
+        ]),
+      ],
+    });
+    expect(schemaGaps({ copy, target, carried: POSTS_ONLY })).toEqual([
+      { kind: "field group", slug: "card", field: "subtitle" },
+      { kind: "field group", slug: "quote" },
+    ]);
+  });
+
+  it("is refused before anything is written, naming each gap and saying to deploy the schema first", () => {
+    const args = {
+      copy: schema({ collections: [entity("posts", [TITLE, SUBTITLE])] }),
+      target: schema({ collections: [entity("posts", [TITLE])] }),
+      carried: POSTS_ONLY,
+    };
+    let refusal: unknown;
+    try {
+      assertSchemaFits(args);
+    } catch (error) {
+      refusal = error;
+    }
+    expect(NextlyError.isCode(refusal, "CONFLICT")).toBe(true);
+    const message = (refusal as NextlyError).publicMessage;
+    expect(message).toContain('the field "subtitle" of the collection "posts"');
+    expect(message).toMatch(/deploy the schema first/i);
+    expect(() =>
+      assertSchemaFits({ ...args, target: args.copy })
+    ).not.toThrow();
+  });
+
+  it("names ten gaps and counts the rest", () => {
+    const fields = Array.from({ length: 12 }, (_, n) => ({
+      name: `f${n}`,
+      type: "text",
+    }));
+    let message = "";
+    try {
+      assertSchemaFits({
+        copy: schema({ collections: [entity("posts", fields)] }),
+        target: schema({ collections: [entity("posts", [])] }),
+        carried: POSTS_ONLY,
+      });
+    } catch (error) {
+      message = (error as NextlyError).publicMessage;
+    }
+    expect(message).toContain('"f9"');
+    expect(message).not.toContain('"f10"');
+    expect(message).toContain("and 2 more");
+  });
+});
+
+describe("what an archive carries content for", () => {
+  it("is each collection with entries or history and each Single saved or with history", () => {
+    const part = { sha256: "0".repeat(64), bytes: 1 };
+    const manifest = {
+      parts: [
+        { kind: "schema", path: "schema/schema.json", ...part },
+        {
+          kind: "content",
+          collection: "posts",
+          path: "content/posts/1.ndjson",
+          lines: 1,
+          ...part,
+        },
+        {
+          kind: "content",
+          collection: "posts",
+          path: "content/posts/2.ndjson",
+          lines: 1,
+          ...part,
+        },
+        { kind: "single", single: "home", path: "singles/home.json", ...part },
+        {
+          kind: "versions",
+          scope: "collection",
+          of: "pages",
+          path: "versions/collections/pages/1.ndjson",
+          lines: 1,
+          ...part,
+        },
+        {
+          kind: "versions",
+          scope: "single",
+          of: "about",
+          path: "versions/singles/about/1.ndjson",
+          lines: 1,
+          ...part,
+        },
+        { kind: "media-index", path: "media/index.ndjson", lines: 1, ...part },
+      ],
+    } as unknown as ArchiveManifest;
+    expect(carriedEntities(manifest)).toEqual({
+      collections: ["pages", "posts"],
+      singles: ["about", "home"],
+    });
+  });
+});
