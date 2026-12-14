@@ -17,7 +17,6 @@
 "@nextlyhq/plugin-commerce": patch
 "@nextlyhq/plugin-form-builder": patch
 "@nextlyhq/plugin-mcp": patch
-"@nextlyhq/mcp": patch
 "@nextlyhq/plugin-page-builder": patch
 "@nextlyhq/plugin-seo": patch
 "@nextlyhq/plugin-sdk": patch

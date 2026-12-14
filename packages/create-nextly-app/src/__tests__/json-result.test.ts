@@ -302,7 +302,7 @@ describe("--json", () => {
       JSON.stringify({
         name: "app",
         dependencies: {
-          next: "^16.4.1",
+          next: "^16.5.1",
           react: "^19.3.0",
           "react-dom": "^19.3.0",
         },

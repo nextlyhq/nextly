@@ -34,7 +34,8 @@ import { fileURLToPath } from "node:url";
 import { importedSpecifiers } from "@nextlyhq/module-specifiers";
 import { describe, expect, it } from "vitest";
 
-// `import.meta.dirname` needs Node 20.11 and the package floor is Node >=20.0.
+// The directory from the module URL, which every Node resolves;
+// `import.meta.dirname` would need Node 20.11 or later.
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROUTING_DIR = resolve(HERE, "..");
 const SRC_DIR = resolve(ROUTING_DIR, "../..");
