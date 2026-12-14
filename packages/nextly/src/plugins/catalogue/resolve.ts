@@ -26,7 +26,8 @@ const COMMUNITY_PREFIX = "nextly-plugin-";
 const TARBALL = /\.(?:tgz|tar\.gz|tar)$/i;
 
 /**
- * Where a folder, git or web address begins, as npm reads one: a relative,
+ * Where a folder, git or web address begins, as npm reads one: a relative
+ * path (the current or parent folder alone, `.` or `..`, included), a
  * home or absolute path (a Windows drive included), `file:`, any `scheme://`
  * address (`https://`, `git+ssh://`), a git host's shorthand, an scp-style
  * git address, or an unscoped `owner/repo`. Only these are locations; a name
@@ -34,7 +35,7 @@ const TARBALL = /\.(?:tgz|tar\.gz|tar)$/i;
  * reaches the registry by being passed on.
  */
 const LOCATION =
-  /^(?:\.{1,2}[\\/]|~[\\/]|\/|[A-Za-z]:[\\/]|file:|[a-z][a-z0-9+.-]*:\/\/|(?:github|gitlab|bitbucket|gist):|git@|[A-Za-z0-9][\w.-]*\/[^/])/;
+  /^(?:\.{1,2}(?:[\\/]|$)|~[\\/]|\/|[A-Za-z]:[\\/]|file:|[a-z][a-z0-9+.-]*:\/\/|(?:github|gitlab|bitbucket|gist):|git@|[A-Za-z0-9][\w.-]*\/[^/])/;
 
 /**
  * What may follow a name's `@` and still be read as its version: a version,

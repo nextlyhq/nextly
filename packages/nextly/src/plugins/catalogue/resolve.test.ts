@@ -151,6 +151,9 @@ describe("reading a name given for a plugin", () => {
   it.each([
     "./plugins/seo",
     "../seo",
+    // The current and the parent folder, named alone, as npm installs them.
+    ".",
+    "..",
     "C:\\plugins\\seo",
     "file:../seo",
     "github:acme/nextly-seo",
@@ -188,6 +191,9 @@ describe("reading a name given for a plugin", () => {
     // folder, git or web address. npm reads `seo!` as the registry package.
     "seo!",
     "@acme",
+    // A dot-led word is no folder: a folder named alone is `.` or `..` only.
+    ".seo",
+    "...",
   ])("refuses %s, which is neither a name to look up nor a location", given => {
     expect(readPluginName(given)).toEqual({ kind: "unreadable", given });
     expect(resolvePluginName(given)).toEqual({ kind: "unreadable", given });
