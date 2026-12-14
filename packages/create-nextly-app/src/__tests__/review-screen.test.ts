@@ -5,14 +5,17 @@
  * preset. Snapshots of a Website, a Blank and a Plugin run, and of each
  * warning.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { resolvePlan, type PlanEnvironment } from "../plan";
 import { planWarnings } from "../plan/warnings";
 import { resolveFlow, type FlowAnswers } from "../prompts/flow";
 import { guidedQuestions, planAnswersOf } from "../prompts/questions";
 import { reviewModel, type ReviewModel } from "../review/model";
+import { askReview } from "../review/prompt";
 import { reviewFrame, reviewItems } from "../review/screen";
+
+import { KEYS, terminal } from "./clack-recorder";
 
 const ENV: PlanEnvironment = {
   detectedCodingTools: ["claude-code", "cursor", "codex"],
@@ -301,4 +304,25 @@ describe("on a narrow terminal", () => {
       expect(shown).toContain("…");
     });
   }
+});
+
+describe("on an output that reports no width", () => {
+  it("draws to the 80 columns clack wraps to: a long value is cut, no row wrapped", async () => {
+    const term = terminal({ columns: null });
+    const model = modelFor({
+      db: "postgres",
+      conn: "postgresql://site:pw@db.internal.example.com:5432/acme_production_site?sslmode=require",
+    });
+    const chosen = askReview(model, { input: term.input, output: term.output });
+    await vi.waitFor(() => expect(term.screen()).toContain("Create project"));
+    const shown = term.screen();
+    term.input.write(KEYS.ctrlC);
+    await chosen;
+    for (const line of shown.split("\n")) {
+      expect(line.length, line).toBeLessThan(80);
+    }
+    // Cut where the review draws it, rather than wrapped by clack under it.
+    expect(shown).not.toContain("sslmode");
+    expect(shown).toContain("…");
+  });
 });

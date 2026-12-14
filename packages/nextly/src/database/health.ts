@@ -19,7 +19,7 @@ export async function healthCheck(): Promise<HealthCheckResult> {
   const timestamp = new Date().toISOString();
 
   try {
-    const adapter = container.get("adapter") as DrizzleAdapter;
+    const adapter = container.get<DrizzleAdapter>("adapter");
     const dialect = adapter.getCapabilities().dialect;
 
     await adapter.executeQuery("SELECT 1");

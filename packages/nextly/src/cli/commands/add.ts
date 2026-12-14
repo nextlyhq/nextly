@@ -42,6 +42,11 @@ import type { Command } from "commander";
 import pc from "picocolors";
 
 import { canPrompt } from "../../domains/schema/migrate/can-prompt";
+import {
+  createContext,
+  type CommandContext,
+  type GlobalOptions,
+} from "../context";
 import { reportDryRun, projectPath, type DryRunChange } from "../dry-run";
 import { environmentFolder } from "../environment";
 import { exitWithError } from "../errors";
@@ -52,11 +57,6 @@ import {
   pluginPackageNotInstalled,
 } from "../errors/areas/plugins";
 import { CliError } from "../errors/cli-error";
-import {
-  createContext,
-  type CommandContext,
-  type GlobalOptions,
-} from "../program";
 import {
   clearConfigCache,
   findNextlyConfig,

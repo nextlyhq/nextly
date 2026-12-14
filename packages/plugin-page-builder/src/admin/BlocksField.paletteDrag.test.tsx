@@ -807,7 +807,7 @@ describe("what the editor reads before anyone asks for it", () => {
     act(() => {
       onLockRefused({
         sentence:
-          "This area of Fixed row is locked. Its blocks can't be added, removed or moved.",
+          "This part of Fixed row is locked. Its blocks can't be added, removed or moved.",
       });
     });
     expect(

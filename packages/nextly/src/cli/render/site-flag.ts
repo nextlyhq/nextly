@@ -33,6 +33,14 @@ export function declareSiteFlag(command: Command): void {
 }
 
 /**
+ * Whether `command` is one built from the operation list, which takes `--site` and so may run on
+ * a saved site.
+ */
+export function takesSiteFlag(command: Command): boolean {
+  return takesSite.has(command);
+}
+
+/**
  * Refuses `--site`, before any action runs, on every built command `runsOnSite` does not accept,
  * naming the command and the door. A command registered by hand is left to its own options.
  */

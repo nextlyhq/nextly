@@ -125,7 +125,7 @@ const pluginsSearchOperation = defineOperation({
   },
   dryRun: false,
   long: false,
-  words: "words",
+  positional: ["words"],
   examples: [
     { summary: "Every plugin that fits this site", input: {} },
     { summary: "Plugins about SEO", input: { words: ["seo"] } },

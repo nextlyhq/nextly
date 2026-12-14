@@ -221,7 +221,7 @@ test.describe("pictures drawn inside a link or an option", () => {
 
       // The Add panel's saved sections: options around pictures.
       await openPanel(page, "Add");
-      await page.getByRole("tab", { name: "Saved sections" }).click();
+      await page.getByRole("tab", { name: "Sections" }).click();
       const tile = page.getByRole("option", {
         name: `${title}, Copy`,
         exact: true,
@@ -267,7 +267,7 @@ test.describe("pictures drawn inside a link or an option", () => {
         timeout: 60_000,
       });
       await openPanel(page, "Add");
-      await page.getByRole("tab", { name: "Saved sections" }).click();
+      await page.getByRole("tab", { name: "Sections" }).click();
       const video = page.getByRole("option", {
         name: `${embedTitle}, Copy`,
         exact: true,
@@ -355,7 +355,7 @@ test.describe("pictures drawn inside a link or an option", () => {
         document.documentElement.setAttribute("data-nx-picture-timings", "");
         performance.clearMeasures();
       });
-      await page.getByRole("tab", { name: "Saved sections" }).click();
+      await page.getByRole("tab", { name: "Sections" }).click();
       for (const title of titles) {
         const tile = page.getByRole("option", {
           name: `${title}, Copy`,

@@ -133,6 +133,8 @@ function filesRewrite(request: Request) {
 
 Like `claims`, it is asked with no context: it reads the request alone and must be quick. One that throws answers nothing.
 
+Where the deployment's environment can't start Nextly at all, such as a preview built without a database, `answerBeforeStart` is never asked either. The Proxy checks the environment as the start would, makes no start, and lets every request through to the site's own pages, so a rewrite to a route behind Nextly never meets a Nextly that can't answer. It logs once which variables are missing or invalid, by name only.
+
 ## Claim a request no page serves
 
 A handler that answers an address no page of the site serves, such as a file the plugin makes, and needs Nextly started to answer it, says so with `claims`. Until Nextly has started, the Proxy sends every other request on to its page, and for that address the page would answer not found. A request `claims` says yes to waits for the start instead, for up to ten seconds; past that, it is answered `503` with `Retry-After: 30` and `cache-control: no-store`, so no reader keeps an answer the site would not give once started.

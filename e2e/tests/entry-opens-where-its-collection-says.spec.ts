@@ -1,10 +1,10 @@
 /**
- * An entry opens where its collection says, the same from every link meant to
- * open it. The fixture's builder-first pages say their entries open in the
- * Page Builder, though by their main field (an excerpt) they would open as a
- * form: a list row, a row found by the list's search and a row of the
- * dashboard's Continue card all open the builder, and a middle click opens it
- * in a new tab. Opening the form by its own address keeps working and changes
+ * An entry opens where its collection's fields say, the same from every link
+ * meant to open it. The fixture's builder-first pages have their Page Builder
+ * field after an excerpt, not first, and say nothing about where they open:
+ * a list row, a row found by the list's search and a row of the dashboard's
+ * Continue card all open the builder, and a middle click opens it in a new
+ * tab. Opening the form by its own address keeps working and changes
  * nothing about where the next click lands. A reader who may only read lands
  * on the form, read-only; a row opened in a second language opens its
  * translation page in that language; and with the builder's views not

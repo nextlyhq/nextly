@@ -467,7 +467,7 @@ async function grantProblems(
     (await ctx.caller?.can(action, resource)) === true;
   const needs: [boolean, string, string, string][] = [
     [creates(plan, "component"), "create", slugs.component, "add components"],
-    [creates(plan, "pattern"), "create", slugs.pattern, "add saved sections"],
+    [creates(plan, "pattern"), "create", slugs.pattern, "add sections"],
     [creates(plan, "layout"), "create", slugs.layout, "add headers & footers"],
     // An item the file holds published arrives published, which is a publish.
     [
@@ -480,7 +480,7 @@ async function grantProblems(
       publishes(file, plan, "pattern"),
       "publish",
       slugs.pattern,
-      "publish saved sections",
+      "publish sections",
     ],
     [
       publishes(file, plan, "layout"),

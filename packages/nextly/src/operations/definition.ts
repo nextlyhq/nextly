@@ -393,13 +393,15 @@ export interface OperationDefinition<
    */
   readonly content?: "read" | "write";
   /**
-   * The input field the words typed after its command fill, as a list: `nextly plugins search seo
-   * forms` gives `["seo", "forms"]` to the field named here. Left out on an operation whose command
-   * takes no words, which refuses any. The field may still be given through `--data`, never both.
+   * Fields of the input its command takes as words after its own, in this
+   * order: `["name", "url"]` makes `nextly sites add <name> <url>`. Each names
+   * a text field of the input, which then takes no flag of its own, and each
+   * word is required. Left out, the command takes its input through flags
+   * alone.
    *
    * @experimental
    */
-  readonly words?: string;
+  readonly positional?: readonly string[];
   /** At least one. */
   readonly examples: readonly [
     OperationExample<SchemaInput<In>>,

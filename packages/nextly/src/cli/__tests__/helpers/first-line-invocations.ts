@@ -30,6 +30,7 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     codemods: [],
     // A report over the test's own folder: it changes nothing.
     "codemods run": ["checked-server-calls"],
+    commands: [],
     "db:sync": [],
     events: [],
     "events abandon": [],
@@ -40,6 +41,7 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     "generate:widget": ["first-line-widget"],
     "i18n:convert-zoned-dates": [],
     "i18n:restore": ["--collection", "fl_posts"],
+    info: [],
     init: [],
     login: ["https://first-line.invalid"],
     logout: ["https://first-line.invalid"],
@@ -69,6 +71,11 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     prune: [],
     "repair-columns": [],
     "setup-token": [],
+    sites: [],
+    // A site nothing answers at: the run stops at its first line before calling it.
+    "sites add": ["first-line", "https://first-line.invalid"],
+    "sites list": [],
+    "sites remove": ["first-line"],
     telemetry: [],
     "telemetry disable": [],
     "telemetry enable": [],

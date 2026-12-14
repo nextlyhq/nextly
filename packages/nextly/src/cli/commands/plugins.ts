@@ -29,9 +29,9 @@ import {
   findPluginInfo,
   type PluginInfo,
 } from "../../plugins/plugin-introspection";
+import { createContext, type CommandContext } from "../context";
 import { exitWithError, failWithError } from "../errors";
 import { installTargetUnclear, pluginNotFound } from "../errors/areas/plugins";
-import { createContext, type CommandContext } from "../program";
 import { environmentDialect } from "../utils/adapter";
 import { loadConfig } from "../utils/config-loader";
 import {

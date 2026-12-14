@@ -588,7 +588,7 @@ export function SelectionCard({
 }
 
 /** Why the selection's lock item is held: no block in it may change its lock. */
-const SELECTION_LOCK_HELD = "The area each sits in fixes this.";
+const SELECTION_LOCK_HELD = "The part each sits in fixes this.";
 
 /** The selection's lock state, and how many have their lock fixed by an area. */
 function SelectionLockLines({
@@ -618,9 +618,9 @@ function SelectionLockLines({
 /** The held line, in words that agree with how many it is about. */
 function heldWords(held: number, count: number): string {
   if (held === count) {
-    return "Each sits in an area that fixes its lock, so none can be locked or unlocked here.";
+    return "Each sits in a part that fixes its lock, so none can be locked or unlocked here.";
   }
   return held === 1
-    ? "1 of them sits in an area that fixes its lock, so it can't be locked or unlocked here."
-    : `${held} of them sit in areas that fix their lock, so they can't be locked or unlocked here.`;
+    ? "1 of them sits in a part that fixes its lock, so it can't be locked or unlocked here."
+    : `${held} of them sit in parts that fix their lock, so they can't be locked or unlocked here.`;
 }

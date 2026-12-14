@@ -2065,7 +2065,7 @@ export async function readComponentLanguages(args: {
       continue;
     }
     const stamp = buildCompanionStampTable(name, args.adapter.dialect);
-    const db = args.adapter.getDrizzle() as SelectableDb;
+    const db = args.adapter.getDrizzle<SelectableDb>();
     const stamped = await db
       .select({
         _parent: stamp.parent,
@@ -2510,7 +2510,7 @@ export async function populateComponentOnlyTranslationStatus(args: {
     stamps: args.staleness,
     placed,
   });
-  const db = args.adapter.getDrizzle() as SelectableDb;
+  const db = args.adapter.getDrizzle<SelectableDb>();
   const fieldProvenance = args.provenance
     ? await fieldProvenanceOf(
         db,

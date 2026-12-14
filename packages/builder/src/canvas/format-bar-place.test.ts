@@ -1,70 +1,109 @@
 /**
- * Where the text format bar goes, as a rule over boxes, so each case is the
- * layout it describes rather than whatever a browser happened to draw: the
- * bar never covers the block bar or the selected words.
+ * Where the block toolbar goes while it holds the text buttons, as a rule
+ * over boxes, so each case is the layout it describes rather than whatever a
+ * browser happened to draw: the toolbar never covers the words being edited.
  *
  * @module format-bar-place.test
  */
 import { describe, expect, it } from "vitest";
 
 import { overlaps } from "./canvas-tab-places";
-import { formatBarPlace } from "./format-bar-state";
+import { textToolbarPlace } from "./format-bar-state";
+import type { BarPlacement } from "./toolbar-beneath";
 
-const BAR = { width: 120, height: 32 };
+const BAR = { width: 220, height: 32 };
 const GAP = 6;
-const WIDTH = 1200;
+const SCREEN = { top: 0, bottom: 900 };
 
-/** The bar's box at the place the rule picks. */
+type Box = { x: number; y: number; width: number; height: number };
+
+/** The rule's place, and the toolbar's box there. */
 function placed(
-  words: { x: number; y: number; width: number; height: number },
-  blockBar?: { x: number; y: number; width: number; height: number }
+  anyway: BarPlacement,
+  block: Box,
+  words: Box,
+  screen: { top: number; bottom: number } = SCREEN
 ) {
-  return { ...formatBarPlace(words, BAR, WIDTH, blockBar, GAP), ...BAR };
+  const place = textToolbarPlace(anyway, block, words, BAR, screen, GAP);
+  return { place, box: { x: place.x, y: place.y, ...BAR } };
 }
 
-describe("the format bar's place", () => {
-  it("is just above the words where there is room and nothing there", () => {
-    const words = { x: 200, y: 300, width: 80, height: 20 };
-    expect(placed(words)).toEqual({ x: 200, y: 262, ...BAR });
+describe("the block toolbar's place while text is edited", () => {
+  it("stays above the block where it goes anyway", () => {
+    const block = { x: 100, y: 300, width: 600, height: 80 };
+    const words = { x: 120, y: 310, width: 80, height: 20 };
+    const anyway: BarPlacement = { x: 100, y: 262, side: "above" };
+    expect(placed(anyway, block, words).place).toEqual(anyway);
   });
 
-  it("is just below the words where above is off the canvas", () => {
-    const words = { x: 200, y: 10, width: 80, height: 20 };
-    expect(placed(words)).toEqual({ x: 200, y: 36, ...BAR });
+  it("goes below a block whose first line it would sit over, never over the words", () => {
+    // The first block on the page: no room above, so the toolbar would sit
+    // inside it, over the first line, where the words are selected.
+    const block = { x: 0, y: 0, width: 1000, height: 60 };
+    const words = { x: 40, y: 8, width: 80, height: 20 };
+    const { place, box } = placed({ x: 4, y: 4, side: "inside" }, block, words);
+    expect(place).toEqual({ x: 4, y: 66, side: "below" });
+    expect(overlaps(box, words)).toBe(false);
+    expect(overlaps(box, block)).toBe(false);
   });
 
-  it("is just below the words where the block bar is above them", () => {
-    const words = { x: 200, y: 300, width: 80, height: 20 };
-    const blockBar = { x: 180, y: 258, width: 300, height: 36 };
-    const bar = placed(words, blockBar);
-    expect(bar.y).toBe(326);
-    expect(overlaps(bar, blockBar)).toBe(false);
-    expect(overlaps(bar, words)).toBe(false);
+  it("goes below the block even with the caret on a later line, so it does not jump as the caret moves", () => {
+    const block = { x: 0, y: 0, width: 1000, height: 120 };
+    const words = { x: 40, y: 90, width: 0, height: 20 };
+    expect(placed({ x: 4, y: 4, side: "inside" }, block, words).place).toEqual({
+      x: 4,
+      y: 126,
+      side: "below",
+    });
   });
 
-  it("steps past a block bar drawn over the words' block, where it takes both sides", () => {
-    // A header's Text at the top of the canvas: no room above the words, and
-    // the block bar drawn inside the block, just under them.
-    const words = { x: 20, y: 8, width: 80, height: 20 };
-    const blockBar = { x: 16, y: 30, width: 300, height: 36 };
-    const bar = placed(words, blockBar);
-    expect(bar.y).toBe(72);
-    expect(overlaps(bar, blockBar)).toBe(false);
-    expect(overlaps(bar, words)).toBe(false);
+  it("stays pinned over a tall block when that is clear of the words, below it being off screen", () => {
+    const block = { x: 0, y: -400, width: 1000, height: 2000 };
+    const words = { x: 40, y: 500, width: 80, height: 20 };
+    const anyway: BarPlacement = { x: 0, y: 6, side: "pinned" };
+    expect(placed(anyway, block, words).place).toEqual(anyway);
   });
 
-  it("goes above the block bar where it takes both sides of the words", () => {
-    // A tall block bar over the words and the room just above and below them.
-    const words = { x: 40, y: 200, width: 80, height: 20 };
-    const blockBar = { x: 30, y: 150, width: 300, height: 120 };
-    const bar = placed(words, blockBar);
-    expect(bar.y).toBe(112);
-    expect(overlaps(bar, blockBar)).toBe(false);
-    expect(overlaps(bar, words)).toBe(false);
+  it("goes just above the words, never below them, where its place inside the block would cover them", () => {
+    // A tall block whose top is just on screen, too near the screen's top
+    // for the toolbar above it, with the words selected on its second line.
+    const block = { x: 0, y: 20, width: 1000, height: 2000 };
+    const words = { x: 40, y: 40, width: 80, height: 20 };
+    const anyway: BarPlacement = { x: 4, y: 24, side: "inside" };
+    const { place, box } = placed(anyway, block, words);
+    expect(place).toEqual({ x: 4, y: 2, side: "inside" });
+    expect(box.y).toBeGreaterThanOrEqual(SCREEN.top);
+    expect(box.y + box.height).toBeLessThanOrEqual(words.y);
   });
 
-  it("keeps the bar inside the canvas sideways", () => {
-    const words = { x: 1150, y: 300, width: 40, height: 20 };
-    expect(placed(words).x).toBe(WIDTH - BAR.width);
+  it("is pinned to the screen's foot over a tall block whose first line is edited at the screen's top", () => {
+    // A long Rich text, the page's first block, taller than the screen: no
+    // room above it, below it is off screen, and inside its corner or just
+    // above the words would cover them or leave the screen.
+    const block = { x: 0, y: 0, width: 1000, height: 2000 };
+    const words = { x: 40, y: 8, width: 80, height: 20 };
+    const anyway: BarPlacement = { x: 4, y: 4, side: "inside" };
+    const { place, box } = placed(anyway, block, words);
+    expect(place).toEqual({ x: 4, y: 862, side: "pinned" });
+    expect(box.y + box.height).toBeLessThanOrEqual(SCREEN.bottom);
+    expect(overlaps(box, words)).toBe(false);
+  });
+
+  it("is pinned to the screen's foot when its pinned place at the top covers the words", () => {
+    const block = { x: 0, y: -400, width: 1000, height: 2000 };
+    const words = { x: 40, y: 10, width: 80, height: 20 };
+    const anyway: BarPlacement = { x: 0, y: 6, side: "pinned" };
+    const { place, box } = placed(anyway, block, words);
+    expect(place).toEqual({ x: 0, y: 862, side: "pinned" });
+    expect(overlaps(box, words)).toBe(false);
+  });
+
+  it("stays on screen, at the foot, where words selected from the top fill it", () => {
+    const block = { x: 0, y: 0, width: 1000, height: 2000 };
+    const words = { x: 0, y: 8, width: 1000, height: 1500 };
+    const anyway: BarPlacement = { x: 4, y: 4, side: "inside" };
+    const { place, box } = placed(anyway, block, words);
+    expect(place).toEqual({ x: 4, y: 862, side: "pinned" });
+    expect(box.y + box.height).toBeLessThanOrEqual(SCREEN.bottom);
   });
 });

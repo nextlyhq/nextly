@@ -20,6 +20,7 @@ import {
   version as PLUGIN_VERSION,
 } from "../package.json";
 
+import { pageBuilderArchive } from "./archive";
 import {
   bindingsToFixAttention,
   bindingsToFixWidget,
@@ -454,6 +455,7 @@ export const pageBuilder = (
       // and the dirty mark. Tables rather than collections, so no admin
       // screen, REST route or Direct API call reaches them.
       schema: pageBuilderSchema,
+      archive: pageBuilderArchive(def), // Its data in archives (`archive`).
       // The audit rows this plugin writes: one per breakpoint removed, with
       // what removing it dropped, and one per removal undone.
       audit: {
