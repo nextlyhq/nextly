@@ -412,7 +412,11 @@ test("a row's padlock locks its block, a locked row refuses a rename, and the tr
   await openBuilder(page, id);
 
   const lock = await rowAction(page, LAST, "toggle-lock");
-  await expect(lock).toHaveAttribute("title", "Lock");
+  // Its tooltip says what it does on the live site.
+  await lock.hover();
+  await expect(page.getByRole("tooltip")).toContainText(
+    "Lock · nobody can change or move it"
+  );
   await lock.click();
   await expect(notice(page)).toHaveText("Locked.");
   await expect(layerRow(page, LAST)).toContainText("Locked");

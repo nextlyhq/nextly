@@ -141,7 +141,7 @@ export { MOVE_KEYS } from "./keyboard-announcements";
  * them, so the two cannot disagree. Delete takes both keys; a menu names
  * the first.
  */
-export const EDITING_KEYS = {
+const EDITING_KEYS = {
   delete: "Delete",
   deleteToo: "Backspace",
   duplicate: "mod+d",
