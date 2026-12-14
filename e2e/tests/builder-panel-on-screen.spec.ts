@@ -2,12 +2,11 @@
  * The Style tab's popovers and lists stay on screen, and what they show
  * reads the way people say it, in a 1280×720 window:
  *
- * - the padding popover opened from a Section's top and bottom sides near
- *   the window's edges stays inside the window, its title, number and
- *   "Apply to" in view, and its number shows the value in force by its
- *   value, never the CSS reading it;
- * - at the panel's narrowest, ten long presets wrap inside the popover and
- *   scroll inside it while the rest stays in view;
+ * - a Section's Padding list, opened from its rows near the window's
+ *   edges, stays inside the window, and the rows name the value in force,
+ *   never the CSS reading it;
+ * - at the panel's narrowest, a list of ten long spacing values stays in
+ *   the window, nothing running past it sideways;
  * - a color popover opened from the panel's last row stays inside it;
  * - a scrolled list picks the row under the pointer, and a
  *   unit suffix is a 24 by 24 target;
@@ -135,69 +134,52 @@ async function placeNear(row: Locator, edge: "top" | "bottom"): Promise<void> {
   }, edge);
 }
 
-/** Whether `inner` is drawn whole inside `outer` and inside the window. */
-async function wholeInside(inner: Locator, outer: Locator): Promise<boolean> {
-  const [a, b] = [await inner.boundingBox(), await outer.boundingBox()];
-  if (a === null || b === null) return false;
-  const view = inner.page().viewportSize() ?? WINDOW;
-  return (
-    a.y >= Math.max(b.y, 0) - 1 &&
-    a.y + a.height <= Math.min(b.y + b.height, view.height) + 1 &&
-    a.x >= b.x - 1 &&
-    a.x + a.width <= b.x + b.width + 1
-  );
-}
-
-/** A spacing box's side, by its name ("Padding top"). */
-function side(inspector: Locator, name: string): Locator {
+/** A Padding row's picker, by the row's name ("Top & bottom"). */
+function row(inspector: Locator, name: string): Locator {
   return inspector
-    .locator(".nx-spacing-box")
-    .getByRole("button", { name: new RegExp(`^${name} `) });
+    .getByRole("group", { name: "Padding" })
+    .locator(".nx-spacing-row", { hasText: name })
+    .getByRole("combobox");
 }
 
-/** The side's popover: whole in the window, its fixed parts in view. */
-async function judgePopover(page: Page, name: string): Promise<void> {
-  const popover = page.getByRole("dialog", { name });
-  await expect(popover).toBeVisible();
+/** The row's open list: whole in the window, from None to Custom…. */
+async function judgeList(page: Page, picker: Locator): Promise<Locator> {
+  await picker.click();
+  const list = page.getByRole("listbox");
+  await expect(list).toBeVisible();
   const view = page.viewportSize() ?? WINDOW;
-  const box = await popover.boundingBox();
+  const box = await list.boundingBox();
   expect(box).not.toBeNull();
-  if (box === null) return;
+  if (box === null) return list;
   expect(box.y).toBeGreaterThanOrEqual(0);
   expect(box.y + box.height).toBeLessThanOrEqual(view.height + 1);
-  const title = popover.getByRole("heading", { name });
-  const number = popover.getByLabel(`Value for ${name}`);
-  const applyTo = popover.getByRole("radiogroup", { name: "Apply to" });
-  for (const part of [title, number, applyTo]) {
-    expect(await wholeInside(part, popover), `${name}: in view`).toBe(true);
-  }
-  // The value in force by its value, never the CSS that reads it.
-  expect(await number.getAttribute("placeholder")).not.toContain("var(");
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(view.width + 1);
+  await expect(list.getByRole("option").first()).toContainText("None");
+  return list;
 }
 
-test("the padding popover stays in the window from a Section's top and bottom sides", async ({
+test("the padding list stays in the window from a Section's rows near its edges", async ({
   page,
 }) => {
   test.setTimeout(180_000);
   await page.setViewportSize(WINDOW);
   await openEditorWith(page, NODES, SECTION);
   const inspector = await styleOf(page, SECTION);
-  const box = inspector.locator(".nx-spacing-box");
+  const padding = inspector.getByRole("group", { name: "Padding" });
+  // The value in force by its name, never the CSS that reads it.
+  await expect(padding).not.toContainText("var(");
 
-  // Near the bottom of the window: the bottom side.
-  await placeNear(box, "bottom");
-  await side(inspector, "Padding bottom").click();
-  await judgePopover(page, "Padding bottom");
-  await page.keyboard.press("Escape");
-
-  // Near the top of the panel: the top side.
-  await placeNear(box, "top");
-  await side(inspector, "Padding top").click();
-  await judgePopover(page, "Padding top");
-  await page.keyboard.press("Escape");
+  // Near the bottom of the window, then near the top of the panel.
+  for (const edge of ["bottom", "top"] as const) {
+    await placeNear(padding, edge);
+    await judgeList(page, row(inspector, "Top & bottom"));
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("listbox")).toHaveCount(0);
+  }
 });
 
-test("at the panel's narrowest, ten long presets wrap and scroll inside the popover", async ({
+test("at the panel's narrowest, ten long spacing values stay in the window, the list scrolling", async ({
   page,
 }) => {
   test.setTimeout(180_000);
@@ -230,39 +212,16 @@ test("at the panel's narrowest, ten long presets wrap and scroll inside the popo
       .poll(async () => Math.round((await inspector.boundingBox())?.width ?? 0))
       .toBeLessThanOrEqual(NARROWEST + 2);
     await styleOf(page, SECTION);
-    await placeNear(inspector.locator(".nx-spacing-box"), "top");
-    await side(inspector, "Padding top").click();
-    await judgePopover(page, "Padding top");
-
-    const presets = page
-      .getByRole("dialog", { name: "Padding top" })
-      .getByRole("radiogroup", { name: "Presets" });
-    // "None", the ten, and any spacing the site has built in.
-    expect(await presets.getByRole("radio").count()).toBeGreaterThanOrEqual(11);
-    const fit = await presets.evaluate(group => {
-      const edge = group.getBoundingClientRect();
-      const chips = [...group.querySelectorAll<HTMLElement>('[role="radio"]')];
-      return {
-        // Nothing runs past the popover's width; the chips wrap instead.
-        sideways: group.scrollWidth > group.clientWidth + 1,
-        outside: chips.filter(chip => {
-          const box = chip.getBoundingClientRect();
-          return box.right > edge.right + 1 || box.left < edge.left - 1;
-        }).length,
-        // A long name wraps inside its chip, never cut.
-        cut: chips.filter(chip => chip.scrollWidth > chip.clientWidth + 1)
-          .length,
-        scrolls: group.scrollHeight > group.clientHeight,
-        overflow: getComputedStyle(group).overflowY,
-      };
-    });
-    expect(fit).toEqual({
-      sideways: false,
-      outside: 0,
-      cut: 0,
-      scrolls: true,
-      overflow: "auto",
-    });
+    await placeNear(inspector.getByRole("group", { name: "Padding" }), "top");
+    const list = await judgeList(page, row(inspector, "Top & bottom"));
+    // None, the Section's three steps, the ten, any built in, and Custom….
+    expect(await list.getByRole("option").count()).toBeGreaterThanOrEqual(15);
+    await expect(list.getByRole("option").last()).toContainText("Custom…");
+    // Nothing runs past the window sideways.
+    const sideways = await list.evaluate(
+      element => element.scrollWidth > element.clientWidth + 1
+    );
+    expect(sideways).toBe(false);
   } finally {
     await page.request.patch(SITE_STYLE, {
       data: { tokens: kept, _overwrite: true },

@@ -1,16 +1,21 @@
 /**
- * A Section's Padding as Compact, Normal or Roomy, in a real browser:
+ * A Section's Padding as rows of named steps, in a real browser:
  *
- * 1. Style › Spacing offers "Padding: Compact / Normal / Roomy" above the
- *    spacing box, at Normal, with its hint; it is chosen from the keyboard,
- *    fits the panel at its narrowest, passes the accessibility scan in light
- *    and dark, and is held on a Section locked in Layers.
- * 2. A side's own value reads as "Custom"; a preset chosen again clears it,
- *    and one undo brings it back.
- * 3. Compact is tighter and Roomy airier above and below, the sides
- *    unchanged, on the canvas and the published page alike; a Normal Section
- *    keeps today's padding; at 320px nothing scrolls sideways.
- * 4. Changing Roomy's variable moves every Roomy Section.
+ * 1. Style › Spacing shows Padding as two rows, "Top & bottom" and "Sides",
+ *    each reading "Normal · site default" greyed until set; Roomy picked
+ *    from the list grows the canvas and reads "Roomy" with a dot and Reset,
+ *    and says how it grows; the rows fit the panel at its narrowest and
+ *    pass the accessibility scan in light and dark.
+ * 2. "Set each side" shows Top, Right, Bottom and Left; "Link sides" links
+ *    them again with the top and left values; "Custom…" reads
+ *    "Custom · 24 px"; Reset brings the site's value back, and one undo
+ *    takes each step back.
+ * 3. A Section's stored step reads as set on it, and a locked Section's
+ *    rows are held.
+ * 4. A stored Compact is tighter and Roomy airier above and below, the sides
+ *    unchanged, on the canvas and the published page alike; a Normal
+ *    Section keeps today's padding; at 320px nothing scrolls sideways.
+ * 5. Changing Roomy's variable moves every Roomy Section.
  */
 import { expect, type Locator, type Page } from "@playwright/test";
 
@@ -39,7 +44,6 @@ const PAGE_SLUG = "section-padding";
 /** The editor's undo and redo: `mod` is Control in the suite's browser. */
 const UNDO = "Control+z";
 const REDO = "Control+Shift+z";
-const HINT = "Space inside the section, from the site's settings";
 
 function text(id: string, words: string) {
   return { id, type: "core/text", version: 1, props: { text: words } };
@@ -105,26 +109,36 @@ async function openSpacing(page: Page, id: string): Promise<Locator> {
     await spacing.click();
   }
   await expect(spacing).toHaveAttribute("aria-expanded", "true");
-  return inspector.getByRole("radiogroup", { name: "Padding" });
+  return inspector.getByRole("group", { name: "Padding" });
 }
 
-/** A side's button in the spacing box, by the start of its name. */
-function sideField(page: Page, side: string): Locator {
-  return page
-    .locator(".nx-spacing-box")
-    .getByRole("button", { name: new RegExp(`^${side} `) });
+/** A row of a property's group, by its name: "Top & bottom". */
+function rowOf(group: Locator, name: string): Locator {
+  return group.locator(".nx-spacing-row", {
+    has: group.page().locator(".nx-spacing-row__label", {
+      hasText: new RegExp(`^${name}$`),
+    }),
+  });
 }
 
-function sideText(page: Page, side: string): Locator {
-  return sideField(page, side).locator(".nx-spacing-side__text");
+/** What a row's picker shows. */
+function shown(group: Locator, name: string): Locator {
+  return rowOf(group, name).locator(".nx-spacing-row__value");
 }
 
-/** The choice that reads as chosen, or none for Custom. */
-async function chosen(group: Locator): Promise<string[]> {
-  return group
-    .getByRole("radio", { checked: true })
-    .allTextContents()
-    .catch(() => []);
+/** Choose an option from a row's list. */
+async function choose(
+  group: Locator,
+  name: string,
+  option: RegExp
+): Promise<void> {
+  await rowOf(group, name).getByRole("combobox").click();
+  await group.page().getByRole("option", { name: option }).click();
+}
+
+/** The names of a group's rows, in order. */
+function rowNames(group: Locator): Promise<string[]> {
+  return group.locator(".nx-spacing-row__label").allTextContents();
 }
 
 async function storeTokens(page: Page, tokens: unknown): Promise<void> {
@@ -192,7 +206,7 @@ test.afterAll(async ({ playwright }, testInfo) => {
   }
 });
 
-test("Padding sits above the spacing box at Normal, is chosen from the keyboard, fits the panel and passes the scan in light and dark", async ({
+test("Padding is two rows from the site default; Roomy grows the canvas, fits the panel and passes the scan in light and dark", async ({
   page,
 }) => {
   test.setTimeout(240_000);
@@ -202,65 +216,50 @@ test("Padding sits above the spacing box at Normal, is chosen from the keyboard,
   await openEditorWith(page, [section("sp-new", "A new band")], "sp-new-text");
   const group = await openSpacing(page, "sp-new");
 
-  await expect(group.getByRole("radio")).toHaveText([
-    "Compact",
-    "Normal",
-    "Roomy",
-  ]);
-  expect(await chosen(group)).toEqual(["Normal"]);
-  const hint = page.getByText(HINT);
-  await expect(hint).toBeVisible();
-  const box = page.locator(".nx-spacing-box");
-  const groupBox = await group.boundingBox();
-  const hintBox = await hint.boundingBox();
-  const spacingBox = await box.boundingBox();
-  if (groupBox === null || hintBox === null || spacingBox === null) {
-    throw new Error("the control, its hint or the box is not drawn");
-  }
-  expect(groupBox.y + groupBox.height).toBeLessThanOrEqual(hintBox.y + 1);
-  expect(hintBox.y + hintBox.height).toBeLessThanOrEqual(spacingBox.y + 1);
+  expect(await rowNames(group)).toEqual(["Top & bottom", "Sides"]);
+  await expect(shown(group, "Top & bottom")).toHaveText(
+    "Normal · site default"
+  );
+  await expect(shown(group, "Sides")).toHaveText("Normal · site default");
+  // No box diagram, and no popup over the rows.
+  await expect(page.locator(".nx-spacing-box")).toHaveCount(0);
 
-  // One tab stop, at Normal; the arrows choose, and the canvas follows.
   const band = await block(page, "sp-new");
   const normal = await paddingOf(band);
-  await group.getByRole("radio", { name: "Normal" }).focus();
-  await page.keyboard.press("ArrowRight");
-  await expect(group.getByRole("radio", { name: "Roomy" })).toBeFocused();
-  expect(await chosen(group)).toEqual(["Roomy"]);
+  await choose(group, "Top & bottom", /^Roomy/);
+  await expect(shown(group, "Top & bottom")).toHaveText("Roomy");
+  await expect(
+    rowOf(group, "Top & bottom").getByRole("img", { name: "Set on this block" })
+  ).toBeVisible();
+  await expect(
+    rowOf(group, "Top & bottom").getByRole("button", {
+      name: "Reset Top & bottom padding",
+    })
+  ).toBeVisible();
+  await expect(group).toContainText(
+    /Roomy grows with the screen: 72 px on phones to 120 px on desktop\. Now \d+ px\./
+  );
   await expect
     .poll(async () => (await paddingOf(band)).top)
     .toBeGreaterThan(normal.top);
-  await page.keyboard.press("ArrowLeft");
-  await page.keyboard.press("ArrowLeft");
-  expect(await chosen(group)).toEqual(["Compact"]);
-  await expect
-    .poll(async () => (await paddingOf(band)).top)
-    .toBeLessThan(normal.top);
-  // Focus is drawn where it is.
-  const focused = group.getByRole("radio", { name: "Compact" });
-  await expect(focused).toBeFocused();
-  expect(
-    await focused.evaluate(element => getComputedStyle(element).outlineStyle)
-  ).not.toBe("none");
+  expect((await paddingOf(band)).left).toBe(normal.left);
 
-  // At the panel's narrowest, and narrower still, the row fits its panel.
+  // At the panel's narrowest, and narrower still, the rows fit the panel.
   const divider = page.getByRole("separator", {
     name: "Canvas and right panel",
   });
   await divider.focus();
   await page.keyboard.press("End");
   const fits = () =>
-    page
-      .locator('[data-control="section-padding"]')
-      .evaluate(
-        element =>
-          element.scrollWidth <= element.clientWidth + 1 &&
-          [...element.querySelectorAll('[role="radio"]')].every(
-            radio =>
-              radio.getBoundingClientRect().right <=
-              element.getBoundingClientRect().right + 1
-          )
-      );
+    group.evaluate(
+      element =>
+        element.scrollWidth <= element.clientWidth + 1 &&
+        [...element.querySelectorAll('[role="combobox"]')].every(
+          picker =>
+            picker.getBoundingClientRect().right <=
+            element.getBoundingClientRect().right + 1
+        )
+    );
   expect(await fits()).toBe(true);
   await page
     .locator(".nx-inspector")
@@ -280,60 +279,64 @@ test("Padding sits above the spacing box at Normal, is chosen from the keyboard,
   await expectNoAxeViolations(page, { include: '[data-section="spacing"]' });
 });
 
-test("a side's own value reads as Custom; a preset chosen again clears it, and one undo brings it back", async ({
+test("Set each side, Link sides, Custom… and Reset, each one step that one undo takes back", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openEditorWith(page, [section("sp-own", "An own band")], "sp-own-text");
+  const group = await openSpacing(page, "sp-own");
+  const band = await block(page, "sp-own");
+
+  // Custom… on the sides: a number with its unit, written to both.
+  await choose(group, "Sides", /^Custom…/);
+  const number = rowOf(group, "Sides").getByRole("textbox", { name: "Sides" });
+  await number.fill("24");
+  await number.press("Enter");
+  await expect(shown(group, "Sides")).toHaveText("Custom · 24 px");
+  await expect.poll(async () => (await paddingOf(band)).left).toBe(24);
+  expect((await paddingOf(band)).right).toBe(24);
+
+  // Each side on its own row, with its value.
+  await group.getByRole("button", { name: /Set each side/ }).click();
+  expect(await rowNames(group)).toEqual(["Top", "Right", "Bottom", "Left"]);
+  await expect(shown(group, "Right")).toHaveText("Custom · 24 px");
+  await choose(group, "Right", /^None/);
+  await expect.poll(async () => (await paddingOf(band)).right).toBe(0);
+
+  // Linked again: the left's value goes to the right.
+  await group.getByRole("button", { name: /Link sides/ }).click();
+  expect(await rowNames(group)).toEqual(["Top & bottom", "Sides"]);
+  await expect(shown(group, "Sides")).toHaveText("Custom · 24 px");
+  await expect.poll(async () => (await paddingOf(band)).right).toBe(24);
+
+  // Reset: the site's value, greyed, with its source.
+  await rowOf(group, "Sides")
+    .getByRole("button", { name: "Reset Sides padding" })
+    .click();
+  await expect(shown(group, "Sides")).toHaveText("Normal · site default");
+
+  // One undo takes the reset back.
+  await page.keyboard.press(UNDO);
+  await expect(shown(group, "Sides")).toHaveText("Custom · 24 px");
+  await page.keyboard.press(REDO);
+  await expect(shown(group, "Sides")).toHaveText("Normal · site default");
+});
+
+test("a Section's stored step reads as set on it, and a locked Section's rows are held", async ({
   page,
 }) => {
   test.setTimeout(240_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await openEditorWith(
     page,
-    [section("sp-own", "An own band", {}, { paddingPreset: "compact" })],
-    "sp-own-text"
+    [section("sp-step", "A stepped band", {}, { paddingPreset: "compact" })],
+    "sp-step-text"
   );
-  const group = await openSpacing(page, "sp-own");
-  expect(await chosen(group)).toEqual(["Compact"]);
-  await expect(sideText(page, "Padding top")).toHaveText(
-    "Section padding, compact (top and bottom)"
-  );
+  const group = await openSpacing(page, "sp-step");
+  await expect(shown(group, "Top & bottom")).toHaveText("Compact");
+  await expect(shown(group, "Sides")).toHaveText("Compact");
 
-  // The author's own top padding, from the spacing box.
-  await sideField(page, "Padding top").click();
-  const number = page.getByLabel("Value for Padding top");
-  await number.fill("10");
-  await number.press("Enter");
-  await expect(page.getByRole("dialog", { name: "Padding top" })).toHaveCount(
-    0
-  );
-  await expect(sideText(page, "Padding top")).toHaveText("10px");
-  // A side of its own reads as "Custom", chosen in place of a preset.
-  await expect.poll(() => chosen(group)).toEqual(["Custom"]);
-  await expect(page.getByText(/^Custom:/)).toBeVisible();
-  const band = await block(page, "sp-own");
-  await expect.poll(async () => (await paddingOf(band)).top).toBe(10);
-
-  // Roomy clears it, in one step.
-  await group.getByRole("radio", { name: "Roomy" }).click();
-  expect(await chosen(group)).toEqual(["Roomy"]);
-  await expect(sideText(page, "Padding top")).toHaveText(
-    "Section padding, roomy (top and bottom)"
-  );
-  await expect
-    .poll(async () => (await paddingOf(band)).top)
-    .toBeGreaterThan(40);
-
-  // One undo: the own value and Custom are back.
-  await page.keyboard.press(UNDO);
-  await expect(sideText(page, "Padding top")).toHaveText("10px");
-  // A side of its own reads as "Custom", chosen in place of a preset.
-  await expect.poll(() => chosen(group)).toEqual(["Custom"]);
-  await expect.poll(async () => (await paddingOf(band)).top).toBe(10);
-  // And redo takes it to Roomy again.
-  await page.keyboard.press(REDO);
-  await expect.poll(() => chosen(group)).toEqual(["Roomy"]);
-});
-
-test("a Section locked in Layers shows its Padding held", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
   // On a page of its own: a locked block is kept by every later write, so on
   // the homepage it would refuse the next spec's seeding.
   const created = await page.request.post(PAGES, {
@@ -354,9 +357,9 @@ test("a Section locked in Layers shows its Padding held", async ({ page }) => {
   await expect(await block(page, "sp-locked-text")).toBeVisible({
     timeout: 60_000,
   });
-  const group = await openSpacing(page, "sp-locked");
-  for (const radio of await group.getByRole("radio").all()) {
-    await expect(radio).toBeDisabled();
+  const locked = await openSpacing(page, "sp-locked");
+  for (const picker of await locked.getByRole("combobox").all()) {
+    await expect(picker).toBeDisabled();
   }
 });
 
