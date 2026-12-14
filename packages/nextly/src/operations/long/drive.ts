@@ -100,9 +100,13 @@ function endOf(run: DataRunView): DriveEnd | undefined {
   return undefined;
 }
 
-/** What a run shows a person: changed when any of these moved. */
+/**
+ * What a run shows a person while it goes on: its stage (its state where it has none) and its
+ * counts, the same facts its progress line is made of, so a read that changed neither tells
+ * `onRun` nothing. How it ends is said by whoever drove it, from the run it ended at.
+ */
 function seenAs(run: DataRunView): string {
-  return JSON.stringify([run.state, run.stage, run.counts, run.step]);
+  return JSON.stringify([run.stage ?? run.state, run.counts]);
 }
 
 /** A promise that settles when `signal` aborts, and never otherwise. */
