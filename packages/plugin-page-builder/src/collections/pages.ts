@@ -222,6 +222,11 @@ export function pagesCollection(
     ],
     status: true,
     hooks: { beforeValidate: [refuseChangedTitleOutsideRule] },
+    // A page's text is stored as typed: "Why <h1> matters" is a title, not
+    // markup to strip. Every place a page's text is shown draws it as text
+    // (React, the metadata API, the sitemap's encoded addresses), which is
+    // the protection; stripping on the way in only loses what was typed.
+    sanitize: false,
     // Pages are what a site shows its visitors, so anyone may read one. A
     // visitor is judged by the Public role, which boot grants a collection's
     // read only where its rule answers `true`; with no rule, every page would
