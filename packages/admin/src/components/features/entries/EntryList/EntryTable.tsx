@@ -24,6 +24,8 @@ import {
   useMemo,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
+  useRef,
   forwardRef,
   type RefAttributes,
   type ForwardRefExoticComponent,
@@ -50,6 +52,10 @@ import {
   usePluginColumnsPass,
 } from "@admin/components/ui/table/data-table/DataTableView";
 import { pluginColumnsDeciding } from "@admin/components/ui/table/data-table/plugin-registry";
+import {
+  CAPPED_ADDRESS_CELL,
+  CAPPED_TITLE_CELL,
+} from "@admin/components/ui/table/data-table/row-actions";
 import {
   ListView,
   type ListColumnsControl,
@@ -307,6 +313,59 @@ function PluginFilterMenuSections({
  * reach it.
  */
 /**
+ * A cell's content in a box capped by `className`: past the cap the browser
+ * cuts it with "…", and the box's tooltip holds the whole of what is drawn,
+ * read from the drawn text itself, so a title shown in another language, or
+ * marked with its language, is held whole as it is shown.
+ */
+function CappedText({
+  className,
+  children,
+}: {
+  className: string;
+  children: ReactNode;
+}): ReactNode {
+  const box = useRef<HTMLSpanElement>(null);
+  // After every draw, since the drawn text may change without the cell's
+  // props doing so (a translated title arriving).
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (element) element.title = element.textContent ?? "";
+  });
+  return (
+    <span ref={box} data-capped-text="" className={className}>
+      {children}
+    </span>
+  );
+}
+
+/**
+ * `columns` with the title's and the address's cells capped, each by its
+ * own width: a long title or slug no longer widens its column past the cap,
+ * so a list with its default columns fits a narrow window, and the whole
+ * text is in the cell's tooltip.
+ */
+function withCappedText(
+  columns: readonly NextlyColumn<Record<string, unknown>>[],
+  titleField: string | undefined
+): readonly NextlyColumn<Record<string, unknown>>[] {
+  return columns.map(column => {
+    const cell = column.cell;
+    const cap =
+      column.name === titleField
+        ? CAPPED_TITLE_CELL
+        : column.name === "slug"
+          ? CAPPED_ADDRESS_CELL
+          : undefined;
+    if (cap === undefined || cell === undefined) return column;
+    return {
+      ...column,
+      cell: context => <CappedText className={cap}>{cell(context)}</CappedText>,
+    };
+  });
+}
+
+/**
  * `columns` with `marks` drawn after the title in the title column: the
  * column's own cell first, as it is drawn without them, then the marks.
  */
@@ -480,7 +539,11 @@ export const EntryTable: ForwardRefExoticComponent<
   );
   const columns = useMemo(
     () => [
-      ...withTitleMarks(ownColumns, titleField, titleMarks),
+      ...withTitleMarks(
+        withCappedText(ownColumns, titleField),
+        titleField,
+        titleMarks
+      ),
       ...(declaredColumns ?? []),
     ],
     [ownColumns, titleField, titleMarks, declaredColumns]

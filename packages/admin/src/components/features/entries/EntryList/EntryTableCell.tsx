@@ -138,23 +138,23 @@ function getRelationshipLabel(value: unknown): string {
 // Cell Renderer Components
 // ============================================================================
 
-/**
- * Renders truncated text with a title tooltip.
- */
-function TextCell({
-  value,
-  maxLength = 80,
-}: {
-  value: string;
-  maxLength?: number;
-}) {
-  const text = String(value);
-  const needsTruncation = text.length > maxLength;
-  const displayText = needsTruncation ? `${text.slice(0, maxLength)}...` : text;
+/** Past this many characters a text value may be cut, and gets a tooltip. */
+const TEXT_CELL_LENGTH = 80;
 
+/**
+ * A text value, drawn whole and cut by the browser with "…" at about 80
+ * characters, or sooner where its column is capped; past that length the
+ * whole of it is in the tooltip. Drawn whole, so a capped column around it
+ * (the title) reads the whole text for its own tooltip.
+ */
+function TextCell({ value }: { value: string }) {
+  const text = String(value);
   return (
-    <span title={needsTruncation ? text : undefined} className="block truncate">
-      {displayText}
+    <span
+      title={text.length > TEXT_CELL_LENGTH ? text : undefined}
+      className="block max-w-[80ch] truncate"
+    >
+      {text}
     </span>
   );
 }

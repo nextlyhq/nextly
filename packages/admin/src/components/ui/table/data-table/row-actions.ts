@@ -56,6 +56,20 @@ export const SELECTION_COLUMN = "w-10";
 export const LIST_TABLE = "w-full min-w-max";
 
 /**
+ * A list's title cell, capped: past this width a long title is cut with "…"
+ * and the whole of it is in the cell's tooltip. Without a cap a long title
+ * widens its column (`LIST_TABLE` squeezes none below its content) and
+ * pushes the list's last columns off screen.
+ */
+export const CAPPED_TITLE_CELL = "block max-w-[20rem] truncate";
+
+/**
+ * A list's address (slug) cell, capped as the title is, narrower: an address
+ * reads by its start, and the rest is in the tooltip.
+ */
+export const CAPPED_ADDRESS_CELL = "block max-w-[14rem] truncate";
+
+/**
  * A table laid out by its columns' widths alone, never by what its rows hold:
  * its columns stand where they will stand before the rows arrive, and do not
  * move when they land. As wide as its columns at the least, and wider where
