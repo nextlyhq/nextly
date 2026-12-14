@@ -105,12 +105,18 @@ const fieldsOf = (property: string) =>
     document.querySelector(`[data-property="${property}"]`) as HTMLElement
   );
 
-/** Open a field's unit menu and read its choices in order. */
+/**
+ * Open a field's unit menu and read its choices in order, from its own
+ * listbox. The open menu leaves the rest of the panel reachable, so another
+ * field's native select (the layout's "Stack on") has options on the page too.
+ */
 function openUnits(property: string, label: string): string[] {
   fireEvent.click(
     fieldsOf(property).getByRole("combobox", { name: `Unit for ${label}` })
   );
-  return screen.getAllByRole("option").map(option => option.textContent);
+  return within(screen.getByRole("listbox"))
+    .getAllByRole("option")
+    .map(option => option.textContent);
 }
 
 /** The choices under the menu's "More" heading, in order. */

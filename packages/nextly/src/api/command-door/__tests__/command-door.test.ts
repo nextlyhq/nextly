@@ -43,11 +43,11 @@ import {
 } from "../../../domains/limits/limit-store";
 import { createMemoryLimitStore } from "../../../domains/limits/memory-limit-store";
 import { readOperation } from "../../../operations/__tests__/fixtures";
-import type {
-  OperationDefinition,
-  OperationSite,
-} from "../../../operations/definition";
-import { assembleOperationList } from "../../../operations/list";
+import type { OperationSite } from "../../../operations/definition";
+import {
+  assembleOperationList,
+  type OperationListSources,
+} from "../../../operations/list";
 import type { OperationRunRow } from "../../../operations/run/activity";
 import { rateLimitClient } from "../../../plugins/routes/route-options";
 import type { CommandDoorApiKey } from "../authenticate";
@@ -96,8 +96,11 @@ async function doorAt(
   level: AIAccessLevel,
   options: {
     store?: LimitStore;
-    /** Plugins' operations, listed after core's. */
-    plugins?: { name: string; operations: OperationDefinition[] }[];
+    /**
+     * Plugins' operations, listed after core's, typed as the list takes them
+     * so a fixture carries everything the list requires of a plugin.
+     */
+    plugins?: OperationListSources["plugins"];
     /** Whether the site's configuration allows phone sign-in; it does unless said. */
     phoneSignIn?: boolean;
   } = {}
@@ -684,12 +687,16 @@ describe("the command door's discovery document", () => {
       plugins: [
         {
           name: plugin,
+          // The plugin declares the one permission its operation names, as a
+          // plugin must: the list refuses an operation naming one it doesn't own.
+          owns: { collections: [], permissions: ["read-stock"] },
           operations: [
             readOperation({
               id: "stock.count",
               command: ["stock", "count"],
               input: z.object({}),
               examples: [{ summary: "Count", input: {} }],
+              permission: { kind: "permission", name: "read-stock" },
               level: "read",
               long: true,
               source: { kind: "plugin", name: plugin },
@@ -788,5 +795,45 @@ describe("the command door's protocol version", () => {
     expect(response.status).toBe(413);
     expect((await errorOf(response)).message).toContain("1048576 bytes");
     expect(door.rows).toEqual([]);
+  });
+});
+
+describe("the command door's caller", () => {
+  it("names who a token acts for: the person, the credential and the agent of a pass", async () => {
+    const door = await doorAt("read-only");
+    const signedIn = await door.call("GET", bearer(door.signIn), [
+      "command",
+      "caller",
+    ]);
+    expect(signedIn.status).toBe(200);
+    expect(signedIn.headers.get("cache-control")).toBe("no-store");
+    expect(await signedIn.json()).toEqual({
+      person: { id: "u1", name: "Uma" },
+      credential: "cli-sign-in",
+      agent: null,
+    });
+    const pass = await door.call("GET", bearer(door.pass), [
+      "command",
+      "caller",
+    ]);
+    expect(await pass.json()).toEqual({
+      person: { id: "u1", name: "Uma" },
+      credential: "agent-pass",
+      agent: "an agent",
+    });
+    // Nothing ran, so nothing was recorded.
+    expect(door.rows).toEqual([]);
+  });
+
+  it("answers no one who presents no token, and is not there while AI access is Off", async () => {
+    const open = await doorAt("full");
+    expect((await open.call("GET", {}, ["command", "caller"])).status).toBe(
+      401
+    );
+    const shut = await doorAt("off");
+    expect(
+      (await shut.call("GET", bearer(shut.signIn), ["command", "caller"]))
+        .status
+    ).toBe(404);
   });
 });

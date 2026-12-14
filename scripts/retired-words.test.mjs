@@ -208,6 +208,8 @@ const FAILS = {
   ],
   "page-data": ["Page data: {…} of {…}", "Over the page data limit"],
   "bare-template": ["Templates", "Template"],
+  "saved-section": ["Saved sections", "Add a saved section"],
+  area: ["This area of {…} is locked", "Current area", "Some locked areas"],
   ...Object.fromEntries(
     Object.keys(BRITISH_SPELLINGS).map(british => [
       british,
@@ -317,8 +319,8 @@ const PASSES = [
   "The value is bound by its parent",
   "The space between the paragraphs of rich text.",
   "The space between columns, and between gallery images.",
-  "The area it sits in fixes this.",
-  "Some locked areas can’t be repaired here",
+  "The part it sits in fixes this.",
+  "Some locked parts can’t be repaired here",
   "Choose a layout",
   "Skip to main content",
 ];

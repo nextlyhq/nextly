@@ -1,7 +1,8 @@
 /**
- * A Text takes bold, italic and links, edited on the canvas with a floating
- * bar: in a real browser, because the selection the bar is drawn over, the
- * keys Lexical answers and a paste all need one.
+ * A Text takes bold, italic and links, edited on the canvas with the text
+ * buttons its own toolbar holds while it is edited: in a real browser,
+ * because the selection the buttons act on, the keys Lexical answers and a
+ * paste all need one.
  *
  * Driven through the playground's homepage Single, whose `layout` field is a
  * page builder document, and read back through its API and its published
@@ -106,17 +107,25 @@ test.describe("a Text edited on the canvas", () => {
     await openBuilder(page);
     await enterWords(page);
 
-    // Selecting words draws the bar over them: B, I, Link and Turn into,
-    // nothing more.
+    // While words are selected, the block's toolbar holds B, I, Link and
+    // Turn into, then its ⋯ of block actions last: five buttons, nothing more.
     await selectLast(page, 5);
     const bar = page.getByRole("toolbar", { name: "Text formatting" });
     await expect(bar).toBeVisible();
-    await expect(bar.getByRole("button")).toHaveText([
-      "B",
-      "I",
-      "Link",
-      "Turn into",
-    ]);
+    const buttons = bar.getByRole("button");
+    await expect(buttons).toHaveCount(5);
+    const shown: readonly [string, string | null][] = [
+      ["Bold", "B"],
+      ["Italic", "I"],
+      ["Link", "Link"],
+      ["Turn into", "Turn into"],
+      // The ⋯ is an icon: named, with no words of its own.
+      ["Block actions", null],
+    ];
+    for (const [index, [name, text]] of shown.entries()) {
+      await expect(buttons.nth(index)).toHaveAccessibleName(name);
+      if (text !== null) await expect(buttons.nth(index)).toHaveText(text);
+    }
     for (const absent of [/^H2$/, /^H3$/, /bullet/i, /quote/i]) {
       await expect(bar.getByRole("button", { name: absent })).toHaveCount(0);
     }
@@ -222,7 +231,7 @@ test.describe("a Text edited on the canvas", () => {
     const bold = page
       .getByRole("toolbar", { name: "Text formatting" })
       .getByRole("button", { name: "Bold" });
-    // From a caret with nothing selected, the bar is drawn and reached too.
+    // From a caret with nothing selected, the text buttons are reached too.
     await page.keyboard.press("End");
     await page.keyboard.press("Alt+F10");
     await expect(bold).toBeFocused();

@@ -204,6 +204,9 @@ describe.each(getConfiguredTestDialects())(
           pageBuilder({
             pagePreviewPath: "/{slug}",
             starterPages: [siteStarter, needsMissingVariable],
+            // The page builder's own set is off by default; turned on, it is
+            // listed before the site's and a plugin's.
+            builtInStarterPages: true,
           }),
           declaring,
         ],

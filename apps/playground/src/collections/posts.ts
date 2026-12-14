@@ -112,6 +112,11 @@ export const Posts = defineCollection({
   versions: { drafts: true },
   admin: {
     useAsTitle: "title",
+    // A post's fields come first: its Page Builder field is one of two ways
+    // to write the body, chosen per post, so a post opens in the form rather
+    // than in the page editor, where an entry with such a field otherwise
+    // opens wherever the field sits.
+    opensIn: "form",
     // Where a post previews: the address its `(frontend)/[[...slug]]` route
     // serves it at, so the editor's Preview, beside the form or in a tab,
     // shows the post as its template draws it. That route draws published

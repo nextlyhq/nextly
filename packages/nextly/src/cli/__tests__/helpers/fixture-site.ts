@@ -7,7 +7,13 @@
  * Its document starts as `discoveryDocument` builds a site's own, from
  * fixture facts, so a test changes only what it is about.
  */
-import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
+import {
+  createServer,
+  type IncomingHttpHeaders,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from "node:http";
 import type { AddressInfo } from "node:net";
 
 import {
@@ -15,11 +21,18 @@ import {
   type DiscoveryDocument,
 } from "../../../api/command-door/discovery/document";
 
-/** One request the site was sent. */
+/** One request the site was sent, its body as JSON where it had one. */
 export interface SiteRequest {
   method: string;
   path: string;
   headers: IncomingHttpHeaders;
+  body?: unknown;
+}
+
+/** How the site answers a call to another of its routes: a status and a JSON body. */
+export interface RouteAnswer {
+  status: number;
+  body: unknown;
 }
 
 /** How the site answers its discovery document's path. */
@@ -35,6 +48,11 @@ export interface FixtureSite {
   answer: DiscoveryAnswer;
   /** While set, each call for its discovery document waits for it before it is answered. */
   hold?: Promise<void>;
+  /**
+   * How it answers its other routes, by `<METHOD> <path>` under the API path
+   * (`GET /command/caller`); any route not here answers 404.
+   */
+  routes: Map<string, (request: SiteRequest) => RouteAnswer>;
   close(): Promise<void>;
 }
 
@@ -54,30 +72,58 @@ export function fixtureDocument(
 /** Starts a fixture site on a free loopback port. */
 export async function startFixtureSite(): Promise<FixtureSite> {
   const requests: SiteRequest[] = [];
-  const site = { answer: { kind: "status", status: 404 } } as {
+  const site = {
+    answer: { kind: "status", status: 404 },
+    routes: new Map(),
+  } as {
     answer: DiscoveryAnswer;
     hold?: Promise<void>;
+    routes: Map<string, (request: SiteRequest) => RouteAnswer>;
   };
   const server: Server = createServer((req, res) => {
-    requests.push({
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => answer(req, res, Buffer.concat(chunks).toString()));
+  });
+  function answer(
+    req: IncomingMessage,
+    res: ServerResponse,
+    text: string
+  ): void {
+    let body: unknown;
+    try {
+      body = text === "" ? undefined : (JSON.parse(text) as unknown);
+    } catch {
+      body = text;
+    }
+    const request: SiteRequest = {
       method: req.method ?? "",
       path: req.url ?? "",
       headers: req.headers,
-    });
-    const reply = (status: number, body: unknown) => {
+      ...(body === undefined ? {} : { body }),
+    };
+    requests.push(request);
+    const reply = (status: number, replyBody: unknown) => {
       res.writeHead(status, { "content-type": "application/json" });
-      res.end(JSON.stringify(body));
+      res.end(JSON.stringify(replyBody));
     };
     if (req.url !== "/admin/api/command/discovery") {
-      reply(404, { error: { code: "NOT_FOUND", message: "Not found." } });
+      const path = (req.url ?? "").replace(/^\/admin\/api/, "");
+      const route = site.routes.get(`${request.method} ${path}`);
+      if (route === undefined) {
+        reply(404, { error: { code: "NOT_FOUND", message: "Not found." } });
+        return;
+      }
+      const routed = route(request);
+      reply(routed.status, routed.body);
       return;
     }
-    const { answer } = site;
+    const discovery = site.answer;
     void (site.hold ?? Promise.resolve()).then(() => {
-      if (answer.kind === "document") reply(200, answer.document);
-      else reply(answer.status, answer.body ?? {});
+      if (discovery.kind === "document") reply(200, discovery.document);
+      else reply(discovery.status, discovery.body ?? {});
     });
-  });
+  }
   await new Promise<void>(resolve =>
     server.listen(0, "127.0.0.1", () => resolve())
   );
