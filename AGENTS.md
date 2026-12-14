@@ -94,13 +94,13 @@ Before editing a package, read its README.md and check for a nested AGENTS.md.
 
 ## Setup and dev loop
 
-- Requirements: Node `^22.12.0 || >=24.0.0`, pnpm 12.5.1
+- Requirements: Node `^22.22.2 || ^24.15.0 || >=26.0.0`, pnpm 12.29.0
   (`packageManager` is pinned in `package.json`; Corepack enforces the exact
   version). The ranges are disjoint deliberately, mirroring what the test
-  environment supports: the whole 23.x line is excluded, not merely untested,
-  and Node 20 is not supported.
+  environment supports: the 23.x and 25.x lines are excluded, not merely
+  untested, and Node 20 is not supported.
 - Two different facts, deliberately not one: `engines.node` above is the
-  CONTRACT the published packages make, and `.nvmrc` (24.22.1) is the version
+  CONTRACT the published packages make, and `.nvmrc` (24.24.0) is the version
   contributors, CI and the release job actually run. Every workflow reads
   `.nvmrc`, so the toolchain moves by editing that file; narrowing `engines`
   drops a Node line for users and is a separate decision. `package-smoke`
@@ -180,7 +180,7 @@ budget, the overrides and each operating system's caveats: the
   `storage-s3`, `storage-vercel-blob`, `storage-uploadthing`,
   `plugin-accounts`, `plugin-commerce`, `plugin-form-builder`, `plugin-mcp`, `plugin-page-builder`,
   `plugin-seo`,
-  `plugin-sdk`, `mcp`,
+  `plugin-sdk`, `mcp`, `plugin-ai`,
   `blocks-engine`, `blocks-react`, `builder`,
   `create-nextly-app`, `eslint-config`, `eslint-plugin`, `module-specifiers`,
   `prettier-config`, `tsconfig`,

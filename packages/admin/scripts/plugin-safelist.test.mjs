@@ -18,7 +18,8 @@ import { fileURLToPath } from "node:url";
 import { scopeCss, findUnscopedRules } from "@nextlyhq/admin-css";
 import { describe, expect, it, beforeAll } from "vitest";
 
-// import.meta.dirname requires Node 20.11+, above the repo's Node >=20 floor.
+// The directory from the module URL, which every Node resolves;
+// import.meta.dirname would need Node 20.11 or later.
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 let scoped = "";
 
