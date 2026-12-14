@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-The AI provider is now handed a frozen copy of the declaration of the task it runs, and may report how many content fields it left out of a request, as a count only, in the run's usage and usage event.
+The AI provider is now handed a frozen copy of the declaration of the task it runs, described once when the site starts (a start refuses a task whose declaration is malformed or whose shapes can't be described), and may report how many content fields it left out of a request, as a count only, in the run's usage and usage event.

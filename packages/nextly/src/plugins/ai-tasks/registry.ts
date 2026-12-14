@@ -20,6 +20,7 @@ import type { AuthenticatedScope } from "../../auth/authenticated-scope";
 import {
   AI_MODEL_ROLES,
   type AIProviderTaskDeclaration,
+  type AITaskJsonSchema,
   type AITaskRef,
 } from "../../domains/ai/ai-contract";
 import { recordAITasks } from "../../domains/ai/ai-task-list";
@@ -34,13 +35,28 @@ import type {
   AITaskContext,
   AITaskDeclaration,
   AITaskPerson,
+  AITaskResultTarget,
 } from "./types";
 
 /** One registered task: its owner, and the declaration as its owner wrote it. */
 export interface RegisteredAITask extends AITaskDeclaration {
   /** The declaring plugin's name: with `name`, the task's identity. */
   readonly owner: string;
+  /**
+   * What the provider is told of the task: described once, when the start
+   * checks it, deep-frozen, and handed to every run of it as it is.
+   */
+  readonly providerDeclaration: AIProviderTaskDeclaration;
 }
+
+/**
+ * The parts of a registered task a run reads: the shapes core checks the run
+ * against, and what the provider is told of the task.
+ */
+export type AITaskRunDeclaration = Pick<
+  RegisteredAITask,
+  "input" | "output" | "providerDeclaration"
+>;
 
 const globalForAITaskRegistry = globalThis as unknown as {
   __nextly_aiTaskRegistry?: ReadonlyMap<string, RegisteredAITask>;
@@ -67,6 +83,16 @@ const qualified = (owner: string, name: string): string =>
   `${owner}\u0000${name}`;
 
 const KNOWN_ROLES: ReadonlySet<string> = new Set(AI_MODEL_ROLES);
+
+/**
+ * Every place a task's result may go, keyed so the compiler holds it to the
+ * declared union: a target added there and not here fails to compile.
+ */
+const RESULT_TARGETS = {
+  suggestion: true,
+  draft: true,
+  caller: true,
+} satisfies Record<AITaskResultTarget, true>;
 
 /** True for a value that can check a model's answer (a zod schema). */
 function isShape(value: unknown): boolean {
@@ -106,6 +132,114 @@ function checkedTask(owner: string, task: AITaskDeclaration): void {
       named
     );
   }
+  checkedForProvider(owner, task);
+}
+
+/**
+ * The rest of what a provider is told of a task, held to its type: a
+ * plain-JavaScript plugin's slip is a start refusal naming the task, not a
+ * run that fails later or a model told something malformed.
+ */
+function checkedForProvider(owner: string, task: AITaskDeclaration): void {
+  const named = { plugin: owner, task: task.name };
+  if (!Number.isInteger(task.version) || task.version < 1) {
+    throw resolutionError(
+      "ai-task-bad-version",
+      `Plugin "${owner}" declares the AI task "${task.name}" with a version that isn't a whole number of 1 or more.`,
+      named
+    );
+  }
+  if (
+    typeof task.instructions !== "string" ||
+    task.instructions.trim() === ""
+  ) {
+    throw resolutionError(
+      "ai-task-no-instructions",
+      `Plugin "${owner}" declares the AI task "${task.name}" with no instructions.`,
+      named
+    );
+  }
+  const reads: unknown = task.reads;
+  if (
+    reads !== undefined &&
+    !(Array.isArray(reads) && reads.every(field => typeof field === "string"))
+  ) {
+    throw resolutionError(
+      "ai-task-bad-reads",
+      `Plugin "${owner}" declares the AI task "${task.name}" with reads that aren't a list of field names.`,
+      named
+    );
+  }
+  if (!Object.hasOwn(RESULT_TARGETS, task.resultGoesTo)) {
+    throw resolutionError(
+      "ai-task-bad-result-target",
+      `Plugin "${owner}" declares the AI task "${task.name}" with a result that goes nowhere a task's may (one of ${Object.keys(RESULT_TARGETS).join(", ")}).`,
+      named
+    );
+  }
+}
+
+/**
+ * What the provider is told of a checked task, described once at the start:
+ * a deep-frozen copy, so a provider that writes to it is refused and nothing
+ * in it is the plugin's own object.
+ *
+ * The shapes go as JSON Schema rather than as the zod schemas themselves. A
+ * zod schema defines its own methods on first use, so freezing one breaks
+ * its parsing, and an unfrozen one handed over would let a provider change
+ * the shape core checks every later run with. The input is described as it
+ * is after parsing, which is what the provider is handed; the output as the
+ * model must write it, before the shape's own transforms. A part JSON Schema
+ * cannot express (a date, a transform's result) is left open, since core
+ * still parses with the real shape. Describing runs plugin code and can
+ * fail (a lazy part that rebuilds itself, two parts sharing an id, a schema
+ * from another zod), so it happens here, where a failure stops the start
+ * naming the task, rather than on every run.
+ *
+ * @throws NextlyError (`PLUGIN_RESOLUTION_ERROR`) for a shape that cannot be
+ *   described, naming the plugin, the task and the shape.
+ */
+function describedTask(
+  owner: string,
+  task: AITaskDeclaration
+): AIProviderTaskDeclaration {
+  const undescribable = (shape: "input" | "output", cause: unknown): never => {
+    throw resolutionError(
+      "ai-task-shape-undescribable",
+      `Plugin "${owner}" declares the AI task "${task.name}" with an ${shape} shape that can't be described as JSON Schema: ${cause instanceof Error ? cause.message : String(cause)}`,
+      { plugin: owner, task: task.name, shape }
+    );
+  };
+  const describe = (
+    shape: "input" | "output",
+    io: "input" | "output"
+  ): AITaskJsonSchema => {
+    try {
+      return z.toJSONSchema(task[shape], { io, unrepresentable: "any" });
+    } catch (error) {
+      return undescribable(shape, error);
+    }
+  };
+  const input = describe("input", "output");
+  const output = describe("output", "input");
+  return detachedSnapshot<AIProviderTaskDeclaration>(
+    {
+      version: task.version,
+      instructions: task.instructions,
+      input,
+      output,
+      reads: [...(task.reads ?? [])],
+      resultGoesTo: task.resultGoesTo,
+      cacheable: task.cacheable === true,
+      abilities: {
+        structuredOutput: task.abilities?.structuredOutput === true,
+        imageInput: task.abilities?.imageInput === true,
+      },
+    },
+    // A JSON Schema is plain data, so this copy cannot fail; were it to, the
+    // task is refused the same way.
+    () => undescribable("input", "the description could not be copied")
+  );
 }
 
 /**
@@ -114,7 +248,9 @@ function checkedTask(owner: string, task: AITaskDeclaration): void {
  *
  * @throws NextlyError (`PLUGIN_RESOLUTION_ERROR`) for a task with no name,
  *   one owner's two tasks of the same name, a task with no input or output
- *   shape, or one with no known role, naming the task and its owner.
+ *   shape, one with no known role, a version, instructions, reads or result
+ *   target that isn't what its type says, or a shape that can't be described
+ *   to a provider, naming the task and its owner.
  */
 export function collectAITasks(
   plugins: readonly PluginDefinition[]
@@ -142,8 +278,9 @@ export function collectAITasks(
         );
       }
       checkedTask(plugin.name, task);
+      const providerDeclaration = describedTask(plugin.name, task);
       taken.add(key);
-      found.push({ ...task, owner: plugin.name });
+      found.push({ ...task, owner: plugin.name, providerDeclaration });
     }
   }
   return found;
@@ -161,77 +298,6 @@ function refOf(task: RegisteredAITask): AITaskRef {
     // the right to edit it; a result for the caller only changes nothing.
     writesToTarget: task.resultGoesTo !== "caller",
   });
-}
-
-/**
- * The parts of a registered declaration a run reads: the shapes core checks
- * the run against, and what the provider is told of the task.
- */
-export type AITaskRunDeclaration = Pick<
-  AITaskDeclaration,
-  | "version"
-  | "instructions"
-  | "input"
-  | "output"
-  | "reads"
-  | "resultGoesTo"
-  | "cacheable"
->;
-
-/**
- * What the provider is told of one task, derived from its registered
- * declaration for the run being handed over: a deep-frozen copy, so a
- * provider that writes to it is refused and the registry keeps what later
- * runs are checked against.
- *
- * The shapes go as JSON Schema rather than as the zod schemas themselves. A
- * zod schema defines its own methods on first use, so freezing one breaks
- * its parsing, and an unfrozen one handed over would let a provider change
- * the shape core checks every later run with. The input is described as it
- * is after parsing, which is what the provider is handed; the output as the
- * model must write it, before the shape's own transforms. A part JSON Schema
- * cannot express (a date, a custom check) is left open rather than refused:
- * core still parses with the real shape.
- *
- * @throws NextlyError (`INTERNAL_ERROR`) when a shape cannot be described
- *   or the description copied, so the run ends as failed with core's own
- *   error rather than zod's.
- */
-export function providerDeclarationOf(
-  task: AITaskRunDeclaration
-): AIProviderTaskDeclaration {
-  const refuse = (cause?: unknown): never => {
-    throw NextlyError.internal({
-      cause: cause instanceof Error ? cause : undefined,
-      logContext: { reason: "ai-task-declaration-not-described" },
-    });
-  };
-  let shapes: Pick<AIProviderTaskDeclaration, "input" | "output">;
-  try {
-    shapes = {
-      input: z.toJSONSchema(task.input, {
-        io: "output",
-        unrepresentable: "any",
-      }),
-      output: z.toJSONSchema(task.output, {
-        io: "input",
-        unrepresentable: "any",
-      }),
-    };
-  } catch (error) {
-    return refuse(error);
-  }
-  return detachedSnapshot<AIProviderTaskDeclaration>(
-    {
-      version: task.version,
-      instructions: task.instructions,
-      ...shapes,
-      reads: [...(task.reads ?? [])],
-      resultGoesTo: task.resultGoesTo,
-      cacheable: task.cacheable === true,
-    },
-    refuse
-  );
 }
 
 /**
