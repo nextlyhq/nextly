@@ -314,9 +314,9 @@ async function serveOriginal(
     });
   }
 
-  // A cloud key need not end in the type's extension (UploadThing chooses
-  // keys with none), so the stored row's type stands where the name says
-  // nothing.
+  // A cloud key need not end in the type's extension (a storage that
+  // chooses its own keys may give them none), so the stored row's type stands
+  // where the name says nothing.
   const type = typeByStoredName(media.filename) ?? media.mimeType;
   if (!isSvgMimeType(canonicalMimeType(type))) {
     return new Response(null, {
