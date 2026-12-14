@@ -380,7 +380,7 @@ describe("the address", () => {
     await screen.findByText("Saved as a draft.");
     const title = screen.getByRole("textbox", { name: "Title" });
     await userEvent.type(title, "Café Menu");
-    expect(addressText()).toBe("ridgeline.example/café-menu");
+    expect(addressText()).toBe("ridgeline.example/cafe-menu");
 
     await userEvent.click(
       screen.getByRole("button", { name: "Change the address" })
