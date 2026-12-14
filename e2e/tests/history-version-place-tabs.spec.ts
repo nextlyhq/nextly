@@ -66,10 +66,11 @@ test.describe("place tabs on a past version in the editor", () => {
     const fixture = strip.getByRole("tab", { name: /^Fixture/ });
     await expect(content).toBeVisible();
     await expect(fixture).toBeVisible();
-    expect(
-      content.compareDocumentPosition(fixture) &
-        Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy();
+    // In the strip's own order: the content tab first, the fixture after it.
+    const labels = await strip.getByRole("tab").allInnerTexts();
+    const order = labels.map(label => label.trim().split(/\s/)[0]);
+    expect(order.indexOf("Content")).toBe(0);
+    expect(order.indexOf("Fixture")).toBeGreaterThan(0);
 
     // The title the second save changed belongs to no tab's fields, so the
     // content tab carries it: one change, said in words in the tab's name.
