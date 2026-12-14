@@ -119,6 +119,34 @@ export function resolveEntryId(
 }
 
 /**
+ * The id a restore keeps: the one the entry had where it came from, on every
+ * collection, whatever its options.
+ *
+ * Only the restore write asks this; a person's create still goes through
+ * `resolveEntryId`. A restore puts an entry back exactly as it was, and every
+ * reference to the entry names that id. The collection's options decide only
+ * the ids it generates: one that moved to time-ordered ids still holds the
+ * random ones it made before, so any UUID is kept. A value that is no UUID is
+ * refused, as a person's supplied id is, because the column is the primary
+ * key every relation resolves through.
+ */
+export function keptEntryId(supplied: unknown): string {
+  if (isUuid(supplied)) return supplied;
+  throw NextlyError.validation({
+    errors: [{ path: "id", code: "INVALID", message: "id must be a UUID." }],
+    logContext: { reason: "restored-id-invalid" },
+  });
+}
+
+/**
+ * Whether `value` is a UUID of any version: the ids a restore keeps as given,
+ * an entry's (`keptEntryId`) and a field group instance's.
+ */
+export function isUuid(value: unknown): value is string {
+  return typeof value === "string" && UUID.test(value);
+}
+
+/**
  * Validate a client-supplied id as the kind this collection generates.
  *
  * Checked rather than trusted because the column is the primary key and every

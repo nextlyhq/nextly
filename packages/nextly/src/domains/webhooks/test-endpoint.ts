@@ -52,6 +52,12 @@ export interface WebhookTestResult {
   error?: string;
   /** A truncated copy of the receiver's response body, when readable. */
   responseSnippet?: string;
+  /**
+   * @experimental Why the site's environment kept the test from being sent
+   * (a local site, or a staging site whose switch for the endpoint is off),
+   * as a delivery records it; no request was made. Absent when it was sent.
+   */
+  notSent?: string;
 }
 
 export interface EndpointProbeInput {

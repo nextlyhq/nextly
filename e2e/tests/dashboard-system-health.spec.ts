@@ -1,7 +1,9 @@
 /**
  * System health in a browser, as a super-admin: the status line, the facts
  * the test app's SQLite database answers (no Connection line, since a file has
- * nothing to encrypt), and Details with the runtime and plugins.
+ * nothing to encrypt), and Details with the runtime and plugins. Search is
+ * drawn by the dev server, a local site, and not by the production server the
+ * suite also runs against (`E2E_SERVER=production`, `NEXTLY_ENV=production`).
  *
  * Placed by the test through the layout, as the Note spec places its card, so
  * the spec is about what the card draws.
@@ -18,6 +20,9 @@ import { test } from "./support/test";
 test.describe.configure({ lock: [LOCK.dashboard] });
 
 const API = "/admin/api";
+
+/** Whether the suite runs against a production server, a production site. */
+const PRODUCTION = process.env.E2E_SERVER === "production";
 const CARD = "core/system-health";
 
 interface Layout {
@@ -69,9 +74,23 @@ test("System health says how the install stands, fact by fact, and opens Details
     "Migrations",
     "Storage",
     "Email",
+    ...(PRODUCTION ? [] : ["Search"]),
     "Background jobs",
     "Scheduled work",
   ]);
+  if (PRODUCTION) {
+    // A production site is indexed as normal: no Search line.
+    await expect(card.getByTestId("system-health-search")).toHaveCount(0);
+  } else {
+    // The dev server is a local site, so Search is drawn, and the
+    // playground's Proxy tells search engines to stay away: the card asked
+    // its home page, which the dev server may compile first.
+    await expect(
+      card
+        .getByTestId("system-health-search")
+        .getByTestId("system-health-value")
+    ).toHaveText("Hidden from search engines", { timeout: 60_000 });
+  }
   await expect(card.getByTestId("system-health-database")).toContainText(
     /^SQLite \d+\.\d+\.\d+ · \d+ ms$/
   );

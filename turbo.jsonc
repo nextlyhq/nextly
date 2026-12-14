@@ -673,7 +673,8 @@
       // is served, beside the servers E2E_PORT and E2E_PROD_PORT place.
       // E2E_SERVER and E2E_PRODUCTION_PREBUILT choose the server the suite
       // runs against (dev or production) and whether that build is reused;
-      // E2E_DEV_SPECS_ONLY runs only the specs that need the dev server.
+      // E2E_DEV_SPECS_ONLY runs only the specs that need the dev server, and
+      // E2E_DEV_SPECS_PART one of the three runs CI cuts them into.
       // E2E_FONT_CATALOGUE_PORT: where the stand-in font catalogue the fonts
       // spec reads is served, beside E2E_PORT by default.
       // E2E_HEADER_FOOTER_IN_CODE_ONLY runs only the specs of a site that
@@ -686,6 +687,7 @@
       "env": [
         "CI",
         "E2E_DEV_SPECS_ONLY",
+        "E2E_DEV_SPECS_PART",
         "E2E_FIRST_FILL_ONLY",
         "E2E_FOLDED_BLOCKS_ONLY",
         "E2E_FONT_CATALOGUE_PORT",

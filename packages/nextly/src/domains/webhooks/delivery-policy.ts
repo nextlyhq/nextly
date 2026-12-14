@@ -9,6 +9,118 @@
  * @module domains/webhooks/delivery-policy
  */
 
+import type { SafetyDefaults, WebhookDefault } from "../environments/defaults";
+import type { SiteEnvironment } from "../environments/environments";
+
+/**
+ * The status of a delivery the site's environment kept from being sent: a
+ * local site sends no webhook, a staging site only those switched on for it.
+ * Final: no request is made, none is due, nothing counts against the
+ * endpoint, and its reason is kept as the delivery's last error.
+ *
+ * @experimental
+ */
+export const NOT_SENT_STATUS = "not-sent";
+
+/**
+ * Which webhooks the site's environment sends, and the environment it is in
+ * effect for: `normal` sends every one, `off` none, and `one-by-one` only
+ * those a person switched on for this site ("Send from this staging site").
+ *
+ * @experimental
+ */
+export interface WebhookRule {
+  readonly environment: SiteEnvironment;
+  readonly route: WebhookDefault;
+}
+
+/**
+ * The webhook rule a sender asks before it sends: the environment service's
+ * answer, read once a pass. A failure to decide reaches the sender, which
+ * then sends nothing.
+ *
+ * @experimental
+ */
+export interface WebhookRuleSource {
+  now(): Promise<WebhookRule>;
+}
+
+/**
+ * The rule of a site in `state`: its environment's webhook default, as the
+ * environment service answers it (a default the site's config changed
+ * included). Pure.
+ *
+ * @experimental
+ */
+export function webhookRuleOf(state: {
+  readonly environment: SiteEnvironment;
+  readonly defaults: Pick<SafetyDefaults, "webhooks">;
+}): WebhookRule {
+  return { environment: state.environment, route: state.defaults.webhooks };
+}
+
+/**
+ * Whether a site under `rule` has the per-endpoint staging switch: only where
+ * webhooks are switched on one by one. Elsewhere nothing reads or sets it,
+ * so a production site never sets one. Pure.
+ *
+ * @experimental
+ */
+export function hasStagingSwitch(rule: WebhookRule): boolean {
+  return rule.route === "one-by-one";
+}
+
+/**
+ * Whether a stored staging switch reads as on: `true`, or `1` where SQLite
+ * keeps the flag as a number. Anything else is off, so a value no dialect
+ * writes never sends. Pure.
+ *
+ * @experimental
+ */
+export function switchedOnAsStored(stored: unknown): boolean {
+  return stored === true || stored === 1;
+}
+
+/**
+ * The staging switch as a caller sees it under `rule`: on or off where the
+ * site has one, `null` where it has none (a site with no rule sends as
+ * addressed, as production does). Pure.
+ *
+ * @experimental
+ */
+export function stagingSwitchView(
+  rule: WebhookRule | undefined,
+  stored: unknown
+): boolean | null {
+  return rule !== undefined && hasStagingSwitch(rule)
+    ? switchedOnAsStored(stored)
+    : null;
+}
+
+/**
+ * Why a delivery is not sent under `rule`, as its record says it, given
+ * whether its endpoint is switched on for this staging site; `null` when it
+ * is sent. A switch only counts where the rule has one, so a switch a copied
+ * database brought on sends nothing from a local site. Pure.
+ *
+ * @experimental
+ */
+export function notSentReason(
+  rule: WebhookRule,
+  switchedOn: boolean
+): string | null {
+  switch (rule.route) {
+    case "normal":
+      return null;
+    case "off":
+      return `Not sent: webhooks are off on ${rule.environment} sites`;
+    case "one-by-one":
+      return switchedOn
+        ? null
+        : "Not sent: “Send from this staging site” is off for this webhook";
+  }
+}
+
 /**
  * The error a delivery is ended with because its endpoint is off: when a
  * person turns it off, when the site switches it off, and when a delivery
