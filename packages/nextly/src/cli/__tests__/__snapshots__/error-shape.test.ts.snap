@@ -2575,6 +2575,13 @@ exports[`each code, as a command ends with it > TRANSLATIONS_UNRECORDED 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/translations-unrecorded  (TRANSLATIONS_UNRECORDED)"
 `;
 
+exports[`each code, as a command ends with it > TRASH_PERMISSION_HELD_BY_ANOTHER 1`] = `
+"✗ The permission \`restore-posts\` was not made by the trash, so deleted entries of "posts" cannot be restored or removed for good. Nothing was changed.
+  Why:  The trash asks for \`restore-<collection>\` and \`empty-<collection>\`, and uses only the ones it made. A permission of the same name was made another way (by hand through the permissions API, or by a review workflow's step before the trash existed), and its grants stay its own.
+  Next: As a super admin, rename it with \`PATCH /admin/api/permissions/{id}\` (its grants go with it), or delete it with \`DELETE /admin/api/permissions/{id}\` once no role holds it. The next start makes the trash's own, which no role holds until it is granted.
+  Docs: https://nextlyhq.com/docs/cli/errors/trash-permission-held-by-another  (TRASH_PERMISSION_HELD_BY_ANOTHER)"
+`;
+
 exports[`each code, as a command ends with it > UI_SCHEMA_INVALID 1`] = `
 "✗ \`ui-schema.json\` failed validation.
   Why:  collections.0.slug: slug must match ^[a-z][a-z0-9_-]*$
