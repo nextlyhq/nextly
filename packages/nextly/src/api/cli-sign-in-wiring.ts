@@ -1,8 +1,8 @@
 /**
  * The command line's sign-in routes as the running site serves them: the
  * handlers of `./cli-sign-in` built over the site's own database, its
- * signing secret, its limit store, its configuration and its audit trail
- * (@experimental).
+ * signing secret, its limit store, its configuration, its audit trail and
+ * the plugins' auth hooks an admin sign-in runs (@experimental).
  *
  * Built per request from the container, so a configuration reload or a
  * rotated secret applies at once, and nothing is read before the site has
@@ -13,7 +13,9 @@
 import { createCliCredentialService } from "../auth/cli-credentials/service";
 import { cliCredentialStore } from "../auth/cli-credentials/store";
 import { cliSignInRequestStore } from "../auth/cli-sign-in/database-store";
+import { placeSources } from "../auth/cli-sign-in/place";
 import { createCliSignInService } from "../auth/cli-sign-in/service";
+import { buildAuthRouterDeps } from "../auth/handlers/deps-bridge";
 import { RateLimiter } from "../auth/middleware/rate-limiter";
 import { container, getService } from "../di";
 import { buildAuditLogWriter } from "../domains/audit/audit-log-writer";
@@ -26,6 +28,7 @@ import { readProxyTrustSettings } from "../utils/proxy-trust";
 import {
   createCliSignInHandlers,
   dispatchCliSignIn,
+  runAfterLoginHooks,
   type CliSignInRouteDeps,
 } from "./cli-sign-in";
 import { requireRouteAuthentication } from "./route-auth";
@@ -72,6 +75,7 @@ async function liveDeps(): Promise<CliSignInRouteDeps> {
     auditLog: buildAuditLogWriter(getService as (name: string) => unknown),
     codeEntryLimiter: new RateLimiter(getService("coreRateLimitStore")),
     proxyTrust: readProxyTrustSettings(() => container.get("config")),
+    placeSources: placeSources(config),
     allowedOrigins: env.NEXTLY_ALLOWED_ORIGINS_PARSED ?? [],
     authenticate: requireRouteAuthentication,
     emailOf: async userId => {
@@ -82,6 +86,13 @@ async function liveDeps(): Promise<CliSignInRouteDeps> {
       });
       return typeof row?.email === "string" ? row.email : null;
     },
+    // The admin sign-in's own registry of plugin hooks, each bound to its
+    // plugin's context, built only for a sign-in that finished.
+    afterLogin: userId =>
+      runAfterLoginHooks(
+        buildAuthRouterDeps(getService as (name: string) => unknown),
+        userId
+      ),
   };
 }
 

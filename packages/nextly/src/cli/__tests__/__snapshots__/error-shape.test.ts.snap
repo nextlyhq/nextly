@@ -2401,7 +2401,7 @@ exports[`each code, as a command ends with it > SIGN_IN_PAGE_NOT_ON_SITE 1`] = `
 
 exports[`each code, as a command ends with it > SIGN_IN_SITE_NOT_HTTPS 1`] = `
 "✗ That is not a site's https address.
-  Why:  The command line signs in only over https, to the site's own address.
+  Why:  The command line signs in only over https, or over http to a site on this machine (localhost, 127.0.0.1 or [::1]).
   Next: Run \`nextly login https://example.com\` with your site's address.
   Docs: https://nextlyhq.com/docs/cli/errors/sign-in-site-not-https  (SIGN_IN_SITE_NOT_HTTPS)"
 `;

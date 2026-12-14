@@ -41,23 +41,6 @@ export interface SiteAnswer {
 }
 
 /**
- * The site the person named, as its origin: `https` only, with no user name,
- * path, query or fragment kept. Null when it is not such an address.
- */
-export function siteOrigin(given: string): string | null {
-  let url: URL;
-  try {
-    url = new URL(given);
-  } catch {
-    return null;
-  }
-  if (url.protocol !== "https:" || url.username !== "" || url.password !== "") {
-    return null;
-  }
-  return url.origin;
-}
-
-/**
  * Whether the site refused a call because the sign-in it carried has ended:
  * revoked, past its end, or its account refused. The site answers that, and
  * only that, as 401 with its own AUTH_REQUIRED envelope; a bare 401 is a

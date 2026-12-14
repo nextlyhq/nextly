@@ -27,15 +27,11 @@ import {
 } from "../keychain";
 import { withRenewalLock } from "../keychain/renewal-lock";
 import { settingsFolder } from "../local-settings";
+import { signInOrigin } from "../open-address";
 import type { Logger } from "../utils/logger";
 
 import { freshSignIn } from "./login-renew";
-import {
-  callSite,
-  endedBySite,
-  siteOrigin,
-  type SiteFetch,
-} from "./login-site";
+import { callSite, endedBySite, type SiteFetch } from "./login-site";
 
 export interface LogoutDeps {
   fetch: SiteFetch;
@@ -151,7 +147,7 @@ export async function runLogout(
   options: { dryRun?: boolean },
   deps: LogoutDeps
 ): Promise<void> {
-  const site = siteOrigin(given);
+  const site = signInOrigin(given);
   if (site === null) throw signInSiteNotHttps("logout");
   const { store, warning } = await deps.openStore();
   // Every sign-in kept for the site: after a keychain outage, the keychain

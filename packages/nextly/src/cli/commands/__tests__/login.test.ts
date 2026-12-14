@@ -91,7 +91,9 @@ beforeEach(async () => {
     auditLog: { write: async () => {} },
     codeEntryLimiter: new RateLimiter(new SlidingWindowMemoryStore()),
     proxyTrust: { trustProxy: false, trustedProxyIps: [] },
+    placeSources: { vercel: false, cloudflare: false },
     allowedOrigins: [],
+    afterLogin: async () => {},
     emailOf: async (userId: string) => `${userId}@example.com`,
     authenticate: async (request: Request): Promise<AuthContext> => {
       const who = request.headers.get("x-person");
@@ -444,7 +446,45 @@ describe("nextly login", () => {
   });
 
   it.each([
-    ["http, which it never sends a sign-in over", "http://site.example"],
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://[::1]:3000",
+  ])(
+    "signs in through the browser to a site on this machine over http, %s",
+    async local => {
+      const opened: string[] = [];
+      await runLogin(
+        local,
+        {},
+        deps({
+          openBrowser: page => {
+            opened.push(page.href);
+            return browser(page);
+          },
+        })
+      );
+      expect(opened).toHaveLength(1);
+      expect(opened[0]?.startsWith(`${local}/admin/cli-sign-in?request=`)).toBe(
+        true
+      );
+      expect((await store.read(local))?.issuer).toBe(local);
+      expect(printedSecrets()).toEqual([]);
+    }
+  );
+
+  it.each([
+    [
+      "http on another machine, which it never sends a sign-in over",
+      "http://site.example",
+    ],
+    [
+      "http to a name that only starts like this machine",
+      "http://localhost.evil.com:3000",
+    ],
+    [
+      "http to an address that only starts like this machine",
+      "http://127.0.0.1.evil.com",
+    ],
     ["no address at all", "site.example"],
   ])("ends with SIGN_IN_SITE_NOT_HTTPS for %s", async (_case, given) => {
     expect(await failure(runLogin(given, {}, deps()))).toBe(

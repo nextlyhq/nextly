@@ -573,6 +573,18 @@ export interface SecurityConfig {
   trustProxy?: boolean;
 
   /**
+   * @experimental The site is behind Cloudflare: every request reaches it
+   * through Cloudflare, which sets its own location headers (`cf-ipcountry`,
+   * and `cf-ipcity` where its visitor location headers are on). The
+   * approximate place a command line sign-in page shows is then read from
+   * them. Unset, those headers are whatever the client sent, and are never
+   * read. Vercel's own location headers are read on Vercel without this.
+   *
+   * @default false
+   */
+  behindCloudflare?: boolean;
+
+  /**
    * @experimental Where a plugin's password check asks whether a password
    * has appeared in a breach, when the plugin asks for that check.
    *

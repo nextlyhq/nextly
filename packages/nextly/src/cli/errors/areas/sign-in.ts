@@ -16,7 +16,7 @@ import { defineCodes } from "../define";
 export const SIGN_IN_CODES = defineCodes({
   SIGN_IN_SITE_NOT_HTTPS: {
     cause:
-      "The site given to `nextly login` or `nextly logout` is not an https address, which is the only kind the command line signs in to.",
+      "The site given to `nextly login` or `nextly logout` is not an https address, or an http address on this machine, the only kinds the command line signs in to.",
   },
   SIGN_IN_SITE_UNREACHABLE: {
     cause:
@@ -32,7 +32,7 @@ export const SIGN_IN_CODES = defineCodes({
   },
   SIGN_IN_PAGE_NOT_ON_SITE: {
     cause:
-      "The site sent a sign-in page or link that is not on the site's own https address, so the command line opened and showed nothing.",
+      "The site sent a sign-in page or link that is not on the site's own address, so the command line opened and showed nothing.",
   },
   SIGN_IN_DENIED: {
     cause: "The person denied the sign-in on the site's sign-in page.",
@@ -67,11 +67,11 @@ export const SIGN_IN_CODES = defineCodes({
   },
 });
 
-/** The address given is not a site's https address. */
+/** The address given is not a site's https address, nor http on this machine. */
 export function signInSiteNotHttps(command: "login" | "logout"): CliError {
   return new CliError("SIGN_IN_SITE_NOT_HTTPS", {
     what: "That is not a site's https address.",
-    why: "The command line signs in only over https, to the site's own address.",
+    why: "The command line signs in only over https, or over http to a site on this machine (localhost, 127.0.0.1 or [::1]).",
     next: `Run \`nextly ${command} https://example.com\` with your site's address.`,
   });
 }

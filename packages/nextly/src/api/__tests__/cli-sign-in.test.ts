@@ -16,14 +16,17 @@ import {
 import { memoryCliSignInRequestStore } from "../../auth/cli-sign-in/__tests__/memory-request-store";
 import { createCliSignInService } from "../../auth/cli-sign-in/service";
 import type { AuthContext } from "../../auth/middleware";
+import { AuthHookRegistry } from "../../auth/pipeline/hooks";
 import { RateLimiter } from "../../auth/middleware/rate-limiter";
 import { SlidingWindowMemoryStore } from "../../auth/middleware/sliding-window-store";
 import type { AuditEvent } from "../../domains/audit/audit-log-writer";
 import { CLI_SIGN_IN_CODE_ENTRY_LIMIT } from "../../domains/limits/cli-sign-in-code-entry";
 import { NextlyError } from "../../errors/nextly-error";
+import type { PluginContext } from "../../plugins/plugin-context";
 import {
   createCliSignInHandlers,
   dispatchCliSignIn,
+  runAfterLoginHooks,
   type CliSignInHandlers,
 } from "../cli-sign-in";
 
@@ -35,6 +38,14 @@ const redirectUri = "http://127.0.0.1:49152/callback";
 const state = "state-of-the-command-line-0123";
 
 let audit: AuditEvent[];
+/** The people the plugins' afterLogin hooks were told of, in order. */
+let afterLogins: string[];
+/** The afterLogin hooks and the audit rows, in the order they happened. */
+let happened: string[];
+/** What the afterLogin hooks do: note the person, or throw. */
+let afterLogin: (userId: string) => Promise<void>;
+/** Whose location headers the site reads. */
+let sources: { vercel: boolean; cloudflare: boolean };
 let phoneOn: boolean;
 /** How the routes find the approver's email, shown by the command line. */
 let emailLookup: (userId: string) => Promise<string | null>;
@@ -43,6 +54,13 @@ let handlers: CliSignInHandlers;
 
 beforeEach(() => {
   audit = [];
+  afterLogins = [];
+  happened = [];
+  afterLogin = async userId => {
+    afterLogins.push(userId);
+    happened.push(`afterLogin ${userId}`);
+  };
+  sources = { vercel: false, cloudflare: false };
   phoneOn = true;
   emailLookup = async userId => `${userId}@example.com`;
   credentials = createCliCredentialService({
@@ -61,12 +79,17 @@ beforeEach(() => {
     auditLog: {
       write: async (event: AuditEvent) => {
         audit.push(event);
+        happened.push(event.kind);
       },
     },
     codeEntryLimiter: new RateLimiter(new SlidingWindowMemoryStore()),
     proxyTrust: { trustProxy: false, trustedProxyIps: [] },
+    get placeSources() {
+      return sources;
+    },
     allowedOrigins: [],
     emailOf: (userId: string) => emailLookup(userId),
+    afterLogin: (userId: string) => afterLogin(userId),
     // A session for `x-person`, an API key for `x-key`, else no one.
     authenticate: async (request: Request): Promise<AuthContext> => {
       const person = request.headers.get("x-person");
@@ -106,10 +129,13 @@ function call(
     bearer?: string;
     /** The address's query, as `?page=2&limit=1`. */
     query?: string;
+    /** Any other headers the request carries. */
+    headers?: Record<string, string>;
   } = {}
 ) {
   const headers: Record<string, string> = {
     "content-type": "application/json",
+    ...init.headers,
   };
   if (init.person) headers["x-person"] = init.person;
   if (init.key) headers["x-key"] = init.key;
@@ -135,11 +161,12 @@ async function json(response: Response) {
   };
 }
 
-async function startBrowser() {
+async function startBrowser(headers: Record<string, string> = {}) {
   const response = await call(
     "startBrowserSignIn",
     {},
     {
+      headers,
       body: {
         codeChallenge: challenge,
         redirectUri,
@@ -174,6 +201,162 @@ async function signedInThroughTheBrowser(person = "user-1") {
     credentialId: string;
   };
 }
+
+/** Location headers a requester sets for itself, as a host would. */
+const SPOOFED_PLACE = {
+  "x-vercel-ip-city": "Paris",
+  "x-vercel-ip-country": "FR",
+  "cf-ipcity": "Lahore",
+  "cf-ipcountry": "PK",
+};
+
+/** The place the browser sign-in page shows for a start carrying `headers`. */
+async function placeShownFor(headers: Record<string, string>) {
+  const { requestId } = await startBrowser(headers);
+  const shown = await json(
+    await call(
+      "describeBrowserSignIn",
+      { requestId },
+      { ...page(), verb: "GET" }
+    )
+  );
+  return shown.place;
+}
+
+describe("the place a sign-in page shows", () => {
+  it("is unknown on a site neither on Vercel nor behind Cloudflare, whatever headers the requester sets", async () => {
+    expect(await placeShownFor(SPOOFED_PLACE)).toBeNull();
+  });
+
+  it("is Vercel's on Vercel, and Cloudflare's where the site declares it", async () => {
+    sources = { vercel: true, cloudflare: false };
+    expect(await placeShownFor(SPOOFED_PLACE)).toBe("Paris, FR");
+    sources = { vercel: false, cloudflare: true };
+    expect(await placeShownFor(SPOOFED_PLACE)).toBe("Lahore, PK");
+  });
+});
+
+describe("the plugins' afterLogin hooks on a finished sign-in", () => {
+  it("run once for the person a browser sign-in signed in, before the success is recorded", async () => {
+    const finished = await signedInThroughTheBrowser("user-2");
+    expect(finished.status).toBe("signed-in");
+    expect(afterLogins).toEqual(["user-2"]);
+    expect(happened).toEqual(["afterLogin user-2", "login-succeeded"]);
+  });
+
+  it("run once for a phone sign-in, and not while its poll still waits", async () => {
+    const started = await json(
+      await call(
+        "startPhoneSignIn",
+        {},
+        { body: { machine: "server", system: "Linux" } }
+      )
+    );
+    const pollToken = String(started.pollToken);
+    await call("pollPhoneSignIn", {}, { body: { pollToken } });
+    expect(afterLogins).toEqual([]);
+    await call(
+      "approvePhoneSignIn",
+      {},
+      { ...page(), body: { code: String(started.userCode) } }
+    );
+    const finished = await json(
+      await call("pollPhoneSignIn", {}, { body: { pollToken } })
+    );
+    expect(finished.status).toBe("signed-in");
+    expect(afterLogins).toEqual(["user-1"]);
+  });
+
+  it("do not run for a finish that signs no one in", async () => {
+    const { requestId } = await startBrowser();
+    await call("approveBrowserSignIn", { requestId }, page());
+    const response = await call(
+      "exchangeBrowserSignIn",
+      { requestId },
+      { body: { code: "x".repeat(43), codeVerifier: verifier } }
+    );
+    expect(response.status).toBe(403);
+    expect(afterLogins).toEqual([]);
+  });
+
+  it("only notify: a hook that throws leaves the sign-in standing and recorded", async () => {
+    afterLogin = async () => {
+      throw new Error("the notifier is down");
+    };
+    const finished = await signedInThroughTheBrowser();
+    expect(finished.status).toBe("signed-in");
+    expect(
+      await credentials.verify(finished.accessToken, "command")
+    ).toMatchObject({ ok: true });
+    expect(audit).toEqual([
+      expect.objectContaining({
+        kind: "login-succeeded",
+        actorUserId: "user-1",
+        metadata: { strategy: "cli-browser" },
+      }),
+    ]);
+  });
+});
+
+describe("running the plugins' afterLogin hooks", () => {
+  const pluginCtx = {} as PluginContext;
+  const stored = {
+    id: "user-1",
+    email: "ada@example.com",
+    name: "Ada",
+    image: null,
+    isActive: true,
+  };
+
+  it("hands each hook the account as stored, with the plugin's context", async () => {
+    const told: unknown[] = [];
+    const authHooks = new AuthHookRegistry();
+    authHooks.add({
+      afterLogin: (user, ctx) => {
+        told.push({ user, ctx });
+      },
+    });
+    await runAfterLoginHooks(
+      { authHooks, pluginCtx, findUserById: async () => stored },
+      "user-1"
+    );
+    expect(told).toEqual([
+      {
+        user: {
+          id: "user-1",
+          email: "ada@example.com",
+          name: "Ada",
+          image: null,
+        },
+        ctx: pluginCtx,
+      },
+    ]);
+  });
+
+  it("tells no hook of an account no longer there, and reads none with no hooks", async () => {
+    const told: unknown[] = [];
+    const authHooks = new AuthHookRegistry();
+    authHooks.add({ afterLogin: user => void told.push(user) });
+    await runAfterLoginHooks(
+      { authHooks, pluginCtx, findUserById: async () => null },
+      "user-1"
+    );
+    expect(told).toEqual([]);
+    let read = false;
+    await runAfterLoginHooks(
+      {
+        authHooks: new AuthHookRegistry(),
+        pluginCtx,
+        findUserById: async () => {
+          read = true;
+          return stored;
+        },
+      },
+      "user-1"
+    );
+    expect(read).toBe(false);
+  });
+});
 
 describe("a browser sign-in through the routes", () => {
   it("starts from the command line, is approved on the page, and finishes with tokens recorded as cli-browser", async () => {

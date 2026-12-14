@@ -45,14 +45,13 @@ import {
 } from "../keychain";
 import { withRenewalLock } from "../keychain/renewal-lock";
 import { settingsFolder } from "../local-settings";
-import { addressToOpen, openInBrowser } from "../open-address";
+import { addressToOpen, openInBrowser, signInOrigin } from "../open-address";
 import type { Logger } from "../utils/logger";
 
 import { listenForRedirect } from "./login-loopback";
 import {
   callSite,
   siteMessage,
-  siteOrigin,
   terminalText,
   type SiteAnswer,
   type SiteFetch,
@@ -302,7 +301,7 @@ export async function runLogin(
   options: LoginOptions,
   deps: LoginDeps
 ): Promise<void> {
-  const site = siteOrigin(given);
+  const site = signInOrigin(given);
   if (site === null) throw signInSiteNotHttps("login");
   // Where the sign-in will be kept, and what it replaces, before the site is
   // asked for anything: a store that refuses, or a damaged sign-in file,

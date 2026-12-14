@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
 
-import { approximatePlace } from "../place";
+import { approximatePlace, placeSources } from "../place";
 import { isPkceChallenge, pkceVerifierHolds } from "../pkce";
 import { loopbackRedirect } from "../loopback";
 import { formatUserCode, newUserCode, normalizeUserCode } from "../user-code";
@@ -112,46 +112,73 @@ describe("the phone sign-in code", () => {
 describe("the approximate place", () => {
   const request = (headers: Record<string, string>) =>
     new Request("https://site.example/", { headers });
+  const onVercel = { vercel: true, cloudflare: false };
+  const behindCloudflare = { vercel: false, cloudflare: true };
+  const neither = { vercel: false, cloudflare: false };
+  const vercelParis = {
+    "x-vercel-ip-city": "Paris",
+    "x-vercel-ip-country": "FR",
+  };
+  const cloudflareLahore = { "cf-ipcity": "Lahore", "cf-ipcountry": "PK" };
 
-  it("is the platform's city and country when the site trusts its proxy", () => {
+  it("is Vercel's city and country on Vercel", () => {
     expect(
       approximatePlace(
         request({
           "x-vercel-ip-city": "S%C3%A3o%20Paulo",
           "x-vercel-ip-country": "BR",
         }),
-        { trustProxy: true }
+        onVercel
       )
     ).toBe("São Paulo, BR");
-    expect(
-      approximatePlace(
-        request({ "cf-ipcity": "Lahore", "cf-ipcountry": "PK" }),
-        {
-          trustProxy: true,
-        }
-      )
-    ).toBe("Lahore, PK");
   });
 
-  it("is the country alone when the platform names no city", () => {
+  it("is Cloudflare's city and country where the site declares Cloudflare", () => {
+    expect(approximatePlace(request(cloudflareLahore), behindCloudflare)).toBe(
+      "Lahore, PK"
+    );
+  });
+
+  it("is the country alone when the host names no city", () => {
     expect(
-      approximatePlace(request({ "cf-ipcountry": "DE" }), { trustProxy: true })
+      approximatePlace(request({ "cf-ipcountry": "DE" }), behindCloudflare)
     ).toBe("DE");
   });
 
-  it("is unknown when the site does not trust its proxy, whatever the headers claim", () => {
+  it("is unknown on a site neither on Vercel nor behind Cloudflare, whatever the headers claim", () => {
     expect(
       approximatePlace(
-        request({ "x-vercel-ip-city": "Paris", "x-vercel-ip-country": "FR" }),
-        { trustProxy: false }
+        request({ ...vercelParis, ...cloudflareLahore }),
+        neither
       )
     ).toBeNull();
   });
 
-  it("is unknown without the platform's headers: never the client's address", () => {
+  it("reads only the host's own headers: Vercel's never off Vercel, Cloudflare's never undeclared", () => {
+    // A requester behind Cloudflare sets Vercel's headers, which Cloudflare
+    // passes on untouched.
+    expect(
+      approximatePlace(
+        request({ ...vercelParis, "cf-ipcountry": "PK" }),
+        behindCloudflare
+      )
+    ).toBe("PK");
+    expect(approximatePlace(request(vercelParis), behindCloudflare)).toBeNull();
+    // A requester reaching a Vercel site sets Cloudflare's headers.
+    expect(
+      approximatePlace(
+        request({ ...cloudflareLahore, "x-vercel-ip-country": "FR" }),
+        onVercel
+      )
+    ).toBe("FR");
+    expect(approximatePlace(request(cloudflareLahore), onVercel)).toBeNull();
+  });
+
+  it("is unknown without the host's headers: never the client's address", () => {
     expect(
       approximatePlace(request({ "x-forwarded-for": "203.0.113.9" }), {
-        trustProxy: true,
+        vercel: true,
+        cloudflare: true,
       })
     ).toBeNull();
   });
@@ -161,21 +188,49 @@ describe("the approximate place", () => {
     ["Tor, which names no place", { "cf-ipcountry": "T1" }],
     ["a country that is not a code", { "cf-ipcountry": "<b>FR</b>" }],
   ])("is unknown for %s", (_case, headers) => {
-    expect(approximatePlace(request(headers), { trustProxy: true })).toBeNull();
+    expect(approximatePlace(request(headers), behindCloudflare)).toBeNull();
   });
 
   it("drops a city carrying control characters or too long to be one", () => {
     expect(
       approximatePlace(
         request({ "cf-ipcity": "Paris%0AApprove%20now", "cf-ipcountry": "FR" }),
-        { trustProxy: true }
+        behindCloudflare
       )
     ).toBe("FR");
     expect(
       approximatePlace(
         request({ "cf-ipcity": "a".repeat(81), "cf-ipcountry": "FR" }),
-        { trustProxy: true }
+        behindCloudflare
       )
     ).toBe("FR");
+  });
+});
+
+describe("the hosts whose location headers a site reads", () => {
+  it("is Vercel only where Vercel's own variable says the process runs there", () => {
+    expect(placeSources({}, { VERCEL: "1" })).toEqual({
+      vercel: true,
+      cloudflare: false,
+    });
+    expect(placeSources({}, {})).toEqual({ vercel: false, cloudflare: false });
+    expect(placeSources({}, { VERCEL: "true" }).vercel).toBe(false);
+  });
+
+  it("is Cloudflare only where the config declares it, with true", () => {
+    expect(
+      placeSources({ security: { behindCloudflare: true } }, {}).cloudflare
+    ).toBe(true);
+    for (const config of [
+      { security: { behindCloudflare: "yes" } },
+      { security: { trustProxy: true } },
+      { security: null },
+      null,
+      "behindCloudflare",
+    ]) {
+      expect(placeSources(config, {}).cloudflare, JSON.stringify(config)).toBe(
+        false
+      );
+    }
   });
 });

@@ -2,10 +2,12 @@
  * The one way the command line opens or follows a web address a site hands
  * it: a sign-in page, an approval page, a file link.
  *
- * An address is accepted only when it is `https` on the site's own origin or
- * on its sign-in issuer. Anything else is refused before anything happens: a
- * foreign origin, `http`, `file:` and other schemes, a user name before the
- * host (`https://site@evil/`, which a person reads as the site), and any
+ * An address is accepted only when it is on the site's own origin or on its
+ * sign-in issuer, and that origin is one the command line signs in to
+ * ({@link signInOrigin}): `https`, or `http` on a site on this machine.
+ * Anything else is refused before anything happens: a foreign origin, `http`
+ * to another machine, `file:` and other schemes, a user name before the host
+ * (`https://site@evil/`, which a person reads as the site), and any
  * whitespace, control character, quote or shell metacharacter. A site that
  * was taken over, or a response tampered with on the way, can then make the
  * command line open nothing but the site itself.
@@ -44,14 +46,41 @@ function holdsRefusedCharacter(address: string): boolean {
   return false;
 }
 
-/** The `https` origin of an address, or null when it has none. */
-function httpsOrigin(address: string): string | null {
+/**
+ * The hosts a site on this machine is reached at over `http`, as the URL
+ * parser spells them.
+ */
+const LOOPBACK_SITE_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * Whether a URL is `http` to a site on this machine, its host spelled as
+ * given: one the parser rewrote into a loopback host (`http://2130706433/`,
+ * `http://127.1/`, `[0:0:0:0:0:0:0:1]`) is not one of the three.
+ */
+function isLoopbackHttp(url: URL, given: string): boolean {
+  return (
+    url.protocol === "http:" &&
+    LOOPBACK_SITE_HOSTS.has(url.hostname) &&
+    given.toLowerCase().startsWith(`http://${url.host}`)
+  );
+}
+
+/**
+ * The origin of an address the command line signs in to, or null when it is
+ * not one: `https`, or `http` on a site on this machine (`localhost`,
+ * `127.0.0.1` or `[::1]`), which nothing between the two can read. Never with
+ * a user name or password before the host.
+ */
+export function signInOrigin(address: string): string | null {
+  let url: URL;
   try {
-    const url = new URL(address);
-    return url.protocol === "https:" ? url.origin : null;
+    url = new URL(address);
   } catch {
     return null;
   }
+  if (url.username !== "" || url.password !== "") return null;
+  if (url.protocol !== "https:" && !isLoopbackHttp(url, address)) return null;
+  return url.origin;
 }
 
 /**
@@ -66,21 +95,14 @@ export function addressToOpen(
   trusted: TrustedOrigins
 ): URL | null {
   if (address === "" || holdsRefusedCharacter(address)) return null;
-  let url: URL;
-  try {
-    url = new URL(address);
-  } catch {
-    return null;
-  }
-  if (url.protocol !== "https:") return null;
-  // A user name or password before the host is how an address is made to
-  // look like the site while it leads elsewhere.
-  if (url.username !== "" || url.password !== "") return null;
-  const allowed = [trusted.site, trusted.issuer]
-    .filter((origin): origin is string => origin !== undefined)
-    .map(httpsOrigin)
-    .filter((origin): origin is string => origin !== null);
-  return allowed.includes(url.origin) ? url : null;
+  // Null for an address with a user name or password before the host, which
+  // is how an address is made to look like the site while it leads elsewhere.
+  const origin = signInOrigin(address);
+  if (origin === null) return null;
+  const allowed = [trusted.site, trusted.issuer].flatMap(given =>
+    given === undefined ? [] : [signInOrigin(given)]
+  );
+  return allowed.includes(origin) ? new URL(address) : null;
 }
 
 /** The narrow view of `child_process.spawn` the opener uses. */

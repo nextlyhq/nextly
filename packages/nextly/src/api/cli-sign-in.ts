@@ -18,8 +18,11 @@
  *
  * A finished sign-in is recorded on the sign-in audit trail under its own
  * strategy, `cli-browser` or `cli-phone`, naming the person on success and
- * no one on failure, as every sign-in is. A poll still waiting records
- * nothing. No token is ever logged or put in an error.
+ * no one on failure, as every sign-in is. A successful one first runs the
+ * plugins' `afterLogin` hooks, as an admin sign-in does, to notify only:
+ * `beforeLogin` and `afterAuthenticate` ran when the approver signed in to
+ * the admin. A poll still waiting records nothing. No token is ever logged
+ * or put in an error.
  *
  * @module api/cli-sign-in
  */
@@ -30,7 +33,7 @@ import type {
   CliSignInTokens,
   HeldCliCredential,
 } from "../auth/cli-credentials/service";
-import { approximatePlace } from "../auth/cli-sign-in/place";
+import { approximatePlace, type PlaceSources } from "../auth/cli-sign-in/place";
 import {
   CLI_SIGN_IN_STRATEGIES,
   type CliSignInDetails,
@@ -40,10 +43,13 @@ import {
 import { validateOrigin } from "../auth/csrf/validate";
 import type { AuthContext } from "../auth/middleware";
 import type { RateLimiter } from "../auth/middleware/rate-limiter";
+import type { CompleteLoginDeps } from "../auth/plugin-auth-api";
 import type { AuditLogWriter } from "../domains/audit/audit-log-writer";
 import { auditReason } from "../domains/audit/audit-reasons";
 import { admitCliSignInCodeEntry } from "../domains/limits/cli-sign-in-code-entry";
 import { NextlyError } from "../errors/nextly-error";
+import { getNextlyLogger } from "../observability/logger";
+import type { AuthUser } from "../types/auth";
 import { getTrustedClientIp } from "../utils/get-trusted-client-ip";
 import type { ProxyTrustSettings } from "../utils/proxy-trust";
 
@@ -71,6 +77,8 @@ export interface CliSignInRouteDeps {
   /** Counts phone code entries in the site's limit store. */
   codeEntryLimiter: RateLimiter;
   proxyTrust: ProxyTrustSettings;
+  /** Whose location headers the approximate place is read from. */
+  placeSources: PlaceSources;
   allowedOrigins: string[];
   /** The verified caller of a request: a session or an API key. */
   authenticate: (request: Request) => Promise<AuthContext>;
@@ -79,6 +87,34 @@ export interface CliSignInRouteDeps {
    * say who it is signed in as; null when the account cannot be read.
    */
   emailOf?: (userId: string) => Promise<string | null>;
+  /**
+   * Runs the plugins' `afterLogin` hooks for the person a sign-in was just
+   * made for.
+   */
+  afterLogin: (userId: string) => Promise<void>;
+}
+
+/**
+ * Run the plugins' `afterLogin` hooks for a finished command line sign-in:
+ * the registry an admin sign-in runs them from, handed the account as it is
+ * stored. An account no longer there is told of nothing.
+ */
+export async function runAfterLoginHooks(
+  auth: Pick<CompleteLoginDeps, "authHooks" | "pluginCtx" | "findUserById">,
+  userId: string
+): Promise<void> {
+  if (auth.authHooks.isEmpty) return;
+  const user = await auth.findUserById(userId);
+  if (user === null) return;
+  await auth.authHooks.runAfterLogin(
+    {
+      id: user.id as AuthUser["id"],
+      email: user.email,
+      name: user.name,
+      image: user.image,
+    },
+    auth.pluginCtx
+  );
 }
 
 /** The longest machine or system name read from the command line. */
@@ -309,6 +345,35 @@ export function createCliSignInHandlers(
     }
   }
 
+  /**
+   * Tell the plugins' `afterLogin` hooks of a finished sign-in. To notify
+   * only: its tokens were issued before the hooks run, and no retry could
+   * fetch them again, so a hook that throws is logged and the sign-in
+   * stands.
+   */
+  async function notifyAfterLogin(
+    deps: CliSignInRouteDeps,
+    userId: string,
+    strategy: string
+  ): Promise<void> {
+    try {
+      await deps.afterLogin(userId);
+    } catch (error) {
+      getNextlyLogger().warn({
+        op: "cli-sign-in-after-login-failed",
+        message:
+          "A plugin's afterLogin hook threw on a command line sign-in; the sign-in stands.",
+        strategy,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /**
+   * Record how a sign-in the command line tried to finish ended, after
+   * running the `afterLogin` hooks for one that signed in, in the order an
+   * admin sign-in runs them.
+   */
   async function recordFinish(
     deps: CliSignInRouteDeps,
     request: Request,
@@ -320,6 +385,7 @@ export function createCliSignInHandlers(
       userAgent: request.headers.get("user-agent"),
     };
     if ("userId" in outcome) {
+      await notifyAfterLogin(deps, outcome.userId, strategy);
       await deps.auditLog.write({
         kind: "login-succeeded",
         actorUserId: outcome.userId,
@@ -358,7 +424,7 @@ export function createCliSignInHandlers(
       state: body.state,
       machine: body.machine ?? null,
       system: body.system ?? null,
-      place: approximatePlace(request, deps.proxyTrust),
+      place: approximatePlace(request, deps.placeSources),
     });
     if (!started.ok) {
       throw NextlyError.validation({
@@ -388,7 +454,7 @@ export function createCliSignInHandlers(
     const started = await deps.signIns.startPhone({
       machine: body.machine ?? null,
       system: body.system ?? null,
-      place: approximatePlace(request, deps.proxyTrust),
+      place: approximatePlace(request, deps.placeSources),
     });
     if (!started.ok) throw pageRefusal(started.reason, "start-phone");
     return respondData(

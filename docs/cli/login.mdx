@@ -13,9 +13,13 @@ description: Sign the nextly command line in to a live site through your browser
 nextly login https://example.com
 ```
 
+The command line signs in only over `https`. A site running on this machine, for local testing, is the one exception: it may be given as `http://localhost:3000`, `http://127.0.0.1:3000` or `http://[::1]:3000`, with its own port.
+
 ## Through your browser
 
 By default, `nextly login` opens the site's sign-in page in your browser. The page shows that a command line is asking to sign in as you, with its machine name, its system, roughly where it asked from, and when. Approve it, and your browser returns to the command line on this machine, which finishes signing in.
+
+Roughly where it asked from is read only from the location headers of the host the site runs behind, which the host sets itself: Vercel's when the site runs on Vercel, and Cloudflare's when the site's configuration says it is behind Cloudflare (`security: { behindCloudflare: true }`). Anywhere else the page says the place is unknown, since a requester can set those headers to anything.
 
 The sign-in can only finish on the machine that started it. The browser is sent back to an address on this machine alone (`127.0.0.1`), and the code it carries is useless without a secret the command line kept to itself.
 
@@ -44,6 +48,10 @@ export default defineConfig({
 ```
 
 With it off, `nextly login --device` is refused and says so, and a phone sign-in already started is refused at its next step. Signing in through the browser is not affected.
+
+## What the site records
+
+A finished sign-in is recorded in the site's Activity log, marked by how it was approved: "Command line, browser" or "Command line, phone code". Plugins that notify on each new sign-in are told of it too.
 
 ## Where your sign-in is kept
 

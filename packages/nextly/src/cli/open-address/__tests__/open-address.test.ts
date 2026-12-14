@@ -1,14 +1,15 @@
 /**
  * The addresses a site hands the command line to open or follow: only
- * `https`, only on the site's own origin or its sign-in issuer, and never
- * through a shell. A foreign origin, a `file:` address and crafted strings
- * that look like the site are all refused.
+ * `https`, or `http` on a site on this machine, only on the site's own origin
+ * or its sign-in issuer, and never through a shell. A foreign origin, a
+ * `file:` address and crafted strings that look like the site are all
+ * refused.
  */
 import { spawn as nodeSpawn } from "node:child_process";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { addressToOpen, openInBrowser } from "../index";
+import { addressToOpen, openInBrowser, signInOrigin } from "../index";
 
 const trusted = {
   site: "https://site.example",
@@ -80,6 +81,73 @@ describe("an address the site hands the command line", () => {
     expect(
       addressToOpen("http://site.example/", { site: "http://site.example" })
     ).toBeNull();
+  });
+});
+
+describe("an address on a site on this machine, over http", () => {
+  it.each([
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://[::1]:3000",
+    "http://localhost",
+  ])("is accepted on the site's own origin when the site is %s", site => {
+    expect(
+      addressToOpen(`${site}/admin/cli-sign-in?request=r1`, { site })?.href
+    ).toBe(`${site}/admin/cli-sign-in?request=r1`);
+  });
+
+  it("is refused on another loopback origin than the site's", () => {
+    const site = "http://localhost:3000";
+    expect(addressToOpen("http://127.0.0.1:3000/", { site })).toBeNull();
+    expect(addressToOpen("http://localhost:4000/", { site })).toBeNull();
+  });
+
+  it("is refused when only its name or its user name looks like this machine", () => {
+    for (const [address, site] of [
+      ["http://localhost.evil.com/", "http://localhost.evil.com"],
+      ["http://127.0.0.1.evil.com/", "http://127.0.0.1.evil.com"],
+      ["http://localhost@evil.com/", "http://evil.com"],
+      ["http://evil.com@localhost/", "http://localhost"],
+      // Spelled so that the URL parser rewrites it to a loopback address.
+      ["http://2130706433/", "http://2130706433"],
+      ["http://[0:0:0:0:0:0:0:1]/", "http://[0:0:0:0:0:0:0:1]"],
+    ]) {
+      expect(addressToOpen(address, { site }), address).toBeNull();
+    }
+  });
+});
+
+describe("the origin the command line signs in to", () => {
+  it.each([
+    ["https://site.example/admin?x=1", "https://site.example"],
+    ["http://localhost:3000/admin", "http://localhost:3000"],
+    ["http://LOCALHOST:3000", "http://localhost:3000"],
+    ["http://127.0.0.1:8080", "http://127.0.0.1:8080"],
+    ["http://[::1]:3000", "http://[::1]:3000"],
+  ])("is the origin of %s", (given, origin) => {
+    expect(signInOrigin(given)).toBe(origin);
+  });
+
+  it.each([
+    "http://example.com",
+    "http://site.example:3000",
+    "http://localhost.evil.com",
+    "http://127.0.0.1.evil.com",
+    "http://localhost@evil.com",
+    "http://evil.com@localhost",
+    "http://user:pass@127.0.0.1:3000",
+    "https://user@site.example",
+    "http://2130706433",
+    "http://127.1",
+    "http://0x7f000001",
+    "http://[0:0:0:0:0:0:0:1]",
+    "http://localhost.",
+    "ftp://localhost",
+    "file:///etc/passwd",
+    "localhost:3000",
+    "",
+  ])("is none for %s", given => {
+    expect(signInOrigin(given)).toBeNull();
   });
 });
 
