@@ -551,6 +551,8 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
       "field_sources",
       "changed_locales",
       "shared_changed",
+      // The restore or import run that recorded the version, read with it.
+      "import_run_id",
     ]),
   },
   nextly_version_views: RUNTIME("which version each person last looked at"),

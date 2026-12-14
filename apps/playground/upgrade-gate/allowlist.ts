@@ -124,6 +124,10 @@ const INBOX_COLUMN_ADDED =
 const INBOX_INDEX_ADDED =
   "Two indexes on the notices table back reading one person's open alerts and one tab of their Inbox, newest first. Building an index changes no row; the table's existing indexes stay.";
 
+/** Why the version history's imported-run column is safe. */
+const IMPORT_RUN =
+  "A version a restore or import records for an entry names the run that recorded it. The column is new and nullable with no default, so every existing version reads as recorded by no run and keeps every value it had.";
+
 /**
  * Why the jobs table gains a person's marks: a running job's cancel mark and
  * the list of who retried or cancelled it.
@@ -450,6 +454,22 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
     operation: "add column nextly_webhooks.switched_off_until: integer null",
     dialects: ["sqlite"],
     reason: WEBHOOK_SWITCH_OFF_COLUMN_ADDED,
+  },
+  {
+    operation: "add column nextly_versions.import_run_id: text null",
+    dialects: ["sqlite"],
+    reason: IMPORT_RUN,
+  },
+  {
+    operation: "add column nextly_versions.import_run_id: text null",
+    dialects: ["postgresql"],
+    reason: IMPORT_RUN,
+  },
+  {
+    operation:
+      "add column nextly_versions.import_run_id: varchar(191) null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: IMPORT_RUN,
   },
   {
     operation: "add column dc_forms_locales.settings: jsonb null",
