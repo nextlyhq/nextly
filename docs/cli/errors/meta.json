@@ -155,6 +155,7 @@
     "old-builder-file-variant-added",
     "operation-door-not-available",
     "operation-door-refused",
+    "operation-kept-for-person",
     "operation-live-database-refused",
     "operation-needs-person",
     "operation-not-trusted",

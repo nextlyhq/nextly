@@ -13,6 +13,8 @@
  *   click: a page whose text block was added but not opened for typing (the
  *   keys going to the page, or to the heading) fails, because the words are
  *   read back from the saved text block.
+ * - While the words are typed, the text buttons' bar is clear of the
+ *   heading above them; a bar drawn over it fails.
  * - Saved, the page stores exactly those two blocks in one Section, the
  *   heading's words the title and the text block's the sentences typed.
  *
@@ -100,6 +102,28 @@ test.describe("a new page is ready to type", () => {
 
     await page.keyboard.type(TYPED);
     await expect(passage).toHaveText(TYPED);
+
+    // While the words are typed, the one bar holds the text buttons and
+    // leaves the heading just written above them in view: a bar drawn above
+    // the text, over the heading, fails.
+    const bar = page.getByRole("toolbar", { name: "Text formatting" });
+    await expect(bar).toBeVisible();
+    const heading = frame.locator(".nx-canvas h1", { hasText: TITLE });
+    await expect
+      .poll(async () => {
+        const [over, under] = await Promise.all([
+          bar.boundingBox(),
+          heading.boundingBox(),
+        ]);
+        if (over === null || under === null) return "unmeasured";
+        const apart =
+          over.y >= under.y + under.height ||
+          over.y + over.height <= under.y ||
+          over.x >= under.x + under.width ||
+          over.x + over.width <= under.x;
+        return apart ? "clear" : "over the heading";
+      })
+      .toBe("clear");
 
     const saved = page.waitForResponse(
       response =>
