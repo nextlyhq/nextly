@@ -12,7 +12,6 @@
 "@nextlyhq/adapter-mysql": patch
 "@nextlyhq/adapter-sqlite": patch
 "@nextlyhq/storage-s3": patch
-"@nextlyhq/storage-uploadthing": patch
 "@nextlyhq/storage-vercel-blob": patch
 "@nextlyhq/plugin-form-builder": patch
 "@nextlyhq/plugin-page-builder": patch
@@ -27,7 +26,6 @@
 "@nextlyhq/module-specifiers": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch
-"@nextlyhq/mcp": patch
 ---
 
 Thumbnails are kept by browsers for a year, so reloading the media library, or coming back to it, downloads none of the thumbnails it already showed.

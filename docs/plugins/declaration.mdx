@@ -5,7 +5,8 @@ description: Say what a plugin needs in its package.json, so Nextly can read it 
 
 A plugin says what it needs in the `nextly` key of its package.json: the Nextly versions and
 databases it works with, how it is placed in the config, the packages and plugins it needs, its
-env vars, tables and collections, the files it adds to a project, and what it may access. Nextly
+env vars, tables and collections, the files it adds to a project, what it may access, and whether
+it sends email. Nextly
 reads this as data. Nothing in the plugin runs to find out what it needs, so the declaration can
 be read before the package is installed.
 
@@ -70,10 +71,18 @@ out means none: no tables, no access, no install step.
 | `steps`             | Whether it has an `install` step (`onInstall`) and an `uninstall` step (`onUninstall`).                                                                                                                                                                                                                              |
 | `liveSwitch`        | Whether it only changes settings, so it can be switched on and off on a running site.                                                                                                                                                                                                                                |
 | `access`            | What it may access: the `content` it `reads` and `writes`, the `publicAddresses` it adds to the site, the `outbound` hosts it calls, the `secrets` it keeps, and whether it runs raw SQL (`rawSql`) or decides who is signed in (`login`).                                                                           |
+| `sendsEmail`        | Optional: that the plugin sends email, and why, such as `{ "reason": "form notifications need it" }`. The reason is a few words a site's owner reads in the dashboard's "Set up email" step. The same as `sendsEmail` in the plugin's `definePlugin`.                                                                |
 | `beforeRemove`      | Steps a person takes before removing it.                                                                                                                                                                                                                                                                             |
 
 A package whose `nextly` key has no `format` is read as before: only its `plugin` block, if it
 has one, is used.
+
+A field added to the format later, like `sendsEmail`, is optional and keeps format `1`. A site
+reads past a field it doesn't know yet and uses the rest, so a plugin that gains one still adds to
+an older site. Your own check (`checkPluginPackageDeclaration`) and the JSON Schema refuse a field
+the format doesn't have, so a misspelt one fails in your tests and your editor. Nextly
+0.0.2-alpha.81 to 0.0.2-alpha.88 refuse any field they don't know, so a plugin that declares
+`sendsEmail` adds only to a later release.
 
 ## The declaration and the plugin's code
 
@@ -84,7 +93,8 @@ plugin may do. A host listed under `access.outbound` that the definition's
 
 So the two are compared, and each difference is named: the Nextly range, the plugins it requires
 or works with, what it may access, its tables, collections and Singles, the content types it
-extends, its install and uninstall steps, and the commands and agent tools it adds. Run the same
+extends, its install and uninstall steps, the commands and agent tools it adds, and whether it sends
+email and why. Run the same
 comparison in the plugin's own tests, so it cannot be published with a declaration that disagrees
 with its code:
 

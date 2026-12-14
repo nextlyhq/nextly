@@ -17,7 +17,7 @@ import {
   type PluginContext,
 } from "@nextlyhq/plugin-sdk";
 
-import { productionAddressesOf } from "../canonical";
+import { siteProductionAddresses } from "../canonical";
 import { isRecord, textOf } from "../plain-values";
 import { imageOf } from "../resolver/page-levels";
 import type {
@@ -71,7 +71,9 @@ export interface SeoRules {
   image?: PageMetadataImage;
   /**
    * The origins the site is served from in production, one or several where
-   * a language has its own domain. Empty while none is known.
+   * a language has its own domain: core's for the deploy
+   * (`NEXTLY_PRODUCTION_ADDRESSES`) where it names any, else the settings'
+   * own. Empty while none is known.
    */
   productionAddresses: string[];
   /**
@@ -225,10 +227,29 @@ function patternsOf(
 /** Finds the share image a stored media value names. */
 type ImageOf = (value: unknown) => Promise<PageMetadataImage | undefined>;
 
-/** The rules a stored settings document gives. */
+/**
+ * The site's production addresses with `document` saved: core's for the
+ * deploy where it names any, else the settings' own, read only where they
+ * pass the rule they were saved under.
+ */
+function addressesOf(
+  site: PluginContext["site"],
+  document: SeoSettingsDocument
+): string[] {
+  return siteProductionAddresses(
+    site,
+    checked<string[]>(document.productionAddresses, productionAddressesProblem)
+  );
+}
+
+/**
+ * The rules a stored settings document gives, on a site whose deploy names
+ * the production addresses `site` holds.
+ */
 async function rulesOf(
   document: SeoSettingsDocument,
-  imageOf: ImageOf
+  imageOf: ImageOf,
+  site: PluginContext["site"]
 ): Promise<SeoRules> {
   const siteName = trimmed(document.siteName);
   const description = trimmed(document.description);
@@ -237,11 +258,7 @@ async function rulesOf(
     ...(siteName === undefined ? {} : { siteName }),
     ...(description === undefined ? {} : { description }),
     ...(image === undefined ? {} : { image }),
-    productionAddresses:
-      checked<string[]>(
-        document.productionAddresses,
-        productionAddressesProblem
-      ) ?? [],
+    productionAddresses: addressesOf(site, document),
     defaultPatterns: { title: defaultTitlePattern(separatorOf(document)) },
     ...withDefined("aiCrawlers", aiCrawlersOf(document)),
     ...withDefined("hiddenTypes", hiddenTypesOf(document)),
@@ -441,7 +458,11 @@ export async function readSeoRules(
   ctx: PluginContext,
   locale?: string
 ): Promise<SeoRules> {
-  return rulesOf(await readSeoSettingsDocument(ctx, locale), mediaImages(ctx));
+  return rulesOf(
+    await readSeoSettingsDocument(ctx, locale),
+    mediaImages(ctx),
+    ctx.site
+  );
 }
 
 /**
@@ -515,20 +536,16 @@ export interface SiteIdentity {
   siteName?: string;
 }
 
-/** The site's name and the production address `locale` is served from. */
+/**
+ * The site's name and the production address `locale` is served from, core's
+ * addresses for the deploy winning over the settings' own.
+ */
 async function identityOf(
   document: SeoSettingsDocument,
-  locale: string | undefined
+  locale: string | undefined,
+  site: PluginContext["site"]
 ): Promise<SiteIdentity> {
-  const origin = await originIn(
-    productionAddressesOf(
-      checked<string[]>(
-        document.productionAddresses,
-        productionAddressesProblem
-      )
-    ),
-    locale
-  );
+  const origin = await originIn(addressesOf(site, document), locale);
   const siteName = trimmed(document.siteName);
   return {
     ...(origin === undefined ? {} : { origin }),
@@ -538,7 +555,7 @@ async function identityOf(
 
 /**
  * The site's name and the production address `locale` is served from (the
- * environment's addresses winning, as for every output), with no media read:
+ * deploy's addresses winning, as for every output), with no media read:
  * what a page's social card names the site by. Never awaited while the site
  * starts.
  */
@@ -546,12 +563,16 @@ export async function readSiteIdentity(
   ctx: PluginContext,
   locale?: string
 ): Promise<SiteIdentity> {
-  return identityOf(await readSeoSettingsDocument(ctx, locale), locale);
+  return identityOf(
+    await readSeoSettingsDocument(ctx, locale),
+    locale,
+    ctx.site
+  );
 }
 
 /**
  * What the SEO settings hold for structured data in `locale`, from one read:
- * the production address the language is served from (the environment's
+ * the production address the language is served from (the deploy's
  * addresses winning, as for every output), the site's name, the brand facts with the
  * logo read from the media library, and each content type's choices.
  */
@@ -564,7 +585,7 @@ export async function readStructuredDataSettings(
   const description = trimmed(document.description);
   const people = storedPeopleOf(document.people) ?? [];
   return {
-    ...(await identityOf(document, locale)),
+    ...(await identityOf(document, locale, ctx.site)),
     ...(description === undefined ? {} : { description }),
     brand,
     ...(siteKind === undefined

@@ -1,20 +1,25 @@
 /**
  * The held banner in the running admin.
  *
- * The suite's own site is not held: the admin asks, is told so, and draws no
- * banner. A held site's answer, given in place of the server's (a held start
- * needs a database copied under another deploy, which the suite's one server
- * cannot be), draws the banner page-wide on every page: across the whole
- * window, above the rail and the top bar, with the stamp, the deploy, what
- * waits and whom to ask.
+ * The admin asks whether the site is held inside its startup request, which
+ * every page sends as it loads, so no page sends a request of the held
+ * route's own. The suite's own site is not held: the startup request's part
+ * says so, and no banner is drawn. A held site's answer, given in that part
+ * in place of the server's (a held start needs a database copied under
+ * another deploy, which the suite's one server cannot be), draws the banner
+ * page-wide on every page: across the whole window, above the rail and the
+ * top bar, with the stamp, the deploy, what waits and whom to ask. The held
+ * route asked on its own would still answer not held, so a drawn banner can
+ * only have come from the startup request.
  *
  * Reads only; it shares nothing with other specs.
  *
  * @module tests/environment-held.spec
  */
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page, type Route } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
+import { waitForShellAnswers } from "./support/shell-geometry";
 import { test } from "./support/test";
 
 /** What the server answers for a production copy started as staging. */
@@ -35,23 +40,83 @@ const HELD = {
   adopt: { may: false, ask: ["Sara Malik"] },
 };
 
-const HELD_ROUTE = "**/api/environment/held";
+/** The held route's path within the admin API, as the startup request names it. */
+const HELD_PATH = "/environment/held";
+
+/** One part of the startup request's answer. */
+interface StartupPart {
+  path: string;
+  status: number;
+  body: unknown;
+}
+
+/** Whether `url` is the admin's startup request, naming the held route. */
+const startupNamingHeld = (url: URL) =>
+  url.pathname.endsWith("/api/startup") &&
+  url.searchParams.getAll("path").includes(HELD_PATH);
 
 /** The held banner, by the mark the admin gives it. */
 const bannerOf = (page: Page) => page.locator("[data-held-banner]");
 
+/** Each request of the held route's own the page sends, from now on. */
+function heldRouteRequests(page: Page): string[] {
+  const sent: string[] = [];
+  page.on("request", request => {
+    if (new URL(request.url()).pathname.endsWith(`/api${HELD_PATH}`))
+      sent.push(request.url());
+  });
+  return sent;
+}
+
+/**
+ * Answer held in the startup request's part for the held route, as a held
+ * site's server would; the rest of the answer is the server's own.
+ */
+async function answerHeldAtStartup(page: Page): Promise<void> {
+  await page.route(startupNamingHeld, async (route: Route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    // Aborted rather than thrown when the read is given up: a throw out of
+    // the handler prints the request, session cookie included.
+    let response: Awaited<ReturnType<Route["fetch"]>>;
+    try {
+      response = await route.fetch();
+    } catch {
+      await route.abort().catch(() => {});
+      return;
+    }
+    const body = (await response.json()) as { parts?: StartupPart[] };
+    for (const part of body.parts ?? []) {
+      if (part.path === HELD_PATH) {
+        part.status = 200;
+        part.body = HELD;
+      }
+    }
+    await route.fulfill({ response, json: body }).catch(() => {});
+  });
+}
+
 test.describe("the held banner", () => {
-  test("is not drawn on a site that is not held", async ({ page }) => {
+  test("is not drawn on a site that is not held, told so in the startup request", async ({
+    page,
+  }) => {
+    const sent = heldRouteRequests(page);
     const answered = page.waitForResponse(
       response =>
-        new URL(response.url()).pathname.endsWith("/api/environment/held") &&
+        startupNamingHeld(new URL(response.url())) &&
         response.request().method() === "GET"
     );
     await gotoAdmin(page, "/");
     const answer = await answered;
     expect(answer.status()).toBe(200);
-    expect(await answer.json()).toEqual({ held: false });
+    const { parts } = (await answer.json()) as { parts: StartupPart[] };
+    expect(parts.find(part => part.path === HELD_PATH)).toEqual({
+      path: HELD_PATH,
+      status: 200,
+      body: { held: false },
+    });
+    await waitForShellAnswers(page);
     await expect(bannerOf(page)).toHaveCount(0);
+    expect(sent).toEqual([]);
   });
 
   for (const viewport of [
@@ -62,11 +127,14 @@ test.describe("the held banner", () => {
       page,
     }) => {
       await page.setViewportSize(viewport);
-      await page.route(HELD_ROUTE, route => route.fulfill({ json: HELD }));
+      await answerHeldAtStartup(page);
+      const sent = heldRouteRequests(page);
       for (const path of ["/", "/collections/posts"]) {
         await gotoAdmin(page, path);
         const banner = bannerOf(page);
         await expect(banner).toBeVisible();
+        // Drawn from the startup request: the held route was not asked.
+        expect(sent).toEqual([]);
         await expect(banner.getByRole("alert")).toContainText(
           "This site is held: nothing is sent"
         );

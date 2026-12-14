@@ -11,7 +11,6 @@
 "@nextlyhq/adapter-mysql": patch
 "@nextlyhq/adapter-sqlite": patch
 "@nextlyhq/storage-s3": patch
-"@nextlyhq/storage-uploadthing": patch
 "@nextlyhq/storage-vercel-blob": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch
@@ -27,7 +26,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 A component placed at the top level of a document is translated as units, like any other field: each text of its instances — one component, a repeatable one, or a dynamic zone's — is listed on the translation page addressed by the instance's saved id, can hold a suggestion, is accepted or dismissed under the same permission checks as any other text, records where it came from when it is saved in another language and reads out of date once its source moves, and keeps the source text it was made from. A component whose text is one for every language stays outside the list.

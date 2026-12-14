@@ -76,11 +76,11 @@ Most users do not need this. The framework's runtime does it automatically.
 
 ## Compatibility
 
-| Tool     | Version       |
-| -------- | ------------- |
-| Node.js  | 22.12+ or 24+ |
-| `pg`     | 8.10+         |
-| `nextly` | 0.0.x         |
+| Tool     | Version                                |
+| -------- | -------------------------------------- |
+| Node.js  | `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0` |
+| `pg`     | 8.10+                                  |
+| `nextly` | 0.0.x                                  |
 
 ## Documentation
 

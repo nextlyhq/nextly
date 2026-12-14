@@ -127,7 +127,6 @@ jobs:
             adapter-drizzle
             storage-s3
             storage-vercel-blob
-            storage-uploadthing
             blocks-engine
             blocks-react
             builder
@@ -139,6 +138,7 @@ jobs:
             plugin-page-builder
             plugin-seo
             plugin-sdk
+            plugin-ai
             create-nextly-app
             eslint-config
             eslint-plugin

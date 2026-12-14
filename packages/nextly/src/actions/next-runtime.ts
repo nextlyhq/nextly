@@ -100,7 +100,7 @@ export function unstableRethrowFrom(load: () => unknown): UnstableRethrow {
  * The digests Next gives the errors `unstable_rethrow` passes through: a
  * redirect, a not-found or other HTTP fallback, a bail-out to client
  * rendering, dynamic server usage, a hanging promise and an interrupted
- * prerender (next 16.4, `client/components/unstable-rethrow.js`).
+ * prerender (Next.js 16, `client/components/unstable-rethrow.js`).
  */
 const CONTROL_FLOW_DIGESTS = new Set([
   "BAILOUT_TO_CLIENT_SIDE_RENDERING",

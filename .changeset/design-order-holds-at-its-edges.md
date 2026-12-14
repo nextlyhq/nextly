@@ -11,7 +11,6 @@
 "@nextlyhq/adapter-mysql": patch
 "@nextlyhq/adapter-sqlite": patch
 "@nextlyhq/storage-s3": patch
-"@nextlyhq/storage-uploadthing": patch
 "@nextlyhq/storage-vercel-blob": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch
@@ -27,7 +26,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 Design's order holds up in three edge cases. A text style is kept in the order under a key of its own, so one whose id reads like a variable's name is never moved when that variable moves. A colour move that would grow the order past what the site can store now moves nothing, instead of leaving an order the save refuses. A value moved past the end of a long list's first page stays drawn and focused, so the next Alt+Up or Alt+Down moves it on.

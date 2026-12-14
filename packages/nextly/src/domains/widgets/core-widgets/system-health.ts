@@ -31,7 +31,10 @@
  */
 
 import { NextlyError } from "../../../errors/nextly-error";
-import type { SearchDefault } from "../../environments/defaults";
+import type {
+  ChangeableDefault,
+  SearchDefault,
+} from "../../environments/defaults";
 import type { SiteEnvironment } from "../../environments/environments";
 import type { HeldReasonView } from "../../environments/held/reason";
 import type {
@@ -83,6 +86,18 @@ export interface SystemHealthData {
    * @experimental
    */
   search: { environment: SiteEnvironment; indexing: SearchDefault } | null;
+  /**
+   * The safety defaults the site's config changed (`admin.environment.defaults`),
+   * for the environment it changed them in: each shows on the card as sent
+   * normally, "changed in config". Absent where the config changed none or
+   * it could not be read, which shows no change rather than a wrong one.
+   *
+   * @experimental
+   */
+  changedDefaults?: {
+    environment: SiteEnvironment;
+    changed: ChangeableDefault[];
+  };
   /** The database, its round trip, and whether its connection is encrypted. */
   database: DatabaseHealth;
   migrations: {

@@ -29,7 +29,6 @@ body:
         - "@nextlyhq/adapter-drizzle"
         - "@nextlyhq/storage-s3"
         - "@nextlyhq/storage-vercel-blob"
-        - "@nextlyhq/storage-uploadthing"
         - "@nextlyhq/plugin-form-builder"
         - "create-nextly-app"
         - "Repo tooling / CI / build"
@@ -101,7 +100,7 @@ body:
     attributes:
       label: Node.js version
       description: Output of `node -v`. Only LTS versions are supported.
-      placeholder: "24.22.1"
+      placeholder: "24.24.0"
     validations:
       required: true
 

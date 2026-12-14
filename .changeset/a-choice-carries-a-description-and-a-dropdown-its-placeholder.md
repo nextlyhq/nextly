@@ -11,7 +11,6 @@
 "@nextlyhq/adapter-mysql": patch
 "@nextlyhq/adapter-sqlite": patch
 "@nextlyhq/storage-s3": patch
-"@nextlyhq/storage-uploadthing": patch
 "@nextlyhq/storage-vercel-blob": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch
@@ -27,7 +26,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 A form's author can now give a radio list's options, or the options of a dropdown that takes several choices, a second line under the label, such as "Pay by the hour" with "Billed in 15-minute steps" under it. In the Forms builder, each such option has "+ Add description" under it; a one-choice dropdown's options show one line, so it offers none. A one-choice Dropdown also has a "Placeholder" box and a "Start empty" switch under its choices, so its empty first choice can read "Select a location", or be left out so the dropdown opens on its default or first choice. On the page, a description is drawn under its choice's label in quieter text, with its own style parts (`choice-label`, `choice-description`), and read by a screen reader as the choice's description. Choices without one are drawn exactly as before.

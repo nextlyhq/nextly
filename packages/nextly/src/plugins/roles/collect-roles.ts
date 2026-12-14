@@ -1,5 +1,7 @@
+import { isOwnerOnlyPermission } from "../../auth/role-presets";
 import type { NextlyServiceConfig } from "../../di/register";
 import { PUBLIC_ROLE_SLUG } from "../../domains/auth/services/public-role";
+import { NextlyError } from "../../errors/nextly-error";
 import { SUPER_ADMIN_SLUG } from "../../services/access/super-admin";
 import type { PluginRole } from "../contributions";
 import type { PluginDefinition } from "../plugin-context";
@@ -31,7 +33,9 @@ const RESERVED_ROLE_SLUGS = new Set([SUPER_ADMIN_SLUG, PUBLIC_ROLE_SLUG]);
  *
  * Throws on:
  *  - the same slug declared by two sources (duplicate-role);
- *  - a slug that collides with a reserved system role (e.g. `super-admin`).
+ *  - a slug that collides with a reserved system role (e.g. `super-admin`);
+ *  - a role bundling a permission only owners grant (`manage-ai-access`):
+ *    a configuration file or a plugin never opens what an owner decides.
  *
  * Permission-slug existence is validated later, at seed time (where the DB is) —
  * an unresolvable permission slug is logged and skipped, not a boot error.
@@ -63,6 +67,8 @@ export function collectRoles(
       );
     }
 
+    refuseOwnerOnly(role, owner);
+
     seen.set(slug, owner);
     out.push({
       slug,
@@ -82,4 +88,24 @@ export function collectRoles(
   }
 
   return out;
+}
+
+/**
+ * Refuse a declared role that bundles a permission only owners grant, naming
+ * the role, who declared it and the permission: such a permission is given
+ * to a role by an owner, in the admin, never by a configuration file or a
+ * plugin.
+ */
+function refuseOwnerOnly(role: PluginRole, owner: string): void {
+  const ownerOnly = (role.permissionSlugs ?? []).filter(isOwnerOnlyPermission);
+  if (ownerOnly.length === 0) return;
+  const declaredBy = owner === "app" ? "the Nextly config" : `"${owner}"`;
+  const named = ownerOnly.map(slug => `"${slug}"`).join(", ");
+  throw new NextlyError({
+    code: "CONFIGURATION_ERROR",
+    publicMessage:
+      `Role "${role.slug}", declared by ${declaredBy}, bundles ${named}, which only an owner grants. ` +
+      `Remove it from the role; an owner gives it to a role in the admin, on the Roles page.`,
+    logContext: { role: role.slug, owner, permissions: ownerOnly },
+  });
 }

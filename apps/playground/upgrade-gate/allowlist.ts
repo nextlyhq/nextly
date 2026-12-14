@@ -171,6 +171,10 @@ const NOTICE_SETTINGS_KEPT =
 const DATA_RUNS_KEPT =
   "Long data work (a backup, an import, a restore) is recorded as a run that shows its progress and can be cancelled and picked up again, one row per run. The table is new, so nothing an installation held lives in it, and it stays empty until the first run starts.";
 
+/** Why what a data run's writes hold back until it ends gets a table. */
+const HELD_WRITES_KEPT =
+  "While a data run writes entries it sends no webhook, in-process event or cache expiry per entry: each write leaves a row here instead, and when the run ends one event and one cache expiry are sent and its rows removed. The table is new, so nothing an installation held lives in it, and it stays empty until a run writes.";
+
 /**
  * Why the webhooks table gains its failure-run and switch-off columns: how
  * many deliveries in a row failed for good and since when, and when and why
@@ -1555,5 +1559,9 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
   {
     operation: "create table nextly_data_runs",
     reason: DATA_RUNS_KEPT,
+  },
+  {
+    operation: "create table nextly_held_writes",
+    reason: HELD_WRITES_KEPT,
   },
 ];

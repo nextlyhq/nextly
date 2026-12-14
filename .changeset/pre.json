@@ -15,7 +15,6 @@
     "@nextlyhq/plugin-sdk": "0.0.1",
     "@nextlyhq/prettier-config": "0.0.1",
     "@nextlyhq/storage-s3": "0.0.1",
-    "@nextlyhq/storage-uploadthing": "0.0.1",
     "@nextlyhq/storage-vercel-blob": "0.0.1",
     "@nextlyhq/telemetry": "0.0.1",
     "@nextlyhq/tsconfig": "0.0.1",
@@ -30,8 +29,7 @@
     "@nextlyhq/eslint-plugin": "0.0.2-alpha.58",
     "@nextlyhq/plugin-mcp": "0.0.2-alpha.65",
     "@nextlyhq/plugin-accounts": "0.0.2-alpha.66",
-    "@nextlyhq/plugin-commerce": "0.0.2-alpha.66",
-    "@nextlyhq/mcp": "0.0.2-alpha.81"
+    "@nextlyhq/plugin-commerce": "0.0.2-alpha.66"
   },
   "changesets": [
     "a-background-image-is-chosen-and-placed",

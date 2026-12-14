@@ -416,6 +416,22 @@ const INFO_ALERT: Pairing[] = ["--color-background", "--color-card"].map(
   })
 );
 
+// The focused select item: the primary's tint marks the focus, drawn on the
+// popover the list paints, and the words stay the foreground colour. The
+// primary is a fill colour, and on a site whose brand primary is a mid-tone
+// it falls short of AA as small text on the tint in both modes, so the item
+// does not draw the primary as its words. The branded pair is measured in
+// this suite's own branded cases, which resolve the brand the way the admin's
+// stylesheet writes it; this table resolves theme.css and holds the defaults.
+const SELECT_FOCUS: Pairing = {
+  fg: "--nx-foreground",
+  bg: "--color-primary",
+  bgAlpha: 0.05,
+  bgOver: "--color-popover",
+  kind: "text",
+  label: "focused select item text on the primary's tint over the popover",
+};
+
 // Boundaries + focus (3:1). Alpha borders are composited over their surface.
 //
 // Scope: only boundaries WCAG 1.4.11 actually reaches — those required to
@@ -657,6 +673,7 @@ export const PAIRINGS: Pairing[] = [
   ...ALERT_ACCENT,
   ...PRIMARY_BADGE,
   ...INFO_ALERT,
+  SELECT_FOCUS,
   ...BOUNDARIES,
 ];
 

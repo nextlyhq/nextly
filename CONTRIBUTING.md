@@ -39,13 +39,13 @@ We don't yet have a formal RFC process; significant proposals are discussed in G
 
 ### Prerequisites
 
-- Node.js `^22.12.0 || >=24.0.0` (Node 24 LTS recommended, and
-  pinned at 24.22.1 in `.nvmrc` — `nvm use` picks it up). The ranges are
+- Node.js `^22.22.2 || ^24.15.0 || >=26.0.0` (Node 24 LTS recommended, and
+  pinned at 24.24.0 in `.nvmrc` — `nvm use` picks it up). The ranges are
   disjoint on purpose: they mirror what the test environment supports, so the
-  23.x line is excluded rather than merely untested, and Node 20 is not
-  supported. That range is what the PUBLISHED packages support; 24.22.1 is
+  23.x and 25.x lines are excluded rather than merely untested, and Node 20 is
+  not supported. That range is what the PUBLISHED packages support; 24.24.0 is
   what contributors and CI run, and the two move independently.
-- pnpm 12.5.1, pinned as `packageManager` in `package.json`. Do not install a
+- pnpm 12.29.0, pinned as `packageManager` in `package.json`. Do not install a
   pnpm yourself: `corepack enable` once, and every `pnpm` in the repo resolves
   to the pinned version. pnpm 10+ also self-corrects to it. Settings live in
   `pnpm-workspace.yaml`, since pnpm reads only auth and registry settings from
@@ -160,7 +160,6 @@ nextly/
 │   ├── adapter-drizzle/     # Drizzle ORM adapter
 │   ├── storage-s3/          # S3-compatible storage
 │   ├── storage-vercel-blob/ # Vercel Blob storage
-│   ├── storage-uploadthing/ # UploadThing storage
 │   ├── plugin-form-builder/ # Form builder plugin
 │   ├── create-nextly-app/   # CLI scaffold
 │   ├── telemetry/           # Telemetry helper

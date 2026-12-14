@@ -11,7 +11,6 @@
 "@nextlyhq/adapter-mysql": patch
 "@nextlyhq/adapter-sqlite": patch
 "@nextlyhq/storage-s3": patch
-"@nextlyhq/storage-uploadthing": patch
 "@nextlyhq/storage-vercel-blob": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch
@@ -27,7 +26,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 The installer says up front that it sends anonymous usage data, and can be told not to. Before its first question it prints one line: "Nextly sends anonymous usage data. Turn it off: --no-telemetry" (with no terminal, on standard error, naming `NEXTLY_TELEMETRY_DISABLED=1` too). Nothing is sent before that line.
