@@ -79,32 +79,34 @@ describe.each(LOCK_DIALECTS)("inReadSnapshot on %s", dialect => {
   it.skipIf(dialect === "sqlite")(
     "is repeatable read and read only, and a write in it is refused",
     async () => {
-      const seen = await inReadSnapshot(reader, async reads => {
-        const [mode] =
-          dialect === "postgresql"
-            ? await reads.queryStatement<{ level: string; ro: string }>(
-                sql`SELECT current_setting('transaction_isolation') AS ${sql.identifier("level")}, current_setting('transaction_read_only') AS ${sql.identifier("ro")}`
-              )
-            : await reads.queryStatement<{ level: string; ro: unknown }>(
-                sql`SELECT @@transaction_isolation AS ${sql.identifier("level")}, @@transaction_read_only AS ${sql.identifier("ro")}`
-              );
-        let refused: unknown;
-        try {
-          await reads.queryStatement(
+      const [mode] = await inReadSnapshot(reader, reads =>
+        dialect === "postgresql"
+          ? reads.queryStatement<{ level: string; ro: string }>(
+              sql`SELECT current_setting('transaction_isolation') AS ${sql.identifier("level")}, current_setting('transaction_read_only') AS ${sql.identifier("ro")}`
+            )
+          : reads.queryStatement<{ level: string; ro: unknown }>(
+              sql`SELECT @@transaction_isolation AS ${sql.identifier("level")}, @@transaction_read_only AS ${sql.identifier("ro")}`
+            )
+      );
+      // The write in a snapshot of its own: PostgreSQL ends a transaction a statement failed in
+      // with a rollback, so the snapshot itself then fails too, carrying the write's refusal.
+      let refused: unknown;
+      try {
+        await inReadSnapshot(reader, reads =>
+          reads.queryStatement(
             sql`INSERT INTO ${sql.identifier(`${T}_rows`)} (id) VALUES (2)`
-          );
-        } catch (error) {
-          refused = error;
-        }
-        return { mode, refused };
-      });
+          )
+        );
+      } catch (error) {
+        refused = error;
+      }
 
-      expect(String(seen.mode?.level).toLowerCase().replace("-", " ")).toBe(
+      expect(String(mode?.level).toLowerCase().replace("-", " ")).toBe(
         "repeatable read"
       );
-      expect(["on", "1"]).toContain(String(seen.mode?.ro).toLowerCase());
+      expect(["on", "1"]).toContain(String(mode?.ro).toLowerCase());
       // PostgreSQL's read_only_sql_transaction; MySQL's ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION.
-      expect(codesOf(seen.refused)).toContain(
+      expect(codesOf(refused)).toContain(
         dialect === "postgresql" ? "25006" : "1792"
       );
       // The control: nothing was written.
