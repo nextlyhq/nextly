@@ -694,6 +694,36 @@ describe("a row nobody named, by what it holds", () => {
     expect(tree[0]?.copyText).toBe("How it works");
   });
 
+  it("reads a heading drawn inside Rich text, as the page's outline does", () => {
+    register();
+    // The page's outline counts a heading written inside a Rich text
+    // passage, so the band holding one is named by it too: a rule reading
+    // only Heading blocks calls it "Section 1".
+    const passage = node("p", "core/rich-text", {
+      props: {
+        content: {
+          root: {
+            type: "root",
+            children: [
+              {
+                type: "paragraph",
+                children: [{ type: "text", text: "Before it" }],
+              },
+              {
+                type: "heading",
+                tag: "h2",
+                children: [{ type: "text", text: "Plans and prices" }],
+              },
+            ],
+          },
+        },
+      },
+    });
+    expect(labels([section("s", passage)])).toEqual([
+      "Section · Plans and prices",
+    ]);
+  });
+
   it("reads its type and its place among the blocks of its type beside it, holding no heading", () => {
     register();
     // Four sections and a text between them: the fourth section holds no

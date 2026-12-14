@@ -54,7 +54,7 @@ import {
   type BreakpointSet,
   type ComponentDocument,
 } from "@nextlyhq/blocks-engine";
-import { menuLinksOf } from "@nextlyhq/blocks-react";
+import { menuLinksOf, pageOutline } from "@nextlyhq/blocks-react";
 
 import { gatedAsDrawn, gatedAsStored } from "../../conditions/condition-gate";
 import { menuLinkCount } from "../../glossary/words";
@@ -543,9 +543,6 @@ function menuCountOf(node: BlockNode): string | undefined {
   return menuLinkCount(menuLinksOf(node.props?.links).length);
 }
 
-/** A Heading's block type, whose words name the blocks that hold it. */
-const HEADING_BLOCK = "core/heading";
-
 /**
  * {@link headingWordsOf}'s answers, by block: a block keeps its identity
  * across edits elsewhere in the page, and each row asks for its own and
@@ -568,12 +565,30 @@ function headingWordsOf(node: BlockNode): string | undefined {
   return words;
 }
 
-function readHeadingWords(node: BlockNode): string | undefined {
-  if (node.type === HEADING_BLOCK && node.bindings?.text === undefined) {
-    const text: unknown = node.props?.text;
-    const words = typeof text === "string" ? rowWordsOf(text) : undefined;
-    if (words !== undefined) return words;
+/**
+ * The words of the first heading a block draws by itself, not counting the
+ * blocks it holds: a Heading's, or the first a Rich text passage writes.
+ * Read through the page's outline, the one reading of which headings a
+ * page draws, so a row and the outline never disagree about one. Not a
+ * block whose words come from a field, which draws the entry's.
+ */
+function ownHeadingWords(node: BlockNode): string | undefined {
+  // A Heading's words are its `text`, a passage's its `content`.
+  if (
+    node.bindings?.text !== undefined ||
+    node.bindings?.content !== undefined
+  ) {
+    return undefined;
   }
+  const [first] = pageOutline([
+    { area: "content", nodes: [{ ...node, slots: {} }] },
+  ]).headings;
+  return first === undefined ? undefined : rowWordsOf(first.text);
+}
+
+function readHeadingWords(node: BlockNode): string | undefined {
+  const own = ownHeadingWords(node);
+  if (own !== undefined) return own;
   if (isComponentInstance(node)) return undefined;
   for (const children of Object.values(node.slots ?? {})) {
     if (!Array.isArray(children)) continue;
