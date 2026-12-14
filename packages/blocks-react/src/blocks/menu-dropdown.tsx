@@ -279,7 +279,7 @@ function MenuAnchor({
       {...drawn.link}
       {...labelMark?.(drawn.id)}
       className={markedClass(partClass("link"), drawn.mark, partClass)}
-      // The page being read, for a screen reader; "Current area" is a look
+      // The page being read, for a screen reader; "Current page link" is a look
       // only, since the page is not the one the link leads to.
       {...(drawn.mark === "current" ? { "aria-current": "page" as const } : {})}
     >

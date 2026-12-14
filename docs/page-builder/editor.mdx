@@ -10,11 +10,23 @@ Choosing a panel's item again closes it and gives the canvas the room back.
 ## Where a page opens
 
 Clicking a page in the Pages list opens it in the editor, on the page itself. So
-does any entry whose collection's first shown field, after its title and address,
-is a Page Builder field, a collection made in the Schema Builder included, and so do the dashboard's
-Continue card, the list's search and a middle click into a new tab. A collection
-with two Page Builder fields opens on the first one. Old links to a page's form
-still open the form.
+does any entry of a collection with a Page Builder field, wherever the field sits
+among its fields (first, last or inside an unnamed group), a collection made in
+the Schema Builder included, and so do the dashboard's Continue card, the list's
+search, the admin's search and a middle click into a new tab. Old links to a
+page's form still open the form.
+
+**+ New** on such a collection's list asks only for the title, makes a draft and
+opens it in the editor, with nothing to fill in or save first.
+
+A collection with two Page Builder fields names the one its entries open on:
+
+```ts
+admin: { mainField: "body" }
+```
+
+Startup is refused, naming the collection and both fields, when it names none,
+so the editor never guesses.
 
 The rest of the page is one step away, in the top bar's **⋯** menu at its far end:
 
@@ -33,7 +45,7 @@ name for other collections) and returns to the list, asking first if there are
 unsaved changes. On an entry that opens as a form, such as a post, it reads
 **Exit editor** and returns to the form.
 
-A Single whose main field is a page layout, such as a Homepage, opens in the
+A Single with a page layout, such as a Homepage, opens in the
 builder the same way, from the sidebar and every other link. Its **⋯** menu
 offers **Open as form**, and its arrow reads **Back to content** and returns to
 the Content screen, asking first if there are unsaved changes.
@@ -75,7 +87,7 @@ and the editor doesn't know it. `Infinity` sets no limit, and the top bar then n
 shows the count.
 
 A component, a saved section and a collection template show their own settings in
-the same place: **Component settings**, **Saved section settings** and **Collection
+the same place: **Component settings**, **Section settings** and **Collection
 template settings**. A component's lists its fields and variants.
 
 ## The top bar
@@ -264,8 +276,8 @@ shows only on a page that has one.
 
 The site-wide list is **Bindings to fix**, under **Checks** in the Page Builder's panel
 (`/admin/plugins/nextlyhq-plugin-page-builder/bindings-to-fix`), for people who can edit
-pages. The Page Builder overview leads with it while any need fixing. It lists every document whose bindings no longer fit, by place (pages, components,
-saved sections, headers & footers, other entries and Singles), each with **Open in editor** at its block.
+pages. The Page Builder overview leads with it while any need fixing. It lists every document whose bindings no longer fit, by place, in tabs (**Pages**, **Components**,
+**Sections**, **Header & footer**, **Entries** and **Singles**), each with **Open in editor** at its block.
 The dashboard's **Needs your attention** card counts them and links to it, and a
 **Bindings to fix** card can be added under **Customize**.
 
@@ -750,7 +762,7 @@ search (<kbd>Ctrl</kbd>+<kbd>K</kbd>).
   Collection list, though there is no list item for it to read there.
 - Blocks copied on another site can't be pasted here: they use that site's styles,
   components and media. Save them as a section, then use **Export** and **Import** on
-  the Saved sections list instead.
+  the Sections list instead.
 
 While you are typing in a text field, or in a block's text on the canvas, the keys copy,
 cut and paste the text, as usual. The same goes for text you have highlighted.
@@ -1785,7 +1797,7 @@ while a template is open, and a template holds one: with one placed, its tile sa
 Entry content is refused when it is saved anywhere but a template, an entry's own blocks
 field included, and so is a second one, or a field the collection doesn't have as a
 blocks field. A blocks field inside a repeater is stored on each row, not on the entry,
-so it is never offered. **Save as section…**, **Update a saved section** and **Turn into
+so it is never offered. **Save as section…**, **Update a section** and **Turn into
 component** are turned off, with the reason, while the selection holds Entry content.
 
 ## Help
@@ -1818,8 +1830,8 @@ On a Mac, <kbd>⌘</kbd> replaces <kbd>Ctrl</kbd>.
 | <kbd>Alt</kbd>+<kbd>↑</kbd> / <kbd>Alt</kbd>+<kbd>↓</kbd>                                   | Move the selected block up or down                                                                                                |
 | <kbd>Alt</kbd>+<kbd>→</kbd> / <kbd>Alt</kbd>+<kbd>←</kbd>                                   | Move the selected block into the container above it, or out of its container                                                      |
 | <kbd>Ctrl</kbd>+<kbd>K</kbd>                                                                | Open search: blocks to add, this page's blocks, other pages and commands                                                          |
-| <kbd>F6</kbd>                                                                               | Move to the next area of the editor: top bar, rail, panel, canvas, inspector                                                      |
-| <kbd>Shift</kbd>+<kbd>F6</kbd>                                                              | Move to the previous area of the editor                                                                                           |
+| <kbd>F6</kbd>                                                                               | Move to the next part of the editor: top bar, rail, panel, canvas, inspector                                                      |
+| <kbd>Shift</kbd>+<kbd>F6</kbd>                                                              | Move to the previous part of the editor                                                                                           |
 | <kbd>Ctrl</kbd>+<kbd>\\</kbd>                                                               | Hide both side panels, or show them again                                                                                         |
 | <kbd>Ctrl</kbd>+<kbd>0</kbd>                                                                | Show the page at actual size                                                                                                      |
 | <kbd>Shift</kbd>+<kbd>1</kbd>                                                               | Fit the page to the canvas                                                                                                        |

@@ -57,8 +57,11 @@ import {
   turnedIntoComponent,
 } from "./index";
 import {
+  hideOnScreenSize,
+  LAYERS_ROW_WORDS,
   MENU_WORDS,
   menuLinkCount,
+  showOnScreenSize,
   parentIsNowItsFrame,
   parentLockedNotFrame,
   parentOffersNoPosition,
@@ -343,8 +346,14 @@ describe("the glossary", () => {
     });
     expect(VERB_WORDS).toEqual({
       saveDraft: "Save draft",
-      addSavedSection: "Add a saved section",
-      browseAll: "Browse all blocks and saved sections →",
+      addSavedSection: "Add a section",
+      browseAll: "Browse all blocks and sections →",
+    });
+    // The link to the page a visitor is on, and the link to the part of the
+    // site that page is in, each a style group of the Menu block.
+    expect(MENU_WORDS).toMatchObject({
+      currentLink: "Current link",
+      currentPageLink: "Current page link",
     });
     expect(BOX_DESCRIPTION).toBe("An empty box that holds other blocks.");
     expect(CHOICE_WORDS).toEqual({
@@ -470,5 +479,31 @@ describe("the glossary", () => {
         "search preview",
       ],
     });
+  });
+});
+
+describe("a Layers row's eye and padlock", () => {
+  it("say what they do on the live site, and the way back", () => {
+    expect(hideOnScreenSize("Mobile")).toBe(
+      "Hide on Mobile · visitors on phones won't see it"
+    );
+    expect(showOnScreenSize("Mobile")).toBe(
+      "Show on Mobile · visitors on phones will see it again"
+    );
+    expect(hideOnScreenSize("Tablet")).toBe(
+      "Hide on Tablet · visitors on tablets won't see it"
+    );
+    expect(hideOnScreenSize("Desktop")).toBe(
+      "Hide on Desktop · visitors on computers won't see it"
+    );
+    // A screen size the site names for itself is its own screens.
+    expect(hideOnScreenSize("Wide")).toBe(
+      "Hide on Wide · visitors on Wide screens won't see it"
+    );
+    expect(LAYERS_ROW_WORDS.lock).toBe("Lock · nobody can change or move it");
+    expect(LAYERS_ROW_WORDS.unlock).toBe(
+      "Unlock · it can be changed and moved again"
+    );
+    expect(LAYERS_ROW_WORDS.resetName).toBe("Reset name");
   });
 });

@@ -10,7 +10,7 @@ import type { LeftDocumentReason } from "./contract";
 export function leftWords(reason: LeftDocumentReason): string {
   switch (reason) {
     case "refused":
-      return "Its copy can't be turned into plain blocks without breaking a locked area or a setting that needs the component.";
+      return "Its copy can't be turned into plain blocks without breaking a locked part or a setting that needs the component.";
     case "pending-draft":
       return "It has unpublished changes. Publish or discard them, then try again.";
     case "not-permitted":

@@ -654,7 +654,7 @@ function SelectedBlockCard({
       lockHeld={
         layersLockChangeable(lock)
           ? undefined
-          : "The area it sits in fixes this."
+          : "The part it sits in fixes this."
       }
       verbs={verbs}
       reasonId={reasonId}

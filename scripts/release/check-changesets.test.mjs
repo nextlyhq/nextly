@@ -1,7 +1,8 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
@@ -18,6 +19,7 @@ import {
   pathsToCheck,
   problemsWith,
   readAtRef,
+  releasedIn,
 } from "./check-changesets.mjs";
 
 /** A lockstep group small enough to read, shaped like the real one. */
@@ -679,4 +681,139 @@ describe("the --base option", () => {
   it("refuses to run without the commit it names", () => {
     expect(() => baseOption(["--base"])).toThrow("needs the commit");
   });
+});
+
+describe("changesets a prerelease has already used", () => {
+  /** A `pre.json` in the given mode, listing the given changeset ids as used. */
+  const preState = (mode, changesets) =>
+    JSON.stringify({ mode, tag: "alpha", initialVersions: {}, changesets });
+
+  const RELEASED = ".changeset/released-before-the-group-grew.md";
+  const TODAYS = ".changeset/written-today.md";
+
+  it("names the ones pre.json lists, by id", () => {
+    expect(
+      releasedIn(
+        [RELEASED, TODAYS],
+        preState("pre", ["released-before-the-group-grew"])
+      )
+    ).toEqual(new Set([RELEASED]));
+  });
+
+  it("matches the whole id, not a name it begins or ends with", () => {
+    expect(
+      releasedIn(
+        [".changeset/written-today-too.md", ".changeset/not-written-today.md"],
+        preState("pre", ["written-today"])
+      )
+    ).toEqual(new Set());
+  });
+
+  it("names none while leaving pre mode, which reads them all", () => {
+    expect(
+      releasedIn(
+        [RELEASED],
+        preState("exit", ["released-before-the-group-grew"])
+      )
+    ).toEqual(new Set());
+  });
+
+  it("names none outside pre mode, where there is no pre.json", () => {
+    expect(releasedIn([RELEASED], null)).toEqual(new Set());
+  });
+
+  it("is not held to a group that grew after it, and a new one still is", () => {
+    const short = changeset([["nextly", "patch"]]);
+    const released = releasedIn(
+      [RELEASED, TODAYS],
+      preState("pre", ["released-before-the-group-grew"])
+    );
+    const problems = checkChangesets(
+      [RELEASED, TODAYS],
+      () => short,
+      CONFIG,
+      WORKSPACE,
+      released
+    );
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain(`${TODAYS}: missing 2 of 3`);
+  });
+
+  it("keeps every other check, since a release still reads it", () => {
+    // Changesets checks each file's packages against the workspace before it
+    // sets the used ones aside, so a name no package answers to still fails.
+    const stray = changeset([
+      ...PACKAGES.map(name => [name, "patch"]),
+      ["@nextlyhq/departed", "patch"],
+    ]);
+    const problems = checkChangesets(
+      [RELEASED],
+      () => stray,
+      CONFIG,
+      WORKSPACE,
+      releasedIn(
+        [RELEASED],
+        preState("pre", ["released-before-the-group-grew"])
+      )
+    );
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain("@nextlyhq/departed");
+  });
+});
+
+describe("running the script", () => {
+  const SCRIPT = fileURLToPath(
+    new URL("./check-changesets.mjs", import.meta.url)
+  );
+
+  /**
+   * Runs the script with `args`, its stdin a pipe that is written `input` and
+   * ended only when `endStdin` says so, and answers how it ended, or "still
+   * running" when it has not within `waitMs`.
+   */
+  function run(args, { endStdin, input = "", waitMs = 15_000 }) {
+    return new Promise(resolve => {
+      const child = spawn(process.execPath, [SCRIPT, ...args], {
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", chunk => (stdout += chunk));
+      child.stderr.on("data", chunk => (stderr += chunk));
+      const timer = setTimeout(() => {
+        child.kill();
+        resolve("still running");
+      }, waitMs);
+      child.on("exit", code => {
+        clearTimeout(timer);
+        resolve({ code, stdout, stderr });
+      });
+      if (input !== "") child.stdin.write(input);
+      if (endStdin) child.stdin.end();
+    });
+  }
+
+  it("ends with files as arguments while stdin stays open and silent", async () => {
+    // As the commit hook calls it from a background shell: arguments name the
+    // files, and stdin is a pipe nobody writes to or closes.
+    const result = await run(["package.json"], { endStdin: false });
+    expect(result).toMatchObject({
+      code: 0,
+      stdout: expect.stringContaining("No changesets added or edited"),
+    });
+  }, 20_000);
+
+  it("still reads the list from stdin when no argument is given", async () => {
+    // As CI calls it: only `--base` as an argument, the list piped in, then
+    // the pipe closed. The one path piped names no file, so only a script
+    // that read it fails, naming it.
+    const result = await run(["--base", "HEAD"], {
+      endStdin: true,
+      input: ".changeset/piped-in-and-never-written.md\n",
+    });
+    expect(result).toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining("piped-in-and-never-written.md"),
+    });
+  }, 20_000);
 });

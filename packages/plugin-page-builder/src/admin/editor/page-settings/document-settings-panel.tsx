@@ -55,8 +55,8 @@ export const DOCUMENT_SETTINGS_WORDS: Record<
   page: { heading: "Page settings", all: "All page settings…" },
   component: { heading: "Component settings", all: "All component settings…" },
   pattern: {
-    heading: "Saved section settings",
-    all: "All saved section settings…",
+    heading: "Section settings",
+    all: "All section settings…",
   },
   template: {
     heading: "Collection template settings",

@@ -329,6 +329,22 @@ interface Recorded {
 }
 
 /**
+ * Of `ids`, those not recorded as granted to `roleId`: grants recorded for
+ * another role, a Public role since removed and made again, count for
+ * nothing. The one answer both the claim and the unlocked look ahead of it
+ * give.
+ */
+function unrecorded(
+  recorded: Recorded | null,
+  roleId: string,
+  ids: readonly string[]
+): string[] {
+  const granted =
+    recorded !== null && recorded.role === roleId ? recorded.granted : [];
+  return ids.filter(id => !granted.includes(id));
+}
+
+/**
  * Claims `ids` in the recorded grants, on `executor`, the transaction they are
  * made in, keeping only ids of permissions that still exist, and records the
  * plugin of each claimed id in `declaring`. Grants recorded for another role,
@@ -356,7 +372,7 @@ async function claimGrants(
     }
     const ours = recorded.role === roleId;
     const granted = ours ? recorded.granted : [];
-    const claimed = ids.filter(id => !granted.includes(id));
+    const claimed = unrecorded(recorded, roleId, ids);
     if (claimed.length === 0) return [];
     const next: Recorded = {
       role: roleId,
@@ -844,16 +860,27 @@ export async function seedPublicReadGrants(
   // edit made meanwhile. The claim and the grant commit or roll back
   // together. One the role holds already is claimed and left as it is, and
   // one whose permission was edited meanwhile into another is left out.
-  await addOnce(roleId, wanted, (asWanted, executor) =>
-    claimGrants(
-      meta,
-      roleId,
-      asWanted,
-      declaring,
-      new Set(ids.values()),
-      executor
-    )
+  // Read first, without a lock: where every grant wanted is recorded as made
+  // already, the claim finds nothing and nothing is added, so a start that
+  // grants nothing new queues no content expiry to then withdraw. A grant
+  // recorded since this read was recorded by a seeding that made it.
+  const unclaimed = unrecorded(
+    await meta.get<Recorded>(PUBLIC_GRANTED_META_KEY),
+    roleId,
+    wanted.map(({ id }) => id)
   );
+  if (unclaimed.length > 0) {
+    await addOnce(roleId, wanted, (asWanted, executor) =>
+      claimGrants(
+        meta,
+        roleId,
+        asWanted,
+        declaring,
+        new Set(ids.values()),
+        executor
+      )
+    );
+  }
 
   // Read once the grants are made, so neither names a read just granted.
   const held = await publicHolds(roleId);

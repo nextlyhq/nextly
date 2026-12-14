@@ -38,8 +38,9 @@ import { newPageTitle } from "./new-page-words";
 /**
  * The body of the dialog the admin opens from a list's "+ New".
  *
- * The admin offers it on every collection whose main field is a Page Builder
- * field, and some of those hold no pages (a field that takes only components
+ * The admin offers it on every collection whose entries open in the page
+ * editor, which is every one with a Page Builder field wherever it sits, and
+ * some of those hold no pages (a field that takes only components
  * or patterns). The route is the one judge of which do, by the pages
  * search's reading, so a collection it refuses is handed to its ordinary
  * create form.
