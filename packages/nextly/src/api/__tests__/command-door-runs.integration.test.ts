@@ -104,6 +104,7 @@ const WRITES =
 
 /** An `activity_log` row as read back. */
 interface ActivityRow {
+  id: string;
   userId: string | null;
   action: string;
   collection: string;
@@ -158,7 +159,12 @@ for (const dialect of getConfiguredTestDialects()) {
     let t: TestNextly;
     let meta: MetaService;
     let fixtures: ReturnType<typeof localFixtures>;
-    let serve: (body: unknown, token: string) => Promise<Answer>;
+    /** A call to the door, naming protocol version 1 unless `protocol` names another. */
+    let serve: (
+      body: unknown,
+      token: string,
+      protocol?: string
+    ) => Promise<Answer>;
     let credentials: CliCredentialService;
     let postId: string;
     const tokens: Record<"ada" | "ed" | "pass" | "key", string> = {
@@ -282,17 +288,19 @@ for (const dialect of getConfiguredTestDialects()) {
             clientAddress: () => "203.0.113.9",
             clientOf: rateLimitClient,
           }),
+          phoneSignInAllowed: () => true,
           operations: () => Promise.resolve(list),
           actorFor: siteActorFor(t.adapter),
         })
       );
-      serve = async (body, token) => {
+      serve = async (body, token, protocol = "1") => {
         const response = await door(
           new Request(`${SITE}/api/command`, {
             method: "POST",
             headers: {
               authorization: `Bearer ${token}`,
               "content-type": "application/json",
+              "nextly-protocol-version": protocol,
             },
             body: JSON.stringify(body),
           }),
@@ -480,9 +488,32 @@ for (const dialect of getConfiguredTestDialects()) {
       expect((await runRows()).length).toBe(before);
     });
 
+    it("runs a call naming the protocol version the site serves, and refuses an older and a newer one before reaching the operation", async () => {
+      await storeLevel("full");
+      const before = (await runRows()).length;
+      const call = { operation: fixtures.list.id, input: {} };
+      expect((await serve(call, tokens.ada, "1")).status).toBe(200);
+      const older = await serve(call, tokens.ada, "0");
+      const newer = await serve(call, tokens.ada, "2");
+      for (const [answer, upgrade, asked] of [
+        [older, "Upgrade the command line", 0],
+        [newer, "Upgrade Nextly on the site", 2],
+      ] as const) {
+        expect(answer.status).toBe(400);
+        const error = answer.body.error as Record<string, unknown>;
+        expect(error.code).toBe("PROTOCOL_VERSION_UNSUPPORTED");
+        expect(error.message).toContain(upgrade);
+        expect(error.data).toEqual({ served: [1], asked });
+      }
+      // Only the served call reached the operation and wrote its row.
+      expect((await runRows()).length).toBe(before + 1);
+    });
+
     it("records one row per call, naming the credential and never a token", async () => {
       await storeLevel("read-only");
-      const before = (await runRows()).length;
+      // Rows are told apart by id, not by position: a select names no order,
+      // and PostgreSQL need not return rows in the order they were written.
+      const earlier = new Set((await runRows()).map(row => row.id));
       const calls: Array<[unknown, keyof typeof tokens]> = [
         [{ operation: fixtures.list.id, input: {} }, "pass"],
         [
@@ -496,10 +527,21 @@ for (const dialect of getConfiguredTestDialects()) {
         [{ operation: fixtures.list.id, input: {} }, "key"],
       ];
       for (const [body, who] of calls) await serve(body, tokens[who]);
-      const rows = (await runRows()).slice(before);
+      const rows = (await runRows()).filter(row => !earlier.has(row.id));
       expect(rows).toHaveLength(calls.length);
 
-      const [read, refused, edRefused, keyRead] = rows;
+      /** The one new row of `credentialId`'s run of `operation`. */
+      const rowOf = (credentialId: string, operation: string): ActivityRow => {
+        const found = rows.filter(
+          row => row.credentialId === credentialId && row.entryId === operation
+        );
+        expect(found, `${credentialId} ${operation}`).toHaveLength(1);
+        return found[0] as ActivityRow;
+      };
+      const read = rowOf(ids.pass, fixtures.list.id);
+      const refused = rowOf(ids.pass, fixtures.create.id);
+      const edRefused = rowOf(ids.ed, fixtures.create.id);
+      const keyRead = rowOf(ids.key, fixtures.list.id);
       expect(read).toMatchObject({
         userId: "ada",
         action: "read",

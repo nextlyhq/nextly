@@ -17,7 +17,7 @@ import {
   COMPONENT_PATHS_FILENAME,
 } from "../../plugins/codegen/component-import-map";
 import type { PluginDefinition } from "../../plugins/plugin-context";
-import type { CommandContext } from "../program";
+import type { CommandContext } from "../context";
 import { loadConfig } from "../utils/config-loader";
 
 import {

@@ -423,6 +423,16 @@ export interface OperationDefinition<
    * @experimental
    */
   readonly content?: "read" | "write";
+  /**
+   * Fields of the input its command takes as words after its own, in this
+   * order: `["name", "url"]` makes `nextly sites add <name> <url>`. Each names
+   * a text field of the input, which then takes no flag of its own, and each
+   * word is required. Left out, the command takes its input through flags
+   * alone.
+   *
+   * @experimental
+   */
+  readonly positional?: readonly string[];
   /** At least one. */
   readonly examples: readonly [
     OperationExample<SchemaInput<In>>,

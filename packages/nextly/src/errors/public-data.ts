@@ -296,6 +296,19 @@ export type UnknownNamePublicData = {
   };
 };
 
+/**
+ * Which command door protocol versions a site serves, newest first, and the
+ * one a refused call named (null when it named none, or not a whole number).
+ * Carried by PROTOCOL_VERSION_UNSUPPORTED, so a command line can say which
+ * side to upgrade without reading the message.
+ *
+ * @experimental
+ */
+export type ProtocolVersionPublicData = {
+  served: number[];
+  asked: number | null;
+};
+
 export type PublicData =
   | ValidationPublicData
   | JobActionRefusalPublicData
@@ -315,4 +328,5 @@ export type PublicData =
   | SharedFieldsConflictPublicData
   | WorkflowRefusalPublicData
   | WorkflowSubmitPublicData
+  | ProtocolVersionPublicData
   | undefined;

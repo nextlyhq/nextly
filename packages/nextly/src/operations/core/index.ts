@@ -13,9 +13,11 @@
 import type { OperationDefinition } from "../definition";
 
 import { JOBS_OPERATIONS } from "./jobs";
+import { SITES_OPERATIONS } from "./sites";
 import { TELEMETRY_OPERATIONS } from "./telemetry";
 
 export const CORE_OPERATIONS: readonly OperationDefinition[] = [
   ...JOBS_OPERATIONS,
+  ...SITES_OPERATIONS,
   ...TELEMETRY_OPERATIONS,
 ];

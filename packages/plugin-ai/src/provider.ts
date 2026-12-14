@@ -49,12 +49,21 @@ function answerOf(text: string): unknown {
   }
 }
 
-/** The HTTP status a provider answered with, when the failure was an answer. */
-function statusOf(error: unknown): number | null {
+/** The provider's own answer inside an SDK error, when the failure was one. */
+function answerError(error: unknown): APICallError | undefined {
   const last = RetryError.isInstance(error) ? error.lastError : error;
-  return APICallError.isInstance(last) && last.statusCode !== undefined
-    ? last.statusCode
-    : null;
+  return APICallError.isInstance(last) ? last : undefined;
+}
+
+/**
+ * Whether a failure is one another provider might not share: the provider
+ * couldn't be reached (no answer at all), or answered with a status the SDK
+ * itself retries (408, 409, 429 or 5xx). A refused key or a refused request
+ * is not: the same content would be refused again, or the owner has a key to
+ * fix, so it is never sent on to a second provider.
+ */
+function retryable(answer: APICallError | undefined): boolean {
+  return answer?.statusCode === undefined || answer.isRetryable;
 }
 
 /**
@@ -64,18 +73,36 @@ function statusOf(error: unknown): number | null {
  * provider's echo of a key, so neither is kept, not even as the cause. An
  * error that is already the plugin's or core's (a refused key, a refused
  * address) is left as it is.
+ *
+ * A 401 or 403 is the provider refusing the key (revoked, mistyped, without
+ * access), reported as such so the owner sees the key needs replacing; every
+ * other failure says whether it is `retryable`, which is what decides a
+ * fallback.
  */
 function providerFailure(error: unknown, target: RoleTarget): NextlyError {
   if (NextlyError.is(error)) return error;
-  const status = statusOf(error);
+  const answer = answerError(error);
+  const status = answer?.statusCode ?? null;
+  const context = {
+    provider: target.providerId,
+    status,
+    error: error instanceof Error ? error.name : typeof error,
+  };
+  if (status === 401 || status === 403) {
+    return NextlyError.serviceUnavailable({
+      publicMessage:
+        "The AI provider refused its key: it may have been revoked or mistyped. Enter a working key.",
+      logMessage: `@nextlyhq/plugin-ai: the provider "${target.providerId}" refused its key with status ${status}.`,
+      logContext: { reason: "ai-provider-key-refused", ...context },
+    });
+  }
   return NextlyError.serviceUnavailable({
     publicMessage: "The AI provider couldn't answer.",
     logMessage: `@nextlyhq/plugin-ai: the provider "${target.providerId}" failed${status === null ? "" : ` with status ${status}`}.`,
     logContext: {
       reason: "ai-provider-failed",
-      provider: target.providerId,
-      status,
-      error: error instanceof Error ? error.name : typeof error,
+      ...context,
+      retryable: retryable(answer),
     },
   });
 }
@@ -113,29 +140,42 @@ async function* streamedFrom(
  */
 export function directRunner(runtime: AIRuntime): AIRunner {
   return {
+    // The role's model, or its fallback when the first provider fails; the
+    // usage names the model that answered.
     run: async request => {
-      const target = runtime.target(request.task.role);
-      const result = await calling(target, () =>
-        generateText({
-          model: target.source.languageModel(target.model),
-          prompt: JSON.stringify(request.input),
-          maxRetries: MAX_RETRIES,
-        })
+      const { result, answeredBy } = await runtime.call(
+        request.task.role,
+        target =>
+          calling(target, () =>
+            generateText({
+              model: target.source.languageModel(target.model),
+              prompt: JSON.stringify(request.input),
+              maxRetries: MAX_RETRIES,
+            })
+          )
       );
       return {
         output: answerOf(result.text),
-        usage: usageOf(target.model, result.usage),
+        usage: usageOf(answeredBy.model, result.usage),
       };
     },
     // Started inside the promise, so a role with no model rejects the stream
-    // as a run is rejected, rather than throwing before a promise exists.
+    // as a run is rejected, rather than throwing before a promise exists. A
+    // stream fails part-way through rather than at its start, so it has no
+    // fallback here: what was already streamed can't be taken back.
     stream: request =>
-      Promise.resolve().then(() => {
-        const target = runtime.target(request.task.role);
+      Promise.resolve().then(async () => {
+        const target = await runtime.target(request.task.role);
         const result = streamText({
           model: target.source.languageModel(target.model),
           prompt: JSON.stringify(request.input),
           maxRetries: MAX_RETRIES,
+          // Given no handler, the SDK writes a failed stream's error to the
+          // console, the body the provider answered (which can echo the key)
+          // and the request it sent (the run's content) with it. The failure
+          // already reaches the caller, without either, through the stream
+          // and its usage below, so here it is dropped.
+          onError: () => undefined,
         });
         return {
           text: streamedFrom(target, result.textStream),
@@ -148,18 +188,19 @@ export function directRunner(runtime: AIRuntime): AIRunner {
         };
       }),
     embed: async request => {
-      const target = runtime.target("embedding");
-      const result = await calling(target, () =>
-        embedMany({
-          model: target.source.embeddingModel(target.model),
-          values: [...request.texts],
-          maxRetries: MAX_RETRIES,
-        })
+      const { result, answeredBy } = await runtime.call("embedding", target =>
+        calling(target, () =>
+          embedMany({
+            model: target.source.embeddingModel(target.model),
+            values: [...request.texts],
+            maxRetries: MAX_RETRIES,
+          })
+        )
       );
       return {
         vectors: result.embeddings,
         usage: {
-          model: target.model,
+          model: answeredBy.model,
           tokensIn: result.usage.tokens,
           tokensOut: 0,
           estimatedCostMicroUsd: null,
@@ -203,14 +244,15 @@ export function pipelinePendingRunner(runtime: AIRuntime): AIRunner {
 export function createAIProvider(runtime: AIRuntime): AIProvider {
   return {
     permissions: AI_PERMISSION_REFS,
-    status: (): AIProviderStatus => ({
-      roles: Object.fromEntries(
-        AI_MODEL_ROLES.map(role => [
-          role,
-          runtime.roleModel(role) !== undefined,
-        ])
-      ),
-    }),
+    // A role has a model when the config or the AI settings give it one.
+    status: async (): Promise<AIProviderStatus> => {
+      const roles = await runtime.roles();
+      return {
+        roles: Object.fromEntries(
+          AI_MODEL_ROLES.map(role => [role, roles[role] !== undefined])
+        ),
+      };
+    },
     run: request => runtime.runner.run(request),
     stream: request => runtime.runner.stream(request),
     embed: request => runtime.runner.embed(request),

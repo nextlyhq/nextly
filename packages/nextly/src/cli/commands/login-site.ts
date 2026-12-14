@@ -122,11 +122,16 @@ export async function callSite(
     method?: string;
     body?: unknown;
     bearer?: string;
+    /** Headers of the call's own, such as the command door's protocol version. */
+    headers?: Readonly<Record<string, string>>;
     /** The call's time limit, for a test; one shared limit otherwise. */
     timeoutMs?: number;
   }
 ): Promise<SiteAnswer | null> {
-  const headers: Record<string, string> = { accept: "application/json" };
+  const headers: Record<string, string> = {
+    ...options.headers,
+    accept: "application/json",
+  };
   if (options.body !== undefined) headers["content-type"] = "application/json";
   if (options.bearer !== undefined) {
     headers.authorization = `Bearer ${options.bearer}`;

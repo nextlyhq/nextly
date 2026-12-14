@@ -66,6 +66,31 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     doors: ["local", "site"],
     chatExposed: false,
   },
+  // Saves a site in the project's file, after reading the site's discovery document over the
+  // network; \`sites remove\` puts it back. A second run with the same name is refused.
+  "sites.add": {
+    level: "change",
+    raises: [],
+    effects: { ...PLAIN, idempotent: false, outside: true },
+    doors: ["local"],
+    chatExposed: false,
+  },
+  // Lists the project's saved sites: reads only the project's file.
+  "sites.list": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local"],
+    chatExposed: false,
+  },
+  // Removes a saved site from the project's file; \`sites add\` puts it back.
+  "sites.remove": {
+    level: "change",
+    raises: [],
+    effects: { ...PLAIN, destroys: true, idempotent: false },
+    doors: ["local"],
+    chatExposed: false,
+  },
   // Says whether this machine sends usage data: reads only the environment and its setting.
   "telemetry.status": {
     level: "read",
@@ -144,6 +169,9 @@ export const PROJECT_ROWS: readonly string[] = [
   "migrations.create",
   "plugins.add",
   "schema.pull",
+  "sites.add",
+  "sites.list",
+  "sites.remove",
   "telemetry.disable",
   "telemetry.enable",
   "telemetry.reset",

@@ -26,7 +26,7 @@ const install = vi.hoisted(() => vi.fn(async () => {}));
 
 // `../program` imports every command, `migrate` with its whole graph among
 // them; the commands under test need only its context factory.
-vi.mock("../../program", () => ({
+vi.mock("../../context", () => ({
   createContext: () => ({
     logger: {
       debug: () => {},

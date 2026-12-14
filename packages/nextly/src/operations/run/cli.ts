@@ -435,7 +435,7 @@ async function commandOutcome(
   // Project work reaches no site data, so it takes none of what reaching it needs: no database
   // setting, no configuration, no connection, no gate, no boot.
   if (operation.permission.kind === "project") {
-    return projectOutcome(list, operation, command, keepPlan);
+    return projectOutcome(list, operation, command, keepPlan, globals.cwd);
   }
   const outside = outsideProject(operation, globals.cwd);
   if (outside !== undefined) return outside;
@@ -557,33 +557,58 @@ async function siteOutcome(
 }
 
 /**
+ * `run`, in the project folder `cwd` names (`--cwd`), and back in the folder the run started in
+ * after: project work reads and writes files of the project it is pointed at, such as its
+ * saved-sites file. A folder that can't be entered throws, before anything is read.
+ */
+async function inProject<T>(
+  cwd: string | undefined,
+  run: () => Promise<T>
+): Promise<T> {
+  const startedIn = process.cwd();
+  if (cwd === undefined || realFolder(cwd) === realFolder(startedIn)) {
+    return run();
+  }
+  process.chdir(cwd);
+  try {
+    return await run();
+  } finally {
+    process.chdir(startedIn);
+  }
+}
+
+/**
  * Runs the project operation `operation` for the parsed `command` on the person's machine: the
  * work changes only files on this machine and reads or changes no site data, so nothing of the
  * site is reached for it. No database setting is read and none is opened, so a database named
  * elsewhere, or none at all, never refuses it; no configuration is loaded, so it runs outside any
  * project; and no gate is met, since the gate asks who acts on the site's data. It asks as no one:
  * the run path holds a project operation to the person's own machine and gives it no handle to
- * the site. Never throws: anything thrown is a run that could not run (exit 1).
+ * the site. It runs in the folder `--cwd` names (`inProject`). Never throws: anything thrown is a
+ * run that could not run (exit 1).
  */
 async function projectOutcome(
   list: () => Promise<OperationList>,
   operation: OperationDefinition,
   command: Command,
-  keepPlan: (plan: OperationPlan) => void
+  keepPlan: (plan: OperationPlan) => void,
+  cwd: string | undefined
 ): Promise<RunOutcome<unknown>> {
   const target = documentTargetOf("local", undefined);
   try {
     const input = commandInput(command);
     const operations = await list();
-    const outcome = await operations.run(
-      {
-        operation: operation.id,
-        input,
-        door: "local",
-        caller: { kind: "none" },
-        dryRun: command.opts<{ dryRun?: boolean }>().dryRun === true,
-      },
-      { approval: LOCAL_AND_DEPLOY_APPROVALS, activity: SITE_ACTIVITY_LOG }
+    const outcome = await inProject(cwd, () =>
+      operations.run(
+        {
+          operation: operation.id,
+          input,
+          door: "local",
+          caller: { kind: "none" },
+          dryRun: command.opts<{ dryRun?: boolean }>().dryRun === true,
+        },
+        { approval: LOCAL_AND_DEPLOY_APPROVALS, activity: SITE_ACTIVITY_LOG }
+      )
     );
     if (outcome.plan !== undefined) keepPlan(outcome.plan);
     return renderedOutcome({ outcome }, target, { person: null }, operation);
