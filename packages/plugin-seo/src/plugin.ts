@@ -1483,6 +1483,8 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
       // The section opens on its Overview; someone who may not open it
       // lands on the first menu item they may.
       landing: OVERVIEW_PAGE_HREF,
+      // Its settings live on its own Settings page, where "Settings" goes.
+      settingsPage: SETTINGS_PAGE_HREF,
       appearance: { icon: "Search", label: "SEO" },
       description:
         "Add an SEO meta field group to your collections, with title, description and social preview fields",
