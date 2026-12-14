@@ -45,9 +45,9 @@ import { keyPath, sealedValuesOf } from "./sealing";
 import { createKeyStore } from "./store";
 
 const SLOW = 180_000;
-const SAVED_KEY = "sk-saved-here-in-plain-words";
-const SERVER_KEY = "sk-on-the-server-in-plain-words";
-const NEWER_KEY = "sk-saved-again-later-in-plain-words";
+const SAVED_KEY = "sk-saved-here-in-plain-words-wren";
+const SERVER_KEY = "sk-on-the-server-in-plain-words-lynx";
+const NEWER_KEY = "sk-saved-again-later-in-plain-words-newt";
 const FIRST_SECRET = "the-first-site-secret-written-in-plain-words";
 const OTHER_SECRET = "another-site-secret-also-written-in-plain-words";
 const PREFIX = ["plugins", "@nextlyhq", "plugin-ai"];
@@ -264,7 +264,7 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
         expect(saved.status, saved.text).toBe(200);
         expect(saved.text).not.toContain(SAVED_KEY);
         expect(saved.json).toMatchObject({
-          item: { provider: "stub", source: "stored", lastFour: "5f3a" },
+          item: { provider: "stub", source: "stored", lastFour: "wren" },
         });
 
         // At the storage level: the row holds the sealed value, never the key.
@@ -273,7 +273,7 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
           last_four: string;
         }>("SELECT sealed_key, last_four FROM ai__keys");
         expect(rows).toHaveLength(1);
-        expect(rows[0]?.last_four).toBe("5f3a");
+        expect(rows[0]?.last_four).toBe("wren");
         expect(rows[0]?.sealed_key).not.toContain(SAVED_KEY);
         expect(rows[0]?.sealed_key.length).toBeGreaterThan(SAVED_KEY.length);
 
@@ -297,9 +297,9 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
               key: {
                 source: "environment",
                 variable: "AI_STUB_KEY",
-                lastFour: "a817",
+                lastFour: "lynx",
                 serverKeyWins: true,
-                saved: { lastFour: "5f3a", readable: true },
+                saved: { lastFour: "wren", readable: true },
               },
             },
           ],
@@ -388,7 +388,7 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
             key: {
               source: "stored-unreadable",
               askAgain: true,
-              saved: { lastFour: "5f3a", readable: false },
+              saved: { lastFour: "wren", readable: false },
             },
           },
         ],
@@ -469,7 +469,7 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
             return {
               where: async (...predicate: Parameters<typeof pending.where>) => {
                 await target
-                  .update(keys, { sealedKey: newer, lastFour: "9e21" })
+                  .update(keys, { sealedKey: newer, lastFour: "newt" })
                   .where(eqProvider(target, "stub"));
                 return pending.where(...predicate);
               },
@@ -489,7 +489,7 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
       // The owner's newer key stays, with the last four that describe it.
       const [after] = await ctx.db.select(keys).all();
       expect(after?.sealedKey).toBe(newer);
-      expect(after?.lastFour).toBe("9e21");
+      expect(after?.lastFour).toBe("newt");
     },
     SLOW
   );
@@ -651,8 +651,8 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
       const all = answers.join("\n");
       // The control: the settings route was read, and shows the keys' last
       // four characters, so the scan reads what the routes answered.
-      expect(all).toContain('"lastFour":"5f3a"');
-      expect(all).toContain('"lastFour":"a817"');
+      expect(all).toContain('"lastFour":"wren"');
+      expect(all).toContain('"lastFour":"lynx"');
       expect(all).not.toContain(SAVED_KEY);
       expect(all).not.toContain(SERVER_KEY);
     },
@@ -811,7 +811,7 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
         answers.push(answer.text);
       }
       expect(answers.join("\n")).not.toContain("lastFour");
-      expect(answers.join("\n")).not.toContain("a817");
+      expect(answers.join("\n")).not.toContain("lynx");
       expect(await site.adapter.executeQuery("SELECT * FROM ai__keys")).toEqual(
         []
       );
@@ -824,7 +824,7 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
       // The control: the owner, who manages AI settings, is answered.
       const owner = await call("GET", ["settings"], bearer);
       expect(owner.status).toBe(200);
-      expect(owner.text).toContain('"lastFour":"a817"');
+      expect(owner.text).toContain('"lastFour":"lynx"');
     },
     SLOW
   );
@@ -883,7 +883,7 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
       const status = await call("GET", ["settings"], bearer);
       expect(status.json).toMatchObject({
         providers: [
-          { id: "stub", key: { source: "stored", lastFour: "5f3a" } },
+          { id: "stub", key: { source: "stored", lastFour: "wren" } },
           {
             id: "other",
             key: {
