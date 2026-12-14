@@ -108,6 +108,12 @@ export interface EntryFormCollection extends RemovedFromCodeMark {
     plural?: string;
   };
   /**
+   * Which letters the collection's new addresses keep (`db.slugLetters`):
+   * every script's, or `a` to `z` for a collection set to Latin-only
+   * addresses. Absent reads as every script's.
+   */
+  slugLetters?: "any" | "latin";
+  /**
    * Schema definition containing field configurations (legacy format).
    * New API returns fields directly at root level.
    */
