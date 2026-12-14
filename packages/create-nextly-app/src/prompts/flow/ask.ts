@@ -9,6 +9,7 @@ import {
   MultiSelectPrompt,
   SelectPrompt,
   TextPrompt,
+  getColumns,
   isCancel,
 } from "@clack/core";
 import pc from "picocolors";
@@ -62,9 +63,11 @@ export function terminalAsker(terminal: FlowTerminal = {}): Asker {
       eraseUp(output, 1);
       lines.pop();
     }
-    // One column short of the width, so a full line never wraps.
-    const columns = (output as { columns?: number }).columns;
-    const width = columns ? columns - 1 : undefined;
+    // One column short of the width clack wraps each frame to, so a full
+    // line never wraps. Read through clack itself, which counts 80 for an
+    // output that reports no width: an answered line must stay one line,
+    // or the erase above leaves the rest of it on screen.
+    const width = getColumns(output) - 1;
     const outcome = await askQuestion(question, context, terminal, width);
     if (outcome.action === "continue") {
       lines.push(question.id);

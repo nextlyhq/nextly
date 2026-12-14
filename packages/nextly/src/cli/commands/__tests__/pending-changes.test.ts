@@ -38,7 +38,7 @@ import { pendingProject } from "./helpers/pending-project";
 const loaded = vi.hoisted(() => ({ config: undefined as unknown }));
 
 // `../program` imports every command; the commands under test are handed their context.
-vi.mock("../../program", () => ({
+vi.mock("../../context", () => ({
   createContext: () => ({ logger: {} }),
 }));
 

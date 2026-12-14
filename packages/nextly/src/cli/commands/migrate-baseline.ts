@@ -119,6 +119,7 @@ import {
   RETIRED_ACCESS_RULES_TABLES,
 } from "../../init/retired-access-rules";
 import { STORAGE_FORMAT } from "../../schemas/storage-format";
+import { createContext, type CommandContext } from "../context";
 import {
   projectPath,
   reportDryRun,
@@ -126,7 +127,6 @@ import {
   type DryRunPlan,
 } from "../dry-run";
 import { exitWithError } from "../errors";
-import { createContext, type CommandContext } from "../program";
 import type { CLIDatabaseAdapter } from "../utils/adapter";
 import { openMigrationCommand } from "../utils/command-prerequisites";
 import {

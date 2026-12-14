@@ -57,7 +57,6 @@ async function writeSmallSite() {
     readAs: { overrideAccess: true },
     madeBy: { kind: "agent", id: "agent-1", name: "Content agent" },
     madeFor: { kind: "person", id: "u1", name: "Sara" },
-    site: { siteId: "site-1", environment: "production" },
     now: () => new Date(MADE_AT),
   });
   return { ...written, bytes: await bytesOf(written.stream), db };
@@ -175,7 +174,6 @@ describe("who the archive reads as", () => {
       readAs: { overrideAccess: false, user: { id: "u2" } },
       madeBy: { kind: "person", id: "u2", name: "Editor" },
       madeFor: null,
-      site: { siteId: null, environment: "local" },
       now: () => new Date(MADE_AT),
     });
     const files = await tarFiles(await bytesOf(written.stream));
@@ -201,7 +199,6 @@ describe("who the archive reads as", () => {
       readAs: { overrideAccess: false, user: { id: "u2" } },
       madeBy: { kind: "person", id: "u2", name: "Editor" },
       madeFor: null,
-      site: { siteId: null, environment: "local" },
       now: () => new Date(MADE_AT),
     });
     const files = await tarFiles(await bytesOf(written.stream));
@@ -239,7 +236,6 @@ async function writeStub(site: ReturnType<typeof stubSite>, history = false) {
     readAs: { overrideAccess: true },
     madeBy: null,
     madeFor: null,
-    site: { siteId: null, environment: "local" },
     now: () => new Date(MADE_AT),
   });
   return { manifest: written.manifest, bytes: await bytesOf(written.stream) };
@@ -367,7 +363,6 @@ describe("a media file larger than a fetched response may be", () => {
       readAs: { overrideAccess: true },
       madeBy: null,
       madeFor: null,
-      site: { siteId: null, environment: "local" },
       now: () => new Date(MADE_AT),
     });
     const files = (await tarFiles(await bytesOf(written.stream))).filter(file =>
@@ -407,7 +402,6 @@ describe("columns plugins add to media", () => {
       readAs: { overrideAccess: true },
       madeBy: null,
       madeFor: null,
-      site: { siteId: null, environment: "local" },
       now: () => new Date(MADE_AT),
     });
     await bytesOf(written.stream);
@@ -424,12 +418,66 @@ describe("columns plugins add to media", () => {
 });
 
 describe("media tags", () => {
-  it("are a list in the archive, though SQLite keeps them as JSON text", async () => {
+  it("are the list the column answers", async () => {
     const { bytes } = await writeSmallSite();
     const tags = (await linesUnder(bytes, "media/index.ndjson")).map(
       line => line.tags
     );
     expect(tags).toEqual([["brand"], ["brand"]]);
+  });
+
+  /** The small site's records with `tags` as the read hands them. */
+  async function tagsWritten(handed: unknown): Promise<unknown[]> {
+    const { source } = stubSite();
+    const db: typeof source.db = {
+      ...source.db,
+      select: async <T>(
+        table: string,
+        options?: Parameters<typeof source.db.select>[1]
+      ) => {
+        const rows = await source.db.select<Record<string, unknown>>(
+          table,
+          options
+        );
+        return (
+          table === "media" ? rows.map(row => ({ ...row, tags: handed })) : rows
+        ) as T[];
+      },
+    };
+    const written = await writeSiteArchive(
+      { ...source, db },
+      {
+        history: false,
+        mediaFiles: false,
+        readAs: { overrideAccess: true },
+        madeBy: null,
+        madeFor: null,
+        now: () => new Date(MADE_AT),
+      }
+    );
+    const bytes = await bytesOf(written.stream);
+    return (await linesUnder(bytes, "media/index.ndjson")).map(
+      line => line.tags
+    );
+  }
+
+  it("keep a list of two tags as both", async () => {
+    expect(await tagsWritten(["hero", "brand"])).toEqual([
+      ["hero", "brand"],
+      ["hero", "brand"],
+    ]);
+  });
+
+  it("read stored text handed past the column exactly as the column reads it", async () => {
+    // A JSON list of strings is its list; anything else is one bare tag, a
+    // JSON list of numbers among them, as the SQLite column reads them.
+    for (const [stored, read] of [
+      ['["hero","brand"]', ["hero", "brand"]],
+      ["hero", ["hero"]],
+      ["[1,2]", ["[1,2]"]],
+    ] as const) {
+      expect(await tagsWritten(stored), stored).toEqual([read, read]);
+    }
   });
 });
 
@@ -451,7 +499,6 @@ describe("the parts kept for the file", () => {
       readAs: { overrideAccess: true },
       madeBy: null,
       madeFor: null,
-      site: { siteId: null, environment: "local" },
       now: () => new Date(MADE_AT),
       spool: failing,
     });

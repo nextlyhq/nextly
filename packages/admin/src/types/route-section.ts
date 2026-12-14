@@ -14,6 +14,8 @@ import type { ApiCollection } from "./entities";
  */
 export interface StandalonePluginSummary {
   name: string;
+  /** The plugin's own place: only one placed in the main menu claims its collections. */
+  placement?: string;
   collections?: string[];
 }
 

@@ -548,7 +548,7 @@ Built-in defaults you can rely on (not configurable yet):
 | ------------------------ | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `NEXTLY_SECRET`          | yes (prod)  | JWT signing secret. **Min 32 characters in production.**                                                                                                                               |
 | `NEXTLY_ALLOWED_ORIGINS` | self-hosted | Comma-separated additional CSRF origins; include the origin browsers use whenever it differs from the address the server listens on.                                                   |
-| `NEXT_PUBLIC_APP_URL`    | yes (prod)  | Public URL of the deployment, used in email links.                                                                                                                                     |
+| `NEXT_PUBLIC_APP_URL`    | no          | Public URL of the deployment, used in email links. Unset, a link uses the request's address when your site has said it is its own, else the send is refused with the value to set.     |
 | `NEXTLY_SETUP_TOKEN`     | no          | The production [setup token](#in-production-the-setup-token), at least 43 characters with at least 16 distinct ones. Unset, Nextly generates one and prints it to the server's output. |
 | `NEXTLY_ADMIN_PASSWORD`  | no          | The password `nextly users:create-admin` gives the [first administrator](#from-the-command-line), read instead of prompting. Set it only for that command.                             |
 

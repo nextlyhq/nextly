@@ -63,14 +63,17 @@ export function useContentMenuSingles({
  * reader: the panel draws these rather than grouping the types itself, so
  * every surface that draws the menu draws one arrangement.
  */
-export function useContentMenuGroups(): UseQueryResult<
-  ContentMenuGroup[],
-  Error
-> {
+export function useContentMenuGroups({
+  enabled = true,
+}: {
+  /** Whether to ask for them, for a reader that waits to be asked, as `useContentMenuSingles`. */
+  enabled?: boolean;
+} = {}): UseQueryResult<ContentMenuGroup[], Error> {
   return useQuery({
     queryKey: contentMenuKey(),
     queryFn: ({ signal }) => fetchContentMenu(signal),
     select: (menu: ContentMenu) => menu.groups,
     staleTime: CONTENT_MENU_STALE_MS,
+    enabled,
   });
 }
