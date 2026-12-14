@@ -721,6 +721,54 @@ describe.each(getConfiguredTestDialects())(
       expect((await inboxOf(t, ann)).map(row => row.title)).toEqual([
         "2 new submissions on Contact form",
       ]);
+
+      // Allowed again, he sees the one item he was told of: the submission
+      // stored while he was refused recorded nothing for him, rather than
+      // being recorded and only hidden.
+      refused = undefined;
+      // One, in the singular: two would read "2 new submissions".
+      expect((await inboxOf(t, ben)).map(row => row.title)).toEqual([
+        "New submission on Contact form",
+      ]);
+    });
+
+    it("tells someone a read rule narrows only of the submissions it lets them read", async () => {
+      // The host narrows Ben to submissions of one status, while it does: its
+      // rule answers a filter for him rather than a yes or a no.
+      let narrowed: { id: string; status: string } | undefined;
+      const t = await boot(false, false, undefined, {
+        formSubmissionOverrides: {
+          access: {
+            read: ({ permissions, user }) => {
+              if (!permissions.includes(`read-${SUBMISSIONS}`)) return false;
+              return narrowed !== undefined && user?.id === narrowed.id
+                ? { status: { equals: narrowed.status } }
+                : true;
+            },
+          },
+        },
+      });
+      const { ann, ben } = await people(t);
+      narrowed = { id: ben, status: "archived" };
+      const contact = await form(t, "contact", "Contact form", [ann, ben]);
+      // A new one, which Ben may not read, and an archived one, which he may.
+      await submit(t, contact);
+      await submit(t, contact, "archived");
+      expect((await inboxOf(t, ben)).map(row => row.title)).toEqual([
+        "New submission on Contact form",
+      ]);
+      expect((await inboxOf(t, ann)).map(row => row.title)).toEqual([
+        "2 new submissions on Contact form",
+      ]);
+
+      // Narrowed to another status, he may no longer read the one he was
+      // told of: the item stays, saying nothing of the form, with no link.
+      narrowed = { id: ben, status: "read" };
+      const rows = await inboxOf(t, ben);
+      expect(rows.map(row => row.title)).toEqual([
+        "This notice can no longer be shown.",
+      ]);
+      expect(rows[0]?.subject.link).toBeNull();
     });
 
     it("judges each named person as themselves when an API key stores the submission", async () => {

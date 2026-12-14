@@ -28,12 +28,15 @@ export const NEW_SUBMISSIONS_KIND_KEY =
 
 /**
  * What an item records: the form, by id and by the name it had when the
- * submission arrived. Nothing a visitor typed, so neither the Inbox nor its
- * email ever carries a submission's answers.
+ * submission arrived, and the submission it reports, by id, so whether its
+ * person may read it can be asked of that submission. Nothing a visitor
+ * typed, so neither the Inbox nor its email ever carries a submission's
+ * answers.
  */
 interface NewSubmissionData {
   formId: string;
   formName: string;
+  submissionId: string;
 }
 
 // Typed by the interface above, so the published declarations name the data
@@ -41,6 +44,7 @@ interface NewSubmissionData {
 const newSubmissionData: z.ZodType<NewSubmissionData> = z.object({
   formId: z.string().min(1),
   formName: z.string(),
+  submissionId: z.string().min(1),
 });
 
 /** The words of one item, or of a person's unread items of one form together. */
@@ -75,15 +79,20 @@ type FormsThatExist = (
 ) => Promise<ReadonlySet<string> | null>;
 
 /**
- * Whether the person with this id may read the submissions collection now, as
- * its access rules judge them, a host's own read rule included.
+ * What the person with this id may read of the submissions collection now, as
+ * its access rules judge them, a host's own read rule included: of `ids`,
+ * those they may read; asked of no ids, an empty set when they may read the
+ * collection at all. `null` when they may read none of it.
  */
-type MayReadSubmissions = (userId: string) => Promise<boolean>;
+type SubmissionsReadableBy = (
+  userId: string,
+  ids?: readonly string[]
+) => Promise<ReadonlySet<string> | null>;
 
 function buildKind(
   submissionsSlug: string,
   formsThatExist: FormsThatExist,
-  mayRead: MayReadSubmissions
+  readableBy: SubmissionsReadableBy
 ): NewSubmissionsKind {
   return defineNoticeKind({
     key: NEW_SUBMISSIONS_KIND_KEY,
@@ -113,14 +122,28 @@ function buildKind(
     },
     // The audience below is a permission, which core checks itself; the
     // collection's access rules can narrow it further, a host's own read rule
-    // among them. So an item is shown, and emailed, only to someone those
-    // rules let read submissions now: anyone they refuse sees none of this
-    // kind, including items recorded before the rules changed.
-    visible: mayRead,
-    readable: async (userId, notices) =>
-      (await mayRead(userId))
-        ? new Map(notices.map(notice => [notice.id, notice.data]))
-        : new Map(),
+    // among them, down to some submissions only. So an item is recorded only
+    // for someone those rules let read the submission it reports, and shown,
+    // and emailed, only while they still may: anyone they refuse outright sees
+    // none of this kind, and someone they narrow sees only the items about
+    // submissions they may read.
+    visible: async (userId, recording) => {
+      const asked = recording?.data.submissionId;
+      const found = await readableBy(
+        userId,
+        asked === undefined ? undefined : [asked]
+      );
+      return found !== null && (asked === undefined || found.has(asked));
+    },
+    readable: async (userId, notices) => {
+      const asked = [...new Set(notices.map(each => each.data.submissionId))];
+      const found = asked.length === 0 ? null : await readableBy(userId, asked);
+      return new Map(
+        notices
+          .filter(each => found?.has(each.data.submissionId) === true)
+          .map(each => [each.id, each.data])
+      );
+    },
     goneText: "The form has since been deleted.",
     // Only people who may read this site's submissions are ever told, however
     // a form names them; core checks it when recording and again when reading.
@@ -137,12 +160,12 @@ function buildKind(
 const installedFormReader = new WeakMap<NewSubmissionsKind, FormsThatExist>();
 
 /**
- * How the kind asks whether a person may read submissions, once `init` has the
- * plugin's services. Until then no one may: an item is never shown on a guess.
+ * How the kind asks what a person may read of the submissions, once `init` has
+ * the plugin's services. Until then nothing: an item is never shown on a guess.
  */
 const installedReaderCheck = new WeakMap<
   NewSubmissionsKind,
-  MayReadSubmissions
+  SubmissionsReadableBy
 >();
 
 /**
@@ -170,7 +193,8 @@ export function newSubmissionsKind(
   const kind: NewSubmissionsKind = buildKind(
     submissionsSlug,
     ids => installedFormReader.get(kind)?.(ids) ?? Promise.resolve(null),
-    userId => installedReaderCheck.get(kind)?.(userId) ?? Promise.resolve(false)
+    (userId, ids) =>
+      installedReaderCheck.get(kind)?.(userId, ids) ?? Promise.resolve(null)
   );
   bySlug.set(submissionsSlug, kind);
   return kind;
@@ -328,6 +352,7 @@ export async function tellNamedPeople(
       data: {
         formId,
         formName: typeof form.name === "string" ? form.name : "",
+        submissionId,
       },
       // Nobody is told of a submission they made themselves.
       actor,
@@ -399,55 +424,90 @@ function isDeactivated(user: unknown): boolean {
 const REFUSED = new Set(["FORBIDDEN", "NOT_FOUND"]);
 
 /**
- * Whether `userId` may read the submissions collection now: one checked read
- * of a single row, made as that person, so the collection's access rules
- * answer exactly as they answer the person's own request. Their account is
- * read as the plugin, since a rule may read who they are. A refusal, or an
- * account no longer found, is a no; a read that fails is a no too, logged, so
- * an item is never shown that the rules were not asked about.
+ * What `userId` may read of the submissions collection now: one checked read,
+ * made as that person, so the collection's access rules answer exactly as
+ * they answer the person's own request, a rule that narrows them to some
+ * submissions included. Of `ids`, the ones that read finds; asked of no ids,
+ * one row is read and an empty set means they may read the collection. Their
+ * account is read as the plugin, since a rule may read who they are. A
+ * refusal, or an account no longer found, is `null`; a read that fails is
+ * `null` too, logged, so an item is never shown that the rules were not
+ * asked about.
  *
  * Asked from the person's own request, from work that serves no request, or,
  * while recording, detached from the request that recorded it: so the read is
  * judged as them, never as someone else's API key.
  */
-async function mayReadSubmissions(
+async function submissionsReadableBy(
   ctx: InboxContext,
   submissionsSlug: string,
-  userId: string
-): Promise<boolean> {
+  userId: string,
+  ids?: readonly string[]
+): Promise<ReadonlySet<string> | null> {
   try {
-    const user: unknown = await ctx.services.users.findById(userId, {
-      as: "system",
-    });
-    // A deactivated account can't sign in to read its Inbox, and is told
-    // nothing new: the same as core's emails, which go to active accounts only.
-    if (isDeactivated(user) || !isAuthUser(user)) return false;
-    // Who they are, as a session names them: the account row's other columns
-    // are no claim a token of theirs carries, and a rule must not read them.
-    const asThemselves: AuthUser = {
-      id: user.id,
-      email: user.email,
-      name: user.name ?? null,
-    };
-    await ctx.services.collections.listEntries(
+    const user = await readerAccount(ctx, userId);
+    if (user === null) return null;
+    const answer = await ctx.services.collections.listEntries(
       submissionsSlug,
-      { pagination: { limit: 1 }, depth: 0 },
-      { as: "user", user: asThemselves }
+      ids === undefined
+        ? { pagination: { limit: 1 }, depth: 0 }
+        : {
+            where: { id: { in: [...ids] } },
+            pagination: { limit: ids.length },
+            depth: 0,
+          },
+      { as: "user", user }
     );
-    return true;
+    return ids === undefined ? new Set() : rowIds(answer.data);
   } catch (error) {
-    const code = (error as { code?: unknown } | null)?.code;
-    if (typeof code !== "string" || !REFUSED.has(code)) {
-      ctx.logger.warn(
-        "Could not tell whether a person may read submissions for the Inbox",
-        {
-          kind: "form-submission-inbox-reader-not-judged",
-          error: error instanceof Error ? error.message : String(error),
-        }
-      );
-    }
-    return false;
+    logUnjudged(ctx, error);
+    return null;
   }
+}
+
+/**
+ * The person `userId` names, as a session names them, or `null` for an account
+ * that is deactivated or isn't a signed-in person. Read as the plugin. A
+ * deactivated account can't sign in to read its Inbox, and is told nothing
+ * new: the same as core's emails, which go to active accounts only. Only id,
+ * email and name: the account row's other columns are no claim a token of
+ * theirs carries, and a rule must not read them.
+ */
+async function readerAccount(
+  ctx: InboxContext,
+  userId: string
+): Promise<AuthUser | null> {
+  const user: unknown = await ctx.services.users.findById(userId, {
+    as: "system",
+  });
+  if (isDeactivated(user) || !isAuthUser(user)) return null;
+  return { id: user.id, email: user.email, name: user.name ?? null };
+}
+
+/** The ids of rows a list answered, each as text. */
+function rowIds(rows: readonly unknown[]): ReadonlySet<string> {
+  return new Set(
+    rows.flatMap(row => {
+      const id = formIdOf((row as Record<string, unknown>).id);
+      return id === undefined ? [] : [id];
+    })
+  );
+}
+
+/**
+ * Log a read of who may see an item that failed for a reason other than a
+ * plain refusal or an account no longer found.
+ */
+function logUnjudged(ctx: InboxContext, error: unknown): void {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (typeof code === "string" && REFUSED.has(code)) return;
+  ctx.logger.warn(
+    "Could not tell whether a person may read submissions for the Inbox",
+    {
+      kind: "form-submission-inbox-reader-not-judged",
+      error: error instanceof Error ? error.message : String(error),
+    }
+  );
 }
 
 /**
@@ -465,8 +525,8 @@ export function registerSubmissionInbox(
 ): void {
   const kind = newSubmissionsKind(config, slugs.submissions);
   installedFormReader.set(kind, ids => formsThatExist(ctx, slugs.forms, ids));
-  installedReaderCheck.set(kind, userId =>
-    mayReadSubmissions(ctx, slugs.submissions, userId)
+  installedReaderCheck.set(kind, (userId, ids) =>
+    submissionsReadableBy(ctx, slugs.submissions, userId, ids)
   );
   ctx.hooks.on("afterCreate", slugs.submissions, (context: unknown) => {
     const hook = context as CreatedSubmission;

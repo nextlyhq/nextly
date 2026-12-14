@@ -268,6 +268,40 @@ describe("judging a named person while recording", () => {
   });
 });
 
+describe("a For-you kind judging the item being recorded", () => {
+  it("hands `visible` the item's subject and snapshot while recording it", async () => {
+    const handed: Array<{ userId: string; recording: unknown }> = [];
+    const judging = definePluginNoticeKind({
+      ...PAID,
+      key: "acme-billing.judging",
+      // Ana may see only invoice 1002's items.
+      visible: async (userId, recording) => {
+        handed.push({ userId, recording });
+        return userId !== "ana" || recording?.data.number === "1002";
+      },
+    });
+    publishPluginNoticeKinds([{ plugin: PLUGIN, kind: judging }]);
+    await notices().record(judging, {
+      to: ["ana", "ben"],
+      subjectId: "inv-1",
+      occurrence: "paid",
+      data: { number: "1001" },
+    });
+    expect(handed).toEqual([
+      {
+        userId: "ana",
+        recording: { subjectId: "inv-1", data: { number: "1001" } },
+      },
+      {
+        userId: "ben",
+        recording: { subjectId: "inv-1", data: { number: "1001" } },
+      },
+    ]);
+    // Ana may not see this invoice's item, so it is recorded for Ben alone.
+    expect(fakes.recorded.map(each => each.userId)).toEqual(["ben"]);
+  });
+});
+
 describe("with the plugin's transaction", () => {
   it.each([
     [

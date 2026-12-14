@@ -99,6 +99,8 @@ function inboxContext(
     reader?: (
       userId: string
     ) => "reads" | "refused" | "missing" | "fails" | "deactivated";
+    /** The submissions a rule narrows a reader to; every one when absent. */
+    narrowedTo?: (userId: string) => readonly string[] | undefined;
   } = {}
 ) {
   const findEntryById = vi.fn(
@@ -136,18 +138,28 @@ function inboxContext(
     };
   });
   // A checked read as the user named, answered by the collection's rules.
+  // A checked read as the user named, answered by the collection's rules:
+  // refused, failing, or the asked ids the rule lets them read, as a filtered
+  // list answers them.
   const checkedList = vi.fn(
     async (
       _slug: string,
-      _query: unknown,
+      query: { where?: { id?: { in?: string[] } } },
       opts: { as?: string; user?: { id: string } }
     ) => {
-      const answer = answerFor(opts.user?.id ?? "");
+      const userId = opts.user?.id ?? "";
+      const answer = answerFor(userId);
       if (answer === "refused") {
         throw Object.assign(new Error("Forbidden"), { code: "FORBIDDEN" });
       }
       if (answer === "fails") throw new Error("database is down");
-      return { data: [] };
+      const only = options.narrowedTo?.(userId);
+      const asked = query.where?.id?.in ?? [];
+      return {
+        data: asked
+          .filter(id => only === undefined || only.includes(id))
+          .map(id => ({ id })),
+      };
     }
   );
   const error = vi.fn();
@@ -304,7 +316,7 @@ describe("a renamed plugin's kind", () => {
 });
 
 describe("an item's words", () => {
-  const data = { formId: "f1", formName: "Contact form" };
+  const data = { formId: "f1", formName: "Contact form", submissionId: "s1" };
 
   it("names the form of one submission", () => {
     expect(newSubmissionWords(data, undefined)).toStrictEqual({
@@ -323,7 +335,10 @@ describe("an item's words", () => {
 
   it("says 'a form' for a form with no name", () => {
     expect(
-      newSubmissionWords({ formId: "f1", formName: "   " }, undefined)
+      newSubmissionWords(
+        { formId: "f1", formName: "   ", submissionId: "s1" },
+        undefined
+      )
     ).toStrictEqual({ title: "New submission on a form" });
   });
 
@@ -339,12 +354,18 @@ describe("an item's words", () => {
 
   it("groups a person's items by form", () => {
     const group = present(newSubmissionsKind(config()).group, "group");
-    expect(group({ formId: "f1", formName: "Contact form" })).toBe("f1");
-    expect(group({ formId: "f1", formName: "Renamed" })).toBe(
-      group({ formId: "f1", formName: "Contact form" })
+    expect(
+      group({ formId: "f1", formName: "Contact form", submissionId: "s1" })
+    ).toBe("f1");
+    expect(
+      group({ formId: "f1", formName: "Renamed", submissionId: "s2" })
+    ).toBe(
+      group({ formId: "f1", formName: "Contact form", submissionId: "s1" })
     );
-    expect(group({ formId: "f2", formName: "Contact form" })).not.toBe(
-      group({ formId: "f1", formName: "Contact form" })
+    expect(
+      group({ formId: "f2", formName: "Contact form", submissionId: "s3" })
+    ).not.toBe(
+      group({ formId: "f1", formName: "Contact form", submissionId: "s1" })
     );
   });
 });
@@ -420,15 +441,27 @@ describe("an item's link", () => {
 
 describe("who may be shown an item now", () => {
   const notices = [
-    { id: "n1", subjectId: "f1", data: { formId: "f1", formName: "Contact" } },
-    { id: "n2", subjectId: "f2", data: { formId: "f2", formName: "Survey" } },
+    {
+      id: "n1",
+      subjectId: "f1",
+      data: { formId: "f1", formName: "Contact", submissionId: "s1" },
+    },
+    {
+      id: "n2",
+      subjectId: "f2",
+      data: { formId: "f2", formName: "Survey", submissionId: "s2" },
+    },
   ];
 
   function judged(
-    reader: NonNullable<Parameters<typeof inboxContext>[1]>["reader"]
+    reader: NonNullable<Parameters<typeof inboxContext>[1]>["reader"],
+    narrowedTo?: NonNullable<Parameters<typeof inboxContext>[1]>["narrowedTo"]
   ) {
     const installed = config();
-    const parts = inboxContext(storedRows(), { reader });
+    const parts = inboxContext(storedRows(), {
+      reader,
+      ...(narrowedTo === undefined ? {} : { narrowedTo }),
+    });
     registerSubmissionInbox(parts.ctx, installed, SLUGS);
     const kind = newSubmissionsKind(installed, SLUGS.submissions);
     return {
@@ -458,12 +491,40 @@ describe("who may be shown an item now", () => {
     );
   });
 
+  it("asks about the submission being recorded, and tells only someone who may read it", async () => {
+    // A rule narrows u2 to submission s1.
+    const { visible, checkedList } = judged(
+      () => "reads",
+      id => (id === "u2" ? ["s1"] : undefined)
+    );
+    const recording = (submissionId: string) => ({
+      subjectId: "f1",
+      data: { formId: "f1", formName: "Contact", submissionId },
+    });
+    expect(await visible("u2", recording("s1"))).toBe(true);
+    expect(await visible("u2", recording("s9"))).toBe(false);
+    expect(await visible("u1", recording("s9"))).toBe(true);
+    // Each asked of that one submission, by id.
+    expect(checkedList.mock.calls[0]?.[1]).toMatchObject({
+      where: { id: { in: ["s1"] } },
+    });
+  });
+
+  it("shows a reader a rule narrows only the items about submissions it lets them read", async () => {
+    const { readable } = judged(
+      () => "reads",
+      id => (id === "u2" ? ["s2"] : undefined)
+    );
+    expect([...(await readable("u2", notices)).keys()]).toEqual(["n2"]);
+    expect([...(await readable("u1", notices)).keys()]).toEqual(["n1", "n2"]);
+  });
+
   it("asks once for a whole page of items, never once per item", async () => {
     const { readable, checkedList, findById } = judged(() => "reads");
     const page = Array.from({ length: 6 }, (_, n) => ({
       id: `n${n}`,
       subjectId: `f${n}`,
-      data: { formId: `f${n}`, formName: `Form ${n}` },
+      data: { formId: `f${n}`, formName: `Form ${n}`, submissionId: `s${n}` },
     }));
     expect((await readable("u1", page)).size).toBe(6);
     expect(checkedList).toHaveBeenCalledTimes(1);
@@ -529,12 +590,13 @@ describe("telling the people a form names", () => {
       to: ["u1", "u2"],
       subjectId: "f1",
       occurrence: "s1",
-      data: { formId: "f1", formName: "Contact form" },
+      data: { formId: "f1", formName: "Contact form", submissionId: "s1" },
       actor: "u7",
     });
     expect(Object.keys(recorded.input.data as Row).sort()).toEqual([
       "formId",
       "formName",
+      "submissionId",
     ]);
     expect(JSON.stringify(recorded.input)).not.toContain("x@y");
     expect(JSON.stringify(recorded.input)).not.toContain("secret answer");

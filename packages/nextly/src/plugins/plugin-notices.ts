@@ -322,13 +322,21 @@ async function recordOwn(
 async function recipientsOf(
   kind: NoticeKind<unknown>,
   input: RecordInput,
-  visibleTo: (kind: NoticeKind<unknown>, userId: string) => Promise<boolean>
+  visibleTo: (
+    kind: NoticeKind<unknown>,
+    userId: string,
+    recording: { subjectId: string; data: unknown }
+  ) => Promise<boolean>
 ): Promise<string[]> {
   if (kind.intent === "operational") return holdersOf(kind);
   const people: string[] = [];
   for (const userId of new Set(input.to ?? [])) {
     if (userId === (input.actor ?? null)) continue;
-    if (await runDetachedFromRequest(() => visibleTo(kind, userId))) {
+    // Handed the item being recorded, so a kind can judge its subject.
+    const recording = { subjectId: input.subjectId, data: input.data };
+    if (
+      await runDetachedFromRequest(() => visibleTo(kind, userId, recording))
+    ) {
       people.push(userId);
     }
   }
