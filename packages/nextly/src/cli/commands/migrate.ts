@@ -6691,5 +6691,3 @@ export { splitSqlStatements };
 // F11: dropped local generateUUID() in favor of node:crypto's randomUUID,
 // which is what the rest of the codebase uses (matches schema/migration-journal
 // pattern from F8 PR 5). Avoids re-implementing UUID v4 generation.
-
-export { registerMigrateCommand } from "./migrate.command";
