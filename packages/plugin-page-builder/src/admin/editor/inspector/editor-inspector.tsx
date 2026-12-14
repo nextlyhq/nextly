@@ -133,6 +133,8 @@ export function editorInspector<TFieldValues extends FieldValues>(
       // both.
       canvasPassage={view.inline.editingRich?.exposure ?? null}
       styleState={styleStateBinding}
+      // A block just added from a panel is shown on Content, once per add.
+      {...(view.addedFromAdd === undefined ? {} : { added: view.addedFromAdd })}
       classLibrary={classes.library}
       classLibraryAbsence={classes.absence}
       // The author's right, the style write and the reach reads, so a

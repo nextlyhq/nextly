@@ -438,13 +438,23 @@ function editedLook(
  * no leaving, and a host that restored a state deliberately keeps it.
  *
  * @param styleState - the state the host restored, and its setter
+ * A block just added from Add opens on Content too, once per add, the way a
+ * list's sort asked for from the canvas does: what a new block says is the
+ * first thing an author sets, and the tab used on the last block (Advanced,
+ * say) would greet it with settings that are not. Content then stays the
+ * chosen tab, as after a sort ask, so the next selection keeps it: the tab
+ * the author sees is the tab that is kept. A block with no Content tab
+ * shows its first (`shownTab`).
+ *
  * @param asked - the count of the latest ask to fix a list's sort, which is
  *   on the Content tab
+ * @param added - the count of blocks added from Add, the newest selected
  * @param inspection - the selected block, whose tabs decide the one shown
  */
 function useInspectorTab(
   styleState: StyleStateBinding | undefined,
   asked: number | undefined,
+  added: number | undefined,
   inspection: BlockInspection | null
 ): { readonly shown: string; readonly choose: (tab: string) => void } {
   // The tab the AUTHOR chose, kept whichever block is selected.
@@ -452,12 +462,9 @@ function useInspectorTab(
   // A list's sort asked for from its canvas note is on the Content tab, so
   // the author is taken there, once per ask, from wherever they were.
   // Each ask moves the tab once: a new style-state setter is no new ask.
-  const answeredAsk = React.useRef<number | undefined>(undefined);
-  React.useEffect(() => {
-    if (asked === undefined || asked === answeredAsk.current) return;
-    answeredAsk.current = asked;
-    setTab("content");
-  }, [asked]);
+  useContentOnce(asked, setTab);
+  // And a block just added from Add, once per add.
+  useContentOnce(added, setTab);
 
   const shown =
     inspection === null ? tab : shownTab(tab, inspectorTabsOf(inspection));
@@ -469,6 +476,23 @@ function useInspectorTab(
     if (left) onStyleStateChange?.("base");
   }, [shown, onStyleStateChange]);
   return { shown, choose: setTab };
+}
+
+/**
+ * Show Content once for each new count; a count already answered moves
+ * nothing, so a re-render, or a new setter, is no new ask. Held per count
+ * rather than per event, so each host only has to count.
+ */
+function useContentOnce(
+  count: number | undefined,
+  setTab: (tab: string) => void
+): void {
+  const answered = React.useRef<number | undefined>(undefined);
+  React.useEffect(() => {
+    if (count === undefined || count === answered.current) return;
+    answered.current = count;
+    setTab("content");
+  }, [count, setTab]);
 }
 
 /** The tab list: one Tab stop, with arrows, Home and End between the tabs. */
@@ -630,6 +654,7 @@ function SelectionInspector({
   breakpointsStatus = "ready",
   documentSettings,
   customCss,
+  added,
   // What only the Style tab reads, carried to it whole.
   ...styleOnly
 }: Omit<
@@ -676,6 +701,7 @@ function SelectionInspector({
   const { shown, choose } = useInspectorTab(
     styleState,
     editor.sortFieldAsked?.seq,
+    added,
     inspection
   );
   // "Find a setting" and "Only changed", kept across selections above this.

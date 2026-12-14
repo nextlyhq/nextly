@@ -29,7 +29,9 @@
  *
  * **What it is called.** A name the author typed is theirs, and two rows
  * reading "Hero title" in the layers panel is exactly the confusion naming
- * exists to remove — so a named block's copy is suffixed. An UNNAMED block's
+ * exists to remove — so a named block's copy is suffixed, and counted the way
+ * the editor's other copies are: "Hero title copy", then "Hero title copy 2".
+ * An UNNAMED block's
  * copy stays unnamed: it shows its block's label, two rows reading "Heading"
  * are what an author expects from two headings, and inventing "Heading copy"
  * would put a name on a block whose author never gave it one.
@@ -48,6 +50,7 @@ import {
   holdsEntryContent,
   locateNode,
   reidSubtree,
+  walkNodes,
   type BlockDocument,
   type BlockNode,
 } from "@nextlyhq/blocks-engine";
@@ -69,18 +72,43 @@ export interface BlockDuplication {
 }
 
 /**
- * The copy's name.
- *
- * Suffixed only when the author gave one. Repeated duplication produces "Hero
- * title copy copy" rather than counting, which is honest about what happened
- * and needs no scan of the document to find the highest number — a count would
- * have to decide what to do about a name the author had since edited, and there
- * is no answer to that which is not a guess.
+ * A " copy" or " copy N" this editor put on the end of a name, so a copy of
+ * a copy counts from the original's name rather than stacking the suffix.
+ * Only the exact form a copy is given: a name the author ends in a number,
+ * "Step 2", has no suffix to take off.
  */
-function copyName(node: BlockNode): string | undefined {
+const COUNTED_COPY = new RegExp(`${COPY_SUFFIX}(?: [1-9][0-9]*)?$`);
+
+/** The most copies of one name the count goes to before it stops counting. */
+const MAX_COPIES = 999;
+
+/**
+ * The copy's name: "<name> copy", or the first of "<name> copy 2",
+ * "<name> copy 3"… no block on the page is named, after taking any copy
+ * suffix off the name it copies, so "copy" never repeats ("help copy copy").
+ *
+ * Suffixed only when the author gave a name. The names are the page's as it
+ * is now, nested blocks included, compared as Layers shows them. Past the
+ * last count every name is taken, which no page reaches, and the copy is
+ * named with the last count anyway: a copy always gets a name.
+ */
+function copyName(
+  node: BlockNode,
+  document: BlockDocument
+): string | undefined {
   const named = node.name?.trim();
   if (named === undefined || named === "") return undefined;
-  return `${named}${COPY_SUFFIX}`;
+  const base = named.replace(COUNTED_COPY, "");
+  const taken = new Set<string>();
+  walkNodes(document.nodes, each => {
+    const name = each.name?.trim();
+    if (name !== undefined && name !== "") taken.add(name);
+  });
+  let candidate = `${base}${COPY_SUFFIX}`;
+  for (let count = 2; taken.has(candidate) && count <= MAX_COPIES; count += 1) {
+    candidate = `${base}${COPY_SUFFIX} ${String(count)}`;
+  }
+  return candidate;
 }
 
 /**
@@ -120,7 +148,7 @@ export function blockDuplication(
   }
 
   const copy = reidSubtree(original);
-  const name = copyName(original);
+  const name = copyName(original, document);
   return {
     node: name === undefined ? copy : { ...copy, name },
     at,

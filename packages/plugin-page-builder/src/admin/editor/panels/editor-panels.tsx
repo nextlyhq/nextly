@@ -113,6 +113,7 @@ import {
 } from "../mount/editor-preference-stores";
 import type { EditorMount } from "../mount/use-editor-mount";
 
+import { useAddedFromAdd, type AddedFromAdd } from "./added-from-add";
 import {
   admitsComponents,
   allowedPalette,
@@ -250,6 +251,8 @@ function InsertPanelWithLibrary({
   categoryOrder: React.ComponentProps<typeof InsertPanel>["categoryOrder"];
   blockOrder: React.ComponentProps<typeof InsertPanel>["blockOrder"];
   beginInsertDrag: React.ComponentProps<typeof InsertPanel>["beginInsertDrag"];
+  /** Told of each block added, by a click or a drop. */
+  onInsert?: React.ComponentProps<typeof InsertPanel>["onInsert"];
   /** The container to add inside, when its "+" asked for it. */
   inside?: string;
   /** The block to add right after, when the "+" in the gap below it asked. */
@@ -825,6 +828,9 @@ export function useEditorPanels<TFieldValues extends FieldValues>(
     selectedRegion: layoutRegions.selectedRegion,
     regionCards: layoutRegions.cards,
     rereadRegions: layoutRegions.reread,
+    // A block added from a panel: revealed and outlined on the canvas, and
+    // shown on Content in the right panel.
+    ...useAddedFromAdd(page.canvasRoot),
     ...library,
     ...requests,
   };
@@ -983,7 +989,8 @@ function PickerPatternRead({
  * computes itself.
  */
 export type EditorPanels = OfferedLibrary &
-  PanelRequests & {
+  PanelRequests &
+  AddedFromAdd & {
     checklist: UseBuilderChecklistResult;
     /** Where the author's folded Design groups are kept, once they are known. */
     designFolds: PreferenceStore | undefined;
@@ -1069,6 +1076,7 @@ export function editorPanelRenderer({
   designReveal,
   onDesignRevealed,
   pictureSession,
+  onAddedFromAdd,
 }: Pick<
   EditorMount,
   | "editor"
@@ -1133,7 +1141,7 @@ export function editorPanelRenderer({
     | "canvasRegions"
   > &
   Partial<
-    Pick<EditorPanels, "designReveal" | "onDesignRevealed">
+    Pick<EditorPanels, "designReveal" | "onDesignRevealed" | "onAddedFromAdd">
   >): React.ComponentProps<typeof BuilderShell>["renderPanel"] {
   return (panel, view) => {
     /*
@@ -1158,6 +1166,11 @@ export function editorPanelRenderer({
           categoryOrder={CORE_CATEGORIES}
           blockOrder={CORE_PALETTE_ORDER}
           beginInsertDrag={drag.beginInsertDrag}
+          // Each block added, by a click or a drop, is shown: in view and
+          // outlined on the canvas, and on Content in the right panel.
+          {...(onAddedFromAdd === undefined
+            ? {}
+            : { onInsert: onAddedFromAdd })}
           components={offered}
           offerablePatterns={offerablePatterns}
           {...(palette === undefined ? {} : { definitions: palette })}
@@ -1202,6 +1215,10 @@ export function editorPanelRenderer({
             componentLibrary.components.length - offered.components.length
           }
           beginInsertDrag={drag.beginInsertDrag}
+          // A component placed from here is shown as one added from Add.
+          {...(onAddedFromAdd === undefined
+            ? {}
+            : { onInsert: onAddedFromAdd })}
           {...(insertInside === undefined ? {} : { inside: insertInside })}
           {...(insertAfter === undefined ? {} : { after: insertAfter })}
           {...(insertAt === undefined ? {} : { at: insertAt })}

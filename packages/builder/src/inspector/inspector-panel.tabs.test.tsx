@@ -161,6 +161,66 @@ describe("the tabs a selected block has", () => {
   });
 });
 
+describe("the tab a block just added from Add opens on", () => {
+  const LISTED: BlockDocument = {
+    ...PAGE,
+    nodes: [...PAGE.nodes, nodeOf("list", "core/list")],
+  } as BlockDocument;
+
+  /** The panel on `id`, with the host's count of blocks added from Add. */
+  function panel(id: string, added?: number): React.JSX.Element {
+    return (
+      <InspectorPanel
+        editor={editorFor(id, LISTED)}
+        {...(added === undefined ? {} : { added })}
+      />
+    );
+  }
+
+  it("is Content, whichever tab the last block was shown on", () => {
+    const view = render(panel("button", 0));
+    choose("Advanced");
+    expect(shownTabName()).toBe("Advanced");
+
+    // A List added from Add: the host counts the add and selects it.
+    view.rerender(panel("list", 1));
+
+    expect(shownTabName()).toBe("Content");
+  });
+
+  it("keeps the author's tab for a block selected without being added", () => {
+    // The control: the same move with no new count keeps Advanced, as the
+    // panel keeps the chosen tab for any other selection.
+    const view = render(panel("button", 0));
+    choose("Advanced");
+
+    view.rerender(panel("list", 0));
+
+    expect(shownTabName()).toBe("Advanced");
+  });
+
+  it("is the block's first tab where it has no Content", () => {
+    const view = render(panel("button", 0));
+    choose("Advanced");
+
+    view.rerender(panel("section", 1));
+
+    expect(shownTabName()).toBe("Style");
+  });
+
+  it("moves once per add, so the author's next choice stands", () => {
+    const view = render(panel("button", 0));
+    view.rerender(panel("list", 1));
+    choose("Advanced");
+
+    // A re-render, and another block selected, under the same count.
+    view.rerender(panel("list", 1));
+    view.rerender(panel("button", 1));
+
+    expect(shownTabName()).toBe("Advanced");
+  });
+});
+
 describe("a Columns block's layout", () => {
   const ROW: BlockDocument = {
     formatVersion: DOCUMENT_FORMAT_VERSION,
