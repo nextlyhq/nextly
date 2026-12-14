@@ -815,18 +815,3 @@ export function buildEntryColumns(
 
   return cols;
 }
-
-// ============================================================================
-// Type Extensions for TanStack Table
-// ============================================================================
-
-declare module "@tanstack/react-table" {
-  // Reason: TData is required by the generic interface signature for module
-  // augmentation but is not referenced in the custom meta properties below.
-  interface ColumnMeta<TData, TValue> {
-    /** The field type for custom rendering */
-    fieldType?: string;
-    /** Full field configuration for advanced rendering */
-    fieldConfig?: FieldConfig;
-  }
-}

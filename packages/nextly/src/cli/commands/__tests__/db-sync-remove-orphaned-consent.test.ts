@@ -42,7 +42,7 @@ vi.mock("@clack/prompts", () => ({
 }));
 
 // `../program` imports every command; the action needs only its context factory.
-vi.mock("../../program", () => {
+vi.mock("../../context", () => {
   const push = (m: unknown) => {
     lines.push(String(m));
   };

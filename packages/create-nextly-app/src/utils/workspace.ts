@@ -145,3 +145,73 @@ function listsMember(globs: readonly string[], relative: string): boolean {
     !globs.some(glob => glob.startsWith("!") && matches(glob.slice(1)))
   );
 }
+
+/** A workspace that a folder sits inside, and the file that declares it. */
+export interface EnclosingWorkspace {
+  dir: string;
+  file: "pnpm-workspace.yaml" | "package.json";
+}
+
+/**
+ * The nearest workspace above `targetDir`, listed or not: a
+ * `pnpm-workspace.yaml` in any parent folder, or a `package.json` there with
+ * `workspaces`. Every parent up to the file system's root is read, as pnpm
+ * itself looks for its workspace file, so a workspace above a repository
+ * counts too.
+ *
+ * A new project inside one belongs in it: a workspace file of its own there
+ * would make it a second, separate workspace, so the scaffold writes none and
+ * says how to join this one instead.
+ */
+export async function findEnclosingWorkspace(
+  targetDir: string
+): Promise<EnclosingWorkspace | undefined> {
+  let dir = path.resolve(targetDir);
+  for (;;) {
+    const parent = path.dirname(dir);
+    if (parent === dir) return undefined;
+    dir = parent;
+    if (await fs.pathExists(path.join(dir, "pnpm-workspace.yaml"))) {
+      return { dir, file: "pnpm-workspace.yaml" };
+    }
+    const pkgFile = path.join(dir, "package.json");
+    if (await fs.pathExists(pkgFile)) {
+      const pkg: unknown = await fs.readJson(pkgFile).catch(() => undefined);
+      // Any `workspaces` value declares one; whether it lists this folder
+      // is what the person decides next.
+      if (isObject(pkg) && pkg.workspaces !== undefined) {
+        return { dir, file: "package.json" };
+      }
+    }
+  }
+}
+
+/**
+ * What to do to make `targetDir` part of `workspace`: add the folder to the
+ * workspace's list and install from its root, and for pnpm, allow the native
+ * builds the project's own workspace file would have allowed.
+ */
+export function workspaceJoinMessage(
+  targetDir: string,
+  workspace: EnclosingWorkspace,
+  nativeBuilds: readonly string[]
+): string {
+  const declared = path.join(workspace.dir, workspace.file);
+  const folder = path
+    .relative(workspace.dir, path.resolve(targetDir))
+    .split(path.sep)
+    .join("/");
+  if (workspace.file === "pnpm-workspace.yaml") {
+    return (
+      `This folder is inside the pnpm workspace declared in ${declared}, so no pnpm-workspace.yaml was written for it. ` +
+      `To make it part of that workspace, add "${folder}" to \`packages\` there, ` +
+      `allow the native builds there under \`allowBuilds\` (${nativeBuilds.join(", ")}), ` +
+      `and run pnpm install from ${workspace.dir}.`
+    );
+  }
+  return (
+    `This folder is inside the workspace declared in ${declared}, so no pnpm-workspace.yaml was written for it. ` +
+    `To make it part of that workspace, add "${folder}" to \`workspaces\` there, ` +
+    `and run the install from ${workspace.dir}.`
+  );
+}

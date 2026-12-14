@@ -11,17 +11,24 @@
  * 2. A browser's request from another site: an `Origin` that is not the
  *    site's own, or `Sec-Fetch-Site: cross-site` or `same-site`, gets 403. A
  *    request with no `Origin` is allowed, as the command line sends none.
- * 3. The client's calls, and its wait after failed authentication: 429 with
+ *    `GET /command/discovery` is answered here, after the client's own
+ *    limit and with no token: the discovery document (`./discovery`), which
+ *    holds nothing about anyone.
+ * 3. The protocol version the call names (`Nextly-Protocol-Version`): one
+ *    the site does not serve, or none, is 400, naming the versions it serves
+ *    and which side to upgrade.
+ * 4. The client's calls, and its wait after failed authentication: 429 with
  *    `Retry-After`.
- * 4. Authentication, by bearer token alone (`./authenticate`): a CLI
+ * 5. Authentication, by bearer token alone (`./authenticate`): a CLI
  *    sign-in, an agent pass or an API key, else 401 with
  *    `WWW-Authenticate: Bearer`. A refused token counts toward the client's
  *    failed-authentication wait.
- * 5. The credential's and the person's calls: 429 with `Retry-After`.
- * 6. Only then the door's own paths: `POST /command`; any other path under
+ * 6. The credential's and the person's calls: 429 with `Retry-After`.
+ * 7. Only then the door's own paths: `POST /command`; any other path under
  *    it is 404 and any other verb 405, so an unauthenticated caller learns
- *    nothing of the door's shape.
- * 7. The operation the call names runs through the one run path, as the
+ *    nothing of the door's shape. A body declared larger than the door's
+ *    limit is 413 before it is read.
+ * 8. The operation the call names runs through the one run path, as the
  *    caller, under the AI access level read in check 1 (`./run`).
  *
  * Every answer carries `Cache-Control: no-store`, and none carries a CORS
@@ -35,7 +42,7 @@
  */
 import { createCliCredentialService } from "../../auth/cli-credentials/service";
 import { cliCredentialStore } from "../../auth/cli-credentials/store";
-import { validateOrigin } from "../../auth/csrf/validate";
+import { acceptedOwnOrigin, validateOrigin } from "../../auth/csrf/validate";
 import { requireApiKeyAuth } from "../../auth/middleware";
 import { getService } from "../../di";
 import type { AIAccessLevel } from "../../domains/ai/ai-contract";
@@ -53,8 +60,10 @@ import {
 } from "../../errors/error-codes";
 import { NextlyError } from "../../errors/nextly-error";
 import { env } from "../../lib/env";
+import { getCoreVersion } from "../../plugins/core-version";
 import { siteLimiterDeps } from "../../plugins/limits/plugin-limits";
 import { ensureServicesInitialized } from "../../route-handler";
+import { respondData } from "../response-shapes";
 import { withErrorHandler } from "../with-error-handler";
 
 import {
@@ -63,6 +72,15 @@ import {
   type CommandDoorAuthenticators,
   type CommandDoorCaller,
 } from "./authenticate";
+import {
+  COMMAND_DOOR_LIMITS,
+  DISCOVERY_PATH,
+  discoveryDocument,
+} from "./discovery/document";
+import {
+  PROTOCOL_VERSION_HEADER,
+  protocolVersionRefusal,
+} from "./discovery/protocol";
 import { runAtCommandDoor, type CommandDoorRunDeps } from "./run";
 
 /** An authentication that found no caller. */
@@ -77,6 +95,8 @@ export interface CommandDoorDeps
     CommandDoorRunDeps {
   meta: Pick<MetaService, "getEntry">;
   limits: CommandDoorLimits;
+  /** Whether the site's configuration allows phone sign-in, for the discovery document. */
+  phoneSignInAllowed: () => boolean;
 }
 
 /** The door's answer while it is shut: the plain not-found of any address. */
@@ -246,7 +266,59 @@ function answerAdmitted(
       publicMessage: genericPublicMessage("METHOD_NOT_ALLOWED"),
     });
   }
+  if (declaredLength(req) > COMMAND_DOOR_LIMITS.requestBytes) {
+    throw new NextlyError({
+      code: "PAYLOAD_TOO_LARGE",
+      publicMessage: `The request is larger than the ${COMMAND_DOOR_LIMITS.requestBytes} bytes this door takes.`,
+      logContext: { reason: "command-door-request-too-large" },
+    });
+  }
   return runAtCommandDoor(req, caller, level, deps);
+}
+
+/**
+ * The body size a request declares in `Content-Length`, or 0 where it
+ * declares none it can be read by: the limit the discovery document states
+ * is held to what the caller says it sends, before the body is read.
+ */
+function declaredLength(req: Request): number {
+  const length = Number(req.headers.get("content-length") ?? "0");
+  return Number.isFinite(length) && length > 0 ? length : 0;
+}
+
+/** Whether `req` asks for the discovery document: `GET {api}/command/discovery`. */
+function asksForDiscovery(req: Request, params: readonly string[]): boolean {
+  return (
+    req.method === "GET" &&
+    params.length === DISCOVERY_PATH.length &&
+    DISCOVERY_PATH.every((segment, index) => params[index] === segment)
+  );
+}
+
+/**
+ * The discovery document, once the client's own limit has admitted the
+ * call. No token is asked for: it is what a command line reads before it
+ * signs in, and it says nothing about any person. The site's own origin is
+ * its sign-in issuer, as the command line keys its sign-ins.
+ */
+async function discoveryAnswer(
+  req: Request,
+  deps: CommandDoorDeps
+): Promise<Response> {
+  const tooMany = limitRefusal(
+    await deps.limits.beforeAuthentication(req),
+    "client"
+  );
+  if (tooMany) throw tooMany;
+  const list = await deps.operations();
+  return respondData(
+    discoveryDocument({
+      version: getCoreVersion(),
+      issuer: acceptedOwnOrigin(req),
+      phoneSignIn: deps.phoneSignInAllowed(),
+      operations: list.operations,
+    })
+  );
 }
 
 /**
@@ -263,6 +335,11 @@ export function createCommandDoor(
       if (aiTurnedOff()) throw shut("command-door-ai-locked");
       const site = await deps();
       const level = await refuseWhileShut(req, site.meta);
+      if (asksForDiscovery(req, params)) return discoveryAnswer(req, site);
+      const unserved = protocolVersionRefusal(
+        req.headers.get(PROTOCOL_VERSION_HEADER)
+      );
+      if (unserved) throw unserved;
       const caller = await admittedCaller(req, site);
       return answerAdmitted(req, params, caller, level, site);
     }
@@ -286,6 +363,9 @@ async function liveDeps(): Promise<CommandDoorDeps> {
     }),
     apiKeys: requireApiKeyAuth,
     limits: createCommandDoorLimits(siteLimiterDeps()),
+    // Read per call, so the document follows a configuration reloaded since.
+    phoneSignInAllowed: () =>
+      getService("config").agents?.phoneSignIn !== false,
     // Loaded once a call is admitted: the operation list and the Direct API
     // reach most of the service graph.
     operations: async () => (await import("./site-actor")).siteOperationList(),

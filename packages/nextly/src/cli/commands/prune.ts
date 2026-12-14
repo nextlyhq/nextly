@@ -50,9 +50,9 @@ import type { DynamicCollectionRecord } from "../../schemas/dynamic-collections/
 import { nextlyI18nArchiveTables } from "../../schemas/nextly-i18n-archive";
 import { UNKNOWN_ARCHIVE_KIND } from "../../schemas/nextly-i18n-archive/ddl";
 import { busyTableNotices } from "../busy-table-options";
+import { createContext, type CommandContext } from "../context";
 import { reportDryRun } from "../dry-run";
 import { exitWithError } from "../errors/index";
-import { createContext, type CommandContext } from "../program";
 import {
   openOrConnect,
   requireDatabaseEnv,

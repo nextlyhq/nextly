@@ -183,7 +183,7 @@
   //
   // Why those findings exist, so the next reader does not go looking for a bug:
   //
-  //   packages/admin — the Radix, lexical, cmdk, tailwind-variants and
+  //   packages/admin — the Radix, lexical, cmdk and
   //     tailwindcss-animate entries are never imported by admin/src. They
   //     arrive through @nextlyhq/ui and are inlined by the NO_EXTERNAL_DEPS
   //     list in packages/admin/tsdown.config.ts, so a consumer installs

@@ -68,6 +68,11 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     prune: [],
     "repair-columns": [],
     "setup-token": [],
+    sites: [],
+    // A site nothing answers at: the run stops at its first line before calling it.
+    "sites add": ["first-line", "https://first-line.invalid"],
+    "sites list": [],
+    "sites remove": ["first-line"],
     telemetry: [],
     "telemetry disable": [],
     "telemetry enable": [],
