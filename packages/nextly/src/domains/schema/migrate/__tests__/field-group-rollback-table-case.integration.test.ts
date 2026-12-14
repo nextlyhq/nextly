@@ -45,7 +45,6 @@ import {
 } from "../../../field-groups/__tests__/helpers/storage-generation-site";
 import { settleMigration } from "../../../field-groups/migration/state";
 import { MetaService } from "../../../meta/services/meta-service";
-import { readIdentifierCaseRules } from "../../utils/read-identifier-case";
 import { refuseRollbackUnderCurrentHistory } from "../field-group-rollback";
 
 const card = defineFieldGroup({
@@ -77,70 +76,80 @@ afterEach(async () => {
 describe.each(getConfiguredTestDialects())(
   "the move back of field-group storage (%s)",
   dialect => {
-    // The control: a move that held no group table refuses on every server, so the case above
-    // reaches the comparison it is about.
-    for (const held of ["FG_FGFI_CARD", undefined] as const) {
-      it(
-        held === undefined
-          ? "refuses where the move held no group table"
-          : "holds a group's table by the server's own comparison of table names",
-        async () => {
-          site = await openStorageGenerationSite({ dialect, loaded });
-          await site.developmentStart(DECLARED);
-          expect(
-            (
-              await registryRowIn(
-                site.adapter,
-                "dynamic_field_groups",
-                "fgfi_card"
-              )
-            )?.table_name
-          ).toBe("fg_fgfi_card");
-          // The recorded move held a table its author named, differing from the group's only by case.
-          const { logger } = recordingLogger();
-          await settleMigration(
-            new MetaService(site.adapter, logger as never),
-            {
-              generation: "field-groups-v2",
-              appliedManifest: [
-                {
-                  kind: "registry",
-                  from: "dynamic_components",
-                  to: "dynamic_field_groups",
-                },
-                ...(held === undefined
-                  ? []
-                  : [
-                      {
-                        kind: "column" as const,
-                        table: held,
-                        from: "_component_type",
-                        to: "_field_group_type",
-                      },
-                    ]),
-              ],
-            }
-          );
-          migrationsDir = mkdtempSync(
-            join(tmpdir(), "nextly-fg-rollback-case-")
-          );
-
-          const caseKeptApart =
-            (await readIdentifierCaseRules(site.adapter)).tables === "preserve";
-          const refused = refuseRollbackUnderCurrentHistory({
-            adapter: site.adapter,
-            migrationsDir,
-          });
-
-          if (held === undefined || caseKeptApart) {
-            await expect(refused).rejects.toThrow(
-              "fgfi_card was created on the current ones"
-            );
-          } else {
-            await expect(refused).resolves.toBeUndefined();
-          }
-        }
+    /** Whether this server keeps two table names apart when they differ only by case: read from it. */
+    async function keepsCaseApart(
+      adapter: StorageGenerationSite["adapter"]
+    ): Promise<boolean> {
+      if (dialect === "postgresql") return true;
+      if (dialect === "sqlite") return false;
+      const rows = await adapter.executeQuery<{ lctn: unknown }>(
+        "SELECT @@lower_case_table_names AS lctn"
       );
+      return Number(rows[0]?.lctn) === 0;
+    }
+
+    // How the move recorded the table it held: a column entry names its table, a table entry the
+    // name it moved the table to. Without either, the move held no group table, and the move back
+    // is refused on every server: the control that the cases reach the comparison.
+    const HELD = {
+      "as a column move's table": {
+        kind: "column" as const,
+        table: "FG_FGFI_CARD",
+        from: "_component_type",
+        to: "_field_group_type",
+      },
+      "as a table move's target": {
+        kind: "table" as const,
+        from: "COMP_FGFI_CARD",
+        to: "FG_FGFI_CARD",
+      },
+      "not at all": undefined,
+    };
+
+    for (const [how, held] of Object.entries(HELD)) {
+      it(`judges a group's table held by a move that named \`FG_FGFI_CARD\` ${how} by the server's comparison`, async () => {
+        site = await openStorageGenerationSite({ dialect, loaded });
+        await site.developmentStart(DECLARED);
+        expect(
+          (
+            await registryRowIn(
+              site.adapter,
+              "dynamic_field_groups",
+              "fgfi_card"
+            )
+          )?.table_name
+        ).toBe("fg_fgfi_card");
+        const { logger } = recordingLogger();
+        await settleMigration(new MetaService(site.adapter, logger as never), {
+          generation: "field-groups-v2",
+          appliedManifest: [
+            {
+              kind: "registry",
+              from: "dynamic_components",
+              to: "dynamic_field_groups",
+            },
+            ...(held === undefined ? [] : [held]),
+          ],
+        });
+        migrationsDir = mkdtempSync(join(tmpdir(), "nextly-fg-rollback-case-"));
+
+        // PostgreSQL keeps the two names apart, SQLite folds them, and MySQL does as its
+        // `lower_case_table_names` says (0 keeps them apart).
+        const refusedHere =
+          held === undefined || (await keepsCaseApart(site.adapter));
+        const refused = refuseRollbackUnderCurrentHistory({
+          adapter: site.adapter,
+          migrationsDir,
+        });
+
+        if (refusedHere) {
+          await expect(refused).rejects.toThrow(
+            "fgfi_card was created on the current ones"
+          );
+        } else {
+          await expect(refused).resolves.toBeUndefined();
+        }
+      });
     }
   }
 );
