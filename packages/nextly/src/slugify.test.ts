@@ -23,6 +23,7 @@ import {
   SLUG_SEGMENT_MAX_LENGTH,
   slugify,
   slugPart,
+  slugWithin,
   slugWithSuffix,
 } from "./slugify";
 
@@ -150,6 +151,14 @@ describe("core's slug rule", () => {
     expect(utf8Bytes(hindi)).toBeLessThanOrEqual(512);
     // No hyphen is left at the cut.
     expect(slugify(`${"ab ".repeat(150)}`).endsWith("-")).toBe(false);
+  });
+
+  it("cuts to a product's tighter limits at a whole character", () => {
+    expect(slugWithin("a".repeat(120), { graphemes: 80 })).toBe("a".repeat(80));
+    expect(slugWithin("ab-cd", { graphemes: 3 })).toBe("ab");
+    const hindi = "क्षि".repeat(30);
+    const cut = slugWithin(hindi, { graphemes: 80, length: 21 });
+    expect(cut).toBe("क्षि".repeat(5));
   });
 
   it("numbers an address within the same bounds, the suffix included", () => {

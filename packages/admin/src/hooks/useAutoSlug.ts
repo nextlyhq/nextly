@@ -22,10 +22,17 @@
  * as the user types something else into the slug field, the live value
  * diverges from the ref and the hook stops overwriting.
  *
+ * The address is made by core's one rule (`nextly/slugify`), the server's
+ * own, so the form shows the address the server would make: the title's own
+ * letters, in any script. It follows the title only until the address is
+ * first saved. A form that opens with a slug is editing a saved address,
+ * which changes only when someone edits it: never because the title does.
+ *
  * @module hooks/useAutoSlug
  * @since 1.0.0
  */
 
+import { slugify } from "nextly/slugify";
 import { useEffect, useRef } from "react";
 import {
   useWatch,
@@ -34,7 +41,6 @@ import {
 } from "react-hook-form";
 
 import type { EditorRestore } from "@admin/components/features/versions/editor-restore";
-import { slugify } from "@admin/lib/utils";
 
 export interface UseAutoSlugOptions<TValues extends FieldValues = FieldValues> {
   /**
@@ -131,6 +137,8 @@ export function useAutoSlug<TValues extends FieldValues = FieldValues>({
   // the slug themselves and we back off until the field is cleared.
   const lastGeneratedRef = useRef<string>("");
   const initializedRef = useRef(false);
+  // Whether the form opened on a saved address, which the title never moves.
+  const savedRef = useRef(false);
 
   useEffect(() => {
     if (!enabled) return;
@@ -156,12 +164,14 @@ export function useAutoSlug<TValues extends FieldValues = FieldValues>({
       initializedRef.current = true;
       lastGeneratedRef.current = generatedSlug;
 
-      // Existing slug matches what we'd generate — leave alone, treat as auto.
-      if (currentSlug === generatedSlug) return;
-      // Existing slug is non-empty and doesn't match — assume the user
-      // (or seed data) set it deliberately, don't overwrite.
-      if (currentSlug !== "") return;
+      // An existing slug is a saved address (or one given deliberately):
+      // it is never re-derived from the title, whatever the title says.
+      if (currentSlug !== "") {
+        savedRef.current = true;
+        return;
+      }
     }
+    if (savedRef.current) return;
 
     const isStillAuto =
       currentSlug === "" || currentSlug === lastGeneratedRef.current;

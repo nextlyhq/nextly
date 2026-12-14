@@ -15,7 +15,7 @@
  * @module pages-write-contract
  */
 import type { BlockDocument } from "@nextlyhq/blocks-engine";
-import { slugify } from "nextly/slugify";
+import { slugify, slugWithin } from "nextly/slugify";
 
 import type { PageItem, PageReference } from "./pages-search-contract";
 
@@ -181,41 +181,52 @@ export function newPagePath(ask: {
   return `${NEW_PAGE_ROUTE_PATH}?${query.toString()}`;
 }
 
-/** The longest address made from a title, before any `-2` suffix. */
+/** The most characters, as people see them, in an address made from a title, before any `-2` suffix. */
 const PAGE_SLUG_BASE_MAX = 80;
 
 /** The longest address a page may be stored at (`db.slugPaths`). */
 export const PAGE_SLUG_MAX = 255;
+
+/** Room kept in a title-made address for the suffix that frees it (`-20`). */
+const PAGE_SLUG_SUFFIX_ROOM = 4;
 
 /** The address a title that holds no letter or digit is given. */
 const UNTITLED_PAGE_SLUG = "page";
 
 /**
  * The address a title makes: core's `slugify`, the rule its auto-slug hook
- * makes slugs by, cut so a `-2` still fits, or a neutral word for a title
- * with no letter or digit. The dialog shows it while the title is typed; the
- * route writes it, deciding whether it is free.
+ * and the server make addresses by, keeping the title's own letters in any
+ * script (`ہمارے بارے میں` is `ہمارے-بارے-میں`), cut at a whole character to
+ * 80 characters so a `-2` still fits the column, or a neutral word for a
+ * title with no letter or digit. The dialog shows it while the title is
+ * typed; the route writes it, deciding whether it is free.
  */
 export function pageSlugOfTitle(title: string): string {
-  const base = slugify(title).slice(0, PAGE_SLUG_BASE_MAX).replace(/-+$/, "");
+  const base = slugWithin(slugify(title), {
+    graphemes: PAGE_SLUG_BASE_MAX,
+    length: PAGE_SLUG_MAX - PAGE_SLUG_SUFFIX_ROOM,
+  });
   return base === "" ? UNTITLED_PAGE_SLUG : base;
 }
 
 /**
  * A typed address as the route sends it: each `/`-separated part by core's
  * `slugify`, empty parts dropped, so `Docs / Install` is `docs/install`, a
- * page beneath another, bounded by the address column. "" where nothing
- * usable was typed. The route then stores it by its collection's own rule,
- * which may drop the `/`.
+ * page beneath another, bounded by the address column at a whole character.
+ * "" where nothing usable was typed. The route then stores it by its
+ * collection's own rule, which may drop the `/`.
  */
 export function pageSlugOfTyped(typed: string): string {
-  return typed
+  const path = typed
     .split("/")
     .map(part => slugify(part))
     .filter(part => part !== "")
-    .join("/")
-    .slice(0, PAGE_SLUG_MAX)
-    .replace(/[-/]+$/, "");
+    .join("/");
+  return slugWithin(path, {
+    graphemes: PAGE_SLUG_MAX,
+    bytes: Number.POSITIVE_INFINITY,
+    length: PAGE_SLUG_MAX,
+  }).replace(/[-/]+$/, "");
 }
 
 /**

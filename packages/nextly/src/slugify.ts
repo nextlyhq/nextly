@@ -333,34 +333,54 @@ function graphemesOf(value: string): string[] {
 
 const encoder = new TextEncoder();
 
+/** The most an address may hold: characters as people see them, UTF-8 bytes and code units. */
+export interface SlugLimits {
+  readonly graphemes?: number;
+  readonly bytes?: number;
+  readonly length?: number;
+}
+
 /**
- * `value` cut at a whole character so that it and `room` more characters,
- * bytes and code units (a suffix to come) fit one segment's bounds, with no
- * hyphen left at the cut.
+ * `value` cut at a whole character so that it and `room` more (a suffix to
+ * come) fit `limits`, by default one segment's bounds, with no hyphen left
+ * at the cut.
  */
-function bounded(value: string, room: string = ""): string {
-  const roomGraphemes = graphemesOf(room).length;
-  const roomBytes = encoder.encode(room).length;
+function bounded(
+  value: string,
+  room: string = "",
+  limits: SlugLimits = {}
+): string {
+  const maxGraphemes =
+    (limits.graphemes ?? SLUG_SEGMENT_MAX_GRAPHEMES) - graphemesOf(room).length;
+  const maxBytes =
+    (limits.bytes ?? SLUG_SEGMENT_MAX_BYTES) - encoder.encode(room).length;
+  const maxLength = (limits.length ?? SLUG_SEGMENT_MAX_LENGTH) - room.length;
   let graphemes = 0;
   let bytes = 0;
-  let length = 0;
   let out = "";
   for (const grapheme of graphemesOf(value)) {
     const nextBytes = bytes + encoder.encode(grapheme).length;
-    const nextLength = length + grapheme.length;
     if (
-      graphemes + 1 + roomGraphemes > SLUG_SEGMENT_MAX_GRAPHEMES ||
-      nextBytes + roomBytes > SLUG_SEGMENT_MAX_BYTES ||
-      nextLength + room.length > SLUG_SEGMENT_MAX_LENGTH
+      graphemes + 1 > maxGraphemes ||
+      nextBytes > maxBytes ||
+      out.length + grapheme.length > maxLength
     ) {
       break;
     }
     out += grapheme;
     graphemes += 1;
     bytes = nextBytes;
-    length = nextLength;
   }
   return out.length === value.length ? out : out.replace(/-+$/, "");
+}
+
+/**
+ * `slug` cut at a whole character to tighter `limits` than one segment's
+ * bounds, such as a product's own shorter cap, with no hyphen left at the
+ * cut. Never splits a letter from its marks, as cutting by code units would.
+ */
+export function slugWithin(slug: string, limits: SlugLimits): string {
+  return bounded(slug, "", limits);
 }
 
 /**

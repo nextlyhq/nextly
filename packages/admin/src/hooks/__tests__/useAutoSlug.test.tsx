@@ -121,7 +121,9 @@ describe("useAutoSlug", () => {
     expect(result.current.getValues("slug")).toBe("my-custom-slug");
   });
 
-  it("treats an existing slug that matches the generated value as auto", () => {
+  it("keeps a saved address when the title is renamed, even one the title made", () => {
+    // A saved address changes only when an author edits it: renaming the
+    // title of a saved entry, draft or published, leaves its address alone.
     const { result } = renderHook(() =>
       useDriver({
         defaultValues: { title: "Hello World", slug: "hello-world" },
@@ -130,15 +132,37 @@ describe("useAutoSlug", () => {
       })
     );
 
-    // Sanity: initial state preserved.
     expect(result.current.getValues("slug")).toBe("hello-world");
 
-    // Title changes — because the existing slug matched what the hook
-    // would have written, follow-up edits keep auto-generating.
     act(() => {
-      result.current.setValue("title", "New Title");
+      result.current.setValue("title", "About us");
     });
-    expect(result.current.getValues("slug")).toBe("new-title");
+    expect(result.current.getValues("slug")).toBe("hello-world");
+  });
+
+  it("makes an address by core's rule, keeping the title's own letters", () => {
+    const { result } = renderHook(() =>
+      useDriver({
+        defaultValues: { title: "", slug: "" },
+        titleFieldName: "title",
+        slugFieldName: "slug",
+      })
+    );
+
+    act(() => {
+      result.current.setValue("title", "ہمارے بارے میں");
+    });
+    expect(result.current.getValues("slug")).toBe("ہمارے-بارے-میں");
+
+    act(() => {
+      result.current.setValue("title", "Café & menu");
+    });
+    expect(result.current.getValues("slug")).toBe("café-menu");
+
+    act(() => {
+      result.current.setValue("title", "Why <h1> matters");
+    });
+    expect(result.current.getValues("slug")).toBe("why-h1-matters");
   });
 
   it("does nothing when the slug field doesn't exist on the form", () => {
@@ -240,18 +264,21 @@ describe("useAutoSlug", () => {
     expect(result.current.getValues("slug")).toBe("a-deliberate-url");
   });
 
-  it("keeps following the title while the entry is not frozen", () => {
-    // The draft case, which must not regress: an author refining a title before publishing expects
-    // the URL to keep up.
+  it("keeps following the title until the address is first saved", () => {
+    // A new entry: an author refining the title before the first save
+    // expects the address to keep up.
     const { result } = renderHook(() =>
       useDriver({
-        defaultValues: { title: "First draft", slug: "first-draft" },
+        defaultValues: { title: "", slug: "" },
         titleFieldName: "title",
         slugFieldName: "slug",
         frozen: false,
       })
     );
 
+    act(() => {
+      result.current.setValue("title", "First draft");
+    });
     act(() => {
       result.current.setValue("title", "Second draft");
     });
@@ -262,8 +289,9 @@ describe("useAutoSlug", () => {
 
 describe("useAutoSlug, while a restore holds the title", () => {
   function useRestoringDriver() {
+    // A new entry, whose address still follows its title.
     const form = useForm<FormShape>({
-      defaultValues: { title: "Now", slug: "now" },
+      defaultValues: { title: "Now", slug: "" },
     });
     const restore = useFormRestore(form);
     useAutoSlug({
