@@ -1,0 +1,590 @@
+/**
+ * The package on a real start, on each configured dialect: a site with and
+ * without it, two packages offering AI, providers serving roles through core's
+ * own run, the addresses a run reaches, what removing the package keeps, the
+ * start AI turned off refuses, and which roles its permissions reach.
+ */
+import {
+  definePlugin,
+  NextlyError,
+  type PluginContext,
+  type PluginDefinition,
+} from "@nextlyhq/plugin-sdk";
+import {
+  createTestNextly,
+  getConfiguredTestDialects,
+  type TestDialect,
+  type TestNextly,
+} from "@nextlyhq/plugin-sdk/testing";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { createSqliteAdapter } from "@nextlyhq/adapter-sqlite";
+import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+
+import { ai, type AIOptions } from "./index";
+import { aiPlugin } from "./plugin";
+import { directRunner } from "./provider";
+import { keys, settings } from "./schema/tables";
+import {
+  installNetworkGuard,
+  startStubModelServer,
+} from "./test-support/stub-model-server";
+
+const trusted = { overrideAccess: true } as const;
+const AI_PERMISSIONS = ["use-ai", "run-bulk-ai-jobs", "manage-ai-settings"];
+const SLOW = 180_000;
+
+/** A plugin owning two tasks: alt text on the fast role, a caption on the writer. */
+function mediaTasks(): PluginDefinition {
+  return definePlugin({
+    name: "@test/media",
+    version: "1.0.0",
+    nextly: ">=0.0.0",
+    contributes: {
+      aiTasks: [
+        {
+          name: "alt-text",
+          version: 1,
+          title: "Alt text",
+          description: "Describes an image.",
+          input: z.object({ image: z.string() }),
+          output: z.object({ alt: z.string() }),
+          role: "fast",
+          instructions: "Describe the image in one sentence.",
+          resultGoesTo: "caller",
+        },
+        {
+          name: "caption",
+          version: 1,
+          title: "Caption",
+          description: "Writes a caption.",
+          input: z.object({ image: z.string() }),
+          output: z.object({ caption: z.string() }),
+          role: "writer",
+          instructions: "Write a caption.",
+          resultGoesTo: "caller",
+        },
+      ],
+    },
+  });
+}
+
+/** `plugin`, handing its context to `onStart` once its own start has run. */
+function capturing(
+  plugin: PluginDefinition,
+  onStart: (ctx: PluginContext) => void
+): PluginDefinition {
+  return {
+    ...plugin,
+    init: async (ctx: PluginContext) => {
+      await plugin.init?.(ctx);
+      onStart(ctx);
+    },
+  };
+}
+
+function boot(
+  dialect: TestDialect,
+  plugins: PluginDefinition[],
+  adapter?: TestNextly["adapter"]
+): Promise<TestNextly> {
+  return createTestNextly({
+    ...(dialect === "sqlite" ? {} : { dialect }),
+    plugins,
+    // The start's permission seeding, as a real start runs it, so the
+    // permissions a plugin contributes are in the list.
+    seedPublic: true,
+    ...(adapter === undefined ? {} : { adapter }),
+  });
+}
+
+async function permissionSlugs(site: TestNextly): Promise<string[]> {
+  const listed = await site.nextly.permissions.find({
+    ...trusted,
+    limit: 1000,
+  });
+  return listed.items.map(permission => permission.slug);
+}
+
+/** A connected adapter on the SQLite file at `url`, for a start of its own. */
+async function connectedSqlite(url: string) {
+  const adapter = createSqliteAdapter({ url });
+  await adapter.connect();
+  return adapter;
+}
+
+/** Which of the preset roles hold `slug`, read from the stored grants. */
+async function holdersOf(site: TestNextly, slug: string): Promise<string[]> {
+  const roles = await site.nextly.roles.find({ ...trusted, limit: 100 });
+  const holders: string[] = [];
+  for (const preset of ["admin", "editor", "author", "viewer"]) {
+    const role = roles.items.find(r => r.slug === preset);
+    if (role === undefined) continue;
+    const granted = await site.nextly.roles.getPermissions({
+      ...trusted,
+      id: role.id,
+    });
+    if (granted.some(permission => permission.slug === slug)) {
+      holders.push(preset);
+    }
+  }
+  return holders;
+}
+
+/** `plugin` with its `setup` and `init` counted, each still doing its own work. */
+function counted(plugin: PluginDefinition) {
+  const ran = { setup: 0, init: 0 };
+  const watched: PluginDefinition = {
+    ...plugin,
+    setup: config => {
+      ran.setup += 1;
+      return plugin.setup ? plugin.setup(config) : config;
+    },
+    init: async (ctx: PluginContext) => {
+      ran.init += 1;
+      await plugin.init?.(ctx);
+    },
+  };
+  return { ran, plugin: watched };
+}
+
+/** One provider on a stub server, serving the fast role. */
+function oneStubProvider(baseURL: string): AIOptions {
+  return {
+    providers: [{ kind: "openai-compatible", id: "stub", baseURL }],
+    roles: { fast: { provider: "stub", model: "small" } },
+  };
+}
+
+describe.each(getConfiguredTestDialects())("@nextlyhq/ai on %s", dialect => {
+  it(
+    "is the difference between a site with no AI and one with AI and its three permissions",
+    async () => {
+      const without = await boot(dialect, [mediaTasks()]);
+      try {
+        expect(await without.nextly.ai.status(trusted)).toMatchObject({
+          configured: false,
+          reason: "no-ai-package",
+        });
+        const slugs = await permissionSlugs(without);
+        expect(AI_PERMISSIONS.filter(slug => slugs.includes(slug))).toEqual([]);
+      } finally {
+        await without.destroy();
+      }
+
+      const server = await startStubModelServer({ alt: "unused" });
+      const withAI = await boot(dialect, [
+        mediaTasks(),
+        ai(oneStubProvider(server.baseURL)),
+      ]);
+      try {
+        expect(await withAI.nextly.ai.status(trusted)).toMatchObject({
+          configured: true,
+        });
+        const slugs = await permissionSlugs(withAI);
+        expect(AI_PERMISSIONS.filter(slug => slugs.includes(slug))).toEqual(
+          AI_PERMISSIONS
+        );
+      } finally {
+        await withAI.destroy();
+        await server.close();
+      }
+    },
+    SLOW
+  );
+
+  it(
+    "stops the start when a second package offers AI, naming both",
+    async () => {
+      const other = definePlugin({
+        name: "@test/other-ai",
+        version: "1.0.0",
+        nextly: ">=0.0.0",
+        provides: ["ai"],
+        contributes: { services: { ai: () => ({}) } },
+      });
+      const refused = await boot(dialect, [
+        ai(oneStubProvider("http://127.0.0.1:9/v1")),
+        other,
+      ]).then(
+        async site => {
+          await site.destroy();
+          return undefined;
+        },
+        (error: unknown) => error
+      );
+      expect(NextlyError.is(refused)).toBe(true);
+      expect(
+        NextlyError.is(refused) ? refused.logContext : undefined
+      ).toMatchObject({
+        reason: "capability-provided-twice",
+        providers: ["@nextlyhq/ai", "@test/other-ai"],
+      });
+    },
+    SLOW
+  );
+
+  it(
+    "refuses a declared task's run and stream, naming the missing pipeline, and asks no model",
+    async () => {
+      const server = await startStubModelServer({ alt: "unused" });
+      const guard = installNetworkGuard([server.baseURL]);
+      const site = await boot(dialect, [
+        mediaTasks(),
+        ai(oneStubProvider(server.baseURL)),
+      ]);
+      try {
+        const task = { owner: "@test/media", name: "alt-text" };
+        for (const start of [
+          () =>
+            site.nextly.ai.run({
+              ...trusted,
+              task,
+              input: { image: "red-bicycle.jpg" },
+            }),
+          () =>
+            site.nextly.ai.stream({
+              ...trusted,
+              task,
+              input: { image: "red-bicycle.jpg" },
+            }),
+        ]) {
+          const refused = await start().then(
+            () => undefined,
+            (error: unknown) => error
+          );
+          expect(NextlyError.is(refused)).toBe(true);
+          expect(
+            NextlyError.is(refused) ? refused.logContext : undefined
+          ).toMatchObject({
+            reason: "ai-task-pipeline-missing",
+            task: "@test/media/alt-text",
+          });
+        }
+        expect(server.requests).toEqual([]);
+        expect(guard.requested).toEqual([]);
+      } finally {
+        guard.restore();
+        await site.destroy();
+        await server.close();
+      }
+    },
+    SLOW
+  );
+
+  it(
+    "runs each role on its own provider, added by configuration, reaching no other address",
+    async () => {
+      const fast = await startStubModelServer({ alt: "A red bicycle." });
+      const writer = await startStubModelServer({
+        caption: "Red, and ready to ride.",
+      });
+      // Through the direct runner, standing in for the run pipeline the
+      // shipped package doesn't have yet: this checks providers, roles and the
+      // guard, which a pipeline runs on unchanged.
+      const site = await boot(dialect, [
+        mediaTasks(),
+        aiPlugin(
+          {
+            providers: [
+              {
+                kind: "openai-compatible",
+                id: "fast-box",
+                baseURL: fast.baseURL,
+              },
+              {
+                kind: "openai-compatible",
+                id: "writer-box",
+                baseURL: writer.baseURL,
+              },
+            ],
+            roles: {
+              fast: { provider: "fast-box", model: "small" },
+              writer: { provider: "writer-box", model: "large" },
+            },
+          },
+          (input, init) => globalThis.fetch(input, init),
+          directRunner
+        ),
+      ]);
+      // Every request the process makes while the tasks run passes through here,
+      // and any address but the two configured ones fails.
+      const guard = installNetworkGuard([fast.baseURL, writer.baseURL]);
+      try {
+        const alt = await site.nextly.ai.run({
+          ...trusted,
+          task: { owner: "@test/media", name: "alt-text" },
+          input: { image: "red-bicycle.jpg" },
+        });
+        const caption = await site.nextly.ai.run({
+          ...trusted,
+          task: { owner: "@test/media", name: "caption" },
+          input: { image: "red-bicycle.jpg" },
+        });
+
+        expect(alt.output).toEqual({ alt: "A red bicycle." });
+        expect(caption.output).toEqual({ caption: "Red, and ready to ride." });
+        expect(fast.requests.map(request => request.body.model)).toEqual([
+          "small",
+        ]);
+        expect(writer.requests.map(request => request.body.model)).toEqual([
+          "large",
+        ]);
+        expect(guard.requested.map(url => new URL(url).origin)).toEqual([
+          new URL(fast.baseURL).origin,
+          new URL(writer.baseURL).origin,
+        ]);
+      } finally {
+        guard.restore();
+        await site.destroy();
+        await fast.close();
+        await writer.close();
+      }
+    },
+    SLOW
+  );
+
+  // SQLite only, and skipped where it does not run, so another dialect's count
+  // never includes it.
+  it.skipIf(dialect !== "sqlite")(
+    "keeps its tables and rows when removed, the site starting with AI hidden",
+    async () => {
+      // Two starts on one database file, each through an adapter of its own, so
+      // the first start's teardown, which closes its adapter, leaves the second
+      // its own connection. SQLite only: what keeps the tables is core's
+      // removed-plugin path, which core tests on every dialect.
+      const dir = mkdtempSync(join(tmpdir(), "nextly-ai-removal-"));
+      const url = `file:${join(dir, "site.db")}`;
+      // A start handed its own adapter provisions nothing, so the environment
+      // it validates names the database here, as a deployment's does.
+      vi.stubEnv("DB_DIALECT", "sqlite");
+      vi.stubEnv("DATABASE_URL", url);
+      const server = await startStubModelServer({ alt: "unused" });
+      try {
+        let ctx: PluginContext | undefined;
+        const withAI = await createTestNextly({
+          adapter: (await connectedSqlite(url)) as never,
+          plugins: [
+            capturing(ai(oneStubProvider(server.baseURL)), started => {
+              ctx = started;
+            }),
+          ],
+          seedPublic: true,
+        });
+        try {
+          if (ctx === undefined) throw new Error("the package never started");
+          await ctx.db.insert(settings, { key: "kept", value: { kept: true } });
+        } finally {
+          await withAI.destroy();
+        }
+
+        const removed = await createTestNextly({
+          adapter: (await connectedSqlite(url)) as never,
+          plugins: [],
+          seedPublic: true,
+        });
+        try {
+          expect(await removed.nextly.ai.status(trusted)).toMatchObject({
+            configured: false,
+            reason: "no-ai-package",
+          });
+          // Read through the adapter: with the package gone, nothing registers
+          // its tables, so only the database itself can say they are still there.
+          expect(await removed.adapter.tableExists("ai__settings")).toBe(true);
+          const rows = await removed.adapter.executeQuery<{ kept: unknown }>(
+            "SELECT COUNT(*) AS kept FROM ai__settings"
+          );
+          expect(Number(rows[0]?.kept)).toBe(1);
+        } finally {
+          await removed.destroy();
+        }
+      } finally {
+        await server.close();
+        vi.unstubAllEnvs();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+    SLOW
+  );
+
+  it(
+    "stops the start under NEXTLY_AI=off, naming the package and the switch, before any of its code runs or calls out",
+    async () => {
+      const server = await startStubModelServer({ alt: "unused" });
+      // No address is allowed: any request the package makes is recorded and fails.
+      const guard = installNetworkGuard([]);
+      const locked = counted(ai(oneStubProvider(server.baseURL)));
+      try {
+        vi.stubEnv("NEXTLY_AI", "off");
+        const refused = await boot(dialect, [locked.plugin]).then(
+          async site => {
+            await site.destroy();
+            return undefined;
+          },
+          (error: unknown) => error
+        );
+        expect(NextlyError.is(refused)).toBe(true);
+        expect(
+          NextlyError.is(refused) ? refused.logContext : undefined
+        ).toMatchObject({
+          reason: "ai-plugin-while-ai-off",
+          plugins: ["@nextlyhq/ai"],
+          switch: "NEXTLY_AI=off",
+        });
+        expect(locked.ran).toEqual({ setup: 0, init: 0 });
+        expect(server.requests).toEqual([]);
+        expect(guard.requested).toEqual([]);
+      } finally {
+        guard.restore();
+        vi.unstubAllEnvs();
+      }
+
+      // The control: the same plugin, counted the same way, starts without the lock.
+      const open = counted(ai(oneStubProvider(server.baseURL)));
+      const site = await boot(dialect, [open.plugin]);
+      try {
+        expect(open.ran).toEqual({ setup: 1, init: 1 });
+      } finally {
+        await site.destroy();
+        await server.close();
+      }
+    },
+    SLOW
+  );
+
+  // SQLite only, as the removal case is: two starts on one database file.
+  it.skipIf(dialect !== "sqlite")(
+    "gives the built-in roles their AI permissions on a site that adds it later, and a custom role none",
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "nextly-ai-upgrade-"));
+      const url = `file:${join(dir, "site.db")}`;
+      // A start handed its own adapter provisions nothing, so the environment
+      // it validates names the database here, as a deployment's does.
+      vi.stubEnv("DB_DIALECT", "sqlite");
+      vi.stubEnv("DATABASE_URL", url);
+      try {
+        // The site as it was before the package: seeded, with a role of its own.
+        const before = await createTestNextly({
+          adapter: await connectedSqlite(url),
+          plugins: [],
+          seedPublic: true,
+        });
+        try {
+          // A role needs a permission of its own: reading media, here.
+          const listed = await before.nextly.permissions.find({
+            ...trusted,
+            limit: 1000,
+          });
+          const readMedia = listed.items.find(p => p.slug === "read-media");
+          if (readMedia === undefined)
+            throw new Error("no read-media to grant");
+          await before.nextly.roles.create({
+            data: {
+              name: "Reviewer",
+              slug: "reviewer",
+              permissionIds: [readMedia.id],
+            },
+          });
+        } finally {
+          await before.destroy();
+        }
+
+        // The next start on the same database, now with the package: the
+        // seeding an upgrade or a later install runs.
+        const after = await createTestNextly({
+          adapter: await connectedSqlite(url),
+          plugins: [ai(oneStubProvider("http://127.0.0.1:9/v1"))],
+          seedPublic: true,
+        });
+        try {
+          expect(await holdersOf(after, "use-ai")).toEqual([
+            "admin",
+            "editor",
+            "author",
+          ]);
+          expect(await holdersOf(after, "run-bulk-ai-jobs")).toEqual(["admin"]);
+          expect(await holdersOf(after, "manage-ai-settings")).toEqual([
+            "admin",
+          ]);
+          const roles = await after.nextly.roles.find({
+            ...trusted,
+            limit: 100,
+          });
+          const reviewer = roles.items.find(role => role.slug === "reviewer");
+          if (reviewer === undefined)
+            throw new Error("the custom role is gone");
+          const granted = await after.nextly.roles.getPermissions({
+            ...trusted,
+            id: reviewer.id,
+          });
+          expect(
+            granted
+              .map(permission => permission.slug)
+              .filter(slug => AI_PERMISSIONS.includes(slug))
+          ).toEqual([]);
+        } finally {
+          await after.destroy();
+        }
+      } finally {
+        vi.unstubAllEnvs();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+    SLOW
+  );
+
+  it(
+    "stores a sealed provider key of a real key's length in its keys table",
+    async () => {
+      // A provider key sealed for storage is longer than the key: about 60
+      // characters of envelope plus four thirds of the key, so a 164-character
+      // OpenAI project key seals to about 280. This stores well past that, and
+      // reads it back whole.
+      const sealed = `v2:k1:${"A".repeat(1_000)}`;
+      let ctx: PluginContext | undefined;
+      const site = await boot(dialect, [
+        capturing(ai(oneStubProvider("http://127.0.0.1:9/v1")), started => {
+          ctx = started;
+        }),
+      ]);
+      try {
+        if (ctx === undefined) throw new Error("the package never started");
+        await ctx.db.insert(keys, {
+          provider: "openai",
+          encryptedValue: sealed,
+          lastFour: "abcd",
+          setAt: new Date(),
+        });
+        const stored = await ctx.db.select(keys).first();
+        expect(stored?.encryptedValue).toBe(sealed);
+      } finally {
+        await site.destroy();
+      }
+    },
+    SLOW
+  );
+
+  it(
+    "gives Admin all three permissions, Editor and Author Use AI, and Viewer none",
+    async () => {
+      const server = await startStubModelServer({ alt: "unused" });
+      const site = await boot(dialect, [ai(oneStubProvider(server.baseURL))]);
+      try {
+        expect(await holdersOf(site, "use-ai")).toEqual([
+          "admin",
+          "editor",
+          "author",
+        ]);
+        expect(await holdersOf(site, "run-bulk-ai-jobs")).toEqual(["admin"]);
+        expect(await holdersOf(site, "manage-ai-settings")).toEqual(["admin"]);
+      } finally {
+        await site.destroy();
+        await server.close();
+      }
+    },
+    SLOW
+  );
+});

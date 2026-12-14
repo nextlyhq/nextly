@@ -1,0 +1,108 @@
+---
+title: AI
+description: Add AI to a site with the @nextlyhq/ai package, choose the providers it may call, and decide who may use it.
+---
+
+# AI
+
+> **Alpha (`0.x`) — `@experimental`.** `@nextlyhq/ai` is new, and its options and exports may change between alpha releases.
+
+A Nextly site has no AI until you add the `@nextlyhq/ai` package. The package holds the providers your site may call, which of their models serves each kind of work, and the permissions that decide who may use AI. Plugins that offer AI features, such as alt text or a summary, declare [AI tasks](/docs/plugins/ai-tasks) and leave the calling to this package, so your keys and your spending stay in one place.
+
+In this version, the package can't run an AI task yet: a task's run is refused, saying the task pipeline isn't in place, and no model is asked. The pipeline that gives a model the task's instructions and handles its result comes in a later version.
+
+## Add the package
+
+```bash
+pnpm add @nextlyhq/ai
+```
+
+Then add it to `plugins` in your Nextly config:
+
+```ts
+import { ai } from "@nextlyhq/ai";
+import { defineConfig } from "nextly/config";
+
+export default defineConfig({
+  plugins: [
+    ai({
+      providers: [
+        { kind: "openai" },
+        {
+          kind: "openai-compatible",
+          id: "ollama",
+          baseURL: "http://localhost:11434/v1",
+        },
+      ],
+      roles: {
+        fast: { provider: "ollama", model: "llama3.2" },
+        writer: { provider: "openai", model: "gpt-5" },
+      },
+    }),
+  ],
+});
+```
+
+Run `nextly migrate` to create the package's tables. Only one package may provide AI to a site: a second one stops the start, naming both.
+
+## Providers
+
+| `kind`              | Provider                                                                       | Address                                |
+| ------------------- | ------------------------------------------------------------------------------ | -------------------------------------- |
+| `openai`            | OpenAI                                                                         | its usual one, or your `baseURL`       |
+| `anthropic`         | Anthropic                                                                      | its usual one, or your `baseURL`       |
+| `google`            | Google                                                                         | its usual one, or your `baseURL`       |
+| `mistral`           | Mistral                                                                        | its usual one, or your `baseURL`       |
+| `azure`             | Azure OpenAI                                                                   | from `resourceName`, or your `baseURL` |
+| `bedrock`           | Amazon Bedrock                                                                 | from `region`, or your `baseURL`       |
+| `gateway`           | Vercel AI Gateway                                                              | its usual one, or your `baseURL`       |
+| `openai-compatible` | Any service that speaks OpenAI's API: Ollama, LM Studio, OpenRouter and others | your `baseURL`, which it needs         |
+
+A provider's `id` defaults to its `kind`. Two providers of the same kind need different ids, so give at least one of them its own `id`.
+
+Your site's requests go only to the providers you list. Every provider calls out through a guard that refuses any other address, and refuses redirects.
+
+A `baseURL` you give a cloud provider (every kind but `openai-compatible`) must be `https`, since the provider's key goes with every request. Plain `http` is accepted only for an `openai-compatible` service, which is how you reach a model you run yourself, on the same machine or your network.
+
+## Roles
+
+A role is a kind of work: `fast`, `writer`, `vision`, `embedding` and `image`. Each role you set names one configured provider and the model to use there. An AI task asks for a role, not a model, so you can change models without changing any plugin. A role you leave out isn't configured, and a task that asks for it is refused with a message saying no model is set for that role.
+
+## Keys
+
+Each provider reads its key from its usual environment variable:
+
+| `kind`              | Variable                                       |
+| ------------------- | ---------------------------------------------- |
+| `openai`            | `OPENAI_API_KEY`                               |
+| `anthropic`         | `ANTHROPIC_API_KEY`                            |
+| `google`            | `GOOGLE_GENERATIVE_AI_API_KEY`                 |
+| `mistral`           | `MISTRAL_API_KEY`                              |
+| `azure`             | `AZURE_API_KEY`                                |
+| `gateway`           | `AI_GATEWAY_API_KEY`                           |
+| `bedrock`           | the AWS variables, such as `AWS_ACCESS_KEY_ID` |
+| `openai-compatible` | none, unless you name one with `apiKeyEnv`     |
+
+To read a key from another variable, name it with `apiKeyEnv`, for example `{ kind: "openai", apiKeyEnv: "OPENAI_KEY_FOR_SITE_A" }`. If the variable you name isn't set, the run is refused. It doesn't fall back to the usual variable. Never write a key in the config.
+
+## Who may use AI
+
+The package adds three permissions:
+
+| Permission         | Slug                 | Given at first to        |
+| ------------------ | -------------------- | ------------------------ |
+| Use AI             | `use-ai`             | Admin, Editor and Author |
+| Run bulk AI jobs   | `run-bulk-ai-jobs`   | Admin                    |
+| Manage AI settings | `manage-ai-settings` | Admin                    |
+
+Super admins hold all three. Viewer and your custom roles get none of them until you grant them in [Permissions](/docs/permissions). These grants are made when the package is first added, and again when you upgrade, the same as Nextly's own presets. A site without the package has none of these permissions.
+
+If your site has a collection of its own with the slug `ai`, "Use AI" shares that collection's resource name, so it reaches only the roles the collection is opened to. With the collection opened to Admin alone, Editor and Author don't get "Use AI". Open the collection to them as well, or grant the permission by hand.
+
+## Turn AI off
+
+Set `NEXTLY_AI=off` where the site is deployed, or `ai: "off"` in your Nextly config. While AI is off, a site whose `plugins` include `@nextlyhq/ai` doesn't start. The error names the package and the setting. The check comes before any of the package's code runs, so the package makes no request. Remove the package from `plugins`, or turn AI back on. See [Environment variables](/docs/configuration/environment) and [`nextly.config.ts`](/docs/configuration/nextly-config).
+
+## Remove the package
+
+Remove `ai(...)` from `plugins`. The site starts without AI, and AI features show as unavailable. The package's tables and their rows are kept.

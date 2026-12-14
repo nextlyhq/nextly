@@ -1,0 +1,88 @@
+# @nextlyhq/ai
+
+AI for a Nextly site: the providers it may call, which model serves each role,
+and the permissions that say who may use AI. Added with one entry in the Nextly
+config's `plugins`; a site without it has no AI at all.
+
+**Status:** experimental. Published to npm with the Nextly release, and
+`@experimental` throughout: its exports may change between alpha releases.
+
+## Install
+
+```bash
+pnpm add @nextlyhq/ai
+```
+
+```ts
+import { ai } from "@nextlyhq/ai";
+import { defineConfig } from "nextly/config";
+
+export default defineConfig({
+  plugins: [
+    ai({
+      providers: [
+        { kind: "openai" },
+        {
+          kind: "openai-compatible",
+          id: "ollama",
+          baseURL: "http://localhost:11434/v1",
+        },
+      ],
+      roles: {
+        fast: { provider: "ollama", model: "llama3.2" },
+        writer: { provider: "openai", model: "gpt-5" },
+      },
+    }),
+  ],
+});
+```
+
+Then run `nextly migrate`: the package's tables arrive with it.
+
+## Providers
+
+OpenAI, Anthropic, Google, Mistral, Azure OpenAI (by `resourceName` or
+`baseURL`), Amazon Bedrock (by `region` or `baseURL`), Vercel AI Gateway, and
+any service speaking OpenAI's API at an address you give
+(`openai-compatible`: Ollama, LM Studio, OpenRouter and others).
+
+Several providers can serve one site, each role (`fast`, `writer`, `vision`,
+`embedding`, `image`) mapped to one provider's model. Requests go only to the
+providers listed: every provider calls out through a guard that refuses any
+other address, and refuses redirects. A cloud provider's `baseURL` must be
+`https`; plain `http` is accepted only for `openai-compatible`, for a model you
+run yourself.
+
+In this version a plugin's AI task can't run yet: its run is refused, saying
+the task pipeline isn't in place, and no model is asked.
+
+## Keys
+
+Each provider's key is read from its usual environment variable
+(`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`,
+`MISTRAL_API_KEY`, `AZURE_API_KEY`, `AI_GATEWAY_API_KEY`, and the AWS variables
+for Bedrock), or from the one its `apiKeyEnv` names. A key is never written in
+the config. A variable named by `apiKeyEnv` and left unset refuses the run,
+rather than falling back to the usual one.
+
+## Permissions
+
+The package registers three permissions: "Use AI" (`use-ai`), "Run bulk AI
+jobs" (`run-bulk-ai-jobs`) and "Manage AI settings" (`manage-ai-settings`). A
+site without the package has none of them. Removing the package keeps its
+tables and rows.
+
+## Turning AI off
+
+`NEXTLY_AI=off` where the site is deployed, or `ai: "off"` in the Nextly
+config, turns AI off for the site, and a site that lists this package then
+doesn't start: remove it from `plugins`, or turn AI back on.
+
+## Related packages
+
+- [`nextly`](../nextly) — the core whose AI contract this package answers
+- [`@nextlyhq/plugin-sdk`](../plugin-sdk) — the SDK plugins declare AI tasks with
+
+## License
+
+MIT © Nextly

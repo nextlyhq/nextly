@@ -13,6 +13,7 @@
       "create-nextly-app",
       "@nextlyhq/admin",
       "@nextlyhq/admin-css",
+      "@nextlyhq/ai",
       "@nextlyhq/blocks-engine",
       "@nextlyhq/blocks-react",
       "@nextlyhq/ui",
