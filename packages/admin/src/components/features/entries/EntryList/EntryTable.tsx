@@ -305,14 +305,6 @@ function PluginFilterMenuSections({
 }
 
 /**
- * The table's row selection, and the bulk actions it is offered for. Rows are
- * selectable only when some bulk action is offered on them, and a row's
- * Delete only with the delete permission. A plugin's declared bulk action
- * counts as one: the server sends it only to a reader who may run it, and a
- * reader holding none of the built-in ones still needs the checkboxes to
- * reach it.
- */
-/**
  * A cell's content in a box capped by `className`: past the cap the browser
  * cuts it with "…", and the box's tooltip holds the whole of what is drawn,
  * read from the drawn text itself, so a title shown in another language, or
@@ -340,6 +332,26 @@ function CappedText({
 }
 
 /**
+ * The field types a list draws as a line of text. A title or address column
+ * of another type (a checkbox, chips, an image) is left as it is: a capped
+ * box would clip what it draws and move a centred checkbox, and its tooltip
+ * would read nothing useful. The built-in title and address columns name no
+ * field type: they are text.
+ */
+const TEXT_FIELD_TYPES: ReadonlySet<string> = new Set([
+  "text",
+  "textarea",
+  "email",
+]);
+
+/** Whether a column's cells are a line of text, which a cap can cut. */
+function drawsText(column: NextlyColumn<Record<string, unknown>>): boolean {
+  return (
+    column.fieldType === undefined || TEXT_FIELD_TYPES.has(column.fieldType)
+  );
+}
+
+/**
  * `columns` with the title's and the address's cells capped, each by its
  * own width: a long title or slug no longer widens its column past the cap,
  * so a list with its default columns fits a narrow window, and the whole
@@ -357,7 +369,9 @@ function withCappedText(
         : column.name === "slug"
           ? CAPPED_ADDRESS_CELL
           : undefined;
-    if (cap === undefined || cell === undefined) return column;
+    if (cap === undefined || cell === undefined || !drawsText(column)) {
+      return column;
+    }
     return {
       ...column,
       cell: context => <CappedText className={cap}>{cell(context)}</CappedText>,
@@ -390,6 +404,14 @@ function withTitleMarks(
   });
 }
 
+/**
+ * The table's row selection, and the bulk actions it is offered for. Rows are
+ * selectable only when some bulk action is offered on them, and a row's
+ * Delete only with the delete permission. A plugin's declared bulk action
+ * counts as one: the server sends it only to a reader who may run it, and a
+ * reader holding none of the built-in ones still needs the checkboxes to
+ * reach it.
+ */
 function useEntryTableSelection(
   collection: EntryTableProps["collection"],
   declaredBulkActions: readonly DeclaredBulkAction[] = []

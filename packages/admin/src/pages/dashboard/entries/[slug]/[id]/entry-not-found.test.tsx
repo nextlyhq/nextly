@@ -146,6 +146,55 @@ describe("an entry the server cannot find", () => {
     expect(screen.queryByText(/site_pages/)).toBeNull();
   });
 
+  it("names the kind in a sentence's words, keeping a label written in capitals", () => {
+    for (const [singular, words] of [
+      ["Blog Post", "This blog post doesn't exist, or it was deleted."],
+      ["FAQ", "This FAQ doesn't exist, or it was deleted."],
+    ] as const) {
+      page.collection = { ...PAGES, labels: { singular, plural: "Items" } };
+      page.entryError = answered(404, "NOT_FOUND", "Not found.");
+      const { unmount } = renderWithProviders(
+        <EditEntryPage params={{ slug: "site_pages", id: "missing" }} />
+      );
+      expect(screen.getByText(words)).toBeTruthy();
+      unmount();
+    }
+  });
+
+  it("says entry where the collection has only a list's label, and leads back to it", () => {
+    // A bare label often names the list ("Pages"), so it never stands for
+    // one entry; the way back still reads it.
+    page.collection = {
+      name: "site_pages",
+      label: "Pages",
+      slug: "site_pages",
+      fields: [],
+    };
+    page.entryError = answered(404, "NOT_FOUND", "Not found.");
+    renderWithProviders(
+      <EditEntryPage params={{ slug: "site_pages", id: "missing" }} />
+    );
+    expect(
+      screen.getByText("This entry doesn't exist, or it was deleted.")
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "← Back to Pages" })
+    ).toBeTruthy();
+  });
+
+  it("never takes a collection the server can't find for a missing entry", () => {
+    // Both reads answer not found: the collection's answer is shown as the
+    // server gave it, since no entry of a missing collection was asked for.
+    page.collection = undefined;
+    page.collectionError = answered(404, "NOT_FOUND", "Collection not found.");
+    page.entryError = answered(404, "NOT_FOUND", "Not found.");
+    renderWithProviders(
+      <EditEntryPage params={{ slug: "site_pages", id: "p1" }} />
+    );
+    expect(screen.getByText("Collection not found.")).toBeTruthy();
+    expect(screen.queryByText(/doesn't exist, or it was deleted/)).toBeNull();
+  });
+
   it("shows any other answer as the server gave it, with the way back named by the label", () => {
     page.entryError = answered(403, "FORBIDDEN", "You can't see pages.");
     renderWithProviders(

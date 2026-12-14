@@ -162,10 +162,6 @@ function EditEntryPageSkeleton() {
 // ============================================================================
 
 /**
- * Extract a display title from entry data.
- * Tries common title fields: title, name, label, subject, then falls back to ID.
- */
-/**
  * The name of a collection's list, as its list and the editor's trail say it:
  * the plural ("Pages"), else its label; none where it is not read or names
  * neither, since its slug is the code's name, never an author's.
@@ -186,17 +182,35 @@ function isEntryNotFound(error: unknown): boolean {
 }
 
 /**
+ * A label as it reads inside a sentence: each word that is only capitalized
+ * ("Blog Post") is lowercased ("blog post"), while one written in capitals
+ * ("FAQ", "API") is kept as its author wrote it.
+ */
+function inSentence(label: string): string {
+  return label
+    .split(" ")
+    .map(word => (/^[A-Z][a-z]*$/.test(word) ? word.toLowerCase() : word))
+    .join(" ");
+}
+
+/**
  * A missing entry, in plain words naming its kind by the collection's label
  * for one entry ("This page doesn't exist, or it was deleted."); "entry"
- * where the collection names none.
+ * where the collection names none. A collection's bare `label` is not used:
+ * it often names the list ("Pages"), which would not read as one entry.
  */
 function missingEntryWords(
   collection: { labels?: { singular?: string } } | undefined
 ): string {
-  const kind = collection?.labels?.singular?.toLowerCase() || "entry";
+  const singular = collection?.labels?.singular?.trim();
+  const kind = singular ? inSentence(singular) : "entry";
   return `This ${kind} doesn't exist, or it was deleted.`;
 }
 
+/**
+ * Extract a display title from entry data.
+ * Tries common title fields: title, name, label, subject, then falls back to ID.
+ */
 function getEntryTitle(
   entry: Record<string, unknown>,
   id: string,

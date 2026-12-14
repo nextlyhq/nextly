@@ -9,6 +9,11 @@ import { describe, expect, it, vi } from "vitest";
 
 import { render, screen, within } from "@admin/__tests__/utils";
 
+import {
+  CAPPED_ADDRESS_CELL,
+  CAPPED_TITLE_CELL,
+} from "@admin/components/ui/table/data-table/row-actions";
+
 import { EntryTable } from "../EntryTable";
 import type { CollectionForColumns } from "../EntryTableColumns";
 
@@ -38,10 +43,13 @@ const LONG_TITLE =
 const LONG_SLUG =
   "a-very-long-page-address-that-goes-on-and-on-well-past-what-any-list-column-should-hold";
 
-function table(entries: Record<string, unknown>[]) {
-  render(
+function table(
+  entries: Record<string, unknown>[],
+  collection: CollectionForColumns = pages
+) {
+  const view = render(
     <EntryTable
-      collection={pages}
+      collection={collection}
       entries={entries}
       pagination={{ page: 0, limit: 10, total: 1, totalPages: 1 }}
       onPageChange={vi.fn()}
@@ -56,7 +64,10 @@ function table(entries: Record<string, unknown>[]) {
       onBulkUnpublish={vi.fn()}
     />
   );
-  return within(screen.getByRole("table", { name: "Entries table" }));
+  return Object.assign(
+    within(screen.getByRole("table", { name: "Entries table" })),
+    { rerender: view.rerender }
+  );
 }
 
 /** What `table` returns: queries scoped to the entries table. */
@@ -78,11 +89,13 @@ describe("EntryTable — long titles and addresses", () => {
     const rows = table([{ id: "p1", title: LONG_TITLE, slug: LONG_SLUG }]);
     // The whole text is drawn, and CSS cuts it ("…") at the cap.
     expect(rows.getByRole("link", { name: LONG_TITLE })).toBeTruthy();
-    for (const text of [LONG_TITLE, LONG_SLUG]) {
+    // Each in its own box, a block held to its width, so the cap holds.
+    for (const [text, cap] of [
+      [LONG_TITLE, CAPPED_TITLE_CELL],
+      [LONG_SLUG, CAPPED_ADDRESS_CELL],
+    ] as const) {
       const box = cappedBox(rows, text);
-      expect(box).not.toBeNull();
-      expect(box?.className).toMatch(/\btruncate\b/);
-      expect(box?.className).toMatch(/\bmax-w-/);
+      expect(box?.className).toBe(cap);
       expect(box?.getAttribute("title")).toBe(text);
     }
   });
@@ -109,5 +122,51 @@ describe("a long text cell", () => {
     expect(cell.className).toMatch(/\btruncate\b/);
     expect(cell.getAttribute("title")).toBe(summary);
     expect(screen.queryByText(/\.\.\.$/)).toBeNull();
+  });
+});
+
+describe("a capped cell's tooltip", () => {
+  it("follows the title drawn, when the title changes", () => {
+    const rows = table([{ id: "p1", title: "Home", slug: "home" }]);
+    rows.rerender(
+      <EntryTable
+        collection={pages}
+        entries={[{ id: "p1", title: "Welcome home", slug: "home" }]}
+        pagination={{ page: 0, limit: 10, total: 1, totalPages: 1 }}
+        onPageChange={vi.fn()}
+        onLimitChange={vi.fn()}
+        onSortChange={vi.fn()}
+        onSearchChange={vi.fn()}
+        onEdit={vi.fn()}
+        entryHref={id => `/admin/collections/pages/${id}`}
+        onDelete={vi.fn()}
+        onBulkDelete={vi.fn()}
+        onBulkPublish={vi.fn()}
+        onBulkUnpublish={vi.fn()}
+      />
+    );
+    const after = within(screen.getByRole("table", { name: "Entries table" }));
+    expect(cappedBox(after, "Welcome home")?.getAttribute("title")).toBe(
+      "Welcome home"
+    );
+  });
+});
+
+describe("a title column that is not text", () => {
+  it("is left as it is, with no cap to clip it", () => {
+    // Titled by a yes/no field: its cell is a checkbox mark, not a line of
+    // text a cap could cut.
+    const flags: CollectionForColumns = {
+      slug: "flags",
+      label: "Flags",
+      fields: [{ type: "checkbox", name: "live", label: "Live" } as never],
+      admin: { useAsTitle: "live", defaultColumns: ["live", "slug"] } as never,
+    };
+    const rows = table([{ id: "f1", live: true, slug: "on" }], flags);
+    const capped = screen
+      .getByRole("table", { name: "Entries table" })
+      .querySelectorAll("[data-capped-text]");
+    expect(capped).toHaveLength(1);
+    expect(cappedBox(rows, "on")?.className).toBe(CAPPED_ADDRESS_CELL);
   });
 });

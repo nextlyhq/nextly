@@ -60,8 +60,14 @@ export const LIST_TABLE = "w-full min-w-max";
  * and the whole of it is in the cell's tooltip. Without a cap a long title
  * widens its column (`LIST_TABLE` squeezes none below its content) and
  * pushes the list's last columns off screen.
+ *
+ * A title marked with its language ("Home (English)") is drawn as a row of
+ * the title and its mark: held to the cap on one line, the title is cut
+ * with "…" and the mark stays whole beside it, rather than the mark
+ * wrapping below or the title being clipped without one.
  */
-export const CAPPED_TITLE_CELL = "block max-w-[20rem] truncate";
+export const CAPPED_TITLE_CELL =
+  "block max-w-[20rem] truncate [&>*]:max-w-full [&>*]:flex-nowrap [&_[data-title-language]]:min-w-0 [&_[data-title-language]]:truncate";
 
 /**
  * A list's address (slug) cell, capped as the title is, narrower: an address
