@@ -15,7 +15,7 @@
  * @module pages-write-contract
  */
 import type { BlockDocument } from "@nextlyhq/blocks-engine";
-import { slugify, slugWithin } from "nextly/slugify";
+import { SLUG_SEGMENT_MAX_BYTES, slugify, slugWithin } from "nextly/slugify";
 
 import type { PageItem, PageReference } from "./pages-search-contract";
 
@@ -204,6 +204,7 @@ const UNTITLED_PAGE_SLUG = "page";
 export function pageSlugOfTitle(title: string): string {
   const base = slugWithin(slugify(title), {
     graphemes: PAGE_SLUG_BASE_MAX,
+    bytes: SLUG_SEGMENT_MAX_BYTES - PAGE_SLUG_SUFFIX_ROOM,
     length: PAGE_SLUG_MAX - PAGE_SLUG_SUFFIX_ROOM,
   });
   return base === "" ? UNTITLED_PAGE_SLUG : base;

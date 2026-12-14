@@ -126,7 +126,9 @@ function generateChangeColumnType(op: ChangeColumnTypeOp): string {
     op.nullable === undefined ? "" : op.nullable ? " NULL" : " NOT NULL";
   const columnDefault =
     op.columnDefault === undefined ? "" : ` DEFAULT ${op.columnDefault}`;
-  return `ALTER TABLE ${q(op.tableName)} MODIFY COLUMN ${q(op.columnName)} ${op.toType}${nullability}${columnDefault}`;
+  // A column that must compare exactly keeps its collation through the change.
+  const collation = op.collation ? ` COLLATE ${op.collation}` : "";
+  return `ALTER TABLE ${q(op.tableName)} MODIFY COLUMN ${q(op.columnName)} ${op.toType}${collation}${nullability}${columnDefault}`;
 }
 
 /**

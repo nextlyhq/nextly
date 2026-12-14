@@ -117,6 +117,24 @@ describe("the slug column's collation", () => {
     );
   });
 
+  it("is kept when the column's type changes on MySQL", () => {
+    const want = desired("mysql");
+    const narrower: TableSpec = {
+      ...want,
+      columns: want.columns.map(column =>
+        column.name === "slug"
+          ? { ...column, type: "varchar(191)", collation: "utf8mb4_bin" }
+          : column
+      ),
+    };
+    const ops = diffSnapshots({ tables: [narrower] }, { tables: [want] });
+    const change = ops.find(op => op.type === "change_column_type");
+    expect(change).toBeDefined();
+    expect(change && generateSQL(change, "mysql")).toContain(
+      "varchar(255) COLLATE utf8mb4_bin"
+    );
+  });
+
   it("is written into a table created new, by the pipeline and by the Schema Builder", () => {
     const [create] = diffSnapshots(
       { tables: [] },

@@ -41,6 +41,7 @@ import {
 } from "@nextlyhq/plugin-sdk";
 import { slugAsStored } from "nextly";
 import { readPublicSiteSettings, requireNextly } from "nextly/runtime";
+import { slugWithin } from "nextly/slugify";
 import { z } from "nextly/zod";
 
 import { readBodyWith } from "./composition-route-kit";
@@ -330,7 +331,8 @@ function nestedSlugBase(text: string, parent: string | undefined): string {
   if (parent === undefined || parent === "") return own;
   const room = PAGE_SLUG_MAX - parent.length - 1 - SUFFIX_ROOM;
   if (room < 1) return own;
-  const cut = own.slice(0, room).replace(/-+$/, "");
+  // Cut at a whole character, never apart from its marks.
+  const cut = slugWithin(own, { length: room });
   return cut === "" ? own : `${parent}/${cut}`;
 }
 

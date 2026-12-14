@@ -50,8 +50,13 @@ export const SLUG_SEGMENT_MAX_LENGTH = 255;
 const ZWNJ = "‌";
 const ZWJ = "‍";
 
-/** A character an address keeps: a letter, a number or a combining mark. */
-const KEPT = /[\p{L}\p{N}\p{M}]/u;
+/**
+ * A character an address keeps: a letter, a number or a combining mark that
+ * spells (non-spacing or spacing: every script's vowel signs and accents).
+ * Enclosing marks, such as the keycap that frames a digit, draw a shape
+ * around a character rather than spell one, so they are not kept.
+ */
+const KEPT = /[\p{L}\p{N}\p{Mn}\p{Mc}]/u;
 
 /** A character an address drops outright, never turning it into a hyphen. */
 const UNSEEN = /\p{Default_Ignorable_Code_Point}/u;
@@ -280,11 +285,15 @@ function charInAddress(
   from: "title" | "typed"
 ): string {
   const char = chars[at];
-  if (KEPT.test(char)) return char;
   if (char === ZWNJ || char === ZWJ) {
     return allowedJoiner(chars, at) ? char : "";
   }
-  if (from === "title") return UNSEEN.test(char) ? "" : "-";
+  // Before the kept test: a few invisible characters count as letters or
+  // marks (the Hangul fillers, the combining grapheme joiner, variation
+  // selectors), and an address must not hold what nobody can see.
+  if (UNSEEN.test(char)) return "";
+  if (KEPT.test(char)) return char;
+  if (from === "title") return "-";
   if (char === "_") return "_";
   return char === "-" || /\s/u.test(char) ? "-" : "";
 }
@@ -371,7 +380,23 @@ function bounded(
     graphemes += 1;
     bytes = nextBytes;
   }
-  return out.length === value.length ? out : out.replace(/-+$/, "");
+  return out.length === value.length ? out : withoutStrandedJoiners(out);
+}
+
+/**
+ * `cut` with no hyphen at its end and no joiner the rule would not keep
+ * there: a cut can part a non-joiner from the letter after it, and a joiner
+ * left without its context would be dropped the next time the address is
+ * read, so the address made and the address stored would differ.
+ */
+function withoutStrandedJoiners(cut: string): string {
+  const chars = Array.from(cut);
+  return chars
+    .filter(
+      (char, at) => (char !== ZWNJ && char !== ZWJ) || allowedJoiner(chars, at)
+    )
+    .join("")
+    .replace(/-+$/, "");
 }
 
 /**

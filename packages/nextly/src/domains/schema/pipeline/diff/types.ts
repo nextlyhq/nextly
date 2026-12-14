@@ -370,6 +370,11 @@ export interface ChangeColumnTypeOp {
   nullable?: boolean;
   columnDefault?: string;
   /**
+   * The collation the column must keep, where the desired side states one
+   * (MySQL's slug): `MODIFY COLUMN` resets a collation it does not restate.
+   */
+  collation?: string;
+  /**
    * The same two facts about the column BEFORE the change.
    *
    * Carried for the same reason `fromType` is: an inverse operation has to restate the definition it

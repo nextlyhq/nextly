@@ -165,7 +165,7 @@ An entry's `slug` is its address on your site. When an entry is created without 
 The rule, the same in the admin's form, the Page Builder, the auto-slug hook and the server:
 
 - The title is put in Unicode's composed form (NFC) and lowercased where its script has case, so an accent typed as a separate mark gives the same address as one typed as a single character.
-- Letters, numbers and combining marks of every script are kept. A zero-width joiner or non-joiner is kept only where Unicode's identifier rules give it a meaning, such as a non-joiner in Persian or Urdu; anything else becomes one hyphen between words.
+- Letters, numbers and combining marks of every script are kept; characters nobody can see (direction marks, fillers, variation selectors) are dropped. A zero-width joiner or non-joiner is kept only where Unicode's identifier rules give it a meaning, such as a non-joiner in Persian or Urdu; anything else becomes one hyphen between words.
 - An address is at most 200 characters (as people see them) and 512 bytes per part, cut at a whole character, with any `-2` suffix inside that limit.
 - An address someone types keeps `_` and `-`, makes a run of spaces one hyphen, and drops other punctuation.
 - A taken address gets a number: `about`, `about-2`, `about-3`.
@@ -179,6 +179,8 @@ Only new addresses follow the rule. A saved address changes only when someone ed
 ### How addresses are compared
 
 Two addresses are the same only when they are identical. `café` and `cafe`, or `about` and `About`, are two addresses on PostgreSQL, SQLite and MySQL alike, so a `slug` declared `unique` holds both, each opening its own entry. On MySQL the `slug` column compares byte for byte (`utf8mb4_bin`): new tables are created that way, and on an existing database the next schema apply (or the next `nextly migrate:create`) changes the column's collation without touching its values.
+
+A translated `slug` (one declared `localized`) lives in the collection's translations table, which keeps the table's own collation on MySQL for now.
 
 A request for an address that no entry holds as written is looked up once more as the rule spells it, so `/About` reaches an entry at `/about`, and an address typed with a separate accent mark reaches the composed one.
 

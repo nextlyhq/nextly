@@ -699,6 +699,7 @@ function columnTypeChange(
     // See ChangeColumnTypeOp.
     nullable: curC.nullable,
     ...(curC.default !== undefined ? { columnDefault: curC.default } : {}),
+    ...(curC.collation ? { collation: curC.collation } : {}),
     fromNullable: prevC.nullable,
     ...(prevC.default !== undefined
       ? { fromColumnDefault: prevC.default }

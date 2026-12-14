@@ -92,6 +92,12 @@ describe("core's slug rule", () => {
 
   it("drops what nobody sees, and a mark with no letter to sit on", () => {
     expect(slugify("‏مرحبا‎")).toBe("مرحبا");
+    // Invisible characters Unicode counts as letters or marks: the Hangul
+    // fillers, the combining grapheme joiner, a variation selector.
+    expect(slugify("a\u3164b")).toBe("ab");
+    expect(slugify("a\u115Fb\uFFA0c")).toBe("abc");
+    expect(slugify("a\u034Fb")).toBe("ab");
+    expect(slugify("1\uFE0F\u20E3 step")).toBe("1-step");
     expect(slugify(`a${ZWNJ}b`)).toBe("ab");
     expect(slugify("́abc")).toBe("abc");
   });
@@ -119,6 +125,17 @@ describe("core's slug rule", () => {
     expect(slugify("🚀 Launch", { fallback: "page" })).toBe("launch");
   });
 
+  it("never leaves a joiner its own rule would drop where it cuts", () => {
+    // A non-joiner between two Persian letters, the second one past the cut.
+    const made = slugify(
+      `${"\u0628".repeat(199)}\u06CC\u200C\u062E\u0648\u0627\u0647\u0645`
+    );
+    expect(made.endsWith("\u200C")).toBe(false);
+    expect(slugPart(made)).toBe(made);
+    expect(slugify(made)).toBe(made);
+    expect(slugWithSuffix(made, 2)).not.toContain("\u200C-");
+  });
+
   it("is idempotent, so an address it made passes through it unchanged", () => {
     for (const title of [
       "Café & menu",
@@ -141,10 +158,10 @@ describe("core's slug rule", () => {
     const chinese = slugify("字".repeat(300));
     expect(utf8Bytes(chinese)).toBeLessThanOrEqual(512);
     expect(chinese).toBe("字".repeat(170));
-    // A letter with two marks NFC cannot compose: the column bound is the tighter.
-    const stacked = slugify("q\u0301\u0302".repeat(150));
-    expect(stacked.length).toBeLessThanOrEqual(255);
-    expect(stacked.length % 3).toBe(0);
+    // Four code units a character, and 255 is no multiple of four, so a cut
+    // by code units would split one; the column bound is the tighter.
+    const stacked = slugify("q\u0301\u0302\u0303".repeat(150));
+    expect(stacked).toBe("q\u0301\u0302\u0303".repeat(63));
     // Devanagari clusters are never split.
     const hindi = slugify("क्षि".repeat(200));
     expect(hindi.length % "क्षि".length).toBe(0);
@@ -173,6 +190,22 @@ describe("core's slug rule", () => {
     expect(utf8Bytes(numbered)).toBeLessThanOrEqual(512);
     expect(graphemes(numbered)).toBeLessThanOrEqual(200);
     expect(numbered.length).toBeLessThanOrEqual(255);
+    // Exactly the longest whole-character prefix that leaves room for `-51`.
+    let longest = "";
+    for (const { segment } of new Intl.Segmenter(undefined, {
+      granularity: "grapheme",
+    }).segment(urdu)) {
+      const next = longest + segment;
+      if (
+        utf8Bytes(next) + 3 > 512 ||
+        graphemes(next) + 3 > 200 ||
+        next.length + 3 > 255
+      ) {
+        break;
+      }
+      longest = next;
+    }
+    expect(numbered).toBe(`${longest.replace(/-+$/, "")}-51`);
   });
 
   it("keeps today's rule, address for address, for a collection set to Latin-only addresses", () => {
