@@ -44,8 +44,12 @@ import { isTokenRef } from "./document-styles";
 import { sameValueInAnyKeyOrder } from "./ops-values";
 import { isPlainRecord } from "./plain-record";
 import { getStyleProperty } from "./style/catalog";
-import type { StyleGroup } from "./style/catalog-types";
-import { shapeLeaves } from "./style/catalog-types";
+import {
+  type StyleGroup,
+  isStyleLeaf,
+  type StyleLeaf,
+  type StyleShape,
+} from "./style/catalog-types";
 import { CSS_WIDE_KEYWORDS } from "./style/css-value-vocabulary";
 
 /** The kinds of change, in the order a refusal names them. */
@@ -98,7 +102,7 @@ const LAYOUT_GROUPS: ReadonlySet<StyleGroup> = new Set([
 const NODE_KEY_KINDS: Readonly<Record<string, PageEditKind | "none" | "own">> =
   {
     id: "none",
-    slots: "none",
+    slots: "own",
     version: "none",
     migrationFailed: "none",
     origin: "none",
@@ -377,22 +381,47 @@ function nodeKinds(
     if (same(old[key], next[key])) continue;
     const kind = NODE_KEY_KINDS[key];
     if (kind === undefined) everyKind(kinds);
-    else if (kind === "none") continue;
-    else if (kind !== "own") kinds.add(kind);
-    else if (key === "styles") styleKinds(old[key], next[key], kinds);
-    else if (key === "visibility") visibilityKinds(old[key], next[key], kinds);
-    // A new block's props are judged against where the block starts: its
-    // declared defaults, which placing it brings and asks nothing more of.
-    else {
-      propKinds(
-        after,
-        before === undefined ? startingProps(after, definitions) : old[key],
-        next[key],
-        definitions,
-        kinds
-      );
-    }
+    else if (kind === "own") {
+      ownKeyKinds(key, before, after, definitions, kinds);
+    } else if (kind !== "none") kinds.add(kind);
   }
+}
+
+/** What changing one of a node's keys read value by value is. */
+function ownKeyKinds(
+  key: string,
+  before: BlockNode | undefined,
+  after: BlockNode,
+  definitions: PageEditDefinitions,
+  kinds: Set<PageEditKind>
+): void {
+  const old = before === undefined ? undefined : before[key as keyof BlockNode];
+  const next = after[key as keyof BlockNode];
+  if (key === "slots") {
+    // The blocks in them are judged where they sit; which slots a block fills
+    // is structure of its own: a placed component's slot overridden with
+    // nothing hides the blocks its definition puts there.
+    if (!sameSlotNames(old, next)) kinds.add("structure");
+  } else if (key === "styles") styleKinds(old, next, kinds);
+  else if (key === "visibility") visibilityKinds(old, next, kinds);
+  // A new block's props are judged against where the block starts: the
+  // values it is placed with, which placing it brings and asks nothing more of.
+  else {
+    propKinds(
+      after,
+      before === undefined ? startingProps(after, definitions) : old,
+      next,
+      definitions,
+      kinds
+    );
+  }
+}
+
+/** Whether two slot maps name the same slots, filled or empty. */
+function sameSlotNames(before: unknown, after: unknown): boolean {
+  const names = (slots: unknown) =>
+    isPlainRecord(slots) ? Object.keys(slots).sort().join("\u0000") : "";
+  return names(before) === names(after);
 }
 
 /** Showing a block on some entries binds it to data; hiding it on a device is layout. */
@@ -552,7 +581,10 @@ function styleKinds(
     const arranges = LAYOUT_GROUPS.has(declared.group);
     if (value !== undefined && isNamed(value)) kinds.add("content");
     else kinds.add(arranges ? "layout" : "content");
-    if (value !== undefined && typesAValue(value, declared.shape)) {
+    if (
+      value !== undefined &&
+      typesAValue(old.get(key), value, declared.shape)
+    ) {
       kinds.add("customValues");
     }
   }
@@ -567,40 +599,72 @@ function isNamed(value: unknown): boolean {
 }
 
 /**
- * Whether a style value holds a value typed in place of a named one: a
- * literal where the property offers named values, other than a keyword it
- * accepts, a CSS-wide keyword, or zero.
+ * Whether a style value changes a leaf to a value typed in place of a named
+ * one: walked alongside the property's catalog shape, so each leaf is judged
+ * by its own declaration, and only where the write changes it. A leaf that
+ * offers no named values (an image's address) never holds a typed one.
  */
 function typesAValue(
-  value: unknown,
-  shape: Parameters<typeof shapeLeaves>[0]
+  before: unknown,
+  after: unknown,
+  shape: StyleShape
 ): boolean {
-  const leaves = shapeLeaves(shape);
-  if (
-    !leaves.some(leaf => leaf.tokenKinds.length > 0 && leaf.kind !== "keyword")
-  ) {
-    return false;
+  if (same(before, after)) return false;
+  if (isStyleLeaf(shape)) return typedLeaf(after, shape);
+  switch (shape.kind) {
+    case "logicalSides":
+      return typedParts(before, after, shape.sides);
+    case "logicalCorners":
+      return typedParts(before, after, shape.corners);
+    case "object":
+      return typedParts(before, after, shape.fields);
+    case "union":
+      // Typed only where no alternative reads it as a named value or keyword.
+      return shape.of.every(alternative =>
+        typesAValue(before, after, alternative)
+      );
   }
-  const keywords = new Set<string>();
-  for (const leaf of leaves) {
-    const listed =
-      leaf.kind === "keyword"
-        ? leaf.values
-        : leaf.kind === "dimension" || leaf.kind === "url"
-          ? (leaf.keywords ?? [])
-          : [];
-    for (const word of listed) keywords.add(word.toLowerCase());
+}
+
+/**
+ * Each part of a structured value against its own shape. A single value
+ * set for every part (`padding: "12px"`) is judged against each part's shape.
+ */
+function typedParts(
+  before: unknown,
+  after: unknown,
+  parts: Readonly<Record<string, StyleShape>>
+): boolean {
+  if (!isPlainRecord(after)) {
+    return Object.values(parts).some(part => typesAValue(before, after, part));
   }
-  const typed = (part: unknown): boolean => {
-    if (isTokenRef(part)) return false;
-    if (isPlainRecord(part)) return Object.values(part).some(typed);
-    if (Array.isArray(part)) return part.some(typed);
-    if (part === 0 || part === "0") return false;
-    if (typeof part === "string") {
-      const word = part.trim().toLowerCase();
-      return !keywords.has(word) && !CSS_WIDE_KEYWORDS.has(word);
-    }
-    return typeof part === "number";
-  };
-  return typed(value);
+  const old = isPlainRecord(before) ? before : {};
+  return Object.entries(after).some(([key, value]) => {
+    const part = parts[key];
+    // A part the shape does not declare: validation refuses it, so there is
+    // nothing typed to ask about here.
+    return part !== undefined && typesAValue(old[key], value, part);
+  });
+}
+
+/**
+ * Whether one leaf's value is typed in place of a named one: a literal where
+ * the leaf offers named values, other than a keyword it accepts, a CSS-wide
+ * keyword, or zero.
+ */
+function typedLeaf(value: unknown, leaf: StyleLeaf): boolean {
+  if (leaf.tokenKinds.length === 0 || leaf.kind === "keyword") return false;
+  if (value === undefined || isTokenRef(value)) return false;
+  if (value === 0 || value === "0") return false;
+  if (typeof value === "number") return true;
+  if (typeof value !== "string") return true;
+  const word = value.trim().toLowerCase();
+  const keywords =
+    leaf.kind === "dimension" || leaf.kind === "url"
+      ? (leaf.keywords ?? [])
+      : [];
+  return (
+    !CSS_WIDE_KEYWORDS.has(word) &&
+    !keywords.some(keyword => keyword.toLowerCase() === word)
+  );
 }

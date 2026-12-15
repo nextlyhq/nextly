@@ -12,7 +12,7 @@
  * @module fields/row-stored-forms
  */
 import { isPlainRecord, type BlockDocument } from "@nextlyhq/blocks-engine";
-import { requireNextly } from "nextly/runtime";
+import { getCachedNextly } from "@nextlyhq/plugin-sdk";
 
 import { formsChangedBy } from "../component-cycle-guard";
 import { asDocument } from "../component-store-source";
@@ -103,7 +103,7 @@ export async function rowStoredForms(
     for (const draft of formsChangedBy(
       typeof status === "string" ? status : undefined
     )) {
-      const nextly = requireNextly();
+      const nextly = await getCachedNextly();
       const read = {
         overrideAccess: true as const,
         depth: 0,

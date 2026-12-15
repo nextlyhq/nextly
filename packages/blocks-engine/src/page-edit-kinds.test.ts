@@ -388,4 +388,37 @@ describe("pageEditKinds", () => {
       )
     ).toEqual(every);
   });
+
+  it("judges a structured style value leaf by leaf, so an image's address is never a custom value", () => {
+    const stored = page([heading("h")]);
+    const background = (value: Record<string, unknown>) =>
+      styled({ base: { base: { background: value } } } as BlockNode["styles"]);
+    // An image chosen by its address: a leaf that offers no named values.
+    expect(kinds(stored, background({ url: "/hero.jpg" }))).toEqual([
+      "content",
+    ]);
+    // A colour typed over it is a custom value; the site's named one is not.
+    expect(
+      kinds(stored, background({ url: "/hero.jpg", overlay: "#000000" }))
+    ).toEqual(["content", "customValues"]);
+    expect(
+      kinds(
+        stored,
+        background({ url: "/hero.jpg", overlay: { $token: "color.ink" } })
+      )
+    ).toEqual(["content"]);
+  });
+
+  it("calls a placed component's slot overridden with nothing a structure change", () => {
+    const instance = (slots?: Record<string, BlockNode[]>): BlockNode => ({
+      id: "i",
+      type: COMPONENT_INSTANCE_TYPE,
+      version: 1,
+      props: { componentId: "c1" },
+      ...(slots === undefined ? {} : { slots }),
+    });
+    expect(kinds(page([instance()]), page([instance({ tail: [] })]))).toEqual([
+      "structure",
+    ]);
+  });
 });
