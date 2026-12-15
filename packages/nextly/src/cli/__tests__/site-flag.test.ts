@@ -634,6 +634,8 @@ describe("the environment a saved site says it is in", () => {
     expect(run.code).toBe(0);
     expect(run.stderr).toContain("● STAGING");
     expect(run.stderr).not.toContain("The site says");
+  });
+});
 
 describe("a run on a saved site by an agent", () => {
   /** The pass the site makes, and how many it has made. */
