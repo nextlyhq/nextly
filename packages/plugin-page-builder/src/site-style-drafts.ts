@@ -451,6 +451,9 @@ function pendingChangeOf(
   if (typeof entry.had !== "boolean" || typeof entry.at !== "string") {
     return undefined;
   }
+  // A value the live site had is its live value: without it, nothing could
+  // be put back for visitors.
+  if (entry.had && !Object.hasOwn(entry, "before")) return undefined;
   return {
     had: entry.had,
     ...(entry.had ? { before: entry.before } : {}),

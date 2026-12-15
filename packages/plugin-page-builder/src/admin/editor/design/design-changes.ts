@@ -163,7 +163,14 @@ export function useDesignChanges(
         await refetch();
         throw shownError(error, "The design changes couldn't be discarded.");
       }
-      await refetch();
+      // Remounted only on a read that holds the values put back: a failed one
+      // keeps the earlier answer, which still shows the discarded change.
+      const read = await refetch();
+      if (read.isError) {
+        throw new Error(
+          "The change was discarded, but the site style couldn't be read again. Reload to see it."
+        );
+      }
       // The studios hold their own copy of what they edit: once the read
       // holds the values put back, they remount on it, as after an undo.
       // Where no editor holds them (the Fonts page), the screen is read

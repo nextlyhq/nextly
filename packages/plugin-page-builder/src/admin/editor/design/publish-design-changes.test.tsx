@@ -6,6 +6,7 @@
  * (`designChangeItems`), so what the rows say is what the editor would show.
  */
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -93,11 +94,17 @@ function changesOf(over: Partial<DesignChanges> = {}): DesignChanges {
   };
 }
 
-/** Opens the list, answering its rows. */
-function openList(): HTMLElement[] {
+/** Opens the list and waits for it to be read again, answering its rows. */
+async function openList(): Promise<HTMLElement[]> {
   fireEvent.click(
     screen.getByRole("button", { name: /Publish design changes/ })
   );
+  await waitFor(() =>
+    expect(document.querySelector('[aria-busy="true"]')).toBeNull()
+  );
+  await act(async () => {
+    await Promise.resolve();
+  });
   return screen.getAllByRole("listitem");
 }
 
@@ -122,9 +129,9 @@ describe("Publish design changes", () => {
     ).toBeNull();
   });
 
-  it("lists each change with its old and new value, the code's value where the site had none", () => {
+  it("lists each change with its old and new value, the code's value where the site had none", async () => {
     render(<PublishDesignChangesView changes={changesOf()} />);
-    openList();
+    await openList();
     const row = (key: string) =>
       document.querySelector(`[data-design-change="${key}"]`)?.textContent;
     expect(row("token:brand")).toBe("Brand color#2563EB#1D4ED8Discard");
@@ -139,7 +146,7 @@ describe("Publish design changes", () => {
   it("discards one change, naming it", async () => {
     const changes = changesOf();
     render(<PublishDesignChangesView changes={changes} />);
-    openList();
+    await openList();
     fireEvent.click(
       screen.getByRole("button", { name: "Discard the change to Brand color" })
     );
@@ -151,7 +158,7 @@ describe("Publish design changes", () => {
   it("discards all of them only once asked again", async () => {
     const changes = changesOf();
     render(<PublishDesignChangesView changes={changes} />);
-    openList();
+    await openList();
     fireEvent.click(screen.getByRole("button", { name: "Discard all" }));
     expect(changes.discard).not.toHaveBeenCalled();
     expect(
@@ -165,7 +172,7 @@ describe("Publish design changes", () => {
   it("publishes every change listed", async () => {
     const changes = changesOf();
     render(<PublishDesignChangesView changes={changes} />);
-    openList();
+    await openList();
     fireEvent.click(screen.getByRole("button", { name: "Publish 3 changes" }));
     await waitFor(() => expect(changes.publish).toHaveBeenCalledTimes(1));
     expect(
@@ -185,21 +192,78 @@ describe("Publish design changes", () => {
       }),
     });
     render(<PublishDesignChangesView changes={changes} />);
-    openList();
+    await openList();
     fireEvent.click(screen.getByRole("button", { name: "Publish 3 changes" }));
     expect((await screen.findByRole("alert")).textContent).toBe(refusal);
   });
 
-  it("shows the list without its buttons to someone who may not change the design", () => {
+  it("shows the list without its buttons to someone who may not change the design", async () => {
     render(
       <PublishDesignChangesView changes={changesOf({ mayChange: false })} />
     );
-    const rows = openList();
+    const rows = await openList();
     expect(rows).toHaveLength(3);
     expect(within(rows[0] as HTMLElement).queryByRole("button")).toBeNull();
     expect(
       screen.queryByRole("button", { name: /Publish \d changes/ })
     ).toBeNull();
     expect(screen.getByText(DESIGN_CHANGES_WORDS.readOnly)).toBeTruthy();
+  });
+});
+
+describe("opening the list", () => {
+  it("offers nothing to publish or discard until every held save is written and read again", async () => {
+    let done!: () => void;
+    const changes = changesOf({
+      settle: vi.fn(
+        () =>
+          new Promise<never[]>(resolve => {
+            done = () => resolve([]);
+          })
+      ),
+    });
+    render(<PublishDesignChangesView changes={changes} />);
+    fireEvent.click(
+      screen.getByRole("button", { name: /Publish design changes/ })
+    );
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "Publish 3 changes",
+        }) as HTMLButtonElement
+      ).disabled
+    ).toBe(true);
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "Discard the change to Brand color",
+        }) as HTMLButtonElement
+      ).disabled
+    ).toBe(true);
+    done();
+    await waitFor(() =>
+      expect(
+        (
+          screen.getByRole("button", {
+            name: "Publish 3 changes",
+          }) as HTMLButtonElement
+        ).disabled
+      ).toBe(false)
+    );
+  });
+
+  it("says when the list could not be read, rather than offering an older one", async () => {
+    const changes = changesOf({
+      settle: vi.fn(async () => {
+        throw new Error("The site style could not be read.");
+      }),
+    });
+    render(<PublishDesignChangesView changes={changes} />);
+    fireEvent.click(
+      screen.getByRole("button", { name: /Publish design changes/ })
+    );
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "The site style could not be read."
+    );
   });
 });

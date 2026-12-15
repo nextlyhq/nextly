@@ -102,6 +102,9 @@ export function PublishDesignChangesView({
   const [busy, setBusy] = React.useState<Busy>(null);
   const [problem, setProblem] = React.useState<string | null>(null);
   const [asking, setAsking] = React.useState(false);
+  // While the list opens, every held save is written and the site style read
+  // again: nothing is published or discarded from the list before that.
+  const [settling, setSettling] = React.useState(false);
   const trigger = React.useRef<HTMLButtonElement>(null);
 
   const run = React.useCallback(
@@ -131,9 +134,18 @@ export function PublishDesignChangesView({
       return;
     }
     // Every held save written first, so the list holds the edit just made.
-    void settle().catch(() => undefined);
+    setSettling(true);
+    void settle()
+      .catch((error: unknown) =>
+        setProblem(
+          error instanceof Error
+            ? error.message
+            : "The design changes couldn't be read. Close the list and open it again."
+        )
+      )
+      .finally(() => setSettling(false));
   };
-  const working = busy !== null;
+  const working = busy !== null || settling;
 
   return (
     <div className="nx-pb-design-changes">
@@ -188,6 +200,7 @@ export function PublishDesignChangesView({
             setAsking={setAsking}
             count={items.length}
             busy={busy}
+            settling={settling}
             onDiscardAll={() => void run("discard-all", () => discard(items))}
             onPublish={() =>
               void run("publish", async () => {
@@ -220,6 +233,7 @@ function ChangesFooter({
   setAsking,
   count,
   busy,
+  settling,
   onDiscardAll,
   onPublish,
 }: {
@@ -228,10 +242,12 @@ function ChangesFooter({
   setAsking: (asking: boolean) => void;
   count: number;
   busy: Busy;
+  /** The list is still being read as it opens. */
+  settling: boolean;
   onDiscardAll: () => void;
   onPublish: () => void;
 }): React.JSX.Element {
-  const working = busy !== null;
+  const working = busy !== null || settling;
   if (!mayChange) {
     return (
       <p className="nx-pb-design-changes__hint">

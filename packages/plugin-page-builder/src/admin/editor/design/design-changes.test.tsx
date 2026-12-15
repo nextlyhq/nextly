@@ -19,6 +19,7 @@ const calls = vi.hoisted(() => ({
   writes: [] as { path: string; body: unknown }[],
   order: [] as string[],
   data: undefined as unknown,
+  readFails: false,
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
@@ -35,7 +36,7 @@ vi.mock("../../site-style-read", () => ({
     data: calls.data,
     refetch: async () => {
       calls.order.push("refetch");
-      return { isError: false };
+      return { isError: calls.readFails };
     },
     readFresh: async () => calls.data,
   }),
@@ -190,5 +191,36 @@ describe("a refused discard", () => {
       act(() => result.current.discard(result.current.items))
     ).rejects.toThrow("Brand color was changed by Ben Ito");
     expect(rewritten).not.toHaveBeenCalled();
+  });
+});
+
+describe("a discard whose read back fails", () => {
+  it("says so, and remounts nothing over the earlier answer", async () => {
+    calls.data = waiting();
+    calls.readFails = true;
+    const rewritten = vi.fn();
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(
+        SiteStyleHistoryContext.Provider,
+        {
+          value: {
+            record: () => () => undefined,
+            settled: new Map(),
+            rewritten,
+          },
+        },
+        children
+      );
+    try {
+      const { result } = renderHook(() => useDesignChanges(undefined), {
+        wrapper,
+      });
+      await expect(
+        act(() => result.current.discard(result.current.items))
+      ).rejects.toThrow("couldn't be read again");
+      expect(rewritten).not.toHaveBeenCalled();
+    } finally {
+      calls.readFails = false;
+    }
   });
 });
