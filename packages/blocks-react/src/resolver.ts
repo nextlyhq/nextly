@@ -3,7 +3,9 @@ import {
   migrationInfoOf,
   type AnyBlockDefinition,
   type BlockRegistryReader,
+  type DocumentLimits,
   type MigrationSource,
+  type RemotePattern,
 } from "@nextlyhq/blocks-engine";
 
 import type {
@@ -207,6 +209,68 @@ export function offeredSitePageDataLimit(
     (limit === Infinity || (Number.isInteger(limit) && limit >= 0))
     ? limit
     : undefined;
+}
+
+/**
+ * Where a started page builder offers the options its pages are drawn under
+ * that a route takes too: `pageBuilder({ remotePatterns, limits })`. A route
+ * given none of its own draws under these, so a site states them once and the
+ * editor's canvas and the published page enforce the same values.
+ *
+ * @experimental Settles with the page builder's options reference.
+ */
+export const SITE_RENDER_OPTIONS_SERVICE: {
+  readonly plugin: typeof SITE_BLOCKS_SERVICE.plugin;
+  readonly service: "site-render-options";
+} = {
+  plugin: SITE_BLOCKS_SERVICE.plugin,
+  service: "site-render-options",
+};
+
+/**
+ * What a page builder offers under {@link SITE_RENDER_OPTIONS_SERVICE}: each
+ * option only where the site set it.
+ *
+ * @experimental Settles with the page builder's options reference.
+ */
+export interface SiteRenderOptions {
+  /** The remote hosts a page may load from, as `pageBuilder` was given them. */
+  readonly remotePatterns?: readonly RemotePattern[];
+  /** The document limits pages are drawn under, as `pageBuilder` was given them. */
+  readonly limits?: DocumentLimits;
+}
+
+/**
+ * The options a started page builder offers under
+ * {@link SITE_RENDER_OPTIONS_SERVICE}, each kept only where it has the shape
+ * the route reads: a list of patterns, and limits whose three bounds are
+ * numbers. Anything else is left out, so the route keeps its own default
+ * rather than drawing under a value it cannot read.
+ */
+export function offeredSiteRenderOptions(
+  plugins: Readonly<Record<string, Readonly<Record<string, unknown>>>>
+): SiteRenderOptions {
+  const offered: unknown =
+    plugins[SITE_RENDER_OPTIONS_SERVICE.plugin]?.[
+      SITE_RENDER_OPTIONS_SERVICE.service
+    ];
+  if (typeof offered !== "object" || offered === null) return {};
+  const { remotePatterns, limits } = offered as Record<string, unknown>;
+  return {
+    ...(Array.isArray(remotePatterns)
+      ? { remotePatterns: remotePatterns as readonly RemotePattern[] }
+      : {}),
+    ...(isDocumentLimits(limits) ? { limits } : {}),
+  };
+}
+
+/** Whether `value` holds the three bounds of {@link DocumentLimits}. */
+function isDocumentLimits(value: unknown): value is DocumentLimits {
+  if (typeof value !== "object" || value === null) return false;
+  const bounds = value as Record<string, unknown>;
+  return (["maxDepth", "maxNodes", "maxBytes"] as const).every(
+    key => typeof bounds[key] === "number"
+  );
 }
 
 /**

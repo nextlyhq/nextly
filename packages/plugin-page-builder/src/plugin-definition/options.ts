@@ -12,7 +12,10 @@ import {
   type NamedQueryDefinition,
   type RemotePattern,
 } from "@nextlyhq/blocks-engine";
-import { COMPONENT_DOCUMENT_FIELD } from "@nextlyhq/blocks-react";
+import {
+  COMPONENT_DOCUMENT_FIELD,
+  type SiteRenderOptions,
+} from "@nextlyhq/blocks-react";
 import type { PluginCollectionView } from "@nextlyhq/plugin-sdk";
 import type { StarterPageDefinition } from "@nextlyhq/plugin-sdk/blocks";
 import type { PreviewViewportsDeclaration } from "nextly/config";
@@ -232,6 +235,24 @@ export function publishReadinessSetup(
     store: componentStoreOf(opts),
     enabled: opts.componentReadiness !== false,
     limits: () => opts.limits ?? DEFAULT_LIMITS,
+  };
+}
+
+/**
+ * The options a published route draws its pages under, as the site's page
+ * routes read them from this page builder: `remotePatterns` and `limits`,
+ * each only where the site set it, so a route that states neither keeps its
+ * own defaults for the rest. The same values the editor's canvas is sent
+ * through `clientConfig`, so the canvas and the page enforce one statement.
+ */
+export function siteRenderOptionsOf(
+  opts: PageBuilderOptions
+): SiteRenderOptions {
+  return {
+    ...(opts.remotePatterns === undefined
+      ? {}
+      : { remotePatterns: opts.remotePatterns }),
+    ...(opts.limits === undefined ? {} : { limits: opts.limits }),
   };
 }
 

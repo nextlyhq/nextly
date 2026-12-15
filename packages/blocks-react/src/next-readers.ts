@@ -37,6 +37,7 @@ import type { BlocksPageConfig } from "./next-page-config";
 import {
   offeredSiteBlocks,
   offeredSitePageDataLimit,
+  offeredSiteRenderOptions,
   SITE_BLOCKS_SERVICE,
   SITE_NAMED_QUERIES_SERVICE,
   siteCopyOf,
@@ -136,6 +137,86 @@ export function routeMaxQueries(config: BlocksPageConfig): number {
     return DEFAULT_MAX_QUERIES;
   }
   return offeredSitePageDataLimit(plugins) ?? DEFAULT_MAX_QUERIES;
+}
+
+/**
+ * The route's config with the page builder's `remotePatterns` and `limits`
+ * filled in where the route states none of its own, so a site states them
+ * once, in `pageBuilder({ … })`, and its pages are drawn under the values the
+ * editor's canvas enforces.
+ *
+ * The route's own value wins, as a route's own `maxQueries` does: a route
+ * written before the page builder offered these keeps drawing as it did. A
+ * route whose value differs from the page builder's is told so once, since
+ * the two then disagree about which hosts a page may load and which nodes it
+ * draws, which is the defect stating them once exists to prevent.
+ *
+ * Read per render, after the route has read its entry, which starts the site,
+ * as {@link routeMaxQueries} reads the page data limit. Returns the config
+ * itself where there is nothing to add, and the same answer for every caller
+ * in one render, so the page, its metadata and its list's pages are drawn
+ * under one set of values.
+ */
+export function siteRenderedConfig<T extends BlocksPageConfig>(config: T): T {
+  let plugins: Parameters<typeof offeredSiteRenderOptions>[0];
+  try {
+    plugins = requireNextly().plugins;
+  } catch {
+    // No instance registered (a route reading through its own `nextly`
+    // only): no page builder to read from, and the route's own values stand.
+    return config;
+  }
+  const site = offeredSiteRenderOptions(plugins);
+  const ownPatterns = config.hostPolicy?.remotePatterns;
+  warnOfDifference(config, "remotePatterns", ownPatterns, site.remotePatterns);
+  warnOfDifference(config, "limits", config.limits, site.limits);
+  const patterns =
+    ownPatterns === undefined && site.remotePatterns !== undefined
+      ? site.remotePatterns
+      : undefined;
+  const limits =
+    config.limits === undefined && site.limits !== undefined
+      ? site.limits
+      : undefined;
+  if (patterns === undefined && limits === undefined) return config;
+  return {
+    ...config,
+    // The route's other host decisions (`trustedFrameOrigins`) are kept: only
+    // the host list it left unstated is filled in.
+    ...(patterns === undefined
+      ? {}
+      : { hostPolicy: { ...config.hostPolicy, remotePatterns: patterns } }),
+    ...(limits === undefined ? {} : { limits }),
+  };
+}
+
+/** The routes already told their value differs, per option. */
+const toldOfDifference = new WeakMap<object, Set<string>>();
+
+/**
+ * Tell a route, once per option, that the value it states differs from the
+ * one its page builder was given, and which one its pages are drawn under.
+ * Compared as JSON, which is how both are written: plain objects and lists.
+ */
+function warnOfDifference(
+  config: BlocksPageConfig,
+  option: "remotePatterns" | "limits",
+  own: unknown,
+  site: unknown
+): void {
+  if (own === undefined || site === undefined) return;
+  if (JSON.stringify(own) === JSON.stringify(site)) return;
+  const told = toldOfDifference.get(config) ?? new Set<string>();
+  if (told.has(option)) return;
+  told.add(option);
+  toldOfDifference.set(config, told);
+  const where =
+    option === "limits" ? "`limits`" : "`hostPolicy.remotePatterns`";
+  console.warn(
+    `[blocks-react] This route's ${where} differs from \`pageBuilder({ ${option} })\`, ` +
+      "so its pages are drawn under the route's value while the editor uses the " +
+      `page builder's. Leave ${where} off the route to use the page builder's.`
+  );
 }
 
 /** The started site's named queries, or `undefined` where none is offered. */
