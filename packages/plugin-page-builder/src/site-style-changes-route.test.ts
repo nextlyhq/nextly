@@ -411,7 +411,7 @@ describe("what a publish leaves live must still resolve: text styles and long ke
   it("publishes a font face whose key holds a long character range", async () => {
     const face = {
       family: "Example",
-      weight: 400,
+      weight: "400",
       style: "normal",
       unicodeRange: Array.from(
         { length: 300 },
@@ -571,5 +571,50 @@ describe("what a publish leaves live must still resolve: what it adds", () => {
       { tokens: { tokens: [ink, lift] }, fonts: null, classes: null },
       "token:lift"
     );
+  });
+});
+
+describe("what a publish leaves live must be a library the Single would store", () => {
+  it("refuses publishing one rename that would give two live styles one name", async () => {
+    const style = (id: string, slug: string, orderIndex: number) => ({
+      id,
+      slug,
+      label: slug,
+      orderIndex,
+      styles: { base: { color: "#000" } },
+    });
+    const live: DesignSections = {
+      tokens: { tokens: [] },
+      fonts: null,
+      classes: [style("a", "alpha", 0), style("b", "beta", 1)],
+    };
+    // A is renamed gamma, then B takes alpha: both wait.
+    const edited: DesignSections = {
+      tokens: { tokens: [] },
+      fonts: null,
+      classes: [style("a", "gamma", 0), style("b", "alpha", 1)],
+    };
+    const site = memoryStore({
+      sections: edited,
+      changes: draftedChanges(NO_DESIGN_CHANGES, {
+        before: live,
+        after: edited,
+        by: "ana",
+        at,
+      }),
+      rev: "1",
+    });
+    const onlyB = sent(designChangeList(edited, site.current().changes)).filter(
+      change => change.key === "style:b"
+    );
+    await expect(
+      publishDesignChanges(post({ changes: onlyB }), setupOf(site.store, "ana"))
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    const both = sent(designChangeList(edited, site.current().changes));
+    await publishDesignChanges(
+      post({ changes: both }),
+      setupOf(site.store, "ana")
+    );
+    expect(site.current().changes.pending).toEqual({});
   });
 });

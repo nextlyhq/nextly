@@ -971,6 +971,48 @@ function designWriteWaits(hook: DesignWriteHook): boolean {
 }
 
 /**
+ * The screen sizes a write takes out of the site: held before, absent from
+ * the set it writes. None where it writes no set.
+ */
+function removedBreakpointIds(
+  before: unknown,
+  data: Readonly<Record<string, unknown>>
+): ReadonlySet<string> {
+  if (!Object.hasOwn(data, "breakpoints")) return new Set();
+  const idsOf = (raw: unknown) => {
+    const set = checkStoredBreakpoints(readStoredJson(raw)).value;
+    return new Set(
+      [...(set?.viewport ?? []), ...(set?.container ?? [])].map(
+        breakpoint => breakpoint.id
+      )
+    );
+  };
+  const after = idsOf(data.breakpoints);
+  return new Set([...idsOf(before)].filter(id => !after.has(id)));
+}
+
+/**
+ * The waiting changes with the removed screen sizes' values taken out of the
+ * live copy of each shared style that waits, as the write takes them out of
+ * the style as edited: a removed size's values must not stay live, to come
+ * back if a size of that id is added again.
+ */
+function withLiveBreakpoints(
+  changes: StoredDesignChanges,
+  removed: ReadonlySet<string>
+): StoredDesignChanges {
+  if (removed.size === 0) return changes;
+  const pending = Object.fromEntries(
+    Object.entries(changes.pending).map(([key, change]) =>
+      key.startsWith("style:") && change.had
+        ? [key, { ...change, before: stripClass(change.before, removed) }]
+        : [key, change]
+    )
+  );
+  return { ...changes, pending };
+}
+
+/**
  * The Single's last step before a write is stored: each design value an
  * author's write changes is recorded as waiting for Publish, with the value
  * the live site keeps using (`site-style-drafts`). After validation, so every
@@ -985,8 +1027,8 @@ function recordDesignChanges(
     if (data === undefined || hook.context?.[DESIGN_CHANGES_WRITE] === true) {
       return undefined;
     }
-    const touches = ["tokens", "fonts", "classes"].some(section =>
-      Object.hasOwn(data, section)
+    const touches = ["tokens", "fonts", "classes", "breakpoints"].some(
+      section => Object.hasOwn(data, section)
     );
     if (!touches) return undefined;
     const stored = readDesignChanges(hook.originalData?.[DESIGN_CHANGES_FIELD]);
@@ -1000,7 +1042,10 @@ function recordDesignChanges(
           ...(hook.user === undefined ? {} : { by: hook.user.id }),
           at: now().toISOString(),
         })
-      : withoutSettledChanges(stored, after);
+      : withLiveBreakpoints(
+          withoutSettledChanges(stored, after),
+          removedBreakpointIds(hook.originalData?.breakpoints, data)
+        );
     if (sameStoredValue(next, stored)) return undefined;
     return { ...data, [DESIGN_CHANGES_FIELD]: next };
   };

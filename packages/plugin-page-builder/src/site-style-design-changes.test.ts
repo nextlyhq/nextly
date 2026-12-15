@@ -215,3 +215,51 @@ describe("the published read", () => {
     });
   });
 });
+
+describe("a screen size removed in Settings while a style's change waits", () => {
+  it("takes the removed size's values out of the live copy too", async () => {
+    const card = (color: string, withTablet: boolean) => ({
+      id: "card",
+      slug: "card",
+      label: "Card",
+      orderIndex: 0,
+      styles: {
+        base: {
+          base: { color },
+          ...(withTablet ? { tablet: { color: "#999" } } : {}),
+        },
+      },
+    });
+    const breakpoints = (tablet: boolean) => ({
+      viewport: [
+        { id: "base", label: "Desktop" },
+        ...(tablet ? [{ id: "tablet", label: "Tablet", maxWidth: 1024 }] : []),
+      ],
+      container: [],
+    });
+    const original = {
+      ...stored,
+      classes: [card("#222", true)],
+      breakpoints: breakpoints(true),
+      designChanges: {
+        pending: {
+          "style:card": {
+            had: true,
+            before: card("#111", true),
+            by: "user-1",
+            at: "2026-12-15T05:00:00.000Z",
+          },
+        },
+        settled: {},
+      },
+    };
+    const data = await written({
+      data: { breakpoints: breakpoints(false), classes: [card("#222", false)] },
+      originalData: original,
+      user: author,
+      context: { ...SITE_SETTINGS_WRITE_CONTEXT },
+    });
+    const pending = readDesignChanges(data.designChanges).pending["style:card"];
+    expect(pending?.before).toEqual(card("#111", false));
+  });
+});

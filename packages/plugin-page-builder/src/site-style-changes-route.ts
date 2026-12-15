@@ -63,7 +63,12 @@ import {
   type DesignSections,
   type StoredDesignChanges,
 } from "./site-style-drafts";
-import { configuredClassesOver } from "./site-style-record";
+import {
+  checkStoredClasses,
+  checkStoredFonts,
+  checkStoredTokens,
+  configuredClassesOver,
+} from "./site-style-record";
 import {
   DESIGN_CHANGES_WRITE_CONTEXT,
   droppedSharedStyles,
@@ -79,7 +84,7 @@ import {
 } from "./site-style-storage";
 import { textStyleReasons } from "./site-text-uses";
 import { retryOnStale } from "./stale-retry";
-import { sameStoredValue } from "./stored-json";
+import { readStoredJson, sameStoredValue } from "./stored-json";
 import { variablesAsked } from "./token-usage";
 import { sharedStyleReasons, variableReasons } from "./variables-routes";
 
@@ -213,6 +218,7 @@ function refuseNewlyUnresolved(
   }
 ): void {
   const { now: liveNow, next: liveNext, edited } = sections;
+  refuseNewSectionIssues(defaults, liveNow, liveNext);
   const unresolved = (live: DesignSections) =>
     undefinedSharedStyleVariables(defaults, {
       classes: live.classes,
@@ -227,6 +233,37 @@ function refuseNewlyUnresolved(
   refuseDroppedSiteTextUses(missing, variables);
   refuseNamedVariablesDropped(defaults, missing, variables, liveNext);
   refuseFollowedStylesDropped(defaults, [liveNow, edited], liveNext);
+}
+
+/**
+ * Refuse a publish whose live sections the Single would not store: each
+ * section judged by the Single's own checks, as a write of it is, and only
+ * what this publish brings in (two live styles left with one name by one
+ * rename published without the other, say), never an issue the live design
+ * already had.
+ */
+function refuseNewSectionIssues(
+  defaults: SiteStyleData | undefined,
+  liveNow: DesignSections,
+  liveNext: DesignSections
+): void {
+  const policy = { defaults };
+  const checks = {
+    tokens: (raw: unknown) => checkStoredTokens(readStoredJson(raw), policy),
+    fonts: (raw: unknown) => checkStoredFonts(readStoredJson(raw)),
+    classes: (raw: unknown) => checkStoredClasses(readStoredJson(raw), policy),
+  } as const;
+  const errors = (["tokens", "fonts", "classes"] as const).flatMap(section => {
+    const before = new Set(checks[section](liveNow[section]).issues);
+    return checks[section](liveNext[section])
+      .issues.filter(issue => !before.has(issue))
+      .map(message => ({ path: section, code: "INVALID_VALUE", message }));
+  });
+  if (errors.length === 0) return;
+  throw NextlyError.validation({
+    errors,
+    logContext: { reason: "design-publish-leaves-invalid-section" },
+  });
 }
 
 /**

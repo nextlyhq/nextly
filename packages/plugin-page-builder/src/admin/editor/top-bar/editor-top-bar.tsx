@@ -36,7 +36,6 @@ import {
   type PageDataCount,
 } from "../page-checks/page-read-meter";
 
-import { DesignChangesOffer } from "./design-changes-offer";
 import { EditorMoreMenu } from "./editor-more-menu";
 import { SearchButton } from "./editor-search";
 import { HistoryButtons } from "./history-buttons";
@@ -494,9 +493,6 @@ const PageBarEnd = React.memo(function PageBarEnd({
           arrow keeps the other ways to publish, which the builder's taking
           the window would otherwise leave reachable only from the
           keyboard. */}
-      {/* The page's own Publish offers the design changes waiting; a
-          header or footer edited in place publishes through its own bar. */}
-      {regionBar === undefined ? <DesignChangesOffer /> : null}
       <SaveAndPublish regionBar={regionBar} />
       {/* After them, as the entry page's own ⋯ follows its Publish: the
           form and the pin, which a page that opens here would otherwise

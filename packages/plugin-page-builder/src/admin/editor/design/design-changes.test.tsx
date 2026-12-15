@@ -136,3 +136,55 @@ describe("the editor's design changes", () => {
     ).toBeTruthy();
   });
 });
+
+describe("a discard where no editor holds the studios", () => {
+  it("reloads the screen, as on the Fonts page, so no control keeps the value put away", async () => {
+    calls.data = waiting();
+    const reload = vi.fn();
+    const real = window.location;
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...real, reload },
+    });
+    try {
+      const { result } = renderHook(() => useDesignChanges(undefined));
+      await act(() => result.current.discard(result.current.items));
+      expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: real,
+      });
+    }
+  });
+});
+
+describe("a refused discard", () => {
+  it("remounts nothing, so the refusal stays on screen", async () => {
+    calls.data = waiting();
+    const { writePluginRoute } = await import("@nextlyhq/plugin-sdk/admin");
+    vi.mocked(writePluginRoute).mockRejectedValueOnce(
+      new Error("Brand color was changed by Ben Ito")
+    );
+    const rewritten = vi.fn();
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(
+        SiteStyleHistoryContext.Provider,
+        {
+          value: {
+            record: () => () => undefined,
+            settled: new Map(),
+            rewritten,
+          },
+        },
+        children
+      );
+    const { result } = renderHook(() => useDesignChanges(undefined), {
+      wrapper,
+    });
+    await expect(
+      act(() => result.current.discard(result.current.items))
+    ).rejects.toThrow("Brand color was changed by Ben Ito");
+    expect(rewritten).not.toHaveBeenCalled();
+  });
+});

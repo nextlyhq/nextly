@@ -5,8 +5,10 @@
  * Publish offers to publish them too, naming each with its old and new value.
  *
  * Asked from the document's before-action hook, right before the page goes
- * live (`beforeGoingLive`), so every way of publishing asks it: the top bar,
- * its menu, the shortcut, a plugin's `run`. Asked only of someone who may
+ * live (`beforeGoingLive`), so every way of publishing asks it: the page
+ * editor's top bar, the entry form's Publish, their menus, the shortcut, a
+ * plugin's `run`. Drawn once per document as a companion of its blocks field
+ * (`registerFieldTypeCompanion`), whichever view is open. Asked only of someone who may
  * publish design changes, and only while some wait, read fresh once every
  * Design save still held for the author's pause is written.
  *

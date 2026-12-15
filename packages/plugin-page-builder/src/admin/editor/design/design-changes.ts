@@ -161,13 +161,18 @@ export function useDesignChanges(
           body,
         });
       } catch (error) {
-        throw shownError(error, "The design changes couldn't be discarded.");
-      } finally {
+        // Refused, nothing was put back: the list shows the site as it is
+        // now, and says why, with nothing remounted under it.
         await refetch();
-        // The studios hold their own copy of what they edit: once the read
-        // holds the values put back, they remount on it, as after an undo.
-        history?.rewritten?.();
+        throw shownError(error, "The design changes couldn't be discarded.");
       }
+      await refetch();
+      // The studios hold their own copy of what they edit: once the read
+      // holds the values put back, they remount on it, as after an undo.
+      // Where no editor holds them (the Fonts page), the screen is read
+      // afresh instead; everything on it is saved.
+      if (history?.rewritten === undefined) window.location.reload();
+      else history.rewritten();
     },
     [refetch, history]
   );
