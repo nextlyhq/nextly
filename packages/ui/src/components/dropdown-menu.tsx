@@ -105,6 +105,37 @@ import { usePortalContainer } from "../providers/portal-provider";
 import type { DropdownMenuItemProps } from "../types/dropdown-menu";
 
 /**
+ * Whether the menu around a content is modal, as {@link DropdownMenu} was
+ * asked; `undefined` under a root that is not this module's, whose
+ * modality is not known here.
+ */
+const MenuModalContext = React.createContext<boolean | undefined>(undefined);
+
+/**
+ * Give the focus back to the button that opened the menu, at once.
+ *
+ * Escape closes a menu and returns the focus to its menu button (WAI-ARIA
+ * APG, menu button pattern). Radix does that from a timer run after the
+ * menu is gone, and until it runs nothing holds the focus: a key pressed in
+ * that gap reaches the page's body, and an editor that reads "nothing
+ * focused" as "on the page" acts on it there. Moving it here, while the
+ * Escape is handled, closes the gap; Radix then sees the focus already
+ * moved out of the menu and does not move it again.
+ *
+ * Only while the focus is still in the menu, so focus a caller's own Escape
+ * handling moved elsewhere stays where it was put. The trigger is the one
+ * the content is labelled by, which is how Radix ties the two together.
+ */
+function returnFocusToTrigger(content: HTMLElement | null): void {
+  if (content === null) return;
+  const owner = content.ownerDocument;
+  if (!content.contains(owner.activeElement)) return;
+  const triggerId = content.getAttribute("aria-labelledby");
+  if (triggerId === null) return;
+  owner.getElementById(triggerId)?.focus();
+}
+
+/**
  * The menu's root: Radix's, not modal unless a caller asks.
  *
  * A menu is a list of choices, not a dialog. A modal one marks everything
@@ -120,7 +151,11 @@ import type { DropdownMenuItemProps } from "../types/dropdown-menu";
 const DropdownMenu: typeof DropdownMenuPrimitive.Root = ({
   modal = false,
   ...props
-}) => <DropdownMenuPrimitive.Root modal={modal} {...props} />;
+}) => (
+  <MenuModalContext.Provider value={modal}>
+    <DropdownMenuPrimitive.Root modal={modal} {...props} />
+  </MenuModalContext.Provider>
+);
 DropdownMenu.displayName = "DropdownMenu";
 
 /** @public */
@@ -205,6 +240,13 @@ DropdownMenuSubContent.displayName =
 type DropdownMenuContentProps = React.ComponentPropsWithoutRef<
   typeof DropdownMenuPrimitive.Content
 >;
+/** The events Radix hands a menu's "outside" handlers. */
+type FocusOutsideEvent = Parameters<
+  NonNullable<DropdownMenuContentProps["onFocusOutside"]>
+>[0];
+type PointerDownOutsideEvent = Parameters<
+  NonNullable<DropdownMenuContentProps["onPointerDownOutside"]>
+>[0];
 
 /** @public */
 const DropdownMenuContent: React.ForwardRefExoticComponent<
@@ -213,23 +255,85 @@ const DropdownMenuContent: React.ForwardRefExoticComponent<
 > = React.forwardRef<
   React.ElementRef<typeof DropdownMenuPrimitive.Content>,
   DropdownMenuContentProps
->(({ className, sideOffset = 4, ...props }, ref) => {
-  const portalContainer = usePortalContainer();
+>(
+  (
+    {
+      className,
+      sideOffset = 4,
+      onEscapeKeyDown,
+      onFocusOutside,
+      onInteractOutside,
+      ...props
+    },
+    ref
+  ) => {
+    const portalContainer = usePortalContainer();
+    const modal = React.useContext(MenuModalContext);
+    const content = React.useRef<HTMLDivElement | null>(null);
+    const setContent = React.useCallback(
+      (node: HTMLDivElement | null) => {
+        content.current = node;
+        if (typeof ref === "function") ref(node);
+        else if (ref !== null) ref.current = node;
+      },
+      [ref]
+    );
+    // The focus goes back to the trigger as the Escape is handled, not from
+    // Radix's timer after the menu is gone (`returnFocusToTrigger`). Not where
+    // the caller keeps the Escape (the menu stays open), nor where it chooses
+    // the focus on close itself (`onCloseAutoFocus`), nor in a modal menu,
+    // whose focus trap would pull the focus back in until the menu is gone;
+    // Radix's own return serves those as before.
+    const ownsCloseFocus = props.onCloseAutoFocus !== undefined;
+    // Set while the focus is handed back: the move out of the menu is the
+    // Escape's own, not the author leaving the menu, so the caller's "outside"
+    // handlers do not hear it. Radix's own still do, and so it does not move
+    // the focus a second time once the menu is gone.
+    const returning = React.useRef(false);
+    const escape = React.useCallback(
+      (event: KeyboardEvent) => {
+        onEscapeKeyDown?.(event);
+        if (event.defaultPrevented || modal !== false || ownsCloseFocus) return;
+        returning.current = true;
+        try {
+          returnFocusToTrigger(content.current);
+        } finally {
+          returning.current = false;
+        }
+      },
+      [onEscapeKeyDown, modal, ownsCloseFocus]
+    );
+    const focusOutside = React.useCallback(
+      (event: FocusOutsideEvent) => {
+        if (!returning.current) onFocusOutside?.(event);
+      },
+      [onFocusOutside]
+    );
+    const interactOutside = React.useCallback(
+      (event: FocusOutsideEvent | PointerDownOutsideEvent) => {
+        if (!returning.current) onInteractOutside?.(event);
+      },
+      [onInteractOutside]
+    );
 
-  return (
-    <DropdownMenuPrimitive.Portal container={portalContainer}>
-      <DropdownMenuPrimitive.Content
-        ref={ref}
-        sideOffset={sideOffset}
-        className={cn(
-          "z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-[8rem] overflow-y-auto overflow-x-hidden rounded-lg  border border-border bg-popover p-1 text-popover-foreground shadow-md data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 origin-[--radix-dropdown-menu-content-transform-origin]",
-          className
-        )}
-        {...props}
-      />
-    </DropdownMenuPrimitive.Portal>
-  );
-});
+    return (
+      <DropdownMenuPrimitive.Portal container={portalContainer}>
+        <DropdownMenuPrimitive.Content
+          ref={setContent}
+          onEscapeKeyDown={escape}
+          onFocusOutside={focusOutside}
+          onInteractOutside={interactOutside}
+          sideOffset={sideOffset}
+          className={cn(
+            "z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-[8rem] overflow-y-auto overflow-x-hidden rounded-lg  border border-border bg-popover p-1 text-popover-foreground shadow-md data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 origin-[--radix-dropdown-menu-content-transform-origin]",
+            className
+          )}
+          {...props}
+        />
+      </DropdownMenuPrimitive.Portal>
+    );
+  }
+);
 DropdownMenuContent.displayName = DropdownMenuPrimitive.Content.displayName;
 
 /** @public */

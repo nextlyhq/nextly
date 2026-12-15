@@ -226,9 +226,19 @@ async function enter(page: Page, passageSelector: string): Promise<Locator> {
   return text;
 }
 
+/**
+ * The key that takes the caret to the start of the words. Chromium on macOS
+ * does nothing with Meta+Home, so `ControlOrMeta+Home` left the caret where
+ * it was there: macOS's own spelling is Meta+ArrowUp, and Control+Home is
+ * the spelling everywhere else. The browser runs on the test's machine, so
+ * its platform is this process's.
+ */
+const TO_START =
+  process.platform === "darwin" ? "Meta+ArrowUp" : "Control+Home";
+
 /** Select the first two words of the caret's line: its first line here. */
 async function selectFirstWords(page: Page, characters: number) {
-  await page.keyboard.press("ControlOrMeta+Home");
+  await page.keyboard.press(TO_START);
   for (let i = 0; i < characters; i++) {
     await page.keyboard.press("Shift+ArrowRight");
   }
