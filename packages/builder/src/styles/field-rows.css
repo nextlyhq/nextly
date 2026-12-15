@@ -363,6 +363,19 @@ fieldset.nx-inspector__fields {
     var(--nx-field-end-slot);
 }
 
+/*
+ * A number with no unit suffix (a gap, an opacity, a line height) keeps room
+ * for the longest reading its box shows, a size that grows with the screen
+ * ("16 → 20 px"): the tag naming where a value comes from, beside it in the
+ * box, gives way first, and the row's label after it, never the value.
+ */
+.nx-style-inspector
+  .nx-inspector__field:not([data-side])
+  > .nx-style-inspector__numeric:not(:has(> .nx-style-inspector__unit))
+  > input:first-child {
+  min-width: calc(10ch + 1.5rem);
+}
+
 .nx-style-inspector .nx-inspector__field-end > [data-action="reset"] {
   display: inline-grid;
   place-items: center;
@@ -509,25 +522,19 @@ label[data-named-above] .nx-style-inspector__field-label-text {
 }
 
 /*
- * A colour's notes, the contrast readout and the dark-mode note, in room kept
- * for them across the whole row: a line for each note the colour can show
- * (`data-reserve`), held while it says nothing, so a note that appears after
- * a change moves nothing below it. Each note is one line, its detail in its
- * tooltip.
+ * A colour's notes, the contrast readout and the dark-mode note, under the
+ * row across its whole width, taking no room while they say nothing: an
+ * empty band kept for a note that may come read as a gap on every open. A
+ * note appearing moves only what is below its own row, and the field keeps
+ * its focus and caret. Each note is one line, its detail in its tooltip.
  */
 .nx-style-inspector .nx-inspector__field > .nx-style-inspector__colour-notes {
   grid-column: 1 / -1;
 }
 
 .nx-style-inspector__colour-notes {
-  --nx-colour-note-line: calc(var(--text-xs) * 1.5);
   display: grid;
   align-content: start;
-  min-block-size: var(--nx-colour-note-line);
-}
-
-.nx-style-inspector__colour-notes[data-reserve="2"] {
-  min-block-size: calc(2 * var(--nx-colour-note-line));
 }
 
 .nx-style-inspector__colour-notes > * {

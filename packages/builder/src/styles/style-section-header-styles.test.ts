@@ -271,6 +271,13 @@ describe("a style field's row", () => {
       ".nx-style-inspector .nx-style-inspector__field-label-text {"
     );
     expect(FLAT).not.toContain("7.5rem) minmax(min-content, 1fr)");
+    // A number with no unit keeps room for its longest reading, "16 → 20
+    // px": the in-field tag and then the label give way, never the value.
+    expect(
+      ruleBody(
+        ".nx-style-inspector .nx-inspector__field:not([data-side]) > .nx-style-inspector__numeric:not(:has(> .nx-style-inspector__unit)) > input:first-child"
+      )
+    ).toContain("min-width: calc(10ch + 1.5rem)");
     // Wrapped between words, never through one: the words keep their
     // longest word's width while the source tag beside them gives way.
     expect(

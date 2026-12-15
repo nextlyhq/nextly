@@ -51,16 +51,14 @@ function atRuleBody(prelude: string): string {
 }
 
 describe("a colour's notes", () => {
-  it("keep a line for each note before it says anything", () => {
-    expect(ruleBody(".nx-style-inspector__colour-notes")).toContain(
-      "min-block-size: var(--nx-colour-note-line)"
+  it("take no room while they say nothing: no empty band under a colour", () => {
+    expect(ruleBody(".nx-style-inspector__colour-notes")).not.toContain(
+      "min-block-size"
     );
-    expect(
-      ruleBody('.nx-style-inspector__colour-notes[data-reserve="2"]')
-    ).toContain("min-block-size: calc(2 * var(--nx-colour-note-line))");
+    expect(FLAT).not.toContain("data-reserve");
   });
 
-  it("are one line each, so the room kept is the room they take", () => {
+  it("are one line each", () => {
     const note = ruleBody(".nx-style-inspector__colour-notes > *");
     expect(note).toContain("white-space: nowrap");
     expect(note).toContain("text-overflow: ellipsis");
