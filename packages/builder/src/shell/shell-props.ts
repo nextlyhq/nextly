@@ -297,5 +297,15 @@ export interface BuilderShellProps {
    * @experimental
    */
   readOnly?: boolean;
+  /**
+   * Another way to the document where the shell is given less width than the
+   * editor needs, offered in the notice beside the exit, ahead of it: the
+   * document's own screen, which fits any width, so someone reading it on a
+   * narrow screen can go on reading. Absent, the notice offers the exit
+   * alone. Read only with `onExit`.
+   *
+   * @experimental
+   */
+  narrowAlternative?: { readonly label: string; readonly open: () => void };
   className?: string;
 }

@@ -97,7 +97,11 @@ import {
 } from "./design/site-style-history";
 import { offerableTokens } from "./design/site-style-studios";
 import { UsageHereField } from "./design/usage-here";
-import { EditorReadOnlyContext, type EditorReadOnly } from "./editor-read-only";
+import {
+  EditorReadOnlyContext,
+  readOnlyShell,
+  type EditorReadOnly,
+} from "./editor-read-only";
 import type { CardVerbs, EditorView } from "./editor-view";
 import { regionRefusal } from "./header-footer/region-card";
 import {
@@ -874,7 +878,7 @@ function EditorBody<TFieldValues extends FieldValues>({
         <VisitorUnreadableProvider value={view.visitorUnreadable}>
           <BuilderShell
             notices={notices}
-            readOnly={readOnly !== undefined}
+            {...readOnlyShell(readOnly, openAsForm)}
             onExit={shellExit(componentView, leave)}
             exitLabel={back?.label}
             // The signed-in author's own preferences, not the browser's.

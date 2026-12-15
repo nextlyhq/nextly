@@ -19,9 +19,15 @@
  * Asked through `ctx.caller.can`, the framework's own answer for a session or
  * an API key, before anything is read. The update questions are type-level
  * (`anyEntry`): an update rule limited to the entries a row filter matches
- * counts, since such an author may edit some of those documents. Nobody
- * else: not an anonymous caller, and not one who may only read those
- * documents.
+ * counts, since such an author may edit some of those documents.
+ *
+ * Someone who may only READ one of those documents is answered too, so the
+ * page editor can draw the page for them view-only, without the design
+ * changes waiting to be published: the sections they draw with, and nothing
+ * the Design panel lists. Nobody else: not an anonymous caller, and not one
+ * who may read none of those documents. Only this read answers them; the
+ * canvas's site CSS, every write, publishing and the design changes route
+ * keep their own answers.
  *
  * ## What it answers
  *
@@ -254,6 +260,22 @@ export async function mayReadSiteStyle(
   // Whoever may change the site's design may read what they change: the
   // admin's Fonts page admits on that permission and reads through here.
   if (await caller.can("update", style)) return true;
+  return mayOnBuilderDocument(ctx, store, "update");
+}
+
+/**
+ * Whether the caller may `action` ("update" or "read") any document the
+ * builder opens: the plugin's own pages and components, which need no
+ * listing, then the other collections and live Singles declaring a blocks
+ * field it opens. Each question stops at the first yes.
+ */
+async function mayOnBuilderDocument(
+  ctx: SiteStyleRouteContext,
+  store: Pick<ComponentStore, "collection">,
+  action: "update" | "read"
+): Promise<boolean> {
+  const { caller } = ctx;
+  if (caller === null) return false;
   const known = [
     ctx.self.collections[PAGES_SLUG] ?? PAGES_SLUG,
     store.collection ??
@@ -261,25 +283,40 @@ export async function mayReadSiteStyle(
       COMPONENTS_SLUG,
   ];
   const asked = new Set<string>();
-  const mayUpdate = async (slug: string): Promise<boolean> => {
+  const may = async (slug: string): Promise<boolean> => {
     if (asked.has(slug)) return false;
     asked.add(slug);
-    // A type-level question: may this caller edit this kind of document at
-    // all? Asked with `anyEntry`, so an author whose update rule limits them
-    // to the entries a row filter matches counts as one who may edit: plain
-    // `can` would answer no, having no entry to apply the filter to. The
-    // filter is neither applied nor bypassed here; only admission is decided,
-    // and every write the author makes is still judged on its entry.
-    return caller.can("update", slug, { anyEntry: true });
+    // A type-level question: may this caller act on this kind of document
+    // at all? Asked with `anyEntry`, so an author whose rule limits them to
+    // the entries a row filter matches counts: plain `can` would answer no,
+    // having no entry to apply the filter to. The filter is neither applied
+    // nor bypassed here; only admission is decided, and every write the
+    // author makes is still judged on its entry.
+    return caller.can(action, slug, { anyEntry: true });
   };
-  for (const slug of known) if (await mayUpdate(slug)) return true;
+  for (const slug of known) if (await may(slug)) return true;
   for (const { slug } of await collectionsTheBuilderOpens(ctx)) {
-    if (await mayUpdate(slug)) return true;
+    if (await may(slug)) return true;
   }
   for (const { slug } of await singlesTheBuilderOpens(ctx)) {
-    if (await mayUpdate(slug)) return true;
+    if (await may(slug)) return true;
   }
   return false;
+}
+
+/**
+ * How the editor's read of the site style answers the caller: in full, to
+ * someone who may read or change the site's design or change something the
+ * builder opens (`mayReadSiteStyle`); without the design changes waiting to
+ * be published, to someone who may only read something the builder opens,
+ * so the page editor can draw the page for them view-only; else not at all.
+ */
+export async function siteStyleReadFor(
+  ctx: SiteStyleRouteContext,
+  store: Pick<ComponentStore, "collection">
+): Promise<"full" | "drawing" | null> {
+  if (await mayReadSiteStyle(ctx, store)) return "full";
+  return (await mayOnBuilderDocument(ctx, store, "read")) ? "drawing" : null;
 }
 
 /**
@@ -292,9 +329,10 @@ export async function readSiteStyleForEditor(
   nextly: SiteStyleReader,
   store: Pick<ComponentStore, "collection">
 ): Promise<EditorSiteStyle> {
-  if (!(await mayReadSiteStyle(ctx, store))) {
+  const answer = await siteStyleReadFor(ctx, store);
+  if (answer === null) {
     throw NextlyError.forbidden({
-      logContext: { reason: "site-style-read-needs-editing-rights" },
+      logContext: { reason: "site-style-read-needs-reading-rights" },
     });
   }
   const { stored, rev, changes } = await readStoredSiteStyleVersioned({
@@ -308,10 +346,12 @@ export async function readSiteStyleForEditor(
   // them from the same read the canvas draws, so the two never disagree.
   // The version the same read gave, so the editor's saves made from this
   // answer are refused rather than written over a save made in between.
+  // Someone who may only look at a page draws with the sections and is told
+  // nothing of the changes waiting: the Design panel's list is not theirs.
   return {
     ...stored,
     ...(rev === undefined ? {} : { _rev: rev }),
-    designChanges: changes,
+    ...(answer === "full" ? { designChanges: changes } : {}),
   };
 }
 

@@ -16,6 +16,7 @@ import { PAGE_BUILDER_PLUGIN_NAME } from "./library-contract";
 import {
   mayReadSiteStyle,
   readSiteStyleForEditor,
+  siteStyleReadFor,
   type SiteStyleRouteContext,
 } from "./site-style-route";
 import { SITE_STYLE_SLUG } from "./site-style-storage";
@@ -269,12 +270,43 @@ describe("who may read the site style through the editor's route", () => {
   });
 
   it("refuses a caller who may only read what the builder edits", async () => {
+    // The question the canvas's site CSS asks, which stays an editor's.
     expect(
       await mayReadSiteStyle(
         context([`read-${PAGES_SLUG}`, `read-${COMPONENTS_SLUG}`]),
         {}
       )
     ).toBe(false);
+  });
+});
+
+describe("how the editor's read answers each caller", () => {
+  it("answers in full whoever may change something the builder opens", async () => {
+    expect(await siteStyleReadFor(context([`update-${PAGES_SLUG}`]), {})).toBe(
+      "full"
+    );
+  });
+
+  it("answers for drawing someone who may only read pages", async () => {
+    expect(await siteStyleReadFor(context([`read-${PAGES_SLUG}`]), {})).toBe(
+      "drawing"
+    );
+  });
+
+  it("answers for drawing someone who may only read another collection the builder opens", async () => {
+    const ctx = context(["read-articles"], {
+      collections: [
+        { slug: "articles", fields: [{ name: "title" }, blocks("body")] },
+      ],
+    });
+    expect(await siteStyleReadFor(ctx, {})).toBe("drawing");
+  });
+
+  it("refuses someone who may read only what the builder does not open", async () => {
+    const ctx = context(["read-notes"], {
+      collections: [{ slug: "notes", fields: [{ name: "t", type: "text" }] }],
+    });
+    expect(await siteStyleReadFor(ctx, {})).toBeNull();
   });
 });
 
@@ -377,6 +409,24 @@ describe("what the editor's route answers", () => {
       "fonts",
       "tokens",
     ]);
+  });
+
+  it("answers someone who may only read pages the sections, without the design changes waiting", async () => {
+    const answer = await readSiteStyleForEditor(
+      context([`read-${PAGES_SLUG}`]),
+      {
+        findSingle: async () => ({
+          tokens: { tokens: [] },
+          designChanges: JSON.stringify({
+            pending: { "token:brand": { had: true, by: "u1" } },
+            settled: {},
+          }),
+        }),
+      },
+      {}
+    );
+    expect(answer.tokens).toEqual({ tokens: [] });
+    expect(answer).not.toHaveProperty("designChanges");
   });
 
   it("refuses before reading anything", async () => {

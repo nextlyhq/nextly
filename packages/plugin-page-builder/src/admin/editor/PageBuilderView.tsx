@@ -172,22 +172,37 @@ function ReadOnlyPage({ control, field: declaration, name }: BoundProps) {
 }
 
 /**
- * Which surface to draw for `readOnly`, or `null` for the one commit between
- * them.
+ * What the view draws: the read-only page while a colleague's claim lasts
+ * (`"page"`), the editor that edits (`"edits"`), or the editor view-only, by
+ * why the page may only be looked at.
+ */
+type Surface = "page" | "edits" | EditorReadOnly;
+
+function surfaceOf(
+  readOnly: boolean,
+  readOnlyBecause: EditorReadOnly | undefined
+): Surface {
+  if (readOnlyBecause !== undefined) return readOnlyBecause;
+  return readOnly ? "page" : "edits";
+}
+
+/**
+ * Which surface to draw, or `null` for the one commit between two.
  *
  * Leaving the editor hands its unsaved work to the form as it unmounts, and
  * that lands AFTER anything drawn in the same commit has read the field. The
- * read-only page drawn beside it would show the page from before the author's
- * edits, under a banner saying they are still here, and its subscription to
- * the field starts too late to hear otherwise. So the editor goes first, its
- * work lands, and the page that replaces it reads the field afterwards.
+ * read-only page, or a view-only editor, drawn beside it would show the page
+ * from before the author's edits, and the read-only page's subscription to
+ * the field starts too late to hear otherwise, while an editor reads its page
+ * once, as it mounts. So the editor goes first, its work lands, and what
+ * replaces it reads the field afterwards.
  */
-function useSettledSurface(readOnly: boolean): boolean | null {
-  const [settled, setSettled] = useState(readOnly);
+function useSettledSurface(surface: Surface): Surface | null {
+  const [settled, setSettled] = useState(surface);
   useEffect(() => {
-    setSettled(readOnly);
-  }, [readOnly]);
-  return settled === readOnly ? readOnly : null;
+    setSettled(surface);
+  }, [surface]);
+  return settled === surface ? surface : null;
 }
 
 export function PageBuilderView({
@@ -219,11 +234,11 @@ export function PageBuilderView({
   const address = fieldAddress ?? name;
   const leave = useLeaveToField(exit, address);
   const back = useBackToList();
-  const waiting = waitsOut(readOnly, readOnlyBecause);
+  const wanted = surfaceOf(readOnly, readOnlyBecause);
   // The editor's history, kept while the lock is lost and the read-only page
   // is drawn in its place, for the editor that opens again once it is back.
-  const keeper = useEditorKeeper(waiting, address);
-  const surface = useSettledSurface(waiting);
+  const keeper = useEditorKeeper(wanted === "page", address);
+  const surface = useSettledSurface(wanted);
   if (
     field === undefined ||
     name === undefined ||
@@ -239,7 +254,9 @@ export function PageBuilderView({
   // unmounts it first, so its unsaved work lands in the field it came from,
   // and the next editor starts from the field now named. The address rather
   // than the form path: a row that moves keeps its address, and its editor.
-  return surface ? (
+  // And by whether it edits: an editor whose person may no longer change the
+  // page hands its work to the form and opens view-only, settled as above.
+  return surface === "page" ? (
     <ReadOnlyPage
       key={address}
       control={control}
@@ -250,7 +267,7 @@ export function PageBuilderView({
     />
   ) : (
     <BoundEditor
-      key={editorKey(address, readOnlyBecause)}
+      key={`${address}:${surface}`}
       control={control}
       exit={leave}
       back={back}
@@ -259,47 +276,21 @@ export function PageBuilderView({
       address={address}
       fieldLocation={fieldLocation}
       fieldPathIn={fieldPathIn}
-      {...editorMode(readOnlyBecause, keeper)}
+      {...editorMode(surface, keeper)}
     />
   );
 }
 
 /**
- * Whether the view is read-only only for now: a colleague's claim or a lost
- * connection, which the read-only page waits out. Read-only for as long as
- * the view is open (`readOnlyBecause`) draws the editor itself, view-only.
- */
-function waitsOut(
-  readOnly: boolean,
-  readOnlyBecause: EditorReadOnly | undefined
-): boolean {
-  return readOnly && readOnlyBecause === undefined;
-}
-
-/**
- * The editor's key: the field's address, and whether it edits. An editor
- * whose person may no longer change the page hands its work to the form and
- * opens view-only, and one whose person now may opens afresh to edit.
- */
-function editorKey(
-  address: string,
-  readOnlyBecause: EditorReadOnly | undefined
-): string {
-  return `${address}:${readOnlyBecause ?? "edits"}`;
-}
-
-/**
- * How the editor is opened: view-only for as long as the view is open, with
- * no history kept for later; else editing, with its history kept while a
- * colleague's claim draws the read-only page in its place.
+ * How the editor is opened: editing, with its history kept while a
+ * colleague's claim draws the read-only page in its place; else view-only
+ * for as long as the view is open, with no history kept for later.
  */
 function editorMode(
-  readOnlyBecause: EditorReadOnly | undefined,
+  surface: Exclude<Surface, "page">,
   keeper: EditorKeeper
 ): Pick<BoundProps, "keeper" | "readOnly"> {
-  return readOnlyBecause === undefined
-    ? { keeper }
-    : { readOnly: readOnlyBecause };
+  return surface === "edits" ? { keeper } : { readOnly: surface };
 }
 
 /**

@@ -639,11 +639,26 @@ describe("a page the person may only look at", () => {
     expect(exit).toHaveBeenCalledTimes(1);
   });
 
+  it("opens view-only from the work the editor held, once it lost the right to edit", () => {
+    // The editor's unsaved edit lands in the form as it unmounts; the
+    // view-only editor that replaces it reads the page after that, not
+    // before it.
+    const { rerender } = render(<Host />);
+    act(() => edit?.(EDITED));
+    rerender(<Host readOnly readOnlyBecause="access" />);
+
+    expect(seeded.at(-1)).toEqual(EDITED);
+    expect(shellReadOnly).toBe(true);
+  });
+
   it("draws the editor with its sides for someone who may edit", () => {
     // CONTROL: no lasting reason, no View only.
     render(<Host />);
 
-    expect(shellReadOnly).toBe(false);
+    // Not told to leave anything out: the prop is absent for an editor.
+    expect(shellReadOnly).toBeUndefined();
+    // The control's editor did draw, so the absence above is measured.
+    expect(editorChrome()).not.toBeNull();
   });
 });
 

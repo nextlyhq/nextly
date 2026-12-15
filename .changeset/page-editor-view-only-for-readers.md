@@ -31,4 +31,6 @@
 
 Someone whose role may read a page but not update it now opens it in the page editor, as everyone else does, rather than in the form. The editor is marked "View only" in its top bar, with the reason on hover, and both Page and Details work. It has no left bar, inspector, undo, search, checks or canvas controls that edit, and it takes no lock. Save and Publish follow the role, as on the form, and the server refuses a reader's change as before.
 
+An access change, so the page can be drawn: the page editor's read of the site style (`GET` on the Page Builder's `/site/style` route) now also answers someone who may read, but not change, a page or another document the Page Builder opens. They get the sections the canvas draws with, without the list of design changes waiting to be published. Writes to the site style, publishing design changes, the design changes route and the canvas's site CSS read are unchanged.
+
 For plugin authors, two experimental additions: a document view may declare `opensForReaders: true` so readers open it rather than the form, and `DocumentViewProps.readOnlyBecause` (`"access"` or `"removed-from-code"`) tells a view that it stays read-only for as long as it is open. The editor shell takes an experimental `readOnly` prop that leaves out its side panels.

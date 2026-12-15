@@ -13,6 +13,8 @@
  *
  * @module admin/editor/editor-read-only
  */
+import { MESSAGE_WORDS } from "@nextlyhq/builder";
+import type { BuilderShellProps } from "@nextlyhq/builder/shell";
 import type { DocumentViewProps } from "@nextlyhq/plugin-sdk/admin";
 import { createContext, type Context } from "react";
 
@@ -25,3 +27,24 @@ export type EditorReadOnly = NonNullable<DocumentViewProps["readOnlyBecause"]>;
  */
 export const EditorReadOnlyContext: Context<EditorReadOnly | undefined> =
   createContext<EditorReadOnly | undefined>(undefined);
+
+/**
+ * What the shell is told of a page that may only be looked at: to leave out
+ * its sides, and, where the window is too narrow for the editor, to offer
+ * the page's own form, which fits any width and draws it read-only too, ahead
+ * of the way back. Nothing for an editor that edits.
+ */
+export function readOnlyShell(
+  readOnly: EditorReadOnly | undefined,
+  openForm: () => void
+): Pick<BuilderShellProps, "readOnly" | "narrowAlternative"> {
+  return readOnly === undefined
+    ? {}
+    : {
+        readOnly: true,
+        narrowAlternative: {
+          label: MESSAGE_WORDS.openInContentEditor,
+          open: openForm,
+        },
+      };
+}
