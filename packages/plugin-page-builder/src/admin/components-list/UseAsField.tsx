@@ -89,9 +89,9 @@ export function UseAsField<TFieldValues extends FieldValues = FieldValues>({
 }: UseAsFieldProps<TFieldValues>): JSX.Element {
   const { field, fieldState } = useController({ name, control });
   // `null` outside an entry form's provider, as in a form of the plugin's own.
-  const form = useFormContext<TFieldValues>() as ReturnType<
-    typeof useFormContext<TFieldValues>
-  > | null;
+  const form = useFormContext<TFieldValues>() as
+    | ReturnType<typeof useFormContext<TFieldValues>>
+    | null;
   // Once, as the form opens: the value the address asks a new component to
   // start with, made the form's starting value, so nothing reads as unsaved
   // before the author has changed anything.
