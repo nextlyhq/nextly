@@ -40,12 +40,11 @@ import { navigateWithin } from "../plain-click";
 import { checkedWords } from "./checked-words";
 import {
   checkedNow,
-  disconnectRequestOf,
-  disconnectRow,
   editorAddressOf,
   pickAddressOf,
   useBindingsToFix,
 } from "./client";
+import { disconnectRequestOf, disconnectRow } from "./disconnect";
 import {
   useDisconnectedRows,
   type DisconnectedRows,
