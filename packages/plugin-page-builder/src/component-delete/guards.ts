@@ -4,14 +4,17 @@
  *
  * ## A component's own delete goes through Delete component, or not at all
  *
- * Delete component fences the component, turns every copy into plain blocks,
- * checks under the fence that none is left, and only then deletes it. Any
- * other delete would skip all of that and leave every copy pointing at
- * nothing, so a `beforeDelete` hook refuses it unless:
+ * Delete component fences the component, checks under the fence that
+ * nothing uses it, and only then deletes it. Any other delete would skip
+ * that check, so a `beforeDelete` hook refuses it unless:
  *
  * - its hook context carries a run id (set by the server-side caller of the
  *   Direct API, never read from a request body), and
  * - that id is the component's open `delete` run, at its `deleting` step.
+ *
+ * The refusal of a component in use names where it is used, read as the
+ * unpublish refusal reads it below, so a delete through the API says what to
+ * change; any other points at Delete component.
  *
  * Registered after the Layout guard, so a component a Layout uses is refused
  * with the Layout named first: changing the Layout is what the author must do
@@ -55,6 +58,7 @@ import { unpublishes } from "../unpublish-write";
 import { namedDocuments, type NamingDeps } from "./hosts";
 import { COMPONENT_DELETE_CONTEXT_KEY } from "./job";
 import {
+  deleteRefusal,
   DELETE_THROUGH_THE_ACTION,
   NOT_IN_A_BATCH,
   unpublishRefusal,
@@ -211,14 +215,60 @@ async function hasLifecycle(
   }
 }
 
-/** Let through only the delete's own write, at its delete step. */
+/**
+ * Let through only the delete's own write, at its delete step. Any other is
+ * refused: naming where the component is used, where it is.
+ */
 async function admitDelete(
   args: ComponentGuardArgs,
   hook: GuardHookContext
 ): Promise<void> {
   if (hook.executor !== undefined) throw refusal(NOT_IN_A_BATCH, "batch");
   if (await isTheDeleteStep(args, hook)) return;
+  const id = idIn(hook.data) ?? idIn(hook.originalData);
+  const found = id === null ? null : await usesOf(args, hook, id);
+  if (found?.kind === "used") {
+    throw refusal(deleteRefusal(found), "delete-used");
+  }
   throw refusal(DELETE_THROUGH_THE_ACTION, "not-the-delete-action");
+}
+
+/** Where a component is used, as a refusal names it. */
+interface Uses {
+  readonly titles: string[];
+  readonly others: number;
+  /** Whether the documents found are all there are. */
+  readonly whole: boolean;
+}
+
+/**
+ * The documents using a component, named for the person the hook runs as:
+ * the usage index first, a hint, then, where it names none, every document
+ * read as stored, within a budget.
+ */
+async function usesOf(
+  args: ComponentGuardArgs,
+  hook: GuardHookContext,
+  id: string
+): Promise<
+  ({ readonly kind: "used" } & Uses) | { readonly kind: "unused" | "unsure" }
+> {
+  const indexed = await indexedHosts(args.hostsOf?.(), id);
+  if (indexed.keys.length > 0) {
+    return {
+      kind: "used",
+      ...(await namesFor(hook, indexed.keys)),
+      whole: indexed.whole,
+    };
+  }
+  const confirmed = await args.confirmUnused(id);
+  if (confirmed.kind !== "used") return confirmed;
+  // "At least N" where the walk stopped early.
+  return {
+    kind: "used",
+    ...(await namesFor(hook, confirmed.keys)),
+    whole: confirmed.complete,
+  };
 }
 
 /**
@@ -255,15 +305,10 @@ async function refuseUnpublishWhileUsed(
   }
   const id = idIn(hook.originalData) ?? idIn(hook.data);
   if (id === null) return;
-  const indexed = await indexedHosts(args.hostsOf?.(), id);
-  if (indexed.keys.length > 0) {
-    throw await usedRefusal(hook, indexed.keys, indexed.whole);
-  }
-  const confirmed = await args.confirmUnused(id);
-  if (confirmed.kind === "unused") return;
-  if (confirmed.kind === "used") {
-    // "At least N" where the walk stopped early.
-    throw await usedRefusal(hook, confirmed.keys, confirmed.complete);
+  const found = await usesOf(args, hook, id);
+  if (found.kind === "unused") return;
+  if (found.kind === "used") {
+    throw refusal(unpublishRefusal(found), "unpublish-used");
   }
   throw refusal(
     unpublishRefusal({ titles: [], others: 0, whole: false }),
@@ -293,23 +338,6 @@ async function indexedHosts(
     ),
   ];
   return { keys, whole: whole && found.complete };
-}
-
-/** The refusal naming the documents that place it. */
-async function usedRefusal(
-  hook: GuardHookContext,
-  keys: readonly string[],
-  whole: boolean
-): Promise<NextlyError> {
-  const named = await namesFor(hook, keys);
-  return refusal(
-    unpublishRefusal({
-      titles: named.titles,
-      others: named.others,
-      whole,
-    }),
-    "unpublish-used"
-  );
 }
 
 /**
