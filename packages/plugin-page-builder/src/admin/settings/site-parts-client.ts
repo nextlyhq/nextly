@@ -64,14 +64,6 @@ export function choiceOf(value: string): SitePartChoice {
     : { kind: "component", id: value.slice(COMPONENT_PREFIX.length) };
 }
 
-/** Whether two choices say the same thing. */
-export function sameChoice(
-  a: SitePartChoice | null,
-  b: SitePartChoice | null
-): boolean {
-  return choiceValue(a) === choiceValue(b);
-}
-
 /** The select's value for None, which no component id can take. */
 const NONE_VALUE = "none";
 /** Every component's value starts with this, so none reads as None. */

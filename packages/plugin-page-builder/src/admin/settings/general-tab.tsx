@@ -26,11 +26,12 @@ import {
 } from "@nextlyhq/ui";
 import { useEffect, useId, useState, type JSX } from "react";
 
-import type {
-  SitePartChoice,
-  SitePartOption,
-  SitePartsRead,
-  SitePartsRequest,
+import {
+  sameSitePartChoice,
+  type SitePartChoice,
+  type SitePartOption,
+  type SitePartsRead,
+  type SitePartsRequest,
 } from "../../library-contract";
 import { HomepageSetting } from "../editor/site-settings/settings-homepage";
 import {
@@ -51,7 +52,6 @@ import {
 import {
   choiceOf,
   choiceValue,
-  sameChoice,
   saveSiteParts,
   useSiteParts,
   type SitePartsQuery,
@@ -90,7 +90,10 @@ function changesOf(
   }
   for (const part of PARTS) {
     const chosen = draft[part];
-    if (chosen !== undefined && !sameChoice(chosen, saved?.[part] ?? null)) {
+    if (
+      chosen !== undefined &&
+      !sameSitePartChoice(chosen, saved?.[part] ?? null)
+    ) {
       changes[part] = chosen;
     }
   }

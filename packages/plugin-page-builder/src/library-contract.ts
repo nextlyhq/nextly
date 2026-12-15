@@ -866,6 +866,22 @@ export type SitePartChoice =
   | { readonly kind: "component"; readonly id: string }
   | { readonly kind: "none" };
 
+/**
+ * Whether two choices for a part say the same thing: both unset, both None,
+ * or the same component. The one comparison General's draft and the route's
+ * rollback both decide by.
+ *
+ * @experimental
+ */
+export function sameSitePartChoice(
+  a: SitePartChoice | null,
+  b: SitePartChoice | null
+): boolean {
+  if (a === null || b === null) return a === b;
+  if (a.kind === "none" || b.kind === "none") return a.kind === b.kind;
+  return a.id === b.id;
+}
+
 /** A component the General tab offers for a part. @experimental */
 export interface SitePartOption {
   readonly id: string;

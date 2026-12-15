@@ -45,6 +45,7 @@ import { COMPONENTS_SLUG } from "../collections/components";
 import { LAYOUTS_SLUG } from "../collections/layouts";
 import {
   SITE_PARTS_ROUTE_PATH,
+  sameSitePartChoice,
   type SitePartChoice,
   type SitePartOption,
   type SitePartsRead,
@@ -310,16 +311,6 @@ function requirePublished(
   }
 }
 
-/** Whether two choices say the same thing. */
-function sameChoice(
-  a: SitePartChoice | null,
-  b: SitePartChoice | null
-): boolean {
-  if (a === null || b === null) return a === b;
-  if (a.kind === "none" || b.kind === "none") return a.kind === b.kind;
-  return a.id === b.id;
-}
-
 /** The ids of the components a save names. */
 function namedIds(body: SitePartsBodyValue): string[] {
   return namedParts(body).flatMap(part => {
@@ -391,7 +382,7 @@ async function restoreIfUnpublished(
   // Each part on its own: a part another save has changed since is that
   // save's, and one still holding this save's choice goes back.
   const ours = namedParts(body).filter(part =>
-    sameChoice(storedChoice(latest, part), body[part] ?? null)
+    sameSitePartChoice(storedChoice(latest, part), body[part] ?? null)
   );
   const restored =
     ours.length > 0 && (await putBack(nextly, slugs, latest, before, ours));
