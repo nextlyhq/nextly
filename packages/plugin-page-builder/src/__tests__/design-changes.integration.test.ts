@@ -55,7 +55,7 @@ const brand = (light: string) => ({
 /** The custom property the brand color is written under on every page. */
 const BRAND = "--site-brand";
 
-/** A color an import adds, and the text style of the file that names it. */
+/** A color and a text style an import adds. */
 const ACCENT = {
   id: "accent",
   name: "color.accent",
@@ -69,9 +69,7 @@ const LEAD = {
   label: "Lead",
   orderIndex: 0,
   role: "text",
-  styles: {
-    base: { base: { fontSize: "2.731rem", color: { $token: "accent" } } },
-  },
+  styles: { base: { base: { fontSize: "2.731rem" } } },
 };
 const IMPORTED = { tokens: [brand("#1d4ed8"), ACCENT] };
 
