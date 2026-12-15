@@ -11,7 +11,7 @@
  * @module components/features/translations/review/FieldSourceReview
  */
 
-import { useId, useState, type JSX } from "react";
+import { useEffect, useId, useRef, useState, type JSX } from "react";
 import { get, useFormContext, useFormState, useWatch } from "react-hook-form";
 
 import { ChevronDown, ChevronRight } from "@admin/components/icons";
@@ -21,19 +21,34 @@ import type { TranslatedDocument } from "@admin/lib/navigation/translation-addre
 import type { SourceChange } from "@admin/services/sourceReviewApi";
 
 import { fieldText } from "./field-text";
-import { OutOfDateReview, type ReviewLanguage } from "./OutOfDateReview";
+import {
+  OutOfDateReview,
+  type OutOfDateReviewProps,
+  type ReviewLanguage,
+} from "./OutOfDateReview";
 import { useSourceReview, type SourceReview } from "./useSourceReview";
 
 export interface FieldSourceReviewProps {
   document: TranslatedDocument;
   /** The field, by its name in the form and by its label, and its kind. */
   field: { name: string; label: string; field?: { type: string } };
+  /**
+   * The path the text's record is kept by, where it isn't the field's name: a
+   * text inside a container is reviewed by it (`slides#<row id>.caption`).
+   */
+  recordPath?: string;
   /** The language being written. */
   target: ReviewLanguage;
   /** Any of the site's languages, or one no longer among them by its code. */
   languageOf: (code: string) => ReviewLanguage;
-  /** Where the translation came from, as recorded. */
+  /**
+   * Where the translation came from, as the page has it recorded. The review's
+   * own read names the record of the text it shows, a held draft's among them,
+   * and is said in its place where it names one.
+   */
   origin: string | undefined;
+  /** Whether a suggestion is held for the field; absent where it isn't known. */
+  suggested?: boolean;
   /** Whether the reader may only look at this field. */
   readOnly: boolean;
   /** The page is storing the language: nothing else is. */
@@ -58,6 +73,19 @@ function nothingToCompare(change: SourceChange): string | undefined {
     return `This was translated from a language the site no longer has (${change.sourceLocale}).`;
   }
   return undefined;
+}
+
+/**
+ * Where the translation shown came from: the read's, of the text it shows;
+ * the page's only where an older server names none. `null` is a text with no
+ * record.
+ */
+function originShown(
+  change: SourceChange,
+  onPage: string | undefined
+): string | undefined {
+  if (change.origin === undefined) return onPage;
+  return change.origin ?? undefined;
 }
 
 /** What the review says while there is nothing to compare yet. */
@@ -86,6 +114,36 @@ function ReviewState({ review }: { review: SourceReview }): JSX.Element {
   );
 }
 
+/**
+ * Whether the translation shown has moved since the read landed: the read
+ * fingerprints the translation as it stood when it landed, so where the
+ * form's stored value moves under an open review (another editor's save
+ * reaching the page), keeping waits for a read that names what is shown now.
+ * A person's own typing moves the value, not the stored one.
+ */
+function useMovedSinceRead(review: SourceReview, stored: unknown): boolean {
+  const readAt = useRef<{ at: unknown; landedAt: number } | undefined>(
+    undefined
+  );
+  const [moved, setMoved] = useState(false);
+  useEffect(() => {
+    if (review.change === undefined) return;
+    if (readAt.current?.landedAt !== review.landedAt) {
+      // A read landed: it names the stored value as it stands now.
+      readAt.current = { at: stored, landedAt: review.landedAt };
+      setMoved(false);
+      return;
+    }
+    if (readAt.current.at !== stored) {
+      // What is shown moved since the read: re-read, so keeping names it.
+      readAt.current = { ...readAt.current, at: stored };
+      setMoved(true);
+      review.retry();
+    }
+  }, [review, stored]);
+  return moved;
+}
+
 /** The versions side by side, with what can be done about them. */
 function Comparison({
   change,
@@ -106,31 +164,50 @@ function Comparison({
   // Stored, whatever is being typed over it: read through the field's path,
   // as the form keeps a container's values nested.
   const stored: unknown = get(formState.defaultValues, name);
+  const moved = useMovedSinceRead(review, stored);
   return (
     <>
       <OutOfDateReview
         fieldLabel={label}
-        source={{
-          language: shown.languageOf(change.sourceLocale),
-          before: change.available ? fieldText(change.before, type) : null,
-          after: fieldText(change.after, type),
-        }}
+        source={sourceSides(change, type, shown)}
         translation={{
           language: shown.target,
           text: fieldText(changed ? stored : value, type),
-          origin: shown.origin,
+          origin: originShown(change, shown.origin),
         }}
         onKeepCurrent={review.keep}
         onEdit={shown.focusField}
         readOnly={shown.readOnly || changed}
-        busy={review.isKeeping || shown.isSaving}
+        busy={review.isKeeping || shown.isSaving || moved}
+        {...(shown.suggested === undefined
+          ? {}
+          : { suggested: shown.suggested })}
       />
-      {changed && !shown.readOnly ? (
-        <p className="mt-3 text-xs text-muted-foreground">
-          You&apos;ve changed this translation. Saving it marks it up to date.
-        </p>
-      ) : null}
+      <ChangedNote show={changed && !shown.readOnly} />
     </>
+  );
+}
+
+/** The source as it was and as it is now, in its language's words. */
+function sourceSides(
+  change: SourceChange & { sourceLocale: string },
+  type: string | undefined,
+  shown: FieldSourceReviewProps
+): OutOfDateReviewProps["source"] {
+  return {
+    language: shown.languageOf(change.sourceLocale),
+    before: change.available ? fieldText(change.before, type) : null,
+    after: fieldText(change.after, type),
+  };
+}
+
+/** What saving does, said to a person whose translation the panel holds back. */
+function ChangedNote({ show }: { show: boolean }): JSX.Element | null {
+  if (!show) return null;
+  return (
+    <p className="mt-3 text-xs text-muted-foreground">
+      You&apos;ve changed this translation. Saving it marks it up to date.
+    </p>
   );
 }
 
@@ -141,7 +218,7 @@ export function FieldSourceReview(props: FieldSourceReviewProps): JSX.Element {
   const review = useSourceReview({
     document,
     locale: target.code,
-    field: field.name,
+    field: props.recordPath ?? field.name,
     fieldLabel: field.label,
     open,
     onKept: async () => {

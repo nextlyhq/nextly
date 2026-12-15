@@ -17,6 +17,8 @@ import type { JSX } from "react";
 import { Loader2, Search, X } from "@admin/components/icons";
 import { cn } from "@admin/lib/utils";
 
+import { relatedEntryLabel } from "../../entry-title";
+
 import {
   useRelationshipSearch,
   type SearchResultItem,
@@ -79,7 +81,9 @@ export interface RelationshipSearchProps {
  * Extracts a display label from a search result item.
  */
 function getItemLabel(item: SearchResultItem): string {
-  return item.title || item.name || item.label || item.email || item.id;
+  // By the one rule every relationship surface reads: "Untitled" for an entry
+  // saved before it was titled, never its generated address.
+  return relatedEntryLabel(item) ?? item.id;
 }
 
 /** How many already-added matches the empty message names before counting. */

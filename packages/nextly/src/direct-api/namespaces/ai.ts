@@ -18,7 +18,10 @@
  */
 import { z } from "zod";
 
-import type { AuthenticatedScope } from "../../auth/authenticated-scope";
+import {
+  type AuthenticatedScope,
+  scopeKeyId,
+} from "../../auth/authenticated-scope";
 import type { AuthContext } from "../../auth/middleware";
 import type {
   AIAgent,
@@ -42,6 +45,7 @@ import type { DirectAPIConfig, UserContext } from "../types/shared";
 import type { NextlyContext } from "./context";
 import {
   checkedCaller,
+  checkedScope,
   mergeConfig,
   ownCallerOption,
   suppliedByCall,
@@ -108,9 +112,11 @@ export interface AICallerArgs {
   /**
    * The API key a run, a stream or an embedding is made for, by its id,
    * where `actor` is that key's scope. Required with a key scope, and refused
-   * without one: the key is confirmed to stand and to match the scope before
-   * anything is sent to a model, and asked about again by this id before
-   * each of a run's reads and model calls.
+   * without one: it must be the key authentication made the scope from, and
+   * the key is confirmed to stand and to match the scope before anything is
+   * sent to a model, and asked about again by this id before each of a run's
+   * reads and model calls. A scope built by hand names no key, so it is
+   * refused with any key id.
    */
   apiKeyId?: string;
 }
@@ -154,8 +160,8 @@ export interface AINamespace {
 }
 
 export function createAINamespace(ctx: NextlyContext): AINamespace {
-  /** The checked caller, or null for a call that asked to be trusted. */
-  function callerOf(args: AICallerArgs = {}): AICaller {
+  /** Who the call names, as the seam reads every namespace's call. */
+  function accessOf(args: AICallerArgs = {}): DirectAPIConfig {
     // `user` and `actor` passed on only when the call names them, so the
     // seam reads them as every namespace's are: a call naming a user and no
     // key is that person, and one naming neither keeps the instance's.
@@ -164,6 +170,12 @@ export function createAINamespace(ctx: NextlyContext): AINamespace {
     };
     if ("user" in args) access.user = args.user;
     if ("actor" in args) access.actor = args.actor;
+    return access;
+  }
+
+  /** The checked caller, or null for a call that asked to be trusted. */
+  function callerOf(args: AICallerArgs = {}): AICaller {
+    const access = accessOf(args);
     const caller = checkedCaller(ctx.defaultConfig, access);
     if (caller === null) return null;
     // The person the call is checked as, merged from the instance's and the
@@ -175,18 +187,22 @@ export function createAINamespace(ctx: NextlyContext): AINamespace {
   /**
    * The caller a call that sends to a model (a run, a stream, an embedding)
    * is made as. A key scope's caller names its key by `apiKeyId`, read as the
-   * call's own option and checked as outside input, and the key is confirmed
-   * before anything is asked: active, made by the person the call names,
-   * with the roles and grants of the scope given, so nothing reaches a model
-   * on a scope no key stands behind. The caller then carries the key's id,
-   * which every read and `recheckCaller` of a run asks about again. A key id
-   * with no key scope is a call that contradicts itself, and is refused
-   * rather than ignored.
+   * call's own option and checked as outside input. The key named must be the
+   * one authentication made the scope from: two keys of one person with one
+   * role carry the same grants, so without it a scope could name a key alike
+   * and run on after its own key is revoked. The key is then confirmed before
+   * anything is asked: active, made by the person the call names, with the
+   * roles and grants of the scope given, so nothing reaches a model on a
+   * scope no key stands behind. The caller then carries the key's id, which
+   * every read and `recheckCaller` of a run asks about again. A key id with
+   * no key scope is a call that contradicts itself, and is refused rather
+   * than ignored.
    *
    * @throws NextlyError (`VALIDATION_ERROR`) for a key id that isn't one
    *   (`API_KEY_ID_INVALID`), a key scope that names no key
    *   (`API_KEY_ID_REQUIRED`), or a key id with no key scope
-   *   (`API_KEY_ID_WITHOUT_KEY`).
+   *   (`API_KEY_ID_WITHOUT_KEY`); (`AUTH_REQUIRED`) for a key id that isn't
+   *   the key the scope was made from, or a scope built by hand.
    */
   async function modelCallerOf(args: AICallerArgs): Promise<AICaller> {
     const named = ownCallerOption(args, "apiKeyId");
@@ -213,6 +229,23 @@ export function createAINamespace(ctx: NextlyContext): AINamespace {
         "API_KEY_ID_WITHOUT_KEY",
         "apiKeyId names an API key, so the call's actor must be that key's scope."
       );
+    }
+    // Asked before the key's standing, and without a lookup: the scope says
+    // which key it came from. Refused as a key that no longer stands is,
+    // telling the caller nothing of either key; the cause is for the record.
+    const madeFrom = scopeKeyId(
+      checkedScope(ctx.defaultConfig, accessOf(args))
+    );
+    if (madeFrom !== parsed.data) {
+      throw NextlyError.authRequired({
+        logContext: {
+          reason: "ai-key-scope-not-from-named-key",
+          cause: "key-mismatch",
+          userId: caller.userId,
+          apiKeyId: parsed.data,
+          ...(madeFrom === undefined ? {} : { scopeKeyId: madeFrom }),
+        },
+      });
     }
     const keyed = { ...caller, apiKeyId: parsed.data };
     await aiService().confirmCaller(keyed);
