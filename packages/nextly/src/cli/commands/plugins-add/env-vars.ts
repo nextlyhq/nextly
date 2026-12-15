@@ -22,7 +22,6 @@ import { join } from "node:path";
 
 import { parse } from "dotenv";
 
-import { NextlyError } from "../../../errors/nextly-error";
 import type { PluginPackageDeclaration } from "../../../plugins/declaration/format";
 
 import { outsideProject } from "./project-files";
@@ -149,11 +148,16 @@ function appended(text: string, lines: readonly string[]): string {
   return `${ended}\n${lines.join("\n")}\n`;
 }
 
-/** What adding the variables did: each name added, and the files it wrote. */
+/**
+ * What adding the variables did: each name added, each kept as set, the
+ * files it wrote, and, where an env file can't be written, the names left to
+ * the person and why.
+ */
 export interface EnvVarsAdded {
   added: string[];
   kept: string[];
   files: string[];
+  left: { names: string[]; reason: string } | null;
 }
 
 /**
@@ -161,7 +165,8 @@ export interface EnvVarsAdded {
  * `.env.example`, after a line naming the plugin, leaving every line already
  * there as it is. A variable `.env` or `.env.local` gives a value is kept; a
  * name a file writes already, with or without a value, is not written to
- * that file again. Refuses where an env file leads outside the project.
+ * that file again. Where an env file leads outside the project, nothing is
+ * written, and the names are left to the person, as the plan says.
  */
 export async function addEnvVars(
   cwd: string,
@@ -169,22 +174,29 @@ export async function addEnvVars(
   declared: readonly DeclaredEnvVar[]
 ): Promise<EnvVarsAdded> {
   const planned = await plannedEnvVars(cwd, declared);
-  const blocked = planned.find(variable => variable.change === "by-hand");
-  if (blocked !== undefined) {
-    throw NextlyError.conflict({
-      reason: "state",
-      message: `${blocked.reason ?? "An env file can't be written"}.`,
-    });
+  const kept = planned
+    .filter(variable => variable.change === "set")
+    .map(variable => variable.name);
+  const blocked = planned.filter(variable => variable.change === "by-hand");
+  if (blocked.length > 0) {
+    return {
+      added: [],
+      kept,
+      files: [],
+      left: {
+        names: blocked.map(variable => variable.name),
+        reason: blocked[0]?.reason ?? "an env file can't be written",
+      },
+    };
   }
   const toAdd = declared.filter(variable =>
     planned.some(each => each.name === variable.name && each.change === "add")
   );
   const result: EnvVarsAdded = {
     added: toAdd.map(variable => variable.name),
-    kept: planned
-      .filter(variable => variable.change === "set")
-      .map(variable => variable.name),
+    kept,
     files: [],
+    left: null,
   };
   if (toAdd.length === 0) return result;
   for (const file of [await localEnvFile(cwd), EXAMPLE_ENV_FILE]) {

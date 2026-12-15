@@ -75,6 +75,7 @@ describe("adding a plugin's env vars", () => {
       added: ["SEO_TITLE_SUFFIX", "SEO_REPORT_EMAIL"],
       kept: ["NEXT_PUBLIC_SITE_URL"],
       files: [".env", ".env.example"],
+      left: null,
     });
     const added = [
       "# Added by nextly plugins add @acme/seo",
@@ -139,7 +140,12 @@ describe("adding a plugin's env vars", () => {
   it("does not write a name a file holds already without a value", async () => {
     const cwd = project({ ".env": "B_EMPTY=\n", ".env.example": "B_EMPTY=\n" });
     const result = await addEnvVars(cwd, "@acme/x", [variable("B_EMPTY")]);
-    expect(result).toEqual({ added: ["B_EMPTY"], kept: [], files: [] });
+    expect(result).toEqual({
+      added: ["B_EMPTY"],
+      kept: [],
+      files: [],
+      left: null,
+    });
     expect(read(cwd, ".env")).toBe("B_EMPTY=\n");
     expect(read(cwd, ".env.example")).toBe("B_EMPTY=\n");
   });
@@ -166,9 +172,16 @@ describe("adding a plugin's env vars", () => {
         change: "by-hand",
         reason: expect.stringContaining("leads outside the project"),
       });
-      await expect(
-        addEnvVars(cwd, "@acme/x", [variable("D_VAR")])
-      ).rejects.toThrow(/leads outside the project/);
+      // Nothing is written, and the rest of the run goes on.
+      expect(await addEnvVars(cwd, "@acme/x", [variable("D_VAR")])).toEqual({
+        added: [],
+        kept: [],
+        files: [],
+        left: {
+          names: ["D_VAR"],
+          reason: expect.stringContaining("leads outside the project"),
+        },
+      });
       expect(read(outside, "shared.env")).toBe("SHARED=1\n");
     }
   );

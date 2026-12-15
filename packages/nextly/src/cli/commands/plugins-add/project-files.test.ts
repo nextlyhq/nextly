@@ -258,6 +258,16 @@ describe("nothing is written outside the project", () => {
     }
   );
 
+  it("keeps the record in the project when the config is named outside it", () => {
+    const cwd = folder();
+    expect(pluginRecordFile(cwd, join(cwd, "config/nextly.config.ts"))).toBe(
+      join(cwd, "config/nextly.plugins.json")
+    );
+    expect(pluginRecordFile(cwd, join(cwd, "../shared/nextly.config.ts"))).toBe(
+      join(cwd, "nextly.plugins.json")
+    );
+  });
+
   it("takes a path inside it as inside", async () => {
     expect(await outsideProject(folder(), "app/new/route.ts")).toBe(false);
   });

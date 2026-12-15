@@ -285,15 +285,17 @@ const RECORD = z.looseObject({
 /** The record's shape: each plugin's added files, by package. */
 type PluginRecord = z.infer<typeof RECORD>;
 
-/** The record file of a project, beside its config, or at its root where it has none. */
+/** The record file of a project, beside its config, or at its root where it has none or it is outside. */
 export function pluginRecordFile(
   cwd: string,
   configFile: string | undefined
 ): string {
-  return join(
-    configFile === undefined ? resolve(cwd) : dirname(configFile),
-    PLUGIN_RECORD_FILE
-  );
+  const project = resolve(cwd);
+  // A config named outside the project (`--config ../x`) keeps no record
+  // beside it: nothing is written outside the project folder.
+  const beside =
+    configFile === undefined ? project : dirname(resolve(configFile));
+  return join(within(project, beside) ? beside : project, PLUGIN_RECORD_FILE);
 }
 
 /** The record as the file holds it, or a new one where there is none. */

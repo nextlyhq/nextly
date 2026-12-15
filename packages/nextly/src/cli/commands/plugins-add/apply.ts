@@ -426,8 +426,17 @@ export async function runEnvStep(
   if (declared === undefined || declared.length === 0) {
     return { outcome: "skipped", detail: "it reads no env vars" };
   }
-  const { added, kept, files } = await addEnvVars(cwd, packageName, declared);
+  const { added, kept, files, left } = await addEnvVars(
+    cwd,
+    packageName,
+    declared
+  );
   const parts = [
+    ...(left === null
+      ? []
+      : [
+          `left to you, as the plan says: ${allOf(left.names)} (${left.reason})`,
+        ]),
     ...(added.length > 0 && files.length > 0
       ? [`added ${allOf(added)} to ${allOf(files)}, to fill in`]
       : []),
