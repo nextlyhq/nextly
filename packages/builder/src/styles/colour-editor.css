@@ -80,7 +80,8 @@
   color: var(--nx-danger-text);
 }
 
-/* The add editor: its title, then its fields and its actions. */
+/* An add form: its title, its fields, then Cancel and its "Add …", with "Add
+   another" on a line of its own, since the three don't fit one. */
 .nx-colour-add__title {
   font-size: var(--text-sm);
   font-weight: 600;
@@ -88,10 +89,30 @@
 
 .nx-colour-add__actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 0.5rem;
   padding-top: 0.5rem;
   border-top: 1px solid var(--nx-border);
+}
+
+.nx-colour-add__another {
+  flex: 1 0 100%;
+  text-align: end;
+}
+
+/* Under the form, what "Add another" last added. Always there, so it is
+   read out as it changes. */
+.nx-colour-add__said {
+  margin: 0;
+  color: var(--nx-muted-foreground);
+  font-size: var(--text-xs);
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+
+.nx-colour-add__said:not(:empty) {
+  padding-top: 0.5rem;
 }
 
 /* A colour field with something drawn inside its box at the right end, as

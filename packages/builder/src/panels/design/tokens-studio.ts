@@ -1338,7 +1338,13 @@ export function addVariable(
 export function labelNewVariable(
   tokens: SiteTokenSet,
   at: number,
-  label: string
+  label: string,
+  /**
+   * What the code name is made from, where that isn't the label: a variable
+   * named from its kind and value says its kind in its prefix already, so
+   * "Radius 12 px" makes `radius.12-px`.
+   */
+  codeWords: string = label
 ): SiteTokenSet {
   const token = tokens.tokens[at];
   if (token === undefined || token.id !== undefined) {
@@ -1346,7 +1352,7 @@ export function labelNewVariable(
   }
   const relabelled = relabelToken(tokens, at, label);
   // The engine's one code-name rule, which an imported name follows too.
-  const slug = codeNameOf(label);
+  const slug = codeNameOf(codeWords);
   if (slug === "") return relabelled;
   const dot = token.name.indexOf(".");
   const prefix = dot === -1 ? token.name : token.name.slice(0, dot);

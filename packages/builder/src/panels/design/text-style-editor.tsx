@@ -109,6 +109,8 @@ export interface TextStyleEditorProps {
   readonly id: string;
   /** The style's name, for the fields' names. */
   readonly name: string;
+  /** What its empty name field shows, for one still being made. */
+  readonly namePlaceholder?: string | undefined;
   /** Its styles as the edits on their way leave them. */
   readonly styles: NodeStyles;
   readonly tokens: SiteTokenSet | undefined;
@@ -212,6 +214,7 @@ export function TextStyleEditor(
     >
       <NamePart
         name={props.name}
+        placeholder={props.namePlaceholder}
         readOnly={readOnly || props.onRename === undefined}
         onRename={name =>
           (props.onRename?.(name) ?? Promise.resolve(undefined)).then(answer =>
@@ -387,10 +390,12 @@ function tiersOf(devices: readonly TextStyleDevice[]): TextStyleTier[] {
 /** The style's name, renamed when the field is left or Enter is pressed. */
 function NamePart({
   name,
+  placeholder,
   readOnly,
   onRename,
 }: {
   name: string;
+  placeholder: string | undefined;
   readOnly: boolean;
   /** Rename it; settled once the store has answered. */
   onRename: (name: string) => Promise<void>;
@@ -423,6 +428,7 @@ function NamePart({
         autoComplete="off"
         value={draft}
         readOnly={readOnly}
+        placeholder={placeholder}
         onChange={event => setDraft(event.currentTarget.value)}
         onBlur={event => commit(event.currentTarget.value)}
         onKeyDown={event => {

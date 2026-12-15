@@ -337,7 +337,7 @@ function codeNameOf(
  * fields holding a refused value, and a note about what a write changed
  * beyond its own field. Also the fields' preview, judged as the write is.
  */
-function useValueWrites(
+export function useValueWrites(
   tokens: SiteTokenSet,
   onChange: (tokens: SiteTokenSet) => void
 ): {
@@ -515,7 +515,7 @@ interface Refused {
 }
 
 /** The marking a field takes while it holds a refused value, or none. */
-function refusalAt(
+export function refusalAt(
   refused: Refused,
   at: number,
   mode: TokenMode
@@ -811,7 +811,7 @@ function HalfInput({
  * Nothing for any other kind, or for a line height kept as a length, which
  * is a line height all the same.
  */
-function sizeHookOf({
+export function sizeHookOf({
   token,
   tokens,
   at,

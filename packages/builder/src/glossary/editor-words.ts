@@ -240,6 +240,61 @@ export const DESIGN_ORDER_WORDS = {
   noSpacingSteps: "No spacing steps yet.",
 } as const;
 
+/**
+ * The form every "+ Add …" of the Design panel opens: what it is titled, what
+ * its button says, the name it suggests, and what it says while it can't add.
+ */
+export const DESIGN_ADD_WORDS = {
+  name: "Name",
+  value: "Value",
+  size: "Size",
+  lineHeight: "Line height",
+  cancel: "Cancel",
+  another: "Add another",
+  added: (name: string): string => `${name} added`,
+  addedTo: (name: string, group: string): string => `${name} added to ${group}`,
+  /** A value the form has none of yet. */
+  noValue: "Type a value first.",
+  noFont: "Choose a font first.",
+  chooseFont: "Choose a font",
+  groupNeedsName: "Type a name for the group first.",
+  groupTaken: (name: string): string =>
+    `Another group is already called "${name}".`,
+  forms: {
+    colour: { title: "New color", add: "Add color", example: "Accent" },
+    "type size": {
+      title: "New type size",
+      add: "Add type size",
+      example: "Large",
+    },
+    spacing: { title: "New spacing", add: "Add spacing", example: "Gutter" },
+    radius: { title: "New radius", add: "Add radius", example: "Pill" },
+    shadow: { title: "New shadow", add: "Add shadow", example: "Soft" },
+    dimension: { title: "New size", add: "Add size", example: "Sidebar" },
+    number: { title: "New number", add: "Add number", example: "Columns" },
+    duration: { title: "New duration", add: "Add duration", example: "Quick" },
+    custom: {
+      title: "New custom value",
+      add: "Add custom value",
+      example: "Page grid",
+    },
+    // A font goes by its own family's name, so its form asks for none.
+    fontFamily: { title: "New font", add: "Add font", example: "" },
+    fontWeight: {
+      title: "New font weight",
+      add: "Add font weight",
+      example: "Strong",
+    },
+    group: { title: "New group", add: "Add group", example: "Accent" },
+    "text style": {
+      title: "New text style",
+      add: "Add text style",
+      example: "Intro",
+    },
+  },
+  example: (name: string): string => `For example, ${name}`,
+} as const;
+
 /** Several colours chosen on the Colors tab, and the bar that acts on them. */
 export const COLOUR_SELECTION_WORDS = {
   region: "Selected colors",

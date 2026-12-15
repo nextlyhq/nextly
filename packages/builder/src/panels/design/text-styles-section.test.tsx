@@ -42,6 +42,7 @@ import type {
   SharedStylesAccess,
 } from "./shared-styles-types";
 import { labelNotInName } from "../../shared/label-in-name.fixture";
+import { fill, openAddForm, press } from "./add-form.fixture";
 import type { GroupFolds } from "./design-group-toggle";
 import { FontChoicesContext } from "./font-family-field";
 import { textStyleOptions } from "./text-style-choice";
@@ -262,38 +263,64 @@ describe("the rows", () => {
     mount({ library: [card] });
     expect(screen.getByText(/No text styles yet/)).toBeDefined();
     expect(
-      screen.getByRole("button", { name: "+ Add text style" })
+      screen.getByRole("button", { name: "Add text style" })
     ).toBeDefined();
   });
 });
 
 describe("+ Add text style", () => {
-  it("makes a text style with the name typed", async () => {
+  const open = (): Promise<HTMLElement> =>
+    openAddForm(
+      screen.getByRole("button", { name: "Add text style" }),
+      "New text style"
+    );
+
+  it("makes a text style with the name and the parts given it, as one change, on Enter", async () => {
     const { stored } = mount();
-    fireEvent.click(screen.getByRole("button", { name: "+ Add text style" }));
-    const field = screen.getByRole("textbox", { name: "New text style name" });
-    fireEvent.change(field, { target: { value: "Display" } });
-    await act(async () => {
-      fireEvent.keyDown(field, { key: "Enter" });
-    });
+    const before = stored().length;
+    const form = await open();
+    fill(form, "Size on Desktop", "40px");
+    const name = within(form).getByRole("textbox", { name: "Name" });
+    name.focus();
+    fireEvent.change(name, { target: { value: "Display" } });
+    expect(stored()).toHaveLength(before);
+    fireEvent.keyDown(name, { key: "Enter" });
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "New text style" })
+      ).toBeNull()
+    );
+    expect(stored()).toHaveLength(before + 1);
     expect(stored().at(-1)).toMatchObject({
       label: "Display",
       slug: "display",
       role: "text",
+      styles: {
+        base: {
+          base: { fontFamily: { $token: "font.body" }, fontSize: "40px" },
+        },
+      },
     });
   });
 
-  it("says why a name is refused, and keeps the field open", async () => {
+  it("makes nothing on Cancel", async () => {
+    const { stored } = mount();
+    const before = stored().length;
+    const form = await open();
+    fill(form, "Name", "Display");
+    await press(form, "Cancel");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(stored()).toHaveLength(before);
+  });
+
+  it("says why a name is refused, and keeps the form open", async () => {
     mount();
-    fireEvent.click(screen.getByRole("button", { name: "+ Add text style" }));
-    const field = screen.getByRole("textbox", { name: "New text style name" });
-    fireEvent.change(field, { target: { value: "eyebrow" } });
-    await act(async () => {
-      fireEvent.keyDown(field, { key: "Enter" });
-    });
-    expect(screen.getByRole("alert").textContent).toMatch(
-      /already a text style named/
-    );
+    const form = await open();
+    fill(form, "Name", "eyebrow");
+    await press(form, "Add text style");
+    expect(
+      await within(form).findByText(/already a text style named/)
+    ).toBeDefined();
   });
 });
 

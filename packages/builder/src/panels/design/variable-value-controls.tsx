@@ -766,7 +766,9 @@ function useDurationDraft(
  * share one draft, so the menu changes the unit of the number on screen,
  * typed or refused, never of the value stored before it; a refused draft
  * stays refused until it is corrected. A value it cannot split into the two,
- * such as `var(…)`, is edited whole as text, and so is a read-only one.
+ * such as `var(…)`, is edited whole as text, and so is a read-only one. An
+ * empty one, as a new duration starts, keeps the unit chosen for the number
+ * still to be typed.
  */
 function DurationValue(props: ValueFieldProps): React.JSX.Element {
   const { label, value, readOnly, refusedBy, onCommit, onPreview } = props;
@@ -774,9 +776,12 @@ function DurationValue(props: ValueFieldProps): React.JSX.Element {
   const id = React.useId();
   const parts = DURATION.exec(value);
   const number = parts?.[1] ?? "";
-  const unit = (parts?.[2] ?? "ms").toLowerCase();
+  const [firstUnit, setFirstUnit] = React.useState("ms");
+  const unit = (parts?.[2] ?? firstUnit).toLowerCase();
   const [draft, setDraft] = useDurationDraft(value, number);
-  if (readOnly || parts === null) return <TextValue {...props} />;
+  if (readOnly || (parts === null && value !== "")) {
+    return <TextValue {...props} />;
+  }
   const commit = (text: string): void => {
     // The edit is over, written or not.
     onPreview?.(null);
@@ -812,6 +817,10 @@ function DurationValue(props: ValueFieldProps): React.JSX.Element {
           value={unit}
           onValueChange={next => {
             onPreview?.(null);
+            if (parts === null) {
+              setFirstUnit(next);
+              if (draft.trim() === "") return;
+            }
             if (next !== unit || draft.trim() !== number) {
               onCommit(durationInUnit(draft, next));
             }
