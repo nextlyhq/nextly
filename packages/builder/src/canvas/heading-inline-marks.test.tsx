@@ -186,10 +186,15 @@ async function openHeading(
   return { hook, attach, live, element, editorKeys, editor };
 }
 
-function press(element: HTMLElement | null, shiftKey: boolean): KeyboardEvent {
+function press(
+  element: HTMLElement | null,
+  shiftKey: boolean,
+  keyCode = 13
+): KeyboardEvent {
   const event = new KeyboardEvent("keydown", {
     key: "Enter",
     shiftKey,
+    keyCode,
     bubbles: true,
     cancelable: true,
   });
@@ -248,6 +253,16 @@ describe("a heading opened on the canvas", () => {
     press(element, false);
     press(element, false);
     expect(editor.apply).toHaveBeenCalledTimes(2);
+    expect(live.detach).not.toHaveBeenCalled();
+    expect(formatBar.get().target?.element).toBe(element);
+  });
+
+  it("leaves the Enter that confirms an input method's word to the editor, and the edit goes on", async () => {
+    // Safari sends that Enter as key 229 without marking it composing.
+    const { element, live, editorKeys } = await openHeading();
+    const event = press(element, false, 229);
+    expect(event.defaultPrevented).toBe(false);
+    expect(editorKeys).toHaveBeenCalledTimes(1);
     expect(live.detach).not.toHaveBeenCalled();
     expect(formatBar.get().target?.element).toBe(element);
   });

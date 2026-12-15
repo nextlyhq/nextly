@@ -23,6 +23,7 @@ import * as React from "react";
 import { richTextChanged } from "../../canvas/inline-rich-text";
 import { TypingCancel } from "../../store/live-draft";
 import { joinTyping } from "../../store/typing-run";
+import { composingKey } from "../commit-on-enter";
 import { FieldRow } from "../field-row";
 import { propLabel } from "../inspector";
 
@@ -781,10 +782,11 @@ export function RichTextField({
         onBlur={finish}
         // Heard in the capture phase, before the editor's own key handling
         // on the field, which would type Enter as a line break; Shift+Enter
-        // is still the break. Not while an input method is composing.
+        // is still the break. Not while an input method is composing, Safari's
+        // confirming Enter included.
         onKeyDownCapture={event => {
           if (!enterEnds || event.key !== "Enter") return;
-          if (event.shiftKey || event.nativeEvent.isComposing) return;
+          if (event.shiftKey || composingKey(event.nativeEvent)) return;
           event.preventDefault();
           event.stopPropagation();
           event.currentTarget.blur();

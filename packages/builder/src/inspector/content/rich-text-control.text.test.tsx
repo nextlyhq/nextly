@@ -275,6 +275,14 @@ describe("a heading's words in the panel", () => {
     );
   });
 
+  it("leaves the Enter that confirms an input method's word to the editor", async () => {
+    // Safari sends that Enter as key 229 without marking it composing.
+    const { box, editorKeys } = await openHeadingField();
+    fireEvent.keyDown(box, { key: "Enter", keyCode: 229 });
+    expect(editorKeys).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(box);
+  });
+
   it("leaves Shift+Enter to the editor, which types the line break", async () => {
     const { box, editorKeys } = await openHeadingField();
     fireEvent.keyDown(box, { key: "Enter", shiftKey: true });

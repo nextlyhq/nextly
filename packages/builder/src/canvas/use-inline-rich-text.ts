@@ -39,6 +39,7 @@ import { toOneParagraph } from "@nextlyhq/blocks-engine";
 import { registeredBlocks } from "@nextlyhq/blocks-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { composingKey } from "../inspector/commit-on-enter";
 import type { EditorState } from "../store/editor-state";
 
 import { useCanvasFrame } from "./canvas-frame-context";
@@ -1074,12 +1075,14 @@ export function useInlineRichText(
      * turns Enter into a line break in one paragraph. Whether the value
      * takes breaks is read from its schema at the press, as the plain-text
      * editor reads it. Not while an input method is composing, whose Enter
-     * picks a word. Enter only finishes: where the write is refused it tries
+     * picks a word (Safari's confirming Enter included). Enter only finishes: where the write is refused it tries
      * again, and never lets the typed words go, which only a second Escape
      * does.
      */
     const onEnterKey = (event: KeyboardEvent) => {
-      if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+      if (event.key !== "Enter" || event.shiftKey || composingKey(event)) {
+        return;
+      }
       if (passageNow(editorRef.current, editing)?.lineBreaks !== true) return;
       event.preventDefault();
       event.stopImmediatePropagation();
