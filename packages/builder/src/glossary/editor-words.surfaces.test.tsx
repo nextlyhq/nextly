@@ -171,11 +171,8 @@ describe("the editor's surfaces read the catalogue", () => {
         "You can view the site\u2019s «sharedstyles» but not change them."
       )
     ).toBeTruthy();
-    expect(
-      screen.getByText(
-        "No «sharedstyles» yet. Select a block and choose Save as shared style\u2026"
-      )
-    ).toBeTruthy();
+    // A reader who may not change them is told there are none, and no how.
+    expect(screen.getByText("No «sharedstyles» yet.")).toBeTruthy();
   });
 
   it("heads Design › Type's fonts from it", () => {

@@ -1446,6 +1446,7 @@ export function editorPanelRenderer({
             spacing: () => <PageVariablesTab tab="spacing" page={openPage} />,
             styles: () => (
               <SharedStylesStudio
+                firstStep={firstStep}
                 {...(lookEditing === undefined
                   ? {}
                   : {

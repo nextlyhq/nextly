@@ -794,7 +794,7 @@ function sharedStyleActions(
   if (offer === undefined) return [];
   const action: ToolbarAction = {
     id: "save-as-shared-style",
-    label: "Save as shared style…",
+    label: CONVERSION_WORDS.saveAsSharedStyle,
     enabled: true,
     inMenu: true,
   };

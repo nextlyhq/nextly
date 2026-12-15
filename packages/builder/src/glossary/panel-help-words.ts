@@ -41,6 +41,9 @@ export const PANEL_HELP_WORDS: {
   readonly layers: PanelHelp;
   readonly components: PanelHelp & { readonly line: string };
   readonly variants: PanelHelp;
+  readonly blockStyles: PanelHelp & { readonly line: string };
+  readonly sharedStyles: PanelHelp & { readonly line: string };
+  readonly textStyles: PanelHelp;
 } = {
   add: {
     about: aboutOf(EDITOR_WORDS.add),
@@ -60,6 +63,22 @@ export const PANEL_HELP_WORDS: {
     about: aboutOf("Variants"),
     info: "A variant is a named set of property values, like “Featured” or “Compact”, that each use of the component can choose.",
   },
+  // Design › Styles: its two sections.
+  blockStyles: {
+    about: aboutOf(EDITOR_WORDS.blockStyles),
+    line: "Saved styles for each kind of block.",
+    info: "★ marks the default, the style a block has until you pick another. Pick one for a block in its Style tab.",
+  },
+  sharedStyles: {
+    about: aboutOf(EDITOR_WORDS.sharedStyles),
+    line: "Your own styles for any block.",
+    info: "Save a block's styles once, then use them on any block. A change to a shared style reaches every block that uses it.",
+  },
+  // Design › Text: its text styles.
+  textStyles: {
+    about: aboutOf(EDITOR_WORDS.textStyles),
+    info: "A text style sets a text's font, size and spacing together. Any block with text can use it from its Style tab.",
+  },
 };
 
 /** One panel's empty state: what is missing, and how to start. */
@@ -78,6 +97,8 @@ export const PANEL_EMPTY_WORDS: {
   readonly layers: PanelEmptyWords;
   readonly components: Required<PanelEmptyWords>;
   readonly sections: Required<PanelEmptyWords>;
+  readonly sharedStyles: Required<PanelEmptyWords>;
+  readonly textStyles: PanelEmptyWords;
   readonly addABlock: string;
   readonly openLayers: string;
 } = {
@@ -90,6 +111,12 @@ export const PANEL_EMPTY_WORDS: {
     title: `No ${EDITOR_WORDS.sections.toLowerCase()} yet.`,
     line: `Select blocks, then ⋯ › ${itemName(CONVERSION_WORDS.saveAsSection)}.`,
   },
+  sharedStyles: {
+    title: `No ${EDITOR_WORDS.sharedStyles.toLowerCase()} yet.`,
+    line: `Select a block, then ⋯ › ${itemName(CONVERSION_WORDS.saveAsSharedStyle)}.`,
+  },
+  // Its "+ Add text style", right under it, is the first step.
+  textStyles: { title: `No ${EDITOR_WORDS.textStyles.toLowerCase()} yet.` },
   /** Layers' button: opens Add. */
   addABlock: "Add a block",
   /** Where a first step needs a block chosen first: opens Layers. */

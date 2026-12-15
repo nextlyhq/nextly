@@ -50,9 +50,9 @@ import { Input } from "@nextlyhq/ui";
 import { Search } from "lucide-react";
 import * as React from "react";
 
+import { PANEL_HELP_WORDS } from "../../glossary/panel-help-words";
 import { StyleGuideLooks } from "../../style-guide/style-guide-state";
 import {
-  BLOCK_STYLE_WORDS,
   blockStyleActionsOf,
   type BlockStyleActions,
 } from "../../styles/block-style-actions";
@@ -64,6 +64,7 @@ import {
   type SharedStyleReach,
   type SharedStyleRow,
 } from "../../styles/shared-style-library";
+import type { FirstStepHost } from "../panel-help";
 
 import {
   lookKeyOf,
@@ -359,6 +360,18 @@ function wornLookIds(groups: readonly BlockLookGroup[]): string[] {
   );
 }
 
+/**
+ * How the empty list teaches its first use: only to someone who may make a
+ * shared style, with the host's verbs and Layers giving its button.
+ */
+function teachOf(
+  readOnly: boolean,
+  firstStep: SharedStylesPanelProps["firstStep"]
+): FirstStepHost | undefined {
+  if (readOnly) return undefined;
+  return firstStep ?? {};
+}
+
 export function SharedStylesPanel({
   library,
   absence = "pending",
@@ -489,7 +502,7 @@ export function SharedStylesPanel({
             onRemoved={() => search.current?.focus()}
           />
           <p className="nx-shared-styles__line" id="nx-shared-styles-line">
-            {BLOCK_STYLE_WORDS.sharedLine}
+            {PANEL_HELP_WORDS.sharedStyles.line}
           </p>
           <TopNote note={notes.top} says={notes.one} jobs={notes.jobs} />
           <StyleList
@@ -499,6 +512,7 @@ export function SharedStylesPanel({
             query={query.trim()}
             withheld={notes.withheld}
             covered={notes.top !== undefined}
+            teach={teachOf(readOnly, section.firstStep)}
           >
             {shown.map(row => (
               <StyleRow

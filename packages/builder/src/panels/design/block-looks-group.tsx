@@ -25,6 +25,7 @@ import type {
 import { TooltipProvider } from "@nextlyhq/ui";
 import * as React from "react";
 
+import { PANEL_HELP_WORDS } from "../../glossary/panel-help-words";
 import { LookSpecimen } from "../../inspector/style-inspector/look-tiles-view";
 import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import {
@@ -38,6 +39,7 @@ import type {
   SharedStyleReach,
 } from "../../styles/shared-style-library";
 import { blockLabel } from "../add/inserter";
+import { PanelInfo } from "../panel-help";
 
 import {
   blockLookGroups,
@@ -117,11 +119,15 @@ export function BlockLooksGroup(
       aria-describedby={lineId}
     >
       <div className="nx-block-styles__head">
-        <h3 id={headingId} className="nx-vars__group-name">
-          {BLOCK_STYLE_WORDS.heading}
-        </h3>
+        {/* The heading and its ⓘ, which says what ★ means. */}
+        <div className="nx-panel-head">
+          <h3 id={headingId} className="nx-vars__group-name">
+            {BLOCK_STYLE_WORDS.heading}
+          </h3>
+          <PanelInfo help={PANEL_HELP_WORDS.blockStyles} />
+        </div>
         <p id={lineId} className="nx-block-styles__line">
-          {BLOCK_STYLE_WORDS.line}
+          {PANEL_HELP_WORDS.blockStyles.line}
         </p>
       </div>
       {props.groups.map(group => (

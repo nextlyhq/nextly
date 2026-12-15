@@ -22,6 +22,12 @@ import {
 import * as React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import type {
+  ToolbarAction,
+  ToolbarActionId,
+} from "../../canvas/toolbar-actions";
+import type { SharedBlockVerbs } from "../../shell/keyboard-actions-options";
+
 import {
   SHARED_STYLE_UNCOUNTED_USES,
   type SharedStyleReach,
@@ -152,6 +158,17 @@ function accessOf({
 
 const NO_BLOCKS = { counts: new Map<string, number>(), complete: true };
 
+/** The shared block verbs, offering Save as shared style enabled or not. */
+function sharedVerbs(
+  enabled: boolean,
+  run: (id: ToolbarActionId) => void
+): SharedBlockVerbs {
+  const actions: ToolbarAction[] = [
+    { id: "save-as-shared-style", label: "Save as shared style…", enabled },
+  ];
+  return { actions, withLocks: () => actions, run };
+}
+
 async function panel(props: Partial<SharedStylesPanelProps> = {}) {
   const view = render(
     <SharedStylesPanel
@@ -210,9 +227,7 @@ describe("the list", () => {
         region.getAttribute("aria-describedby") ?? ""
       )?.textContent;
     };
-    expect(lineOf("Block styles")).toBe(
-      "Saved styles for one kind of block. ★ marks the default, the style a block has until you pick another."
-    );
+    expect(lineOf("Block styles")).toBe("Saved styles for each kind of block.");
     expect(lineOf("Shared styles")).toBe("Your own styles for any block.");
     // Shown as text, not only said.
     expect(screen.getByText("Your own styles for any block.").tagName).toBe(
@@ -439,10 +454,59 @@ describe("the list", () => {
 
   it("says how to make one when there are none, with no + to create an empty one", async () => {
     await panel({ library: [] });
-    expect(screen.getByText(/^No shared styles yet\./).textContent).toBe(
-      "No shared styles yet. Select a block and choose Save as shared style…"
+    const empty = document.querySelector('[data-empty="shared-styles"]');
+    expect(empty?.textContent).toBe(
+      "No shared styles yet.Select a block, then ⋯ › Save as shared style."
     );
     expect(screen.queryByRole("button", { name: /add/i })).toBeNull();
+  });
+
+  it("saves the selected block's styles from the empty list, while the selection may be", async () => {
+    const run = vi.fn();
+    const openLayers = vi.fn();
+    await panel({
+      library: [],
+      firstStep: { verbs: sharedVerbs(true, run), openLayers },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save as shared style…" })
+    );
+    expect(run).toHaveBeenCalledWith("save-as-shared-style");
+    expect(openLayers).not.toHaveBeenCalled();
+  });
+
+  it("opens Layers from the empty list while no block that may be saved is selected", async () => {
+    const run = vi.fn();
+    const openLayers = vi.fn();
+    await panel({
+      library: [],
+      firstStep: { verbs: sharedVerbs(false, run), openLayers },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Open Layers" }));
+    expect(openLayers).toHaveBeenCalledTimes(1);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("does not teach a reader who may not change the design how to make one", async () => {
+    await panel({
+      library: [],
+      readOnly: true,
+      firstStep: { openLayers: vi.fn() },
+    });
+    expect(
+      document.querySelector('[data-empty="shared-styles"]')?.textContent
+    ).toBe("No shared styles yet.");
+    expect(screen.queryByRole("button", { name: "Open Layers" })).toBeNull();
+  });
+
+  it("keeps what a shared style is behind the ⓘ beside its heading", async () => {
+    await panel();
+    expect(screen.getByText("Your own styles for any block.")).toBeTruthy();
+    expect(screen.queryByText(/A change to a shared style/)).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "About Shared styles" })
+    );
+    expect(await screen.findByText(/A change to a shared style/)).toBeTruthy();
   });
 
   it("says a read in flight is loading, and a failed one failed", async () => {
