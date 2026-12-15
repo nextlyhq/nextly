@@ -110,3 +110,37 @@ describe("searchPluginCatalogue", () => {
     });
   });
 });
+
+describe("an archived Labs plugin in a search", () => {
+  const catalogue = readPluginCatalogue({
+    format: 1,
+    plugins: [
+      {
+        package: "@nextly-labs/charts",
+        shortName: "charts",
+        description: "Charts on a page",
+        archived: { reason: "Nextly's own charts do this now." },
+        nextly: { format: 1, core: ">=0.0.1", databases: ["sqlite"] },
+      },
+      {
+        package: "@nextly-labs/maps",
+        shortName: "maps",
+        description: "Maps on a page",
+        nextly: { format: 1, core: ">=0.0.1", databases: ["sqlite"] },
+      },
+    ],
+  });
+
+  it("is still listed, marked archived with the reason; one that isn't carries no mark", () => {
+    const { plugins } = searchPluginCatalogue(
+      catalogue,
+      { words: ["page"], all: false },
+      SITE
+    );
+    expect(plugins.map(entry => entry.shortName)).toEqual(["charts", "maps"]);
+    expect(plugins[0].archived).toEqual({
+      reason: "Nextly's own charts do this now.",
+    });
+    expect(plugins[1]).not.toHaveProperty("archived");
+  });
+});
