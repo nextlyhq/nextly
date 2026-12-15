@@ -1,0 +1,185 @@
+/**
+ * Once the header & footer sets are carried over, they are no longer
+ * offered: the `layouts` collection answers no person or API key, takes no
+ * write, and a page's set field and "No header or footer" switch are neither
+ * read nor written.
+ *
+ * ## Storage that no screen or API offers
+ *
+ * The collection and the page's two fields stay declared: removing them would
+ * have the app's next migration drop their table and columns, and that
+ * migration runs before the carry-over (which is code, run once the site
+ * serves) could read them. Declared, they are storage only, and empty once
+ * the carry-over has run (`carry-over`). A later release that no longer
+ * declares them takes the table and columns away.
+ *
+ * ## What each refusal covers
+ *
+ * - **The collection.** Every write, and every read made for a person or an
+ *   API key (the admin's screens, REST, a Direct API call given a user), is
+ *   answered "not found". A read with no user, which only server code makes,
+ *   answers the empty store, so a reader the plugin has not retired yet finds
+ *   no set rather than failing, and so does a plugin read made as a person
+ *   that says it is the plugin's own (`SETS_READ_CONTEXT`). The carry-over's
+ *   own reads and writes pass.
+ * - **A page's write.** `layout` is dropped, and the switch turns into None for
+ *   each part the write does not choose itself, by the rule the carry-over
+ *   used (a version restored from before the carry-over, or an old client,
+ *   keeps meaning what it meant).
+ * - **A page's read.** The two fields are left out.
+ *
+ * Every refusal waits for this process to have seen the carry-over done
+ * (`SetsRetirementState`): until then the sets are offered and every page
+ * draws by them, which is how a carry-over that did not finish leaves the
+ * site.
+ *
+ * @module default-layout/sets-retirement
+ */
+import { NextlyError, type BeforeOperationHandler } from "@nextlyhq/plugin-sdk";
+
+import {
+  SETS_CARRY_OVER_CONTEXT_KEY,
+  type SetsRetirementState,
+} from "./carry-over";
+import { PAGE_PART_NONE_FIELDS } from "./part-fields";
+
+/**
+ * The context key a plugin read of the sets carries where it reads as a
+ * person (the editor's choices read): admitted after the retirement, so it
+ * answers the empty store rather than "not found". Reads only.
+ */
+const SETS_READ_CONTEXT_KEY = "pageBuilder.setsRead";
+
+/** The context a plugin's own read of the sets carries. */
+export const SETS_READ_CONTEXT: Readonly<Record<string, true>> = {
+  [SETS_READ_CONTEXT_KEY]: true,
+};
+
+/** The page fields the sets were chosen with, retired with them. */
+const RETIRED_PAGE_FIELDS = ["layout", "noHeaderFooter"] as const;
+
+/** The plugin context this needs, named structurally. */
+interface RetirementContext {
+  hooks: {
+    on(
+      type: string,
+      collection: string,
+      handler: (context: unknown) => unknown
+    ): void;
+    onBeforeOperation(
+      collection: string,
+      handler: BeforeOperationHandler
+    ): void;
+  };
+}
+
+/** The parts of a hook context the refusals read. */
+interface HookParts {
+  data?: unknown;
+  context?: Record<string, unknown>;
+}
+
+/** Whether a call is the carry-over's own. */
+function isCarryOver(context: Record<string, unknown> | undefined): boolean {
+  return context?.[SETS_CARRY_OVER_CONTEXT_KEY] === true;
+}
+
+/** The answer every refused call gets: the collection is not there. */
+function setsGone(collection: string): NextlyError {
+  return NextlyError.notFound({
+    logContext: { reason: "header-footer-sets-retired", collection },
+  });
+}
+
+/**
+ * Whether a refusal applies to a `layouts` operation: the sets are carried
+ * over, the call is not the carry-over's own, and it writes or reads for
+ * someone.
+ */
+export function refusesSetsOperation(
+  retirement: SetsRetirementState,
+  call: {
+    readonly operation: string;
+    readonly hasUser: boolean;
+    readonly context: Record<string, unknown> | undefined;
+  }
+): boolean {
+  if (!retirement.carried || isCarryOver(call.context)) return false;
+  if (call.operation !== "read") return true;
+  return call.hasUser && call.context?.[SETS_READ_CONTEXT_KEY] !== true;
+}
+
+/**
+ * A page write's data with the retired fields taken out: the switch becomes
+ * None for each part the write does not choose. `undefined` when the write
+ * sends neither field.
+ */
+export function withoutRetiredPageFields(
+  data: Readonly<Record<string, unknown>>
+): Record<string, unknown> | undefined {
+  if (!RETIRED_PAGE_FIELDS.some(field => Object.hasOwn(data, field))) {
+    return undefined;
+  }
+  const next: Record<string, unknown> = { ...data };
+  for (const field of RETIRED_PAGE_FIELDS) delete next[field];
+  if (data.noHeaderFooter === true) {
+    for (const part of ["header", "footer"] as const) {
+      const none = PAGE_PART_NONE_FIELDS[part];
+      const chooses =
+        (Object.hasOwn(data, part) &&
+          data[part] !== null &&
+          data[part] !== "") ||
+        Object.hasOwn(data, none);
+      if (!chooses) next[none] = true;
+    }
+  }
+  return next;
+}
+
+/** A read row, or rows, with the retired fields left out. */
+function withoutRetiredFieldsRead(data: unknown): unknown {
+  const strip = (row: unknown): unknown => {
+    if (typeof row !== "object" || row === null) return row;
+    const record = row as Record<string, unknown>;
+    if (!RETIRED_PAGE_FIELDS.some(field => Object.hasOwn(record, field))) {
+      return row;
+    }
+    const next = { ...record };
+    for (const field of RETIRED_PAGE_FIELDS) delete next[field];
+    return next;
+  };
+  return Array.isArray(data) ? data.map(strip) : strip(data);
+}
+
+/** Register the refusals, on the RESOLVED slugs. */
+export function registerSetsRetirement(args: {
+  readonly ctx: RetirementContext;
+  readonly layouts: string;
+  readonly pages: string;
+  readonly retirement: SetsRetirementState;
+}): void {
+  const { ctx, layouts, pages, retirement } = args;
+  ctx.hooks.onBeforeOperation(layouts, call => {
+    if (
+      refusesSetsOperation(retirement, {
+        operation: call.operation,
+        hasUser: call.user !== undefined,
+        context: call.context,
+      })
+    ) {
+      throw setsGone(layouts);
+    }
+  });
+  ctx.hooks.on("beforeChange", pages, raw => {
+    const hook = raw as HookParts;
+    if (!retirement.carried || isCarryOver(hook.context)) return undefined;
+    const data = hook.data;
+    if (typeof data !== "object" || data === null) return undefined;
+    return withoutRetiredPageFields(data as Record<string, unknown>);
+  });
+  ctx.hooks.on("afterRead", pages, raw => {
+    const hook = raw as HookParts;
+    if (!retirement.carried || isCarryOver(hook.context)) return undefined;
+    return withoutRetiredFieldsRead(hook.data);
+  });
+}

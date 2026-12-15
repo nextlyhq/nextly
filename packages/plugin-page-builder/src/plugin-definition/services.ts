@@ -28,7 +28,7 @@ import {
   COMPOSITION_SERVICE,
   compositionService,
 } from "../composition-service";
-import { defaultLayoutJob } from "../default-layout/ensure-default";
+import { defaultLayoutJob } from "../default-layout/sets-pass";
 import { DESIGN_SEO_SERVICE, designSeoService } from "../design-seo";
 import { HOME_PAGE_SERVICE, homePageService } from "../home-page/service";
 import {

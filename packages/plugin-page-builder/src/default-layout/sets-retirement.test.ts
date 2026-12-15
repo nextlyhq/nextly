@@ -1,0 +1,106 @@
+import { describe, expect, it } from "vitest";
+
+import { SETS_CARRY_OVER_CONTEXT_KEY } from "./carry-over";
+import {
+  refusesSetsOperation,
+  SETS_READ_CONTEXT,
+  withoutRetiredPageFields,
+} from "./sets-retirement";
+
+const CARRIED = { carried: true };
+const NOT_YET = { carried: false };
+
+describe("refusesSetsOperation", () => {
+  it("refuses a person's read and every write once the sets are carried over", () => {
+    for (const operation of ["create", "update", "delete"]) {
+      expect(
+        refusesSetsOperation(CARRIED, {
+          operation,
+          hasUser: false,
+          context: undefined,
+        })
+      ).toBe(true);
+    }
+    expect(
+      refusesSetsOperation(CARRIED, {
+        operation: "read",
+        hasUser: true,
+        context: {},
+      })
+    ).toBe(true);
+  });
+
+  it("answers server code's own read with the empty store rather than refusing it", () => {
+    expect(
+      refusesSetsOperation(CARRIED, {
+        operation: "read",
+        hasUser: false,
+        context: undefined,
+      })
+    ).toBe(false);
+  });
+
+  it("admits the plugin's own read made as a person, but not its write", () => {
+    expect(
+      refusesSetsOperation(CARRIED, {
+        operation: "read",
+        hasUser: true,
+        context: { ...SETS_READ_CONTEXT },
+      })
+    ).toBe(false);
+    expect(
+      refusesSetsOperation(CARRIED, {
+        operation: "update",
+        hasUser: true,
+        context: { ...SETS_READ_CONTEXT },
+      })
+    ).toBe(true);
+  });
+
+  it("admits every call of the carry-over itself", () => {
+    expect(
+      refusesSetsOperation(CARRIED, {
+        operation: "delete",
+        hasUser: false,
+        context: { [SETS_CARRY_OVER_CONTEXT_KEY]: true },
+      })
+    ).toBe(false);
+  });
+
+  it("offers the sets as before until this process has seen them carried over", () => {
+    expect(
+      refusesSetsOperation(NOT_YET, {
+        operation: "create",
+        hasUser: true,
+        context: undefined,
+      })
+    ).toBe(false);
+  });
+});
+
+describe("withoutRetiredPageFields", () => {
+  it("drops the page's set", () => {
+    expect(
+      withoutRetiredPageFields({ title: "Home", layout: "set-promo" })
+    ).toStrictEqual({ title: "Home" });
+  });
+
+  it("turns the switch into None for each part the write does not choose", () => {
+    expect(
+      withoutRetiredPageFields({ noHeaderFooter: true, header: "h-own" })
+    ).toStrictEqual({ header: "h-own", noFooter: true });
+    expect(
+      withoutRetiredPageFields({ noHeaderFooter: true, noHeader: false })
+    ).toStrictEqual({ noHeader: false, noFooter: true });
+  });
+
+  it("drops a switch that is off without choosing anything", () => {
+    expect(
+      withoutRetiredPageFields({ noHeaderFooter: false, layout: null })
+    ).toStrictEqual({});
+  });
+
+  it("leaves a write that sends neither field alone", () => {
+    expect(withoutRetiredPageFields({ title: "Home" })).toBeUndefined();
+  });
+});
