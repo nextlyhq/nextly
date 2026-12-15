@@ -27,6 +27,9 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   EnvironmentBarMark: () => null,
   // No second view of the page here: the bar draws no Page | Details.
   useDocumentDetails: () => null,
+  // No history offered here: the bar draws no History.
+  useDocumentViewHistory: () => null,
+  DocumentHistoryPanel: () => null,
 }));
 vi.mock("@nextlyhq/builder/shell", () => ({
   BreakpointSwitcher: () => null,
@@ -34,6 +37,7 @@ vi.mock("@nextlyhq/builder/shell", () => ({
   useDocumentView: (view: unknown) => view,
   useLatestCallback: (call: unknown) => call,
   useLatestOptionalCallback: (call: unknown) => call,
+  useShowInspector: () => undefined,
 }));
 vi.mock("./history-buttons", () => ({
   HistoryButtons: () => <p data-testid="history" />,
