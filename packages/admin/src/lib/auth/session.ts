@@ -115,16 +115,14 @@ async function rateLimitWaitSeconds(response: Response): Promise<number> {
  * core), so a production answer is read as before.
  */
 async function startFailureMessage(response: Response): Promise<string | null> {
-  let body: unknown;
-  try {
-    body = await response.json();
-  } catch {
-    // An answer from a proxy in front of the server need not be JSON.
-    return null;
-  }
-  const error = parseApiError(body, response.status);
-  return typeof error.data?.startFailure === "string" && error.message !== ""
-    ? error.message
+  // An answer from a proxy in front of the server need not be JSON: it reads
+  // as no body, which names no start failure.
+  const error = parseApiError(
+    await response.json().catch(() => null),
+    response.status
+  );
+  return typeof error.data?.startFailure === "string"
+    ? error.message || null
     : null;
 }
 

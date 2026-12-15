@@ -7,7 +7,6 @@ import { useEffect, useState } from "react";
 import {
   AdminBusy,
   AdminNoRole,
-  AdminNotStarted,
   AdminUnavailable,
   type ServerBusyWait,
 } from "@admin/components/guards/AdminPending";
@@ -146,11 +145,6 @@ interface GuardReading {
   notStarted: string | null;
 }
 
-/** Why Nextly could not start, when the query failed with the server saying so. */
-function notStartedReason(error: unknown): string | null {
-  return error instanceof SessionUnavailableError ? error.startFailure : null;
-}
-
 /**
  * Whether the query's error is a busy server's 429 with the wait it named.
  * The error itself is the wait, so each refusal keeps its own identity.
@@ -185,7 +179,9 @@ function readGuard(
 ): GuardReading {
   const { data, status, fetchStatus, error } = query;
   const busy = busyRefusal(error);
-  const notStarted = notStartedReason(error);
+  // Why Nextly could not start, when the query failed with the server saying so.
+  const notStarted =
+    error instanceof SessionUnavailableError ? error.startFailure : null;
   const session = status === "success" ? data : undefined;
   const redirect = session ? redirectFor(session) : null;
   // A visitor already on the sign-in form stays on it when the server says
@@ -316,25 +312,6 @@ export function PrivateRoute({
 }
 
 /**
- * A server that could not answer the session: the reason Nextly could not
- * start where the server gave one, which only a server outside production
- * does, and otherwise that the admin cannot reach it.
- */
-function ServerNotServing({
-  notStarted,
-  onRetry,
-}: {
-  notStarted: string | null;
-  onRetry: () => void;
-}): React.JSX.Element {
-  return notStarted === null ? (
-    <AdminUnavailable onRetry={onRetry} />
-  ) : (
-    <AdminNotStarted reason={notStarted} onRetry={onRetry} />
-  );
-}
-
-/**
  * Draws the screen `guardScreen` chose. Its own component, so the guard
  * decides and this draws, each simple enough to read whole.
  */
@@ -367,7 +344,7 @@ function GuardScreenView({
 }): React.JSX.Element {
   switch (screen) {
     case "unavailable":
-      return <ServerNotServing notStarted={notStarted} onRetry={onRetry} />;
+      return <AdminUnavailable onRetry={onRetry} startFailure={notStarted} />;
     case "busy":
       // Chosen only with a refusal in hand; the check keeps the type honest.
       return busy ? (

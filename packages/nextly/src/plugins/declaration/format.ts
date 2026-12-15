@@ -109,11 +109,25 @@ const relativePath = z
     "must be a relative path with forward slashes that stays inside its folder"
   );
 
-/** An option the install asks for, given to the plugin's call as a literal. */
+/**
+ * An option the install asks for, given to the plugin's call as a literal.
+ *
+ * An option is never secret: its value is written into `nextly.config.ts`,
+ * which is committed. `secret` is a key the format names so that every reader
+ * refuses `secret: true`, the site's lenient reader included, which would
+ * otherwise read past it as an unknown key. A secret is declared under `env`
+ * with `secret: true` instead.
+ */
 const OPTION = z
   .object({
     description: text,
     format: z.enum(["text", "url"]).optional(),
+    secret: z
+      .literal(false, {
+        error:
+          "an option can't be secret: its value is written into nextly.config.ts, which is committed. Declare the secret under `env` with `secret: true`",
+      })
+      .optional(),
   })
   .strict();
 

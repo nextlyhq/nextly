@@ -48,6 +48,7 @@ import {
   type MySqlAdapterConfig,
   type ConnectionInspection,
   type DatabaseCapabilities,
+  type ExactCollation,
   type PoolStats,
   type TransactionContext,
   type TransactionOptions,
@@ -96,6 +97,7 @@ import type {
   ResultSetHeader,
 } from "mysql2/promise";
 
+import { probeExactCollation } from "./exact-collation";
 import { sweepIdleConnections, type SweepablePool } from "./idle-sweep";
 import { boundPoolWait, type QueueingPool } from "./pool-wait";
 import { vercelPoolView } from "./vercel-pool";
@@ -460,6 +462,8 @@ export class MySqlAdapter extends DrizzleAdapter {
   private functionalIndexes: boolean | undefined;
   private enforcesCheckConstraints: boolean | undefined;
   private serverVersion: string | undefined;
+  /** The collation the server compares text exactly by, asked of it at connect. */
+  private exactCollation: ExactCollation | undefined;
 
   /**
    * Whether a transaction context sets savepoints, read from the server's
@@ -582,6 +586,14 @@ export class MySqlAdapter extends DrizzleAdapter {
         this.enforcesCheckConstraints = enforcesCheckConstraints;
         this.serverVersion = serverVersion;
         this.takesSavepoints = variant !== "tidb";
+        // Asked of the server rather than read from its version: the
+        // variants name their exact collation differently, and one MariaDB
+        // release gave MySQL's name to a collation that pads trailing spaces.
+        // Never fails the connect; unknown is reported as unset.
+        this.exactCollation = await probeExactCollation(
+          connection,
+          variant
+        ).catch(() => undefined);
         this.connected = true;
 
         if (this.config.logger?.info) {
@@ -1025,6 +1037,7 @@ export class MySqlAdapter extends DrizzleAdapter {
       functionalIndexes: this.functionalIndexes, // Known once connected
       enforcesCheckConstraints: this.enforcesCheckConstraints, // Known once connected
       serverVersion: this.serverVersion, // Known once connected
+      exactCollation: this.exactCollation, // Known once connected
     };
   }
 

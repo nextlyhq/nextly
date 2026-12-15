@@ -1079,6 +1079,9 @@ export function DataTableView<Row extends object>({
           {hasRowActions && (
             <TableCell
               className={ROW_ACTIONS_COLUMN}
+              // Kept in view at the table's right edge while it scrolls
+              // across (the admin's stylesheet), with the head's cell above.
+              data-pinned="end"
               onClick={e => e.stopPropagation()}
             >
               {renderRowActions(row, nameId)}
@@ -1449,6 +1452,9 @@ export function DataTableView<Row extends object>({
           <div
             ref={setScrollBox}
             className={TABLE_SCROLL_BOX}
+            // Read by the stylesheet, which draws an edge beside the pinned
+            // actions while rows pass under them.
+            data-scrolls-across={scrollsAcross ? "" : undefined}
             role={scrollsAcross ? "region" : undefined}
             aria-label={scrollsAcross ? ariaLabel : undefined}
             tabIndex={scrollsAcross ? 0 : undefined}
@@ -1509,7 +1515,10 @@ export function DataTableView<Row extends object>({
                     );
                   })}
                   {hasRowActions && (
-                    <TableHead className={ROW_ACTIONS_COLUMN} />
+                    <TableHead
+                      className={ROW_ACTIONS_COLUMN}
+                      data-pinned="end"
+                    />
                   )}
                 </TableRow>
               </TableHeader>

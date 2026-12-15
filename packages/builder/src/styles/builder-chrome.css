@@ -18,6 +18,7 @@
  *   its looks and states.
  * - inspector-fields: the inspector's field rows, Advanced, exposed fields and
  *   a component's fields.
+ * - inspector-arrange: a container's Arrange and its 3×3 Align.
  * - style-inspector: the style sections, their measurements, the breakpoints
  *   a block is visible on, and variable choices.
  * - canvas: the canvas region and frame, the marks drawn over blocks, the drop
@@ -79,6 +80,8 @@
 @import "./inspector.css";
 
 @import "./inspector-fields.css";
+/* A container's Arrange and its 3×3 Align. */
+@import "./inspector-arrange.css";
 
 @import "./style-inspector.css";
 

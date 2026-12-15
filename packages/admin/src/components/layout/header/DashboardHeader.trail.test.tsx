@@ -18,8 +18,30 @@ import {
   type DocumentTrailProps,
 } from "@admin/components/features/entries/EntryForm/DocumentTrail";
 
+// The plugins the admin lists, set per case.
+const branding = vi.hoisted(() => ({ plugins: [] as unknown[] }));
+
+// The collections the sidebar lists, as its read answers them.
+vi.mock("@admin/hooks/queries/useCollections", async importOriginal => ({
+  ...(await importOriginal<
+    typeof import("@admin/hooks/queries/useCollections")
+  >()),
+  useCollections: () => ({
+    data: {
+      items: [
+        { name: "forms", label: "Forms", admin: { isPlugin: true } },
+        {
+          name: "form-submissions",
+          label: "Submissions",
+          admin: { isPlugin: true },
+        },
+      ],
+    },
+  }),
+}));
+
 vi.mock("@admin/context/providers/BrandingProvider", () => ({
-  useBranding: () => ({ plugins: [] }),
+  useBranding: () => ({ plugins: branding.plugins }),
   useBrandingStatus: () => ({
     isPending: false,
     isUnavailable: false,
@@ -27,8 +49,15 @@ vi.mock("@admin/context/providers/BrandingProvider", () => ({
   }),
 }));
 // Answered, so the controls beside the menu are settled and shown.
-vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
-  useCurrentUserPermissions: () => ({ isLoading: false }),
+vi.mock("@admin/hooks/useCurrentUserPermissions", async importOriginal => ({
+  ...(await importOriginal<
+    typeof import("@admin/hooks/useCurrentUserPermissions")
+  >()),
+  useCurrentUserPermissions: () => ({
+    isLoading: false,
+    capabilities: { collections: { forms: { canRead: true } } },
+    hasPermission: () => true,
+  }),
 }));
 vi.mock("@admin/hooks/useDashboardUser", () => ({
   useDashboardUser: () => ({ user: null }),
@@ -45,6 +74,13 @@ vi.mock("../sidebar/UserProfileDropdown", () => ({
 
 import { DashboardHeader } from "./DashboardHeader";
 import { HeaderTrailProvider } from "./HeaderTrail";
+
+// The bar's environment label reads the held route's answer through a query
+// client these tests don't give; what it draws is the mark's own tests'.
+vi.mock("@admin/components/features/environments/EnvironmentMark", () => ({
+  EnvironmentMark: () => null,
+  EnvironmentBarMark: () => null,
+}));
 
 /** The trail's own facts, per kind of document: what an editor passes. */
 type TrailFor = DocumentTrailProps extends infer Props
@@ -131,10 +167,78 @@ describe("the top bar's trail", () => {
 
   it("calls a document being created New <singular>", () => {
     renderHeader(<Editor trail={{ ...ENTRY, mode: "create" }} title="" />);
-    expect(within(trail()).getByText("New Blog post")).toHaveAttribute(
+    expect(within(trail()).getByText("New blog post")).toHaveAttribute(
       "aria-current",
       "page"
     );
+  });
+
+  it("starts at the plugin whose own menu entry lists the collection, as its list does", () => {
+    branding.plugins = [
+      {
+        name: "@acme/builder",
+        placement: "standalone",
+        collections: ["posts"],
+        appearance: { label: "Site Builder" },
+        landing: "/admin/plugins/acme-builder/overview",
+      },
+    ];
+    try {
+      renderHeader(<Editor trail={ENTRY} title="Spring is here" />);
+      const links = within(trail()).getAllByRole("link");
+      expect(links.map(link => link.textContent)).toEqual([
+        "Site Builder",
+        "Blog posts",
+      ]);
+      expect(links[0]).toHaveAttribute(
+        "href",
+        "/admin/plugins/acme-builder/overview"
+      );
+    } finally {
+      branding.plugins = [];
+    }
+  });
+
+  it("links the plugin's step where its rail item opens, the first collection its panel lists, where it names no landing", () => {
+    branding.plugins = [
+      {
+        name: "@acme/forms",
+        placement: "standalone",
+        collections: ["forms", "form-submissions"],
+        appearance: { label: "Forms" },
+        // A menu link of its own, which its rail item opens only after its
+        // collections.
+        menu: [
+          {
+            id: "words",
+            label: "Visitor words",
+            to: "/admin/plugins/acme-forms/words",
+          },
+        ],
+      },
+    ];
+    try {
+      renderHeader(
+        <Editor
+          trail={{
+            kind: "entry",
+            collectionSlug: "form-submissions",
+            pluralLabel: "Submissions",
+            singularLabel: "Submission",
+            mode: "edit",
+          }}
+          title="From Ada"
+        />
+      );
+      const links = within(trail()).getAllByRole("link");
+      expect(links.map(link => link.textContent)).toEqual([
+        "Forms",
+        "Submissions",
+      ]);
+      expect(links[0]).toHaveAttribute("href", "/admin/collections/forms");
+    } finally {
+      branding.plugins = [];
+    }
   });
 
   it("calls a document with no title Untitled", () => {

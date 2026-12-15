@@ -79,16 +79,16 @@ from the page's title and address. Where the SEO plugin edits SEO for the page's
 draws the result from its own answer, the one its SEO tab shows, so the two always match.
 Where it is installed but SEO is turned off for the page's type, the row says so.
 
-**Page data** says how much data the page loads each time someone opens it, against
-the site's limit: "Page data: 12 of 500". A list's entries, an image, a link to an
-entry and a related entry each count once. Past the limit, the blocks that need more
-come up empty on the live site. Choose the line to see what the page loads and, over
-the limit, which blocks come up empty; choose one of those to select it.
-
-The top bar shows the same count only once the page nears its limit, from 80% of it:
-"Page data: 430 of 500 · what's this?" in amber, and in red with "· over the limit"
-once the limit is used up or passed. If the count can't be made, it says "Page data:
+**Content this page loads** says how much data the page loads each time someone opens
+it, against the site's limit. A list's entries, an image, a link to an entry and a
+related entry each count once. Past the limit, the blocks that need more come up empty
+on the live site. The line shows only once the page nears its limit, from 80% of it,
+here and in the top bar alike: "Content this page loads: 430 of 500 · what's this?" in
+amber, and in red with "· over the limit" once the limit is used up or passed. Choose it
+to see what the page loads and, over the limit, which blocks come up empty; choose one
+of those to select it. If the count can't be made, it says "Content this page loads:
 couldn't count · Retry", since a page whose count is hidden could be over its limit.
+Page checks gives the count at every level.
 
 The limit is 500 unless the site's code sets another with
 `pageBuilder({ maxQueries })`, a whole number up to 100,000. The page routes use it too, so the editor and the live
@@ -167,10 +167,10 @@ Under **Accessibility**, the checks find:
   ratio can be measured there, and a block whose colours come from a shared style isn't
   judged.
 
-Under **Content and data**, the list always starts with the page's data, **Page data: 12 of
-500**: how many reads the page makes against the limit a page may make (500 unless your
-site sets `maxQueries`). The top bar shows the same count only once a page nears the
-limit. Over the limit, each block that then shows empty on the live page is listed, with
+Under **Content and data**, the list always starts with the page's data, **Content this
+page loads: 12 of 500**: how many reads the page makes against the limit a page may make
+(500 unless your site sets `maxQueries`). The top bar and Page settings show the same
+count only once a page nears the limit. Over the limit, each block that then shows empty on the live page is listed, with
 what it misses. The checks also find:
 
 - **Bindings that no longer fit**, the same ones [Bindings to fix](#bindings-to-fix)
@@ -370,16 +370,19 @@ Hiding a side gives the canvas its room. The left panel you had open comes back 
 you use the rail again. The editor remembers which sides you hid, for you.
 
 The device buttons show Desktop and the site's two widest breakpoints, each as an icon.
-Point at one, or move to it with the keyboard, and its tooltip gives the device's name,
-width and the widths it styles, for example "Desktop · 1280px · styles for 1024px and
-wider". The width you are styling is always shown as text beside the buttons ("1280px").
+Point at one, or move to it with the keyboard, and its tooltip gives the device's name
+and the widths it styles, for example "Desktop · 1025px and wider" or "Tablet · up to
+1024px", the same words Settings › Screen sizes uses. The width the canvas draws it at is
+always shown as text beside the buttons ("1280px").
 A site with more breakpoints puts the rest in a menu beside them, under **More devices**.
 While you style one of those, the menu's button shows its icon. The buttons never change
 places.
 
 The canvas draws the page at the real width of the device you are styling, scaled to fit
-between the panels, edge to edge: no margin and no shadow around it. A device narrower
-than the space, such as a phone, is centred with a thin line along its edge.
+between the panels with a thin 4px margin and no shadow around it. The margin is where a
+selected block's outline goes when the block meets the page's edge, so the outline never
+covers the block's content. A device narrower than the space, such as a phone, is centred
+with a thin line along its edge.
 
 ## From the entry's form
 
@@ -680,16 +683,22 @@ are added from the Add panel's **Sections** tab.
 The rail shows only the panels that work in this editor. A panel that is not built yet
 has no item at all, so nothing on the rail opens an empty panel.
 
-| Item         | What it holds                                                                                                                                                                                                                                            |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Add**      | The blocks, components and saved sections you can place. Drag one onto the canvas, or choose it to place it by the selected block (see [Where a clicked block lands](#where-a-clicked-block-lands)), or at the end of the page when nothing is selected. |
-| **Layers**   | The page as a tree. Select, expand, move, hide, lock and rename blocks here. See [Working with a block's row in Layers](#working-with-a-blocks-row-in-layers).                                                                                           |
-| **Pages**    | The site's pages, with search. Open, add, duplicate, rename or delete one without leaving the editor. See [Pages](#pages).                                                                                                                               |
-| **Design**   | The site's look, in four tabs: **Colors**, **Type**, **Spacing** and **Styles**. See [The Design panel](/docs/page-builder/design-panel).                                                                                                                |
-| **Settings** | **Page settings**, with **Site settings** beside its tabs. See [Settings](#settings).                                                                                                                                                                    |
-| **Help**     | The keyboard shortcuts in effect, and links to these pages.                                                                                                                                                                                              |
+| Item           | What it holds                                                                                                                                                                                                                                                                                                   |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Add**        | Two tabs: **Blocks**, the blocks you can place, and **Sections**, your saved sections, with how many there are. Drag one onto the canvas, or choose it to place it by the selected block (see [Where a clicked block lands](#where-a-clicked-block-lands)), or at the end of the page when nothing is selected. |
+| **Layers**     | The page as a tree. Select, expand, move, hide, lock and rename blocks here. See [Working with a block's row in Layers](#working-with-a-blocks-row-in-layers).                                                                                                                                                  |
+| **Pages**      | The site's pages, its posts and its collection templates, with search. Open, add, duplicate, rename or delete a page without leaving the editor. See [Pages](#pages).                                                                                                                                           |
+| **Components** | The site's components, in four tabs: **All**, **Headers**, **Footers** and **Other**, each with its count. Place one as you place a block, or open it to edit it.                                                                                                                                               |
+| **Design**     | The site's look, in four tabs: **Colors**, **Type**, **Spacing** and **Styles**. See [The Design panel](/docs/page-builder/design-panel).                                                                                                                                                                       |
+| **Settings**   | The site's **Settings**, the same screen as Page Builder → Settings in the admin menu. The page's own settings are in the right panel. See [Settings](#settings).                                                                                                                                               |
+| **Help**       | The keyboard shortcuts in effect, and links to these pages.                                                                                                                                                                                                                                                     |
 
-Add, Layers and Design sit at the top. Settings and Help sit at the bottom.
+Add, Layers, Pages, Components and Design sit at the top. Settings and Help sit at the
+bottom. Each item is an icon: point at it to see its name and the key that opens it.
+
+Add lists no components, since the Components panel does. A search in Add that matches
+components says how many, as in "2 components match · Open Components", and **Open
+Components** opens the Components panel on the same search.
 
 The editor remembers the panel you left open, and on Design the tab you left on, the
 next time you open it. It remembers them for you, not for the browser, so two people
@@ -1021,10 +1030,11 @@ appears just above them:
 move along it, and <kbd>Escape</kbd> goes back to the words.
 
 A Text stays one paragraph: <kbd>Enter</kbd> (and <kbd>Shift</kbd>+<kbd>Enter</kbd>)
-starts a new line in it. Paste a passage with headings or lists and the words stay
-while the rest goes, with the note "Text keeps words, bold, italic and links. Use Rich
-text for headings and lists". Headings, lists and quotes belong in a **Rich text**
-block.
+starts a new line in it. Paste a passage with headings, lists or a quote and the Text
+becomes a **Rich text** holding them (see
+[Pasting from a document or a web page](/docs/page-builder/how-text-works#pasting-from-a-document-or-a-web-page)).
+Paste several paragraphs and they become its lines, with the note "Text keeps words,
+bold, italic and links. Use Rich text for headings and lists".
 
 The Text's field in the inspector edits the same words, and the canvas shows them as you
 type. A Text bound to a field takes a text field's words as one plain paragraph; a
@@ -1097,6 +1107,12 @@ recently, in this browser, and **All pages…** opens the Pages panel.
 
 Opening another page with work not yet saved asks first, as leaving the editor does.
 
+Each title in these lists, and each block's name in Layers, reads in its own writing
+direction, so an Urdu title reads right to left beside English ones. The canvas previews
+a page in its language's direction whatever the admin's language: a translated page in
+the language being edited, any other page in the direction of its own words, unless the
+site's own layout sets one.
+
 ### New page
 
 **New page** in the Pages panel, and **+ New page** on the Pages list, open one short
@@ -1165,34 +1181,9 @@ If the kind of page needs another field filled in that the dialog doesn't ask fo
 dialog names it with the reason, keeps what you typed, and offers **Open the form** to
 fill it there. Any other refusal is shown in the dialog, and nothing is made.
 
-### Header & footer
-
-Below the pages, **Header & footer** lists the site's headers & footers. Each shows a
-small picture of its published header above its footer, its name (**Site default** for
-the default, **Header & footer: Landing** for another), and how many pages show it:
-**Site default · 11 pages** for the default, **1 page**, **4 pages** or
-**Not used** for the others, with **Draft** or **Changes not published** where they
-apply. Choose a header & footer to open its form in a new tab; **New header & footer** opens a new
-one. You see this group only if you may read headers & footers.
-
-Each one's **⋯** menu offers:
-
-- **Open**, its form in a new tab.
-- **Make site default**, as the Header & footer list does: a header & footer whose header or footer
-  uses components that aren't published asks first. A header & footer that isn't published offers
-  **Publish it, then make default** instead. Shown if you may choose the site default.
-- **Rename**, in place: <kbd>Enter</kbd> keeps the new name, <kbd>Escape</kbd> leaves it.
-- **Duplicate**, which makes a draft copy, "Copy of …".
-- **Delete…**, which opens the same checks as **Remove header & footer…** on the
-  header & footer's form: pages that use it are moved to the site default first. The site default
-  itself can't be deleted: "This is the site default. Make another header & footer the
-  default before deleting it."
-
-Each item is shown only if you have the right it needs.
-
 ### Collection templates
 
-Below the headers & footers, **Collection templates** lists the site's collection
+Below the pages, **Collection templates** lists the site's collection
 templates. Each shows a small picture of its published design, its collection's name
 (**Blog post**) and how many entries it draws: **Used by 10 entries**, counting the
 collection's entries that don't have a design of their own, with **Draft** where it
@@ -1477,7 +1468,9 @@ to the block holding it, and <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>⌘</kbd>+
 
 ## Settings
 
-**Settings** at the bottom of the rail opens **Page settings**, titled with the page's name, with one
+**Settings** at the bottom of the rail opens the site's **Settings**, the same screen as Page
+Builder → Settings in the admin menu. **All page settings…** in the right panel, with nothing
+selected, opens **Page settings**, titled with the page's name, with one
 row of tabs that stays in view while a tab scrolls. Everything in it saves with the page, from
 **Save** or **Publish** in the top bar, as the line at the bottom of every tab says, beside
 **Open as form**, which opens the page's form with your unsaved changes. Pressing Enter in a
@@ -1892,6 +1885,10 @@ editor and the page around it both bind a key, Help shows the binding that runs 
 the editor.
 
 Escape closes Help and returns you to the rail.
+
+The rail's single-letter keys (A, L, P, C and D open panels) can be turned off for you in
+**Settings**, under **Only for you**: **Single-letter shortcuts**. Turn them off if you use
+speech input or press them by accident.
 
 ## Keyboard shortcuts
 

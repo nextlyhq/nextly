@@ -17,6 +17,8 @@ import { formatDateOnly, formatDateTime } from "@admin/lib/dates/format";
 import { adminMediaSrc } from "@admin/lib/media-utils";
 import { cn } from "@admin/lib/utils";
 
+import { relatedEntryLabel } from "../entry-title";
+
 // ============================================================================
 // Types
 // ============================================================================
@@ -124,12 +126,10 @@ function getRelationshipLabel(value: unknown): string {
     ) {
       return getRelationshipLabel(obj.value);
     }
-    // Try common title fields in order of preference
-    const label = obj.title || obj.name || obj.label || obj.email || obj.id;
-    if (label) {
-      // eslint-disable-next-line @typescript-eslint/no-base-to-string
-      return String(label);
-    }
+    // Its name by the one rule every relationship surface reads: "Untitled"
+    // for an entry saved before it was titled, its id where it has no title.
+    const label = relatedEntryLabel(obj);
+    if (label !== undefined) return label;
   }
 
   return "Related";

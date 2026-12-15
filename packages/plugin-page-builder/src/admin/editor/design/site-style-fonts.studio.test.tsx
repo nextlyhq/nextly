@@ -25,6 +25,11 @@ const saves = vi.hoisted(() => ({
   answer: (): unknown => ({ saved: true, issues: {} }),
 }));
 
+// "Publish design changes" reads the site style on its own, through a query
+// these studios are drawn without; its own tests draw it.
+vi.mock("./publish-design-changes", () => ({
+  PublishDesignChangesInHeader: () => null,
+}));
 vi.mock("@nextlyhq/plugin-sdk/client", () => ({
   useCan: (permission: string) => permission === "update-site-style",
 }));
@@ -159,7 +164,7 @@ function screenIn(studio: boolean): void {
   );
   render(
     studio ? (
-      <TokensStudio merged={TOKENS} supplied={undefined} pending={false}>
+      <TokensStudio merged={TOKENS} code={undefined} pending={false}>
         {fonts}
       </TokensStudio>
     ) : (
@@ -199,7 +204,7 @@ describe("the Fonts screen in the Variables studio", () => {
       issues: { tokens: "The site style wasn't saved. Try again." },
     });
     render(
-      <TokensStudio merged={TOKENS} supplied={undefined} pending={false}>
+      <TokensStudio merged={TOKENS} code={undefined} pending={false}>
         <EditElsewhere />
         <SiteFontsScreen
           faces={[LORA]}
@@ -227,7 +232,7 @@ describe("the Fonts screen in the Variables studio", () => {
     render(
       <TokensStudio
         merged={following}
-        supplied={undefined}
+        code={undefined}
         pending={false}
         classes={[
           {

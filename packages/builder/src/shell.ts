@@ -375,6 +375,19 @@ export {
 } from "./styles/breakpoints";
 export { BreakpointManager } from "./shell/breakpoint-manager";
 export type { BreakpointManagerProps } from "./shell/breakpoint-manager";
+/**
+ * A screen size described the one way every surface says it, "Desktop ·
+ * 1025px and wider", "Tablet · up to 1024px", for a host that lists the
+ * site's screen sizes beside the manager (a removal's before and after).
+ *
+ * @experimental
+ */
+export {
+  CONTAINER_WIDTH_WORDS,
+  describeScreenSize,
+  screenSizeFrom,
+  screenSizeUpTo,
+} from "./glossary/words";
 
 /**
  * The control that sizes the canvas, and the derivations behind it.
@@ -915,6 +928,20 @@ export type {
  */
 export { GroupToggle } from "./panels/design/design-group-toggle";
 export { TokensPanel, useVariablesHeader } from "./panels/design/tokens-panel";
+/**
+ * @experimental The mark beside a setting the site's code sets that an
+ * admin can change too: "Changed here" with the code's value and "Use the
+ * code value", or "Set by your developer" where the code locks it.
+ */
+export {
+  ChangedHereTag,
+  CodeValueMark,
+  type CodeValueMarkProps,
+  type CodeValueState,
+} from "./panels/design/code-value-mark";
+export type { FluidRangeFromCode } from "./panels/design/fluid-range-box";
+/** @experimental Whether the site's code locks the fluid range (see the Design panel). */
+export { FluidRangeLocked } from "./panels/design/fluid-popover";
 export type {
   GroupFolds,
   TokensPanelProps,
@@ -978,7 +1005,12 @@ export type {
  * The editor's words, spelled once, for every surface a host draws beside the
  * shell's own: a panel it mounts names its places with these.
  */
-export { DESIGN_SEARCH_WORDS, EDITOR_WORDS } from "./glossary/editor-words";
+export {
+  DESIGN_SEARCH_WORDS,
+  EDITOR_WORDS,
+  // The font roles' names, which a host's list of design changes names them by.
+  FONT_ROLE_WORDS,
+} from "./glossary/editor-words";
 export type { EditorWord } from "./glossary/editor-words";
 /*
  * The two class surfaces, and the rules both answer from.

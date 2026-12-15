@@ -46,7 +46,11 @@ import {
   siteHeaderFooterOption,
   type SiteHeaderFooter,
 } from "../site-header-footer";
-import { resolveSiteStyle, type SiteStyleData } from "../site-style";
+import {
+  codeSiteStyle,
+  resolveSiteStyle,
+  type SiteStyleData,
+} from "../site-style";
 import type { VariablesInUseCheck } from "../site-style-storage";
 import type { RegisteredStarterPage } from "../starter-pages/starter-pages";
 import { checkedTemplateAddresses } from "../templates/template-addresses";
@@ -62,7 +66,13 @@ import { fontCatalogueParts, type PageBuilderOptions } from "./options";
  * the passes it leaves running.
  */
 export interface AddressStart {
-  readonly check: () => Promise<void>;
+  /**
+   * Refuses the start over an address the code gives that cannot be served.
+   * Answers whether the passes may run: false where the stored template
+   * addresses could not be read because the database lacks a newer column
+   * (said in the log), since the passes read the same rows.
+   */
+  readonly check: () => Promise<boolean>;
   readonly passes: () => Promise<void>;
 }
 
@@ -143,6 +153,18 @@ export interface DefinitionState {
    * rather than judging against slugs nothing resolved.
    */
   templateGuard: TemplateGuardSetup | null;
+  /**
+   * Bring entries whose picks a deleted alternate took to what they hold
+   * now, together, through the address claims: published by them once
+   * installed, and read by the picks' cascade per call.
+   */
+  settleRepicked:
+    | ((
+        tx: PluginCollectionTransaction,
+        collection: string,
+        ids: readonly string[]
+      ) => Promise<void>)
+    | null;
   /**
    * How the blocks field judges composition, once the plugin is installed.
    * Until then only a document's own rules run: nothing is installed to read
@@ -269,6 +291,7 @@ export function createDefinition(opts: PageBuilderOptions): Definition {
     waitingEntriesOf: null,
     publishReachOf: null,
     templateGuard: null,
+    settleRepicked: null,
     composition: undefined,
     rewriteInstall: null,
     bindingReportCtx: null,
@@ -430,7 +453,11 @@ export function createDefinition(opts: PageBuilderOptions): Definition {
   // `loadSiteStyle`, which reads per request.
   // The core blocks' looks join the code tier, so the site receives them as
   // shared styles its code supplies.
-  const configStyle = resolveSiteStyle(withCoreLooks(opts.siteStyle));
+  // Each setting the code writes `{ value, locked: true }` is read as its
+  // value, and listed in the tier's `locked`.
+  const configStyle = resolveSiteStyle(
+    withCoreLooks(codeSiteStyle(opts.siteStyle))
+  );
   // The code tier's class ids, for the routes that refuse to rename or remove
   // what code supplies. One set, refreshed in place with the code tier.
   const configClassIds = new Set(

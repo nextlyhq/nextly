@@ -92,6 +92,13 @@ beforeEach(() => {
 });
 
 describe("useSiteStyleHistory", () => {
+  it("remounts the surfaces holding a copy when the stored style is rewritten behind them", () => {
+    const { result } = renderHook(() => useSiteStyleHistory());
+    const before = result.current.replay.revision;
+    act(() => result.current.history.rewritten?.());
+    expect(result.current.replay.revision).toBe(before + 1);
+  });
+
   it("hands a step to the history the editor connected", () => {
     const { result } = renderHook(() => useSiteStyleHistory());
     const recorded: EditorStep[] = [];

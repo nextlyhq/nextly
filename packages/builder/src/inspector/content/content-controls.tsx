@@ -54,6 +54,7 @@ import * as React from "react";
 
 import { LIST_ITEM_WORDS, NO_ICON_WORDS } from "../../glossary/editor-words";
 import { radioGroupStep } from "../../shared/roving-radios";
+import type { AskedSetting } from "../../store/editor-asks";
 import { typedNumber, useLiveDraft } from "../../store/live-draft";
 import {
   fitsSideBySide,
@@ -64,6 +65,7 @@ import { commitOnEnter } from "../commit-on-enter";
 import { CssHint } from "../css-hint";
 import { FieldRow, type FieldRowType } from "../field-row";
 import { propLabel, type EditableProp } from "../inspector";
+import { SHORTCUT_IDS } from "../style-inspector/block-shortcuts-field";
 
 import { BlockStyleIconContext } from "./block-style-icon";
 import { CollectionControl, SortControl } from "./collection-loop-controls";
@@ -117,6 +119,18 @@ export { RichTextField } from "./rich-text-control";
 export { CONTENT_CONTROL_TYPES };
 
 /**
+ * Takes the author to one of the shown block's settings on another tab, as a
+ * page check's item does: the panel shows the tab, opens the setting's
+ * section and puts the cursor in it. Provided by the Content tab where the
+ * editor can; without it a control says where the setting is in words.
+ */
+export const AskSettingContext: React.Context<
+  ((setting: AskedSetting) => void) | undefined
+> = React.createContext<((setting: AskedSetting) => void) | undefined>(
+  undefined
+);
+
+/**
  * The words a block gives a prop to explain it (`hint`), shown under its
  * control and read as its description, or `undefined` for none.
  */
@@ -124,6 +138,17 @@ function propHint(prop: EditableProp): string | undefined {
   return typeof prop.schema.hint === "string" && prop.schema.hint !== ""
     ? prop.schema.hint
     : undefined;
+}
+
+/**
+ * The words under a yes-or-no prop's switch for the state it is in: the
+ * block's `hintOff` while the switch is off, when it gives one, so the line
+ * never asks for what is already done ("Turn off to name it" under a switch
+ * that is off); its `hint` otherwise.
+ */
+function switchHint(prop: EditableProp, on: boolean): string | undefined {
+  const off = prop.schema.hintOff;
+  return !on && typeof off === "string" && off !== "" ? off : propHint(prop);
 }
 
 /** A prop's value as editable text, or empty when it is not representable. */
@@ -296,8 +321,10 @@ function CheckboxControl({
 }: ContentControlProps): React.JSX.Element {
   // A block's words for what "on" means beyond the label (a Button's
   // Disabled: "Visitors can't press it."), under the row and read as the
-  // switch's description, as a typed field's hint is.
-  const hint = propHint(prop);
+  // switch's description, as a typed field's hint is. A block may give other
+  // words for while it is off (`hintOff`), which replace them then.
+  const checked = (prop.value ?? prop.defaultValue) === true;
+  const hint = switchHint(prop, checked);
   return (
     // As every other row is: the label in the label column, the switch in the
     // control column, where a switch drawn before its label broke the column.
@@ -311,8 +338,8 @@ function CheckboxControl({
       <Switch
         id={id}
         disabled={disabled}
-        checked={(prop.value ?? prop.defaultValue) === true}
-        onCheckedChange={checked => onCommit(prop.name, checked)}
+        checked={checked}
+        onCheckedChange={next => onCommit(prop.name, next)}
         {...(hint === undefined ? {} : { "aria-describedby": `${id}-hint` })}
       />
     </FieldRow>
@@ -1072,6 +1099,7 @@ function IconControl({
             onCommit(prop.name, next ?? undefined);
           }}
         />
+        {prop.schema.display === ICON_SIZED_DISPLAY ? <IconSizeWay /> : null}
       </FieldRow>
       {!offersNoIcon(prop.name, styleIcon, none) ? null : (
         <NoIconSwitch
@@ -1082,6 +1110,37 @@ function IconControl({
         />
       )}
     </>
+  );
+}
+
+/**
+ * The `display` an icon prop declares when its block is sized in Style ›
+ * Size (the Icon block's own icon), so its field points there.
+ */
+const ICON_SIZED_DISPLAY = "sized";
+
+/**
+ * Under an Icon's field: its size is set in Style › Size, the one place the
+ * Icon is sized, so an author looking for it in Content is taken there.
+ */
+function IconSizeWay(): React.JSX.Element {
+  const ask = React.useContext(AskSettingContext);
+  return (
+    <p className="nx-inspector__note" data-content-control="icon-size-way">
+      {"Set its size in "}
+      {ask === undefined ? (
+        "Style › Size"
+      ) : (
+        <button
+          type="button"
+          className="nx-settings-note__link"
+          onClick={() => ask({ tab: "style", id: SHORTCUT_IDS.size })}
+        >
+          Style › Size
+        </button>
+      )}
+      .
+    </p>
   );
 }
 

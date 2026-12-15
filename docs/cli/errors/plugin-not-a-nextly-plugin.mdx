@@ -1,0 +1,24 @@
+---
+title: PLUGIN_NOT_A_NEXTLY_PLUGIN
+description: "`nextly plugins add` was given a package that does not say it is a Nextly plugin: it has neither the `nextly-plugin` keyword nor `nextly` among its peer dependencies."
+---
+
+## Cause
+
+`nextly plugins add` was given a package that does not say it is a Nextly plugin: it has neither the `nextly-plugin` keyword nor `nextly` among its peer dependencies.
+
+A Nextly plugin says so in its package.json: it lists the `nextly-plugin` keyword, or it has `nextly` among its peer dependencies. `nextly plugins add` reads the package's package.json before anything is installed, from the package registry, or from the package itself for a folder or with `--skip-install`, and this package says neither. It is refused, so a package named like a plugin that is something else is never installed by mistake. Your package.json, lockfile and `node_modules` were not changed.
+
+## Fix
+
+- Check the package name for a typo. Nextly's own plugins are added by their short names: run `nextly plugins search` to list them.
+- If the package is your own plugin, add `"keywords": ["nextly-plugin"]` to its package.json, publish it again (or use the folder), then run the command again.
+
+## Example
+
+```text
+✗ @acme/seo 1.2.0 is not a Nextly plugin.
+  Why:  A Nextly plugin says so in its package.json, with the `nextly-plugin` keyword or `nextly` among its peer dependencies, and this package has neither. Nothing was installed or changed.
+  Next: Check the package name. If it is your own plugin, add the `nextly-plugin` keyword to its package.json, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-not-a-nextly-plugin  (PLUGIN_NOT_A_NEXTLY_PLUGIN)
+```

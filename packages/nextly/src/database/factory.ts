@@ -32,6 +32,7 @@ import type { BaseAdapterConfig } from "@nextlyhq/adapter-drizzle/types";
 
 import { validatePostgresSchema } from "../domains/schema/services/postgres-schema";
 import { env, readPoolSettings } from "../lib/env";
+import { useServerCollation } from "../lib/system-columns";
 import {
   MISSING_DATABASE_URL_ADVICE,
   schemaDatabaseUrl,
@@ -76,6 +77,13 @@ export interface AdapterConfig extends BaseAdapterConfig {
    * connect either way.
    */
   readOnly?: boolean;
+
+  /**
+   * SQLite only: whether the connect switches the file to WAL. Unset, it does,
+   * as an application's own adapter does. `false` leaves the file in the
+   * journal mode it is in. PostgreSQL and MySQL have no journal mode to keep.
+   */
+  wal?: boolean;
 }
 
 /**
@@ -280,10 +288,12 @@ export async function createAdapter(
     if (type !== "sqlite" || sqliteDriverFault(error) === undefined) {
       throw error;
     }
-    throw (
-      sqliteDriverError(error, await projectFixManager(process.cwd())) ?? error
-    );
+    throw sqliteDriverError(error, projectFixManager(process.cwd())) ?? error;
   }
+  // A MySQL server names the collation its slug columns compare exactly by
+  // (`slugCollationMysql`). Recorded once connected, so an adapter that
+  // failed to connect never replaces one whose server has answered.
+  if (type === "mysql") useServerCollation(adapter);
   return adapter;
 }
 

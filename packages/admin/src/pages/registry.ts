@@ -96,8 +96,8 @@ const FieldGroupsPage = lazyRoute(
 );
 const DashboardPage = lazyRoute(() => import("./dashboard/index"));
 const AccountPage = lazyRoute(() => import("./dashboard/account/index"));
-const CliSignInPage = lazyRoute(() => import("./(auth)/cli-sign-in"));
-const CliSignInCodePage = lazyRoute(() => import("./(auth)/cli-sign-in-code"));
+const CliSignInPage = lazyRoute(() => import("./cli-sign-in/index"));
+const CliSignInCodePage = lazyRoute(() => import("./cli-sign-in/code"));
 const InboxPage = lazyRoute(() => import("./dashboard/inbox/index"));
 // Media's first page is asked for beside its code, rather than after it
 // arrives and the screen mounts.

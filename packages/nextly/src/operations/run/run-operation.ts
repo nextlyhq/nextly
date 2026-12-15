@@ -451,6 +451,15 @@ function approvalQuestion(
     effects: op.effects,
     triggers: plan?.triggers ?? [],
     planId: plan?.id ?? null,
+    plan:
+      plan === null
+        ? null
+        : {
+            items: plan.summary?.count ?? null,
+            ...(plan.removesForGood === undefined
+              ? {}
+              : { removesForGood: plan.removesForGood }),
+          },
     dryRun,
   };
 }

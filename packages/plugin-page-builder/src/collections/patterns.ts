@@ -69,6 +69,10 @@ export function patternsCollection(): CollectionConfig {
   return defineCollection({
     slug: PATTERNS_SLUG,
     labels: { singular: "Section", plural: "Sections" },
+    // Said under the list's title: a section is copied into a page, so the
+    // list has no "Used on" column, and this answers what that raises.
+    description:
+      "Sections are copied into pages; editing one here doesn't change pages that already use it.",
     fields: [
       text({ name: "title", required: true }),
       // Unique, so two patterns cannot answer to one name. Uniqueness is
@@ -147,6 +151,10 @@ export function patternsCollection(): CollectionConfig {
     admin: {
       useAsTitle: "title",
       hidden: true,
+      // The list's columns until the reader chooses in Columns: the name,
+      // what it is for and its category. Slug is every row's id for code
+      // and other documents, so it is offered in Columns, not shown.
+      defaultColumns: ["title", "description", "category"],
       // "Import from file" above the list, where a file exported from
       // another site is brought in after its preview.
       components: { BeforeListTable: TRANSFER_IMPORT_COMPONENT },

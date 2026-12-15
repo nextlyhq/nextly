@@ -111,7 +111,7 @@ describe.each(getConfiguredTestDialects())(
 
     /** One request through the real dispatcher, as a browser would make it. */
     async function call(
-      method: "GET" | "POST" | "PATCH",
+      method: "GET" | "POST" | "PATCH" | "PUT",
       path: string[],
       cookie: string,
       body?: unknown
@@ -341,6 +341,8 @@ describe.each(getConfiguredTestDialects())(
         current: "--brand-",
         code: "--acme-",
         stored: "--brand-",
+        // The saved prefix is in use over the code's: Settings marks it.
+        changed: true,
       });
 
       // The code's own prefix clears the saved one, so the code decides again.
@@ -444,6 +446,145 @@ describe.each(getConfiguredTestDialects())(
       expect(await read(chooser)).toMatchObject({
         mayManageSite: true,
         mayChooseDefaultLayout: true,
+      });
+    });
+
+    describe("settings the site's code sets", () => {
+      const CODE_TABLET = {
+        viewport: [{ id: "tablet", label: "Tablet", maxWidth: 1024 }],
+        container: [],
+      };
+
+      it("are starting values: a change here is used and marked, and the code's value removes it", async () => {
+        const t = await boot({ siteStyle: { breakpoints: CODE_TABLET } });
+        const cookie = await holding(t, "manage-page-builder-site");
+        const settings = async () =>
+          (await call("GET", plugin("site", "settings"), cookie)).body;
+        expect(await settings()).toMatchObject({
+          breakpoints: CODE_TABLET,
+          breakpointsFromCode: {
+            code: CODE_TABLET,
+            changed: false,
+            locked: false,
+          },
+        });
+
+        const saved = await call(
+          "POST",
+          plugin("site", "breakpoints"),
+          cookie,
+          {
+            breakpoints: TABLET,
+          }
+        );
+        expect(saved.status).toBe(200);
+        expect(await settings()).toMatchObject({
+          breakpoints: TABLET,
+          breakpointsFromCode: { code: CODE_TABLET, changed: true },
+        });
+
+        // "Use the code value" sends the code's set: nothing is stored, so
+        // a later code value reaches the site.
+        const back = await call("POST", plugin("site", "breakpoints"), cookie, {
+          breakpoints: CODE_TABLET,
+        });
+        expect(back.status).toBe(200);
+        expect(await storedBreakpoints(t)).toBeNull();
+        expect(await settings()).toMatchObject({
+          breakpoints: CODE_TABLET,
+          breakpointsFromCode: { changed: false },
+        });
+      });
+
+      it("refuses a change to one the code locks from every route that writes it", async () => {
+        const t = await boot({
+          siteStyle: {
+            breakpoints: { value: CODE_TABLET, locked: true },
+            tokens: { tokens: [], prefix: { value: "--brand-", locked: true } },
+          },
+        });
+        const cookie = await holding(
+          t,
+          "read-site-style",
+          "update-site-style",
+          "manage-page-builder-site"
+        );
+        const refused = (answer: { status: number; body: unknown }) => {
+          expect(answer.status).toBe(403);
+          expect(JSON.stringify(answer.body)).toContain(
+            "set by your developer in the site's code"
+          );
+        };
+        // Settings' routes: the screen sizes (a dry run too), their undo,
+        // and the prefix (a dry run too).
+        for (const body of [
+          { breakpoints: TABLET, dryRun: true },
+          { breakpoints: TABLET },
+        ]) {
+          refused(
+            await call("POST", plugin("site", "breakpoints"), cookie, body)
+          );
+        }
+        refused(
+          await call(
+            "POST",
+            plugin("site", "breakpoints", "removal", "undo"),
+            cookie,
+            { runId: "run-1" }
+          )
+        );
+        for (const body of [
+          { prefix: "--acme-", dryRun: true },
+          { prefix: "--acme-" },
+        ]) {
+          refused(
+            await call("POST", plugin("site", "css-prefix"), cookie, body)
+          );
+        }
+        // The Single's own write, as Design or any API caller makes it.
+        refused(
+          await call("PATCH", ["singles", SITE_STYLE_SLUG], cookie, {
+            tokens: { tokens: [], prefix: "--acme-" },
+            _overwrite: true,
+          })
+        );
+        // And the server's own code.
+        await expect(
+          t.nextly.updateSingle({
+            slug: SITE_STYLE_SLUG,
+            data: { breakpoints: TABLET, _overwrite: true },
+            overrideAccess: true,
+          })
+        ).rejects.toThrow("set by your developer in the site's code");
+        expect(await storedBreakpoints(t)).toBeNull();
+        expect(await storedTokens(t)).not.toMatchObject({ prefix: "--acme-" });
+
+        // The settings read says so, and the code's values are in use.
+        const read = (await call("GET", plugin("site", "settings"), cookie))
+          .body;
+        expect(read).toMatchObject({
+          breakpoints: CODE_TABLET,
+          breakpointsFromCode: { locked: true, changed: false },
+          prefix: { current: "--brand-", code: "--brand-", locked: true },
+        });
+      });
+
+      it("refuses the site's header and footer where its code draws them", async () => {
+        const t = await boot({ siteHeaderFooter: "code" });
+        const cookie = await holding(
+          t,
+          "manage-page-builder-site",
+          "update-components",
+          "publish-components"
+        );
+        const answer = await call("PUT", plugin("site", "parts"), cookie, {
+          header: null,
+          footer: null,
+        });
+        expect(answer.status).toBe(403);
+        expect(JSON.stringify(answer.body)).toContain(
+          "set by your developer in the site's code"
+        );
       });
     });
   }

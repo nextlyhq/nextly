@@ -97,7 +97,7 @@ import { useStoredSiteStyle } from "./site-style-read";
 import { changedThrough, type StoredHalves } from "./site-style-route-step";
 
 /** The four sections of the document, each one studio's to own. */
-export type SiteStyleSection = keyof SiteStyleData;
+export type SiteStyleSection = Exclude<keyof SiteStyleData, "locked">;
 
 /**
  * The site style as the editor should draw it: the host's code-stated defaults
@@ -329,6 +329,13 @@ export interface SiteStyleHistory {
      */
     stored?: unknown
   ) => void;
+  /**
+   * Says the stored style was rewritten behind the surfaces' back (design
+   * changes discarded): every surface holding a copy of it remounts, as after
+   * an undo, so none goes on showing or writing back the value put away.
+   * Called once the read holds the rewrite. Absent outside an editor.
+   */
+  readonly rewritten?: () => void;
 }
 
 /**

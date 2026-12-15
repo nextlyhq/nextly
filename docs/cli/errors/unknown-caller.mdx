@@ -1,0 +1,23 @@
+---
+title: UNKNOWN_CALLER
+description: "The approval rules were asked about a caller of a kind they don't know, so the run was refused before anything was changed."
+---
+
+## Cause
+
+The approval rules were asked about a caller of a kind they don't know, so the run was refused before anything was changed.
+
+The approval rules answer for the callers they know: the command line on this machine, a command-line sign-in, an agent pass, an AI app, an API key made for an agent, and an ordinary API key. Asked about any other, they refuse rather than let the run through. No `nextly` command asks this way.
+
+## Fix
+
+- If a `nextly` command printed it, report it with the command you ran.
+
+## Example
+
+```text
+✗ The run's caller is none Nextly knows, so nothing was changed.
+  Why:  A caller the rules can't place can't be judged, so it is refused rather than let through.
+  Next: Report it: no Nextly command should ask about a caller of an unknown kind.
+  Docs: https://nextlyhq.com/docs/cli/errors/unknown-caller  (UNKNOWN_CALLER)
+```

@@ -464,7 +464,10 @@ describe.each(getConfiguredTestDialects())(
           })
         );
         const slug = read.address?.slug ?? "";
-        expect(slug, collection).toBe("release-notes-unicode-more");
+        // The address keeps the title's own letters, lowercased, as core's
+        // slug rule spells them in every script (nextlyhq/nextly#5914);
+        // only the punctuation and spaces become dashes.
+        expect(slug, collection).toBe("release-notes-ünïcödé-more");
         expect((await storedAt(collection, slug))[0]?.id, collection).toBe(
           item.id
         );

@@ -11,7 +11,7 @@
  *
  * @module layout/__tests__/DashboardLayout.rail-foot.test
  */
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@admin/__tests__/utils";
 import userEvent from "@testing-library/user-event";
 import { useEffect, type JSX, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,6 +21,11 @@ import { registerComponent } from "@admin/lib/plugins/component-registry";
 // The held banner asks the server; this suite is about the shell around it.
 vi.mock("@admin/components/features/environments/HeldBanner", () => ({
   HeldBanner: () => null,
+}));
+// The environment mark reads the same answer, which these tests don't give.
+vi.mock("@admin/components/features/environments/EnvironmentMark", () => ({
+  EnvironmentMark: () => null,
+  EnvironmentBarMark: () => null,
 }));
 vi.mock("@admin/components/layout/sidebar/DualSidebar", async () => {
   const { RailFootPluginPlace } = await import(

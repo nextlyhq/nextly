@@ -824,9 +824,9 @@
  * Above is for the values that need the width (long text, links, media,
  * lists, code), where a control beside a label would show a few letters.
  *
- * ONE label column for the rows drawn by these parts, so the controls start
- * at one place and read as a column. (The Style tab's own rows keep their
- * 7.5rem column until they are drawn by these parts too.) It is fixed rather
+ * ONE label column for the rows drawn by these parts, on every tab, the
+ * Style tab's included, so the controls start at one place and read as a
+ * column. It is fixed rather
  * than sized to the longest label, and never gives its room to a control: a
  * long label takes a second line instead of being cut, so it reads whole.
  *
@@ -935,7 +935,9 @@
  * Side by side: two cells to a line, each a row labelled above its control,
  * its end slot at the end of the label's line so the halves keep their
  * width. A pair that wants four to a line where there is room says so in
- * its own class (a position's offsets).
+ * its own class (a position's offsets). A cell is a row drawn in a
+ * side-by-side row or among cells laid out by the rows around them (a
+ * minimum beside a maximum), which `FieldRow` marks `data-cell`.
  */
 .nx-field-pair {
   display: grid;
@@ -943,18 +945,18 @@
   gap: var(--nx-builder-row-gap);
 }
 
-.nx-field-pair > .nx-inspector__field {
+.nx-inspector__field[data-cell] {
   grid-template-columns: minmax(0, 1fr) var(--nx-field-end-slot);
   align-content: start;
 }
 
-.nx-field-pair > .nx-inspector__field > * {
+.nx-inspector__field[data-cell] > * {
   grid-column: 1 / -1;
 }
 
 /* The label's line is the end slot's height, set or not, so the cells'
    controls start on one line. */
-.nx-field-pair > .nx-inspector__field > :is(label, .nx-inspector__field-name) {
+.nx-inspector__field[data-cell] > :is(label, .nx-inspector__field-name) {
   grid-column: 1;
   grid-row: 1;
   min-block-size: var(--nx-field-end-slot);
@@ -962,7 +964,7 @@
   align-items: center;
 }
 
-.nx-field-pair > .nx-inspector__field > .nx-inspector__field-end {
+.nx-inspector__field[data-cell] > .nx-inspector__field-end {
   grid-column: 2;
   grid-row: 1;
 }
@@ -1100,137 +1102,6 @@
   line-height: 1.3;
   color: var(--nx-builder-text-muted);
   overflow-wrap: anywhere;
-}
-
-/*
- * A container's Arrange: Stack, Row or Grid, the CSS it writes small under
- * the choice, and the rows the choice offers.
- */
-.nx-arrange {
-  display: grid;
-  row-gap: var(--nx-builder-row-gap);
-  min-width: 0;
-}
-
-.nx-arrange__css {
-  margin: 0;
-  font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 0.6875rem;
-  line-height: 1.3;
-  color: var(--nx-muted-foreground);
-  overflow-wrap: anywhere;
-}
-
-.nx-arrange__custom,
-.nx-arrange__unused {
-  margin: 0;
-  font-size: var(--nx-builder-font-size);
-  color: var(--nx-muted-foreground);
-}
-
-.nx-arrange__link,
-.nx-arrange__clear {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--nx-foreground);
-  font: inherit;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  cursor: pointer;
-  justify-self: start;
-}
-
-.nx-arrange__link:focus-visible,
-.nx-arrange__clear:focus-visible {
-  outline: 2px solid var(--nx-ring);
-  outline-offset: 2px;
-}
-
-.nx-arrange__select {
-  inline-size: 100%;
-  min-inline-size: 0;
-  block-size: var(--nx-builder-control-height);
-  border: 1px solid var(--nx-border);
-  border-radius: var(--radius-md);
-  background: var(--nx-background);
-  color: var(--nx-foreground);
-  font-size: var(--nx-builder-font-size);
-}
-
-/*
- * The 3×3 Align: nine named points, the chosen one filled, each 24 by 24 so
- * it can be hit. Small enough to sit beside its label at the panel's
- * narrowest width.
- */
-.nx-align-grid__wrap {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-  min-width: 0;
-}
-
-.nx-align-grid__wrap .nx-inspector__note {
-  margin: 0;
-}
-
-.nx-align-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1.5rem);
-  grid-template-rows: repeat(3, 1.5rem);
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--nx-border);
-  border-radius: var(--radius-md);
-  flex: none;
-}
-
-.nx-align-grid__point {
-  display: grid;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  border-radius: 3px;
-  background: transparent;
-  cursor: pointer;
-}
-
-.nx-align-grid__point::after {
-  content: "";
-  inline-size: 4px;
-  block-size: 4px;
-  border-radius: 50%;
-  background: var(--nx-muted-foreground);
-}
-
-.nx-align-grid__point:hover::after {
-  background: var(--nx-foreground);
-}
-
-.nx-align-grid__point[aria-checked="true"] {
-  background: var(--nx-foreground);
-}
-
-.nx-align-grid__point[aria-checked="true"]::after {
-  background: var(--nx-background);
-}
-
-/* A point whose place along the axis Spread holds is not used while Spread
-   is on: drawn as a ring, not a dot, and still chosen by a press. */
-.nx-align-grid__point[data-not-in-use]::after {
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--nx-muted-foreground);
-}
-
-/* Chosen as well: the ring in the chosen point's inverted color. */
-.nx-align-grid__point[aria-checked="true"][data-not-in-use]::after {
-  box-shadow: inset 0 0 0 1px var(--nx-background);
-}
-
-.nx-align-grid__point:focus-visible {
-  outline: 2px solid var(--nx-ring);
-  outline-offset: 0;
 }
 
 /*

@@ -599,20 +599,20 @@ test.describe("the blog post page, rebuilt with a template", () => {
         status: "published",
       });
       const OWN_HEADING = `Drawn by its own design ${STAMP}`;
-      const given = await api.post(ACTIONS, {
-        headers: await pluginHeaders(api),
+      // Its own design as a site made before alternates keeps it: nothing
+      // offers a new one, so it is written as it was stored, a draft row
+      // naming the post.
+      const given = await api.post(TEMPLATES, {
         data: {
-          action: {
-            kind: "give-entry-design",
-            collection: JOURNAL.posts,
-            entry: own.id,
-          },
+          title,
+          entry: `${encodeURIComponent(JOURNAL.posts)}/${encodeURIComponent(own.id)}`,
+          entryCollection: JOURNAL.posts,
+          entryId: own.id,
         },
       });
       expect(given.ok(), await given.text()).toBe(true);
-      const designId = (
-        (await given.json()) as { item: { template: { id: string } } }
-      ).item.template.id;
+      const designId = ((await given.json()) as { item: { id: string } }).item
+        .id;
       const designed = await api.patch(`${TEMPLATES}/${designId}`, {
         data: {
           content: {

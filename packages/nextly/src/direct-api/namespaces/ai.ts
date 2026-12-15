@@ -16,7 +16,13 @@
  * @experimental The contract settles as the first AI feature exercises it.
  * @module direct-api/namespaces/ai
  */
-import type { AuthenticatedScope } from "../../auth/authenticated-scope";
+import { z } from "zod";
+
+import {
+  type AuthenticatedScope,
+  scopeKeyId,
+} from "../../auth/authenticated-scope";
+import type { AuthContext } from "../../auth/middleware";
 import type {
   AIAgent,
   AIRunTarget,
@@ -33,10 +39,55 @@ import type {
 } from "../../domains/ai/ai-service";
 import { onAIUsage } from "../../domains/ai/ai-usage-events";
 import { aiService } from "../../domains/ai/ai-wiring";
+import { NextlyError } from "../../errors/nextly-error";
 import type { DirectAPIConfig, UserContext } from "../types/shared";
 
 import type { NextlyContext } from "./context";
-import { checkedCaller } from "./helpers";
+import {
+  checkedCaller,
+  checkedScope,
+  mergeConfig,
+  ownCallerOption,
+  suppliedByCall,
+} from "./helpers";
+
+/**
+ * The fields of a Direct API person that are its identity and roles, which
+ * travel in an AI caller's own fields: everything else it carries is a claim,
+ * as a REST caller's token claims are everything beside its identity.
+ */
+const IDENTITY_FIELDS = new Set(["id", "email", "name", "role", "roles"]);
+
+/**
+ * `caller` with the email, the name and the claims of the person a Direct API
+ * call names, so an AI run's reads are judged as that call's own reads are:
+ * a Direct API read hands its hooks and rules the person as the call named
+ * them, claims and all. The caller decided by `checkedCaller` is otherwise
+ * left as it is.
+ */
+function withPersonOf(caller: AuthContext, person: UserContext | undefined) {
+  if (person === undefined) return caller;
+  const claims = Object.fromEntries(
+    Object.entries(person).filter(([field]) => !IDENTITY_FIELDS.has(field))
+  );
+  const { email, name } = person;
+  return {
+    ...caller,
+    ...(typeof email === "string" ? { userEmail: email } : {}),
+    ...(typeof name === "string" ? { userName: name } : {}),
+    ...(Object.keys(claims).length > 0 ? { claims } : {}),
+  };
+}
+
+/** A key's id as a call may name it: a string with something in it. */
+const API_KEY_ID = z.string().min(1);
+
+/** A call's `apiKeyId` refused, in plain words, under `code`. */
+function apiKeyIdRefused(code: string, message: string): NextlyError {
+  return NextlyError.validation({
+    errors: [{ path: "apiKeyId", code, message }],
+  });
+}
 
 /** @experimental Who an AI call acts as. */
 export interface AICallerArgs {
@@ -58,6 +109,16 @@ export interface AICallerArgs {
    * the person's, never more.
    */
   agent?: AIAgent | null;
+  /**
+   * The API key a run, a stream or an embedding is made for, by its id,
+   * where `actor` is that key's scope. Required with a key scope, and refused
+   * without one: it must be the key authentication made the scope from, and
+   * the key is confirmed to stand and to match the scope before anything is
+   * sent to a model, and asked about again by this id before each of a run's
+   * reads and model calls. A scope built by hand names no key, so it is
+   * refused with any key id.
+   */
+  apiKeyId?: string;
 }
 
 /** @experimental What a status is asked about: who, and optionally which content. */
@@ -99,8 +160,8 @@ export interface AINamespace {
 }
 
 export function createAINamespace(ctx: NextlyContext): AINamespace {
-  /** The checked caller, or null for a call that asked to be trusted. */
-  function callerOf(args: AICallerArgs = {}): AICaller {
+  /** Who the call names, as the seam reads every namespace's call. */
+  function accessOf(args: AICallerArgs = {}): DirectAPIConfig {
     // `user` and `actor` passed on only when the call names them, so the
     // seam reads them as every namespace's are: a call naming a user and no
     // key is that person, and one naming neither keeps the instance's.
@@ -109,7 +170,86 @@ export function createAINamespace(ctx: NextlyContext): AINamespace {
     };
     if ("user" in args) access.user = args.user;
     if ("actor" in args) access.actor = args.actor;
-    return checkedCaller(ctx.defaultConfig, access);
+    return access;
+  }
+
+  /** The checked caller, or null for a call that asked to be trusted. */
+  function callerOf(args: AICallerArgs = {}): AICaller {
+    const access = accessOf(args);
+    const caller = checkedCaller(ctx.defaultConfig, access);
+    if (caller === null) return null;
+    // The person the call is checked as, merged from the instance's and the
+    // call's as `checkedCaller` merges them.
+    const { user } = mergeConfig(ctx.defaultConfig, suppliedByCall(access));
+    return withPersonOf(caller, user);
+  }
+
+  /**
+   * The caller a call that sends to a model (a run, a stream, an embedding)
+   * is made as. A key scope's caller names its key by `apiKeyId`, read as the
+   * call's own option and checked as outside input. The key named must be the
+   * one authentication made the scope from: two keys of one person with one
+   * role carry the same grants, so without it a scope could name a key alike
+   * and run on after its own key is revoked. The key is then confirmed before
+   * anything is asked: active, made by the person the call names, with the
+   * roles and grants of the scope given, so nothing reaches a model on a
+   * scope no key stands behind. The caller then carries the key's id, which
+   * every read and `recheckCaller` of a run asks about again. A key id with
+   * no key scope is a call that contradicts itself, and is refused rather
+   * than ignored.
+   *
+   * @throws NextlyError (`VALIDATION_ERROR`) for a key id that isn't one
+   *   (`API_KEY_ID_INVALID`), a key scope that names no key
+   *   (`API_KEY_ID_REQUIRED`), or a key id with no key scope
+   *   (`API_KEY_ID_WITHOUT_KEY`); (`AUTH_REQUIRED`) for a key id that isn't
+   *   the key the scope was made from, or a scope built by hand.
+   */
+  async function modelCallerOf(args: AICallerArgs): Promise<AICaller> {
+    const named = ownCallerOption(args, "apiKeyId");
+    const parsed = named.given ? API_KEY_ID.safeParse(named.value) : undefined;
+    if (parsed !== undefined && !parsed.success) {
+      throw apiKeyIdRefused(
+        "API_KEY_ID_INVALID",
+        "apiKeyId must be the id of an API key."
+      );
+    }
+    const caller = callerOf(args);
+    const byKey = caller !== null && caller.authMethod === "api-key";
+    if (parsed === undefined) {
+      if (byKey) {
+        throw apiKeyIdRefused(
+          "API_KEY_ID_REQUIRED",
+          "An AI call made for an API key names the key, by its id."
+        );
+      }
+      return caller;
+    }
+    if (!byKey) {
+      throw apiKeyIdRefused(
+        "API_KEY_ID_WITHOUT_KEY",
+        "apiKeyId names an API key, so the call's actor must be that key's scope."
+      );
+    }
+    // Asked before the key's standing, and without a lookup: the scope says
+    // which key it came from. Refused as a key that no longer stands is,
+    // telling the caller nothing of either key; the cause is for the record.
+    const madeFrom = scopeKeyId(
+      checkedScope(ctx.defaultConfig, accessOf(args))
+    );
+    if (madeFrom !== parsed.data) {
+      throw NextlyError.authRequired({
+        logContext: {
+          reason: "ai-key-scope-not-from-named-key",
+          cause: "key-mismatch",
+          userId: caller.userId,
+          apiKeyId: parsed.data,
+          ...(madeFrom === undefined ? {} : { scopeKeyId: madeFrom }),
+        },
+      });
+    }
+    const keyed = { ...caller, apiKeyId: parsed.data };
+    await aiService().confirmCaller(keyed);
+    return keyed;
   }
 
   return {
@@ -119,21 +259,21 @@ export function createAINamespace(ctx: NextlyContext): AINamespace {
       (await aiService().status(callerOf(args), { target: args?.target }))
         .tasks,
     run: async args =>
-      aiService().run(callerOf(args), {
+      aiService().run(await modelCallerOf(args), {
         task: args.task,
         input: args.input,
         target: args.target ?? null,
         agent: args.agent ?? null,
       }),
     stream: async args =>
-      aiService().stream(callerOf(args), {
+      aiService().stream(await modelCallerOf(args), {
         task: args.task,
         input: args.input,
         target: args.target ?? null,
         agent: args.agent ?? null,
       }),
     embed: async args =>
-      aiService().embed(callerOf(args), {
+      aiService().embed(await modelCallerOf(args), {
         texts: args.texts,
         agent: args.agent ?? null,
       }),

@@ -34,6 +34,13 @@ const IN_THE_START_UP_READ = [
   "/layouts/page-collection",
 ];
 
+/**
+ * The routes asked once for each part, header and footer: the page's Header
+ * row and its Footer row each list the components marked for their own part,
+ * two questions on one route. Told apart by the part they ask about.
+ */
+const ASKED_PER_PART = new Set(["/layouts/area-components"]);
+
 async function seed(page: Page): Promise<string> {
   const run = `${Date.now()}-${Math.round(Math.random() * 1e6)}`;
   const created = await page.request.post(PAGES, {
@@ -87,10 +94,19 @@ test("the builder asks each question once as it opens", async ({ page }) => {
   // The reads started as it opened, settled.
   await page.waitForLoadState("networkidle");
 
-  const pluginPaths = sent
+  const pluginUrls = sent
     .map(line => line.split(" ")[1] ?? "")
     .filter(url => url.startsWith(`${PLUGIN}/`))
-    .map(url => new URL(url, "http://page").pathname.slice(PLUGIN.length));
+    .map(url => new URL(url, "http://page"));
+  const pluginPaths = pluginUrls.map(url => url.pathname.slice(PLUGIN.length));
+  // Each question a plugin route was asked: its path, and for a route asked
+  // once per part, the part.
+  const questions = pluginUrls.map((url, at) => {
+    const path = pluginPaths[at] ?? "";
+    return ASKED_PER_PART.has(path)
+      ? `${path}?area=${url.searchParams.get("area") ?? ""}`
+      : path;
+  });
 
   // Each read the start-up request named, answered there.
   const answered = (await (await startup).json()) as {
@@ -112,9 +128,10 @@ test("the builder asks each question once as it opens", async ({ page }) => {
   for (const path of IN_THE_START_UP_READ) {
     expect(pluginPaths, `${path} asked on its own`).not.toContain(path);
   }
-  // Each of the plugin's routes asked at most once.
-  const twice = pluginPaths.filter(
-    (path, at) => pluginPaths.indexOf(path) !== at
+  // Each of the plugin's routes asked at most once (for each part, where
+  // it is asked per part).
+  const twice = questions.filter(
+    (question, at) => questions.indexOf(question) !== at
   );
   expect(twice, "plugin routes asked more than once").toEqual([]);
   // The document read once, the read of it as stored carried in that answer.

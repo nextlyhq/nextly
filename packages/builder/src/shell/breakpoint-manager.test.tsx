@@ -342,9 +342,13 @@ describe("the Site tab's breakpoints section", () => {
       <BreakpointManager value={defined()} onSave={vi.fn()} status="ready" />
     );
     const rows = screen.getAllByRole("listitem").map(row => row.textContent);
-    expect(rows[0]).toMatch(/^Desktop/);
-    expect(rows).toContain("Tabletup to 991 pixels");
-    expect(rows).toContain("Mobileup to 575 pixels");
+    // Desktop from just above the widest other size, the others up to their
+    // own width, as the device buttons name them.
+    expect(rows).toEqual([
+      "Desktop · 992px and wider",
+      "Tablet · up to 991px",
+      "Mobile · up to 575px",
+    ]);
   });
 
   it("edits in place, tells the host, and returns to the list on Cancel", () => {

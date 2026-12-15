@@ -207,6 +207,22 @@ export type SitePartValue =
   | { readonly kind: "none" };
 
 /**
+ * The settings fields one part's default is stored in, for `value`: both
+ * together, so a part never names a component and None at once. `null`
+ * clears both, the part left to the default set.
+ */
+export function sitePartFields(
+  part: PagePart,
+  value: SitePartValue | null
+): Partial<Record<SitePartField, string | boolean | null>> {
+  const fields = SITE_PART_FIELDS[part];
+  return {
+    [fields.component]: value?.kind === "component" ? value.id : null,
+    [fields.none]: value?.kind === "none",
+  };
+}
+
+/**
  * Set the site's default for `part`, through the one marked write.
  *
  * Both of the part's fields are written together, so a part is never left
@@ -221,11 +237,7 @@ export async function writeSitePartDefault(
   part: PagePart,
   value: SitePartValue
 ): Promise<void> {
-  const fields = SITE_PART_FIELDS[part];
-  await writeLayoutSettings(nextly, slugs, from, {
-    [fields.component]: value.kind === "component" ? value.id : null,
-    [fields.none]: value.kind === "none",
-  });
+  await writeLayoutSettings(nextly, slugs, from, sitePartFields(part, value));
 }
 
 /**
