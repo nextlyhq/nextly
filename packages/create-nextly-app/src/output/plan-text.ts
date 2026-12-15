@@ -36,8 +36,8 @@ export function planLines(plan: SetupPlan): string[] {
  * What a real run of this release makes differently from the plan, said so
  * nothing is changed without a word. There is no Website start yet, so a
  * Website plan is made as a Blank project with its features added; other
- * languages, image storage, and a git repository or permission rules asked
- * for by flag, are not set up at creation yet; the skills go to every coding tool, and a
+ * languages, image storage, and permission rules asked for by flag, are not
+ * set up at creation yet; the skills go to every coding tool, and a
  * Plugin gets none. A default the plan only fills in is not named: nothing
  * was asked for.
  */
@@ -104,7 +104,6 @@ function siteAnswersLeft(plan: SetupPlan): string[] {
 /** What a flag asked for that no release sets up yet. */
 function askedAnswersLeft(plan: SetupPlan, given: PlanAnswers): string[] {
   const left: string[] = [];
-  if (given.git === true) left.push("a git repository");
   if (given.agentRules === "yes" && plan.agents.length > 0) {
     left.push("the coding tools' permission rules");
   }
