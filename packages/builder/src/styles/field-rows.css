@@ -177,7 +177,9 @@ fieldset.nx-inspector__fields {
  * A value set here is marked always, without pointing at it, so an author
  * reads at a glance what this block changes and which rows a reset brings
  * back. Drawn before the label's words, the label kept in its own colour:
- * the dot alone says "set here".
+ * the dot alone says "set here". Only drawn there: in the document it keeps
+ * the shared row's set-mark place after the words (`field-row.tsx`), so the
+ * label is still read as its name first.
  */
 .nx-style-inspector__provenance[data-provenance="authored"] {
   order: -1;
