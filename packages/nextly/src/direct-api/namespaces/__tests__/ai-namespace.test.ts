@@ -72,4 +72,57 @@ describe("who a nextly.ai call is judged as", () => {
       permissions: ["read-posts"],
     });
   });
+
+  it("carries the person's claims, email and name, as a Direct API read hands them to a hook or a rule", async () => {
+    const ai = namespaceOn({});
+    await ai.status({
+      user: {
+        id: "u1",
+        email: "ana@example.test",
+        name: "Ana",
+        role: "editor",
+        roles: ["editor"],
+        tenant: "acme",
+        plan: "suspended",
+      },
+    });
+    const [caller] = seen.callers as AuthContext[];
+    expect(caller).toMatchObject({
+      userId: "u1",
+      userEmail: "ana@example.test",
+      userName: "Ana",
+      authMethod: "session",
+    });
+    // Exactly the claims: the identity and the roles travel in their own
+    // fields, never as a claim that could restate them.
+    expect(caller?.claims).toEqual({ tenant: "acme", plan: "suspended" });
+  });
+
+  it("carries the instance's person's claims, where the call names none of its own", async () => {
+    const ai = namespaceOn({ user: { id: "u1", tenant: "acme" } });
+    await ai.status();
+    const [caller] = seen.callers as AuthContext[];
+    expect(caller?.claims).toEqual({ tenant: "acme" });
+  });
+
+  it("carries the person's claims beside a key's own grants", async () => {
+    const ai = namespaceOn({});
+    await ai.status({
+      user: { id: "owner", tenant: "acme" },
+      actor: KEY_SCOPE,
+    });
+    const [caller] = seen.callers as AuthContext[];
+    expect(caller).toMatchObject({
+      authMethod: "api-key",
+      permissions: ["read-posts"],
+      claims: { tenant: "acme" },
+    });
+  });
+
+  it("carries no claims for a person who has none", async () => {
+    const ai = namespaceOn({});
+    await ai.status({ user: { id: "u1" } });
+    const [caller] = seen.callers as AuthContext[];
+    expect(caller).not.toHaveProperty("claims");
+  });
 });
