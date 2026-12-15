@@ -768,7 +768,7 @@ describe("removing unused shared styles", () => {
       code: "CONFLICT",
       // Counting, not a use: what to do, said as such.
       publicMessage:
-        "Nothing was removed. Some pages are still being counted, so no shared style can be removed yet. Try again shortly, or count them now with Count now.",
+        "Nothing was removed. Some pages are still being counted, so no shared style can be removed yet. Try again shortly.",
     });
     expect(countNow).toHaveBeenCalledTimes(1);
     expect(write).not.toHaveBeenCalled();
