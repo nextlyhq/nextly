@@ -22,6 +22,7 @@ import { CliError } from "../errors/cli-error";
 
 import { fixtureRegistry } from "./__tests__/fixtures/plugins/registry";
 import {
+  PLUGIN_UPDATE_PLAN_SCHEMA,
   pluginUpdateChanges,
   pluginUpdatePlanText,
   type PluginUpdatePlan,
@@ -294,6 +295,8 @@ describe("the plan of what changes", () => {
       files: ["app/notes/page.tsx"],
     });
     expect(plan.config.change).toBe("listed");
+    // The document reads as the schema says, its update section included.
+    expect(PLUGIN_UPDATE_PLAN_SCHEMA.parse(plan)).toEqual(plan);
     expect(plan.applyCommand).toBe(
       `nextly plugins update @acme/notes@2.0.0 --cwd ${cwd} --yes`
     );

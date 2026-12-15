@@ -63,11 +63,7 @@ import {
 } from "../../plugins/declaration/fits-site";
 import type { PluginPackageDeclaration } from "../../plugins/declaration/format";
 import { readPluginPackageDeclaration } from "../../plugins/declaration/read";
-import {
-  createContext,
-  type CommandContext,
-  type GlobalOptions,
-} from "../context";
+import type { CommandContext } from "../context";
 import { projectPath } from "../dry-run";
 import { exitWithError } from "../errors";
 import {
@@ -83,18 +79,19 @@ import {
   updateTargetUnclear,
 } from "../errors/areas/plugins";
 import { CliError } from "../errors/cli-error";
-import { outputModeOf } from "../render/output-mode";
 import { runRendered } from "../render/run-rendered";
 import { exitRun } from "../usage-data/exit";
 import { clearConfigCache, findNextlyConfig } from "../utils/config-loader";
 import { answered } from "../utils/prompt-cancelled";
 
 import {
+  actionOptions,
   apply,
   exitCodeOf,
   installStep,
   planAdd,
   projectSite,
+  repeatedFlags,
   shellWord,
   siteFactsOf,
   type AddSources,
@@ -116,7 +113,6 @@ import {
   pluginUpdateChanges,
   pluginUpdatePlan,
   pluginUpdatePlanText,
-  type PluginUpdateChanges,
   type PluginUpdatePlan,
 } from "./plugins-add/plan";
 import { readDeclaration } from "./plugins-add/registration";
@@ -160,7 +156,7 @@ export interface UpdateSources extends AddSources {
 }
 
 /** The command every Official plugin moves with. */
-export const NEXTLY_UPGRADE_COMMAND = "nextly upgrade";
+const NEXTLY_UPGRADE_COMMAND = "nextly upgrade";
 
 /**
  * What the update did with one plugin: an Official one moves with Nextly;
@@ -300,7 +296,7 @@ function chooseVersion(
   wanted: string | undefined,
   site: PluginSiteFacts
 ):
-  | { kind: "to"; version: string | undefined }
+  | { kind: "to"; version: string }
   | { kind: "none"; newer: { version: string; reasons: string[] } | null } {
   // A version asked for goes to the add's own reading of it, which refuses
   // one that is not published or does not fit.
@@ -342,66 +338,96 @@ function exportNameOf(manifest: PackageManifest): string | undefined {
     : undefined;
 }
 
+/** One replacement in a text: the range it takes the place of, and what goes there. */
+interface TextEdit {
+  start: number;
+  end: number;
+  text: string;
+}
+
+/** What moving an import names: the two packages, and the export each gives the plugin as. */
+interface ImportMove {
+  from: string;
+  to: string;
+  fromExport: string | undefined;
+  toExport: string | undefined;
+}
+
+type ProgramImport = Extract<
+  Exclude<ReturnType<typeof readProgram>, { unread: string }>["body"][number],
+  { type: "ImportDeclaration" }
+>;
+
+/** Whether the export is renamed in the move: both are known, differ, and the old one is named. */
+function renamesExport(move: ImportMove): move is ImportMove & {
+  fromExport: string;
+  toExport: string;
+} {
+  return (
+    move.fromExport !== undefined &&
+    move.toExport !== undefined &&
+    move.fromExport !== move.toExport &&
+    move.fromExport !== "default"
+  );
+}
+
+/** The edits that move one import: its source, and the renamed export bound to the same local name. */
+function importEdits(
+  node: ProgramImport,
+  text: string,
+  move: ImportMove
+): TextEdit[] {
+  const quote = text[node.source.start ?? 0] === "'" ? "'" : '"';
+  const source = {
+    start: node.source.start ?? 0,
+    end: node.source.end ?? 0,
+    text: `${quote}${move.to}${quote}`,
+  };
+  if (!renamesExport(move)) return [source];
+  const renamed = node.specifiers.flatMap(binding =>
+    binding.type === "ImportSpecifier" &&
+    nameOf(binding.imported) === move.fromExport
+      ? [
+          {
+            start: binding.start ?? 0,
+            end: binding.end ?? 0,
+            text: `${move.toExport} as ${binding.local.name}`,
+          },
+        ]
+      : []
+  );
+  return [source, ...renamed];
+}
+
 /**
  * The config with every value import from `from` moved to `to`, the export
  * renamed where the two packages name it differently and the local name
  * kept, so the `plugins` entry stays as it is. Nothing where the file
  * imports nothing from `from`, or can't be read.
  */
-export function movedImport(input: {
-  text: string;
-  parser: Parameters<typeof readProgram>[1];
-  from: string;
-  to: string;
-  fromExport: string | undefined;
-  toExport: string | undefined;
-}): string | undefined {
+export function movedImport(
+  input: ImportMove & {
+    text: string;
+    parser: Parameters<typeof readProgram>[1];
+  }
+): string | undefined {
   const program = readProgram(input.text, input.parser);
   if ("unread" in program) return undefined;
   const imports = program.body.filter(
-    node =>
+    (node): node is ProgramImport =>
       node.type === "ImportDeclaration" &&
       node.source.value === input.from &&
       node.importKind !== "type"
   );
   if (imports.length === 0) return undefined;
-  const edits: { start: number; end: number; text: string }[] = [];
-  for (const node of imports) {
-    if (node.type !== "ImportDeclaration") continue;
-    const quote = input.text[node.source.start ?? 0] === "'" ? "'" : '"';
-    edits.push({
-      start: node.source.start ?? 0,
-      end: node.source.end ?? 0,
-      text: `${quote}${input.to}${quote}`,
-    });
-    const rename =
-      input.fromExport !== undefined &&
-      input.toExport !== undefined &&
-      input.fromExport !== input.toExport &&
-      input.fromExport !== "default";
-    if (!rename) continue;
-    for (const binding of node.specifiers) {
-      if (
-        binding.type !== "ImportSpecifier" ||
-        nameOf(binding.imported) !== input.fromExport
-      ) {
-        continue;
-      }
-      edits.push({
-        start: binding.start ?? 0,
-        end: binding.end ?? 0,
-        text:
-          input.toExport === "default"
-            ? `default as ${binding.local.name}`
-            : `${input.toExport} as ${binding.local.name}`,
-      });
-    }
-  }
-  let text = input.text;
-  for (const edit of edits.sort((a, b) => b.start - a.start)) {
-    text = `${text.slice(0, edit.start)}${edit.text}${text.slice(edit.end)}`;
-  }
-  return text;
+  const edits = imports
+    .flatMap(node => importEdits(node, input.text, input))
+    .sort((a, b) => b.start - a.start);
+  return edits.reduce(
+    (text, edit) =>
+      `${text.slice(0, edit.start)}${edit.text}${text.slice(edit.end)}`,
+    input.text
+  );
 }
 
 /** The config file the run edits: the one `--config` names, or the project's. */
@@ -420,22 +446,20 @@ function movedImportLines(to: string, toExport: string | undefined): string[] {
   return [`import ${binding} from "${to}";`];
 }
 
-/** What the run knows of a graduation: the two packages and their exports. */
-interface Graduation {
-  from: string;
-  to: string;
-  fromExport: string | undefined;
-  toExport: string | undefined;
-}
+/** What the run knows of a graduation: the Labs and Official packages and their exports. */
+type Graduation = ImportMove;
 
-/** The config section of a graduation's plan: the import moving, as a diff, or the lines by hand. */
-async function graduationConfig(
+/** The project's config as it is, and as the graduation's import move leaves it. */
+async function movedConfig(
   graduation: Graduation,
   cwd: string,
   options: ResolvedUpdateOptions
-): Promise<PluginUpdatePlan["config"]> {
+): Promise<{
+  file: string | undefined;
+  text: string | undefined;
+  after: string | undefined;
+}> {
   const file = configFileOf(cwd, options);
-  const shown = file === undefined ? null : projectPath(cwd, file);
   const text =
     file === undefined
       ? undefined
@@ -445,6 +469,17 @@ async function graduationConfig(
     text === undefined
       ? undefined
       : movedImport({ text, parser: parse, ...graduation });
+  return { file, text, after };
+}
+
+/** The config section of a graduation's plan: the import moving, as a diff, or the lines by hand. */
+async function graduationConfig(
+  graduation: Graduation,
+  cwd: string,
+  options: ResolvedUpdateOptions
+): Promise<PluginUpdatePlan["config"]> {
+  const { file, text, after } = await movedConfig(graduation, cwd, options);
+  const shown = file === undefined ? null : projectPath(cwd, file);
   if (text === undefined || after === undefined) {
     return {
       file: shown,
@@ -517,16 +552,7 @@ function graduationSteps(
           message: `${graduation.to} registers the plugin ${name}, which this site does not have, so the data ${graduation.from} keeps would not be its own. Stay on ${graduation.from} and tell the plugin's team.`,
         });
       }
-      const file = configFileOf(cwd, options);
-      const text =
-        file === undefined
-          ? undefined
-          : await readFile(file, "utf8").catch(() => undefined);
-      const { parse } = await import("@babel/parser");
-      const after =
-        text === undefined
-          ? undefined
-          : movedImport({ text, parser: parse, ...graduation });
+      const { file, after } = await movedConfig(graduation, cwd, options);
       if (file === undefined || after === undefined) {
         throw pluginConfigNotEditable(
           `No import from ${graduation.from} could be read`,
@@ -549,20 +575,10 @@ function graduationSteps(
 
 /** The command that applies the update without a question, as the person ran it plus `--yes`. */
 function updateCommand(target: string, options: ResolvedUpdateOptions): string {
-  const cwd =
-    options.cwd !== undefined && resolve(options.cwd) !== process.cwd()
-      ? [`--cwd ${shellWord(options.cwd)}`]
-      : [];
-  const config =
-    options.config === undefined
-      ? []
-      : [`--config ${shellWord(options.config)}`];
   return [
     "nextly plugins update",
     shellWord(target),
-    ...cwd,
-    ...config,
-    ...(options.option ?? []).map(value => `--option ${shellWord(value)}`),
+    ...repeatedFlags(options),
     ...(options.json ? ["--json"] : []),
     "--yes",
   ].join(" ");
@@ -581,6 +597,104 @@ interface UpdatePlanned {
 type UpdateStep =
   | { kind: "done"; entry: PluginUpdateEntry }
   | { kind: "plan"; planned: UpdatePlanned };
+
+/** Where one plugin's update goes: nowhere, or the package to plan, with a graduation's move. */
+type UpdateTo =
+  | { kind: "done"; entry: PluginUpdateEntry }
+  | { kind: "to"; given: string; graduation?: Graduation };
+
+/**
+ * Where `target`, added at `added`, moves to: a Labs plugin the catalogue
+ * marks graduated to its Official package, at the version of the site's
+ * Nextly as `nextly plugins add` installs one; any other to the version
+ * asked for or the newest newer one that fits, or nowhere.
+ */
+async function updateTo(
+  target: UpdateTarget,
+  added: { version: string; manifest: PackageManifest },
+  site: PluginSiteFacts,
+  registry: PluginRegistry,
+  catalogue: readonly PluginCatalogueEntry[]
+): Promise<UpdateTo> {
+  const graduatedTo = catalogue.find(
+    entry => entry.package === target.package
+  )?.graduatedTo;
+  if (graduatedTo !== undefined) {
+    return {
+      kind: "to",
+      given: graduatedTo,
+      graduation: {
+        from: target.package,
+        to: graduatedTo,
+        fromExport: exportNameOf(added.manifest),
+        toExport: undefined,
+      },
+    };
+  }
+  const found = await registryPackage(registry, target.package);
+  const chosen = chooseVersion(found, added.version, target.wanted, site);
+  if (chosen.kind === "to" && chosen.version !== added.version) {
+    return { kind: "to", given: `${target.package}@${chosen.version}` };
+  }
+  return {
+    kind: "done",
+    entry: {
+      package: target.package,
+      outcome: "up-to-date",
+      version: added.version,
+      newer: chosen.kind === "none" ? chosen.newer : null,
+    },
+  };
+}
+
+/**
+ * The update's plan from the add's plan of the newer version: what changes
+ * from the version the site has, a graduation's config move, and the env
+ * vars and files to apply, narrowed to the ones the update adds.
+ */
+async function updatePlanned(
+  planned: Planned,
+  added: { version: string; manifest: PackageManifest },
+  from: string,
+  graduation: Graduation | undefined,
+  site: PluginSiteFacts,
+  cwd: string,
+  options: ResolvedUpdateOptions
+): Promise<UpdatePlanned> {
+  const after = declarationOf(planned.read.manifest);
+  const changes = pluginUpdateChanges({
+    kind: graduation === undefined ? "version" : "graduation",
+    from: { package: from, version: added.version },
+    to: { package: planned.read.name, version: planned.read.version ?? null },
+    before: declarationOf(added.manifest),
+    after,
+  });
+  const moved =
+    graduation === undefined
+      ? undefined
+      : { ...graduation, toExport: exportNameOf(planned.read.manifest) };
+  const plan = pluginUpdatePlan(
+    moved === undefined
+      ? planned.plan
+      : {
+          ...planned.plan,
+          config: await graduationConfig(moved, cwd, options),
+        },
+    changes
+  );
+  const declared: Partial<PluginPackageDeclaration> = {
+    ...after,
+    env: (after?.env ?? []).filter(each => changes.env.includes(each.name)),
+    files: (after?.files ?? []).filter(each => changes.files.includes(each.to)),
+  };
+  return {
+    planned: { ...planned, plan },
+    plan,
+    graduation: moved,
+    declared,
+    site,
+  };
+}
 
 /**
  * Reads, checks and plans one plugin's update, refusing before anything
@@ -606,57 +720,21 @@ async function planUpdate(
   const added = await addedPackage(cwd, target.package);
   if (added === undefined) throw pluginNotAdded(target.package);
   const site = await projectSite(
-    sources.site === undefined
-      ? await siteFactsOf(cwd, options)
-      : await sources.site(),
+    await (sources.site ?? (() => siteFactsOf(cwd, options)))(),
     cwd,
     []
   );
   const registry = sources.registry ?? pluginRegistry({ cwd });
-  const graduatedTo = (sources.catalogue ?? PLUGIN_CATALOGUE).find(
-    entry => entry.package === target.package
-  )?.graduatedTo;
-  let given: string;
-  let graduation: Graduation | undefined;
-  if (graduatedTo !== undefined) {
-    // An Official package goes in at the version of the site's Nextly, as
-    // `nextly plugins add` installs it.
-    given = graduatedTo;
-    graduation = {
-      from: target.package,
-      to: graduatedTo,
-      fromExport: exportNameOf(added.manifest),
-      toExport: undefined,
-    };
-  } else {
-    const found = await registryPackage(registry, target.package);
-    const chosen = chooseVersion(found, added.version, target.wanted, site);
-    if (chosen.kind === "none") {
-      return {
-        kind: "done",
-        entry: {
-          package: target.package,
-          outcome: "up-to-date",
-          version: added.version,
-          newer: chosen.newer,
-        },
-      };
-    }
-    if (chosen.version === added.version) {
-      return {
-        kind: "done",
-        entry: {
-          package: target.package,
-          outcome: "up-to-date",
-          version: added.version,
-          newer: null,
-        },
-      };
-    }
-    given = `${target.package}@${chosen.version ?? ""}`;
-  }
+  const to = await updateTo(
+    target,
+    added,
+    site,
+    registry,
+    sources.catalogue ?? PLUGIN_CATALOGUE
+  );
+  if (to.kind === "done") return to;
   const planned = await planAdd(
-    given,
+    to.given,
     cwd,
     options,
     { ...sources, registry, site: () => Promise.resolve(site) },
@@ -664,47 +742,22 @@ async function planUpdate(
       update: true,
       applyCommand: pinned =>
         updateCommand(
-          graduation === undefined ? pinned : target.package,
+          to.graduation === undefined ? pinned : target.package,
           options
         ),
     }
   );
-  const before = declarationOf(added.manifest);
-  const after = declarationOf(planned.read.manifest);
-  const changes: PluginUpdateChanges = pluginUpdateChanges({
-    kind: graduation === undefined ? "version" : "graduation",
-    from: { package: target.package, version: added.version },
-    to: { package: planned.read.name, version: planned.read.version ?? null },
-    before,
-    after,
-  });
-  if (graduation !== undefined) {
-    graduation.toExport = exportNameOf(planned.read.manifest);
-  }
-  const plan = pluginUpdatePlan(
-    graduation === undefined
-      ? planned.plan
-      : {
-          ...planned.plan,
-          config: await graduationConfig(graduation, cwd, options),
-        },
-    changes
-  );
-  // The env vars and files applied are the ones the update adds, as the plan shows.
-  const declared: Partial<PluginPackageDeclaration> = {
-    ...after,
-    env: (after?.env ?? []).filter(each => changes.env.includes(each.name)),
-    files: (after?.files ?? []).filter(each => changes.files.includes(each.to)),
-  };
   return {
     kind: "plan",
-    planned: {
-      planned: { ...planned, plan },
-      plan,
-      graduation,
-      declared,
+    planned: await updatePlanned(
+      planned,
+      added,
+      target.package,
+      to.graduation,
       site,
-    },
+      cwd,
+      options
+    ),
   };
 }
 
@@ -942,17 +995,8 @@ export async function updateAction(
   cmdOptions: UpdateCommandOptions,
   cmd: Command
 ) {
-  const globalOpts: GlobalOptions = cmd.optsWithGlobals();
-  const context = createContext(globalOpts);
-  const mode = outputModeOf(cmdOptions, process.env);
-  const resolved: ResolvedUpdateOptions = {
-    ...cmdOptions,
-    json: mode === "json",
-    cwd: globalOpts.cwd,
-    config: globalOpts.config,
-    verbose: globalOpts.verbose,
-    quiet: globalOpts.quiet,
-  };
+  const { context, mode, resolved } = actionOptions(cmdOptions, cmd);
+
   if ((name === undefined) === (resolved.all !== true)) {
     exitWithError(context.logger, updateTargetUnclear(name), 2);
   }

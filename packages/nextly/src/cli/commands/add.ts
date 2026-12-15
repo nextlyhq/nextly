@@ -1298,10 +1298,12 @@ function removeCommand(pluginName: string, packageName: string, cwd: string) {
 export const shellWord = (value: string): string =>
   /^[\w@./:=+-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
 
-/** The command that applies the plan without a question, as the person ran it plus `--yes`. */
-function applyCommand(given: string, options: ResolvedAddOptions): string {
-  // The project and config the plan was read from, so the command applies to
-  // the same ones from the same shell.
+/**
+ * The flags a command that applies a plan repeats from the run that made it:
+ * the project and config the plan was read from, so it applies to the same
+ * ones from the same shell, and the options the plugin was given.
+ */
+export function repeatedFlags(options: ResolvedAddOptions): string[] {
   const cwd =
     options.cwd !== undefined && resolve(options.cwd) !== process.cwd()
       ? [`--cwd ${shellWord(options.cwd)}`]
@@ -1311,11 +1313,18 @@ function applyCommand(given: string, options: ResolvedAddOptions): string {
       ? []
       : [`--config ${shellWord(options.config)}`];
   return [
-    "nextly plugins add",
-    shellWord(given),
     ...cwd,
     ...config,
     ...(options.option ?? []).map(value => `--option ${shellWord(value)}`),
+  ];
+}
+
+/** The command that applies the plan without a question, as the person ran it plus `--yes`. */
+function applyCommand(given: string, options: ResolvedAddOptions): string {
+  return [
+    "nextly plugins add",
+    shellWord(given),
+    ...repeatedFlags(options),
     ...(options.dev ? ["-D"] : []),
     ...(options.skipInstall ? ["--skip-install"] : []),
     ...(options.json ? ["--json"] : []),
@@ -1554,16 +1563,17 @@ export function exitCodeOf(error: unknown): 1 | 2 {
   return error instanceof CliError && REFUSALS.has(error.code) ? 2 : 1;
 }
 
-/** The action of `nextly plugins add` and `nextly add`, loaded when it runs. */
-export async function addAction(
-  pkg: string,
-  cmdOptions: AddCommandOptions,
+/**
+ * What a plugin command's action runs with: its context, whether it writes
+ * text or one JSON document, and its options with the global ones.
+ */
+export function actionOptions<Options extends AddCommandOptions>(
+  cmdOptions: Options,
   cmd: Command
 ) {
   const globalOpts: GlobalOptions = cmd.optsWithGlobals();
-  const context = createContext(globalOpts);
   const mode = outputModeOf(cmdOptions, process.env);
-  const resolved: ResolvedAddOptions = {
+  const resolved: Options & ResolvedAddOptions = {
     ...cmdOptions,
     json: mode === "json",
     cwd: globalOpts.cwd,
@@ -1571,6 +1581,16 @@ export async function addAction(
     verbose: globalOpts.verbose,
     quiet: globalOpts.quiet,
   };
+  return { context: createContext(globalOpts), mode, resolved };
+}
+
+/** The action of `nextly plugins add` and `nextly add`, loaded when it runs. */
+export async function addAction(
+  pkg: string,
+  cmdOptions: AddCommandOptions,
+  cmd: Command
+) {
+  const { context, mode, resolved } = actionOptions(cmdOptions, cmd);
   if (mode === "text") {
     let outcome: AddOutcome | undefined;
     try {
