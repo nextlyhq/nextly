@@ -5,6 +5,7 @@
  * shows whole; its tooltip says the same, since the cell cannot know where
  * the browser cuts it.
  */
+import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { render, screen, within } from "@admin/__tests__/utils";
@@ -49,7 +50,8 @@ const LONG_SLUG =
 
 function table(
   entries: Record<string, unknown>[],
-  collection: CollectionForColumns = pages
+  collection: CollectionForColumns = pages,
+  titleMarks?: (row: Record<string, unknown>) => ReactNode
 ) {
   const view = render(
     <EntryTable
@@ -66,6 +68,7 @@ function table(
       onBulkDelete={vi.fn()}
       onBulkPublish={vi.fn()}
       onBulkUnpublish={vi.fn()}
+      {...(titleMarks === undefined ? {} : { titleMarks })}
     />
   );
   return Object.assign(
@@ -210,6 +213,36 @@ describe("a list in a narrow window", () => {
     for (const share of Object.values(SHRINKING_COLUMN)) {
       expect(summary.head.className).not.toContain(share);
       expect(summary.cells[0]?.className).not.toContain(share);
+    }
+  });
+
+  it("holds a title with marks beside it to its cell, the marks included", () => {
+    const rows = table(
+      [{ id: "p1", title: LONG_TITLE, slug: LONG_SLUG }],
+      pages,
+      () => <span>Homepage</span>
+    );
+    const box = cappedBox(rows, LONG_TITLE);
+    const cell = box?.closest("td");
+    expect(cell?.textContent).toContain("Homepage");
+    // Every box between the title and its cell that is as wide as its
+    // content is held to the cell: one that is not draws the title over the
+    // next column once this one gives way.
+    const sizedByContent: string[][] = [];
+    for (
+      let at = box?.parentElement;
+      at && at !== cell;
+      at = at.parentElement
+    ) {
+      const classes = at.className.split(" ");
+      if (classes.includes("inline-flex") || classes.includes("w-fit")) {
+        sizedByContent.push(classes);
+      }
+    }
+    // The row of title and marks, and the row's link around it.
+    expect(sizedByContent).toHaveLength(2);
+    for (const classes of sizedByContent) {
+      expect(classes).toContain("max-w-full");
     }
   });
 

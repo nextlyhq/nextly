@@ -44,6 +44,7 @@ vi.mock("../../site-style-read", () => ({
 
 const { SiteStyleHistoryContext } = await import("../../site-style-client");
 const { useDesignChanges } = await import("./design-changes");
+const { StyleRevisionContext } = await import("./site-style-history");
 const { PublishDesignChangesInHeader } = await import(
   "./publish-design-changes"
 );
@@ -143,7 +144,7 @@ describe("the editor's design changes", () => {
 });
 
 describe("a discard where no editor holds the studios", () => {
-  it("reloads the screen, as on the Fonts page, so no control keeps the value put away", async () => {
+  it("reloads the screen where nothing says which part shows the values, so no control keeps the value put away", async () => {
     calls.data = waiting();
     const reload = vi.fn();
     const real = window.location;
@@ -155,6 +156,38 @@ describe("a discard where no editor holds the studios", () => {
       const { result } = renderHook(() => useDesignChanges(undefined));
       await act(() => result.current.discard(result.current.items));
       expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: real,
+      });
+    }
+  });
+});
+
+describe("a discard on a screen that says which part shows the values", () => {
+  it("has that part drawn afresh and reloads nothing, so the screen's other drafts stay", async () => {
+    calls.data = waiting();
+    const reload = vi.fn();
+    const rewritten = vi.fn(() => calls.order.push("remount"));
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(
+        StyleRevisionContext.Provider,
+        { value: { revision: 0, rewrites: 0, settling: false, rewritten } },
+        children
+      );
+    const real = window.location;
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...real, reload },
+    });
+    try {
+      const { result } = renderHook(() => useDesignChanges(undefined), {
+        wrapper,
+      });
+      await act(() => result.current.discard(result.current.items));
+      expect(calls.order).toEqual(["write", "refetch", "remount"]);
+      expect(reload).not.toHaveBeenCalled();
     } finally {
       Object.defineProperty(window, "location", {
         configurable: true,
