@@ -56,6 +56,8 @@ const install = vi.hoisted(() => ({
   typesExit: false,
   // Whether type generation writes Zod schemas too.
   zod: false,
+  // The types file the config names.
+  typesFile: "./src/types/generated/nextly-types.ts",
   // The project an install writes into, as a package manager changes
   // package.json and the lockfile before it fails.
   writesInto: undefined as string | undefined,
@@ -87,7 +89,7 @@ vi.mock("../utils/config-loader", async () => ({
         plugins: [...new Set([...install.configured, ...registered])].map(
           name => ({ name })
         ),
-        typescript: { outputFile: "./src/types/generated/nextly-types.ts" },
+        typescript: { outputFile: install.typesFile },
         db: { schemasDir: "./src/db/schemas" },
       },
     };
@@ -169,10 +171,7 @@ vi.mock("./generate-types", () => ({
     const { generatedTypesFile } = await import(
       "../../shared/lib/generated-output-paths"
     );
-    const file = generatedTypesFile(
-      projectOf(),
-      "./src/types/generated/nextly-types.ts"
-    );
+    const file = generatedTypesFile(projectOf(), install.typesFile);
     await made(folderOf(file), { recursive: true });
     await wrote(file, "generated\n");
     // And the Zod schemas, where the config turns them on.
@@ -345,6 +344,7 @@ describe("nextly plugins add", () => {
     install.confirmed = [];
     install.typesExit = false;
     install.zod = false;
+    install.typesFile = "./src/types/generated/nextly-types.ts";
     install.writesInto = undefined;
     projectOf = () => project;
     output = [];
@@ -395,7 +395,11 @@ describe("nextly plugins add", () => {
    * Runs the command with the fixture registry, answering its outcome. The
    * plan is approved with `--yes` unless said otherwise.
    */
-  const run = (given: string, options: AddCommandOptions = {}) =>
+  const run = (
+    given: string,
+    // With the global `--config` a run may be given too.
+    options: AddCommandOptions & { config?: string } = {}
+  ) =>
     runAdd(
       given,
       { cwd: project, yes: true, ...options },
@@ -647,7 +651,7 @@ export default defineConfig({ plugins: [made.plugin] });
       expect(outcome.plan.plugin.package).toBe("@acme/p");
       expect(outcome.error).toMatchObject({
         code: "PLUGIN_ADD_NEEDS_APPROVAL",
-        next: "Read the plan, then run `nextly plugins add @acme/p --yes` to apply it.",
+        next: `Read the plan, then run \`nextly plugins add @acme/p --cwd ${project} --yes\` to apply it.`,
       });
       expect(install.runs).toEqual([]);
       expect(install.steps).toEqual([]);
@@ -658,16 +662,19 @@ export default defineConfig({ plugins: [made.plugin] });
     it("is refused under --json without --yes, even at a terminal, asking nothing", async () => {
       install.terminal = true;
       await installed(PLAIN);
+      // The project and config named, so the command reaches the same ones.
+      await writeFile(join(project, "site.config.ts"), CONFIG);
       const outcome = await run("@acme/p", {
         yes: false,
         json: true,
+        config: "./site.config.ts",
         option: ["a=b c"],
       });
       // The document still carries the plan beside the refusal.
       expect(outcome.plan.plugin.package).toBe("@acme/p");
       expect(outcome.error).toMatchObject({
         code: "PLUGIN_ADD_NEEDS_APPROVAL",
-        next: "Read the plan, then run `nextly plugins add @acme/p --option 'a=b c' --json --yes` to apply it.",
+        next: `Read the plan, then run \`nextly plugins add @acme/p --cwd ${project} --config ./site.config.ts --option 'a=b c' --json --yes\` to apply it.`,
       });
       expect(install.confirmed).toEqual([]);
       expect(install.runs).toEqual([]);
@@ -793,6 +800,28 @@ export default defineConfig({ plugins: [made.plugin] });
       expect(existsSync(join(project, "src"))).toBe(false);
       expect(output.join("\n")).toContain("(PLUGIN_ADD_FAILED)");
       expect(install.steps).not.toContain("plugins install @acme/p");
+    });
+
+    it("with the types file at the project's root, puts back only what generation writes", async () => {
+      await installed(PLAIN);
+      install.typesFile = "./nextly-types.ts";
+      install.unhealthy = true;
+      await writeFile(join(project, "nextly-types.ts"), "// before\n");
+      // A linked package, as pnpm links them, is not the copy's to read.
+      await mkdir(join(project, "node_modules/.pnpm/real"), {
+        recursive: true,
+      });
+      const { symlink } = await import("node:fs/promises");
+      await symlink(
+        join(project, "node_modules/.pnpm/real"),
+        join(project, "node_modules/linked"),
+        "dir"
+      );
+      expect(await add({ skipInstall: true })).toBe(1);
+      expect(await readFile(join(project, "nextly-types.ts"), "utf8")).toBe(
+        "// before\n"
+      );
+      expect(await config()).toBe(CONFIG);
     });
 
     it("after the types, puts back the Zod schemas generation wrote", async () => {

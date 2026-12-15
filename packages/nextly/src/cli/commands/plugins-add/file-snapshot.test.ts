@@ -5,7 +5,14 @@
  * folder the run made is removed once it is empty again.
  */
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -89,6 +96,21 @@ describe("takeFileSnapshot", () => {
     expect(existsSync(join(root, "src/generated"))).toBe(false);
     // A folder that was there before stays.
     expect(existsSync(join(root, "src/types/generated"))).toBe(true);
+  });
+
+  it("does not follow a link inside a kept folder", async () => {
+    await mkdir(join(root, "elsewhere"), { recursive: true });
+    await symlink(
+      join(root, "elsewhere"),
+      join(root, "src/types/generated/linked"),
+      "dir"
+    );
+    const snapshot = await takeFileSnapshot(root, {
+      files: [],
+      folders: ["src/types/generated"],
+    });
+    expect(snapshot.paths).toEqual(["src/types/generated/nextly-types.ts"]);
+    expect(await snapshot.restore()).toEqual([]);
   });
 
   it("changes nothing when nothing changed", async () => {

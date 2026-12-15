@@ -77,6 +77,8 @@ async function filesUnder(dir: string): Promise<string[]> {
   const found: string[] = [];
   for (const entry of entries) {
     const path = join(dir, entry.name);
+    // A link is not followed: what it points to is not the folder's own.
+    if (entry.isSymbolicLink()) continue;
     if (entry.isDirectory()) found.push(...(await filesUnder(path)));
     else found.push(path);
   }

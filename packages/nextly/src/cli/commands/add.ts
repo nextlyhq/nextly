@@ -60,6 +60,11 @@ import type { PluginCatalogueEntry } from "../../plugins/catalogue/catalogue";
 import { pluginLookAlike } from "../../plugins/catalogue/look-alike";
 import { resolvePluginName } from "../../plugins/catalogue/resolve";
 import { pluginTierOf } from "../../plugins/catalogue/tier";
+import { BLOCK_MANIFEST_FILENAME } from "../../plugins/codegen/block-manifest";
+import {
+  COMPONENT_IMPORT_MAP_FILENAME,
+  COMPONENT_PATHS_FILENAME,
+} from "../../plugins/codegen/component-import-map";
 import {
   comparePluginPackageDeclaration,
   type PluginDeclarationDifference,
@@ -1149,10 +1154,12 @@ async function touchedPaths(
 ): Promise<SnapshotPaths> {
   const detected = detectPackageManager(cwd);
   const config = configFileOf(cwd, options);
-  // Where generation writes: the types file's folder, which the block
-  // manifest and the component map share, and the Zod schemas' folder. Read
-  // from the config as the generator reads them; the defaults where it does
-  // not load now (the steps then refuse it).
+  // What generation writes: the types file, and beside it the block manifest,
+  // the component map and its path list, and the file the old default name
+  // re-exports from, each by name, since the folder may be the project's own
+  // root; and the Zod schemas' folder, which is generation's alone. Read from
+  // the config as the generator reads them; the defaults where it does not
+  // load now (the steps then refuse it).
   let typescript: { outputFile: string } = DEFAULT_TYPESCRIPT_CONFIG;
   let db: { schemasDir: string } = DEFAULT_DB_CONFIG;
   try {
@@ -1167,10 +1174,8 @@ async function touchedPaths(
   } finally {
     clearConfigCache();
   }
-  const generated = [
-    dirname(generatedTypesFile(cwd, typescript.outputFile)),
-    generatedZodDir(cwd, db.schemasDir),
-  ];
+  const typesFile = generatedTypesFile(cwd, typescript.outputFile);
+  const beside = (name: string) => join(dirname(typesFile), name);
   return {
     files: [
       join(cwd, "package.json"),
@@ -1179,10 +1184,20 @@ async function touchedPaths(
       ...LOCKFILE_NAMES.map(name => join(detected.root, name)),
       ...(config === undefined ? [] : [config]),
       ...ENV_FILES.map(name => join(cwd, name)),
+      typesFile,
+      ...GENERATED_BESIDE_TYPES.map(beside),
     ],
-    folders: generated,
+    folders: [generatedZodDir(cwd, db.schemasDir)],
   };
 }
+
+/** The files generation writes beside the types file, by name. */
+const GENERATED_BESIDE_TYPES = [
+  BLOCK_MANIFEST_FILENAME,
+  COMPONENT_IMPORT_MAP_FILENAME,
+  COMPONENT_PATHS_FILENAME,
+  "payload-types.ts",
+] as const;
 
 /** Every lockfile a package manager may write, by name. */
 const LOCKFILE_NAMES = [
@@ -1251,9 +1266,21 @@ const shellWord = (value: string): string =>
 
 /** The command that applies the plan without a question, as the person ran it plus `--yes`. */
 function applyCommand(given: string, options: ResolvedAddOptions): string {
+  // The project and config the plan was read from, so the command applies to
+  // the same ones from the same shell.
+  const cwd =
+    options.cwd !== undefined && resolve(options.cwd) !== process.cwd()
+      ? [`--cwd ${shellWord(options.cwd)}`]
+      : [];
+  const config =
+    options.config === undefined
+      ? []
+      : [`--config ${shellWord(options.config)}`];
   return [
     "nextly plugins add",
     shellWord(given),
+    ...cwd,
+    ...config,
     ...(options.option ?? []).map(value => `--option ${shellWord(value)}`),
     ...(options.dev ? ["-D"] : []),
     ...(options.skipInstall ? ["--skip-install"] : []),

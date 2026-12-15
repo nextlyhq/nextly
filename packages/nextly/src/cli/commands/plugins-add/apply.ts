@@ -126,17 +126,19 @@ function holdRun(): ApplyGuard {
   };
   // The property as it was, put back as it was, whatever stands there now.
   const exit = Object.getOwnPropertyDescriptor(process, "exit");
-  const exitNow = (code: number): void => {
+  const putBack = (): void => {
+    process.off("uncaughtException", onUncaught);
+    process.off("unhandledRejection", onUncaught);
     if (exit !== undefined) Object.defineProperty(process, "exit", exit);
-    process.exit(code);
   };
-  // Another uncaught error still ends the run, as Node would end it.
+  // Any other uncaught error is handed back to Node, which ends the run with
+  // it as it would have: thrown again once nothing here listens.
   const onUncaught = (error: unknown): void => {
     if (error instanceof StepEndedRun) return;
-    process.stderr.write(
-      `${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`
-    );
-    exitNow(1);
+    putBack();
+    setImmediate(() => {
+      throw error;
+    });
   };
   process.exit = (code?: string | number | null): never => {
     const ended = new StepEndedRun(Number(code ?? process.exitCode ?? 0));
@@ -162,9 +164,7 @@ function holdRun(): ApplyGuard {
     },
     release() {
       for (const signal of STOP_SIGNALS) process.off(signal, onSignal);
-      process.off("uncaughtException", onUncaught);
-      process.off("unhandledRejection", onUncaught);
-      if (exit !== undefined) Object.defineProperty(process, "exit", exit);
+      putBack();
     },
   };
 }

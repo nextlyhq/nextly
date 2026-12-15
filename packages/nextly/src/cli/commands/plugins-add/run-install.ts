@@ -39,14 +39,18 @@ export function runInstall(
   cwd: string
 ): Promise<InstallRun> {
   return new Promise((resolve, reject) => {
+    // In a process group of its own where there are such, so that stopping
+    // it stops the build scripts it started too, before anything is put back.
+    const group = process.platform !== "win32";
     const child = spawn(pm, args, {
       cwd,
       // No input, and both of its outputs on this process's standard error.
       stdio: ["ignore", 2, 2],
       // Windows resolves package-manager shims via the shell.
       shell: process.platform === "win32",
+      detached: group,
     });
-    const watched = stopWithCommand(child, { name: pm, group: false });
+    const watched = stopWithCommand(child, { name: pm, group });
     const finish = async (code: number): Promise<void> => {
       resolve({ code, stopped: await watched.ended() });
     };

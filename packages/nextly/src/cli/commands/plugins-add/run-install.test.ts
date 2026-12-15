@@ -140,5 +140,9 @@ describe("runInstall", () => {
       stopped: false,
     });
     expect(spawned.calls[0].options.stdio).toEqual(["ignore", 2, 2]);
+    // In a group of its own, so a stop ends the scripts it started too.
+    expect(spawned.calls[0].options.detached).toBe(
+      process.platform !== "win32"
+    );
   });
 });
