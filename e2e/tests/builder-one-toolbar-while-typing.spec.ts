@@ -327,35 +327,6 @@ test.afterAll(async ({ browser }) => {
 });
 
 test.describe("one toolbar while typing", () => {
-  test("a mouse coming onto the text buttons from the side presses the one it clicks, not the block beneath", async ({
-    page,
-  }) => {
-    test.slow();
-    await seed(
-      page,
-      layoutWith({
-        type: "core/text",
-        props: { text: "Your editors get a real page builder" },
-      })
-    );
-    const text = await enter(page, '[data-nx-prop="text"]');
-    await selectFirstWords(page, "Your editors".length);
-    const bar = page.getByRole("toolbar", { name: "Text formatting" });
-    const turnInto = bar.getByRole("button", { name: "Turn into" });
-    const button = await turnInto.boundingBox();
-    if (button === null) throw new Error("Turn into is not drawn");
-    // From the side panel, beside the bar, onto the button: a pointer coming
-    // onto the bar from outside the selection, over the block after it.
-    const y = button.y + button.height / 2;
-    await page.mouse.move(5, y);
-    await page.mouse.move(button.x + button.width / 2, y, { steps: 12 });
-    await page.mouse.down();
-    await page.mouse.up();
-    await expect(page.getByRole("menu", { name: "Turn into" })).toBeVisible();
-    // Still editing the first block's words: nothing beneath was selected.
-    await expect(text).toHaveAttribute("contenteditable", "true");
-  });
-
   test("a Text: its toolbar holds B, I, Link and Turn into, never over the words, with the block's actions under ⋯", async ({
     page,
   }) => {

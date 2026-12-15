@@ -79,6 +79,12 @@ const accent = (color: string) => ({
   color,
 });
 const SMALL_PRINT = { id: "small-print", name: "Small print", size: 78 };
+const BIG_NUMBER = {
+  id: "big-number",
+  name: "Big number",
+  size: 190,
+  weight: 800,
+};
 
 /** A page holding one h2 Heading with `text`: its id and slug. */
 async function savePage(
@@ -334,4 +340,116 @@ test("None takes a word style off the selected words", async ({ page }) => {
   await choices.getByRole("menuitemradio", { name: /^None/ }).click();
   await expect(heading.locator(".nx-w-accent")).toHaveCount(0);
   await expect(heading).toHaveText("Ready for Business Growth");
+});
+
+test("a mouse click on Word style, coming from the Design panel, opens it over the block beneath", async ({
+  page,
+}) => {
+  test.slow();
+  await storeWordStyles(page.request, [accent(TEAL), BIG_NUMBER, SMALL_PRINT]);
+  // A heading over a one-line Text: the bar holding the heading's text
+  // buttons lies over the Text.
+  const words = (...runs: [string, string?][]) => ({
+    root: {
+      type: "root",
+      children: [
+        {
+          type: "paragraph",
+          children: runs.map(([text, style]) => ({
+            type: "text",
+            text,
+            format: 0,
+            ...(style === undefined ? {} : { $: { wordStyle: style } }),
+          })),
+        },
+      ],
+    },
+  });
+  const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const created = await page.request.post(ENTRIES, {
+    data: {
+      title: `Word styles pointer ${stamp}`,
+      slug: `word-styles-pointer-${stamp}`,
+      status: "draft",
+      noHeaderFooter: true,
+      content: {
+        formatVersion: 1,
+        kind: "page",
+        nodes: [
+          {
+            id: HEADING,
+            type: "core/heading",
+            version: 1,
+            props: {
+              level: "h2",
+              text: words(
+                ["Ready to take your "],
+                ["Business Growth", "accent"],
+                [" to the next level?"]
+              ),
+            },
+          },
+          {
+            id: "00000000-0000-4000-8000-00000000d2a2",
+            type: "core/text",
+            version: 1,
+            props: {
+              text: words(
+                ["Plans start at "],
+                ["$9", "big-number"],
+                [" a month. "],
+                ["Prices exclude VAT.", "small-print"]
+              ),
+            },
+          },
+        ],
+      },
+    },
+  });
+  expect(created.ok(), await created.text()).toBe(true);
+  const id = ((await created.json()) as { item: { id: string } }).item.id;
+  await openBuilder(page, id);
+  const heading = canvasBlock(page, HEADING);
+  await expect(heading).toBeVisible({ timeout: 60_000 });
+
+  // An author in Design › Text who looks at a style, then opens the add
+  // form and cancels it.
+  const panel = page.getByRole("region", { name: "Design panel" });
+  if (!(await panel.isVisible())) {
+    await page
+      .getByRole("navigation", { name: "Editor panels" })
+      .getByRole("button", { name: "Design", exact: true })
+      .click();
+  }
+  await panel.getByRole("tab", { name: /^Text/ }).click();
+  await openTextTabGroup(panel, "Word styles");
+  const section = panel.getByRole("region", { name: "Word styles" });
+  await section.getByRole("button", { name: /^Accent/ }).click();
+  await page.getByRole("dialog", { name: "Edit Accent" }).waitFor();
+  await page.keyboard.press("Escape");
+  await section.getByRole("button", { name: "Add word style" }).click();
+  const form = page.getByRole("dialog", { name: "New word style" });
+  await form.getByLabel("Name").fill("Lead in");
+  await form.getByRole("button", { name: "Cancel" }).click();
+  await expect(form).toBeHidden();
+
+  // Then selects a few words of the heading, and clicks Word style.
+  await heading.getByText("Ready to take your").click();
+  await expect(
+    page.getByRole("toolbar", { name: "Block actions" })
+  ).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(heading).toHaveAttribute("contenteditable", "true");
+  await page.keyboard.press("End");
+  for (let i = 0; i < " to the next level?".length; i++) {
+    await page.keyboard.press("ArrowLeft");
+  }
+  for (let i = 0; i < "Business Growth".length; i++) {
+    await page.keyboard.press("Shift+ArrowLeft");
+  }
+  const bar = page.getByRole("toolbar", { name: "Text formatting" });
+  await bar.getByRole("button", { name: "Word style" }).click();
+  await expect(page.getByRole("menu", { name: "Word style" })).toBeVisible();
+  // Still editing the heading's words: nothing beneath was selected.
+  await expect(heading).toHaveAttribute("contenteditable", "true");
 });

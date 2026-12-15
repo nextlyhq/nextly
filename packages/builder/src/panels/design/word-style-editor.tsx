@@ -283,6 +283,8 @@ function ColorField({
       {held === undefined ? (
         <ColourValue
           label={WORDS.color}
+          // A plain label: a style has one color, not one per mode.
+          mode={null}
           value={own}
           readOnly={readOnly}
           onCommit={value => onColor(value.trim() === "" ? undefined : value)}
