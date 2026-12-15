@@ -1,9 +1,9 @@
 "use client";
 
 /**
- * The "Bindings to fix" page: every binding on the site that no longer fits
- * what it reads, for the people who edit pages, each with a way into the
- * editor at its block.
+ * The "Missing fields" page: every connected field on the site that no longer
+ * fits what it reads, for the people who edit pages, each with a way into
+ * the editor at its block.
  *
  * A schema change (a field renamed, a Single's field removed, a block's prop
  * retyped) leaves a binding stored and showing its fallback rather than
@@ -129,7 +129,7 @@ function BindingsTable({
   return (
     <div className="overflow-x-auto rounded-lg border border-border bg-card">
       <table className="w-full border-collapse text-sm">
-        <caption className="sr-only">Connected fields to fix</caption>
+        <caption className="sr-only">Missing fields</caption>
         <thead>
           <tr className="border-b border-border text-left">
             {["Document", "Block", "Connected to", "What changed"].map(
@@ -206,8 +206,9 @@ function Pager({
 function AllFit(): JSX.Element {
   return (
     <div className="rounded-lg border border-border bg-card px-6 py-16 text-center">
+      {/* The words the overview uses for the same finished, empty check. */}
       <p className="text-base font-medium text-foreground">
-        Every connected field fits.
+        All fields connected
       </p>
       <p className="mt-1 text-sm text-muted-foreground">
         When a field, a Single or a block changes so a connection no longer
@@ -353,18 +354,17 @@ export function BindingsToFixPage(): JSX.Element {
   }, [page, lastPage]);
   return (
     <div className="min-h-[calc(100vh-4rem)] w-full max-w-full px-4 py-6 @sm/content:px-6 @sm/content:py-8 @2xl/content:px-8">
-      <PageBuilderBreadcrumb page="Connected fields to fix" />
+      <PageBuilderBreadcrumb page="Missing fields" />
       <div className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
         <div>
           <h1 className="text-xl font-semibold tracking-tight">
-            Connected fields to fix
+            Missing fields
           </h1>
+          {/* One sentence: what visitors see instead is each row's own
+              line, so the explanation stays short. */}
           <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-            A field, a Single or a block changed after these were connected, so
-            none of them shows what it reads: visitors see its fallback, the
-            block’s own value or nothing, as each row says, on the published
-            page or in a draft not yet published. Open one to connect it to
-            another field or disconnect it.
+            These blocks show a field that was changed or removed. Open one to
+            pick another field, or disconnect it.
           </p>
         </div>
         {meta === undefined ? null : (

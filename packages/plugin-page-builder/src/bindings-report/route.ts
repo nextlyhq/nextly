@@ -205,7 +205,7 @@ function filtersOf(req: Request): z.output<typeof reportQuery> {
     req.url,
     ["document", "place", "page"],
     reportQuery,
-    "connected fields to fix"
+    "missing fields"
   );
 }
 

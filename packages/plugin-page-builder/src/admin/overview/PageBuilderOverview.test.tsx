@@ -21,6 +21,8 @@ import type { PageBuilderOverview as Overview } from "../../overview/contract";
 
 let overview: Overview | undefined;
 let bindings = 0;
+let checkedAt: string | null = "2026-11-12T10:00:00Z";
+let checking = false;
 const asked: string[] = [];
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
@@ -31,8 +33,8 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
           items: [],
           meta: {
             bindings,
-            checkedAt: "2026-11-12T10:00:00Z",
-            checking: false,
+            checkedAt,
+            checking,
             total: 0,
             totalPages: 0,
           },
@@ -110,9 +112,16 @@ const USES: Overview["usedIn"] = [
   { kind: "single", slug: "homepage", label: "Homepage", field: "Layout" },
 ];
 
-function show(answer: Overview, toFix: number) {
+function show(
+  answer: Overview,
+  toFix: number,
+  checked: string | null = "2026-11-12T10:00:00Z",
+  rechecking = false
+) {
   overview = answer;
   bindings = toFix;
+  checkedAt = checked;
+  checking = rechecking;
   render(<PageBuilderOverview />);
 }
 
@@ -120,7 +129,7 @@ describe("the overview's bindings to fix", () => {
   it("leads the page while there are any, with a link to review them", () => {
     show({ libraries: LIBRARIES, usedIn: USES }, 2);
     const notice = screen.getByTestId("overview-bindings");
-    expect(notice.textContent).toContain("2 connected fields to fix.");
+    expect(notice.textContent).toContain("2 missing fields.");
     expect(notice.textContent).toContain(
       "A field changed after these blocks were connected to it."
     );
@@ -136,18 +145,40 @@ describe("the overview's bindings to fix", () => {
     expect(asked).toContain("/bindings-to-fix");
   });
 
-  it("says one binding in the singular", () => {
+  it("says one missing field in the singular", () => {
     show({ libraries: LIBRARIES, usedIn: USES }, 1);
     expect(screen.getByTestId("overview-bindings").textContent).toContain(
-      "1 connected field to fix."
+      "1 missing field."
     );
   });
 
-  it("is not drawn while there is nothing to fix", () => {
+  it("says all fields are connected while there is nothing to fix", () => {
     show({ libraries: LIBRARIES, usedIn: USES }, 0);
     expect(screen.queryByTestId("overview-bindings")).toBeNull();
+    expect(screen.getByText("All fields connected")).toBeDefined();
     // The control: the rest of the page is drawn.
     expect(screen.getByRole("region", { name: "Linked" })).toBeDefined();
+  });
+
+  it("claims nothing before the fields were ever checked", () => {
+    show({ libraries: LIBRARIES, usedIn: USES }, 0, null);
+    expect(screen.queryByTestId("overview-bindings")).toBeNull();
+    expect(screen.queryByText("All fields connected")).toBeNull();
+  });
+
+  it("claims nothing while the fields are being checked again", () => {
+    show(
+      { libraries: LIBRARIES, usedIn: USES },
+      0,
+      "2026-11-12T10:00:00Z",
+      true
+    );
+    expect(screen.queryByText("All fields connected")).toBeNull();
+  });
+
+  it("never says all fields are connected while some are missing", () => {
+    show({ libraries: LIBRARIES, usedIn: USES }, 3);
+    expect(screen.queryByText("All fields connected")).toBeNull();
   });
 });
 

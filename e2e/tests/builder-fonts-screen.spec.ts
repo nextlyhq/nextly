@@ -352,7 +352,7 @@ test("a role that may not change the design sees the screen read-only, is not of
     await expect(
       view
         .getByTestId("sub-sidebar")
-        .getByRole("link", { name: "Connected fields to fix" })
+        .getByRole("link", { name: "Missing fields" })
     ).toBeVisible();
     await expect(
       view.getByTestId("sub-sidebar").getByRole("link", {

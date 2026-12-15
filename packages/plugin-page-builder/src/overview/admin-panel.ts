@@ -184,7 +184,7 @@ export const PAGE_BUILDER_MENU: PluginMenuItem[] = [
     group: SITE_GROUP,
   },
   {
-    label: "Connected fields to fix",
+    label: "Missing fields",
     to: BINDINGS_TO_FIX_PAGE_HREF,
     // Neutral: the entry is there whether or not anything needs fixing; the
     // badge says how many when something does.

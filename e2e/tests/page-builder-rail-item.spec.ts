@@ -111,7 +111,7 @@ test("sits right after Forms, and opens the overview and its panel", async ({
   ).toBeVisible();
 
   // The panel beside it: the libraries under Library, each with its number,
-  // then Bindings to fix under Checks, with a badge only while any need it.
+  // then Missing fields under Checks, with a badge only while any need it.
   const panel = page.getByTestId("sub-sidebar");
   const libraryGroup = panel.getByRole("group", { name: "Library" });
   for (const label of LIBRARIES) {
@@ -122,7 +122,7 @@ test("sits right after Forms, and opens the overview and its panel", async ({
   await expect(
     panel
       .getByRole("group", { name: "Checks" })
-      .getByRole("link", { name: /^Connected fields to fix(: \d+.*)?$/ })
+      .getByRole("link", { name: /^Missing fields(: \d+.*)?$/ })
   ).toBeVisible();
 });
 
@@ -170,7 +170,7 @@ test("leaves the Plugins panel without the Page Builder's items", async ({
   await expect(panel.getByText("Plugins", { exact: true })).toBeVisible();
   // The control: the panel lists something besides its heading.
   await expect(panel.getByRole("link").first()).toBeVisible();
-  for (const label of [...LIBRARIES, "Connected fields to fix"]) {
+  for (const label of [...LIBRARIES, "Missing fields"]) {
     await expect(
       panel.getByRole("link", { name: new RegExp(`^${label}\\b`) })
     ).toHaveCount(0);

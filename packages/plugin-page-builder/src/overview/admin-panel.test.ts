@@ -112,7 +112,7 @@ describe("the Page Builder's panel", () => {
       "Sections",
       "Collection templates",
       "Settings",
-      "Connected fields to fix",
+      "Missing fields",
     ]);
   });
 
@@ -175,7 +175,7 @@ describe("the Page Builder's panel", () => {
     );
     const checks = menu.filter(item => item.group === "checks");
 
-    expect(checks.map(item => item.label)).toEqual(["Connected fields to fix"]);
+    expect(checks.map(item => item.label)).toEqual(["Missing fields"]);
     const [bindings] = checks;
     expect(bindings?.badge).toEqual({
       attention: "page-builder/bindings-to-fix",

@@ -176,7 +176,9 @@ export function styleCannotBeWornHere(
 export const CONNECT_WORDS = {
   connect: "Connect to a field",
   disconnect: "Disconnect",
-  toFix: "Connected fields to fix",
+  // The connections that no longer fit their field, named for what the
+  // author sees: the field the block showed is missing.
+  toFix: "Missing fields",
   // The note a disconnect leaves under the field, before what it kept.
   disconnected: "Disconnected.",
   // What a connection that no longer fits asks of the author.
