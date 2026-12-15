@@ -40,6 +40,7 @@ import {
   type StorageState,
 } from "./accounts";
 import { configuredLocks } from "./configured-locks";
+import { publishDesignChanges } from "./design-changes";
 import { keepSessionFresh, STORAGE_STATE } from "./session.mjs";
 import { test as visible } from "./visible";
 
@@ -206,11 +207,50 @@ export { includingHidden } from "./visible";
 
 // On `./visible`'s `test`, so every page a spec reaches is held to its visible
 // elements.
-export const test = visible.extend<{ freshSession: string }>({
+/** Whether a spec file holds the site style's lock, read once per file. */
+const holdsSiteStyle = new Map<string, boolean>();
+
+function fileHoldsSiteStyle(file: string): boolean {
+  let held = holdsSiteStyle.get(file);
+  if (held === undefined) {
+    held = configuredLocks(readFileSync(file, "utf8"), file).has("siteStyle");
+    holdsSiteStyle.set(file, held);
+  }
+  return held;
+}
+
+export const test = visible.extend<{
+  freshSession: string;
+  designChangesPublished: void;
+}>({
   freshSession: [
     async ({ baseURL }, use) => {
       if (baseURL) await keepSessionFresh(baseURL);
       await use(STORAGE_STATE);
+    },
+    { auto: true },
+  ],
+  // A Design edit waits for Publish. A file opts in by holding the site
+  // style's lock (`test.describe.configure({ lock: [LOCK.siteStyle] })`): the
+  // files that change the design hold it while they do, and only theirs are
+  // published, so the next file meets the site's design as the edits left it
+  // and no later page's Publish stops to offer another file's changes. It
+  // runs only once a test has finished (after `use()`), never during one, so
+  // a test still sees every draft it makes waiting, as the design-changes
+  // spec asserts, and anything it means to publish it publishes itself.
+  designChangesPublished: [
+    async ({ baseURL, storageState, playwright }, use, testInfo) => {
+      await use();
+      if (!baseURL || !fileHoldsSiteStyle(testInfo.file)) return;
+      const api = await playwright.request.newContext({
+        baseURL,
+        storageState,
+      });
+      try {
+        await publishDesignChanges(api);
+      } finally {
+        await api.dispose();
+      }
     },
     { auto: true },
   ],

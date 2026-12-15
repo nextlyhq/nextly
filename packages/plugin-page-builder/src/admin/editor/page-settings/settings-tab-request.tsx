@@ -13,6 +13,8 @@
  */
 import { createContext, useMemo, useRef, useState } from "react";
 
+import type { SettingsTab } from "../../settings/settings-words";
+
 /** Asking Page settings for a tab, and hearing it close. */
 export interface SettingsTabRequest {
   /** Opens Page settings at `tab`. */
@@ -20,17 +22,23 @@ export interface SettingsTabRequest {
   /** The tab asked for, once: the dialog's first tab when it opens. */
   readonly take: () => string | undefined;
   /**
-   * Opens the site's Settings on Screen sizes instead of Page settings: the
-   * command search's "Screen sizes".
+   * Opens the site's Settings instead of Page settings, on `tab`: Screen
+   * sizes when none is named (the command search's "Screen sizes"), Fonts
+   * for a font picker's "Manage fonts…".
    */
-  readonly askSite: () => void;
-  /** Whether the site's Settings was asked for and not taken yet. */
-  readonly siteAsked: () => boolean;
+  readonly askSite: (tab?: SettingsTab) => void;
+  /** The site's Settings tab asked for and not taken yet, if any. */
+  readonly siteAsked: () => SettingsTab | undefined;
   /**
-   * Whether the site's Settings was asked for, once: taken as it opens, so a
-   * later request opens Page settings again.
+   * The control that had focus when the site's Settings was asked for, until
+   * the ask is taken: where focus goes back to as it closes.
    */
-  readonly takeSite: () => boolean;
+  readonly siteAskedFrom: () => HTMLElement | null;
+  /**
+   * The site's Settings tab asked for, once: taken as it opens, so a later
+   * request opens Page settings again.
+   */
+  readonly takeSite: () => SettingsTab | undefined;
   /**
    * Marks the next opening of the editor's Settings as Page settings, whatever
    * opens it: a field "Show me" reveals is on one of its tabs.
@@ -55,7 +63,8 @@ export function useSettingsTabRequestState(
   openSettings: () => void
 ): SettingsTabRequest {
   const pending = useRef<string | undefined>(undefined);
-  const pendingSite = useRef(false);
+  const pendingSite = useRef<SettingsTab | undefined>(undefined);
+  const pendingSiteFrom = useRef<HTMLElement | null>(null);
   const pendingPage = useRef(false);
   const [closed, setClosed] = useState(0);
   return useMemo(
@@ -69,14 +78,20 @@ export function useSettingsTabRequestState(
         pending.current = undefined;
         return tab;
       },
-      askSite: () => {
-        pendingSite.current = true;
+      askSite: (tab = "screenSizes") => {
+        pendingSite.current = tab;
+        // The control asking ("Manage fonts…"), focused as it is pressed.
+        const focused = document.activeElement;
+        pendingSiteFrom.current =
+          focused instanceof HTMLElement ? focused : null;
         openSettings();
       },
       siteAsked: () => pendingSite.current,
+      siteAskedFrom: () => pendingSiteFrom.current,
       takeSite: () => {
         const asked = pendingSite.current;
-        pendingSite.current = false;
+        pendingSite.current = undefined;
+        pendingSiteFrom.current = null;
         return asked;
       },
       askPage: () => {

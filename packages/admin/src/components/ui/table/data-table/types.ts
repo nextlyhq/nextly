@@ -106,6 +106,13 @@ export interface NextlyColumn<Row extends object = Record<string, unknown>> {
    * do not move as the rows arrive; extra room is shared among them.
    */
   width?: number;
+  /**
+   * How the column gives way when the list is short of room: a "title" or
+   * "address" column takes its share of what the other columns leave, down
+   * to a floor, and its capped text is cut there. Left out, the column keeps
+   * its content's width.
+   */
+  shrink?: "title" | "address";
   /** Arbitrary bag for plugin/extension metadata (fieldType, pluginId, editable, ...). */
   meta?: Record<string, unknown>;
 }

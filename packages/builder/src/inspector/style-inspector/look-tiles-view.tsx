@@ -12,6 +12,7 @@
 import {
   findNode,
   getBlock,
+  oneParagraphWords,
   type NamedClass,
   type NodeStyles,
   type SiteTokenSet,
@@ -254,7 +255,9 @@ function sampleOfNode(
   props: Readonly<Record<string, unknown>>,
   rendered: BlockSample
 ): BlockSample {
-  const stored = typeof props.text === "string" ? props.text : "";
+  // Read as words whether stored as plain text or with formatting (a Text's
+  // words, or a heading's with bold, italic and links).
+  const stored = oneParagraphWords(props.text);
   const words = (rendered.words ?? stored).trim();
   return {
     picture: rendered.picture,

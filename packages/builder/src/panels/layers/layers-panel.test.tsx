@@ -687,6 +687,37 @@ describe("a long name in a Layers row", () => {
     );
   });
 
+  it("names a copy by its heading's words when they are formatted", () => {
+    // The copy's text set with bold on some of its words, as a heading's
+    // text now holds them: one paragraph, named by its words.
+    renderCopies("Category chip", [
+      node("a", "nextly/component-instance", {
+        props: {
+          componentId: "cmp-chip",
+          overrides: {
+            label: {
+              root: {
+                type: "root",
+                children: [
+                  {
+                    type: "paragraph",
+                    children: [
+                      { type: "text", text: "Business", format: 1 },
+                      { type: "text", text: " Growth", format: 0 },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        },
+      }),
+    ]);
+    expect(
+      labelOf("a").querySelector(".nx-layer-row__label-end")?.textContent
+    ).toBe(" · Business Growth");
+  });
+
   it("keeps a long typed name's last characters, wherever a dot falls in it", () => {
     // A name an author typed is not a copy's: no text was appended to it.
     const long = "Testimonials carousel · with quotes and photos";

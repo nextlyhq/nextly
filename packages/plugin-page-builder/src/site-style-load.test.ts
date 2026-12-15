@@ -163,3 +163,62 @@ describe("the site style a published page loads", () => {
     expect(hero?.[0]?.styles).toEqual(stored.classes[0]?.styles);
   });
 });
+
+describe("a published page's site style while a design change waits", () => {
+  /** A site whose brand color was changed in Design and not published. */
+  const waiting: SiteStyleReader = {
+    findSingle: async () => ({
+      tokens: {
+        tokens: [
+          {
+            id: "brand",
+            name: "color.brand",
+            kind: "color",
+            values: { light: "#1D4ED8" },
+          },
+        ],
+      },
+      designChanges: {
+        pending: {
+          "token:brand": {
+            had: true,
+            before: {
+              id: "brand",
+              name: "color.brand",
+              kind: "color",
+              values: { light: "#2563EB" },
+            },
+            at: "2026-12-15T05:00:00.000Z",
+          },
+        },
+        published: {},
+      },
+    }),
+  };
+  const brandOf = (style: SiteStyleData) =>
+    style.tokens?.tokens.find(token => token.id === "brand")?.values.light;
+
+  it("draws the published value for a visitor", async () => {
+    expect(brandOf(await loadSiteStyle({ nextly: waiting, blocks }))).toBe(
+      "#2563EB"
+    );
+  });
+
+  it("draws the waiting value for a render that may draw drafts, as Preview", async () => {
+    expect(
+      brandOf(await loadSiteStyle({ nextly: waiting, blocks, draft: true }))
+    ).toBe("#1D4ED8");
+  });
+
+  it("keeps a setting the code locks over either", async () => {
+    const style = await loadSiteStyle({
+      nextly: waiting,
+      blocks,
+      draft: true,
+      defaults: {
+        tokens: { tokens: [], prefix: { value: "--brand-", locked: true } },
+      },
+    });
+    expect(style.tokens?.prefix).toBe("--brand-");
+  });
+});

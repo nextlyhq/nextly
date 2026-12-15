@@ -146,13 +146,13 @@ service's database adapter, Drizzle handle, sub-services and logger are not on
 it, so a plugin cannot reach the database through a service except by calling
 its methods.
 
-| Service       | Type                      | Methods                                                                                                                                                                                                                                                                                                                    |
-| ------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `collections` | `PluginCollectionService` | the methods above                                                                                                                                                                                                                                                                                                          |
-| `users`       | `PluginUserService`       | `create`, `findById`, `listUsersByIds`, `findByEmail`, `listUsers`, `update`, `delete`, `authenticate`, `changePassword`, `hasPassword`, `updateProfile`                                                                                                                                                                   |
+| Service       | Type                      | Methods                                                                                                                                                                                                                                                                                                                                 |
+| ------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `collections` | `PluginCollectionService` | the methods above                                                                                                                                                                                                                                                                                                                       |
+| `users`       | `PluginUserService`       | `create`, `findById`, `listUsersByIds`, `findByEmail`, `listUsers`, `update`, `delete`, `authenticate`, `changePassword`, `hasPassword`, `updateProfile`                                                                                                                                                                                |
 | `media`       | `PluginMediaService`      | `upload`, `findById`, `listMedia`, `update`, `delete`, `bulkUpload`, `bulkDelete`, `moveToFolder`, `getStorageType`, `hasStorage`, `createFolder`, `findFolderById`, `listRootFolders`, `listSubfolders`, `getFolderContents`, `updateFolder`, `deleteFolder`, `isImage`, `validateImage`, `getImageDimensions`, `isInUse`, `readBytes` |
-| `email`       | `PluginEmailService`      | `send`, `sendWithTemplate`, `queue`, `queueWithTemplate`, `forgetSends`, `onQueuedEmailChange`, `readQueued`, `recipientDigest`, `sendPasswordResetEmail`, `sendEmailVerificationEmail`, `sendWelcomeEmail`, `isConfigured`, `canSendTemplate`                                                                             |
-| `versions`    | `PluginVersionsService`   | `list`, `get`, `setLabel`, `deleteWorkingDraft`, `autosave`, `getAutosave`, `pendingEditRows`, and `pins` (version pins on the plugin's own transaction; see [Pinning a version](/docs/versions#from-a-plugin))                                                                                                            |
+| `email`       | `PluginEmailService`      | `send`, `sendWithTemplate`, `queue`, `queueWithTemplate`, `forgetSends`, `onQueuedEmailChange`, `readQueued`, `recipientDigest`, `sendPasswordResetEmail`, `sendEmailVerificationEmail`, `sendWelcomeEmail`, `isConfigured`, `canSendTemplate`                                                                                          |
+| `versions`    | `PluginVersionsService`   | `list`, `get`, `setLabel`, `deleteWorkingDraft`, `autosave`, `getAutosave`, `pendingEditRows`, and `pins` (version pins on the plugin's own transaction; see [Pinning a version](/docs/versions#from-a-plugin))                                                                                                                         |
 
 `ctx.services` also has `singles` (the declared Singles), `jobs` (queue
 background work) and `plugins` (services other plugins contribute). The
@@ -411,7 +411,7 @@ reads no Single's content, so a plugin has no `_rev` to send for a Single.
 </Callout>
 
 Some jobs change one value on many entries on nobody's behalf: moving pages off a layout before it
-is deleted, or turning the copies of a deleted component into plain blocks. An ordinary update can't
+is deleted, or renaming a component without publishing its pending edits. An ordinary update can't
 do that safely on a published entry with a pending draft. Naming no status saves only the draft, and
 naming one publishes the author's unfinished draft.
 

@@ -21,7 +21,13 @@ import { dirname, join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { defineCollection, defineConfig, number, text } from "../../../config";
+import {
+  defineCollection,
+  defineConfig,
+  group,
+  number,
+  text,
+} from "../../../config";
 import { definePlugin } from "../../../plugins/plugin-context";
 import { parseSqlSections } from "../../../domains/schema/migrate/sql-sections";
 import { isNextlyOwnedDocumentColumn } from "../../../lib/system-columns";
@@ -248,7 +254,7 @@ describe("one list", () => {
       ([, line]) => line
     );
 
-  it("migrate:check and migrate:create report the same list", async () => {
+  it("with no operation decided, migrate:create's report lists what migrate:check lists, in its words", async () => {
     expect((await create(site(false))).code).toBeUndefined();
     const before = sqlFiles();
 
@@ -294,12 +300,98 @@ describe("one list", () => {
       'ALTER TABLE "dc_posts_locales" RENAME COLUMN "__retype_price" TO "price"',
     ]);
     expect(written.said).toContain(`Operations: ${String(tables)}`);
-    expect(written.said.filter(line => line.startsWith("Settings: "))).toEqual(
-      settings.map(line => line.replace("~ settings ", "Settings: "))
+    // Its report of the files it wrote lists each change in the check's own words, the one beside
+    // the migration under its own file. With no operation decided (no rename accepted), the same
+    // lines, none missing and none added. The report alone, since the deletions it asked consent
+    // for are listed before it.
+    const report = written.said.filter(message =>
+      /^Wrote \d+ files?:/.test(message)
     );
+    expect(report).toHaveLength(1);
+    expect(listed({ said: report }).sort()).toEqual([...lines].sort());
     expect(added).toHaveLength(1 + beside.length);
 
     expect((await check(site(true))).code).toBeUndefined();
+  });
+
+  // The check lists the plan before any operation is decided; the report lists what the file
+  // does. An accepted rename is the plain case: the check lists the drop and the add a rename
+  // could replace, and the report the rename the file holds, every other line alike.
+  it("an accepted rename: the check lists the drop and the add, the report the rename the file does", async () => {
+    const posts = (field: string) =>
+      defineConfig({
+        collections: [
+          defineCollection({ slug: "posts", fields: [text({ name: field })] }),
+        ],
+        db: { migrationsDir: "./migrations" },
+      });
+    expect((await create(posts("summary"))).code).toBeUndefined();
+
+    const checked = listed(await check(posts("teaser")));
+    const written = await create(posts("teaser"), { acceptRenames: true });
+    expect(written.code, saidBy(written)).toBeUndefined();
+    const report = written.said.filter(message =>
+      /^Wrote \d+ files?:/.test(message)
+    );
+    expect(report).toHaveLength(1);
+
+    const settings = (lines: string[]) =>
+      lines.filter(line => line.startsWith("~ settings "));
+    const reported = listed({ said: report });
+    expect(checked.filter(line => !line.startsWith("~ settings "))).toEqual([
+      "- drop_column dc_posts.summary",
+      "+ add_column dc_posts.teaser (text)",
+    ]);
+    expect(reported.filter(line => !line.startsWith("~ settings "))).toEqual([
+      "~ rename_column dc_posts.summary -> teaser",
+    ]);
+    expect(settings(reported)).toEqual(settings(checked));
+    expect(settings(reported)).not.toHaveLength(0);
+  });
+
+  // An accepted move copies a field's values to its new place before its old column goes: the
+  // report says so under the entity, so a file that keeps values does not read as one that only
+  // drops a column and changes settings.
+  it("an accepted move: the report says the field's values are copied to its new place", async () => {
+    const posts = (grouped: boolean) =>
+      defineConfig({
+        collections: [
+          defineCollection({
+            slug: "posts",
+            fields: [
+              text({ name: "title" }),
+              ...(grouped ? [] : [number({ name: "views" })]),
+              group({
+                name: "stats",
+                fields: [
+                  number({ name: "likes" }),
+                  ...(grouped ? [number({ name: "views" })] : []),
+                ],
+              }),
+            ],
+          }),
+        ],
+        db: { migrationsDir: "./migrations" },
+      });
+    expect((await create(posts(false))).code).toBeUndefined();
+
+    const written = await create(posts(true), {
+      acceptMoves: true,
+      acceptDataLoss: true,
+    });
+    expect(written.code, saidBy(written)).toBeUndefined();
+    const report = written.said.filter(message =>
+      /^Wrote \d+ files?:/.test(message)
+    );
+    expect(report).toHaveLength(1);
+    // Under its entity, after the column the move drops and before its settings: the lines under
+    // the migration's own file, which the report names second, after its count.
+    expect(report[0].split("\n").slice(2, 6)).toEqual([
+      "    posts (collection)",
+      "      - drop_column dc_posts.views",
+      "      ~ values of dc_posts.views: moved into the group stats; its values are copied there first",
+      "      ~ settings posts: fields.stats.fields.views (added), fields.views (removed)",
+    ]);
   });
 
   it("a description change with no column change is pending", async () => {

@@ -179,6 +179,7 @@ import {
 } from "./plugins-add/registry-read";
 import {
   dependencyBuildScriptNote,
+  installRuns,
   installScriptsOf,
   managerRunsBuildScript,
   runInstall,
@@ -189,10 +190,8 @@ import {
   forgetInstallState,
   installArgs,
   yarnKindIn,
-  type PackageManager,
 } from "./upgrade-packages/package-manager";
-
-export type { PackageManager };
+import { isNextlyPackage } from "./upgrade-packages/project-packages";
 
 export interface AddCommandOptions {
   /** Install as a dev dependency. @default false */
@@ -239,26 +238,6 @@ export interface AddOutcome {
   exitCode: number;
   /** What a failed apply ends with, after its files were put back. */
   error?: CliError;
-}
-
-/** Build the install argv for the given package manager and packages (pure — unit-tested). */
-export function buildInstallArgs(
-  pm: PackageManager,
-  pkg: string | readonly string[],
-  dev: boolean
-): string[] {
-  const devFlag = dev ? ["-D"] : [];
-  const specs = typeof pkg === "string" ? [pkg] : [...pkg];
-  switch (pm) {
-    case "pnpm":
-      return ["add", ...devFlag, ...specs];
-    case "yarn":
-      return ["add", ...devFlag, ...specs];
-    case "bun":
-      return ["add", ...devFlag, ...specs];
-    case "npm":
-      return ["install", ...devFlag, ...specs];
-  }
 }
 
 /** Asks for an option the plugin needs at the terminal, checking it as it is typed. */
@@ -437,7 +416,7 @@ async function readFromRegistry(
   // they are released together, and a package manager left to choose can
   // pick another release.
   const pinned =
-    target.wanted === undefined && name.startsWith("@nextlyhq/")
+    target.wanted === undefined && isNextlyPackage(name)
       ? await siteNextlyVersion(cwd)
       : undefined;
   const answer = await registry.read(name);
@@ -1126,20 +1105,26 @@ async function installStep(
     .filter(each => each.name !== read.name)
     // An exact version, or the range the declaration gives where none was
     // read: never the bare name, which would install whatever is newest.
-    .map(each => `${each.name}@${each.version}`);
-  const specs = [read.install, ...companions];
+    .map(each => ({ name: each.name, spec: `${each.name}@${each.version}` }));
+  const packages = [{ name: read.name, spec: read.install }, ...companions];
   // The one detection the upgrade uses: lockfiles, Bun's included, then the
   // manifest's packageManager field, up to the repository's root.
   const pm = detectPackageManager(cwd).manager;
-  const args = buildInstallArgs(pm, specs, options.dev ?? false);
-  context.logger.info(
-    `Installing ${pc.cyan(specs.join(" "))} with ${pc.yellow(pm)}…`
-  );
-  ran.install = true;
-  const run = await runInstall(pm, args, cwd);
-  if (run.stopped) throw new ApplyStopped();
-  if (run.code !== 0) throw packageInstallFailed(pm, read.install, run.code);
-  return { outcome: "done", detail: specs.join(" ") };
+  // One run, or two where Nextly's own packages and others are installed
+  // together: only Nextly's are recorded at exactly the version installed.
+  for (const { specs, args } of installRuns(pm, packages, options.dev)) {
+    context.logger.info(
+      `Installing ${pc.cyan(specs.join(" "))} with ${pc.yellow(pm)}…`
+    );
+    ran.install = true;
+    const run = await runInstall(pm, args, cwd);
+    if (run.stopped) throw new ApplyStopped();
+    if (run.code !== 0) throw packageInstallFailed(pm, read.install, run.code);
+  }
+  return {
+    outcome: "done",
+    detail: packages.map(each => each.spec).join(" "),
+  };
 }
 
 /**

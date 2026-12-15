@@ -14,6 +14,8 @@ import type { JSX } from "react";
 import { X, Pencil } from "@admin/components/icons";
 import { cn } from "@admin/lib/utils";
 
+import { relatedEntryLabel } from "../../entry-title";
+
 // ============================================================
 // Types
 // ============================================================
@@ -79,7 +81,9 @@ export interface RelationshipCardProps {
  * Tries common field names in order of preference.
  */
 function getItemLabel(item: RelatedItem): string {
-  return item.title || item.name || item.label || item.email || item.id;
+  // By the one rule every relationship surface reads: "Untitled" for an entry
+  // saved before it was titled, never its generated address.
+  return relatedEntryLabel(item) ?? item.id;
 }
 
 // ============================================================

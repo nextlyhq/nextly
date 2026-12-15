@@ -52,7 +52,11 @@ import {
   FirstQuestionWatch,
   landingPush,
 } from "../../domains/schema/builder-save/landing-push";
-import { settleKeptPerLanguage } from "../../domains/schema/builder-save/per-language-answers";
+import {
+  type PushAnswers,
+  refusePerLanguageDeletes,
+  settleKeptPerLanguage,
+} from "../../domains/schema/builder-save/per-language-answers";
 import { pushCarriesValues } from "../../domains/schema/builder-save/push-carries-values";
 import {
   renamedFieldsOf,
@@ -547,6 +551,8 @@ export const COMPONENTS_METHODS: Record<
           perLanguage: storesPerLanguage(component),
           fileRetypes: false,
         },
+        // Named as its save names it, for the refusals of a container's rules the answer repeats.
+        entity: { kind: "fieldGroup", slug },
       });
     },
   },
@@ -1081,7 +1087,24 @@ export const COMPONENTS_METHODS: Record<
           // The push, then the answers for fields kept per language, which the push's questions, asked
           // of the main table's columns, never reach: settled once the translations table is in
           // step, as a Single's push settles its own. A field group's push states no row fills.
+          // A delete of too many rows among those answers is refused before the push, so nothing of
+          // the save is applied.
+          const answers: PushAnswers = {
+            tableName,
+            localized: isLocalized,
+            oldFields: component.fields,
+            newFields: fields as unknown as FieldDefinition[],
+            eventResolutions,
+            legacy: legacyBundle,
+            fills: undefined,
+            rowFills: undefined,
+            renameResolutions,
+          };
           const pushThenSettle = async () => {
+            await refusePerLanguageDeletes(
+              { db: adapter.getDrizzle(), dialect },
+              answers
+            );
             const pushed = await pushAndReconcileCompanion(
               push,
               desired,
@@ -1090,17 +1113,7 @@ export const COMPONENTS_METHODS: Record<
             );
             await settleKeptPerLanguage(
               { db: adapter.getDrizzle(), dialect, entity: "field group" },
-              {
-                tableName,
-                localized: isLocalized,
-                oldFields: component.fields,
-                newFields: fields as unknown as FieldDefinition[],
-                eventResolutions,
-                legacy: legacyBundle,
-                fills: undefined,
-                rowFills: undefined,
-                renameResolutions,
-              }
+              answers
             );
             return pushed;
           };

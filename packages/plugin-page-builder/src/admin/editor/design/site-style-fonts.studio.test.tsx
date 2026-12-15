@@ -17,6 +17,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import * as React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -25,6 +26,11 @@ const saves = vi.hoisted(() => ({
   answer: (): unknown => ({ saved: true, issues: {} }),
 }));
 
+// "Publish design changes" reads the site style on its own, through a query
+// these studios are drawn without; its own tests draw it.
+vi.mock("./publish-design-changes", () => ({
+  PublishDesignChangesInHeader: () => null,
+}));
 vi.mock("@nextlyhq/plugin-sdk/client", () => ({
   useCan: (permission: string) => permission === "update-site-style",
 }));
@@ -168,29 +174,31 @@ function screenIn(studio: boolean): void {
   );
 }
 
-async function loraDetails(): Promise<HTMLElement> {
-  fireEvent.click(screen.getByRole("button", { name: /^Lora,/ }));
-  return screen.findByRole("dialog", { name: "Lora" });
+/** Lora's row in the table, not the card view's copy of it. */
+function loraRow(): HTMLElement {
+  const name = within(screen.getByRole("table")).getByText("Lora", {
+    selector: "[data-font-family]",
+  });
+  const row = name.closest("tr");
+  if (row === null) throw new Error("Lora has no row");
+  return row;
 }
 
 describe("the Fonts screen in the Variables studio", () => {
   it("says how many places a font's variables reach, from the studio's usage", async () => {
     screenIn(true);
-    const details = await loraDetails();
     expect(
-      await within(details).findByRole("button", { name: "Used in 3 places" })
+      await within(loraRow()).findByRole("button", { name: "Used in 3 places" })
     ).toBeTruthy();
   });
 
-  it("says no places outside a studio, which has no usage to read", async () => {
+  it("claims no count outside a studio, which has no usage to read", async () => {
     screenIn(false);
-    const details = await loraDetails();
     await act(async () => {
       await Promise.resolve();
     });
-    expect(
-      within(details).queryByRole("list", { name: "Where it’s used" })
-    ).toBeNull();
+    // Its variable may be used somewhere, so it isn't called unused either.
+    expect(within(loraRow()).getByText("Not counted yet")).toBeTruthy();
   });
 
   it("says on the screen when a save of the studio's variables failed", async () => {
@@ -219,7 +227,7 @@ describe("the Fonts screen in the Variables studio", () => {
     );
   });
 
-  it("guards a font a heading row takes from one of the studio's text styles", async () => {
+  it("names Headings for a font a heading row takes from one of the studio's text styles", async () => {
     const following: SiteTokenSet = {
       ...TOKENS,
       siteText: { h1: { textStyle: "ts-display" } },
@@ -249,10 +257,14 @@ describe("the Fonts screen in the Variables studio", () => {
         />
       </TokensStudio>
     );
-    const details = await loraDetails();
-    fireEvent.click(within(details).getByRole("button", { name: "Remove" }));
+    await userEvent.click(
+      within(loraRow()).getByRole("button", { name: "Actions for Lora" })
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "Remove" })
+    );
     expect(
-      within(details).getByRole("group", { name: "Lora can’t be removed" })
-    ).toBeTruthy();
+      screen.getByRole("group", { name: "Remove Lora" }).textContent
+    ).toContain("It’s used for Headings.");
   });
 });

@@ -212,7 +212,7 @@ import {
   formatFieldGroupTransitionFile,
   formatMigrationFile,
   formatSnapshotRecordFile,
-  formatTimestamp,
+  migrationBaseName,
   slugify,
 } from "./format-file";
 import { withIndexesLiftedForTextWidenings } from "./indexed-text-widening";
@@ -259,6 +259,11 @@ import {
   startMovedError,
   underWriterHold,
 } from "./writer-hold";
+import {
+  besideFileCaptures,
+  mainMigrationCaptures,
+  type WrittenFile,
+} from "./written-files";
 
 /**
  * A field as its entity declares it.
@@ -618,6 +623,12 @@ export interface GenerateResult {
   permissionChanges: PermissionChange[];
   /** What the migration deletes, as its header names it; empty when it deletes nothing. */
   deletions: Deletion[];
+  /**
+   * Every file the run writes, with what each migration captures (`written-files.ts`), in the
+   * order `nextly migrate` runs them: the files that run before the migration, the migration with
+   * its snapshot, then the files that run after it. On a dry run, the ones it would write.
+   */
+  written: WrittenFile[];
 }
 
 /** The table an operation acts on (for correlating metadata upserts). */
@@ -1493,7 +1504,7 @@ export async function generateMigration(
   //     rename among them, and before any rows are filled: a fill writes one value into every row
   //     it settles, which an index still holding the column unique refuses. Nothing goes back on the
   //     way down: Nextly's own index makes the column unique again.
-  const leftoverDrops = await leftoverUniqueStatements({
+  const leftoverUnique = await leftoverUniqueStatements({
     operations,
     desired: desiredSnapshot.tables,
     dialect: args.dialect,
@@ -1523,7 +1534,7 @@ export async function generateMigration(
         heldSettings
       )
     ),
-    ...leftoverDrops,
+    ...leftoverUnique.statements,
     // Each answer's statements, but an answer for a field kept per language whose translations
     // table a companion file of this run changes: that file runs after this one, so it carries them.
     ...(args.resolutions ?? [])
@@ -1979,23 +1990,92 @@ export async function generateMigration(
     fieldGroupNaming,
   });
 
+  const writtenCompanions = companionFiles.map(({ spec, opts }) => ({
+    kind: opts.kind,
+    entity: opts.entity,
+    slug: spec.collection,
+    path: companionMigrationPath(args.migrationsDir, spec, opts),
+  }));
+  const besideFiles = writtenCompanions.map((file, i) => ({
+    path: file.path,
+    captures: besideFileCaptures({
+      ...file,
+      table: companionFiles[i].spec.mainTable,
+      // The main file sits after the ones that run before it.
+      deletions: judged.perFile[i < beforeMain.length ? i : i + 1] ?? [],
+    }),
+  }));
   return {
     sqlPath,
     snapshotPath,
     sqlContent,
-    companionFiles: companionFiles.map(({ spec, opts }) => ({
-      kind: opts.kind,
-      entity: opts.entity,
-      slug: spec.collection,
-      path: companionMigrationPath(args.migrationsDir, spec, opts),
-    })),
+    companionFiles: writtenCompanions,
     operationCount: operations.length,
     renamesAccepted:
       decisions.filter(d => d.accepted).length + groupRenames.accepted,
     settingsChanges: changedSettings,
     permissionChanges: changedPermissions,
     deletions: judged.all,
+    // What each file captures, from the changes its statements were written from and, for what it
+    // deletes, from the statements themselves.
+    written: [
+      ...besideFiles.slice(0, beforeMain.length),
+      {
+        path: sqlPath,
+        captures: mainMigrationCaptures({
+          operations: [
+            ...operations,
+            ...leftoverUnique.drops,
+            ...companionSwitches.ops,
+          ],
+          tableOf: operationTableName,
+          moves: pendingChangesOf(planned).perLanguageMoves,
+          valueMoves: [
+            // The accepted moves', the code's and the caller's alike (`withCodeMoves`).
+            ...(args.valueMoves ?? []),
+            ...groupRenames.valueMoves,
+          ],
+          deletions: judged.main,
+          settings: changedSettings,
+          permissions: changedPermissions,
+          entities: capturedEntitiesOf(args, previous?.data),
+          dialect: args.dialect,
+        }),
+      },
+      { path: snapshotPath, captures: [] },
+      ...besideFiles.slice(beforeMain.length),
+    ],
   };
+}
+
+/**
+ * Each entity the run's changes can belong to, with every table it owns, a plugin's among them:
+ * the ones the run declares, then the ones only the latest snapshot records, which the migration
+ * removes. A table two of them have as their own is the declared one's.
+ */
+function capturedEntitiesOf(
+  args: GenerateArgs,
+  previous: SnapshotFile | undefined
+): CoveredEntity[] {
+  const declared = new Set(
+    [...args.collections, ...args.singles, ...args.components].map(
+      entity => entity.tableName
+    )
+  );
+  const entities = coveredEntitiesOf(
+    args,
+    previous?.entities,
+    new Set(previous?.snapshot.tables.map(table => table.name)),
+    { everySource: true }
+  );
+  const byTable = new Map<string, CoveredEntity>();
+  for (const entity of [
+    ...entities.filter(({ table }) => declared.has(table)),
+    ...entities.filter(({ table }) => !declared.has(table)),
+  ]) {
+    if (!byTable.has(entity.table)) byTable.set(entity.table, entity);
+  }
+  return [...byTable.values()];
 }
 
 /**
@@ -2349,6 +2429,11 @@ async function writeUnchangedMigration(
     settingsChanges: [],
     permissionChanges: [],
     deletions: [],
+    // It changes nothing, so neither file captures a change.
+    written: [
+      { path: sqlPath, captures: [] },
+      { path: snapshotPath, captures: [] },
+    ],
   };
 }
 
@@ -2483,7 +2568,8 @@ async function writeMigrationPair(
   args: Pick<GenerateArgs, "migrationsDir" | "name" | "dryRun">,
   pair: MigrationPair
 ): Promise<{ sqlPath: string; snapshotPath: string }> {
-  const baseName = `${formatTimestamp(pair.now)}_${slugify(args.name)}`;
+  // Named as every migration file is (`migrationBaseName`).
+  const baseName = migrationBaseName(pair.now, args.name);
   const sqlPath = resolve(args.migrationsDir, `${baseName}.sql`);
   // Where `writeSnapshot` puts it, by the writer's own rule.
   const snapshotPath = snapshotPathOf(pair.metaDir, baseName);
@@ -5178,13 +5264,17 @@ function provenanceOf(entry: RecordedEntitySettings): string {
  * field the config just removed is still known as the entity's; and one whose recorded table
  * differs from its declared one is also known by the recorded table, which the migration drops,
  * with the recorded fields, which then belong to that table alone. A plugin's entity, or Nextly's
- * own, is kept `excluded`, so its main table is still no other entity's.
+ * own, is kept `excluded`, so its main table is still no other entity's, unless `everySource` asks
+ * whose each table is rather than what a consent reaches.
  */
 export function coveredEntitiesOf(
   args: GenerateArgs,
   recorded: EntitySettingsRecord | undefined,
-  recordedTables?: ReadonlySet<string>
+  recordedTables?: ReadonlySet<string>,
+  { everySource = false }: { everySource?: boolean } = {}
 ): CoveredEntity[] {
+  const sourceOf = (entry: RecordedEntitySettings | undefined) =>
+    entry === undefined || everySource ? {} : { source: provenanceOf(entry) };
   const of = (
     kind: CoveredEntity["kind"],
     declared: readonly MinimalConfigEntity[],
@@ -5211,9 +5301,7 @@ export function coveredEntitiesOf(
         slug: entity.slug,
         tableName: entity.tableName,
         fields: [...entity.fields, ...(sameTable ? fieldsOf(entry) : [])],
-        ...(entity.settings === undefined
-          ? {}
-          : { source: provenanceOf(entity.settings) }),
+        ...sourceOf(entity.settings),
       });
     });
     for (const [slug, entry] of Object.entries(record ?? {})) {
@@ -5226,7 +5314,7 @@ export function coveredEntitiesOf(
           slug,
           tableName: table,
           fields: fieldsOf(entry),
-          source: provenanceOf(entry),
+          ...sourceOf(entry),
         })
       );
     }

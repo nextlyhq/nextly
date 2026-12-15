@@ -44,6 +44,7 @@ import {
   type RowsState,
 } from "../address-claims/start-pass";
 import { addressWaitingRoute } from "../address-claims/waiting-report-route";
+import { codedErrorIn } from "../coded-error";
 import { mayBeTemplated } from "../collection-reach";
 import { ADDRESS_CLAIMS_SLUG } from "../collections/address-claims";
 import { PAGES_SLUG } from "../collections/pages";
@@ -133,6 +134,14 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
   state.pageClaimsInit += 1;
   state.pageClaimsBackfilled = false;
   const claimsInit = state.pageClaimsInit;
+  // Settled when this initialization's passes are told to stop, so a pass
+  // still waiting for the boot to finish stops waiting: a teardown during a
+  // failed boot's rollback waits for the passes, and the boot never finishes.
+  let stopStart!: () => void;
+  const startStopped = new Promise<null>(resolve => {
+    stopStart = () => resolve(null);
+  });
+  state.stopAddressStart = stopStart;
   // On the save's own connection, so naming a refusal takes no second
   // connection from the pool while the save holds one.
   const readPage = async (
@@ -231,6 +240,10 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
   });
   const pageClaimsBackfill = async () => {
     const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
+    // The booted instance, or null where the passes were stopped first: an
+    // unfinished pass, which the next start runs again.
+    const nextly = await Promise.race([getCachedNextly(), startStopped]);
+    if (nextly === null) return false;
     const complete = await backfillPageClaims({
       pages: pagesSlug,
       claims: claimsStore,
@@ -238,7 +251,7 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
       ...(opts.pagePreviewPath === undefined
         ? {}
         : { pathTemplate: opts.pagePreviewPath }),
-      nextly: (await getCachedNextly()) as unknown as PagesReader,
+      nextly: nextly as unknown as PagesReader,
       // With no row lock: the pass holds the page's claims lock, which a
       // save of the page takes before it commits, while a share lock
       // here would wait for a save holding the row that is itself
@@ -567,18 +580,39 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
       ? `The collection "${collection}" is localized, and a localized collection's entries cannot be served under a template address yet.`
       : null;
   };
+  // The stored template addresses, or null where the database lacks a
+  // column of the templates collection that a newer release added. A start
+  // must not stop on that: a development start adds the column only once
+  // every plugin's `onReady` has run, so a start stopped here never reaches
+  // that step, and every start after it stops the same way. The addresses
+  // declared in code are still checked; the comparison with the stored ones
+  // and the passes wait for the next start.
+  const storedAddressesUnlessBehind = async (
+    storedAtStart: () => Promise<ReadonlyMap<string, string>>
+  ): Promise<ReadonlyMap<string, string> | null> => {
+    try {
+      return await storedAtStart();
+    } catch (error) {
+      const behind = notMigratedIn(error);
+      if (behind === null) throw error;
+      ctx.logger.warn(
+        `[page-builder] the template addresses set in the admin were not checked at this start, because the database is behind the code: ${behind.message} In development, \`nextly db:sync\` adds what is missing, and a development start adds it itself once this start finishes; in production, \`nextly migrate\` does. The addresses given in code were checked; pages and entries keep the addresses they hold, and the stored ones are checked at the next start.`
+      );
+      return null;
+    }
+  };
   const checkTemplateAddresses = async (
     storedAtStart: () => Promise<ReadonlyMap<string, string>>
-  ) => {
+  ): Promise<boolean> => {
     const own = new Set(Object.values(ctx.self.collections));
     const problems: string[] = [];
     // An address declared in code is compared with every other
     // collection's stored one: two collections may not share one. A
     // collection promoted into code taking over its own stored address
     // is no clash.
-    const stored = await storedAtStart();
+    const stored = await storedAddressesUnlessBehind(storedAtStart);
     for (const [collection, address] of declaredPaths) {
-      for (const [other, held] of stored) {
+      for (const [other, held] of stored ?? []) {
         if (held === address && other !== collection) {
           problems.push(
             `"${collection}" is given the address "${address}" in code, which the collection "${other}" is already served at, set on its template in the admin. Each collection needs an address of its own: change one of them.`
@@ -595,6 +629,7 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
         `[page-builder] templates.addresses cannot be used: ${problems.join(" ")}`
       );
     }
+    return stored !== null;
   };
   // Where the start-up passes record that the store is settled.
   const startMarks = startMarkStore(ctx.db, ctx.dialect);
@@ -767,13 +802,15 @@ export async function startAddressClaims(
   // refuses to start, naming it: checked once every plugin's
   // collections are registered.
   const addressStart = state.beginAddressStart?.() ?? null;
-  await addressStart?.check();
+  // False where the database lacks a newer column of the templates the
+  // passes read: they wait for the next start, as the check said.
+  const passesMayRun = (await addressStart?.check()) ?? false;
   // Existing pages' addresses, claimed in the background, then the
   // entries' under their collections' addresses, pages first, unless
   // nothing they follow from changed since the last start that settled
   // them (see `runAddressStartup`): the passes never throw, and a boot
   // is not held for them.
-  if (addressStart !== null) {
+  if (addressStart !== null && passesMayRun) {
     // Not awaited, so the boot is not held; the address listing joins it
     // instead (see the content address service), which is also how a
     // test waits for it.
@@ -783,6 +820,29 @@ export async function startAddressClaims(
       if (state.addressStartup === startup) state.addressStartup = null;
     });
   }
+}
+
+/**
+ * Stop the start-up passes over the address store and wait for them to end,
+ * as the plugin is torn down: at a shutdown, a reload, and a command that
+ * booted the site to run a hook (`nextly migrate`'s `onMigrate`), which
+ * closes the database as soon as the teardown returns. The passes run in the
+ * background, and a pass left running would read through the closed
+ * connection and say it could not.
+ *
+ * Moving the initialization on stops the pages' pass at its next page, as a
+ * reload's own start does (the pass asks whether it still belongs to the
+ * running site before each one), and a pass still waiting for the boot to
+ * finish stops waiting: a teardown can be a failed boot's rollback, which
+ * waits for this while the boot waits for the rollback. No mark is written
+ * for a start that stopped part way, so the next start runs the passes
+ * again. The passes never reject.
+ */
+export async function stopAddressClaims(state: DefinitionState): Promise<void> {
+  state.pageClaimsInit += 1;
+  state.stopAddressStart?.();
+  const running = state.addressStartup;
+  if (running !== null) await running;
 }
 
 /** The routes pages and documents contribute, by name. */
@@ -847,4 +907,9 @@ export function routesForPages(
     // that collection's forms and no other.
     pageCollection: pageCollectionRoute(),
   };
+}
+
+/** The "not migrated" error in `error` or its causes, or null. */
+function notMigratedIn(error: unknown): NextlyError | null {
+  return codedErrorIn(error, "ENTITY_NOT_MIGRATED");
 }

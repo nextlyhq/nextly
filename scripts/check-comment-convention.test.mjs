@@ -289,7 +289,9 @@ describe("the allowlist", () => {
   // recorded offence each, and their entries went with them.
   // 190 -> 189: the three recorded offences in `cli/commands/migrate-check.ts`
   // now describe the code, and its entry went with them.
-  const EXPECTED_ENTRIES = 189;
+  // 189 -> 188: the one recorded offence in `shared/lib/entry-validation.ts` no
+  // longer exists, and its entry went with it.
+  const EXPECTED_ENTRIES = 188;
   // 503 -> 498: recorded offences in `services/users.ts`, the Direct API auth
   // namespace and its test, and `auth-service.ts` no longer exist, so the list
   // shrank by five digests. Each entry itself remains, which is why the count
@@ -348,7 +350,11 @@ describe("the allowlist", () => {
   // 406 -> 405: one of the four recorded offences in
   // `migrate-create/snapshot-io.ts`, `verifyMigrationHash`'s comment, now
   // describes the code; its entry remains.
-  const EXPECTED_TOTAL = 405;
+  // 405 -> 404: one of the five recorded offences in
+  // `cli/commands/migrate-create.ts` no longer exists.
+  // 404 -> 403: the one recorded offence in `shared/lib/entry-validation.ts`
+  // no longer exists.
+  const EXPECTED_TOTAL = 403;
 
   it("matches its pinned size exactly", () => {
     expect(readAllowlist().size).toBe(EXPECTED_ENTRIES);

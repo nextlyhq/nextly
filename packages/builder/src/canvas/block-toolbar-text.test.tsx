@@ -595,6 +595,35 @@ describe("the keyboard, while text is edited", () => {
   });
 });
 
+describe("its ⋯ menu closed with Escape, while text is edited", () => {
+  it("gives the focus back to the ⋯ at once, so an Escape pressed straight after goes back to the words", () => {
+    mount(editorSpy(pair(), "a"));
+    const { session, finish } = editWords();
+    act(() => formatBar.requestFocus());
+    const more = screen.getByRole("button", { name: "Block actions" });
+    act(() => more.focus());
+    fireEvent.keyDown(more, { key: "Enter" });
+    const item = screen.getByRole("menuitem", { name: /^Duplicate/ });
+    act(() => item.focus());
+
+    // Closed with Escape, and no timer run after it: the moment the next
+    // key can come.
+    act(() => {
+      fireEvent.keyDown(item, { key: "Escape" });
+    });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(more);
+
+    // The next Escape, at once, is the bar's: back to the words, the edit
+    // still open.
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: "Escape",
+    });
+    expect(session.focus).toHaveBeenCalled();
+    expect(finish).not.toHaveBeenCalled();
+  });
+});
+
 describe("where the bar is drawn while text is edited", () => {
   it("is never over the words of a block whose bar would sit over its first line", () => {
     const boxes = topBlockBoxes();

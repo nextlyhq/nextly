@@ -161,8 +161,10 @@ export interface UseInlineTextResult {
    *
    * `prop` defaults to the block's FIRST declared inline value, which is what
    * a keyboard caller wants: it has a selected block and no element.
+   * `caret` puts the caret at its start or end, as an arrow key arriving from
+   * the text before or after it does, rather than across the whole value.
    */
-  begin: (nodeId: string, prop?: string) => boolean;
+  begin: (nodeId: string, prop?: string, caret?: "start" | "end") => boolean;
   /**
    * Finish, writing whatever the author left behind.
    *
@@ -252,6 +254,175 @@ export function editableFrom(target: EventTarget | null): {
   const nodeId = owner?.getAttribute("data-nx-node") ?? null;
   if (prop === null || nodeId === null) return null;
   return { element, prop, nodeId };
+}
+
+/** Which way an arrow key takes the caret out of a value's text. */
+export type CrossingDirection = "next" | "previous";
+
+/**
+ * Asked, when an arrow key would move the caret past the start or the end of
+ * the value being edited (`element`), to take it on to the text before or
+ * after; answers whether it took the key, which then does nothing more.
+ *
+ * `finish` ends the edit as leaving it by a key does, answering `false` when
+ * the page refused the write and the words stay open: the caret then stays
+ * with them. Called only once there is text to move to.
+ */
+export type InlineEdgeCrossing = (
+  element: HTMLElement,
+  toward: CrossingDirection,
+  finish: () => boolean
+) => boolean;
+
+/** The blocks a passage's lines are drawn as, each a line of its own. */
+const LINE_BLOCKS = "p,h1,h2,h3,h4,h5,h6,li,blockquote,pre";
+
+/**
+ * Whether a stretch of a value holds nothing the caret could move through:
+ * no words, no line break and no line besides the one the caret is in. A
+ * `<br>` alone in its line is what holds an empty line open, not a break.
+ */
+function emptyStretch(range: Range): boolean {
+  const part = range.cloneContents();
+  if (part.textContent !== "") return false;
+  // Lines, not their wrappers: an item holding a nested list wraps the line
+  // the caret is in, and is no line of its own.
+  const lines = Array.from(part.querySelectorAll(LINE_BLOCKS)).filter(
+    line => line.querySelector(LINE_BLOCKS) === null
+  );
+  if (lines.length > 1) return false;
+  return Array.from(part.querySelectorAll("br")).every(
+    br => br.parentNode?.childNodes.length === 1
+  );
+}
+
+/**
+ * Whether the caret is at the start and at the end of `element`'s text, or
+ * `null` when the selection is not a caret inside it.
+ */
+function caretEdges(
+  element: HTMLElement
+): { readonly start: boolean; readonly end: boolean } | null {
+  const selection = element.ownerDocument.getSelection();
+  const at = selection?.focusNode;
+  if (!selection?.isCollapsed || at === null || at === undefined) return null;
+  if (!element.contains(at)) return null;
+  const before = element.ownerDocument.createRange();
+  before.selectNodeContents(element);
+  before.setEnd(at, selection.focusOffset);
+  const after = element.ownerDocument.createRange();
+  after.selectNodeContents(element);
+  after.setStart(at, selection.focusOffset);
+  return { start: emptyStretch(before), end: emptyStretch(after) };
+}
+
+/**
+ * Whether the line the caret is in runs right to left, which makes the left
+ * arrow the one that moves forward: the direction the browser drew it in,
+ * from its words or from the page.
+ */
+function caretRunsRightToLeft(element: HTMLElement): boolean {
+  const at = element.ownerDocument.getSelection()?.focusNode ?? null;
+  // By node type rather than `instanceof`: the canvas is drawn in a frame,
+  // whose nodes are another window's `Element`.
+  const line =
+    at?.nodeType === Node.ELEMENT_NODE
+      ? (at as Element)
+      : (at?.parentElement ?? element);
+  const view = element.ownerDocument.defaultView;
+  return view?.getComputedStyle(line).direction === "rtl";
+}
+
+/**
+ * Where an arrow key press takes the caret out of `element`'s text, or
+ * `null` where it stays inside: Down at the end and Up at the start, and
+ * the arrow pointing along the line's own direction at its end (Right in
+ * left-to-right words, Left in right-to-left ones) and against it at its
+ * start. Never with a modifier, which selects or moves by word, nor while an
+ * input method is composing.
+ */
+function crossingToward(
+  event: KeyboardEvent,
+  element: HTMLElement
+): CrossingDirection | null {
+  if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) {
+    return null;
+  }
+  if (event.isComposing) return null;
+  let toward: CrossingDirection;
+  if (event.key === "ArrowDown") toward = "next";
+  else if (event.key === "ArrowUp") toward = "previous";
+  else if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+    const forward = caretRunsRightToLeft(element) ? "ArrowLeft" : "ArrowRight";
+    toward = event.key === forward ? "next" : "previous";
+  } else return null;
+  const edges = caretEdges(element);
+  if (edges === null) return null;
+  return (toward === "next" ? edges.end : edges.start) ? toward : null;
+}
+
+/**
+ * Answer an arrow key that would move the caret out of `element`'s text by
+ * asking `onEdge` to take it on, answering whether it did; the key is then
+ * spent, so neither the browser nor the canvas moves anything else.
+ */
+export function crossedAtEdge(
+  event: KeyboardEvent,
+  element: HTMLElement,
+  onEdge: InlineEdgeCrossing | undefined,
+  finish: () => boolean
+): boolean {
+  const toward = crossingToward(event, element);
+  if (toward === null || onEdge?.(element, toward, finish) !== true) {
+    return false;
+  }
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  return true;
+}
+
+/**
+ * Let the words being typed in `element` decide which way they run
+ * (`dir="auto"`), as the rich-text editor lets each paragraph's, unless the
+ * element names a direction of its own; answers what puts it back.
+ */
+function typedDirection(element: HTMLElement): () => void {
+  if (element.hasAttribute("dir")) return () => {};
+  element.setAttribute("dir", "auto");
+  return () => element.removeAttribute("dir");
+}
+
+/** Where the next edit's caret goes, when a key says: its start or end. */
+function openCaretAt(
+  session: { caretAt: CaretPlace },
+  caret: ItemCaret["caret"] | undefined
+): void {
+  if (caret !== undefined) session.caretAt = caret;
+}
+
+/**
+ * The elements carrying a value after `element` on the page (`next`), or
+ * before it, nearest first: where an arrow key takes the caret on to. Only
+ * those drawn, as a block drawn twice for different widths keeps one copy
+ * out of sight.
+ */
+export function editableElementsBeside(
+  element: HTMLElement,
+  toward: CrossingDirection
+): HTMLElement[] {
+  const all = Array.from(
+    element.ownerDocument.querySelectorAll<HTMLElement>("[data-nx-prop]")
+  );
+  const at = all.indexOf(element);
+  if (at === -1) return [];
+  const beside =
+    toward === "next" ? all.slice(at + 1) : all.slice(0, at).reverse();
+  return beside.filter(
+    other =>
+      !element.contains(other) &&
+      !other.contains(element) &&
+      other.checkVisibility?.() !== false
+  );
 }
 
 /**
@@ -680,7 +851,8 @@ function listenForItemKeys(
  */
 export function useInlineText(
   editor: EditorState,
-  onFinished?: (outcome: InlineEditOutcome) => void
+  onFinished?: (outcome: InlineEditOutcome) => void,
+  onEdge?: InlineEdgeCrossing
 ): UseInlineTextResult {
   const [editing, setEditing] = useState<InlineTextEditing | null>(null);
   /*
@@ -711,6 +883,8 @@ export function useInlineText(
    */
   const session = useRef<{
     finished?: (outcome: InlineEditOutcome) => void;
+    /** Asked to take the caret on when an arrow key reaches an edge. */
+    edge?: InlineEdgeCrossing | undefined;
     opened: string | null;
     /*
      * The words a Menu link's label showed as it opened, which may be its
@@ -726,6 +900,9 @@ export function useInlineText(
     caretAt: CaretPlace;
   }>({ opened: null, openedFor: null, caretAt: "all" });
   session.current.finished = onFinished;
+  // Read at the key press, so a host passing a new function each render
+  // does not re-open the edit.
+  session.current.edge = onEdge;
 
   /** Take the element back, whatever else happens. */
   const release = useCallback(() => {
@@ -853,23 +1030,29 @@ export function useInlineText(
     release();
   }, [release]);
 
-  const begin = useCallback((nodeId: string, prop?: string) => {
-    const target = namedTarget(
-      inlineTargets(editorRef.current.document, nodeId),
-      prop
-    );
-    if (target !== undefined) {
-      setEditing({ nodeId: target.nodeId, prop: target.prop });
+  const begin = useCallback(
+    (nodeId: string, prop?: string, caret?: ItemCaret["caret"]) => {
+      const target = namedTarget(
+        inlineTargets(editorRef.current.document, nodeId),
+        prop
+      );
+      // Where an arrow key opened it from: at the start coming from before,
+      // at the end coming from after, rather than across the whole value.
+      openCaretAt(session.current, caret);
+      if (target !== undefined) {
+        setEditing({ nodeId: target.nodeId, prop: target.prop });
+        return true;
+      }
+      // Not a node of the page: a component's exposed text, reached through
+      // its placement, when it is one.
+      if (prop === undefined) return false;
+      const exposure = exposedTarget(editorRef.current, nodeId, prop);
+      if (exposure === undefined) return false;
+      setEditing({ nodeId, prop, exposure });
       return true;
-    }
-    // Not a node of the page: a component's exposed text, reached through
-    // its placement, when it is one.
-    if (prop === undefined) return false;
-    const exposure = exposedTarget(editorRef.current, nodeId, prop);
-    if (exposure === undefined) return false;
-    setEditing({ nodeId, prop, exposure });
-    return true;
-  }, []);
+    },
+    []
+  );
 
   const onDoubleClick = useCallback(
     (event: { target: EventTarget | null }) => {
@@ -921,6 +1104,8 @@ export function useInlineText(
     }
 
     element.setAttribute("contenteditable", "plaintext-only");
+    // The words typed decide which way they run, as a passage's do.
+    const restoreDirection = typedDirection(element);
     element.setAttribute(EDITING_ATTRIBUTE, editing.prop);
     // The gray words an empty value shows, said to a screen reader as well.
     announcePlaceholder(
@@ -972,6 +1157,14 @@ export function useInlineText(
         setEditing,
       })
     );
+    // An arrow key at the start or end of the words takes the caret on to
+    // the text before or after them, as in the passages.
+    const onArrowKey = (event: KeyboardEvent) => {
+      crossedAtEdge(event, element, session.current.edge, () => {
+        tryToLeave();
+        return refusedWith === null;
+      });
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       // Escape keeps what was typed and ends the edit, as Enter does on a
       // line: the editor's design asks for it, and an author pressing Escape
@@ -1030,6 +1223,7 @@ export function useInlineText(
       );
     markEmpty();
     element.addEventListener("input", markEmpty);
+    element.addEventListener("keydown", onArrowKey);
     element.addEventListener("keydown", onKeyDown);
     element.addEventListener("blur", tryToLeave);
     element.addEventListener("pointerdown", swallow);
@@ -1038,8 +1232,10 @@ export function useInlineText(
     return () => {
       summary?.removeEventListener("click", keepDisclosure, true);
       stopItemKeys();
+      restoreDirection();
       element.removeEventListener("input", markEmpty);
       markEditedEmpty(element, false);
+      element.removeEventListener("keydown", onArrowKey);
       element.removeEventListener("keydown", onKeyDown);
       element.removeEventListener("blur", tryToLeave);
       element.removeEventListener("pointerdown", swallow);

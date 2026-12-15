@@ -38,11 +38,14 @@ import {
   getCachedNextly,
   NextlyError,
   respondMutation,
+  type PluginRouteContext,
+  type PluginRoutePermissionScope,
 } from "@nextlyhq/plugin-sdk";
 import { z } from "nextly/zod";
 
 import { COMPONENTS_SLUG } from "../collections/components";
 import { LAYOUTS_SLUG } from "../collections/layouts";
+import { readableBy } from "../component-used-on-route";
 import {
   SITE_PARTS_ROUTE_PATH,
   sameSitePartChoice,
@@ -50,7 +53,15 @@ import {
   type SitePartOption,
   type SitePartsRead,
 } from "../library-contract";
-import { DEFAULT_COMPONENT_STORE, type ComponentStore } from "../library-route";
+import {
+  SITE_DEFAULTS_ROUTE_PATH,
+  type SiteDefaultsRead,
+} from "../library-lists-contract";
+import {
+  componentReadPermission,
+  DEFAULT_COMPONENT_STORE,
+  type ComponentStore,
+} from "../library-route";
 import { hostStoreOf, storeIsOwn } from "../plugin-definition/options";
 import { MANAGE_SITE_PERMISSION } from "../site-settings";
 
@@ -97,7 +108,7 @@ interface PartsSlugs extends DefaultLayoutSlugs {
  * the host's rename.
  */
 function slugsOf(
-  ctx: SitePartsRouteContext,
+  ctx: Pick<SitePartsRouteContext, "self">,
   store: ComponentStore
 ): PartsSlugs {
   return {
@@ -253,6 +264,75 @@ export async function readSiteParts(
       header: withChosen(headerOptions ?? [], header, titles),
       footer: withChosen(footerOptions ?? [], footer, titles),
     },
+  };
+}
+
+/**
+ * Which components are the site's default header and footer, for the
+ * Components list's "Site default" mark: each by its id, or null where the
+ * part is None, never chosen, or names a component the caller may not read
+ * (`readable`, the caller's own read), and both null where the site's own
+ * code draws its header and footer. Nothing else of the settings is read out:
+ * not the options, the titles or the settings' version, which only Settings
+ * asks for under the site permission.
+ */
+export async function readSiteDefaults(
+  ctx: Pick<SitePartsRouteContext, "self">,
+  nextly: Pick<SitePartsDirectApi, "findSingle">,
+  options: {
+    readonly readable: (ids: readonly string[]) => Promise<ReadonlySet<string>>;
+    readonly headerFooterInCode: boolean;
+    readonly store?: ComponentStore;
+  }
+): Promise<SiteDefaultsRead> {
+  if (options.headerFooterInCode) return { header: null, footer: null };
+  const settings = await readLayoutSettings(
+    nextly,
+    slugsOf(ctx, options.store ?? DEFAULT_COMPONENT_STORE)
+  );
+  const idOf = (part: PagePart): string | null => {
+    const choice = storedChoice(settings, part);
+    return choice?.kind === "component" ? choice.id : null;
+  };
+  const chosen = { header: idOf("header"), footer: idOf("footer") };
+  const ids = [chosen.header, chosen.footer].filter(
+    (id): id is string => id !== null
+  );
+  // Asked as the caller, so an id they may not read is never named to them.
+  const readable =
+    ids.length === 0 ? new Set<string>() : await options.readable(ids);
+  const shown = (id: string | null) =>
+    id !== null && readable.has(id) ? id : null;
+  return { header: shown(chosen.header), footer: shown(chosen.footer) };
+}
+
+/**
+ * `GET /site/parts/defaults`: the site's default header and footer ids, under
+ * the read of the component store, the permission the Components list asks,
+ * rather than the site permission Settings asks.
+ */
+export function siteDefaultsRoute(
+  store: ComponentStore = DEFAULT_COMPONENT_STORE,
+  /** Whether the site's own code draws its header and footer. */
+  headerFooterInCode = false
+): {
+  method: "GET";
+  path: string;
+  requiredPermission: (scope: PluginRoutePermissionScope) => string;
+  handler: (req: Request, ctx: PluginRouteContext) => Promise<Response>;
+} {
+  return {
+    method: "GET",
+    path: SITE_DEFAULTS_ROUTE_PATH,
+    requiredPermission: componentReadPermission(store),
+    handler: async (_req, ctx) =>
+      Response.json(
+        await readSiteDefaults(ctx, await getCachedNextly(), {
+          readable: readableBy(ctx, slugsOf(ctx, store).components),
+          headerFooterInCode,
+          store,
+        })
+      ),
   };
 }
 

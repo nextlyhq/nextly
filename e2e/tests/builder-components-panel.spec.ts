@@ -11,13 +11,15 @@
  * - A component goes after the selected block, and at the end of an empty
  *   page, named first. A panel that placed it anywhere else stores another
  *   shape.
- * - A component inserted from Add and from Components, by click, by keyboard
- *   and by drag, lands in the same spot each time. A second placement path
- *   that drifted from Add's fails one of the six.
- * - Edit opens the component alone, saying how far a change reaches, and
- *   Back returns to the page with the panel still open.
+ * - Add lists no component: its search says how many match, and its link
+ *   opens Components on that search. A component placed from there and from
+ *   Components opened on the rail, by click, by keyboard and by drag, lands
+ *   in the same spot each time. A second placement path that drifted fails
+ *   one of the six.
+ * - Edit, from the row's ⋯ menu, opens the component alone, saying how far a
+ *   change reaches, and Back returns to the page with the panel still open.
  * - An author who may read components but not update them can place one and
- *   is offered no Edit.
+ *   is offered no Edit in the menu.
  * - The panel meets WCAG 2.2 AA in light and dark.
  *
  * Each test makes its own components and page, named uniquely, so no lock is
@@ -212,10 +214,20 @@ function row(page: Page, title: string) {
     .getByRole("button", { name: title, exact: true });
 }
 
-/** Add's tile for a component. */
-/** A component's tile in Add, named by its title and the Linked mark it draws. */
-function tile(page: Page, title: string) {
-  return page.getByRole("option", { name: `${title}, Linked`, exact: true });
+/**
+ * Search Add for a component, and follow its line's "Open Components" to the
+ * Components panel opened on that search.
+ */
+async function openComponentsFromAdd(page: Page, title: string) {
+  await openPanel(page, "Add");
+  const combobox = page.getByRole("combobox", { name: "Insert a block" });
+  await expect(combobox).toBeVisible();
+  await combobox.fill(title);
+  const line = page.locator("[data-components-line]");
+  await expect(line).toHaveText("1 component matches · Open Components");
+  await line.getByRole("button", { name: "Open Components" }).click();
+  await expect(searchBox(page)).toHaveValue(title);
+  await expect(searchBox(page)).toBeFocused();
 }
 
 async function selectHeading(page: Page): Promise<void> {
@@ -372,10 +384,13 @@ test.describe("the Components panel", () => {
     const component = await createComponent(page.request, title);
     const id = await createPage(page.request, true);
     await openBuilder(page, id);
-    await openPanel(page, "Add");
-    await page.getByRole("combobox", { name: "Insert a block" }).fill(title);
+    // From its row in Components, narrowed to it first: the suite's database
+    // holds every component the specs before it made.
+    await openComponents(page);
+    await searchBox(page).fill(title);
+    await expect(row(page, title)).toBeVisible();
 
-    const from = await tile(page, title).boundingBox();
+    const from = await row(page, title).boundingBox();
     const to = await (await canvasRoot(page)).boundingBox();
     if (from === null || to === null) throw new Error("[e2e] no boxes");
     const x = from.x + from.width / 2;
@@ -569,7 +584,7 @@ test.describe("the Components panel", () => {
   });
 
   for (const way of ["click", "keyboard"] as const) {
-    test(`inserts from Add and from Components by ${way}, in the same spot`, async ({
+    test(`inserts from Add's link and from Components by ${way}, in the same spot`, async ({
       page,
     }) => {
       // One component from each panel, so the stored page says which landed
@@ -583,14 +598,11 @@ test.describe("the Components panel", () => {
       await openBuilder(page, id);
 
       const before = (await structure(page)).length;
-      // From Add, after the selected heading.
+      // From Add's line to Components, after the selected heading.
       await selectHeading(page);
-      await openPanel(page, "Add");
-      const combobox = page.getByRole("combobox", { name: "Insert a block" });
-      await expect(combobox).toBeVisible();
-      await combobox.fill(fromAdd);
-      if (way === "click") await tile(page, fromAdd).click();
-      else await combobox.press("Enter");
+      await openComponentsFromAdd(page, fromAdd);
+      if (way === "click") await row(page, fromAdd).click();
+      else await searchBox(page).press("Enter");
       // Drawn on the canvas before the next insert is aimed at the heading.
       await expect
         .poll(async () => (await structure(page)).length)
@@ -599,10 +611,11 @@ test.describe("the Components panel", () => {
       // From Components, after the heading selected again.
       await selectHeading(page);
       await openComponents(page);
+      // Still open on the search Add sent, so narrowed to this one.
+      await searchBox(page).fill(fromPanel);
       if (way === "click") {
         await row(page, fromPanel).click();
       } else {
-        await searchBox(page).fill(fromPanel);
         await searchBox(page).press("ArrowDown");
         await expect(row(page, fromPanel)).toBeFocused();
         await page.keyboard.press("Enter");
@@ -619,7 +632,7 @@ test.describe("the Components panel", () => {
     });
   }
 
-  test("inserts from Add and from Components by drag, in the same spot", async ({
+  test("inserts from Add's link and from Components by drag, in the same spot", async ({
     page,
   }) => {
     // Each panel's drag onto its own copy of the same page, aimed at the same
@@ -633,11 +646,9 @@ test.describe("the Components panel", () => {
       await openBuilder(page, id);
       await clearSelection(page);
       if (from === "Add") {
-        await openPanel(page, "Add");
-        await page
-          .getByRole("combobox", { name: "Insert a block" })
-          .fill(title);
-        await dragAfterHeading(page, tile(page, title));
+        await openComponentsFromAdd(page, title);
+        await expect(row(page, title)).toBeVisible();
+        await dragAfterHeading(page, row(page, title));
       } else {
         // Narrowed to this component first, as the Add pass is. The suite's
         // database holds every component the specs before it made, so the
@@ -675,8 +686,9 @@ test.describe("the Components panel", () => {
       await openComponents(page);
 
       await page
-        .getByRole("button", { name: `Edit ${title}`, exact: true })
+        .getByRole("button", { name: `More actions for ${title}`, exact: true })
         .click();
+      await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
 
       await expect(page).toHaveURL(
         new RegExp(
@@ -786,11 +798,12 @@ test.describe("the Components panel, for an author who may not update components
     ).toHaveText("Adding after Heading");
 
     await expect(row(page, title)).toBeVisible({ timeout: 30_000 });
-    await expect(
-      page.locator(".nx-components-panel").getByRole("button", {
-        name: /^Edit /,
-      })
-    ).toHaveCount(0);
+    // The row's menu offers no Edit to an author who may not update it.
+    await page
+      .getByRole("button", { name: `More actions for ${title}`, exact: true })
+      .click();
+    await expect(page.getByRole("menuitem", { name: "Edit" })).toHaveCount(0);
+    await page.keyboard.press("Escape");
 
     await row(page, title).click();
     await saveDraft(page);
