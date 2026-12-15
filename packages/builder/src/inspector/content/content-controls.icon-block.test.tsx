@@ -219,7 +219,8 @@ describe("the Icon's Content tab", () => {
       { icon: "lucide:star", label: "" },
       { version: 1, bindings: { label: { $bind: "title" } } }
     );
-    expect(nameField()).not.toBeNull();
+    // Drawn as its binding, not a box to type in.
+    expect(screen.getByText("Screen reader label")).toBeDefined();
   });
 
   it("shows an icon stored before the choice as it reads: decorative with no label, named with one", () => {
