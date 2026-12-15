@@ -401,6 +401,14 @@ export interface BlocksPageConfig
    * content: a page editor must not be able to grant them from a prop, and a
    * document moved behind this route helper must not silently lose what the
    * standalone renderer was given.
+   *
+   * `remotePatterns` defaults to the page builder's,
+   * `pageBuilder({ remotePatterns })`, read from the started site, so a site
+   * states its hosts once and the editor's canvas and this route enforce the
+   * same list; the rest of a policy given here is kept beside it. Stating
+   * `remotePatterns` here is needed only on a site without a page builder, or
+   * on a route serving another site's pages: a list here wins, and one that
+   * differs from the page builder's is warned about once.
    */
   hostPolicy?: BlockHostPolicy;
   /**
@@ -455,6 +463,13 @@ export interface BlocksPageConfig
    * shape. Passed to the renderer AND used when deriving metadata, so a site
    * that raised `maxNodes` for long pages does not have its metadata derived
    * from a tree truncated against the default.
+   *
+   * Defaults to the page builder's, `pageBuilder({ limits })`, read from the
+   * started site, so a site states its limits once and its pages are drawn
+   * under the ones the editor saves them under; else the engine's defaults.
+   * Stating them here is needed only on a site without a page builder, or on
+   * a route serving another site's pages: a value here wins, and one that
+   * differs from the page builder's is warned about once.
    */
   limits?: DocumentLimits;
   /**
@@ -786,6 +801,15 @@ export interface ContentPageConfig {
       id: string,
       locale: string | undefined
     ) => Promise<ContentTemplate | null>;
+    /**
+     * Further collections whose writes change what {@link readFor} answers,
+     * such as where an entry's pick of one of its collection's templates is
+     * kept: the entry's cached design is tagged with each, beside
+     * `collection`, so a write to any of them refreshes it.
+     *
+     * @experimental Settles with entries' own designs.
+     */
+    readonly readForCollections?: readonly string[];
   };
   /**
    * The addresses collections' entries hold in `locale` under the path

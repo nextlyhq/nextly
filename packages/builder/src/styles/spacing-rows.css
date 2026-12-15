@@ -1,0 +1,210 @@
+/*
+ * Padding and Margin in Style › Spacing: each a group headed by its name and
+ * the button that splits or links its sides, then its rows, each a name and
+ * a picker with Reset beside it, then the line saying how a step grows.
+ */
+.nx-spacing-rows {
+  display: grid;
+  gap: 0.75rem;
+  min-inline-size: 0;
+}
+
+.nx-spacing-group {
+  display: grid;
+  gap: 0.375rem;
+  min-inline-size: 0;
+}
+
+.nx-spacing-group__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-inline-size: 0;
+}
+
+.nx-spacing-group__title {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--nx-foreground);
+}
+
+/*
+ * A text button, its hit area a full 24px high, in the editor's text colour:
+ * the accent is a fill a site's brand may set to any colour, and small text
+ * in it is only as readable as the brand happens to be.
+ */
+.nx-spacing-group__link {
+  min-block-size: 1.5rem;
+  padding: 0 0.25rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--nx-builder-text);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.nx-spacing-group__link:hover {
+  text-decoration: underline;
+}
+
+.nx-spacing-group__link:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 1px;
+}
+
+.nx-spacing-group__link:disabled {
+  color: var(--nx-muted-foreground);
+  cursor: default;
+  text-decoration: none;
+}
+
+/*
+ * A row: its name in a column wide enough for "Top & bottom", the picker
+ * taking the rest, Reset at its end, and the CSS names under it while they
+ * are shown.
+ */
+.nx-spacing-row {
+  display: grid;
+  grid-template-columns: 5.75rem minmax(0, 1fr);
+  align-items: center;
+  column-gap: 0.5rem;
+  min-inline-size: 0;
+}
+
+.nx-spacing-row__label {
+  color: var(--nx-muted-foreground);
+  font-size: var(--text-xs);
+}
+
+.nx-spacing-row__line {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-inline-size: 0;
+}
+
+.nx-spacing-row__line > :first-child {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+.nx-spacing-row > .nx-css-names {
+  grid-column: 2;
+}
+
+/* The picker: the value cut with an ellipsis, never mid-word, then the dot. */
+.nx-spacing-row__picker {
+  min-inline-size: 0;
+  padding-inline: 0.5rem;
+  font-size: var(--text-xs);
+}
+
+.nx-spacing-row__value {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The value in force, greyed: what the site gives the row. */
+.nx-spacing-row__value[data-in-force] {
+  color: var(--nx-muted-foreground);
+}
+
+.nx-spacing-row__dot {
+  flex: none;
+  inline-size: 0.4375rem;
+  block-size: 0.4375rem;
+  border-radius: 50%;
+  background: var(--nx-primary);
+}
+
+.nx-spacing-row__reset {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  inline-size: 1.5rem;
+  block-size: 1.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--nx-muted-foreground);
+  cursor: pointer;
+}
+
+.nx-spacing-row__reset:hover,
+.nx-spacing-row__reset:focus-visible {
+  background: var(--nx-muted);
+  color: var(--nx-foreground);
+}
+
+.nx-spacing-row__reset:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 1px;
+}
+
+/* A step's size in the list, quieter, at the item's end. */
+.nx-spacing-row__list [role="option"] {
+  gap: 0.5rem;
+}
+
+.nx-spacing-row__size {
+  margin-inline-start: auto;
+  padding-inline-start: 0.5rem;
+  color: var(--nx-muted-foreground);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+/* Custom…'s number, in the picker's place. */
+.nx-spacing-row__custom {
+  min-inline-size: 0;
+}
+
+.nx-spacing-group__growth {
+  margin: 0;
+  color: var(--nx-muted-foreground);
+  font-size: var(--text-xs);
+}
+
+/*
+ * A Spacer's Height presets, a row labelled above (`FieldRow`): the site's
+ * spacing as separate chips that wrap, the chosen one in the shared green. A
+ * name longer than the panel's width wraps inside its chip, never cut.
+ */
+.nx-spacer-presets .nx-segment {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 0.25rem;
+  border: 0;
+  overflow: visible;
+}
+
+.nx-spacer-presets .nx-segment__option,
+.nx-spacer-presets .nx-segment__option:last-child {
+  max-inline-size: 100%;
+  padding: 0.1875rem 0.4375rem;
+  border: 1px solid var(--nx-builder-border);
+  border-radius: var(--radius-sm);
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.nx-spacer-presets .nx-segment__option[aria-checked="true"] {
+  border-color: var(--nx-builder-target-shared);
+  background: var(--nx-builder-target-shared-ground);
+  color: var(--nx-builder-target-shared);
+}
+
+/* A preset's value beside its name, quieter. */
+.nx-spacing-preset-value {
+  color: var(--nx-muted-foreground);
+  font-weight: 400;
+}

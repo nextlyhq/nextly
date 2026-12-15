@@ -13,6 +13,8 @@
  */
 import type { JSX } from "react";
 
+import { entryTitleValue } from "../entry-title";
+
 import { DiscardDraftConfirmDialog } from "./DiscardDraftConfirmDialog";
 import { UnpublishConfirmDialog } from "./UnpublishConfirmDialog";
 import type { DocumentActionBindings } from "./useDocumentActionBindings";
@@ -34,10 +36,10 @@ export function DocumentActionConfirmations({
   isSubmitting = false,
   unpublishQuestion,
 }: DocumentActionConfirmationsProps): JSX.Element {
-  const entryLabel =
-    typeof entry?.title === "string" && entry.title.trim().length > 0
-      ? entry.title
-      : ((entry?.slug as string | undefined) ?? null);
+  // Named by its title, never its address: an entry saved before it was
+  // titled has a generated address that names nothing, and the questions say
+  // "this entry" for it instead.
+  const entryLabel = (entry ? entryTitleValue(entry) : undefined) ?? null;
   const { unpublish, discardDraft } = confirmations;
 
   return (

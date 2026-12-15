@@ -263,10 +263,20 @@ describe("a new project's pnpm-workspace.yaml", () => {
     return target;
   }
 
-  it.each(["blank", "plugin"] as const)(
-    "is written for a %s project pnpm installs, with the build allowlist",
-    async start => {
-      const target = await scaffold("new-site", "pnpm", start);
+  // Whatever manager installs it: npm, Yarn and Bun never read the file, and
+  // it is what lets pnpm build the native packages if the project is run with
+  // pnpm later, which reinstalls and otherwise refuses better-sqlite3's build.
+  it.each([
+    ["pnpm", "blank"],
+    ["pnpm", "plugin"],
+    ["npm", "blank"],
+    ["yarn", "blank"],
+    ["bun", "blank"],
+    ["npm", "plugin"],
+  ] as const)(
+    "is written for a %s %s project, with the build allowlist",
+    async (manager, start) => {
+      const target = await scaffold("new-site", manager, start);
 
       const written: unknown = parse(
         await readFile(join(target, "pnpm-workspace.yaml"), "utf8")
@@ -279,17 +289,17 @@ describe("a new project's pnpm-workspace.yaml", () => {
     }
   );
 
-  // npm, Yarn and Bun never read it.
-  it.each([
-    ["npm", "blank"],
-    ["yarn", "blank"],
-    ["bun", "blank"],
-    ["npm", "plugin"],
-  ] as const)("is not written for a %s %s project", async (manager, start) => {
-    const target = await scaffold("new-site", manager, start);
+  // The .npmrc only undoes pnpm 9's reading of that file, and npm warns about
+  // its setting on every command.
+  it.each(["npm", "yarn", "bun"] as const)(
+    "comes with no .npmrc for a %s project",
+    async manager => {
+      const target = await scaffold("new-site", manager);
 
-    expect(existsSync(join(target, "pnpm-workspace.yaml"))).toBe(false);
-  });
+      expect(existsSync(join(target, "pnpm-workspace.yaml"))).toBe(true);
+      expect(existsSync(join(target, ".npmrc"))).toBe(false);
+    }
+  );
 
   it.each([
     ["pnpm-workspace.yaml", "packages:\n  - apps/*\n"],

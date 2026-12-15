@@ -85,9 +85,16 @@ import { isElement } from "../../canvas/dom-kind";
 import { entryContentRefusal } from "../../canvas/entry-content-rules";
 import { usePreviewedCollection } from "../../canvas/previewed-entry";
 import { EDITOR_WORDS } from "../../glossary/editor-words";
-import { REUSE_FAMILY_WORDS, VERB_WORDS } from "../../glossary/words";
+import {
+  ADD_COMPONENTS_LINE_WORDS,
+  componentsMatch,
+  REUSE_FAMILY_WORDS,
+  VERB_WORDS,
+} from "../../glossary/words";
+import { commitOnEnter } from "../../inspector/commit-on-enter";
 import { BlockIconMark, ReuseMark } from "../../shared/block-icon";
 
+import { componentRows } from "./component-rows";
 import {
   LibraryNotices,
   SliderNotice,
@@ -114,11 +121,13 @@ import {
   useAltAdds,
   type TilePick,
 } from "./insert-panel-tiles";
-import type { InsertPanelProps } from "./insert-panel-types";
+import type {
+  ComponentsOpenPlace,
+  InsertPanelProps,
+} from "./insert-panel-types";
 import { recordInsert, useInsertUsage } from "./insert-usage";
 import {
   categoryHeading,
-  COMPONENT_CATEGORY,
   paletteGroups,
   UNCATEGORISED,
   type InsertEntry,
@@ -147,7 +156,7 @@ export {
 } from "./insert-panel-tiles";
 export type { InsertPanelProps, LibraryTierState } from "./insert-panel-types";
 
-/** The panel's two tabs: blocks and the site's components, and patterns. */
+/** The panel's two tabs: blocks, and the saved sections (patterns). */
 type PanelTab = "blocks" | "sections";
 
 /** Each tab's own word, as a sentence reads it, from the editor's words. */
@@ -158,20 +167,27 @@ const TAB_WORDS: Readonly<Record<PanelTab, string>> = {
 
 /** What the search says it searches, per tab. */
 const SEARCH_PLACEHOLDERS: Readonly<Record<PanelTab, string>> = {
-  blocks: `Search ${TAB_WORDS.blocks} and ${EDITOR_WORDS.components.toLowerCase()}`,
+  blocks: `Search ${TAB_WORDS.blocks}`,
   sections: `Search ${TAB_WORDS.sections}`,
 };
 
-/** Which tab an entry is offered in. Patterns are Sections; the rest Blocks. */
-function tabOf(entry: InsertEntry): PanelTab {
+/**
+ * Which tab an entry is offered in: patterns in Sections, blocks in Blocks,
+ * and a component in neither. The Components panel lists the site's
+ * components, and listing them here as well showed each one twice; a search
+ * here that matches some says so, with a link to that panel.
+ */
+function tabOf(entry: InsertEntry): PanelTab | null {
+  if (entry.kind === "component") return null;
   return entry.kind === "pattern" ? "sections" : "blocks";
 }
 
 /**
- * The tier a tab offers: components among the blocks, patterns as sections.
+ * The library tier a tab offers, whose read it reports: the saved sections
+ * in Sections. Blocks offers none, since it lists no component.
  */
-function tierOf(tab: PanelTab): LibraryTier {
-  return tab === "sections" ? "patterns" : "components";
+function tierOf(tab: PanelTab): LibraryTier | null {
+  return tab === "sections" ? "patterns" : null;
 }
 
 export function InsertPanel({
@@ -256,9 +272,16 @@ export function InsertPanel({
   const searched = searchEntries(tabEntries, query);
   const groups = paletteGroups(searched.entries, categoryOrder, blockOrder);
   // Whether the tab's whole library is one group, before a search leaves
-  // fewer: the Saved sections tab then draws its list under no heading.
+  // fewer: the Sections tab then draws its list under no heading.
   const oneGroup =
     paletteGroups(tabEntries, categoryOrder, blockOrder).length === 1;
+  const sectionCount = sectionCountOf(offerInputs.patterns, library, catalog);
+  // Components opened from here, on the place the switch chose.
+  const openComponents = componentsOpener(
+    offerInputs.onOpenComponents,
+    switchable,
+    choice
+  );
 
   /*
    * One opaque TOKEN per catalog entry, standing in for it everywhere the DOM
@@ -350,7 +373,14 @@ export function InsertPanel({
       shouldFilter={false}
       // The saved sections' list is reached by the words that summon it.
       label={tab === "sections" ? VERB_WORDS.addSavedSection : "Insert a block"}
-      onKeyDown={paletteKeys(setMoved, alt.onPaletteKeyDown)}
+      onKeyDown={paletteKeys(
+        setMoved,
+        alt.onPaletteKeyDown,
+        componentsOnEnter(groups.length, offerInputs.components, catalog, {
+          query,
+          openComponents,
+        })
+      )}
     >
       <PanelSearch
         query={query}
@@ -370,8 +400,14 @@ export function InsertPanel({
         altHeld={alt.held}
         onChoose={setChoice}
       />
-      <LibraryNotices library={library} tier={tierOf(tab)} />
+      <TabNotices library={library} tab={tab} />
       <SliderNotice shown={searched.sliderAsked} />
+      <ComponentsMatchLine
+        components={offerInputs.components}
+        catalog={catalog}
+        query={query}
+        onOpenComponents={openComponents}
+      />
       <CommandList
         className="nx-insert-panel__list"
         // A pointer that leaves the tiles returns the panel to rest; a
@@ -631,7 +667,7 @@ export function InsertPanel({
       >
         <TabsList className="nx-insert-panel__tablist">
           <TabsTrigger value="blocks">{EDITOR_WORDS.blocks}</TabsTrigger>
-          <TabsTrigger value="sections">{EDITOR_WORDS.sections}</TabsTrigger>
+          <SectionsTab count={sectionCount} />
         </TabsList>
         {/* One tab panel per tab, so each trigger controls an element that
             exists. A closed tab panel renders none of its children, so the
@@ -750,20 +786,15 @@ function tilePicture(
  * A group's heading. Patterns that declared no category are the Sections
  * tab's remainder, so they read as more sections rather than more blocks.
  *
- * The components' heading and every saved sections heading say their family
- * once, as each tile under them does.
+ * Every saved sections heading says their family once, as each tile under
+ * it does.
  */
 function groupHeading(category: string, tab: PanelTab): React.ReactNode {
   const text =
     tab === "sections" && category === UNCATEGORISED
       ? `More ${TAB_WORDS.sections}`
       : categoryHeading(category);
-  const family =
-    tab === "sections"
-      ? "copy"
-      : category === COMPONENT_CATEGORY
-        ? "linked"
-        : undefined;
+  const family = tab === "sections" ? "copy" : undefined;
   if (family === undefined) return text;
   return (
     <span className="nx-insert-panel__heading">
@@ -771,6 +802,181 @@ function groupHeading(category: string, tab: PanelTab): React.ReactNode {
       <ReuseMark family={family} />
     </span>
   );
+}
+
+/** The notices about the library read the open tab offers, if any. */
+function TabNotices({
+  library,
+  tab,
+}: {
+  library: InsertPanelProps["library"];
+  tab: PanelTab;
+}): React.JSX.Element | null {
+  const tier = tierOf(tab);
+  return tier === null ? null : (
+    <LibraryNotices library={library} tier={tier} />
+  );
+}
+
+/**
+ * How many saved sections the Sections tab lists, said on the tab itself so
+ * the tab is noticed; none while they are still being read, or could not be,
+ * or where the host offers no saved sections at all.
+ */
+function sectionCountOf(
+  patterns: InsertPanelProps["patterns"],
+  library: InsertPanelProps["library"],
+  catalog: readonly InsertEntry[]
+): number | undefined {
+  if (patterns === undefined) return undefined;
+  if (library?.patternsReading === true) return undefined;
+  if (library?.patterns === "unavailable") return undefined;
+  return catalog.filter(entry => entry.kind === "pattern").length;
+}
+
+/** The Sections tab, named with how many it holds: "Sections, 3". */
+function SectionsTab({ count }: { count: number | undefined }) {
+  if (count === undefined) {
+    return <TabsTrigger value="sections">{EDITOR_WORDS.sections}</TabsTrigger>;
+  }
+  return (
+    <TabsTrigger
+      value="sections"
+      // Its name and how many it holds, as a tab with a count is named
+      // elsewhere in the admin.
+      aria-label={`${EDITOR_WORDS.sections}, ${count}`}
+    >
+      {EDITOR_WORDS.sections}
+      {/* A space between the name and its count, so the tab's text reads
+          as two words. */}{" "}
+      <span aria-hidden="true" className="nx-panel-tab-count">
+        {count}
+      </span>
+    </TabsTrigger>
+  );
+}
+
+/**
+ * The one line a search shows when it matches components, which Add does not
+ * list: "2 components match · Open Components", the link opening the
+ * Components panel on the same search. The count is the rows the Components
+ * panel lists for that search, so the link opens on exactly them.
+ *
+ * Always in the page, empty while nothing matches, so a screen reader
+ * announces the line as it comes, as the slider notice is.
+ */
+function ComponentsMatchLine({
+  components,
+  catalog,
+  query,
+  onOpenComponents,
+}: {
+  components: InsertPanelProps["components"];
+  catalog: readonly InsertEntry[];
+  query: string;
+  onOpenComponents: ((query: string) => void) | undefined;
+}): React.JSX.Element {
+  const count = componentMatches(components, catalog, query);
+  const onOpen =
+    onOpenComponents === undefined
+      ? undefined
+      : () => onOpenComponents(query.trim());
+  return (
+    <p
+      role="status"
+      className="nx-insert-panel__note nx-insert-panel__components-line"
+      data-components-line=""
+    >
+      {count === 0 ? null : (
+        <>
+          <span>{componentsMatch(count)}</span>
+          {onOpen === undefined ? null : (
+            <>
+              <span aria-hidden="true"> · </span>
+              <button
+                type="button"
+                className="nx-insert-panel__link"
+                onClick={onOpen}
+                // The palette around it takes Enter for its highlighted tile
+                // and the arrows for the highlight; on the link they are its
+                // own, as on the search's clear button.
+                onKeyDown={event => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    onOpen();
+                  } else if (CLEAR_KEEPS_KEYS.has(event.key)) {
+                    event.stopPropagation();
+                  }
+                }}
+              >
+                {ADD_COMPONENTS_LINE_WORDS.open}
+              </button>
+            </>
+          )}
+        </>
+      )}
+    </p>
+  );
+}
+
+/**
+ * How many of the site's components a search matches: the rows the
+ * Components panel lists for the same search, so its link opens on them.
+ */
+function componentMatches(
+  components: InsertPanelProps["components"],
+  catalog: readonly InsertEntry[],
+  query: string
+): number {
+  if (query.trim() === "") return 0;
+  return componentRows(components ?? [], catalog, query).length;
+}
+
+/**
+ * What Enter in the search does when it matches no tile but matches
+ * components: opens Components on the search, as the line's link does, so
+ * an author who typed a component's name and pressed Enter, as Add once
+ * placed it, is taken to it. Nothing when a tile matches (Enter takes the
+ * tile), or nothing could open Components.
+ */
+function componentsOnEnter(
+  tiles: number,
+  components: InsertPanelProps["components"],
+  catalog: readonly InsertEntry[],
+  {
+    query,
+    openComponents,
+  }: { query: string; openComponents: ((query: string) => void) | undefined }
+): (() => void) | undefined {
+  if (tiles > 0 || openComponents === undefined) return undefined;
+  if (componentMatches(components, catalog, query) === 0) return undefined;
+  return () => openComponents(query.trim());
+}
+
+/**
+ * Opens Components on a search, with the place the author flipped the
+ * Inside / After switch to: the switch lives in this panel, and Components,
+ * opened in its place, would otherwise place at the selection's default.
+ */
+function componentsOpener(
+  onOpenComponents: InsertPanelProps["onOpenComponents"],
+  switchable: PlaceSwitchFacts | undefined,
+  choice: PlaceChoice | undefined
+): ((query: string) => void) | undefined {
+  if (onOpenComponents === undefined) return undefined;
+  const place = chosenPlaceOf(switchable, choice);
+  return query => onOpenComponents(query, place);
+}
+
+/** The place the switch chose around the selected block, if it was flipped. */
+function chosenPlaceOf(
+  switchable: PlaceSwitchFacts | undefined,
+  choice: PlaceChoice | undefined
+): ComponentsOpenPlace | undefined {
+  if (switchable === undefined || choice === undefined) return undefined;
+  const { selectedId } = switchable;
+  return choice === "inside" ? { inside: selectedId } : { after: selectedId };
 }
 
 /** What the list says when it shows nothing: the tab is empty, or the query matched nothing. */
@@ -880,14 +1086,19 @@ function offersAt(
 /**
  * The palette's own key handling: a key that moves the highlight marks the
  * panel as moved by the keyboard, and Enter notes whether Alt was held for
- * the add it starts.
+ * the add it starts, or, where no tile matches and components do, opens
+ * Components on the search.
  */
 function paletteKeys(
   setMoved: (moved: "keyboard") => void,
-  noteAlt: (event: React.KeyboardEvent) => void
+  noteAlt: (event: React.KeyboardEvent) => void,
+  openComponents: (() => void) | undefined
 ): (event: React.KeyboardEvent) => void {
   return event => {
     if (movesTheHighlight(event)) setMoved("keyboard");
     noteAlt(event);
+    // Not on the Enter an input method composes with: that one confirms
+    // the characters being typed.
+    if (openComponents !== undefined) commitOnEnter(event, openComponents);
   };
 }

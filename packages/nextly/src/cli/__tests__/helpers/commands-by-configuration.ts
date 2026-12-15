@@ -35,6 +35,13 @@ export const READ_ENTITIES: ReadonlyArray<readonly string[]> = [
   ["db:sync", "--demote", "notes"],
   ["plugins", "install", "@acme/seo"],
   ["plugins", "uninstall", "@acme/seo"],
+  ["trash", "list"],
+  ["trash", "restore", "an-id"],
+  ["trash", "empty"],
+  ["jobs", "list"],
+  ["jobs", "get", "0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
+  ["jobs", "cancel", "0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
+  ["jobs", "resume", "0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
 ];
 
 /**
@@ -43,6 +50,8 @@ export const READ_ENTITIES: ReadonlyArray<readonly string[]> = [
  * on with the defaults where there is none.
  */
 export const LOAD_CONFIGURATION: ReadonlyArray<readonly string[]> = [
+  ["commands"],
+  ["info"],
   ["generate:manifest"],
   ["migrate:field-groups"],
   ["users:clear-plaintext-passwords"],
@@ -58,6 +67,7 @@ export const LOAD_CONFIGURATION: ReadonlyArray<readonly string[]> = [
   ["media", "move-uploads"],
   ["plugins", "list"],
   ["plugins", "info", "@acme/seo"],
+  ["plugins", "search"],
   ["whoami"],
 ];
 

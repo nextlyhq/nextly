@@ -43,30 +43,6 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   TargetSlot: () => null,
 }));
 
-const ownHeaderWrites = vi.hoisted(() => ({
-  makeOwnHeader: vi.fn(async (title: string) => ({
-    id: "own",
-    title,
-    header: { id: "own-h", title: `${title} header` },
-  })),
-  undoOwnHeader: vi.fn(
-    async (): Promise<
-      "gone" | "kept" | "in-use" | "unchecked" | "unfinished"
-    > => "gone"
-  ),
-}));
-vi.mock("./layout-writes-client", () => ownHeaderWrites);
-
-const toasts = vi.hoisted(() => ({
-  success: vi.fn(),
-  error: vi.fn(),
-  message: vi.fn(),
-}));
-vi.mock("@nextlyhq/ui", async importOriginal => ({
-  ...(await importOriginal<typeof import("@nextlyhq/ui")>()),
-  toast: toasts,
-}));
-
 /** The plugin's client config, as the site sets it. */
 let clientConfig: Record<string, unknown> | undefined;
 
@@ -115,8 +91,7 @@ import {
 } from "./page-layout";
 import { useComponentFacts } from "./component-facts-client";
 import { DocumentSettingsPanel } from "./editor/page-settings/document-settings-panel";
-import { withBuilderSets } from "./editor/inspector/editor-inspector";
-import { ManageSetsContext } from "./editor/header-footer/manage-sets";
+import { SelectedRegionCard } from "./editor/header-footer/region-card";
 
 const read = vi.mocked(usePluginRoute);
 const identity = vi.mocked(useDocumentIdentity);
@@ -227,7 +202,7 @@ function renderPicker(
 ) {
   return render(
     <Form defaults={defaults}>
-      {control => <PageLayoutPicker control={control} />}
+      {control => <NewPageLayoutPicker control={control} />}
     </Form>
   );
 }
@@ -276,8 +251,18 @@ describe("on a site that draws its header and footer in code", () => {
     clientConfig = undefined;
   });
 
-  it("draws no Header & footer menu for a page, nor in the New page dialog", () => {
+  it("draws neither the Header nor the Footer row for a page, nor a menu in the New page dialog", () => {
     clientConfig = { siteHeaderFooter: "code" };
+    render(
+      <Form defaults={{ layout: null, noHeaderFooter: false }}>
+        {control => <PageLayoutPicker control={control} />}
+      </Form>
+    );
+    expect(screen.queryByRole("combobox", { name: "Header" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Footer" })).toBeNull();
+    // Nothing of the rows is drawn, so nothing is read for them.
+    expect(choicePaths()).toEqual([]);
+    cleanup();
     renderPicker();
     expect(
       screen.queryByRole("combobox", { name: "Header & footer" })
@@ -302,7 +287,9 @@ describe("on a site that draws its header and footer in code", () => {
 // Its searches draw the first answer's 200 Layouts, each with its picture and
 // note: 1 to 2.5 s a test locally, and 4 to 5 s on a loaded CI runner, at
 // Vitest's 5 s default. Three times that, for this describe alone.
-describe("the page's Layout picker", { timeout: 15_000 }, () => {
+// The set picker the New page dialog still draws: a page's own settings draw
+// its Header and Footer rows instead (below).
+describe("the header & footer set picker", { timeout: 15_000 }, () => {
   it("is one labelled control, described by the line saying which Layout is in effect", () => {
     renderPicker();
     const trigger = screen.getByRole("combobox", { name: "Header & footer" });
@@ -324,7 +311,7 @@ describe("the page's Layout picker", { timeout: 15_000 }, () => {
     });
   });
 
-  it("lists the site default, a separator, each other set, None, a separator and Manage, each with its picture and note", async () => {
+  it("lists the site default, a separator, each other set and None, each with its picture and note", async () => {
     renderPicker();
     await openMenu();
     expect(rows()).toEqual([
@@ -339,8 +326,6 @@ describe("the page's Layout picker", { timeout: 15_000 }, () => {
         picture: "lh,lf",
       },
       { name: "None", note: "No header or footer", picture: "" },
-      // Not a choice: it opens the list of sets.
-      { name: "", note: null, picture: "none" },
     ]);
     const list = screen.getByRole("listbox", { name: "Header & footer" });
     const order = [
@@ -356,13 +341,11 @@ describe("the page's Layout picker", { timeout: 15_000 }, () => {
       "—",
       "Header & footer: Landing",
       "None",
-      "—",
-      "Manage headers & footers ↗(opens in a new tab)",
     ]);
     // The lines are drawn, but a listbox may own only options and their
     // groups, so a screen reader must not meet them as children of the list.
     const lines = list.querySelectorAll('[role="separator"]');
-    expect(lines).toHaveLength(2);
+    expect(lines).toHaveLength(1);
     for (const line of lines) {
       expect(line.getAttribute("aria-hidden")).toBe("true");
     }
@@ -383,47 +366,6 @@ describe("the page's Layout picker", { timeout: 15_000 }, () => {
       "(current)"
     );
     expect(optionNamed("None").textContent).not.toContain("(current)");
-  });
-
-  it("opens the list of sets in a new tab from Manage headers & footers", async () => {
-    const opened = vi.spyOn(window, "open").mockReturnValue(null);
-    renderPicker();
-    await openMenu();
-    await act(async () => {
-      fireEvent.click(
-        screen.getByRole("option", { name: /Manage headers & footers/ })
-      );
-    });
-    expect(opened).toHaveBeenCalledWith(
-      "/admin/collections/layouts",
-      "_blank",
-      "noopener"
-    );
-    opened.mockRestore();
-  });
-
-  it("opens the builder's own list of sets, inside the builder, from Manage headers & footers", async () => {
-    const opened = vi.spyOn(window, "open").mockReturnValue(null);
-    const openSets = vi.fn();
-    render(
-      <ManageSetsContext.Provider value={openSets}>
-        <Form defaults={{ layout: null, noHeaderFooter: false }}>
-          {control => <PageLayoutPicker control={control} />}
-        </Form>
-      </ManageSetsContext.Provider>
-    );
-    await openMenu();
-    const manage = screen.getByRole("option", {
-      name: /Manage headers & footers/,
-    });
-    // Not a new tab here: the Pages panel is in this window.
-    expect(manage.textContent).toBe("Manage headers & footers");
-    await act(async () => {
-      fireEvent.click(manage);
-    });
-    expect(openSets).toHaveBeenCalledTimes(1);
-    expect(opened).not.toHaveBeenCalled();
-    opened.mockRestore();
   });
 
   it("asks for every set's picture once the menu first opens, and not before", async () => {
@@ -795,7 +737,7 @@ describe("the page's Layout picker", { timeout: 15_000 }, () => {
     });
     renderPicker();
     await openMenu();
-    expect(rows()).toHaveLength(14);
+    expect(rows()).toHaveLength(13);
     // No "first 200" line: every set is in the list.
     expect(
       screen.queryByText("Showing the first 200; search to find more.")
@@ -847,14 +789,16 @@ describe("the page's Layout picker", { timeout: 15_000 }, () => {
     ).toBe(null);
   });
 
-  it("draws on the pages collection a host renamed", () => {
+  it("draws the rows on the pages collection a host renamed", () => {
     formCollection = "site-pages";
     pagesCollection = "site-pages";
     answering(choices);
-    renderPicker();
-    expect(
-      screen.getByRole("combobox", { name: "Header & footer" })
-    ).toBeTruthy();
+    render(
+      <Form defaults={{ layout: null, noHeaderFooter: false }}>
+        {control => <PageLayoutPicker control={control} />}
+      </Form>
+    );
+    expect(screen.getByRole("combobox", { name: "Header" })).toBeTruthy();
   });
 
   it("draws nothing on another collection with its own switch of the same name", () => {
@@ -885,25 +829,291 @@ describe("the page's Layout picker", { timeout: 15_000 }, () => {
   });
 });
 
+describe("the page's Header and Footer rows", () => {
+  /**
+   * The site of `choices` (its default set draws the header `h` and no
+   * footer), choosing its own default footer, with a published Promo header
+   * and a Slim footer marked for their parts.
+   */
+  const withParts: LayoutChoicesResponse = {
+    ...choices,
+    meta: {
+      ...choices.meta,
+      siteParts: {
+        defaultHeader: null,
+        noDefaultHeader: false,
+        defaultFooter: "site-f",
+        noDefaultFooter: false,
+      },
+      partComponents: {
+        promo: { title: "Promo", published: true },
+        "site-f": { title: "Site footer", published: true },
+      },
+    },
+  };
+  const listed = {
+    header: [
+      { id: "h", title: "Main header" },
+      { id: "promo", title: "Promo" },
+    ],
+    footer: [
+      { id: "site-f", title: "Site footer" },
+      { id: "slim", title: "Slim footer" },
+    ],
+  };
+
+  beforeEach(() => {
+    identity.mockImplementation(() => ({
+      kind: "collection",
+      slug: "pages",
+    }));
+    read.mockImplementation(({ path }) => {
+      const area = /area=(header|footer)/.exec(path)?.[1] as
+        | "header"
+        | "footer"
+        | undefined;
+      const data =
+        path === PAGE_COLLECTION_ROUTE_PATH
+          ? { pagesCollection: "pages" }
+          : path.startsWith("/component-facts")
+            ? undefined
+            : area !== undefined
+              ? {
+                  items: listed[area],
+                  meta: { area, more: false, mayChoose: true, definitions: {} },
+                }
+              : withParts;
+      return {
+        data,
+        error: null,
+        pending: false,
+        refetch: () => {},
+      } as unknown as ReturnType<typeof usePluginRoute>;
+    });
+  });
+
+  function renderRows(defaults: FieldValues = {}) {
+    return render(
+      <Form defaults={{ layout: null, noHeaderFooter: false, ...defaults }}>
+        {control => <PageLayoutPicker control={control} />}
+      </Form>
+    );
+  }
+
+  async function openRow(name: "Header" | "Footer") {
+    await act(async () => {
+      fireEvent.click(screen.getByRole("combobox", { name }));
+    });
+  }
+
+  it("shows a Header and a Footer row, each reading Site default with its picture", () => {
+    renderRows();
+    for (const [name, drawn] of [
+      ["Header", "h"],
+      ["Footer", "site-f"],
+    ] as const) {
+      const row = screen.getByRole("combobox", { name });
+      expect(row.textContent).toContain("Site default");
+      expect(
+        row
+          .querySelector('[data-testid="picture"]')
+          ?.getAttribute("data-regions")
+      ).toBe(drawn);
+    }
+    expect(
+      screen.queryByRole("combobox", { name: "Header & footer" })
+    ).toBeNull();
+  });
+
+  it("lists Site default, the site's other headers with their pictures, and None", async () => {
+    renderRows();
+    await openRow("Header");
+    expect(rows()).toEqual([
+      { name: "Site default", note: "Main header", picture: "h" },
+      { name: "Promo", note: null, picture: "promo" },
+      { name: "None", note: "No header on this page", picture: "" },
+    ]);
+  });
+
+  it("lists the site's other footers the same way", async () => {
+    renderRows();
+    await openRow("Footer");
+    expect(rows().map(row => row.name)).toEqual([
+      "Site default",
+      "Slim footer",
+      "None",
+    ]);
+  });
+
+  it("writes the page's header when one is chosen, and leaves the footer following the site", async () => {
+    renderRows();
+    await openRow("Header");
+    await act(async () => {
+      fireEvent.click(optionNamed("Promo"));
+    });
+    expect(values()).toMatchObject({
+      layout: null,
+      noHeaderFooter: false,
+      header: "promo",
+      noHeader: false,
+      footer: null,
+      noFooter: false,
+    });
+    expect(
+      screen.getByRole("combobox", { name: "Header" }).textContent
+    ).toContain("Promo");
+    expect(
+      screen.getByRole("combobox", { name: "Footer" }).textContent
+    ).toContain("Site default");
+  });
+
+  it("asks the choices about the components the page chose, so the canvas can draw them", () => {
+    renderRows({ header: "promo" });
+    expect(choicePaths().some(path => path.includes("header=promo"))).toBe(
+      true
+    );
+  });
+
+  it("offers Use another header on this page on the selected header's card, which sets the page's Header row", async () => {
+    function Page() {
+      const form = useForm({
+        defaultValues: { layout: null, noHeaderFooter: false } as FieldValues,
+      });
+      values = form.getValues;
+      return (
+        <FormProvider {...form}>
+          <SelectedRegionCard
+            facts={{
+              area: "header",
+              componentId: "h",
+              setId: "main",
+              setTitle: "Main",
+              isDefault: true,
+              starter: false,
+            }}
+            onEdit={() => {}}
+            onOpenSettings={() => {}}
+          />
+          <PageLayoutPicker control={form.control} />
+        </FormProvider>
+      );
+    }
+    render(<Page />);
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Use another header on this page" })
+      );
+    });
+    await act(async () => {
+      fireEvent.click(optionNamed("Promo"));
+    });
+    expect(values()).toMatchObject({ header: "promo", footer: null });
+    expect(
+      screen.getByRole("combobox", { name: "Header" }).textContent
+    ).toContain("Promo");
+    expect(
+      screen.getByRole("combobox", { name: "Footer" }).textContent
+    ).toContain("Site default");
+  });
+
+  it("offers Use another footer on this page on the selected footer's card, and None takes it off this page", async () => {
+    function Page() {
+      const form = useForm({
+        defaultValues: { layout: null, noHeaderFooter: false } as FieldValues,
+      });
+      values = form.getValues;
+      return (
+        <FormProvider {...form}>
+          <SelectedRegionCard
+            facts={{
+              area: "footer",
+              componentId: "site-f",
+              setId: "site-f",
+              setTitle: "Site footer",
+              isDefault: true,
+              from: "site",
+              starter: false,
+            }}
+            onEdit={() => {}}
+            onOpenSettings={() => {}}
+          />
+        </FormProvider>
+      );
+    }
+    render(<Page />);
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Use another footer on this page" })
+      );
+    });
+    await act(async () => {
+      fireEvent.click(optionNamed("None"));
+    });
+    expect(values()).toMatchObject({
+      noFooter: true,
+      footer: null,
+      header: null,
+    });
+  });
+
+  it("draws the page's own header on the canvas, with the site's footer", () => {
+    const drawn = renderHook(() => {
+      const form = useForm({
+        defaultValues: {
+          layout: null,
+          noHeaderFooter: false,
+          header: "promo",
+        } as FieldValues,
+      });
+      return usePageLayoutRegions(form.control, null);
+    }).result.current;
+    expect(
+      drawn.canvas.map(region => [region.area, region.document.nodes[0]?.props])
+    ).toEqual([
+      ["header", expect.objectContaining({ componentId: "promo" })],
+      ["footer", expect.objectContaining({ componentId: "site-f" })],
+    ]);
+    expect(drawn.cards).toMatchObject([
+      { area: "header", componentId: "promo", setTitle: "Promo", from: "page" },
+      { area: "footer", componentId: "site-f", from: "site", isDefault: true },
+    ]);
+  });
+
+  it("draws no header on the canvas for a page that chose None for it, and still the site's footer", () => {
+    const drawn = renderHook(() => {
+      const form = useForm({
+        defaultValues: {
+          layout: null,
+          noHeaderFooter: false,
+          noHeader: true,
+        } as FieldValues,
+      });
+      return usePageLayoutRegions(form.control, null);
+    }).result.current;
+    expect(drawn.canvas.map(region => region.area)).toEqual(["footer"]);
+  });
+});
+
 describe("the Settings section for the page's Layout", () => {
   function Section({ defaults }: { defaults: FieldValues }) {
     const form = useForm({ defaultValues: defaults });
     return <>{usePageLayoutSettings(form.control)}</>;
   }
 
-  it("carries its own heading and description, then the picker", () => {
+  it("carries its own heading and description, then the Header and Footer rows", () => {
     render(<Section defaults={{ layout: null, noHeaderFooter: false }} />);
     const section = screen.getByRole("region", { name: "Header and footer" });
     expect(
       screen.getByRole("heading", { level: 3, name: "Header and footer" })
     ).toBeTruthy();
     expect(section.textContent).toContain(
-      "Which header & footer this page is drawn inside."
+      "Which header and footer this page shows."
     );
     expect(
-      section.contains(
-        screen.getByRole("combobox", { name: "Header & footer" })
-      )
+      section.contains(screen.getByRole("combobox", { name: "Header" }))
+    ).toBe(true);
+    expect(
+      section.contains(screen.getByRole("combobox", { name: "Footer" }))
     ).toBe(true);
   });
 
@@ -1073,7 +1283,7 @@ describe("a save refused for its Layout", () => {
       });
       setError = message =>
         form.setError("layout", { type: "server", message });
-      return <PageLayoutPicker control={form.control} />;
+      return <NewPageLayoutPicker control={form.control} />;
     }
     render(<Refused />);
     await screen.findByRole("combobox", { name: "Header & footer" });
@@ -1321,11 +1531,13 @@ describe("a Single in the builder", () => {
     ).toEqual([undefined]);
   });
 
-  it("offers no header & footer menu and no Settings section", () => {
-    renderPicker(own);
-    expect(
-      screen.queryByRole("combobox", { name: "Header & footer" })
-    ).toBeNull();
+  it("offers no Header or Footer row and no Settings section", () => {
+    render(
+      <Form defaults={own}>
+        {control => <PageLayoutPicker control={control} />}
+      </Form>
+    );
+    expect(screen.queryByRole("combobox", { name: "Header" })).toBeNull();
     function Section() {
       const form = useForm({ defaultValues: own });
       return <>{usePageLayoutSettings(form.control)}</>;
@@ -1346,354 +1558,59 @@ describe("a Single in the builder", () => {
   });
 });
 
-describe("the menu on a site with one header & footer", () => {
-  const oneSet = (canCreateLayouts: boolean): LayoutChoicesResponse => ({
-    ...choices,
-    items: [choices.items[0] as LayoutChoicesResponse["items"][number]],
-    meta: { ...choices.meta, canCreateLayouts },
-  });
-
-  function renderInBuilder(
-    defaults: FieldValues = {
-      title: "Pricing",
-      layout: null,
-      noHeaderFooter: false,
-    }
-  ) {
-    return render(
-      <ManageSetsContext.Provider value={() => {}}>
-        <Form defaults={defaults}>
-          {control => <PageLayoutPicker control={control} />}
-        </Form>
-      </ManageSetsContext.Provider>
-    );
-  }
-
-  /** The options the open menu lists, by name. */
-  function optionNames(): string[] {
-    return screen
-      .getAllByRole("option")
-      .map(
-        option =>
-          option.querySelector('[data-slot="hf-name"]')?.textContent ?? ""
-      );
-  }
-
-  beforeEach(() => {
-    ownHeaderWrites.makeOwnHeader.mockClear();
-    ownHeaderWrites.undoOwnHeader.mockClear();
-    toasts.success.mockClear();
-    toasts.error.mockClear();
-  });
-
-  it("offers the site's header & footer, None and a different header to an author who may make headers & footers", async () => {
-    answering(oneSet(true));
-    renderInBuilder();
-    await openMenu();
-    expect(optionNames()).toEqual([
-      "Site header & footer",
-      "None",
-      "Use a different header on this page",
-    ]);
-    // No list of sets to manage on a one-header site.
-    expect(
-      screen.queryByRole("option", { name: /Manage headers & footers/ })
-    ).toBeNull();
-  });
-
-  it("offers no different header to an author who may not make them", async () => {
-    answering(oneSet(false));
-    renderInBuilder();
-    await openMenu();
-    expect(optionNames()).toEqual(["Site header & footer", "None"]);
-  });
-
-  it("offers no different header outside the builder, where it cannot be edited in place", async () => {
-    answering(oneSet(true));
+describe("the set picker on a site with one header & footer", () => {
+  it("offers the site's header & footer and None, and no list of sets to manage", async () => {
+    answering({
+      ...choices,
+      items: [choices.items[0] as LayoutChoicesResponse["items"][number]],
+      meta: { ...choices.meta, canCreateLayouts: true },
+    });
     renderPicker();
     await openMenu();
-    expect(optionNames()).toEqual(["Site header & footer", "None"]);
-  });
-
-  it("makes the page its own header named after it, chooses it and starts editing its header in place", async () => {
-    answering(oneSet(true));
-    const asks = await import("./editor/header-footer/region-edit-asks");
-    renderInBuilder();
-    await choose("Use a different header on this page");
-    await vi.waitFor(() =>
-      expect(values()).toMatchObject({ layout: "own", noHeaderFooter: false })
-    );
-    expect(ownHeaderWrites.makeOwnHeader).toHaveBeenCalledWith("Pricing");
-    // The edit waits for the canvas to draw the new header & footer.
-    const edited = vi.fn();
-    const { useRegionAsks } = await import(
-      "./editor/header-footer/region-editing"
-    );
-    renderHook(() =>
-      useRegionAsks({
-        cards: [
-          {
-            area: "header",
-            componentId: "own-h",
-            setId: "own",
-            setTitle: "Pricing",
-            starter: false,
-          },
-        ],
-        area: undefined,
-        requestEdit: edited,
-        done: () => {},
-      })
-    );
-    expect(edited).toHaveBeenCalledWith("header");
-    expect(toasts.success).toHaveBeenCalledWith(
-      "Pricing now has its own header, a copy of the site header.",
-      expect.objectContaining({
-        action: expect.objectContaining({ label: "Undo" }),
-      })
-    );
-    asks.forgetRegionEditAsk("own");
-  });
-
-  it("takes the choice and the new header & footer back with Undo, before the page is saved", async () => {
-    answering(oneSet(true));
-    renderInBuilder();
-    await choose("Use a different header on this page");
-    await vi.waitFor(() => expect(toasts.success).toHaveBeenCalled());
-    const options = toasts.success.mock.calls[0]?.[1] as {
-      action: { onClick: (event: { preventDefault: () => void }) => void };
-    };
-    await act(async () => {
-      options.action.onClick({ preventDefault: () => {} });
-    });
-    expect(ownHeaderWrites.undoOwnHeader).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "own" })
-    );
-    await vi.waitFor(() =>
-      expect(values()).toMatchObject({ layout: null, noHeaderFooter: false })
-    );
-  });
-
-  it("says the copied header stays where something else uses it now", async () => {
-    answering(oneSet(true));
-    ownHeaderWrites.undoOwnHeader.mockResolvedValueOnce("in-use");
-    toasts.message.mockClear();
-    renderInBuilder();
-    await choose("Use a different header on this page");
-    await vi.waitFor(() => expect(toasts.success).toHaveBeenCalled());
-    const options = toasts.success.mock.calls[0]?.[1] as {
-      action: { onClick: (event: { preventDefault: () => void }) => void };
-    };
-    await act(async () => {
-      options.action.onClick({ preventDefault: () => {} });
-    });
-    await vi.waitFor(() =>
-      expect(toasts.message).toHaveBeenCalledWith(
-        "The Pricing header stays in Components because another page uses it now."
-      )
-    );
-    expect(values()).toMatchObject({ layout: null });
-  });
-
-  it("keeps a choice the author makes while the different header is still being made, and takes the made one back", async () => {
-    answering(oneSet(true));
-    let finish: (made: {
-      id: string;
-      title: string;
-      header: { id: string; title: string };
-    }) => void = () => {};
-    ownHeaderWrites.makeOwnHeader.mockImplementationOnce(
-      (title: string) =>
-        new Promise(resolve => {
-          finish = () =>
-            resolve({
-              id: "own",
-              title,
-              header: { id: "own-h", title: `${title} header` },
-            });
-        })
-    );
-    toasts.success.mockClear();
-    renderInBuilder();
-    await choose("Use a different header on this page");
-    // Still being made: the author chooses None meanwhile.
-    await choose("None");
-    await act(async () => {
-      finish({
-        id: "own",
-        title: "Pricing",
-        header: { id: "own-h", title: "Pricing header" },
-      });
-    });
-    expect(values()).toMatchObject({ layout: null, noHeaderFooter: true });
-    expect(toasts.success).not.toHaveBeenCalled();
-    await vi.waitFor(() =>
-      expect(ownHeaderWrites.undoOwnHeader).toHaveBeenCalledWith(
-        expect.objectContaining({ id: "own" })
-      )
-    );
-  });
-
-  it("says the copied header stays because its uses could not be checked, not that another page uses it", async () => {
-    answering(oneSet(true));
-    ownHeaderWrites.undoOwnHeader.mockResolvedValueOnce("unchecked");
-    toasts.message.mockClear();
-    renderInBuilder();
-    await choose("Use a different header on this page");
-    await vi.waitFor(() => expect(toasts.success).toHaveBeenCalled());
-    const options = toasts.success.mock.calls[0]?.[1] as {
-      action: { onClick: (event: { preventDefault: () => void }) => void };
-    };
-    await act(async () => {
-      options.action.onClick({ preventDefault: () => {} });
-    });
-    await vi.waitFor(() =>
-      expect(toasts.message).toHaveBeenCalledWith(
-        "The Pricing header stays in Components because its other uses couldn't be checked."
-      )
-    );
-  });
-
-  it("says the copied header's delete stopped part-way, to finish from Components", async () => {
-    answering(oneSet(true));
-    ownHeaderWrites.undoOwnHeader.mockResolvedValueOnce("unfinished");
-    toasts.message.mockClear();
-    renderInBuilder();
-    await choose("Use a different header on this page");
-    await vi.waitFor(() => expect(toasts.success).toHaveBeenCalled());
-    const options = toasts.success.mock.calls[0]?.[1] as {
-      action: { onClick: (event: { preventDefault: () => void }) => void };
-    };
-    await act(async () => {
-      options.action.onClick({ preventDefault: () => {} });
-    });
-    await vi.waitFor(() =>
-      expect(toasts.message).toHaveBeenCalledWith(
-        "The Pricing header's delete stopped part-way. Delete it from Components to finish."
-      )
-    );
-  });
-
-  it("keeps Undo offered while the new header is edited, taking nothing back until Done", async () => {
-    answering(oneSet(true));
-    renderInBuilder();
-    await choose("Use a different header on this page");
-    await vi.waitFor(() => expect(toasts.success).toHaveBeenCalled());
-    const options = toasts.success.mock.calls[0]?.[1] as {
-      action: { onClick: (event: { preventDefault: () => void }) => void };
-    };
-    const asks = await import("./editor/header-footer/region-edit-asks");
-    asks.setEditedRegionSet("own");
-    const preventDefault = vi.fn();
-    await act(async () => {
-      options.action.onClick({ preventDefault });
-    });
-    asks.setEditedRegionSet(undefined);
-    // The toast stays, so Undo is there after Done.
-    expect(preventDefault).toHaveBeenCalled();
-    expect(toasts.error).toHaveBeenCalledWith(
-      "Press Done on the header first, then Undo."
-    );
-    expect(ownHeaderWrites.undoOwnHeader).not.toHaveBeenCalled();
-    expect(values()).toMatchObject({ layout: "own" });
-    asks.forgetRegionEditAsk("own");
-  });
-
-  it("keeps the page's choice when the server refuses to take the header & footer back", async () => {
-    answering(oneSet(true));
-    ownHeaderWrites.undoOwnHeader.mockRejectedValueOnce(
-      new Error("These pages use this header & footer.")
-    );
-    renderInBuilder();
-    await choose("Use a different header on this page");
-    await vi.waitFor(() => expect(toasts.success).toHaveBeenCalled());
-    const options = toasts.success.mock.calls[0]?.[1] as {
-      action: { onClick: (event: { preventDefault: () => void }) => void };
-    };
-    await act(async () => {
-      options.action.onClick({ preventDefault: () => {} });
-    });
-    await vi.waitFor(() =>
-      expect(toasts.error).toHaveBeenCalledWith(
-        "These pages use this header & footer."
-      )
-    );
-    expect(values()).toMatchObject({ layout: "own" });
-  });
-
-  it("says why when the header could not be made, choosing nothing", async () => {
-    answering(oneSet(true));
-    ownHeaderWrites.makeOwnHeader.mockRejectedValueOnce(
-      new Error("You may not publish components.")
-    );
-    renderInBuilder();
-    await choose("Use a different header on this page");
-    await vi.waitFor(() =>
-      expect(toasts.error).toHaveBeenCalledWith(
-        "You may not publish components."
-      )
-    );
-    expect(values()).toMatchObject({ layout: null });
+    expect(
+      screen
+        .getAllByRole("option")
+        .map(
+          option =>
+            option.querySelector('[data-slot="hf-name"]')?.textContent ?? ""
+        )
+    ).toEqual(["Site header & footer", "None"]);
   });
 });
 
 describe("the right panel's page settings, in the builder", () => {
-  const oneSet = (): LayoutChoicesResponse => ({
-    ...choices,
-    items: [choices.items[0] as LayoutChoicesResponse["items"][number]],
-    meta: { ...choices.meta, canCreateLayouts: true },
-  });
-
-  /** The builder's view, as far as the right panel reaches it. */
-  function builderView() {
-    return { requestPanel: vi.fn(), pages: { revealSets: vi.fn() } };
-  }
-
   /** The right panel with nothing selected, as the builder draws it. */
-  function renderRightPanel(view: ReturnType<typeof builderView>) {
+  function renderRightPanel() {
     return render(
       <Form
         defaults={{ title: "Pricing", layout: null, noHeaderFooter: false }}
       >
-        {control =>
-          withBuilderSets(
-            view as never,
-            <DocumentSettingsPanel
-              kind="page"
-              own={null}
-              control={control}
-              onOpenSettings={() => {}}
-              address={null}
-              place={null}
-            />
-          )
-        }
+        {control => (
+          <DocumentSettingsPanel
+            kind="page"
+            own={null}
+            control={control}
+            onOpenSettings={() => {}}
+            address={null}
+            place={null}
+          />
+        )}
       </Form>
     );
   }
 
-  it("offers a different header there, as Page settings does", async () => {
-    answering(oneSet());
-    renderRightPanel(builderView());
-    await openMenu();
-    expect(optionNamed("Use a different header on this page")).toBeTruthy();
-  });
-
-  it("opens the Pages panel at its sets from Manage headers & footers, not a new tab", async () => {
+  it("shows the page's Header and Footer rows, each reading Site default", () => {
     answering(choices);
-    const opened = vi.spyOn(window, "open").mockReturnValue(null);
-    const view = builderView();
-    renderRightPanel(view);
-    await openMenu();
-    await act(async () => {
-      fireEvent.click(
-        screen.getByRole("option", { name: /Manage headers & footers/ })
-      );
-    });
-    expect(view.requestPanel).toHaveBeenCalledWith("pages");
-    expect(view.pages.revealSets).toHaveBeenCalledTimes(1);
-    expect(opened).not.toHaveBeenCalled();
-    opened.mockRestore();
+    renderRightPanel();
+    expect(
+      screen.getByRole("combobox", { name: "Header" }).textContent
+    ).toContain("Site default");
+    expect(
+      screen.getByRole("combobox", { name: "Footer" }).textContent
+    ).toContain("Site default");
+    expect(
+      screen.queryByRole("combobox", { name: "Header & footer" })
+    ).toBeNull();
   });
 });
 
@@ -1722,7 +1639,7 @@ describe("the open page's unsaved choice, shared with the Pages panel", () => {
     menu: boolean;
   }) {
     usePageChoiceFollowed(control, true);
-    return menu ? <PageLayoutPicker control={control} /> : null;
+    return menu ? <NewPageLayoutPicker control={control} /> : null;
   }
 
   it("keeps the choice while no menu is drawn, for as long as the page is open", async () => {

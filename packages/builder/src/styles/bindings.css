@@ -4,12 +4,34 @@
  * fallback and the note an unbind leaves.
  */
 
-/* The field and its bind button: the button in a column of its own. */
+/*
+ * The field and its bind button: the button in the end slot every row keeps
+ * (`inspector-fields.css`), so a field that can be connected to data ends at
+ * the edge every other field in its group ends at. The field inside gives
+ * its own end slot up to the button.
+ */
 .nx-binding-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 1.5rem;
-  column-gap: 0.25rem;
+  grid-template-columns: minmax(0, 1fr) var(--nx-field-end-slot);
+  column-gap: var(--nx-field-gap);
   align-items: start;
+}
+
+.nx-binding-row__field .nx-inspector__field {
+  grid-template-columns: var(--nx-field-label-column) minmax(0, 1fr);
+}
+
+.nx-binding-row__field .nx-inspector__field[data-row="above"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* Beside a field labelled above it, the button is on the control's line. */
+.nx-binding-row:has(
+    > .nx-binding-row__field > [data-row="above"],
+    > .nx-binding-row__field > .nx-inspector__held > [data-row="above"]
+  )
+  > .nx-binding-row__bind {
+  margin-block-start: calc(var(--nx-builder-line-height) + 0.25rem);
 }
 
 .nx-binding-row > .nx-binding-note {

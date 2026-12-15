@@ -51,7 +51,11 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 
 import { frameContentOrigin, pointToHost } from "../geometry";
-import { BUILDER_CHROME_CLASS, CANVAS_ROOT_CLASS } from "../shell-state";
+import {
+  BUILDER_CHROME_CLASS,
+  CANVAS_ROOT_CLASS,
+  CANVAS_WELL,
+} from "../shell-state";
 
 import {
   CanvasFrameProvider,
@@ -68,6 +72,7 @@ import {
   PreviewWidthEdges,
   type PreviewWidthControl,
 } from "./canvas-preview-width-edges";
+import { useRegionSize } from "./canvas-region-size";
 import { EMPTY_REGION_ATTRIBUTE } from "./canvas-regions";
 import {
   frameFillingRegion,
@@ -83,9 +88,9 @@ import {
   frameInsetOf,
   framePaintedScale,
   frameViewportOf,
-  layoutParentOf,
   rootInFrameViewport,
 } from "./geometry-dom";
+import { JUST_ADDED_ATTRIBUTE } from "./reveal-node";
 import { useSiteChrome, type SiteChromeDrawn } from "./site-chrome";
 import { SiteChromeCues } from "./site-chrome-cues";
 import { pageSchemeOf } from "./site-ground";
@@ -259,8 +264,10 @@ export interface CanvasFrameProps {
   lang?: string | undefined;
   /**
    * The direction the page's content is written in, as `dir` on the frame's
-   * root element, for the same reason as `lang`. Left out, the editor
-   * document's own direction, where it states one.
+   * root element, for the same reason as `lang`. Left out, the page's own,
+   * where the site's page states one; else the content takes the direction
+   * of its own words (`dir="auto"` on the element it is drawn into). Never
+   * the editor document's: the admin's language says nothing of the page's.
    */
   dir?: "ltr" | "rtl" | undefined;
   /** The editor's chrome, drawn over the frame in the editor's document. */
@@ -395,7 +402,14 @@ function FramedCanvas({
   useLayerPlacement(frame, page, mountPoint, layer, layerContent, scale);
 
   return (
-    <div ref={stage} className={cn("nx-canvas-stage", className)}>
+    <div
+      ref={stage}
+      className={cn("nx-canvas-stage", className)}
+      // The well round the page, which the region's size is fitted inside
+      // (`useRegionSize`): a ring outside a block at the page's edge is drawn
+      // in it.
+      style={{ padding: CANVAS_WELL }}
+    >
       <div
         className="nx-canvas-frame"
         {...{ [CANVAS_FRAME_BOX_ATTRIBUTE]: "" }}
@@ -929,41 +943,6 @@ function readinessDeadline(
 }
 
 /**
- * The room the region gives the frame: its CONTENT box, padding excluded, or
- * `undefined` until it has been measured.
- *
- * The region rather than the stage, because the stage grows with a frame
- * zoomed past the region and the fit would then be measured against a box the
- * frame itself made larger.
- */
-function useRegionSize(
-  stage: React.RefObject<HTMLElement | null>
-): FrameSize | undefined {
-  const [size, setSize] = React.useState<FrameSize | undefined>(undefined);
-  React.useEffect(() => {
-    // The nearest ancestor that lays the stage out, past boxless wrappers:
-    // the block menu's trigger wraps the canvas in a `display: contents`
-    // one, and an observer on it reports a size of zero.
-    const region = layoutParentOf(stage.current);
-    // From the region's own window, the realm of what it observes.
-    const Sizes = region?.ownerDocument.defaultView?.ResizeObserver;
-    if (region === null || typeof Sizes !== "function") return;
-    const observer = new Sizes(entries => {
-      const box = entries[0]?.contentRect;
-      if (box === undefined) return;
-      setSize(current =>
-        current?.width === box.width && current.height === box.height
-          ? current
-          : { width: box.width, height: box.height }
-      );
-    });
-    observer.observe(region);
-    return () => observer.disconnect();
-  }, [stage]);
-  return size;
-}
-
-/**
  * Report the scale to the host, keyed on the value and on whether anyone is
  * listening, never on the reporter's identity: a host passing an inline
  * setter would otherwise re-report on every render.
@@ -1031,8 +1010,14 @@ function useFrameViewport(
  *   editor's document. Empty containers always show, so nothing else about
  *   them is stated.
  * - The admin's tokens the page's own chrome reads (see `usePageTokens`).
- * - The page's language and direction: those named, else the page's own, else
- *   the editor document's, so a site page keeps the language it states.
+ * - The page's language: the one named, else the page's own, else the editor
+ *   document's, so a site page keeps the language it states.
+ * - The page's direction: the one named, else the page's own; with neither,
+ *   the element the content is drawn into reads it from the content's own
+ *   words (`dir="auto"`, the first letter that has a direction), so an Urdu
+ *   page reads right to left in an English admin, and an English page left
+ *   to right in an Urdu one. Only the content: a site's header and the
+ *   page's title are not its words.
  */
 function usePageMarkers(
   frame: HTMLIFrameElement | null,
@@ -1051,8 +1036,15 @@ function usePageMarkers(
     // which on a page the site serves is the site's own, live mode.
     stateMarker(root, DARK_MODE_ATTRIBUTE, theme);
     stateMarker(root, "lang", lang, editorRoot?.lang);
-    stateMarker(root, "dir", dir, editorRoot?.dir);
-  }, [frame, page, theme, lang, dir]);
+    stateMarker(root, "dir", dir);
+    if (mountPoint !== null && mountPoint !== root) {
+      // A direction named, or stated by the site's page on any element
+      // around the content (its root, its body, a wrapper), is kept.
+      const stated =
+        mountPoint.parentElement?.closest("[dir]:not([dir=''])") != null;
+      stateMarker(mountPoint, "dir", undefined, stated ? undefined : "auto");
+    }
+  }, [frame, page, mountPoint, theme, lang, dir]);
 }
 
 /**
@@ -1224,6 +1216,12 @@ const PAGE_CHROME_TOKENS: readonly {
     // Its tag holds the admin's words alone, so it takes the admin's face.
     selector: ".nx-canvas-region__tag",
     tokens: ["--font-sans"],
+  },
+  {
+    // A block just added is outlined for a moment in the editor's
+    // selection colour, the mark the editor draws around a selected block.
+    selector: `[${JUST_ADDED_ATTRIBUTE}]`,
+    tokens: ["--nx-builder-select"],
   },
 ];
 

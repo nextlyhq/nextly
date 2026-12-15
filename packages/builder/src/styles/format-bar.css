@@ -1,35 +1,14 @@
 /*
- * The floating format bar over words being edited on the canvas, the notice
- * a paste that lost formatting leaves under them, and the full editor that
- * offers a Rich text the bar's actions in a dialog.
+ * The text buttons, drawn in the block toolbar while words are edited on the
+ * canvas (the toolbar's own sheet, `block-toolbar.css`, draws the bar), the
+ * notice a paste that lost formatting leaves under them, and the full editor
+ * that offers a Rich text the same actions in a dialog.
  *
- * Drawn in the block bar's ink, for the block bar's reason: a fixed dark bar
- * with light text reads the same over a white page or a dark section, in the
- * builder's light and dark themes alike, and reads as the editor's rather
- * than as part of the site.
+ * In the block bar's ink, as the bar is: a fixed dark bar with light text
+ * reads the same over a white page or a dark section, in the builder's light
+ * and dark themes alike, and reads as the editor's rather than as part of the
+ * site.
  */
-.nx-format-bar {
-  position: absolute;
-  z-index: 4;
-  display: flex;
-  align-items: center;
-  gap: 0.125rem;
-  padding: 0.1875rem;
-  border: 1px solid
-    color-mix(in srgb, var(--nx-builder-ink-text) 15%, transparent);
-  border-radius: var(--radius-md);
-  background: var(--nx-builder-ink);
-  color: var(--nx-builder-ink-text);
-  box-shadow: 0 6px 18px
-    color-mix(in srgb, var(--nx-builder-ink) 35%, transparent);
-  font-size: var(--nx-builder-font-size);
-  line-height: 1;
-  white-space: nowrap;
-}
-
-.nx-format-bar[hidden] {
-  display: none;
-}
 
 /*
  * 1.75rem tall, over the 24px floor WCAG 2.2 SC 2.5.8 sets for a target; as
@@ -324,6 +303,24 @@
   color: var(--nx-foreground);
   line-height: 1.6;
   cursor: text;
+}
+
+/*
+ * A passage's lists and quotes: their markers and line, which the editor
+ * leaves to whatever draws the passage (on the canvas, the page's own
+ * styles) and the admin's reset takes away here. Spaced from what follows as
+ * the editor's paragraphs are.
+ */
+.nx-rich-text-editor .nx-rich-text-editor__page :is(ul, ol) {
+  margin-block: 0 0.5rem;
+  list-style-type: revert;
+  padding-inline-start: 1.5em;
+}
+
+.nx-rich-text-editor .nx-rich-text-editor__page blockquote {
+  margin-block: 0 0.5rem;
+  border-inline-start: 4px solid var(--nx-border);
+  padding-inline-start: 1em;
 }
 
 .nx-rich-text-editor__note {

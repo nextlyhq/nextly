@@ -101,21 +101,20 @@ describe("a jump to another tier's value", () => {
     // "From H2 defaults" sat under the label and "From Desktop" under the
     // control, on a row of its own. Under the label, beside a control that
     // spans both lines, it costs no row.
+    // A beside row's: labelled above, the label has no line under it.
     expect(FLAT).toContain(
-      '.nx-style-inspector .nx-inspector__field > [data-action="jump"] { grid-column: 1; grid-row: 2; justify-self: start; padding-inline: 0; }'
+      '.nx-style-inspector .nx-inspector__field[data-row="beside"] > [data-action="jump"] { grid-column: 1; grid-row: 2; justify-self: start; padding-inline: 0; }'
     );
     expect(FLAT).toContain(
-      '.nx-style-inspector .nx-inspector__field:has(> [data-action="jump"]) > :not(label, [data-action="jump"], .nx-inspector__error) { grid-row: 1 / span 2; }'
+      '.nx-style-inspector .nx-inspector__field[data-row="beside"]:has(> [data-action="jump"]) > :not( label, .nx-inspector__field-name, [data-action="jump"], .nx-inspector__error ) { grid-row: 1 / span 2; }'
     );
   });
 
-  it("follows the control again where the row stacks", () => {
-    const narrow = atRuleBodies(
-      "@container nx-inspector-fields (max-width: 17rem)"
-    ).join(" ");
-    expect(narrow).toContain(
-      '.nx-style-inspector .nx-inspector__field:has(> [data-action="jump"]) > :not(label, [data-action="jump"], .nx-inspector__error) { grid-row: auto; }'
-    );
+  it("stays beside its label at every width, the row never stacking", () => {
+    // A row that stacked as the panel narrowed changed its type; none does.
+    expect(
+      atRuleBodies("@container nx-inspector-fields (max-width: 17rem)")
+    ).toEqual([]);
   });
 });
 
@@ -234,97 +233,6 @@ describe("an inherited value's source tag", () => {
   });
 });
 
-describe("the spacing box", () => {
-  it("draws a side's action and a refusal over the box, bounded to the inspector", () => {
-    // Inside a 3.5rem side, a sentence became a tall column and pushed the
-    // rings apart; unbounded, it ran past the panel's edge.
-    const overlay = ruleBody(
-      ".nx-spacing-box .nx-inspector__field:focus-within .nx-style-inspector__breakpoint-action, .nx-spacing-box .nx-inspector__error"
-    );
-    expect(overlay).toContain("position: absolute");
-    expect(overlay).toContain("max-inline-size: 12rem");
-    expect(overlay).toContain("white-space: normal");
-    // A side at the inline end opens toward the middle of the inspector.
-    expect(
-      ruleBody(
-        '.nx-spacing-box [data-side="inlineEnd"] .nx-style-inspector__breakpoint-action, .nx-spacing-box [data-side="inlineEnd"] .nx-inspector__error'
-      )
-    ).toContain("inset-inline-end: 0");
-  });
-
-  it("gives a side its row's whole width when the narrow inspector draws rows", () => {
-    // Read from the very block that turns the box into rows, by its caption
-    // reset, so a reset moved outside it, or into another narrow block,
-    // fails here.
-    const rows = atRuleBodies(
-      "@container nx-inspector-fields (width < 16.5rem)"
-    ).find(body =>
-      body.includes(".nx-spacing-box__caption { position: static; }")
-    );
-    expect(rows).toBeDefined();
-    expect(rows).toContain(
-      ".nx-spacing-box .nx-inspector__field { max-inline-size: none; }"
-    );
-  });
-
-  it("cuts a token's name to its side and moves its Clear beside the side's actions", () => {
-    // A token's name and Clear button are wider than a side: in the box the
-    // name is cut to the side's width and Clear shows over the box while the
-    // side is pointed at or focused, as its other actions do.
-    // All three, or nothing is cut: the ellipsis needs the clip and the
-    // single line.
-    const name = ruleBody(".nx-spacing-box .nx-style-inspector__token > span");
-    expect(name).toContain("text-overflow: ellipsis");
-    expect(name).toContain("overflow: hidden");
-    expect(name).toContain("white-space: nowrap");
-    const clear = ruleBody(
-      ".nx-spacing-box .nx-style-inspector__token > button"
-    );
-    expect(clear).toContain("position: absolute");
-    expect(clear).toContain("opacity: 0");
-    // Faded and out of the pointer's way, so it cannot take a click unseen.
-    expect(clear).toContain("pointer-events: none");
-    // Flush with the side: a gap between them is where a pointer moving to
-    // Clear leaves the side's hover, and Clear fades before it is reached.
-    // An explicit zero, and no other margin: a shorthand such as
-    // `margin: 0.25rem 0 0` would reopen the gap.
-    expect(clear).toContain("margin: 0;");
-    expect(clear).not.toMatch(/margin-[a-z-]+:/);
-    expect(clear.match(/margin:/g)).toHaveLength(1);
-    expect(
-      ruleBody(
-        ".nx-spacing-box .nx-inspector__field:hover .nx-style-inspector__token > button, .nx-spacing-box .nx-inspector__field:focus-within .nx-style-inspector__token > button"
-      )
-    ).toContain("opacity: 1");
-    // Shown, it takes the click it is shown for.
-    expect(
-      ruleBody(
-        ".nx-spacing-box .nx-inspector__field:hover .nx-style-inspector__token > button, .nx-spacing-box .nx-inspector__field:focus-within .nx-style-inspector__token > button"
-      )
-    ).toContain("pointer-events: auto");
-  });
-});
-
-describe("a token side in the narrow inspector", () => {
-  it("puts Clear back in the row's flow, always shown", () => {
-    const rows = atRuleBodies(
-      "@container nx-inspector-fields (width < 16.5rem)"
-    ).find(body =>
-      body.includes(".nx-spacing-box__caption { position: static; }")
-    );
-    const clear =
-      ".nx-spacing-box .nx-inspector__field .nx-style-inspector__token > button {";
-    expect(rows).toContain(clear);
-    const body = rows?.slice(
-      rows.indexOf(clear),
-      rows.indexOf("}", rows.indexOf(clear))
-    );
-    expect(body).toContain("position: static");
-    expect(body).toContain("opacity: 1");
-    expect(body).toContain("pointer-events: auto");
-  });
-});
-
 describe("a field's Clear", () => {
   it("is a target at least 24px square, beside a list or a token", () => {
     // WCAG 2.2's minimum target size: the browser's default button around a
@@ -336,29 +244,52 @@ describe("a field's Clear", () => {
 });
 
 describe("a style field's row", () => {
-  it("keeps its label beside its control at the default panel width", () => {
+  it("is the panel's shared row: its label column, its wrapping, its end slot", () => {
     /*
-     * One line per row, as the design draws it: stacking every label over its
-     * control at the default 1440 panel (about 18.5rem of fields) doubled the
-     * inspector's height. The label column is at most 7.5rem, so the widest icon
-     * strip (five icons and More) beside it still starts where the other
-     * controls do at 1440, and it gives way to
-     * a control that needs the room, since an icon strip never shrinks; the
-     * reset has a fixed slot at the end, whether or not the row has one, so
-     * every control ends at one edge.
+     * One line per row, as the design draws it, in the panel's one label
+     * column, so a Style row's control starts where a Content row's does.
+     * The Style tab sets no column of its own (it had a 7.5rem one), and a
+     * label takes a second line rather than being cut with an ellipsis.
      */
-    expect(FLAT).toContain(
-      ".nx-style-inspector .nx-inspector__field { grid-template-columns: minmax(0, 7.5rem) minmax(min-content, 1fr) 1.5rem; }"
+    expect(ruleBody(".nx-inspector__field")).toContain(
+      "grid-template-columns: var(--nx-field-label-column) minmax(0, 1fr) var(--nx-field-end-slot)"
     );
-    // Placed by name, so the shared rule below 18rem, which sends every child
-    // to column 1, does not stack a style row the panel still has room for.
-    expect(FLAT).toContain(
+    expect(FLAT).not.toMatch(
+      /\.nx-style-inspector \.nx-inspector__field \{[^}]*grid-template-columns/
+    );
+    // A beside row's label column is the shared one, giving way only to a
+    // control that cannot shrink (an icon strip), never wider.
+    expect(
+      ruleBody('.nx-style-inspector .nx-inspector__field[data-row="beside"]')
+    ).toContain(
+      "grid-template-columns: minmax(0, var(--nx-field-label-column)) minmax(min-content, 1fr) var(--nx-field-end-slot)"
+    );
+    expect(FLAT).not.toContain(
       ".nx-style-inspector .nx-inspector__field > * { grid-column: 2; }"
     );
-    expect(FLAT).toContain(
-      ".nx-style-inspector .nx-inspector__field > label, .nx-style-inspector .nx-inspector__field > .nx-inspector__field-name { grid-column: 1; grid-row: 1; }"
+    expect(FLAT).not.toContain(
+      ".nx-style-inspector .nx-style-inspector__field-label-text {"
     );
-    expect(FLAT).not.toContain(':not(:has(> [data-action="reset"]))');
+    expect(FLAT).not.toContain("7.5rem) minmax(min-content, 1fr)");
+    // A number with no unit keeps room for its longest reading, "16 → 20
+    // px": the in-field tag and then the label give way, never the value.
+    expect(
+      ruleBody(
+        ".nx-style-inspector .nx-inspector__field:not([data-side]) > .nx-style-inspector__numeric:not(:has(> .nx-style-inspector__unit)) > input:first-child"
+      )
+    ).toContain("min-width: calc(10ch + 1.5rem)");
+    // A CSS name is code: it may break anywhere rather than run under the
+    // control when its label gives way.
+    expect(
+      ruleBody(".nx-css-property .nx-style-inspector__field-label-text")
+    ).toContain("overflow-wrap: anywhere");
+    // Wrapped between words, never through one: the words keep their
+    // longest word's width while the source tag beside them gives way.
+    expect(
+      ruleBody(
+        ".nx-style-inspector .nx-inspector__field > label > .nx-style-inspector__field-label-text"
+      )
+    ).toContain("min-width: min-content");
   });
 
   it("keeps a list's chosen value on one line, cut rather than wrapped", () => {
@@ -372,22 +303,14 @@ describe("a style field's row", () => {
     expect(value).toContain("min-width: 0");
   });
 
-  it("stacks only below 17rem, near the panel's narrowest", () => {
-    expect(
-      atRuleBodies("@container nx-inspector-fields (max-width: 19rem)")
-    ).toEqual([]);
-    const narrow = atRuleBodies(
-      "@container nx-inspector-fields (max-width: 17rem)"
-    ).join(" ");
-    expect(narrow).toContain(
-      ".nx-style-inspector .nx-inspector__field { grid-template-columns: minmax(0, 1fr) 1.5rem; }"
-    );
-    expect(narrow).toContain(
-      ".nx-style-inspector .nx-inspector__field > * { grid-column: 1; }"
-    );
-    expect(narrow).toContain(
-      ".nx-style-inspector .nx-inspector__field > label, .nx-style-inspector .nx-inspector__field > .nx-inspector__field-name { grid-column: 1 / -1; }"
-    );
+  it("never stacks, at any width the panel takes", () => {
+    // The label stays beside its control; a wide control narrows the label
+    // column instead.
+    for (const width of ["17rem", "18rem", "19rem"]) {
+      expect(
+        atRuleBodies(`@container nx-inspector-fields (max-width: ${width})`)
+      ).toEqual([]);
+    }
   });
 });
 
@@ -405,7 +328,8 @@ describe("an open style section", () => {
 
 describe("the icon strip", () => {
   it("never shrinks to hide its last segment", () => {
-    expect(ruleBody(".nx-icon-choice__strip")).toContain("flex: none");
+    // It grows across the field column, but never shrinks below its icons.
+    expect(ruleBody(".nx-icon-choice__strip")).toMatch(/flex:\s*\d+ 0 auto/);
   });
 
   it("looks disabled, and ignores the pointer, in a locked section", () => {
@@ -440,61 +364,19 @@ describe("a list field's Clear", () => {
 
 describe("a style row's reset", () => {
   it("sits at the row's end, an icon in the control's row, not a line under it", () => {
+    // In the shared end slot, on the control's line at the row's end.
+    const slot = ruleBody(".nx-inspector__field > .nx-inspector__field-end");
+    expect(slot).toContain("grid-column: 3");
+    expect(slot).toContain("grid-row: 1");
     const reset = ruleBody(
-      '.nx-style-inspector .nx-inspector__field > [data-action="reset"]'
+      '.nx-style-inspector .nx-inspector__field-end > [data-action="reset"]'
     );
-    expect(reset).toContain("grid-column: 3");
-    expect(reset).toContain("grid-row: 1");
     expect(reset).toContain("inline-size: 1.5rem");
-    // A jump or a refusal still reads under the control, across the row.
+    expect(reset).toContain("block-size: 1.5rem");
+    // A refusal still reads under the control, across the row.
     expect(FLAT).toContain(
-      '.nx-style-inspector .nx-inspector__field > [data-action="jump"], .nx-style-inspector .nx-inspector__field > .nx-inspector__error { grid-column: 2 / -1; }'
+      '.nx-style-inspector .nx-inspector__field[data-row="beside"] > .nx-inspector__error { grid-column: 2 / -1; }'
     );
-  });
-
-  it("follows its control onto the second row when the narrow inspector stacks", () => {
-    const narrow = atRuleBodies(
-      "@container nx-inspector-fields (max-width: 17rem)"
-    ).join(" ");
-    expect(narrow).toContain(
-      '.nx-style-inspector .nx-inspector__field > .nx-style-inspector__breakpoint-action[data-action="reset"] { grid-column: 2; grid-row: 2; }'
-    );
-    expect(narrow).toContain(
-      '.nx-style-inspector .nx-inspector__field > [data-action="jump"], .nx-style-inspector .nx-inspector__field > .nx-inspector__error { grid-column: 1 / -1; }'
-    );
-  });
-
-  it("stays in a spacing side's focus overlay, hidden until the side has focus", () => {
-    // As specific as the row's reset, and after it, so the row's
-    // `inline-grid` does not draw it under every side of the box.
-    const row = FLAT.indexOf(
-      '.nx-style-inspector .nx-inspector__field > [data-action="reset"] {'
-    );
-    const hidden = FLAT.indexOf(
-      ".nx-spacing-box .nx-inspector__field > .nx-style-inspector__breakpoint-action { display: none; }"
-    );
-    expect(row).toBeGreaterThan(-1);
-    expect(hidden).toBeGreaterThan(row);
-    // Below 16.5rem the box is rows again, and the reset is shown in its row,
-    // a focused side's too: that selector is named here so the overlay rule,
-    // which is more specific than the first, does not float it over the next
-    // row's label.
-    const rows = atRuleBodies(
-      "@container nx-inspector-fields (width < 16.5rem)"
-    ).join(" ");
-    expect(rows).toContain(
-      ".nx-spacing-box .nx-inspector__field > .nx-style-inspector__breakpoint-action, .nx-spacing-box .nx-inspector__field:focus-within .nx-style-inspector__breakpoint-action, .nx-spacing-box .nx-inspector__error { display: flex;"
-    );
-  });
-
-  it("keeps a side's jump clear of its reset when the box shows both", () => {
-    // A value stored here and shadowed by another tier earns both, and the
-    // overlay drew them at one inset, the jump over the reset.
-    expect(
-      ruleBody(
-        '.nx-spacing-box .nx-inspector__field:has(> [data-action="reset"]) > [data-action="jump"]'
-      )
-    ).toContain("inset-block-start: calc(100% + 2.5rem)");
   });
 
   it("no longer draws the words beside it, which made each set control two rows", () => {

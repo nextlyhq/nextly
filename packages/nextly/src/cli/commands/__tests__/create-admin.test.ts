@@ -14,16 +14,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { databaseTarget } from "../../database-target";
 import { heldOnThisMachine } from "../../local-owner/choice-store";
 import type { CommandContext } from "../../program";
+import { ADMIN_PASSWORD_ENV, CREATE_ADMIN_COMMAND } from "../command-words";
 import {
-  ADMIN_PASSWORD_ENV,
-  CREATE_ADMIN_COMMAND,
   createFirstAdministrator,
   readAdminPassword,
-  registerCreateAdminCommand,
   runCreateAdmin,
   type CreateAdminIo,
   type FirstAdminSetup,
 } from "../create-admin";
+import { registerCreateAdminCommand } from "../create-admin.command";
 
 const STRONG = "Correct-Horse-Battery-9";
 

@@ -215,6 +215,42 @@ export function inColourGroup(
   return { ...tokens, tokens: next };
 }
 
+/**
+ * The set with a colour listed last in the "Colors" group, where an add that
+ * knows no group files a colour, so it isn't listed in the group above it.
+ * The group is found as `colourGroups` lists it, wherever it sits, its
+ * colours named "Colors" or carrying no group; the colour goes right after
+ * its last one and so inherits that group. Where no "Colors" group exists,
+ * the colour goes first, starting one at the top. Only the order changes: no
+ * group is written on it or on any other colour.
+ */
+export function inUngroupedColours(
+  tokens: SiteTokenSet,
+  identity: string
+): SiteTokenSet {
+  const colourTokens = tokens.tokens.filter(isColour);
+  const added = colourTokens.find(token => tokenIdentity(token) === identity);
+  if (added === undefined || added.group !== undefined) return tokens;
+  const others: SiteTokenSet = {
+    ...tokens,
+    tokens: tokens.tokens.filter(token => token !== added),
+  };
+  const rest = storedOrder(others);
+  const last = colourGroups(others)
+    .find(group => group.name === DEFAULT_COLOUR_GROUP)
+    ?.identities.at(-1);
+  const at = last === undefined ? 0 : rest.indexOf(last) + 1;
+  const colours = [...rest.slice(0, at), identity, ...rest.slice(at)];
+  const present = new Set(colourTokens.map(tokenIdentity));
+  const order = [
+    ...colours,
+    ...(tokens.order ?? []).filter(each => !present.has(each)),
+  ];
+  // As a move: an order the site would refuse to store is no change.
+  if (!isColourOrder(order)) return tokens;
+  return { ...tokens, order };
+}
+
 /** The set with a colour moved to the end of a group. */
 export function moveColourToGroup(
   tokens: SiteTokenSet,

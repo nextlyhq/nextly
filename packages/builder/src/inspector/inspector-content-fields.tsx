@@ -23,7 +23,7 @@ import {
   stretchedLinkName,
   writtenLinkName,
 } from "@nextlyhq/blocks-react";
-import { Button, detectApplePlatform, Input, Label } from "@nextlyhq/ui";
+import { Button, detectApplePlatform, Input } from "@nextlyhq/ui";
 import * as React from "react";
 
 import { BindableField } from "../bindings/binding-controls";
@@ -61,6 +61,7 @@ import {
   type BindableWrapper,
 } from "./content/prop-groups";
 import { TOC_NOTE_PROP, TocLeftOutNote } from "./content/toc-left-out-note";
+import { FieldRow } from "./field-row";
 import { HeldByLock } from "./held-by-lock";
 import {
   propLabel,
@@ -370,8 +371,11 @@ function LinkLabelField({
       ? prop.schema.hint
       : undefined;
   return (
-    <div className="nx-inspector__field" data-content-control="text">
-      <Label htmlFor={id}>{propLabel(prop.name, prop.schema)}</Label>
+    <FieldRow
+      label={propLabel(prop.name, prop.schema)}
+      htmlFor={id}
+      data-content-control="text"
+    >
       <Input
         id={id}
         type="text"
@@ -393,7 +397,7 @@ function LinkLabelField({
         node={node}
         onShow={onShow}
       />
-    </div>
+    </FieldRow>
   );
 }
 

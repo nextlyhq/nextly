@@ -52,7 +52,7 @@ import { emptyBlockDocument } from "./blocks-document";
 import type { BlocksFieldOptions } from "./blocks-options";
 import { blocksOptionsOf, DEFAULT_ACCEPTED_KINDS } from "./blocks-options";
 import { BLOCKS_TYPE } from "./blocks-type";
-import { validateBlocksValue } from "./blocks-validator";
+import { TEXT_TOO_LONG, validateBlocksValue } from "./blocks-validator";
 import { newBreakpointIssues } from "./breakpoint-reference-judgement";
 import { newClassReferenceIssues } from "./class-reference-judgement";
 import { customCssHeldBy, customCssIssues } from "./custom-css-judgement";
@@ -103,6 +103,9 @@ const STORED_MAY_HOLD: ReadonlySet<string> = new Set<string>([
   // A block's visibility condition problems, alike: a condition stored before
   // operators were judged keeps saving with a warning until it is edited.
   ...Object.keys(CONDITION_ISSUE_CODES),
+  // A text over the limit its block declares, stored before the limit was:
+  // kept until that text is changed.
+  TEXT_TOO_LONG,
 ]);
 
 // The field type id, kept where the admin bundle can read it alone.

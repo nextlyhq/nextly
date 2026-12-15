@@ -15,7 +15,11 @@ import { NextlyError } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it, vi } from "vitest";
 
 import type { PageCollection } from "./pages-search-route";
-import { PAGE_TITLE_MAX, pageSlugOfTitle } from "./pages-write-contract";
+import {
+  PAGE_TITLE_MAX,
+  PAGE_TITLE_WORDS,
+  pageSlugOfTitle,
+} from "./pages-write-contract";
 import {
   createPage,
   deletePage,
@@ -124,6 +128,59 @@ describe("bodies and addresses, parsed at the boundary", () => {
     expect(
       (await readRenameBody(json({ title: "t".repeat(PAGE_TITLE_MAX) }))).title
     ).toHaveLength(PAGE_TITLE_MAX);
+  });
+
+  it("keeps any text as a title, as typed: markup-looking, symbols, Urdu, 200 emoji", async () => {
+    const urdu =
+      "\u06C1\u0645\u0627\u0631\u06D2 \u0628\u0627\u0631\u06D2 \u0645\u06CC\u06BA";
+    const emoji = "\u{1F680}".repeat(PAGE_TITLE_MAX);
+    for (const title of ["Why <h1> matters", "########", urdu, emoji]) {
+      expect(
+        (await readCreateBody(json({ collection: "pages", title }))).title
+      ).toBe(title);
+      expect((await readRenameBody(json({ title }))).title).toBe(title);
+    }
+  });
+
+  it("counts a title by the characters people see: 201 is refused on title, emoji or letters", async () => {
+    for (const title of [
+      "t".repeat(PAGE_TITLE_MAX + 1),
+      "\u{1F680}".repeat(PAGE_TITLE_MAX + 1),
+    ]) {
+      for (const read of [
+        () => readCreateBody(json({ collection: "pages", title })),
+        () => readRenameBody(json({ title })),
+      ]) {
+        const error = await refused(read);
+        expect(error.publicData).toEqual({
+          errors: [
+            expect.objectContaining({
+              path: "title",
+              message: PAGE_TITLE_WORDS.tooLong,
+            }),
+          ],
+        });
+      }
+    }
+  });
+
+  it("refuses a title of spaces or zero-width characters only, on title", async () => {
+    for (const title of ["", "   ", "\u200B\u2060\uFEFF", " \u200B "]) {
+      for (const read of [
+        () => readCreateBody(json({ collection: "pages", title })),
+        () => readRenameBody(json({ title })),
+      ]) {
+        const error = await refused(read);
+        expect(error.publicData).toEqual({
+          errors: [
+            expect.objectContaining({
+              path: "title",
+              message: PAGE_TITLE_WORDS.needed,
+            }),
+          ],
+        });
+      }
+    }
   });
 
   it("reads the version a rename was made from", async () => {
@@ -312,8 +369,18 @@ describe("creating a page", () => {
   });
 
   it("makes a slug as core's slugify does, bounded, with a word for a title of no letters", () => {
-    expect(pageSlugOfTitle("Café & Restaurant!")).toBe("cafe-restaurant");
+    expect(pageSlugOfTitle("Café & Restaurant!")).toBe("café-restaurant");
+    expect(pageSlugOfTitle("ہمارے بارے میں")).toBe("ہمارے-بارے-میں");
+    expect(pageSlugOfTitle("关于我们")).toBe("关于我们");
+    expect(pageSlugOfTitle("Why <h1> matters")).toBe("why-h1-matters");
     expect(pageSlugOfTitle("!!!")).toBe("page");
+    expect(pageSlugOfTitle("🚀🎉")).toBe("page");
+    // Cut at a whole character: never a letter apart from its marks.
+    // Three code units and nine bytes a character: a cut by code units
+    // splits one, and core's 512-byte bound is the tighter here (56 of them).
+    const hindi = pageSlugOfTitle("क्ष".repeat(100));
+    expect(hindi).toBe("क्ष".repeat(56));
+    expect(`${hindi}-20`.length).toBeLessThanOrEqual(255);
     const long = pageSlugOfTitle(`${"word ".repeat(40)}`);
     expect(long.length).toBeLessThanOrEqual(80);
     expect(long.endsWith("-")).toBe(false);
@@ -352,6 +419,45 @@ describe("duplicating a page", () => {
       title: "Copy of About",
       status: "draft",
     });
+  });
+
+  it("shortens a copy's title past the limit at a whole character, never inside an emoji", async () => {
+    // 196 characters: "Copy of " takes it to 204, so the copy keeps 200.
+    const title = `${"a".repeat(191)}\u{1F468}\u200D\u{1F469}\u200D\u{1F467}bcde`;
+    const find = vi.fn(async (args: { where?: unknown }) =>
+      JSON.stringify(args.where).includes('"equals"')
+        ? page([{ id: "p1", title }])
+        : page([])
+    );
+    const writes = writesOver([PAGES], { find });
+
+    await duplicatePage({ collection: "pages", id: "p1" }, writes);
+
+    const copy = (
+      writes.duplicate.mock.calls[0]?.[2] as { title: string } | undefined
+    )?.title;
+    expect(copy).toBe(
+      `Copy of ${"a".repeat(191)}\u{1F468}\u200D\u{1F469}\u200D\u{1F467}`
+    );
+  });
+
+  it("keeps a copy's title within what a title column holds, 255 code points, at a whole character", async () => {
+    // 125 letters, each with its mark: 250 code points, 125 characters.
+    const title = "\u06A9\u0650".repeat(125);
+    const find = vi.fn(async (args: { where?: unknown }) =>
+      JSON.stringify(args.where).includes('"equals"')
+        ? page([{ id: "p1", title }])
+        : page([])
+    );
+    const writes = writesOver([PAGES], { find });
+
+    await duplicatePage({ collection: "pages", id: "p1" }, writes);
+
+    const copy =
+      (writes.duplicate.mock.calls[0]?.[2] as { title: string } | undefined)
+        ?.title ?? "";
+    // "Copy of " and 123 whole letters with their marks: 254 code points.
+    expect(copy).toBe(`Copy of ${"\u06A9\u0650".repeat(123)}`);
   });
 
   it("answers not found, duplicating nothing, for a page the caller cannot read", async () => {

@@ -195,6 +195,28 @@ describe("selectionDuplication", () => {
     expect(undone).toEqual(document);
   });
 
+  it("names each copy of a selection apart, counting past the others' copies", () => {
+    // Every copy is named against the page as it was, so without counting
+    // the copies planned beside it, "help" and "help copy" both come back
+    // "help copy 2".
+    register();
+    const document = documentOf([
+      node("a", { name: "help" }),
+      node("b", { name: "help copy" }),
+    ]);
+    const plan = selectionDuplication(document, ["a", "b"]);
+    if (plan === null) throw new Error("expected a plan");
+
+    const { applied } = appliedAndUndone(document, plan.ops);
+    const names = applied.nodes.map(each => each.name);
+    expect(names).toHaveLength(4);
+    expect(new Set(names).size).toBe(4);
+    expect(names.slice(0, 1)).toEqual(["help"]);
+    expect(names.filter(name => name?.startsWith("help copy "))).toHaveLength(
+      2
+    );
+  });
+
   it("copies a block holding a locked block, the copy's inner lock kept", () => {
     register();
     const document = documentOf([

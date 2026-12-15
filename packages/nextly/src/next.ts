@@ -64,6 +64,10 @@ const NEXTLY_SERVER_EXTERNAL_PACKAGES = [
   "drizzle-kit",
   // Auth (jose is a pure ESM package, no native bindings)
   "jose",
+  // The command line's keychain: a native binding no bundler can place in a
+  // server chunk. No app graph reaches it (a test walks them); listed so a
+  // later reach loads it from node_modules instead of failing the bundle.
+  "@napi-rs/keyring",
 ];
 
 /**

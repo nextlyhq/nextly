@@ -52,6 +52,8 @@ async function refusals(args: {
   newFields: FieldDefinition[];
   /** The value an added column gives existing rows; the generator's own unless a test says. */
   backfill?: (field: FieldDefinition) => string | null;
+  /** Whether the collection kept, and keeps, Draft/Published. */
+  keepsDrafts?: { before: boolean; after: boolean };
 }) {
   const columns = sqlite
     .prepare(`SELECT name FROM pragma_table_info('${args.tableName}')`)
@@ -69,7 +71,11 @@ async function refusals(args: {
     addedColumnBackfill:
       args.backfill ?? (field => schema.addedColumnBackfill(field)),
     presentColumns: new Set(columns.map(c => c.name)),
-    requiredColumns: { db: drizzle({ client: sqlite }), entity: args.entity },
+    requiredColumns: {
+      db: drizzle({ client: sqlite }),
+      entity: args.entity,
+      ...(args.keepsDrafts ? { keepsDrafts: args.keepsDrafts } : {}),
+    },
   });
   return found.map(r => r.error);
 }
@@ -99,6 +105,25 @@ describe("a schema save making columns required over rows holding no value", () 
           "Collection 'posts': field 'subTitle' cannot become required while 1 row holds no value in it. Give that row a value first, or keep the field optional.",
       },
     ]);
+  });
+
+  it("refuses nothing in a collection that keeps drafts, whose required columns stay nullable", async () => {
+    const save = {
+      entity: posts,
+      tableName: "dc_posts",
+      oldFields: [text("summary", false)],
+      newFields: [text("summary", true), text("headline", true)],
+      backfill: () => null,
+    };
+    expect(
+      await refusals({ ...save, keepsDrafts: { before: true, after: true } })
+    ).toEqual([]);
+    // Turning drafts off in the same save makes the columns NOT NULL again.
+    expect(
+      (
+        await refusals({ ...save, keepsDrafts: { before: true, after: false } })
+      ).map(issue => issue.path)
+    ).toEqual(["fields.summary", "fields.headline"]);
   });
 
   it("names a Single, and a required field added with no value to give its rows, with the count", async () => {

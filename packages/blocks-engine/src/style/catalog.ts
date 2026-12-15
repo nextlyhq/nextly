@@ -1128,6 +1128,44 @@ export const STYLE_CATALOG: readonly StyleProperty[] = [
     summary: "Geometric transforms such as translate, scale, or rotate.",
   },
   {
+    property: "cursor",
+    group: "effects",
+    // The pointer's shape over the element, which any element can set.
+    appliesWhen: ["always"],
+    // CSS's keywords, less three kinds: an image (`url()`); `none`, which
+    // hides the pointer, over the canvas while editing as well, and leaves a
+    // visitor unable to see where they are pointing; and the resize arrows
+    // named by compass point (`n-resize` to `nwse-resize`), since the catalog
+    // says directions as start and end, never as screen directions.
+    // `col-resize` and `row-resize` say the two axes in its own terms.
+    shape: keyword("cursor", [
+      "auto",
+      "default",
+      "context-menu",
+      "help",
+      "pointer",
+      "progress",
+      "wait",
+      "cell",
+      "crosshair",
+      "text",
+      "vertical-text",
+      "alias",
+      "copy",
+      "move",
+      "no-drop",
+      "not-allowed",
+      "grab",
+      "grabbing",
+      "all-scroll",
+      "col-resize",
+      "row-resize",
+      "zoom-in",
+      "zoom-out",
+    ]),
+    summary: "The pointer's shape over the element, such as a hand or a cross.",
+  },
+  {
     property: "transition",
     group: "effects",
     appliesWhen: ["always"],

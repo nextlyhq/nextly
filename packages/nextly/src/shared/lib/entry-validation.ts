@@ -120,6 +120,20 @@ export interface ValidateEntryOptions {
    */
   enforceLocalizedRequired?: boolean;
   /**
+   * Whether the write keeps the entry a draft of a collection with
+   * Draft/Published, so `required` waits for publishing.
+   *
+   * A draft is work in progress: it may be saved with a required field still
+   * empty, at any depth, and the document is held to `required` whole when it
+   * goes live (the publish judges it without this). Every other rule still
+   * applies to the values a draft does hold: type, format, pattern, length,
+   * range, options and the field types' own checks. A required password is
+   * judged on the draft too, since publishing never reads one back. Absent or
+   * `false`, as on every write of a collection without drafts, `required` is
+   * judged as always.
+   */
+  draft?: boolean;
+  /**
    * Whether an empty value is the value being judged rather than an omission.
    *
    * A submission that arrives empty means "not provided", so only `required`
@@ -636,7 +650,8 @@ export function isRequired(field: ValidatableField): boolean {
 }
 
 /**
- * Whether a field's `required` rule applies to THIS write (i18n M5b). A top-level localized field
+ * Whether a field's `required` rule applies to THIS write. A draft's write waits for publishing
+ * (`ValidateEntryOptions.draft`). A top-level localized field
  * is required only for the default-locale write; other locales fall back to the default language,
  * so a blank value is allowed. Non-localized fields, nested fields, and non-localized collections
  * always enforce. Gated on `path === field.name` so a nested sub-field that happens to share a
@@ -647,6 +662,10 @@ function requiredIsEnforced(
   path: string,
   options: ValidateEntryOptions
 ): boolean {
+  // A draft waits for publishing to be complete; see `draft`. A password is
+  // the exception: no read returns a stored one, so publishing cannot see
+  // whether it was ever given, and it is required of the draft that sets it.
+  if (options.draft === true && field.type !== "password") return false;
   if (
     options.enforceLocalizedRequired === false &&
     field.name != null &&
@@ -1558,5 +1577,26 @@ export async function validateEntryData(
     options,
     issues
   );
-  return issues;
+  return withoutAddressWaitingForTitle(issues);
+}
+
+/**
+ * The issues with an entry's `slug` REQUIRED left out where its `title` is
+ * REQUIRED too. An entry with no address takes one made from its title as
+ * soon as it has one, so while both are empty the title is the one field to
+ * fill: naming the address as well sends the author to a field the title
+ * fills. Every other issue on `slug` (a typed address the rule refuses, a
+ * taken one) is kept, as is `slug` REQUIRED wherever the title is present.
+ */
+function withoutAddressWaitingForTitle(
+  issues: ValidationIssue[]
+): ValidationIssue[] {
+  const titleMissing = issues.some(
+    issue => issue.path === "title" && issue.code === "REQUIRED"
+  );
+  return titleMissing
+    ? issues.filter(
+        issue => !(issue.path === "slug" && issue.code === "REQUIRED")
+      )
+    : issues;
 }

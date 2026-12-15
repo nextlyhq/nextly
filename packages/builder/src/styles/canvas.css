@@ -32,22 +32,26 @@
 
 .nx-canvas-stage {
   display: flex;
+  /* Its padding is the 4px well round the page (set from `CANVAS_WELL` on
+     the element), inside the region's size rather than added to it, so the
+     stage still fills the region exactly. */
+  box-sizing: border-box;
   min-width: 100%;
   min-height: 100%;
   width: max-content;
-  /* Clipped, so the chrome layer's reach past the frame is not content the
-     region scrolls to: with the page at the region's width it would be, and
+  /* Clipped, so nothing past the well is content the region scrolls to: the
+     chrome layer reaches exactly across it, and if it ever reached further,
      the region would scroll by it and take focus as a scroller. */
   overflow: clip;
 }
 
 /*
- * The page on the editor's well, edge to edge: no shadow, so it reads as the
- * page rather than a card. Its 1px hairline edge is an outline rather than a
- * border, so it takes no room from the painted box the frame is fitted into.
- * Where the frame meets the canvas region, the region clips the outline, so a
- * frame at the region's width touches the panels' dividers with no doubled
- * line; a narrower frame, centred, shows the edge against the well.
+ * The page on the editor's well: no shadow, so it reads as the page rather
+ * than a card, and only a 4px well round it at Fit, the room a selection ring
+ * outside a block at the page's edge is drawn in. Its 1px hairline edge is an
+ * outline rather than a border, so it takes no room from the painted box the
+ * frame is fitted into; it shows against the well, and a narrower frame, as a
+ * phone is, is centred in it.
  */
 .nx-canvas-frame {
   position: relative;
@@ -830,6 +834,47 @@
     forced-color-adjust: none;
     background: Highlight;
     box-shadow: 0 0 0 1px Canvas;
+  }
+}
+
+/*
+ * The row a drag from Add carries, at the pointer beside the drop line
+ * (`drag-preview.tsx`): the tile's mark and name on the line's own colour, so
+ * the two read as one gesture. Placed inline from the pointer, which is a
+ * measurement; never a target, since it sits under the pointer by
+ * construction, and never animated, since it follows the hand.
+ */
+.nx-drag-preview {
+  position: absolute;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 16rem;
+  padding: 3px 8px 3px 6px;
+  border-radius: var(--radius-md);
+  background: var(--nx-builder-select);
+  box-shadow: 0 0 0 1px var(--nx-builder-halo);
+  color: var(--nx-builder-select-text);
+  font:
+    500 12px/18px var(--font-sans, system-ui),
+    sans-serif;
+  white-space: nowrap;
+  pointer-events: none;
+  transition: none;
+}
+
+.nx-drag-preview__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (forced-colors: active) {
+  .nx-drag-preview {
+    forced-color-adjust: none;
+    background: Highlight;
+    box-shadow: 0 0 0 1px Canvas;
+    color: HighlightText;
   }
 }
 

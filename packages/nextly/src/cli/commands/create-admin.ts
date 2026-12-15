@@ -96,6 +96,7 @@ import {
   superAdminRoleHeld,
 } from "../../domains/users/services/last-super-admin";
 import { NextlyError } from "../../errors/nextly-error";
+import { schemaDatabaseUrl } from "../../shared/lib/database-url";
 import {
   consoleLogger,
   type Logger as ServiceLogger,
@@ -131,16 +132,8 @@ import { databaseEnvOrThrow } from "../utils/command-prerequisites";
 import { loadConfig } from "../utils/config-loader";
 import { answered } from "../utils/prompt-cancelled";
 
-import {
-  ADMIN_PASSWORD_ENV,
-  CREATE_ADMIN_COMMAND,
-} from "./create-admin.command";
-
-export {
-  ADMIN_PASSWORD_ENV,
-  CREATE_ADMIN_COMMAND,
-  registerCreateAdminCommand,
-} from "./create-admin.command";
+// The words only, never the registration: see `command-words`.
+import { ADMIN_PASSWORD_ENV, CREATE_ADMIN_COMMAND } from "./command-words";
 
 /**
  * The first administrator's details, the password among them: `null` for an
@@ -938,12 +931,13 @@ function processIo(context: CommandContext): CreateAdminIo {
     database: () =>
       runDatabaseTarget() ??
       databaseTarget({
-        url: process.env.DATABASE_URL,
+        url: schemaDatabaseUrl(process.env)?.url,
         dialect: process.env.DB_DIALECT,
         env: process.env,
         folder: process.cwd(),
       }),
-    databaseUrl: process.env.DATABASE_URL,
+    // The URL the command connects with, as the run's line names it.
+    databaseUrl: schemaDatabaseUrl(process.env)?.url,
   };
 }
 

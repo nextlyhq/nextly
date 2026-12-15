@@ -14,15 +14,16 @@ Whichever you choose, run database migrations on a CI/CD step (or your laptop) *
 
 Before you ship, set the following:
 
-| Variable | Required | Purpose |
-|---|---|---|
-| `NODE_ENV` | yes | Set to `production`. |
-| `DB_DIALECT` | yes | `postgresql`, `mysql`, or `sqlite`. PostgreSQL recommended. |
-| `DATABASE_URL` | yes (Postgres / MySQL) | Database connection string. |
-| `NEXTLY_SECRET` | yes | JWT signing secret, **at least 32 characters**. Generate with `openssl rand -base64 32`. |
-| `NEXT_PUBLIC_APP_URL` | no | The public URL of your deployment. Set, every outbound link (emails, invites, preview links) uses it. Unset, a link uses the address the request came in on when it is one your site has said is its own: an origin in `NEXTLY_ALLOWED_ORIGINS`, or Vercel's own addresses. Otherwise the send is refused with the exact value to set. |
-| `NEXTLY_SETUP_TOKEN` | no | The token that opens `/admin/setup` in production, at least 43 characters with at least 16 distinct ones. Unset, Nextly generates one and prints it to the server's output. See [The first administrator](#the-first-administrator). |
-| `NEXTLY_ALLOWED_ORIGINS` | self-hosted | Comma-separated additional CSRF origins: the origin browsers use whenever it differs from the address a self-hosted server listens on -- behind a proxy, by IP or hostname, or in a container (the origin check otherwise sees only that address, and refuses sign-in and plugin-route writes with `CSRF_FAILED`), plus any other origin such as a separate frontend domain. |
+| Variable                 | Required               | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ------------------------ | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NODE_ENV`               | yes                    | Set to `production`.                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `DB_DIALECT`             | yes                    | `postgresql`, `mysql`, or `sqlite`. PostgreSQL recommended.                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `DATABASE_URL`           | yes (Postgres / MySQL) | The connection string the deployed app uses: the pooled one where your provider pools. On PostgreSQL, `POSTGRES_URL` is read when `DATABASE_URL` is unset. See [Database](#5-database).                                                                                                                                                                                                                                                                           |
+| `DATABASE_URL_UNPOOLED`  | no                     | The direct connection string, past any pooler. `nextly migrate`, the other `nextly` commands and `next dev` connect with it; unset, they use `DATABASE_URL`.                                                                                                                                                                                                                                                                                                      |
+| `NEXTLY_SECRET`          | yes                    | JWT signing secret, **at least 32 characters**. Generate with `openssl rand -base64 32`.                                                                                                                                                                                                                                                                                                                                                                          |
+| `NEXT_PUBLIC_APP_URL`    | no                     | The public URL of your deployment. Set, every outbound link (emails, invites, preview links) uses it. Unset, a link uses the address the request came in on when it is one your site has said is its own: an origin in `NEXTLY_ALLOWED_ORIGINS`, or Vercel's own addresses. Otherwise the send is refused with the exact value to set. An invite is still created: its link is a path the admin completes with the address it is open on, and nothing is emailed. |
+| `NEXTLY_SETUP_TOKEN`     | no                     | The token that opens `/admin/setup` in production, at least 43 characters with at least 16 distinct ones. Unset, Nextly generates one and prints it to the server's output. See [The first administrator](#the-first-administrator).                                                                                                                                                                                                                              |
+| `NEXTLY_ALLOWED_ORIGINS` | self-hosted            | Comma-separated additional CSRF origins: the origin browsers use whenever it differs from the address a self-hosted server listens on -- behind a proxy, by IP or hostname, or in a container (the origin check otherwise sees only that address, and refuses sign-in and plugin-route writes with `CSRF_FAILED`), plus any other origin such as a separate frontend domain.                                                                                      |
 
 Plus storage env vars if you're using cloud storage (see [Media & Storage](/docs/guides/media-storage)) and email env vars if you're using a real provider (see [Email](/docs/guides/email)).
 
@@ -56,7 +57,7 @@ A scaffolded Nextly project ships this `build` script in `package.json`:
 }
 ```
 
-The `nextly migrate` step runs against the database referenced by `DATABASE_URL` during the Vercel build, so pending migrations are applied as part of every deploy. Keep it before the deploy serves: a production start writes no registry rows, permissions or role grants and creates or changes no table, so a new collection, field or permission reaches the database only through `nextly migrate` (see [What a production start writes](/docs/guides/production-migrations#what-a-production-start-writes) and [A production start changes no table](/docs/guides/production-migrations#a-production-start-changes-no-table)). A first deploy against an empty database needs it too: a production start there creates nothing and refuses with `NEXTLY_DATABASE_NOT_SET_UP`, naming `nextly migrate`. Migrations are forward-only -- to undo, write a new corrective migration. See [Production migrations](/docs/guides/production-migrations) for the deeper trade-offs (build-time vs. CI-step migrations) and recovery patterns.
+The `nextly migrate` step runs during the Vercel build, over the direct connection (`DATABASE_URL_UNPOOLED`, or `DATABASE_URL` where that is unset; see [Database](#5-database)), so pending migrations are applied as part of every deploy. Keep it before the deploy serves: a production start writes no registry rows, permissions or role grants and creates or changes no table, so a new collection, field or permission reaches the database only through `nextly migrate` (see [What a production start writes](/docs/guides/production-migrations#what-a-production-start-writes) and [A production start changes no table](/docs/guides/production-migrations#a-production-start-changes-no-table)). A first deploy against an empty database needs it too: a production start there creates nothing and refuses with `NEXTLY_DATABASE_NOT_SET_UP`, naming `nextly migrate`. Migrations are forward-only -- to undo, write a new corrective migration. See [Production migrations](/docs/guides/production-migrations) for the deeper trade-offs (build-time vs. CI-step migrations) and recovery patterns.
 
 If you'd rather run migrations in a separate CI job before the Vercel deploy promotes (recommended once you have multiple developers / preview deploys), wire it into a GitHub Actions workflow as described in the migrations guide and remove `nextly migrate` from `build`.
 
@@ -108,14 +109,40 @@ See [Media & Storage](/docs/guides/media-storage) for the full storage reference
 
 ### 5. Database
 
-Use a managed PostgreSQL service that's reachable from Vercel's IP ranges:
+Use PostgreSQL from the [Vercel Marketplace](https://vercel.com/marketplace?category=storage&search=postgres). Vercel has no Postgres of its own any more: Vercel Postgres [moved to Neon](https://vercel.com/docs/postgres) in December 2024. A Marketplace database connected to your project sets its connection strings as environment variables, and Nextly reads them as they are:
 
-- [Vercel Postgres](https://vercel.com/storage/postgres)
-- [Neon](https://neon.tech)
-- [Supabase](https://supabase.com)
-- [PlanetScale](https://planetscale.com) (MySQL)
+- **[Neon](https://vercel.com/marketplace/neon)** (recommended) sets `DATABASE_URL` and `DATABASE_URL_UNPOOLED`.
+- **[Supabase](https://vercel.com/marketplace/supabase)** sets `POSTGRES_URL` and `POSTGRES_URL_NON_POOLING`, and no `DATABASE_URL`.
+- **[Prisma Postgres](https://vercel.com/marketplace/prisma)** sets `DATABASE_URL` to its direct connection. See [Prisma Postgres](#prisma-postgres) below.
 
 SQLite is great on your own machine and on a single server; on Vercel, choose PostgreSQL, because a function's file would be wiped on every cold start. See [Database](/docs/database) for adapter-specific guidance.
+
+#### Pooled and direct connection strings
+
+A provider gives two connection strings. The pooled one goes through its connection pooler, so many function instances share a few database connections. The direct one reaches the database itself. Each provider says to run migrations over the direct one: a pooler in transaction mode gives each transaction whichever connection is free, and a migration needs one session from start to end.
+
+Nextly uses each where it belongs:
+
+- **The deployed app** (its functions, `next build` and `next start`) connects with `DATABASE_URL`, and with `POSTGRES_URL` where `DATABASE_URL` is unset.
+- **`nextly migrate` and the other `nextly` commands** connect with the direct URL paired with the app's: `DATABASE_URL_UNPOOLED` beside `DATABASE_URL`, `POSTGRES_URL_NON_POOLING` beside `POSTGRES_URL`. Where it is unset, they use the app's URL.
+- **`next dev`** connects with the direct URL too. In development the app changes the schema itself: the Schema Builder runs its migration files, and a changed `nextly.config.ts` is applied when you save it.
+
+A direct URL is only read beside its own pair's app URL, so a `POSTGRES_URL_NON_POOLING` that another integration left is never used with your `DATABASE_URL`. On MySQL and SQLite, and where `DB_DIALECT` names one of them, `POSTGRES_URL` is not read.
+
+| Provider                                                                     | The app connects with   | `nextly migrate` connects with                                |
+| ---------------------------------------------------------------------------- | ----------------------- | ------------------------------------------------------------- |
+| [Neon](https://neon.com/docs/guides/vercel-managed-integration)              | `DATABASE_URL` (pooled) | `DATABASE_URL_UNPOOLED` (direct)                              |
+| [Supabase](https://supabase.com/docs/guides/integrations/vercel-marketplace) | `POSTGRES_URL` (pooled) | `POSTGRES_URL_NON_POOLING`                                    |
+| [Prisma Postgres](https://www.prisma.io/docs/guides/postgres/vercel)         | `DATABASE_URL` (direct) | `DATABASE_URL` (direct)                                       |
+| Your own PostgreSQL, or another provider                                     | `DATABASE_URL`          | `DATABASE_URL_UNPOOLED` where you set it, else `DATABASE_URL` |
+
+Neon also sets `POSTGRES_URL` and the other `POSTGRES_*` names for Vercel Postgres templates; Nextly reads `DATABASE_URL` first, so they change nothing.
+
+#### Prisma Postgres
+
+Prisma's integration sets `DATABASE_URL` (and `POSTGRES_URL` and `PRISMA_DATABASE_URL`, with the same value) to the direct connection, and `DATABASE_URL_POOLED` to the pooled one. Nextly does not read `DATABASE_URL_POOLED`, so an app on Prisma Postgres connects directly, within the small pool Nextly keeps on Vercel (below).
+
+To send the app's traffic through Prisma's pooler, connect the database with a prefix, so its names don't take `DATABASE_URL` (`vercel integration resource connect <database> --prefix PPG_`), then add `DATABASE_URL` with the value of `PPG_DATABASE_URL_POOLED` and `DATABASE_URL_UNPOOLED` with the value of `PPG_DATABASE_URL`. Copied values don't follow a password change: copy them again after one.
 
 #### Database connections on Vercel
 
@@ -155,7 +182,7 @@ const nextConfig = {
 export default nextConfig;
 ```
 
-Nextly does not ship a connection pooler. When the budget does not fit, because traffic runs many instances or the plan allows few connections, put the provider's pooler in front of the database and point `DATABASE_URL` at it:
+Nextly does not ship a connection pooler. When the budget does not fit, because traffic runs many instances or the plan allows few connections, put the provider's pooler in front of the database, point `DATABASE_URL` at it, and set `DATABASE_URL_UNPOOLED` to the direct connection for `nextly migrate` (see [Pooled and direct connection strings](#pooled-and-direct-connection-strings)):
 
 - **Neon**: the pooled connection string (its host ends in `-pooler`).
 - **Supabase**: the Supavisor pooler's connection string from the project's database settings.
@@ -309,7 +336,7 @@ Before going live, verify:
 
 - [ ] `NODE_ENV=production`.
 - [ ] `NEXTLY_SECRET` is at least 32 characters (generated with `openssl rand -base64 32`).
-- [ ] `DATABASE_URL` points to your production database, not one on your own machine. SQLite is great on your own machine and on a single server; on Vercel, choose PostgreSQL.
+- [ ] `DATABASE_URL` points to your production database, not one on your own machine, and `DATABASE_URL_UNPOOLED`, where set, to the same database. SQLite is great on your own machine and on a single server; on Vercel, choose PostgreSQL.
 - [ ] Emails, invites and preview links can name your site: `NEXT_PUBLIC_APP_URL` is its public URL, or the address browsers use is listed in `NEXTLY_ALLOWED_ORIGINS` (on Vercel, the deployment's own addresses count already).
 - [ ] `NEXTLY_ALLOWED_ORIGINS` lists the origin browsers use whenever it differs from the address the self-hosted server listens on (behind a proxy, by IP or hostname, or in a container), and any additional CSRF origins (separate frontend domain, mobile bundle, etc.).
 - [ ] Storage adapter is configured for non-ephemeral filesystems (no local disk on serverless). On local disk, `.nextly/` is on a persistent volume and in your backups.

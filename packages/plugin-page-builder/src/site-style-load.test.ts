@@ -54,6 +54,34 @@ afterEach(() => {
   blocks.clear();
 });
 
+describe("a published page's site style, where the site's code locks a setting", () => {
+  it("uses the code's value over a stored one", async () => {
+    const stored: SiteStyleReader = {
+      findSingle: async () => ({
+        tokens: { tokens: [], prefix: "--acme-" },
+        breakpoints: {
+          viewport: [{ id: "tablet", label: "Tablet", maxWidth: 1000 }],
+          container: [],
+        },
+      }),
+    };
+    const code = {
+      viewport: [{ id: "tablet", label: "Tablet", maxWidth: 1024 }],
+      container: [],
+    };
+    const style = await loadSiteStyle({
+      nextly: stored,
+      blocks,
+      defaults: {
+        breakpoints: { value: code, locked: true },
+        tokens: { tokens: [], prefix: { value: "--brand-", locked: true } },
+      },
+    });
+    expect(style.breakpoints).toEqual(code);
+    expect(style.tokens?.prefix).toBe("--brand-");
+  });
+});
+
 describe("the site style a published page loads", () => {
   it("holds every look the core blocks supply, with no defaults stated", async () => {
     const style = await loadSiteStyle({ nextly: nothingStored, blocks });

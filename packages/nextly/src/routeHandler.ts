@@ -95,6 +95,7 @@ import { listJobsRoute } from "./api/jobs-list-route";
 import { runJobsRoute } from "./api/jobs-run-route";
 import { withLanguageCodeDeprecation } from "./api/language-code-deprecation";
 import { changeLanguages, getLanguages } from "./api/languages";
+import { getMyPreferences, patchMyPreferences } from "./api/me-preferences";
 import {
   getNoticeCount,
   getNoticeKinds,
@@ -131,6 +132,11 @@ import { handleScheduledWorkRequest } from "./api/scheduled-work";
 import { getSchemaJournal } from "./api/schema-journal";
 import { getTranslationQueue } from "./api/translation-queue";
 import { getTranslationWorklist } from "./api/translations";
+import {
+  emptyTrashRoute,
+  listTrashRoute,
+  restoreFromTrashRoute,
+} from "./api/trash/trash-routes";
 import {
   dismissUsageNotice,
   getUsageData,
@@ -290,6 +296,7 @@ import { consoleLogger } from "./shared/types";
 import {
   hexToCssColor,
   getForegroundForBackground,
+  getHoverForBackground,
   isValidHex,
 } from "./utils/color-utils";
 
@@ -495,6 +502,10 @@ export const DIRECT_DISPATCH_SERVICES: ReadonlySet<string> = new Set<string>([
   "scheduledWork",
   "activityLogRead",
   "rolesScreen",
+  // The signed-in person's own preferences (`/api/me/preferences`).
+  "mePreferences",
+  // Deleted entries; its handler authenticates, the service decides access.
+  "trash",
   // The Email hub's Activity reads (`/api/email-deliveries`).
   "email",
 ]);
@@ -1931,6 +1942,19 @@ async function serveServiceRequest(
     return handleActivityLogRequest(req, method ?? "", routeParams ?? {});
   }
 
+  // ==================== TRASH ====================
+  // Deleted entries. Matched by method name both ways, so a name the parser
+  // gets wrong fails rather than falling into the removal.
+  if (service === "trash") {
+    if (method === "listTrash") return listTrashRoute(req);
+    if (method === "restoreFromTrash") return restoreFromTrashRoute(req);
+    if (method === "emptyTrash") return emptyTrashRoute(req);
+    throw NextlyError.notFound({
+      message: `Unknown trash operation: ${method}`,
+      logContext: { service: "trash", method },
+    });
+  }
+
   // ==================== JOBS DIRECT DISPATCH ====================
   // Beside the webhook drain and for the same reason: the handler owns its own
   // authorization, and it must stay above the shared body read below.
@@ -2087,6 +2111,16 @@ async function serveServiceRequest(
     return method === "setClosedToSuperAdmin"
       ? setClosedToSuperAdmin(req)
       : getRolesScreen(req);
+  }
+
+  // ==================== MY PREFERENCES DIRECT DISPATCH ====================
+  // The handler signs the person in and refuses an API key itself, and the
+  // change reads its own bounded body, so it intercepts before `req.text()`
+  // and before the `/me` routes' gate, as the roles screen does.
+  if (service === "mePreferences") {
+    return method === "patchMyPreferences"
+      ? patchMyPreferences(req)
+      : getMyPreferences(req);
   }
 
   // ==================== AUTHENTICATION & AUTHORIZATION ====================
@@ -2502,6 +2536,7 @@ async function buildAdminMeta(
     if (colors.primary && isValidHex(colors.primary)) {
       resolved.primary = hexToCssColor(colors.primary);
       resolved.primaryForeground = getForegroundForBackground(colors.primary);
+      resolved.primaryHover = getHoverForBackground(colors.primary);
     }
     if (colors.accent && isValidHex(colors.accent)) {
       resolved.accent = hexToCssColor(colors.accent);

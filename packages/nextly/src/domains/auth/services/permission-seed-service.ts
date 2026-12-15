@@ -22,6 +22,7 @@ import type { Logger } from "../../../services/shared";
 import { isUniqueViolation } from "../../../shared/lib/unique-violation";
 import { isMissingTable } from "../../field-groups/migration/session";
 import { resolveRegistryTableName } from "../../field-groups/storage/resolve-storage-names";
+import { isTrashSeededRow, TRASH_ACTIONS } from "../../trash/trash-actions";
 
 import {
   builtInEntityPermissions,
@@ -809,7 +810,8 @@ export class PermissionSeedService extends BaseService {
   /**
    * Seed CRUD permissions for a single collection.
    *
-   * Creates 6 permissions: create, read, update, delete, publish, unpublish.
+   * Creates 8 permissions: create, read, update, delete, publish, unpublish,
+   * and the trash's restore and empty.
    *
    * Publishing is seeded for every collection, not only those with the
    * draft/published lifecycle enabled. A collection can gain `status: true`
@@ -908,6 +910,23 @@ export class PermissionSeedService extends BaseService {
     const held = new Set(
       stored.map(row => permissionKey(String(row.action), String(row.resource)))
     );
+    // A trash permission's name a row the trash did not make holds already
+    // (one made by hand through the permissions API, or by a review
+    // workflow's step before the trash existed): that row is not adopted, so
+    // it keeps its grants, and the trash refuses to act on that collection
+    // until it is renamed or deleted (`trash-service`).
+    const heldByAnother = new Set(
+      stored
+        .filter(
+          row =>
+            TRASH_ACTIONS.has(String(row.action).toLowerCase()) &&
+            !isTrashSeededRow({
+              owner: (row.owner ?? null) as string | null,
+              group: (row.permissionGroup ?? null) as string | null,
+            })
+        )
+        .map(row => permissionKey(String(row.action), String(row.resource)))
+    );
     const { workflowAttachedTo } = await import("../../workflows/registry");
     const declared: PermissionDeclaration[] = [];
     // Spelled and grouped by the helpers a migration snapshot records them by.
@@ -926,6 +945,14 @@ export class PermissionSeedService extends BaseService {
     };
     for (const entitySlug of slugs) {
       for (const permission of builtInEntityPermissions(kind, entitySlug)) {
+        if (
+          TRASH_ACTIONS.has(permission.action) &&
+          heldByAnother.has(permissionKey(permission.action, entitySlug))
+        ) {
+          result.total++;
+          result.skipped++;
+          continue;
+        }
         declare(permission);
       }
       const attached = workflowAttachedTo(kind, entitySlug);

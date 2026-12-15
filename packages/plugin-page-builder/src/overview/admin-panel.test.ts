@@ -1,7 +1,7 @@
 /**
  * Where the Page Builder sits in the admin, as the plugin declares it: its
  * own rail item after Forms, opening the overview, which is registered with
- * the permission its route asks; and its panel: the four libraries under
+ * the permission its route asks; and its panel: the three libraries under
  * Library, each counting the collection it opens, then "Bindings to fix"
  * under Checks with the report's attention badge.
  *
@@ -83,16 +83,57 @@ describe("the Page Builder's rail item", () => {
 });
 
 describe("the Page Builder's panel", () => {
-  it("declares Library, then Checks, then Design", () => {
+  it("declares Library, then Site, then Checks", () => {
     const panel = pageBuilder().contributes?.admin?.panel;
     expect(panel?.groups).toEqual([
       { id: "library", label: "Library" },
+      { id: "site", label: "Site" },
       { id: "checks", label: "Checks" },
-      { id: "design", label: "Design" },
     ]);
   });
 
-  it("lists the four libraries under Library, each counting the collection it opens", () => {
+  it("lists Components, Sections, Collection templates and Settings, then the checks", () => {
+    const menu = pageBuilder().contributes?.admin?.menu ?? [];
+    const panel = pageBuilder().contributes?.admin?.panel;
+    // As the panel draws them: by group, in the groups' order, then as listed.
+    const groupOrder = (panel?.groups ?? []).map(group => group.id);
+    const drawn = [...menu]
+      .sort(
+        (a, b) =>
+          groupOrder.indexOf(a.group ?? "") - groupOrder.indexOf(b.group ?? "")
+      )
+      .map(item => item.label);
+    // Fonts stays until fonts move into Settings; the rest is the menu's own
+    // order.
+    expect(drawn.filter(label => label !== "Fonts")).toEqual([
+      "Components",
+      "Sections",
+      "Collection templates",
+      "Settings",
+      "Connected fields to fix",
+    ]);
+  });
+
+  it("opens Settings, the plugin's settings page, for those who may manage the site", () => {
+    const plugin = pageBuilder();
+    const menu = plugin.contributes?.admin?.menu ?? [];
+    const pages = plugin.contributes?.admin?.pages ?? [];
+    expect(menu.find(item => item.label === "Settings")).toMatchObject({
+      group: "site",
+      to: `${PAGES_PREFIX}/settings`,
+      requiredPermission: "manage-page-builder-site",
+    });
+    expect(pages.find(page => page.path === "/settings")).toMatchObject({
+      component: "@nextlyhq/plugin-page-builder/admin#PageBuilderSettingsPage",
+      requiredPermission: "manage-page-builder-site",
+    });
+    // Where the plugins screen's "Settings" goes.
+    expect(plugin.admin).toMatchObject({
+      settingsPage: `${PAGES_PREFIX}/settings`,
+    });
+  });
+
+  it("lists the three libraries under Library, each counting the collection it opens", () => {
     const plugin = pageBuilder();
     const menu = plugin.contributes?.admin?.menu ?? [];
     const contributed = (plugin.contributes?.collections ?? []).map(
@@ -101,15 +142,13 @@ describe("the Page Builder's panel", () => {
     const libraries = menu.filter(item => item.group === "library");
 
     expect(libraries.map(item => item.label)).toEqual([
-      "Saved sections",
       "Components",
-      "Header & footer",
+      "Sections",
       "Collection templates",
     ]);
     expect(libraries.map(item => item.collection)).toEqual([
-      PATTERNS_SLUG,
       COMPONENTS_SLUG,
-      LAYOUTS_SLUG,
+      PATTERNS_SLUG,
       TEMPLATES_SLUG,
     ]);
     for (const item of libraries) {
@@ -121,6 +160,17 @@ describe("the Page Builder's panel", () => {
       expect(item.to).toBe(`/admin/collections/${item.collection}`);
       // Gated on reading the collection, through `collection`, as before.
       expect(item.requiredPermission, item.label).toBeUndefined();
+    }
+  });
+
+  it("keeps no Header & footer item: headers and footers are listed in Components", () => {
+    const menu = pageBuilder().contributes?.admin?.menu ?? [];
+    // Neither by name nor by what it opens: the retired sets' list has no
+    // way in from the menu, and nothing is called "Layouts".
+    for (const item of menu) {
+      expect(item.label).not.toMatch(/header|footer|layout/i);
+      expect(item.collection).not.toBe(LAYOUTS_SLUG);
+      expect(item.to).not.toContain(`/collections/${LAYOUTS_SLUG}`);
     }
   });
 
@@ -144,19 +194,12 @@ describe("the Page Builder's panel", () => {
     expect(menu.filter(item => item.group === undefined)).toEqual([]);
   });
 
-  it("lists Fonts last, under Design, for those who may change the site's design", () => {
+  it("lists Fonts after Settings, under Site, for those who may change the site's design", () => {
     const menu = pageBuilder().contributes?.admin?.menu ?? [];
-    // Appended: every item before it keeps its name and its place.
-    expect(menu.map(item => item.label)).toEqual([
-      "Saved sections",
-      "Components",
-      "Header & footer",
-      "Collection templates",
-      "Connected fields to fix",
-      "Fonts",
-    ]);
-    const fonts = menu.at(-1);
-    expect(fonts?.group).toBe("design");
+    const site = menu.filter(item => item.group === "site");
+    expect(site.map(item => item.label)).toEqual(["Settings", "Fonts"]);
+    const fonts = site.at(-1);
+    expect(fonts?.group).toBe("site");
     expect(fonts?.to).toBe(`${PAGES_PREFIX}/fonts`);
     // What changing Design asks, as every font route does.
     expect(fonts?.requiredPermission).toBe("update-site-style");

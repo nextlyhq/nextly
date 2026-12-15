@@ -1,16 +1,16 @@
 /**
  * The header and footer on the canvas, selected as a whole: from the canvas
  * or from Layers, the sidebar says what it is, where it comes from, how many
- * pages show it and how to change it; Delete removes nothing and says why;
+ * pages show it, and offers another one for this page; Delete removes nothing and says why;
  * its marks are drawn inside it, never over the page; the pointer crossing
  * its edge switches the outline once. On the Homepage, a Single, the site
  * default is drawn, and its card and Delete send a different header to the
- * list of headers & footers rather than Page settings.
+ * site's Settings, where the default is chosen, rather than Page settings.
  *
- * Seeded through the admin API: a header and a footer component, a
- * published set made the site's default, a page whose first and last blocks
- * start with text, and an empty page. The site's previous default is put
- * back afterwards.
+ * Seeded through the admin API: a header and a footer component, made the
+ * site's default header and footer, a page whose first and last blocks start
+ * with text, and an empty page. The site's previous default header and
+ * footer are put back afterwards.
  *
  * @module tests/builder-region-selection.spec
  */
@@ -33,6 +33,13 @@ import {
 import { gotoAdmin } from "./support/admin";
 import { signInAsLimitedUser, type LimitedUser } from "./support/limited-user";
 import { LOCK } from "./support/locks";
+import {
+  component as sitePart,
+  partComponent,
+  readSiteParts,
+  setSiteParts,
+  type SiteParts,
+} from "./support/site-parts";
 import { fileAccount, test } from "./support/test";
 
 // Each test opens the builder, whose first draw on a dev server is slow.
@@ -43,9 +50,7 @@ test.describe.configure({
 });
 
 const API = "/admin/api";
-const PLUGIN = `${API}/plugins/@nextlyhq/plugin-page-builder`;
 const STAMP = `${Date.now().toString(36)}${Math.round(Math.random() * 1e4)}`;
-const SET = `Regions ${STAMP}`;
 const HEADER_TEXT = `Ridgeline ${STAMP}`;
 const FOOTER_TEXT = `Survey Co ${STAMP}`;
 const FIRST = "first";
@@ -61,12 +66,12 @@ interface Seeded {
 let seeded: Seeded | undefined;
 
 /**
- * The site's default before this file made its own, put back after the last
- * test. Recorded before the switch, so a seed that fails after it still puts
- * it back: every spec after this one, the Homepage's among them, draws the
- * default it finds.
+ * The site's default header and footer before this file made its own, put
+ * back after the last test. Recorded before the switch, so a seed that fails
+ * after it still puts them back: every spec after this one, the Homepage's
+ * among them, draws the default it finds.
  */
-let previousDefault: string | undefined;
+let previousDefault: SiteParts | undefined;
 
 async function idOf(
   response: {
@@ -92,44 +97,23 @@ function paragraph(id: string, text: string) {
   return { id, type: "core/paragraph", version: 1, props: { text } };
 }
 
-async function component(
+function component(
   api: APIRequestContext,
   slug: string,
+  area: "header" | "footer",
   text: string
 ): Promise<string> {
-  return idOf(
-    await api.post(`${API}/collections/components/entries`, {
-      data: {
-        title: slug,
-        slug: `${slug}-${STAMP}`,
-        content: {
-          formatVersion: 1,
-          kind: "component",
-          // Two lines, as tall as a site's own header or footer is: room for
-          // the tag inside it.
-          nodes: [
-            heading("h", text),
-            paragraph("p", "Land and site surveys since 2004"),
-          ],
-        },
-        status: "published",
-      },
-    }),
-    `creating ${slug}`
-  );
-}
-
-async function makeDefault(page: Page, id: string): Promise<void> {
-  const csrf = (await (await page.request.get(`${API}/auth/csrf`)).json()) as {
-    token: string;
-  };
-  const made = await page.request.post(`${PLUGIN}/layouts/${id}/make-default`, {
-    headers: { "x-csrf-token": csrf.token, origin: new URL(page.url()).origin },
-    data: {},
+  return partComponent(api, {
+    title: slug,
+    slug: `${slug}-${STAMP}`,
+    area,
+    // Two lines, as tall as a site's own header or footer is: room for the
+    // tag inside it.
+    nodes: [
+      heading("h", text),
+      paragraph("p", "Land and site surveys since 2004"),
+    ],
   });
-  expect(made.ok(), `make-default: ${made.status()} ${await made.text()}`).toBe(
-    true
-  );
 }
 
 async function pageWith(
@@ -153,31 +137,25 @@ async function seed(page: Page): Promise<Seeded> {
   if (seeded !== undefined) return seeded;
   await gotoAdmin(page, "/");
   const api = page.request;
-  const choices = (await (
-    await api.get(`${PLUGIN}/layouts/choices`)
-  ).json()) as { meta: { defaultLayout: string | null } };
-  // A site always has a default, seeded on its first boot; without one to
-  // put back, the default made here would outlive this file.
-  const before = choices.meta.defaultLayout;
-  expect(before, "the site's default before this file's own").not.toBeNull();
-  const header = await component(api, "regions-header", HEADER_TEXT);
-  const footer = await component(api, "regions-footer", FOOTER_TEXT);
-  const set = await idOf(
-    await api.post(`${API}/collections/layouts/entries`, {
-      data: {
-        title: SET,
-        slug: `regions-${STAMP}`,
-        areas: [
-          { area: "header", component: header },
-          { area: "footer", component: footer },
-        ],
-        status: "published",
-      },
-    }),
-    "creating the set"
-  );
-  previousDefault ??= before ?? undefined;
-  await makeDefault(page, set);
+  // A site always has a default header and footer, seeded on its first
+  // boot; without them to put back, the ones made here would outlive this
+  // file.
+  const before = await readSiteParts(api);
+  expect(
+    before.header,
+    "the site's default header before this file's own"
+  ).not.toBeNull();
+  expect(
+    before.footer,
+    "the site's default footer before this file's own"
+  ).not.toBeNull();
+  const header = await component(api, "regions-header", "header", HEADER_TEXT);
+  const footer = await component(api, "regions-footer", "footer", FOOTER_TEXT);
+  previousDefault ??= before;
+  await setSiteParts(page, {
+    header: sitePart(header),
+    footer: sitePart(footer),
+  });
   // Its first and last blocks start with text, where a mark hanging past
   // the header or footer covered "Section title".
   const withText = await pageWith(api, "regions-page", [
@@ -202,7 +180,7 @@ test.afterAll(async ({ browser }) => {
   const page = await browser.newPage();
   try {
     await gotoAdmin(page, "/");
-    await makeDefault(page, previousDefault);
+    await setSiteParts(page, previousDefault);
   } finally {
     await page.close();
   }
@@ -229,9 +207,8 @@ function card(page: Page, name: "Site header" | "Site footer"): Locator {
 
 /** The words the card says of where it comes from, any count of pages. */
 function reachLine(area: "header" | "footer"): RegExp {
-  void area;
   return new RegExp(
-    `From the ${SET} header & footer\\. It shows on (at least )?\\d+ pages?, so changes here change all of them\\.`
+    `The site's default ${area}\\. It shows on (at least )?\\d+ pages?, so changes here change all of them\\.`
   );
 }
 
@@ -288,9 +265,10 @@ test("selects the header from the canvas, and the sidebar says where it comes fr
   await expect(
     shown.getByRole("button", { name: "Edit header" })
   ).toBeVisible();
-  await expect(shown).toContainText(
-    "To use a different header on this page, change it in Page settings."
-  );
+  // Beside Edit, the page's own choice of header, offered from the header.
+  await expect(
+    shown.getByRole("button", { name: "Use another header on this page" })
+  ).toBeVisible();
   // The heading's settings are gone.
   await expect(
     page.getByRole("complementary").getByRole("tab", { name: "Content" })
@@ -298,11 +276,6 @@ test("selects the header from the canvas, and the sidebar says where it comes fr
   // No block's toolbar: nothing of the page is selected to move,
   // duplicate, delete or wrap.
   await expect(page.getByRole("toolbar", { name: /block/i })).toHaveCount(0);
-
-  // Page settings, as a link, opens them.
-  await shown.getByRole("button", { name: "Page settings" }).click();
-  await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
-  await page.keyboard.press("Escape");
 
   // A block chosen again takes the sidebar back.
   await clickBlock(page, FIRST);
@@ -339,9 +312,9 @@ test("selects the header and the footer from their rows in Layers", async ({
   await expect(
     footer.getByRole("button", { name: "Edit footer" })
   ).toBeVisible();
-  await expect(footer).toContainText(
-    "To use a different footer on this page, change it in Page settings."
-  );
+  await expect(
+    footer.getByRole("button", { name: "Use another footer on this page" })
+  ).toBeVisible();
 });
 
 test("by keyboard: one Tab stop, Enter selects, Delete removes nothing and says why, Escape clears", async ({
@@ -388,7 +361,7 @@ test.describe("on the Homepage, a Single", () => {
   // The Homepage's edit lock is shared with every spec that opens it.
   test.describe.configure({ lock: [LOCK.homepage] });
 
-  test("draws the site default's header; its card and Delete send a different one to Headers & footers", async ({
+  test("draws the site default's header; its card and Delete send a different one to the site's Settings", async ({
     page,
   }) => {
     await seed(page);
@@ -404,19 +377,19 @@ test.describe("on the Homepage, a Single", () => {
     const shown = card(page, "Site header");
     await expect(shown).toContainText(reachLine("header"));
     await expect(shown).toContainText(
-      "This page always shows the site's default header. To change it, go to Headers & footers."
+      "This page always shows the site's default header. To change it, go to Settings."
     );
     await expect(shown).not.toContainText("Page settings");
 
     await page.keyboard.press("Delete");
     await expect(announcer(page)).toHaveText(
-      "The site header isn't part of this page. Change it in Headers & footers."
+      "The site header isn't part of this page. Change it in Settings."
     );
 
-    await shown.getByRole("button", { name: "Headers & footers" }).click();
-    await expect(
-      page.getByRole("list", { name: "Headers & footers" })
-    ).toBeVisible();
+    await shown.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect(page).toHaveURL(
+      /\/admin\/plugins\/nextlyhq-plugin-page-builder\/settings$/
+    );
   });
 });
 
@@ -537,8 +510,9 @@ test.describe("for an author who may not edit components", () => {
     await expect(
       shown.getByRole("button", { name: "Edit header" })
     ).toHaveCount(0);
+    // The page is theirs to change: another header for it is offered.
     await expect(
-      shown.getByRole("button", { name: "Page settings" })
+      shown.getByRole("button", { name: "Use another header on this page" })
     ).toBeVisible();
     await authorPage.close();
   });

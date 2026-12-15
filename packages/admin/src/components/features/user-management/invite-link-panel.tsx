@@ -11,7 +11,10 @@ import { UI } from "@admin/constants/ui";
 export interface InviteLinkPanelProps {
   /** The person the link was created for — for a friendly heading. */
   userName: string;
-  /** The copyable set-password link. */
+  /**
+   * The set-password link as the server returned it: a full link, or the
+   * path alone when the site has no address set.
+   */
   link: string;
   /** When the link stops working (ISO string from the API). */
   expiresAt: string;
@@ -19,6 +22,21 @@ export interface InviteLinkPanelProps {
   onCreateAnother: () => void;
   /** Finish — go back to the users list. */
   onDone: () => void;
+}
+
+/**
+ * The link to show and copy. A path-only link, which a site with no address
+ * set returns, is completed with the admin's own origin: the address the admin
+ * is open on, never one a request's `Host` could name. A full link is kept.
+ */
+function completeInviteLink(link: string): string {
+  if (!isPathOnly(link) || typeof window === "undefined") return link;
+  return `${window.location.origin}${link}`;
+}
+
+/** Whether `link` is a path on this site rather than a full link. */
+function isPathOnly(link: string): boolean {
+  return link.startsWith("/") && !link.startsWith("//");
 }
 
 /**
@@ -35,6 +53,10 @@ export function InviteLinkPanel({
   onDone,
 }: InviteLinkPanelProps): JSX.Element {
   const [copied, setCopied] = useState(false);
+  // The server sends a path alone when the site has no address set; the
+  // panel shows and copies it completed, and says which setting fixes it.
+  const addressMissing = isPathOnly(link);
+  const fullLink = completeInviteLink(link);
 
   const handleCopy = useCallback(() => {
     // Clipboard access can be unavailable (insecure context) or rejected
@@ -50,11 +72,11 @@ export function InviteLinkPanel({
       return;
     }
 
-    navigator.clipboard.writeText(link).then(() => {
+    navigator.clipboard.writeText(fullLink).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), UI.COPY_FEEDBACK_TIMEOUT_MS);
     }, notifyManualCopy);
-  }, [link]);
+  }, [fullLink]);
 
   // Format the expiry as a plain date; fall back to the raw value if the
   // string is not a parseable date.
@@ -84,6 +106,12 @@ export function InviteLinkPanel({
         <AlertDescription>
           This link is not emailed automatically — copy it now and send it to
           the person. It expires on {expiryLabel}.
+          {addressMissing ? (
+            <span className="mt-1 block">
+              Set NEXT_PUBLIC_APP_URL so invite links and emails carry your
+              site&apos;s address.
+            </span>
+          ) : null}
         </AlertDescription>
       </Alert>
 
@@ -91,7 +119,7 @@ export function InviteLinkPanel({
         <p className="text-sm font-medium">Set-password link</p>
         <div className="flex items-center gap-2">
           <code className="flex-1 overflow-x-auto rounded-sm border border-border bg-primary/5 px-3 py-2 font-mono text-sm break-all">
-            {link}
+            {fullLink}
           </code>
           <Button
             type="button"

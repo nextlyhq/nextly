@@ -5,8 +5,6 @@
  * Use these utilities to maintain consistency across the application.
  */
 
-import { z } from "zod";
-
 /**
  * UUID v4 Regular Expression
  *
@@ -57,19 +55,6 @@ export function validateUUID(id: string | null | undefined): string | null {
   const trimmedId = id.trim();
   return isValidUUID(trimmedId) ? trimmedId : null;
 }
-
-/**
- * Creates a slug validation schema
- * @returns A Zod schema for slug validation
- */
-export const createSlugSchema = (): z.ZodString => {
-  return z
-    .string()
-    .regex(
-      /^[a-z0-9_]+(?:[-_][a-z0-9_]+)*$/,
-      "Must be a valid slug (lowercase letters, numbers, underscores, and hyphens)"
-    );
-};
 
 export type PasswordStrength = {
   score: number;

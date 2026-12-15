@@ -28,6 +28,12 @@ vi.mock("./use-a-component", () => ({
   ),
 }));
 
+// Outside a page's form: the page's own choice is the page-layout tests'.
+vi.mock("../../page-layout", async importOriginal => ({
+  ...(await importOriginal<typeof import("../../page-layout")>()),
+  useMayOfferAnotherPart: () => false,
+}));
+
 import { RegionCard, regionRefusal, SelectedRegionCard } from "./region-card";
 
 afterEach(cleanup);
@@ -133,6 +139,50 @@ describe("the selected header's card", () => {
   });
 });
 
+describe("a header the page or the site chose on its own", () => {
+  it("says the page chose it, by its own name", () => {
+    const shown = card({
+      facts: { ...header, setId: "promo", setTitle: "Promo", from: "page" },
+    });
+    expect(shown.textContent).toContain(
+      "Promo, chosen for this page. It shows on 11 pages"
+    );
+  });
+
+  it("says it is the site's default header", () => {
+    const shown = card({
+      facts: {
+        ...header,
+        setTitle: "Main header",
+        from: "site",
+        isDefault: true,
+      },
+    });
+    expect(shown.textContent).toContain("The site's default header.");
+  });
+
+  it("puts the page's own choice beside Edit, in place of the Page settings line", () => {
+    const shown = card({
+      another: <button type="button">Use another header on this page</button>,
+    });
+    const actions = shown.querySelector(".nx-pb-region-card__actions");
+    expect(actions?.textContent).toContain("Edit header");
+    expect(actions?.textContent).toContain("Use another header on this page");
+    expect(shown.textContent).not.toContain("change it in Page settings");
+  });
+
+  it("offers no starter replacement where the part comes from no set", () => {
+    render(
+      <SelectedRegionCard
+        facts={{ ...header, starter: true, from: "site", setId: "h" }}
+        onEdit={vi.fn()}
+        onOpenSettings={vi.fn()}
+      />
+    );
+    expect(screen.queryByTestId("use-a-component")).toBeNull();
+  });
+});
+
 describe("the starter's card", () => {
   it("offers a way to replace it beside Edit header, and keeps the rest of the card", () => {
     const shown = card({
@@ -186,17 +236,19 @@ describe("the starter's card", () => {
 describe("the card on a Single, which always shows the site default", () => {
   const single: RegionCardFacts = { ...header, isDefault: true, single: true };
 
-  it("says the page always shows the default, and sends a different one to Headers & footers", () => {
+  it("says the page always shows the default, and sends a different one to the site's Settings", () => {
     const onOpenSettings = vi.fn();
-    const onShowSets = vi.fn();
-    const shown = card({ facts: single, onOpenSettings, onShowSets });
+    const onShowSiteSettings = vi.fn();
+    const shown = card({ facts: single, onOpenSettings, onShowSiteSettings });
     expect(shown.textContent).toContain(
-      "This page always shows the site's default header. To change it, go to Headers & footers."
+      "This page always shows the site's default header. To change it, go to Settings."
     );
-    // Its settings hold no header & footer choice, so none is offered.
+    // Its settings hold no header choice, so none is offered, and no list
+    // of headers and footers is named.
     expect(shown.textContent).not.toContain("Page settings");
-    fireEvent.click(screen.getByRole("button", { name: "Headers & footers" }));
-    expect(onShowSets).toHaveBeenCalledTimes(1);
+    expect(shown.textContent).not.toContain("Headers & footers");
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(onShowSiteSettings).toHaveBeenCalledTimes(1);
     expect(onOpenSettings).not.toHaveBeenCalled();
   });
 
@@ -207,22 +259,20 @@ describe("the card on a Single, which always shows the site default", () => {
         pages={{ count: 1, complete: true }}
         onEdit={vi.fn()}
         onOpenSettings={vi.fn()}
-        onShowSets={vi.fn()}
+        onShowSiteSettings={vi.fn()}
       />
     );
     const shown = screen.getByRole("region", { name: "Site footer" });
     expect(shown.textContent).toContain(
-      "This page always shows the site's default footer. To change it, go to Headers & footers."
+      "This page always shows the site's default footer. To change it, go to Settings."
     );
     expect(screen.getByRole("button", { name: "Edit footer" })).toBeTruthy();
   });
 
-  it("names Headers & footers without a link where nothing opens them", () => {
+  it("names Settings without a link where nothing opens it", () => {
     const shown = card({ facts: single });
-    expect(shown.textContent).toContain("go to Headers & footers.");
-    expect(
-      screen.queryByRole("button", { name: "Headers & footers" })
-    ).toBeNull();
+    expect(shown.textContent).toContain("go to Settings.");
+    expect(screen.queryByRole("button", { name: "Settings" })).toBeNull();
   });
 });
 
@@ -236,12 +286,12 @@ describe("Delete on a selected header or footer", () => {
     );
   });
 
-  it("sends a Single's author to Headers & footers, where its header is chosen", () => {
+  it("sends a Single's author to Settings, where the site's header is chosen", () => {
     expect(regionRefusal("header", { single: true })).toBe(
-      "The site header isn't part of this page. Change it in Headers & footers."
+      "The site header isn't part of this page. Change it in Settings."
     );
     expect(regionRefusal("footer", { single: true })).toBe(
-      "The site footer isn't part of this page. Change it in Headers & footers."
+      "The site footer isn't part of this page. Change it in Settings."
     );
   });
 });

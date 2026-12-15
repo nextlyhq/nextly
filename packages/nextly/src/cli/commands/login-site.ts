@@ -82,12 +82,20 @@ export function siteMessage(answer: SiteAnswer): string | null {
  * nothing the site sends can rewrite what the person reads.
  */
 export function terminalText(text: string): string {
+  return withoutControls(text).trim();
+}
+
+/**
+ * `text` with every control character a space, its spacing otherwise kept:
+ * for a line whose indent is part of what it shows.
+ */
+export function withoutControls(text: string): string {
   let safe = "";
   for (const character of text) {
     const code = character.codePointAt(0) ?? 0;
     safe += code < 0x20 || (code >= 0x7f && code < 0xa0) ? " " : character;
   }
-  return safe.trim();
+  return safe;
 }
 
 /**

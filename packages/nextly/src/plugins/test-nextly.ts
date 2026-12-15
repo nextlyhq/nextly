@@ -468,6 +468,28 @@ interface ProvisionedDatabase {
 }
 
 /**
+ * The variables besides `DATABASE_URL` that name a database (`shared/lib/database-url`): the
+ * direct URL paired with it, and `POSTGRES_URL` and its own direct URL.
+ */
+const OTHER_DATABASE_URLS = [
+  "DATABASE_URL_UNPOOLED",
+  "POSTGRES_URL",
+  "POSTGRES_URL_NON_POOLING",
+] as const;
+
+/**
+ * Removes the other variables naming a database for an instance's life, after `snapshotEnv`
+ * recorded them: a direct URL left in the environment (from `vercel env pull`, say) is paired
+ * with the `DATABASE_URL` a boot sets, so work that connects directly would reach the developer's
+ * database rather than the test's.
+ */
+function withoutOtherDatabaseUrls(): void {
+  for (const name of OTHER_DATABASE_URLS) {
+    Reflect.deleteProperty(process.env, name);
+  }
+}
+
+/**
  * Capture the environment variables a boot is about to change, and return the
  * function that puts them back.
  *
@@ -482,6 +504,9 @@ function snapshotEnv(): () => void {
   const previousDialect = process.env.DB_DIALECT;
   const previousSecret = process.env.NEXTLY_SECRET;
   const previousEnvironment = process.env.NEXTLY_ENV;
+  const previousOtherUrls = OTHER_DATABASE_URLS.map(
+    name => [name, process.env[name]] as const
+  );
   // One-shot. `destroy()` may be called more than once, and a repeat must not
   // reapply a snapshot that has already been honoured — by then the values it
   // holds are stale, and whatever set the environment since (the next test's
@@ -499,6 +524,10 @@ function snapshotEnv(): () => void {
     else process.env.NEXTLY_SECRET = previousSecret;
     if (previousEnvironment === undefined) delete process.env.NEXTLY_ENV;
     else process.env.NEXTLY_ENV = previousEnvironment;
+    for (const [name, value] of previousOtherUrls) {
+      if (value === undefined) Reflect.deleteProperty(process.env, name);
+      else Object.assign(process.env, { [name]: value });
+    }
     _resetEnvCache();
   };
 }
@@ -678,6 +707,7 @@ async function provisionDatabase(
   let server: TestAdapter | undefined;
   let databaseExists = false;
   try {
+    withoutOtherDatabaseUrls();
     process.env.DATABASE_URL = serverUrl;
     process.env.DB_DIALECT = dialect;
     giveTestSecret();
@@ -948,6 +978,7 @@ async function defaultSqliteAdapter(
   // (env.DATABASE_URL access) passes without a configured database — SQLite
   // needs no DATABASE_URL, and production-only checks are skipped under test.
   process.env.DB_DIALECT = "sqlite";
+  withoutOtherDatabaseUrls();
   giveTestSecret();
   giveTestEnvironment();
   // Same reason as the provisioned path: a previous boot on another dialect

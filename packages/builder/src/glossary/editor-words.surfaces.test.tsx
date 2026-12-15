@@ -86,7 +86,7 @@ describe("the editor's surfaces read the catalogue", () => {
 
     expect(screen.getByRole("heading", { name: "«add»" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "«blocks»" })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "«sections»" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /^«sections»/ })).toBeTruthy();
     expect(screen.getByRole("tree", { name: "«layers»" })).toBeTruthy();
   });
 
@@ -110,10 +110,10 @@ describe("the editor's surfaces read the catalogue", () => {
       screen
         .getByRole("combobox", { name: "Insert a block" })
         .getAttribute("placeholder")
-    ).toBe("Search «blocks» and «components»");
+    ).toBe("Search «blocks»");
     expect(screen.getByText("More «blocks»")).toBeTruthy();
 
-    fireEvent.mouseDown(screen.getByRole("tab", { name: "«sections»" }), {
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /^«sections»/ }), {
       button: 0,
     });
     expect(
