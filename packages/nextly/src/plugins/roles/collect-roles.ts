@@ -24,8 +24,8 @@ export interface CollectedRole {
   owner: string;
   /** The preset a role kept in step is based on (`plugins/roles/kept-roles`). */
   basedOn?: PresetRoleSlug;
-  /** What such a role leaves out of its preset; empty for any other. */
-  without: PluginRoleExclusion[];
+  /** What such a role leaves out of its preset; none when absent. */
+  without?: PluginRoleExclusion[];
 }
 
 /**

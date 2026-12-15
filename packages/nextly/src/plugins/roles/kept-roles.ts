@@ -134,7 +134,7 @@ async function keepOne(
   }
   const permissionIds = derivedPermissionIds(
     await container.rolePermissions.listRolePermissions(preset.id),
-    role,
+    { without: role.without ?? [], permissionSlugs: role.permissionSlugs },
     stored
   );
 
