@@ -137,9 +137,17 @@ export interface AINamespace {
   status(args?: AIStatusArgs): Promise<AIStatus>;
   /** Every registered task, and whether the caller may run it. */
   tasks(args?: AIStatusArgs): Promise<AITaskStatus[]>;
-  /** Run a task, returning its checked output and what it used. */
+  /**
+   * Run a task, returning its checked output and what it used. `startedBy`
+   * and `jobId` say how it started, as attribution only, never authority:
+   * core keeps a claim only where it can stand behind it, and decides no
+   * permission, budget or limit on either.
+   */
   run(args: Omit<AIRunArgs, "agent"> & AICallerArgs): Promise<AIRunOutput>;
-  /** Run a task, returning its text as it comes. */
+  /**
+   * Run a task, returning its text as it comes. `startedBy` and `jobId` are
+   * attribution only, as for {@link AINamespace.run}.
+   */
   stream(
     args: Omit<AIRunArgs, "agent"> & AICallerArgs
   ): Promise<AsyncIterable<string>>;
@@ -264,6 +272,10 @@ export function createAINamespace(ctx: NextlyContext): AINamespace {
         input: args.input,
         target: args.target ?? null,
         agent: args.agent ?? null,
+        // Claims only, passed on as given: the service checks them and
+        // derives what the run records, as attribution and never authority.
+        startedBy: args.startedBy,
+        jobId: args.jobId,
       }),
     stream: async args =>
       aiService().stream(await modelCallerOf(args), {
@@ -271,6 +283,10 @@ export function createAINamespace(ctx: NextlyContext): AINamespace {
         input: args.input,
         target: args.target ?? null,
         agent: args.agent ?? null,
+        // Claims only, passed on as given: the service checks them and
+        // derives what the run records, as attribution and never authority.
+        startedBy: args.startedBy,
+        jobId: args.jobId,
       }),
     embed: async args =>
       aiService().embed(await modelCallerOf(args), {

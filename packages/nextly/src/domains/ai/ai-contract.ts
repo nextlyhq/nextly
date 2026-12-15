@@ -141,6 +141,27 @@ export interface AIAgent {
   name?: string | null;
 }
 
+/**
+ * @experimental How a run started, as its usage is recorded: from the admin,
+ * the command line, an agent, a bulk job, or any other call through the API.
+ * Here, in a leaf a browser bundle may import, so a client names them with
+ * core's own spelling.
+ *
+ * Attribution only, never authority: core decides no permission, budget,
+ * limit or anything else on it. It says where a run came from in records and
+ * reports, and nothing more.
+ */
+export const AI_RUN_STARTED_BY = [
+  "admin",
+  "cli",
+  "agent",
+  "bulk",
+  "api",
+] as const;
+
+/** @experimental One of {@link AI_RUN_STARTED_BY}. */
+export type AIRunStartedBy = (typeof AI_RUN_STARTED_BY)[number];
+
 /** @experimental What the provider says about its own setup. */
 export interface AIProviderStatus {
   /** For each role, whether the owner has mapped it to a model. */
@@ -327,6 +348,26 @@ export interface AIProviderRunRequest {
   /** The person the run acts for, or null for trusted server code. */
   personId: string | null;
   agent: AIAgent | null;
+  /**
+   * @experimental How the run started, as core derived it: always set. A
+   * caller's claim is kept only where core can stand behind it; an agent's
+   * run is always `"agent"`, a claim from an API key is never `"admin"`,
+   * `"agent"` or `"cli"`, and anything core can't verify is `"api"`.
+   *
+   * Attribution only, never authority: core decides no permission, budget,
+   * limit or anything else on it, and it is no ground for one. It is for
+   * records and reports.
+   */
+  startedBy: AIRunStartedBy;
+  /**
+   * @experimental The bulk job the run belongs to, by its id: set only where
+   * {@link startedBy} is `"bulk"`, null otherwise. At most 64 letters, digits,
+   * underscores or hyphens, so no free text reaches a report.
+   *
+   * Attribution only, never authority, as {@link startedBy} is: core decides
+   * nothing on it.
+   */
+  jobId: string | null;
   /**
    * @experimental The declaration of the task this run is for. Here, on the
    * run, rather than on {@link AITaskRef}: a ref is also what the task list
