@@ -16,7 +16,12 @@ function reads(over: Partial<TemplatesPanelReads> = {}): TemplatesPanelReads {
     templatesCollection: "templates",
     declaredAddresses: new Map(),
     collections: vi.fn(async () => [
-      { slug: "posts", label: "Blog posts", mayHaveTemplate: true, siteType: true },
+      {
+        slug: "posts",
+        label: "Blog posts",
+        mayHaveTemplate: true,
+        siteType: true,
+      },
     ]),
     templates: vi.fn(async () => [
       {

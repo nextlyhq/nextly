@@ -36,5 +36,4 @@ describe("the Page Builder's breadcrumb", () => {
       { label: "Fonts" },
     ]);
   });
-
 });

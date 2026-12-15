@@ -13,8 +13,9 @@ import type { FieldConfig } from "nextly/config";
 import type { ReactNode } from "react";
 
 import { Check, File, Image, X } from "@admin/components/icons";
-import { formatDateTime } from "@admin/lib/dates/format";
+import { formatDateOnly, formatDateTime } from "@admin/lib/dates/format";
 import { adminMediaSrc } from "@admin/lib/media-utils";
+import { cn } from "@admin/lib/utils";
 
 import { relatedEntryLabel } from "../entry-title";
 
@@ -139,22 +140,35 @@ function getRelationshipLabel(value: unknown): string {
 // ============================================================================
 
 /**
- * Renders truncated text with a title tooltip.
+ * The field types a list draws as one line of text (`TextCell`). The one
+ * answer to "is this cell text": the cell below draws by it, and the list
+ * caps a title or address column only where it holds.
  */
-function TextCell({
-  value,
-  maxLength = 80,
-}: {
-  value: string;
-  maxLength?: number;
-}) {
-  const text = String(value);
-  const needsTruncation = text.length > maxLength;
-  const displayText = needsTruncation ? `${text.slice(0, maxLength)}...` : text;
+const TEXT_CELL_FIELD_TYPES: ReadonlySet<string> = new Set([
+  "text",
+  "textarea",
+  "email",
+  "password",
+]);
 
+/** Whether a list draws a field of `fieldType` as one line of text. */
+export function drawsAsText(fieldType: string): boolean {
+  return TEXT_CELL_FIELD_TYPES.has(fieldType);
+}
+
+/**
+ * A text value, drawn whole and cut by the browser with "…" at about 80
+ * characters, or sooner where its column is capped. The whole of it is
+ * always in the tooltip: how many characters fit depends on how wide they
+ * are, so a count can't tell where the browser will cut. Drawn whole, so a
+ * capped column around it (the title) reads the whole text for its own
+ * tooltip.
+ */
+function TextCell({ value }: { value: string }) {
+  const text = String(value);
   return (
-    <span title={needsTruncation ? text : undefined} className="block truncate">
-      {displayText}
+    <span title={text} className="block max-w-[80ch] truncate">
+      {text}
     </span>
   );
 }
@@ -162,6 +176,34 @@ function TextCell({
 /**
  * Renders a formatted date.
  */
+/**
+ * A moment as a list draws it: `text`, the date and time as the admin
+ * formats them, kept whole on one line where the column has room, and
+ * broken between `date`, its date part, and the time where it hasn't. Each
+ * part is kept whole, and the words are the same either way. A `text` that
+ * does not start with `date` (a format that puts the time first) is kept
+ * whole on one line, as before.
+ */
+export function DateTimeText({
+  text,
+  date,
+  className,
+}: {
+  text: string;
+  date: string;
+  className?: string;
+}) {
+  if (!text.startsWith(`${date} `)) {
+    return <span className={cn(className, "whitespace-nowrap")}>{text}</span>;
+  }
+  return (
+    <span className={className}>
+      <span className="whitespace-nowrap">{date}</span>{" "}
+      <span className="whitespace-nowrap">{text.slice(date.length + 1)}</span>
+    </span>
+  );
+}
+
 function DateCell({ value }: { value: string }) {
   try {
     const date = new Date(value);
@@ -170,7 +212,11 @@ function DateCell({ value }: { value: string }) {
     }
 
     return (
-      <span className="text-sm whitespace-nowrap">{formatDateTime(value)}</span>
+      <DateTimeText
+        className="text-sm"
+        text={formatDateTime(value)}
+        date={formatDateOnly(value)}
+      />
     );
   } catch {
     return <span className="text-muted-foreground">{String(value)}</span>;
@@ -451,16 +497,12 @@ export function EntryTableCell({
 
   // Cast to string to allow legacy "string" type which isn't in the FieldConfig union
   const fieldType = field.type as string;
+  // Text-based fields, by the one list of them.
+  if (drawsAsText(fieldType)) {
+    // eslint-disable-next-line @typescript-eslint/no-base-to-string
+    return renderContent(<TextCell value={String(value)} />);
+  }
   switch (fieldType) {
-    // Text-based fields
-    case "text":
-    case "textarea":
-    case "email":
-    case "password": {
-      // eslint-disable-next-line @typescript-eslint/no-base-to-string
-      return renderContent(<TextCell value={String(value)} />);
-    }
-
     case "code": {
       // Monospace for technical fields
       // eslint-disable-next-line @typescript-eslint/no-base-to-string
