@@ -12,7 +12,7 @@
  */
 import { apiErrorMessage, writePluginRoute } from "@nextlyhq/plugin-sdk/admin";
 import { useCan } from "@nextlyhq/plugin-sdk/client";
-import { useCallback, useMemo } from "react";
+import { useCallback, useContext, useMemo } from "react";
 
 import { PAGE_BUILDER_PLUGIN_NAME } from "../../../library-contract";
 import type { SiteStyleData } from "../../../site-style";
@@ -26,11 +26,15 @@ import {
   NO_DESIGN_CHANGES,
   type DesignChange,
   type DesignChangeLine,
+  type DesignChangeMark,
   type DesignChangesDiscardRequest,
   type DesignChangesPublishRequest,
   type EditorSiteStyle,
 } from "../../../site-style-drafts";
-import { useHeldSiteStyle } from "../../site-style-client";
+import {
+  SiteStyleHistoryContext,
+  useHeldSiteStyle,
+} from "../../site-style-client";
 import { useStoredSiteStyle } from "../../site-style-read";
 
 /** One waiting change as the list shows it. */
@@ -96,6 +100,15 @@ export interface DesignChanges {
   readonly discard: (items: readonly DesignChangeItem[]) => Promise<void>;
 }
 
+/** The changes as a publish or a discard names them: by the marks listed. */
+function marksOf(items: readonly DesignChangeItem[]): DesignChangeMark[] {
+  return items.map(({ change }) => ({
+    key: change.key,
+    at: change.at,
+    ...(change.by === undefined ? {} : { by: change.by }),
+  }));
+}
+
 /** An error carrying words fit to show an author. */
 function shownError(error: unknown, fallback: string): Error {
   return new Error(apiErrorMessage(error, fallback));
@@ -110,6 +123,7 @@ export function useDesignChanges(
 ): DesignChanges {
   const { data, refetch, readFresh } = useStoredSiteStyle();
   const held = useHeldSiteStyle();
+  const history = useContext(SiteStyleHistoryContext);
   const mayChange = useCan("update-site-style");
   const items = useMemo(
     () => designChangeItems(data, defaults),
@@ -121,13 +135,7 @@ export function useDesignChanges(
   }, [held, readFresh, defaults]);
   const publish = useCallback(
     async (chosen: readonly DesignChangeItem[]) => {
-      const body: DesignChangesPublishRequest = {
-        changes: chosen.map(({ change }) => ({
-          key: change.key,
-          before: change.before,
-          after: change.after,
-        })),
-      };
+      const body: DesignChangesPublishRequest = { changes: marksOf(chosen) };
       try {
         await writePluginRoute({
           plugin: PAGE_BUILDER_PLUGIN_NAME,
@@ -145,12 +153,7 @@ export function useDesignChanges(
   );
   const discard = useCallback(
     async (chosen: readonly DesignChangeItem[]) => {
-      const body: DesignChangesDiscardRequest = {
-        changes: chosen.map(({ change }) => ({
-          key: change.key,
-          after: change.after,
-        })),
-      };
+      const body: DesignChangesDiscardRequest = { changes: marksOf(chosen) };
       try {
         await writePluginRoute({
           plugin: PAGE_BUILDER_PLUGIN_NAME,
@@ -161,9 +164,12 @@ export function useDesignChanges(
         throw shownError(error, "The design changes couldn't be discarded.");
       } finally {
         await refetch();
+        // The studios hold their own copy of what they edit: once the read
+        // holds the values put back, they remount on it, as after an undo.
+        history?.rewritten?.();
       }
     },
-    [refetch]
+    [refetch, history]
   );
   return { items, mayChange, settle, publish, discard };
 }

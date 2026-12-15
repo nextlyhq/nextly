@@ -635,7 +635,7 @@ function variableRemovalGuard(
  * code's rows included, as the write leaves them, naming each row, as the
  * remove route does.
  */
-function refuseDroppedSiteTextUses(
+export function refuseDroppedSiteTextUses(
   dropped: readonly NamedVariable[],
   merged: SiteTokenSet
 ): void {

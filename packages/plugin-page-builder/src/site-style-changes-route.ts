@@ -10,9 +10,10 @@
  *
  * ## What the author was shown is what is published
  *
- * A publish names each change as the author's list showed it: the value the
- * live site used and the value waiting. Each is judged against the Single as
- * it is now, value by value. Where someone has since published that value
+ * A publish names each change by the mark the author's list showed: its
+ * value's key, and when and by whom it was last changed, which every change
+ * of a waiting value moves. Each is judged against the Single as it is now,
+ * value by value, and the request stays small whatever the values hold. Where someone has since published that value
  * differently, or changed the waiting value, the publish is refused, naming
  * the value and who changed it, rather than putting live something the author
  * never saw or overwriting what someone else put live. A change that went
@@ -22,8 +23,7 @@
  * A change made after the list was opened, of a value it does not name, is
  * left waiting: it was not shown.
  *
- * A discard names each change with the waiting value it was shown, and is
- * refused the same way where someone has changed that value since. Both
+ * A discard names each change by its mark too, and is refused the same way where someone has changed that value since. Both
  * record who settled each value, which a later refusal names.
  *
  * @module site-style-changes-route
@@ -50,6 +50,7 @@ import {
   designChangeConflicts,
   designValueName,
   designValues,
+  type DesignChangeMark,
   type DesignChangesDiscardRequest,
   type DesignChangesPublishRequest,
   discardedChanges,
@@ -62,37 +63,44 @@ import {
 } from "./site-style-drafts";
 import {
   DESIGN_CHANGES_WRITE_CONTEXT,
+  droppedVariables,
   readStoredSiteStyleVersioned,
+  refuseDroppedSiteTextUses,
   SITE_STYLE_SLUG,
+  siteTokensOverCode,
+  suppliedVariableIds,
   undefinedSharedStyleVariables,
   undefinedSharedStyleVariablesRefusal,
 } from "./site-style-storage";
 import { retryOnStale } from "./stale-retry";
 import { sameStoredValue } from "./stored-json";
 
-/** One side of a listed change, as the list showed it. */
-const ValueSide = z.strictObject({
-  had: z.boolean(),
-  value: z.unknown().optional(),
+/** One listed change, by the mark the list showed (`DesignChangeMark`). */
+const Mark = z.strictObject({
+  key: z.string().min(3).max(300),
+  at: z.string().min(1).max(64),
+  by: z.string().min(1).max(128).optional(),
 });
 
-const ValueKey = z.string().min(3).max(300);
-
-const PublishBody = z.strictObject({
-  changes: z
-    .array(
-      z.strictObject({ key: ValueKey, before: ValueSide, after: ValueSide })
-    )
-    .min(1)
-    .max(DESIGN_CHANGES_MAX),
+/** A publish or a discard: the changes the author's list showed. */
+const ListedBody = z.strictObject({
+  changes: z.array(Mark).min(1).max(DESIGN_CHANGES_MAX),
 });
 
-const DiscardBody = z.strictObject({
-  changes: z
-    .array(z.strictObject({ key: ValueKey, after: ValueSide }))
-    .min(1)
-    .max(DESIGN_CHANGES_MAX),
-});
+/** The changes a request names, or the refusal of one that names none. */
+async function listedOf(req: Request): Promise<DesignChangeMark[]> {
+  const parsed = ListedBody.safeParse(await jsonBody(req));
+  if (!parsed.success) {
+    throw invalidRequest(
+      `Name between 1 and ${DESIGN_CHANGES_MAX} design changes, each by its key and when it was changed.`
+    );
+  }
+  return parsed.data.changes.map(change => ({
+    key: change.key,
+    at: change.at,
+    ...(change.by === undefined ? {} : { by: change.by }),
+  }));
+}
 
 /** The Single as one read gave it: its design sections, what waits, its version. */
 export interface DesignChangesRead {
@@ -173,26 +181,48 @@ async function changedSinceRefusal(
   });
 }
 
+/**
+ * Refuse a publish that would leave the live design naming what it no longer
+ * defines: a shared style naming a variable the publish takes away (or one
+ * published without the variable it names, still waiting), or a Default text
+ * row naming a variable it removes. Judged between the two live designs, so
+ * only what this publish leaves unresolved is refused, never what was
+ * unresolved before it.
+ */
+function refuseNewlyUnresolved(
+  defaults: SiteStyleData | undefined,
+  liveNow: DesignSections,
+  liveNext: DesignSections
+): void {
+  const unresolved = (live: DesignSections) =>
+    undefinedSharedStyleVariables(defaults, {
+      classes: live.classes,
+      held: [],
+      tokens: live.tokens,
+    });
+  const before = new Set(unresolved(liveNow));
+  const added = unresolved(liveNext).filter(id => !before.has(id));
+  if (added.length > 0) throw undefinedSharedStyleVariablesRefusal(added);
+  refuseDroppedSiteTextUses(
+    droppedVariables(
+      liveNow.tokens,
+      liveNext.tokens,
+      suppliedVariableIds(defaults)
+    ),
+    siteTokensOverCode(defaults, liveNext.tokens)
+  );
+}
+
 /** Publish the listed changes, judged value by value against the Single now. */
 export async function publishDesignChanges(
   req: Request,
   setup: DesignChangesSetup
 ): Promise<Response> {
-  const parsed = PublishBody.safeParse(await jsonBody(req));
-  if (!parsed.success) {
-    throw invalidRequest(
-      `Name between 1 and ${DESIGN_CHANGES_MAX} design changes, each with its key, before and after.`
-    );
-  }
-  const listed = (parsed.data satisfies DesignChangesPublishRequest).changes;
+  const listed: DesignChangesPublishRequest["changes"] = await listedOf(req);
   return retryOnStale(
     () => setup.store.read(),
     async read => {
-      const conflicts = designChangeConflicts(
-        read.sections,
-        read.changes,
-        listed
-      );
+      const conflicts = designChangeConflicts(read.changes, listed);
       if (conflicts.length > 0) {
         throw await changedSinceRefusal(
           conflicts,
@@ -214,17 +244,12 @@ export async function publishDesignChanges(
         ...(setup.by === undefined ? {} : { by: setup.by }),
         at: (setup.now ?? (() => new Date()))().toISOString(),
       });
-      // The design as it would go live must still resolve: a shared style
-      // published without a variable it names, still waiting, would style
-      // every page wearing it with nothing.
-      const liveNow = publishedSections(read.sections, read.changes);
-      const liveNext = publishedSections(read.sections, next);
-      const added = undefinedSharedStyleVariables(setup.defaults, {
-        classes: liveNext.classes,
-        held: liveNow.classes,
-        tokens: liveNext.tokens,
-      });
-      if (added.length > 0) throw undefinedSharedStyleVariablesRefusal(added);
+      // The design as it would go live must still resolve.
+      refuseNewlyUnresolved(
+        setup.defaults,
+        publishedSections(read.sections, read.changes),
+        publishedSections(read.sections, next)
+      );
       await setup.store.write({ [DESIGN_CHANGES_FIELD]: next }, read);
       return respondMutation(
         keys.length === 1
@@ -241,17 +266,15 @@ export async function discardDesignChanges(
   req: Request,
   setup: DesignChangesSetup
 ): Promise<Response> {
-  const parsed = DiscardBody.safeParse(await jsonBody(req));
-  if (!parsed.success) {
-    throw invalidRequest(
-      `Name between 1 and ${DESIGN_CHANGES_MAX} design changes, each with its key and after.`
-    );
-  }
-  const listed = (parsed.data satisfies DesignChangesDiscardRequest).changes;
+  const listed: DesignChangesDiscardRequest["changes"] = await listedOf(req);
   return retryOnStale(
     () => setup.store.read(),
     async read => {
-      const conflicts = discardConflicts(read, listed);
+      const conflicts = designChangeConflicts(
+        read.changes,
+        listed,
+        "discarded"
+      );
       if (conflicts.length > 0) {
         throw await changedSinceRefusal(
           conflicts,
@@ -295,31 +318,6 @@ export async function discardDesignChanges(
       );
     }
   );
-}
-
-/**
- * The listed changes still waiting whose value someone changed since the
- * list was shown, each naming who did.
- */
-function discardConflicts(
-  read: DesignChangesRead,
-  listed: DesignChangesDiscardRequest["changes"]
-): DesignChangeConflict[] {
-  const now = designValues(read.sections);
-  return listed.flatMap(change => {
-    const waiting = read.changes.pending[change.key];
-    if (waiting === undefined) return [];
-    const current = now.has(change.key)
-      ? { had: true, value: now.get(change.key) }
-      : { had: false };
-    if (sameDesignSide(current, change.after)) return [];
-    return [
-      {
-        key: change.key,
-        ...(waiting.by === undefined ? {} : { by: waiting.by }),
-      },
-    ];
-  });
 }
 
 /**
@@ -431,12 +429,4 @@ export function designChangesRoutes(setup: {
         discardDesignChanges(req, await setupFor(ctx)),
     },
   ];
-}
-
-/** Whether two sides of one value say the same. */
-function sameDesignSide(
-  a: { readonly had: boolean; readonly value?: unknown },
-  b: { readonly had: boolean; readonly value?: unknown }
-): boolean {
-  return a.had === b.had && (!a.had || sameStoredValue(a.value, b.value));
 }

@@ -83,6 +83,21 @@ export interface PendingDesignChange {
 export interface SettledDesignValue {
   readonly by?: string;
   readonly at: string;
+  /** Whether it was published or discarded. */
+  readonly outcome: "published" | "discarded";
+  /** The waiting change it settled, as a list showed it ({@link DesignChangeMark}). */
+  readonly change: DesignChangeMark;
+}
+
+/**
+ * One waiting change as a list showed it: its value's key, and when and by
+ * whom it was last changed. Every change of a waiting value moves `at`, so a
+ * mark names exactly the draft an author was shown, whatever its size.
+ */
+export interface DesignChangeMark {
+  readonly key: string;
+  readonly at: string;
+  readonly by?: string;
 }
 
 /**
@@ -412,10 +427,25 @@ function pendingChangeOf(
 function settledValueOf(
   entry: Record<string, unknown>
 ): SettledDesignValue | undefined {
-  if (typeof entry.at !== "string") return undefined;
+  const change = entry.change;
+  if (
+    typeof entry.at !== "string" ||
+    (entry.outcome !== "published" && entry.outcome !== "discarded") ||
+    !isPlainRecord(change) ||
+    typeof change.key !== "string" ||
+    typeof change.at !== "string"
+  ) {
+    return undefined;
+  }
   return {
     ...(typeof entry.by === "string" ? { by: entry.by } : {}),
     at: entry.at,
+    outcome: entry.outcome,
+    change: {
+      key: change.key,
+      at: change.at,
+      ...(typeof change.by === "string" ? { by: change.by } : {}),
+    },
   };
 }
 
@@ -556,13 +586,18 @@ function stampedSettled(
   pending: Readonly<Record<string, PendingDesignChange>>,
   keys: DesignChangeKeys,
   sections: DesignSections,
-  stamp: SettleStamp
+  stamp: SettleStamp,
+  outcome: SettledDesignValue["outcome"]
 ): Record<string, SettledDesignValue> {
   const settled: Record<string, SettledDesignValue> = { ...changes.settled };
   for (const key of keys) {
+    const waiting = changes.pending[key];
+    if (waiting === undefined) continue;
     settled[key] = {
       ...(stamp.by === undefined ? {} : { by: stamp.by }),
       at: stamp.at,
+      outcome,
+      change: markOf(key, waiting),
     };
   }
   const held = designValues(sections);
@@ -572,6 +607,20 @@ function stampedSettled(
     }
   }
   return settled;
+}
+
+/** A waiting change's mark. */
+function markOf(key: string, change: PendingDesignChange): DesignChangeMark {
+  return {
+    key,
+    at: change.at,
+    ...(change.by === undefined ? {} : { by: change.by }),
+  };
+}
+
+/** Whether a mark names this very draft. */
+function sameMark(a: DesignChangeMark, b: DesignChangeMark): boolean {
+  return a.key === b.key && a.at === b.at && a.by === b.by;
 }
 
 /**
@@ -588,7 +637,14 @@ export function publishedChanges(
   for (const key of keys) delete pending[key];
   return {
     pending,
-    settled: stampedSettled(changes, pending, keys, sections, stamp),
+    settled: stampedSettled(
+      changes,
+      pending,
+      keys,
+      sections,
+      stamp,
+      "published"
+    ),
   };
 }
 
@@ -619,7 +675,14 @@ export function discardedChanges(
       pending,
       // Recorded as settled, so a publish of a list showing the discarded
       // change names who discarded it.
-      settled: stampedSettled(changes, pending, discarded, next, stamp),
+      settled: stampedSettled(
+        changes,
+        pending,
+        discarded,
+        next,
+        stamp,
+        "discarded"
+      ),
     },
   };
 }
@@ -659,14 +722,14 @@ export function designChangeList(
     .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
 }
 
-/** A publish: each change as the author's list showed it. */
+/** A publish: each change by the mark the author's list showed. */
 export interface DesignChangesPublishRequest {
-  readonly changes: readonly Pick<DesignChange, "key" | "before" | "after">[];
+  readonly changes: readonly DesignChangeMark[];
 }
 
-/** A discard: each change with the waiting value the list showed. */
+/** A discard: each change by the mark the author's list showed. */
 export interface DesignChangesDiscardRequest {
-  readonly changes: readonly Pick<DesignChange, "key" | "after">[];
+  readonly changes: readonly DesignChangeMark[];
 }
 
 /** Why a listed change cannot be published, and whom to name. */
@@ -677,50 +740,37 @@ export interface DesignChangeConflict {
 }
 
 /**
- * The listed changes that are no longer what the author was shown: the
- * value someone published or drafted since, judged per value. A listed
- * change already published exactly as listed is no conflict (there is nothing
- * left to publish), and neither is one the list and the store agree on.
+ * The listed changes that are no longer what the author was shown, judged
+ * per value by its mark: a value changed again since (its draft moved on),
+ * or settled by someone (published as another draft, or discarded). A listed
+ * change already published exactly as listed is no conflict: there is
+ * nothing left to publish. `outcome` says which settling is harmless: a
+ * publish ignores one already published, a discard one already discarded.
  */
 export function designChangeConflicts(
-  sections: DesignSections,
   changes: StoredDesignChanges,
-  listed: readonly Pick<DesignChange, "key" | "before" | "after">[]
+  listed: readonly DesignChangeMark[],
+  harmless: SettledDesignValue["outcome"] = "published"
 ): DesignChangeConflict[] {
-  const now = designValues(sections);
-  const conflicts: DesignChangeConflict[] = [];
-  for (const change of listed) {
-    const current = valueAt(now, change.key);
-    const shown = { has: change.after.had, value: change.after.value };
-    const waiting = changes.pending[change.key];
-    const by = (who: string | undefined) =>
-      who === undefined ? {} : { by: who };
-    if (waiting === undefined) {
-      // Published since by someone: harmless only where it went live as shown.
-      if (!sameValue(current, shown)) {
-        conflicts.push({
-          key: change.key,
-          ...by(changes.settled[change.key]?.by),
-        });
-      }
-      continue;
+  const by = (who: string | undefined) =>
+    who === undefined ? {} : { by: who };
+  return listed.flatMap(mark => {
+    const waiting = changes.pending[mark.key];
+    if (waiting !== undefined) {
+      return sameMark(markOf(mark.key, waiting), mark)
+        ? []
+        : [{ key: mark.key, ...by(waiting.by) }];
     }
-    if (!sameValue(current, shown)) {
-      conflicts.push({ key: change.key, ...by(waiting.by) });
-      continue;
+    const settled = changes.settled[mark.key];
+    if (
+      settled !== undefined &&
+      settled.outcome === harmless &&
+      sameMark(settled.change, mark)
+    ) {
+      return [];
     }
-    const live = waiting.had
-      ? { has: true, value: waiting.before }
-      : { has: false };
-    const shownLive = { has: change.before.had, value: change.before.value };
-    if (!sameValue(live, shownLive)) {
-      conflicts.push({
-        key: change.key,
-        ...by(changes.settled[change.key]?.by ?? waiting.by),
-      });
-    }
-  }
-  return conflicts;
+    return [{ key: mark.key, ...by(settled?.by) }];
+  });
 }
 
 /** The waiting keys a list names that still wait, in its order. */

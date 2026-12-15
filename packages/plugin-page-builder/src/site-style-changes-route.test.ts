@@ -93,7 +93,11 @@ function setupOf(
 
 /** A list as the editor sends it: each change's key and its two sides. */
 const sent = (list: ReturnType<typeof designChangeList>) =>
-  list.map(({ key, before, after }) => ({ key, before, after }));
+  list.map(({ key, at, by }) => ({
+    key,
+    at,
+    ...(by === undefined ? {} : { by }),
+  }));
 
 const post = (body: unknown) =>
   new Request("http://site.test/x", {
@@ -114,7 +118,7 @@ describe("publishing design changes", () => {
     );
     expect(response.status).toBe(200);
     expect(site.current().changes.pending).toEqual({});
-    expect(site.current().changes.settled["token:brand"]).toEqual({
+    expect(site.current().changes.settled["token:brand"]).toMatchObject({
       by: "ana",
       at: "2026-12-15T06:00:00.000Z",
     });
@@ -240,7 +244,7 @@ describe("discarding design changes", () => {
       change => change.key === "token:brand"
     );
     await discardDesignChanges(
-      post({ changes: [{ key: "token:brand", after: brandChange?.after }] }),
+      post({ changes: sent(brandChange === undefined ? [] : [brandChange]) }),
       setupOf(site.store, "ana")
     );
     expect(site.current().sections.tokens).toEqual({
@@ -281,7 +285,7 @@ describe("discarding design changes", () => {
     );
     await expect(
       discardDesignChanges(
-        post({ changes: listed.map(({ key, after }) => ({ key, after })) }),
+        post({ changes: sent(listed) }),
         setupOf(site.store, "ana")
       )
     ).rejects.toMatchObject({
@@ -293,5 +297,64 @@ describe("discarding design changes", () => {
     expect(site.current().sections.tokens).toEqual({
       tokens: [brand("#BBBBBB")],
     });
+  });
+});
+
+describe("what a publish leaves live must still resolve", () => {
+  const accent = {
+    id: "accent",
+    name: "color.accent",
+    kind: "color",
+    values: { light: "#f00" },
+  };
+  const card = (styles: Record<string, unknown>) => ({
+    id: "card",
+    slug: "card",
+    label: "Card",
+    orderIndex: 0,
+    styles,
+  });
+  const usesAccent = card({ base: { color: { $token: "accent" } } });
+  const plain = card({ base: { color: "#000" } });
+
+  it("refuses publishing a variable's removal while a live shared style still uses it", async () => {
+    const live: DesignSections = {
+      tokens: { tokens: [accent] },
+      fonts: null,
+      classes: [usesAccent],
+    };
+    // The style stops using the accent, then the accent is removed: both wait.
+    const edited: DesignSections = {
+      tokens: { tokens: [] },
+      fonts: null,
+      classes: [plain],
+    };
+    const site = memoryStore({
+      sections: edited,
+      changes: draftedChanges(NO_DESIGN_CHANGES, {
+        before: live,
+        after: edited,
+        by: "ana",
+        at,
+      }),
+      rev: "1",
+    });
+    const onlyRemoval = sent(
+      designChangeList(edited, site.current().changes)
+    ).filter(change => change.key === "token:accent");
+    await expect(
+      publishDesignChanges(
+        post({ changes: onlyRemoval }),
+        setupOf(site.store, "ana")
+      )
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    expect(site.writes).toHaveLength(0);
+    // Published together, nothing is left unresolved.
+    const both = sent(designChangeList(edited, site.current().changes));
+    await publishDesignChanges(
+      post({ changes: both }),
+      setupOf(site.store, "ana")
+    );
+    expect(site.current().changes.pending).toEqual({});
   });
 });

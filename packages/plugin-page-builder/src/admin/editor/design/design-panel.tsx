@@ -343,13 +343,23 @@ export function useDesignHeaderSlot(): HTMLElement | null {
  * Where "Publish design changes" goes: a row of its own under the title,
  * whichever tab is open, drawn there by the panel's frame, which reads the
  * site style. A row rather than the title's: the title row already holds the
- * style guide and the open tab's controls. `null` until the header has
- * mounted.
+ * style guide and the open tab's controls. Whether its list is open is kept
+ * here too, by the panel, which outlives the frame's remount after a discard.
+ * `element` is `null` until the header has mounted.
  */
-const DesignChangesSlot = React.createContext<HTMLElement | null>(null);
+export interface DesignChangesPlace {
+  readonly element: HTMLElement | null;
+  readonly open: boolean;
+  readonly setOpen: (open: boolean) => void;
+}
 
-/** The header row "Publish design changes" is drawn into. */
-export function useDesignChangesSlot(): HTMLElement | null {
+/** `undefined` outside a Design panel, such as the Fonts page. */
+const DesignChangesSlot = React.createContext<DesignChangesPlace | undefined>(
+  undefined
+);
+
+/** Where "Publish design changes" is drawn, inside a Design panel. */
+export function useDesignChangesSlot(): DesignChangesPlace | undefined {
   return React.useContext(DesignChangesSlot);
 }
 
@@ -417,6 +427,15 @@ export function DesignPanel({
   const [slot, setSlot] = React.useState<HTMLElement | null>(null);
   const [changesSlot, setChangesSlot] = React.useState<HTMLElement | null>(
     null
+  );
+  const [changesOpen, setChangesOpen] = React.useState(false);
+  const changesPlace = React.useMemo(
+    () => ({
+      element: changesSlot,
+      open: changesOpen,
+      setOpen: setChangesOpen,
+    }),
+    [changesSlot, changesOpen]
   );
   // Drawn once per tab and per set of tabs: the header's own update above
   // re-renders this panel, and that is no reason to rebuild the open tab.
@@ -531,7 +550,7 @@ export function DesignPanel({
         </div>
         <DesignBrowseContext.Provider value={browse}>
           <DesignHeaderSlot.Provider value={slot}>
-            <DesignChangesSlot.Provider value={changesSlot}>
+            <DesignChangesSlot.Provider value={changesPlace}>
               {/* A style change undone or redone is written behind the frame's
                 and the open tab's back, so both are mounted afresh to read it. */}
               <RemountOnStyleReplay>

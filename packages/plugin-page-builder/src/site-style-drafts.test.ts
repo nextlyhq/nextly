@@ -251,7 +251,11 @@ describe("publishing and discarding", () => {
       "text:h1",
       "token:font.heading",
     ]);
-    expect(next.settled["token:brand"]).toEqual({ by: "u2", at: later });
+    expect(next.settled["token:brand"]).toMatchObject({
+      by: "u2",
+      at: later,
+      outcome: "published",
+    });
     expect(brandOf(publishedSections(after, next))).toEqual(brand("#1D4ED8"));
   });
 
@@ -312,7 +316,7 @@ describe("two people publishing the same value", () => {
       by: "them",
       at: later,
     });
-    expect(designChangeConflicts(theirs, published, listed)).toEqual([
+    expect(designChangeConflicts(published, listed)).toEqual([
       { key: "token:brand", by: "them" },
     ]);
   });
@@ -331,12 +335,12 @@ describe("two people publishing the same value", () => {
       by: "them",
       at: later,
     });
-    expect(designChangeConflicts(theirs, drafted, listed)).toEqual([
+    expect(designChangeConflicts(drafted, listed)).toEqual([
       { key: "token:brand", by: "them" },
     ]);
   });
 
-  it("refuses where the live value changed under an unchanged draft", () => {
+  it("refuses a discard of a change someone published since, naming them", () => {
     const shown = draftedChanges(NO_DESIGN_CHANGES, {
       before,
       after: mine,
@@ -344,20 +348,21 @@ describe("two people publishing the same value", () => {
       at,
     });
     const listed = designChangeList(mine, shown);
-    // Someone else's record of the live value moved (published from elsewhere).
-    const moved = {
-      ...shown,
-      pending: {
-        "token:brand": {
-          ...shown.pending["token:brand"]!,
-          before: brand("#CCCCCC"),
-        },
-      },
-      settled: { "token:brand": { by: "them", at: later } },
-    };
-    expect(designChangeConflicts(mine, moved, listed)).toEqual([
+    const live = publishedChanges(shown, ["token:brand"], mine, {
+      by: "them",
+      at: later,
+    });
+    expect(designChangeConflicts(live, listed, "discarded")).toEqual([
       { key: "token:brand", by: "them" },
     ]);
+    // A discard of what someone already discarded is no conflict.
+    const gone = discardedChanges(mine, shown, ["token:brand"], {
+      by: "them",
+      at: later,
+    });
+    expect(designChangeConflicts(gone.changes, listed, "discarded")).toEqual(
+      []
+    );
   });
 
   it("lets a change through that is still what was listed, or already live as listed", () => {
@@ -368,12 +373,12 @@ describe("two people publishing the same value", () => {
       at,
     });
     const listed = designChangeList(mine, shown);
-    expect(designChangeConflicts(mine, shown, listed)).toEqual([]);
+    expect(designChangeConflicts(shown, listed)).toEqual([]);
     const live = publishedChanges(shown, ["token:brand"], mine, {
       by: "other",
       at: later,
     });
-    expect(designChangeConflicts(mine, live, listed)).toEqual([]);
+    expect(designChangeConflicts(live, listed)).toEqual([]);
   });
 });
 
@@ -481,8 +486,12 @@ describe("who a refusal names, and values put back by a write that does not wait
         at: later,
       }
     );
-    expect(left.settled["token:brand"]).toEqual({ by: "ben", at: later });
-    expect(designChangeConflicts(kept, left, listed)).toEqual([
+    expect(left.settled["token:brand"]).toMatchObject({
+      by: "ben",
+      at: later,
+      outcome: "discarded",
+    });
+    expect(designChangeConflicts(left, listed)).toEqual([
       { key: "token:brand", by: "ben" },
     ]);
   });

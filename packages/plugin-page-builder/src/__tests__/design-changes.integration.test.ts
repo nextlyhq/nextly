@@ -104,9 +104,11 @@ describe.each(getConfiguredTestDialects())(
         nextly: t.nextly as never,
         overrideAccess: true,
       });
-      return designChangeList(stored, changes).map(
-        ({ key, before, after }) => ({ key, before, after })
-      );
+      return designChangeList(stored, changes).map(({ key, at, by }) => ({
+        key,
+        at,
+        ...(by === undefined ? {} : { by }),
+      }));
     }
 
     const setup = (t: TestNextly, who: string) => ({
@@ -170,10 +172,8 @@ describe.each(getConfiguredTestDialects())(
     it("discards one change back to the published value", async () => {
       const t = await boot();
       await editBrand(t, "#1d4ed8", "ana");
-      const [change] = await listNow(t);
-
       await discardDesignChanges(
-        post({ changes: [{ key: change?.key, after: change?.after }] }),
+        post({ changes: await listNow(t) }),
         setup(t, "ana")
       );
 

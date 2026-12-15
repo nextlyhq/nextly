@@ -56,27 +56,29 @@ export const DESIGN_CHANGES_WORDS = {
 } as const;
 
 /**
- * The control, drawn into the Design panel's row for it under the title,
- * once the panel's header has one.
+ * The control where the site's design is edited: in a Design panel, drawn
+ * into its row under the title, with the panel keeping whether its list is
+ * open; elsewhere (the Fonts page), drawn where it is placed.
  */
 export function PublishDesignChangesInHeader({
   defaults,
 }: {
   defaults: SiteStyleData | undefined;
 }): React.JSX.Element | null {
-  const slot = useDesignChangesSlot();
-  return slot === null
-    ? null
-    : createPortal(<PublishDesignChanges defaults={defaults} />, slot);
-}
-
-/** The control, reading the editor's site style, over the code's tier. */
-function PublishDesignChanges({
-  defaults,
-}: {
-  defaults: SiteStyleData | undefined;
-}): React.JSX.Element | null {
-  return <PublishDesignChangesView changes={useDesignChanges(defaults)} />;
+  const place = useDesignChangesSlot();
+  const changes = useDesignChanges(defaults);
+  if (place === undefined) {
+    return <PublishDesignChangesView changes={changes} />;
+  }
+  if (place.element === null) return null;
+  return createPortal(
+    <PublishDesignChangesView
+      changes={changes}
+      open={place.open}
+      onOpenChange={place.setOpen}
+    />,
+    place.element
+  );
 }
 
 /** What is in flight: a publish, a discard of all, or of one by key. */
@@ -85,11 +87,18 @@ type Busy = null | "publish" | "discard-all" | { readonly one: string };
 /** The control over a given set of changes: drawn by tests as it is. */
 export function PublishDesignChangesView({
   changes,
+  open: shown,
+  onOpenChange,
 }: {
   changes: DesignChanges;
+  /** Whether the list is open, where its owner keeps it; else kept here. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }): React.JSX.Element | null {
   const { items, mayChange, settle, publish, discard } = changes;
-  const [open, setOpen] = React.useState(false);
+  const [ownOpen, setOwnOpen] = React.useState(false);
+  const open = shown ?? ownOpen;
+  const setOpen = onOpenChange ?? setOwnOpen;
   const [busy, setBusy] = React.useState<Busy>(null);
   const [problem, setProblem] = React.useState<string | null>(null);
   const [asking, setAsking] = React.useState(false);
@@ -114,7 +123,7 @@ export function PublishDesignChangesView({
   // Nothing waits, and the list is not open: nothing to show.
   if (items.length === 0 && !open) return null;
 
-  const onOpenChange = (next: boolean) => {
+  const changeOpen = (next: boolean) => {
     setOpen(next);
     setAsking(false);
     if (!next) {
@@ -128,7 +137,7 @@ export function PublishDesignChangesView({
 
   return (
     <div className="nx-pb-design-changes">
-      <Popover open={open} onOpenChange={onOpenChange}>
+      <Popover open={open} onOpenChange={changeOpen}>
         <PopoverTrigger asChild>
           <button
             ref={trigger}
@@ -173,74 +182,113 @@ export function PublishDesignChangesView({
               {problem}
             </p>
           )}
-          {!mayChange ? (
-            <p className="nx-pb-design-changes__hint">
-              {DESIGN_CHANGES_WORDS.readOnly}
-            </p>
-          ) : asking ? (
-            <div className="nx-pb-design-changes__footer">
-              <p className="nx-pb-design-changes__ask">
-                {DESIGN_CHANGES_WORDS.discardAllAsk(items.length)}
-              </p>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={working}
-                onClick={() => setAsking(false)}
-              >
-                {DESIGN_CHANGES_WORDS.keep}
-              </Button>
-              <Button
-                type="button"
-                variant="destructive"
-                size="sm"
-                disabled={working}
-                onClick={() => void run("discard-all", () => discard(items))}
-              >
-                {busy === "discard-all"
-                  ? DESIGN_CHANGES_WORDS.working
-                  : DESIGN_CHANGES_WORDS.discardAll}
-              </Button>
-            </div>
-          ) : (
-            <div className="nx-pb-design-changes__footer">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={working || items.length === 0}
-                onClick={() => setAsking(true)}
-              >
-                {DESIGN_CHANGES_WORDS.discardAll}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                disabled={working || items.length === 0}
-                onClick={() =>
-                  void run("publish", async () => {
-                    await publish(items);
-                    // With nothing left waiting the button goes, so focus
-                    // goes to the panel's open tab rather than the page.
-                    const tab = trigger.current
-                      ?.closest("section")
-                      ?.querySelector<HTMLElement>(
-                        '[role="tab"][aria-selected="true"]'
-                      );
-                    setOpen(false);
-                    requestAnimationFrame(() => tab?.focus());
-                  })
-                }
-              >
-                {busy === "publish"
-                  ? DESIGN_CHANGES_WORDS.working
-                  : DESIGN_CHANGES_WORDS.publish(items.length)}
-              </Button>
-            </div>
-          )}
+          <ChangesFooter
+            mayChange={mayChange}
+            asking={asking}
+            setAsking={setAsking}
+            count={items.length}
+            busy={busy}
+            onDiscardAll={() => void run("discard-all", () => discard(items))}
+            onPublish={() =>
+              void run("publish", async () => {
+                await publish(items);
+                // With nothing left waiting the button goes, so focus
+                // goes to the panel's open tab rather than the page.
+                const tab = trigger.current
+                  ?.closest("section")
+                  ?.querySelector<HTMLElement>(
+                    '[role="tab"][aria-selected="true"]'
+                  );
+                setOpen(false);
+                requestAnimationFrame(() => tab?.focus());
+              })
+            }
+          />
         </PopoverContent>
       </Popover>
+    </div>
+  );
+}
+
+/**
+ * The list's foot: Discard all and Publish, the question Discard all asks
+ * first, or, for someone who may not change the design, why there is none.
+ */
+function ChangesFooter({
+  mayChange,
+  asking,
+  setAsking,
+  count,
+  busy,
+  onDiscardAll,
+  onPublish,
+}: {
+  mayChange: boolean;
+  asking: boolean;
+  setAsking: (asking: boolean) => void;
+  count: number;
+  busy: Busy;
+  onDiscardAll: () => void;
+  onPublish: () => void;
+}): React.JSX.Element {
+  const working = busy !== null;
+  if (!mayChange) {
+    return (
+      <p className="nx-pb-design-changes__hint">
+        {DESIGN_CHANGES_WORDS.readOnly}
+      </p>
+    );
+  }
+  if (asking) {
+    return (
+      <div className="nx-pb-design-changes__footer">
+        <p className="nx-pb-design-changes__ask">
+          {DESIGN_CHANGES_WORDS.discardAllAsk(count)}
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={working}
+          onClick={() => setAsking(false)}
+        >
+          {DESIGN_CHANGES_WORDS.keep}
+        </Button>
+        <Button
+          type="button"
+          variant="destructive"
+          size="sm"
+          disabled={working}
+          onClick={onDiscardAll}
+        >
+          {busy === "discard-all"
+            ? DESIGN_CHANGES_WORDS.working
+            : DESIGN_CHANGES_WORDS.discardAll}
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <div className="nx-pb-design-changes__footer">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={working || count === 0}
+        onClick={() => setAsking(true)}
+      >
+        {DESIGN_CHANGES_WORDS.discardAll}
+      </Button>
+      <Button
+        type="button"
+        size="sm"
+        disabled={working || count === 0}
+        onClick={onPublish}
+      >
+        {busy === "publish"
+          ? DESIGN_CHANGES_WORDS.working
+          : DESIGN_CHANGES_WORDS.publish(count)}
+      </Button>
     </div>
   );
 }
