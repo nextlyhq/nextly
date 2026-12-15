@@ -35,7 +35,11 @@ import {
 import * as React from "react";
 
 import { isInput } from "../../canvas/dom-kind";
-import { customFluidSizes, FLUID_WORDS } from "../../glossary/editor-words";
+import {
+  customFluidSizes,
+  FIXED_KEEPS_WORDS,
+  FLUID_WORDS,
+} from "../../glossary/editor-words";
 import { SegmentChoices } from "../../inspector/segment-choices";
 import { InheritedValue } from "../../inspector/style-inspector/inherited-value";
 import {
@@ -459,12 +463,16 @@ const SIZE_CHOICES = ["fixed", "fluid"] as const;
  * no editor made reads "Custom fluid size" with its smallest and largest
  * sizes, never its code, and neither choice is on until one is picked.
  *
- * A choice is written at once. Fluid starts from a length as it is, the
- * same at both ends, so nothing on the page moves until a size is changed;
- * a custom value becomes its nearest two sizes; a value no fluid size can
- * grow from (a zero, a negative, a percentage) starts at 16px, the sizes
- * then on screen to change. Fixed keeps the size on small screens, in px,
- * the unit the two sizes are in.
+ * Fluid is written at once. It starts from a length as it is, the same at
+ * both ends, so nothing on the page moves until a size is changed; a custom
+ * value becomes its nearest two sizes; a value no fluid size can grow from
+ * (a zero, a negative, a percentage) starts at 16px, the sizes then on
+ * screen to change. Fixed is not: it first says the one size it will keep,
+ * the large-screen end in px (the unit the two sizes are in), and applies it
+ * only on "Keep". Choosing Fluid again while that size is unchanged brings
+ * back what it was made from. The editor alone remembers that, so it works
+ * the same for a variable, a Default text row and a text style, and is gone
+ * once the editor closes.
  */
 export function SizeModes({
   heading,
@@ -480,17 +488,52 @@ export function SizeModes({
   const mode = sizeModeOf(field.value, fluid.sizes);
   const custom =
     mode === "custom" ? customSizes(field.value, range) : undefined;
+  // A switch to Fixed waiting for "Keep": the stored value it was asked on,
+  // so a value changed meanwhile drops the offer rather than overwriting it.
+  const [asked, setAsked] = React.useState<string | undefined>(undefined);
+  // What the last Fixed size here was made from, and the length it was
+  // given, so Fluid can bring it back while that length is unchanged.
+  const madeFixed = React.useRef<
+    | { fixed: string; from: string; mode: SizeMode; sizes: FluidSizes }
+    | undefined
+  >(undefined);
+  const keeping =
+    asked !== undefined && asked === field.value && mode !== "fixed"
+      ? startingSizes(fluid, range)
+      : undefined;
+  // The large-screen end: what the size is where most of a page is read,
+  // which a custom value's highest bound need not be.
+  const kept = keeping === undefined ? undefined : `${String(keeping.large)}px`;
   const choose = (next: (typeof SIZE_CHOICES)[number]): void => {
-    if (field.readOnly || next === mode) return;
-    if (next === "fluid") {
-      // A custom value becomes what it comes to at the range's two ends.
-      fluid.onFluid(startingSizes(fluid, range));
+    if (field.readOnly) return;
+    if (next === mode) {
+      setAsked(undefined);
       return;
     }
-    // What it is on the smallest screen, which a custom value's lowest
-    // bound need not be.
-    const small = startingSizes(fluid, range).small;
-    field.onCommit(`${String(small)}px`);
+    if (next === "fixed") {
+      setAsked(field.value);
+      return;
+    }
+    const before = madeFixed.current;
+    if (before !== undefined && before.fixed === field.value) {
+      // A custom value comes back as written, not as its nearest sizes.
+      if (before.mode === "custom") field.onCommit(before.from);
+      else fluid.onFluid(before.sizes);
+      return;
+    }
+    // A custom value becomes what it comes to at the range's two ends.
+    fluid.onFluid(startingSizes(fluid, range));
+  };
+  const keep = (): void => {
+    if (keeping === undefined || kept === undefined) return;
+    madeFixed.current = {
+      fixed: kept,
+      from: field.value,
+      mode,
+      sizes: keeping,
+    };
+    setAsked(undefined);
+    field.onCommit(kept);
   };
   return (
     <div className="nx-vars-editor__field nx-size-modes">
@@ -516,6 +559,31 @@ export function SizeModes({
           />
         </fieldset>
       </div>
+      {kept === undefined ? null : (
+        <div className="nx-vars-editor__hint" role="note">
+          <span>{FIXED_KEEPS_WORDS.note(kept)}</span>
+          <span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="nx-vars-editor__button"
+              onClick={keep}
+            >
+              {FIXED_KEEPS_WORDS.keep(kept)}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="nx-vars-editor__button"
+              onClick={() => setAsked(undefined)}
+            >
+              {FIXED_KEEPS_WORDS.cancel}
+            </Button>
+          </span>
+        </div>
+      )}
       {mode === "fixed" ? (
         <SizeInput
           label={field.label}

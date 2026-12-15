@@ -4,20 +4,30 @@
  * creation carries them, and that a boot that cannot judge the site seeds
  * nothing.
  */
-import { dtcgToTokens, tokensToDtcg } from "@nextlyhq/blocks-engine";
+import {
+  DEFAULT_FLUID_RANGE,
+  dtcgToTokens,
+  fluidValue,
+  tokensToDtcg,
+} from "@nextlyhq/blocks-engine";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 import { describe, expect, it, vi } from "vitest";
 
 import { PRICING_STARTER } from "./starter-pages/first-party/pricing";
 import {
   STARTER_DESIGN_VALUES,
+  STARTER_HEADING_SIZES,
   firstTokensOf,
   isNewSite,
   judgeStarterAtStart,
   storeStarterOnNewSite,
   suppliesStarterGroups,
+  suppliesTypeSizes,
   type StarterBootDeps,
 } from "./site-style-starter";
+
+/** Everything a new site's first record is given, in order. */
+const EVERY_STARTER = [...STARTER_DESIGN_VALUES, ...STARTER_HEADING_SIZES];
 
 /** A boot step's reads and writes that do nothing and say nothing. */
 const QUIET: Omit<StarterBootDeps, "facts"> = {
@@ -77,6 +87,51 @@ describe("the starter values", () => {
   });
 });
 
+describe("the starter heading sizes", () => {
+  it("grow H1 from 32 to 48px, H2 from 28 to 36px and H3 from 24 to 28px across the default fluid range", () => {
+    expect(
+      STARTER_HEADING_SIZES.map(token => [
+        token.name,
+        token.fluid?.small,
+        token.fluid?.large,
+      ])
+    ).toEqual([
+      ["font-size.h1", 32, 48],
+      ["font-size.h2", 28, 36],
+      ["font-size.h3", 24, 28],
+    ]);
+    for (const token of STARTER_HEADING_SIZES) {
+      expect(token.kind).toBe("dimension");
+      // The value "Fluid" writes for its two sizes, so the editor opens on
+      // them as fluid, and a range change remakes it.
+      expect(token.values.light).toBe(
+        fluidValue(
+          { small: token.fluid?.small ?? 0, large: token.fluid?.large ?? 0 },
+          DEFAULT_FLUID_RANGE
+        )
+      );
+      expect(token.values.light).toMatch(/^clamp\(/);
+    }
+    expect(STARTER_HEADING_SIZES[0]?.values.light).toBe(
+      "clamp(2rem, 1.6087rem + 1.7391vw, 3rem)"
+    );
+  });
+
+  it("leave H4 to H6 and Small on their fixed built-in sizes", () => {
+    const names = STARTER_HEADING_SIZES.map(token => token.name);
+    for (const fixed of ["h4", "h5", "h6", "small"]) {
+      expect(names).not.toContain(`font-size.${fixed}`);
+    }
+    expect(names.some(name => name.startsWith("line-height."))).toBe(false);
+  });
+
+  it("are not among the values an existing site can add by hand", () => {
+    expect(
+      STARTER_DESIGN_VALUES.some(token => token.name.startsWith("font-size."))
+    ).toBe(false);
+  });
+});
+
 describe("the starter values in an export", () => {
   it("are written as ordinary variables, and read back as they were", () => {
     const { document, issues } = tokensToDtcg({
@@ -114,7 +169,7 @@ describe("the new-site rule", () => {
       facts: async () => ({ accounts: false, pages: false }),
       ...QUIET,
     });
-    expect(first()).toEqual({ tokens: STARTER_DESIGN_VALUES });
+    expect(first()).toEqual({ tokens: EVERY_STARTER });
     // A copy each time: nothing a write does to one reaches the next.
     expect(first()?.tokens[0]).not.toBe(STARTER_DESIGN_VALUES[0]);
 
@@ -164,7 +219,7 @@ describe("the new-site rule", () => {
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
-  it("seeds nothing where the host's code supplies spacing steps or radius values", async () => {
+  it("seeds no spacing or radius where the host's code supplies spacing steps or radius values", async () => {
     const key = {};
     await judgeStarterAtStart(key, {
       facts: async () => ({ accounts: false, pages: false }),
@@ -205,8 +260,13 @@ describe("the new-site rule", () => {
       },
     };
     expect(suppliesStarterGroups(radius.tokens)).toBe(true);
-    expect(firstTokensOf(key, radius)()).toBeUndefined();
-    expect(firstTokensOf(key, steps)()).toBeUndefined();
+    // The heading sizes are their own question: still seeded.
+    expect(firstTokensOf(key, radius)()).toEqual({
+      tokens: STARTER_HEADING_SIZES,
+    });
+    expect(firstTokensOf(key, steps)()).toEqual({
+      tokens: STARTER_HEADING_SIZES,
+    });
     // A host's own value under a starter's code name, in no group, stays
     // the host's: that one starter value isn't seeded over it.
     const ownM = {
@@ -222,7 +282,7 @@ describe("the new-site rule", () => {
     };
     const seeded = firstTokensOf(key, ownM)();
     expect(seeded?.tokens.map(token => token.name)).not.toContain("space.m");
-    expect(seeded?.tokens).toHaveLength(11);
+    expect(seeded?.tokens).toHaveLength(14);
     // A code name that writes the same CSS variable counts the same.
     const dashed = firstTokensOf(key, {
       tokens: {
@@ -238,8 +298,55 @@ describe("the new-site rule", () => {
     expect(dashed?.tokens.map(token => token.name)).not.toContain("space.m");
     // CONTROL: a host supplying other variables still seeds.
     expect(firstTokensOf(key, colour)()).toEqual({
+      tokens: EVERY_STARTER,
+    });
+  });
+
+  it("seeds no heading sizes where the host's code supplies type sizes, and still seeds spacing and radius", async () => {
+    const key = {};
+    await judgeStarterAtStart(key, {
+      facts: async () => ({ accounts: false, pages: false }),
+      ...QUIET,
+    });
+    // A coded type size of any level, H1 to H3 or not.
+    const typeSize = {
+      tokens: {
+        tokens: [
+          {
+            name: "font-size.h5",
+            kind: "dimension" as const,
+            values: { light: "18px" },
+          },
+        ],
+      },
+    };
+    expect(suppliesTypeSizes(typeSize.tokens)).toBe(true);
+    expect(firstTokensOf(key, typeSize)()).toEqual({
       tokens: STARTER_DESIGN_VALUES,
     });
+    // Both kits in code: nothing is seeded at all.
+    const both = {
+      tokens: {
+        tokens: [
+          ...typeSize.tokens.tokens,
+          {
+            name: "radius.card",
+            kind: "dimension" as const,
+            values: { light: "8px" },
+          },
+        ],
+      },
+    };
+    expect(firstTokensOf(key, both)()).toBeUndefined();
+  });
+
+  it("seeds no heading sizes on a site the boot found existing", async () => {
+    const key = {};
+    await judgeStarterAtStart(key, {
+      facts: async () => ({ accounts: true, pages: true }),
+      ...QUIET,
+    });
+    expect(firstTokensOf(key, undefined)()).toBeUndefined();
   });
 });
 
@@ -261,10 +368,7 @@ describe("storing the starter values on a new site's record", () => {
       readRecord: async () => ({ tokens: null, rev: "3" }),
       writeTokens,
     });
-    expect(writeTokens).toHaveBeenCalledWith(
-      { tokens: STARTER_DESIGN_VALUES },
-      "3"
-    );
+    expect(writeTokens).toHaveBeenCalledWith({ tokens: EVERY_STARTER }, "3");
   });
 
   it("leaves a record holding variables as it is, even an empty list", async () => {

@@ -375,16 +375,67 @@ describe("a size, Fixed or Fluid", () => {
     ).toBeDefined();
   });
 
-  it("switched back to Fixed, keeps its size on small screens, in px", async () => {
+  it("switched back to Fixed, first says the large-screen size it keeps, and keeps it only on Keep", async () => {
     const onChange = vi.fn();
     render(<Hosted tokens={SIZES} onChange={onChange} />);
     const editor = await openEditor(/^Soft/);
     fireEvent.click(choice(editor, "Fixed"));
+    // Said before anything is written: its large-screen end, not its small.
+    const note = within(editor).getByRole("note");
+    expect(note.textContent).toContain("Fixed keeps 16px on every screen.");
+    expect(onChange).not.toHaveBeenCalled();
+    expect(choice(editor, "Fluid").getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(within(editor).getByRole("button", { name: "Keep 16px" }));
     const soft = savedSet(onChange).tokens.find(
       token => token.name === "radius.soft"
     );
-    expect(soft?.values.light).toBe("8px");
+    expect(soft?.values.light).toBe("16px");
     expect(soft?.fluid).toBeUndefined();
+    expect(within(editor).queryByRole("note")).toBeNull();
+  });
+
+  it("switched to Fixed and then Cancel, stays fluid and writes nothing", async () => {
+    const onChange = vi.fn();
+    render(<Hosted tokens={SIZES} onChange={onChange} />);
+    const editor = await openEditor(/^Soft/);
+    fireEvent.click(choice(editor, "Fixed"));
+    fireEvent.click(within(editor).getByRole("button", { name: "Cancel" }));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(within(editor).queryByRole("note")).toBeNull();
+    expect(choice(editor, "Fluid").getAttribute("aria-checked")).toBe("true");
+    expect(
+      (within(editor).getByLabelText("On small screens") as HTMLInputElement)
+        .value
+    ).toBe("8");
+  });
+
+  it("made Fixed, then Fluid again, gets back the two sizes it had", async () => {
+    const onChange = vi.fn();
+    render(<Hosted tokens={SIZES} onChange={onChange} />);
+    const editor = await openEditor(/^Soft/);
+    fireEvent.click(choice(editor, "Fixed"));
+    fireEvent.click(within(editor).getByRole("button", { name: "Keep 16px" }));
+    fireEvent.click(choice(editor, "Fluid"));
+    const soft = savedSet(onChange).tokens.find(
+      token => token.name === "radius.soft"
+    );
+    // Not 16px at both ends, which a Fixed 16px would grow from.
+    expect(soft?.fluid).toEqual({ small: 8, large: 16 });
+    expect(soft?.values.light).toBe(fluidValue({ small: 8, large: 16 }, RANGE));
+  });
+
+  it("made Fixed and then changed, grows from its new size when made Fluid", async () => {
+    const onChange = vi.fn();
+    render(<Hosted tokens={SIZES} onChange={onChange} />);
+    const editor = await openEditor(/^Soft/);
+    fireEvent.click(choice(editor, "Fixed"));
+    fireEvent.click(within(editor).getByRole("button", { name: "Keep 16px" }));
+    enter(within(editor).getByLabelText("Light"), "12");
+    fireEvent.click(choice(editor, "Fluid"));
+    const soft = savedSet(onChange).tokens.find(
+      token => token.name === "radius.soft"
+    );
+    expect(soft?.fluid).toEqual({ small: 12, large: 12 });
   });
 
   it("never draws the Light label on a size, which has no dark value", async () => {
@@ -474,23 +525,41 @@ describe("a fluid value no editor made, growing past the screen sizes", () => {
 });
 
 describe("switching a custom fluid value to Fixed", () => {
-  it("keeps what it is on the smallest screen, not its lowest bound", async () => {
-    // 4rem - 2vw is 56.8px at 360px, held to its largest, 48px; its lowest
-    // bound, 16px, is what it shrinks to far wider.
+  // 4rem - 2vw is 56.8px at 360px, held to its largest, 48px, and 38.4px at
+  // 1280px; its lowest bound, 16px, is what it shrinks to far wider.
+  const shrinking: SiteTokenSet = {
+    tokens: [
+      {
+        name: "space.shrink",
+        kind: "dimension",
+        values: { light: "clamp(1rem, 4rem - 2vw, 3rem)" },
+      },
+    ],
+  };
+
+  it("keeps what it is on a large screen, not its highest or lowest bound", async () => {
     const onChange = vi.fn();
-    const shrinking: SiteTokenSet = {
-      tokens: [
-        {
-          name: "space.shrink",
-          kind: "dimension",
-          values: { light: "clamp(1rem, 4rem - 2vw, 3rem)" },
-        },
-      ],
-    };
     render(<Hosted tokens={shrinking} onChange={onChange} />);
     const editor = await openEditor(/^Shrink/);
     fireEvent.click(choice(editor, "Fixed"));
-    expect(savedValue(onChange, "space.shrink")).toBe("48px");
+    expect(within(editor).getByRole("note").textContent).toContain(
+      "Fixed keeps 38px on every screen."
+    );
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.click(within(editor).getByRole("button", { name: "Keep 38px" }));
+    expect(savedValue(onChange, "space.shrink")).toBe("38px");
+  });
+
+  it("made Fixed, then Fluid again, gets back the value as it was written", async () => {
+    const onChange = vi.fn();
+    render(<Hosted tokens={shrinking} onChange={onChange} />);
+    const editor = await openEditor(/^Shrink/);
+    fireEvent.click(choice(editor, "Fixed"));
+    fireEvent.click(within(editor).getByRole("button", { name: "Keep 38px" }));
+    fireEvent.click(choice(editor, "Fluid"));
+    expect(savedValue(onChange, "space.shrink")).toBe(
+      "clamp(1rem, 4rem - 2vw, 3rem)"
+    );
   });
 });
 

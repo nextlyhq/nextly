@@ -1,6 +1,6 @@
 /**
- * The spacing steps and corner sizes a new site starts with, and the one rule
- * for which sites count as new.
+ * The spacing steps, corner sizes and growing heading sizes a new site starts
+ * with, and the one rule for which sites count as new.
  *
  * ## The values
  *
@@ -9,6 +9,15 @@
  * site's design record as the site's own variables. They are seeded, not
  * built in: the author renames, changes, reorders and removes them like any
  * variable they made, so no core block reads them.
+ *
+ * Beside them, the first three heading sizes grow with the screen: H1 from
+ * 32 to 48px, H2 from 28 to 36px and H3 from 24 to 28px across the site's
+ * fluid range, each the site's own value of the built-in `font-size.h1` to
+ * `h3`, as an author would make it with "Fluid". The built-in sizes stay
+ * fixed, since every existing site that never set its own reads them; H4 to
+ * H6 and Small are left on them. The headings are a list of their own: the
+ * Design panel's "Add the starter spacing and radius" and the import's
+ * offer to remove the starter values read only the spacing and radius.
  *
  * ## Which sites are new
  *
@@ -25,7 +34,8 @@
  * Design before the process ends. A record that exists is never touched, and
  * a site with an account is never seeded, so nothing is written to an
  * existing site on upgrade. A host whose code already supplies spacing steps
- * or radius values gets no seed, so a coded kit isn't doubled.
+ * or radius values gets no spacing or radius seed, and one whose code
+ * supplies type sizes gets no heading seed, so a coded kit isn't doubled.
  *
  * Not the starter header's rule (`default-layout/ensure-default`), which
  * asks whether the starter layout was ever seeded: a site upgraded from a
@@ -38,7 +48,9 @@
  * @module @nextlyhq/plugin-page-builder/site-style-starter
  */
 import {
+  DEFAULT_FLUID_RANGE,
   codeNameOf,
+  fluidValue,
   tokenCustomProperty,
   tokenIdentity,
   type SiteToken,
@@ -99,8 +111,49 @@ export const STARTER_DESIGN_VALUES: readonly SiteToken[] = [
 ];
 
 /**
+ * The heading sizes that grow with the screen, in px: on the smallest screen
+ * of the fluid range, then on its largest.
+ */
+const GROWING_HEADINGS: readonly (readonly [
+  level: string,
+  small: number,
+  large: number,
+])[] = [
+  ["h1", 32, 48],
+  ["h2", 28, 36],
+  ["h3", 24, 28],
+];
+
+/**
+ * A new site's own H1 to H3 sizes, as stored: the built-in variable's name,
+ * so each takes the built-in's place, with the two sizes kept beside the
+ * value they give, as "Fluid" keeps them, for the default fluid range a new
+ * site starts with. Not in {@link STARTER_DESIGN_VALUES}, which an existing
+ * site can add by hand: no path but a new site's first record writes these.
+ */
+export const STARTER_HEADING_SIZES: readonly SiteToken[] = GROWING_HEADINGS.map(
+  ([level, small, large]): SiteToken => ({
+    name: `font-size.${level}`,
+    kind: "dimension",
+    values: { light: fluidValue({ small, large }, DEFAULT_FLUID_RANGE) },
+    fluid: { small, large },
+  })
+);
+
+/**
+ * Whether the host's code already supplies type sizes, in which case a new
+ * site gets no heading sizes: the host's would be stored over.
+ */
+export function suppliesTypeSizes(supplied: SiteTokenSet | undefined): boolean {
+  return (supplied?.tokens ?? []).some(token =>
+    token.name.startsWith("font-size.")
+  );
+}
+
+/**
  * Whether the host's code already supplies spacing steps or radius values,
- * in which case a new site gets no seed: its coded kit would be doubled.
+ * in which case a new site gets no spacing or radius seed: its coded kit
+ * would be doubled.
  */
 export function suppliesStarterGroups(
   supplied: SiteTokenSet | undefined
@@ -160,10 +213,11 @@ function foundNew(key: JudgedKey): boolean {
 }
 
 /**
- * The `tokens` field's default for the definition `key`: the starter values
- * while this boot found the site new and the host's code supplies none of
- * their groups, nothing otherwise. A starter value whose CSS variable the
- * host's code already writes is left out, so the host's value is never
+ * The `tokens` field's default for the definition `key`: while this boot
+ * found the site new, the spacing and radius values unless the host's code
+ * supplies one of their groups, and the growing heading sizes unless it
+ * supplies type sizes; nothing otherwise. A starter value whose CSS variable
+ * the host's code already writes is left out, so the host's value is never
  * stored over. Read by core only when it creates the record.
  */
 export function firstTokensOf(
@@ -171,17 +225,21 @@ export function firstTokensOf(
   defaults: SiteStyleData | undefined
 ): () => SiteTokenSet | undefined {
   return () => {
-    if (!foundNew(key) || suppliesStarterGroups(defaults?.tokens)) {
-      return undefined;
-    }
+    if (!foundNew(key)) return undefined;
+    const supplied = defaults?.tokens;
+    const starter = [
+      ...(suppliesStarterGroups(supplied) ? [] : STARTER_DESIGN_VALUES),
+      ...(suppliesTypeSizes(supplied) ? [] : STARTER_HEADING_SIZES),
+    ];
+    if (starter.length === 0) return undefined;
     // By the CSS variable each writes: `space-m` and `space.m` write one.
     const written = (token: SiteToken): string =>
       tokenCustomProperty(tokenIdentity(token), "");
-    const supplied = new Set((defaults?.tokens?.tokens ?? []).map(written));
+    const coded = new Set((supplied?.tokens ?? []).map(written));
     return {
-      tokens: STARTER_DESIGN_VALUES.filter(
-        token => !supplied.has(written(token))
-      ).map(token => ({ ...token })),
+      tokens: starter
+        .filter(token => !coded.has(written(token)))
+        .map(token => ({ ...token })),
     };
   };
 }
@@ -235,7 +293,7 @@ export async function judgeStarterAtStart(
     isNew = isNewSite(await deps.facts());
   } catch (error) {
     deps.warn(
-      "[page-builder] could not tell whether this is a new site, so its design starts with no starter spacing or radius",
+      "[page-builder] could not tell whether this is a new site, so its design starts with no starter spacing, radius or heading sizes",
       { error: error instanceof Error ? error.message : String(error) }
     );
   }
@@ -243,7 +301,7 @@ export async function judgeStarterAtStart(
   if (!isNew) return;
   void storeStarterOnNewSite(key, deps).catch((error: unknown) => {
     deps.warn(
-      "[page-builder] the new site's starter spacing and radius could not be stored at start; the design record gets them when it is first created",
+      "[page-builder] the new site's starter spacing, radius and heading sizes could not be stored at start; the design record gets them when it is first created",
       { error: error instanceof Error ? error.message : String(error) }
     );
   });
@@ -270,6 +328,6 @@ export async function storeStarterOnNewSite(
   if (tokens === undefined) return;
   await deps.writeTokens(tokens, record.rev);
   deps.info(
-    "[page-builder] a new site: its design starts with the starter spacing steps and corner sizes"
+    "[page-builder] a new site: its design starts with the starter spacing steps, corner sizes and growing heading sizes"
   );
 }

@@ -508,6 +508,25 @@ describe("a device's own size", () => {
     expect(after?.base?.[BASE_BREAKPOINT]).toMatchObject({ fontSize: "12px" });
   });
 
+  it("is never written by looking: Tablet, then Mobile, each left by its field, writes nothing", () => {
+    // Each size field writes as it loses focus, so leaving one for the
+    // next device is where a size the author never set could be written.
+    const { writeStyles, onTokens } = mount();
+    fireEvent.click(row(/^Text styles: Eyebrow/));
+    for (const device of ["Desktop", "Tablet", "Mobile"] as const) {
+      if (device !== "Desktop") pickDevice(device);
+      const field = screen.getByRole("textbox", { name: `Size on ${device}` });
+      fireEvent.focus(field);
+      fireEvent.blur(field);
+    }
+    pickDevice("Desktop");
+    expect(writeStyles).not.toHaveBeenCalled();
+    expect(onTokens).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("button", { name: "Reset the size on Tablet" })
+    ).toBeNull();
+  });
+
   it("offers no Reset where a device holds no size of its own, nor on Desktop", () => {
     mount({ library: [withMobile] });
     fireEvent.click(row(/^Text styles: Eyebrow/));
