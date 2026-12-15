@@ -349,6 +349,27 @@ export const CONTRAST_DETAIL_WORDS: Readonly<Record<ContrastLevel, string>> = {
 };
 
 /**
+ * A new colour's contrast badge: the pair it checked, then a short verdict
+ * per mode. `large` and `low` are cut short to fit the badge, and their
+ * `Rest` is said after them by a screen reader, so both hear the whole words
+ * the table uses.
+ */
+export const CONTRAST_BADGE_WORDS = {
+  contrast: "Contrast",
+  onBackground: "Text on Page background",
+  underText: "Text on this color",
+  light: "Light",
+  dark: "Dark",
+  pass: "AA ✓",
+  large: "Large",
+  largeRest: " text only",
+  low: "Low",
+  lowRest: " contrast",
+  unmeasured: "Can't be measured",
+  close: "Close",
+} as const;
+
+/**
  * The note under a colour written as a value rather than through a variable:
  * what it says in its row, and the advice its tooltip adds.
  */
