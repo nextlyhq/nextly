@@ -197,11 +197,12 @@ interface OpeningSteps {
  *
  * Only what the popup itself would close for. The press began outside the
  * popup's React tree, so a press in a menu or list it draws in a layer of its
- * own is inside. It ended in a click, so a press let go elsewhere, a touch
- * that scrolled, or a context menu is none. And no part of it was stopped on
- * its way up the page, which is how the popup tells an overlay above the page
- * (a browser extension's) from the page itself. A press the popup does not
- * close for is not heard here either.
+ * own is inside, and a press while such a layer is open only closes the
+ * layer. It ended in a click, so a press let go elsewhere, a touch that
+ * scrolled, or a context menu is none. And no part of it was stopped on its
+ * way up the page, which is how the popup tells an overlay above the page (a
+ * browser extension's) from the page itself. A press the popup does not close
+ * for is not heard here either.
  *
  * Armed on the next turn, as the popup's own outside press is, so the press
  * that opened it is not one.
@@ -229,8 +230,18 @@ function usePressOutside(
       unreturned.clear();
     };
     const began = (event: PointerEvent): void => {
-      if (!inside.current && event.button === 0) press = event;
+      // Not while a layer above the popup (a list it drew, open) takes the
+      // page's presses: that press closes the layer, and the popup stays.
+      // The popup is then drawn with no pointer events of its own, which is
+      // how its dismissal tells the same thing.
+      const below = content?.style.pointerEvents === "none";
+      if (!inside.current && !below && event.button === 0) press = event;
       inside.current = false;
+    };
+    // A press that ends without its click (a touch that scrolls, a context
+    // menu) is over, so a later click from the keyboard is not its end.
+    const abandoned = (): void => {
+      press = null;
     };
     const down = (event: Event): void => {
       if (press !== null) unreturned.add(event.type);
@@ -243,13 +254,23 @@ function usePressOutside(
       press = null;
       if (outside !== null && unreturned.size === 0) latest.current(outside);
     };
-    const parts = ["pointerup", "mousedown", "mouseup"] as const;
+    const parts = [
+      "pointerup",
+      "mousedown",
+      "mouseup",
+      "touchstart",
+      "touchend",
+    ] as const;
+    const endings = ["pointercancel", "contextmenu", "keydown"] as const;
     const armed = view.setTimeout(() => {
       owner.addEventListener("pointerdown", begins, true);
       owner.addEventListener("pointerdown", began);
       for (const part of parts) {
         owner.addEventListener(part, down, true);
         owner.addEventListener(part, up);
+      }
+      for (const ending of endings) {
+        owner.addEventListener(ending, abandoned, true);
       }
       owner.addEventListener("click", clicks, true);
     }, 0);
@@ -260,6 +281,9 @@ function usePressOutside(
       for (const part of parts) {
         owner.removeEventListener(part, down, true);
         owner.removeEventListener(part, up);
+      }
+      for (const ending of endings) {
+        owner.removeEventListener(ending, abandoned, true);
       }
       owner.removeEventListener("click", clicks, true);
     };

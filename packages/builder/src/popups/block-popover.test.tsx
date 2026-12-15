@@ -373,6 +373,26 @@ describe("a popup that edits a block", () => {
     expect(padding(current())).toBe("64");
   });
 
+  it("does not end its change for a press outside that only closes its open list", async () => {
+    // While a list the popup drew is open, a press anywhere else closes the
+    // list and leaves the popup open; its change goes on, one step.
+    render(<Harness />);
+    await openPopup();
+    fireEvent.click(screen.getByRole("button", { name: "Preset 80" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Padding step" }));
+    expect(screen.getByRole("listbox")).not.toBeNull();
+    // The list hears presses outside it from the turn after it opens.
+    await act(() => new Promise(resolve => setTimeout(resolve, 0)));
+    await act(async () => pressOutside(document.documentElement));
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(isOpen()).toBe(true);
+    typeIn(field(), "96");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await act(async () => pressEscape(field()));
+    expect(isOpen()).toBe(false);
+    expect(current().undoDepth).toBe(1);
+  });
+
   it("does not end its change for a press outside that something above the page stops", async () => {
     // As an extension's overlay does: the press reaches the page, and its
     // release does not. The popup stays open, as it does for such a press,
