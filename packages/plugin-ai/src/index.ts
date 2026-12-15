@@ -1,0 +1,46 @@
+import type { PluginDefinition } from "@nextlyhq/plugin-sdk";
+
+import type { AIOptions } from "./options";
+import { aiPlugin } from "./plugin";
+
+export {
+  AI_PROVIDER_KINDS,
+  type AIModelTarget,
+  type AIOptions,
+  type AIProviderKind,
+  type AIProviderOptions,
+  type AIRoleModel,
+} from "./options";
+export type { AIProviderWarning } from "./providers/warnings";
+export { AI_PLUGIN_NAME } from "./name";
+
+/**
+ * @experimental Adds AI to a site: one entry in the Nextly config's `plugins`.
+ *
+ * ```ts
+ * import { ai } from "@nextlyhq/plugin-ai";
+ *
+ * export default defineConfig({
+ *   plugins: [
+ *     ai({
+ *       providers: [{ kind: "openai" }, { kind: "anthropic" }],
+ *       roles: {
+ *         fast: { provider: "openai", model: "gpt-6-luna" },
+ *         writer: { provider: "anthropic", model: "claude-sonnet-5-5" },
+ *       },
+ *     }),
+ *   ],
+ * });
+ * ```
+ *
+ * Requests go only to the providers listed here: every provider calls out
+ * through core's plugin transport, which reaches only the hosts the plugin
+ * declares for them and refuses an address inside the network. Each provider's key is read
+ * from its usual environment variable (`OPENAI_API_KEY` and the others), or
+ * from the one its `apiKeyEnv` names, else from a key saved in the AI
+ * settings, sealed under the site's secret (`storedKeys: false` turns saving
+ * off); never from the config itself.
+ */
+export function ai(options: AIOptions): PluginDefinition {
+  return aiPlugin(options);
+}

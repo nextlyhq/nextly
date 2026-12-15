@@ -12,6 +12,8 @@
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
+import { apiKeyScopeFrom } from "../../../auth/authenticated-scope";
+import { requireAuthentication } from "../../../auth/middleware/index";
 import type { CollectionConfig } from "../../../collections/config/define-collection";
 import { NextlyError } from "../../../errors/nextly-error";
 import { capabilityProvider } from "../../../plugins/capabilities";
@@ -245,7 +247,7 @@ export function describeAIContract(dialect: TestDialect): void {
           });
           const error = await refusal(t.nextly.ai.run(altText(admin)));
           expect(error.code).toBe("SERVICE_UNAVAILABLE");
-          expect(error.publicMessage).toContain("@nextlyhq/ai");
+          expect(error.publicMessage).toContain("@nextlyhq/plugin-ai");
         });
       });
 
@@ -265,7 +267,19 @@ export function describeAIContract(dialect: TestDialect): void {
           try {
             expect(
               await quiet.nextly.ai.status({ user: { id: ownerOf(quiet) } })
-            ).toMatchObject({ configured: false, reason: "turned-off" });
+            ).toMatchObject({
+              configured: false,
+              reason: "turned-off",
+              quietPlugins: ["@test/ai"],
+            });
+            // The boot's record, not the environment now: lifting the
+            // variable while the site runs names the same plugin.
+            delete process.env[AI_LOCK_VARIABLE];
+            expect(
+              (await quiet.nextly.ai.status({ user: { id: ownerOf(quiet) } }))
+                .quietPlugins
+            ).toEqual(["@test/ai"]);
+            process.env[AI_LOCK_VARIABLE] = "off";
             expect(ai.asked).toEqual([]);
             // The provider did not start: nothing provides AI on this site,
             // where the start with AI on below has it.
@@ -306,6 +320,9 @@ export function describeAIContract(dialect: TestDialect): void {
             expect(
               await open.nextly.ai.status({ user: { id: ownerOf(open) } })
             ).toMatchObject({ configured: true });
+            expect(
+              await open.nextly.ai.status({ user: { id: ownerOf(open) } })
+            ).not.toHaveProperty("quietPlugins");
             expect(capabilityProvider("ai")).toBe("@test/ai");
           } finally {
             await open.destroy();
@@ -436,10 +453,16 @@ export function describeAIContract(dialect: TestDialect): void {
             permissions: ["read-posts"],
             roles: [],
           };
+          // A run with a key scope names its key, so one naming none is
+          // refused before anything is judged; the status below is judged on
+          // the key's own grants.
           const error = await refusal(
             t.nextly.ai.run({ ...altText(ownerOf(t)), actor: keyScope })
           );
-          expect(error.code).toBe("FORBIDDEN");
+          expect(error.code).toBe("VALIDATION_ERROR");
+          expect(error.publicData).toMatchObject({
+            errors: [{ path: "apiKeyId", code: "API_KEY_ID_REQUIRED" }],
+          });
           const status = await t.nextly.ai.status({
             user: { id: ownerOf(t) },
             actor: keyScope,
@@ -449,6 +472,43 @@ export function describeAIContract(dialect: TestDialect): void {
             bulk: false,
             manage: false,
           });
+          expect(ai.asked).toEqual([]);
+        });
+
+        it("judges a run made for a real key, named by its id, on that key's own grants: no use of AI, though its owner may", async () => {
+          // The owner is the site's super admin; the key's role may only read
+          // posts.
+          const role = await t.nextly.roles.create({
+            data: {
+              name: "ai-key-reader",
+              slug: "ai-key-reader",
+              permissionIds: await permissionIds(t, ["read-posts"]),
+            },
+          });
+          const made = await t
+            .getService("apiKeyService")
+            .createApiKey(ownerOf(t), {
+              name: "reads posts only",
+              tokenType: "role-based",
+              roleId: String(role.item.id),
+              expiresIn: "unlimited",
+            });
+          const auth = await requireAuthentication(
+            new Request("http://localhost/api/me", {
+              headers: { authorization: `Bearer ${made.key}` },
+            })
+          );
+          if (auth instanceof Response || !("userId" in auth)) {
+            throw new Error("the key did not authenticate");
+          }
+          const error = await refusal(
+            t.nextly.ai.run({
+              ...altText(ownerOf(t)),
+              actor: apiKeyScopeFrom(auth),
+              apiKeyId: String(made.meta.id),
+            })
+          );
+          expect(error.code).toBe("FORBIDDEN");
           expect(ai.asked).toEqual([]);
         });
 

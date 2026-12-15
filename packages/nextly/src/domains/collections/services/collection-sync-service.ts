@@ -322,6 +322,9 @@ export function toPersistedAdmin(admin: CollectionConfig["admin"]) {
     // the collection it already has, as `useAsTitle` is; a setting, not a
     // column, so it leaves the schema hash alone.
     opensIn: admin.opensIn,
+    // The field those entries open on where several could be; read the same
+    // way, and a setting too.
+    mainField: admin.mainField,
     // Sidebar placement. Both are read by `DynamicCollectionNav`, which takes its collections
     // from the persisted registry — so omitting them here meant a code-first collection could
     // set them, type-check, and still sort by the default.

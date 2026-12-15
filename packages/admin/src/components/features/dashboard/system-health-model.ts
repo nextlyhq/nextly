@@ -32,10 +32,16 @@
 import { adminHref } from "@admin/constants/routes";
 import { formatRelativeTime } from "@admin/lib/dashboard";
 
+// Where setting up a runner is explained, kept with the scheduled-work
+// actions that link to it too, so they need not import this model for it.
+import { SCHEDULED_WORK_DOCS } from "../background-jobs/scheduled-work-docs";
+import type { EnvironmentMark } from "../environments/environment-mark-model";
+import { markName } from "../environments/environment-mark-words";
 import {
   heldHealthDetail,
   isHeldEnvironment,
   parseHeldReason,
+  type HeldReason,
 } from "../environments/held-words";
 
 import { isRecord, isText } from "./answer-guards";
@@ -74,6 +80,8 @@ export interface HealthFact {
   value: string;
   /** The value could not be read: drawn quietly, and never counted. */
   unread?: true;
+  /** The Environment fact's value, drawn as the environment's tag. */
+  environment?: EnvironmentMark;
   /** A status chip after the value: a word with a dot in its status's colour. */
   chip?: { label: string; tone: HealthTone };
   /** A quiet note after the value, such as "Couldn't check for updates". */
@@ -101,10 +109,6 @@ export const MIGRATIONS_DOCS =
 /** Where encrypting the database connection is explained. */
 export const ENCRYPTION_DOCS =
   "https://nextlyhq.com/docs/database/encrypted-connections";
-
-/** Where setting up a runner, and the two levels, are explained. */
-export const SCHEDULED_WORK_DOCS =
-  "https://nextlyhq.com/docs/jobs#when-scheduled-work-stops";
 
 /** Where adding the site's Proxy is explained. */
 export const PROXY_DOCS =
@@ -180,32 +184,71 @@ function production(data: Record<string, unknown>): boolean {
 }
 
 /**
- * The environment: the site's own name for it, else production or
- * development. While the site is held, a problem: a red "Held" chip and why,
- * in the held banner's own words.
+ * The site's environment as the mark names it, where the answer says it: its
+ * name ("No environment" where `NEXTLY_ENV` held a value that isn't one), the
+ * site's own label, and whether it is held. Undefined where the server could
+ * not read the environment.
+ */
+function environmentMarkOf(
+  environment: Record<string, unknown>,
+  reason: HeldReason | null
+): EnvironmentMark | undefined {
+  if (!isHeldEnvironment(environment.site)) return undefined;
+  return {
+    environment:
+      reason?.kind === "unknown-environment-value" ? null : environment.site,
+    label: isText(environment.label) ? environment.label : null,
+    held: reason !== null,
+  };
+}
+
+/**
+ * The Environment fact's words, which the report a copy takes says too: the
+ * mark's name and the site's label beside it; where the server could not
+ * read the environment, the label, else production or development.
+ */
+function environmentWords(
+  environment: Record<string, unknown>,
+  mark: EnvironmentMark | undefined
+): string {
+  if (mark !== undefined) {
+    return mark.label === null
+      ? markName(mark)
+      : `${markName(mark)} · ${mark.label}`;
+  }
+  if (isText(environment.label)) return environment.label;
+  return environment.production === true ? "Production" : "Development";
+}
+
+/**
+ * The environment: named in words as the mark names it (Local, Staging, Live)
+ * with the site's own label beside it, drawn as the environment's tag. Where
+ * the server could not read the environment, the site's label, else
+ * production or development from the run mode. While the site is held, a
+ * problem: a red "Held" chip and why, in the held banner's own words.
  */
 function environmentFact(data: Record<string, unknown>): HealthFact {
   const environment = data.environment;
   if (!isRecord(environment) || typeof environment.production !== "boolean") {
     return unread("environment", "Environment");
   }
-  const named = isText(environment.label)
-    ? environment.label
-    : environment.production
-      ? "Production"
-      : "Development";
-  // Held mode that could not be read is said so, never read as not held.
-  if (data.held === null) {
-    return fact("environment", "Environment", named, {
-      note: HELD_UNREAD,
-    });
-  }
   const reason =
     isRecord(data.held) && data.held.held === true
       ? parseHeldReason(data.held.reason)
       : null;
-  if (reason === null) return fact("environment", "Environment", named);
+  const mark = environmentMarkOf(environment, reason);
+  const named = environmentWords(environment, mark);
+  const shown = mark === undefined ? {} : { environment: mark };
+  // Held mode that could not be read is said so, never read as not held.
+  if (data.held === null) {
+    return fact("environment", "Environment", named, {
+      ...shown,
+      note: HELD_UNREAD,
+    });
+  }
+  if (reason === null) return fact("environment", "Environment", named, shown);
   return fact("environment", "Environment", named, {
+    ...shown,
     chip: { label: "Held", tone: "destructive" },
     detail: heldHealthDetail(reason),
     problems: 1,
@@ -356,7 +399,6 @@ const STORAGE_NAME: Readonly<Record<string, string>> = {
   local: "Local disk",
   s3: "S3",
   "vercel-blob": "Vercel Blob",
-  uploadthing: "UploadThing",
 };
 
 /** A storage adapter's type as people name it, or the type itself. */

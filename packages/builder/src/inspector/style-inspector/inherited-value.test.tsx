@@ -169,8 +169,7 @@ function fieldElement(label: string, nth: number): HTMLElement {
   const [section, own] = label.includes(" › ")
     ? (label.split(" › ") as [string, string])
     : [undefined, label];
-  const within =
-    section === undefined ? "" : `[data-section="${section}"] `;
+  const within = section === undefined ? "" : `[data-section="${section}"] `;
   const fields = [
     ...document.querySelectorAll<HTMLElement>(`${within}.nx-inspector__field`),
   ].filter(
@@ -180,6 +179,27 @@ function fieldElement(label: string, nth: number): HTMLElement {
   const shown = fields[nth];
   if (shown === undefined) throw new Error(`no field ${label} #${nth}`);
   return shown;
+}
+
+/**
+ * What a spacing row shows, by its property and its name ("Padding",
+ * "Top"): a side's own row once split, where the name is a side's.
+ */
+function spacingRow(property: string, name: string): string {
+  const group = screen.getByRole("group", { name: property });
+  const find = () =>
+    [...group.querySelectorAll(".nx-spacing-row__label")].find(
+      label => label.textContent === name
+    );
+  if (find() === undefined) {
+    const split = group.querySelector<HTMLElement>(".nx-spacing-group__link");
+    if (split?.textContent === "Set each side") fireEvent.click(split);
+  }
+  const value = find()?.parentElement?.querySelector(".nx-spacing-row__value");
+  if (value === null || value === undefined) {
+    throw new Error(`no ${name} row in ${property}`);
+  }
+  return value.textContent ?? "";
 }
 
 /** An attribute's value, or `null` where the element or the value is absent. */
@@ -497,11 +517,11 @@ describe("the Button's style editor (Design › Styles › Button › Primary)",
         base: { [BASE_BREAKPOINT]: { padding: { blockStart: "20px" } } },
       })
     );
-    expect(field("Padding top").tag).toBeNull();
-    expect(field("Padding right").tag).toMatch(/Block defaults$/);
+    expect(spacingRow("Padding", "Top")).toBe("Custom · 20 px");
+    expect(spacingRow("Padding", "Right")).toMatch(/ · Block defaults$/);
     await chooseState("Hover");
-    expect(field("Padding top").tag).toBe("Normal");
-    expect(field("Padding right").tag).toMatch(/Block defaults$/);
+    expect(spacingRow("Padding", "Top")).toBe("20 px · Normal");
+    expect(spacingRow("Padding", "Right")).toMatch(/ · Block defaults$/);
   });
 
   it("draws no inherited value while the host lends no render inputs", () => {
@@ -539,7 +559,6 @@ describe("what the style editor claims agrees with a block wearing the style on 
   const FIELDS = [
     "background › Color",
     "Color",
-    "Padding top",
     "Font size",
     "Border radius",
   ] as const;
@@ -549,11 +568,20 @@ describe("what the style editor claims agrees with a block wearing the style on 
       styleEditor(SECONDARY, looks());
       await chooseState(state);
       const inEditor = FIELDS.map(name => field(name));
+      const paddingInEditor = spacingRow("Padding", "Top & bottom");
       cleanup();
       placedButton(state === "Hover" ? "hover" : "disabled", {
         classes: [SECONDARY],
       });
       const onBlock = FIELDS.map(name => field(name));
+      // The padding row: the same value from the same tier, the style
+      // itself "Normal" in its own editor.
+      expect(paddingInEditor).toBe(
+        spacingRow("Padding", "Top & bottom").replace(
+          "Secondary style",
+          "Normal"
+        )
+      );
       FIELDS.forEach((name, index) => {
         const shown = inEditor[index];
         const placed = onBlock[index];

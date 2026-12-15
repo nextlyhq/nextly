@@ -16,6 +16,8 @@
  * @module components/features/activity-log/activity-sentences
  */
 
+import { AI_ACCESS_LEVEL_LABELS, type AIAccessLevel } from "nextly/ai-contract";
+
 import type { ActivityLogItem, ActivityLogTarget } from "./activity-log-types";
 
 /** Where a row's target leads, before the screen turns it into an address. */
@@ -866,6 +868,35 @@ function operationRunSentence(item: ActivityLogItem): Sentence {
     : phrase("ran an operation", undefined, runOutcomeTail(item.facts));
 }
 
+/** Whether `id` is one of core's AI access levels, as a newer server may write another. */
+function isAIAccessLevel(id: string): id is AIAccessLevel {
+  return Object.hasOwn(AI_ACCESS_LEVEL_LABELS, id);
+}
+
+/**
+ * A change of the AI access setting, with the two levels the row keeps:
+ * "changed AI access from Off to Drafts". A level this admin does not know
+ * is left out rather than shown as its id.
+ */
+function aiAccessSentence(item: ActivityLogItem): Sentence | undefined {
+  // Core's own names for the levels (`nextly/ai-contract`), never a copy.
+  const level = (key: "from" | "to") => {
+    const id = textFact(item.facts, key);
+    return id !== undefined && isAIAccessLevel(id)
+      ? AI_ACCESS_LEVEL_LABELS[id]
+      : undefined;
+  };
+  const from = level("from");
+  const to = level("to");
+  const tail =
+    to === undefined
+      ? undefined
+      : from === undefined
+        ? ` to ${to}`
+        : ` from ${from} to ${to}`;
+  return phrase("changed", live(item.kind.label, false, undefined), tail);
+}
+
 /**
  * The settings areas whose rows say more than "changed <area>", each with
  * its own sentence: the delivery log's work, a webhook endpoint's change,
@@ -879,6 +910,7 @@ const AREA_SENTENCES: Readonly<
   schema: schemaSentence,
   "operation-runs": operationRunSentence,
   settings: siteSettingsSentence,
+  "ai-access": aiAccessSentence,
 };
 
 /** " after 3 attempts", from the count a job's row keeps; none without one. */

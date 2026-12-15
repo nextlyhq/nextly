@@ -73,6 +73,7 @@ import {
 } from "../../auth/entity-read-access";
 import { container } from "../../di/container";
 import type { NextlyServiceConfig } from "../../di/register";
+import type { SiteEnvironment } from "../../domains/environments/environments";
 import {
   connectionAttention,
   readDatabaseHealth,
@@ -102,7 +103,7 @@ import type { WidgetScope } from "../../domains/widgets/widget-scope";
 import { NextlyError } from "../../errors/nextly-error";
 import { assertBootMigrationsSettled } from "../../init/boot-migrations-gate";
 import { getCoreVersion } from "../../plugins/core-version";
-import { getHandlerConfig } from "../../route-handler/handler-config";
+import { siteEnvironmentLabel } from "../../route-handler/environment-label";
 import { isProductionRuntime } from "../../shared/builder-refusal";
 import { lastStorageWriteFailure } from "../../storage/last-write-failure";
 
@@ -185,7 +186,7 @@ function migrationsLine(
 
 /**
  * The collection the media library's uploads are routed by: storage picks a
- * collection's own adapter (S3, Vercel Blob, UploadThing) by it, and falls back
+ * collection's own adapter (S3, Vercel Blob) by it, and falls back
  * to local disk for any other.
  */
 const MEDIA_COLLECTION = "media";
@@ -230,14 +231,26 @@ async function orNull<T>(read: () => Promise<T>): Promise<T | null> {
 
 /**
  * The site's own name for the deployment (`admin.environment.label`), when it
- * gives one. Read from the route handler's config store, imported on its own,
- * so this module does not load the route handler.
+ * gives one: the one reading the environment mark takes too.
  */
 function environmentLabel(): { label?: string } {
+  const label = siteEnvironmentLabel();
+  return label === null ? {} : { label };
+}
+
+/**
+ * The site's environment, from the environment service's one answer, loaded
+ * on the first read as every reader of the environment loads it.
+ */
+async function readSiteEnvironment(): Promise<{ site?: SiteEnvironment }> {
   try {
-    const label = getHandlerConfig()?.admin?.environment?.label;
-    return typeof label === "string" && label.trim() !== "" ? { label } : {};
+    const { currentSiteEnvironment } = await import(
+      "../../domains/environments/current"
+    );
+    return { site: (await currentSiteEnvironment()).environment };
   } catch {
+    // An environment that could not be read is left out: the fact then says
+    // what the run mode says, never a guessed environment.
     return {};
   }
 }
@@ -374,29 +387,39 @@ async function readSystemHealth(
   const config = container.get<NextlyServiceConfig>("config");
   const version = getCoreVersion();
   const label = environmentLabel();
-  const [facts, latest, email, jobs, scheduledWork, held, search, changed] =
-    await Promise.all([
-      readProblemFacts(),
-      readLatestVersion(version),
-      orNull(() =>
-        readEmailHealth(
-          adapter.getDrizzle(),
-          adapter.dialect,
-          config.email?.providerConfig?.provider
-        )
-      ),
-      orNull(() =>
-        readJobsHealth(adapter.getDrizzle(), adapter.dialect, new Date())
-      ),
-      orNull(() => readScheduledWork(context)),
-      orNull(readHeld),
-      orNull(readSearch),
-      orNull(readChangedDefaults),
-    ]);
+  const [
+    facts,
+    latest,
+    email,
+    jobs,
+    scheduledWork,
+    held,
+    search,
+    changed,
+    site,
+  ] = await Promise.all([
+    readProblemFacts(),
+    readLatestVersion(version),
+    orNull(() =>
+      readEmailHealth(
+        adapter.getDrizzle(),
+        adapter.dialect,
+        config.email?.providerConfig?.provider
+      )
+    ),
+    orNull(() =>
+      readJobsHealth(adapter.getDrizzle(), adapter.dialect, new Date())
+    ),
+    orNull(() => readScheduledWork(context)),
+    orNull(readHeld),
+    orNull(readSearch),
+    orNull(readChangedDefaults),
+    readSiteEnvironment(),
+  ]);
   return {
     version,
     latest,
-    environment: { production: isProductionRuntime(), ...label },
+    environment: { production: isProductionRuntime(), ...label, ...site },
     held,
     search,
     // Only where the config changed one: an install that changed none

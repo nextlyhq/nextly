@@ -379,6 +379,7 @@ export {
   SITE_FORMS_SERVICE,
   SITE_NAMED_QUERIES_SERVICE,
   SITE_PAGE_DATA_LIMIT_SERVICE,
+  SITE_RENDER_OPTIONS_SERVICE,
   siteCopyOf,
 } from "./resolver";
 export type {
@@ -386,6 +387,7 @@ export type {
   FormPostTaken,
   SiteCopyMark,
   SiteFormsService,
+  SiteRenderOptions,
 } from "./resolver";
 // What `offeredSiteBlocks` answers, a site's blocks read-only, and the views
 // it hands out.
@@ -716,3 +718,8 @@ export { layoutPartSheets, type PagePart, type PartSheet } from "./page-parts";
 // The area type `PagePart` names, re-exported so a consumer of this entry can
 // name it without a dependency on the engine.
 export type { RegionArea } from "@nextlyhq/blocks-engine";
+// What the site stores about its default header and footer, which the
+// `./next` entry's `BlocksLayoutsProvider.readPartDefaults` returns:
+// re-exported here, where any consumer can import it whether or not it uses
+// Next, so a provider's read can be written with its type named.
+export type { StoredSiteParts } from "@nextlyhq/blocks-engine";

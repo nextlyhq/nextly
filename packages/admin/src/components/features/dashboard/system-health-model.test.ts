@@ -8,13 +8,16 @@ import { describe, expect, it } from "vitest";
 
 import { ROUTES } from "@admin/constants/routes";
 
+// The address the scheduled-work fact links to lives with the actions that
+// link to it too, imported here from where the model reads it.
+import { SCHEDULED_WORK_DOCS } from "../background-jobs/scheduled-work-docs";
+
 import {
   COULD_NOT_CHECK,
   HELD_UNREAD,
   ENCRYPTION_DOCS,
   MIGRATIONS_DOCS,
   PROXY_DOCS,
-  SCHEDULED_WORK_DOCS,
   healthSummary,
   pluginDetails,
   runtimeDetails,
@@ -149,7 +152,76 @@ describe("System health's facts", () => {
   });
 
   describe("Environment", () => {
-    it("is the site's own name for the deployment, else production or development", () => {
+    it.each([
+      ["local", "Local"],
+      ["staging", "Staging"],
+      ["production", "Live"],
+    ])(
+      "names the %s environment in words, as the mark does: %s",
+      (site, name) => {
+        const fact = factOf(
+          { ...HEALTHY, environment: { production: true, site } },
+          "environment"
+        );
+        expect(fact.value).toBe(name);
+        expect(fact.environment).toEqual({
+          environment: site,
+          label: null,
+          held: false,
+        });
+      }
+    );
+
+    it("names the environment with the site's label beside it, the colour still the environment's", () => {
+      const fact = factOf(
+        {
+          ...HEALTHY,
+          environment: { production: false, site: "staging", label: "QA box" },
+        },
+        "environment"
+      );
+      expect(fact.value).toBe("Staging · QA box");
+      expect(fact.environment).toEqual({
+        environment: "staging",
+        label: "QA box",
+        held: false,
+      });
+    });
+
+    it("names a held environment held, and a bad NEXTLY_ENV no environment", () => {
+      const heldOn = (reason: Record<string, unknown>) =>
+        factOf(
+          {
+            ...HEALTHY,
+            environment: { production: true, site: "production" },
+            held: { held: true, reason },
+          },
+          "environment"
+        );
+      expect(
+        heldOn({
+          kind: "differs-from-stamp",
+          stamped: "local",
+          environment: "production",
+        })
+      ).toMatchObject({
+        value: "Live",
+        environment: { environment: "production", held: true },
+        problems: 1,
+      });
+      expect(
+        heldOn({
+          kind: "unknown-environment-value",
+          value: "prod",
+          allowed: ["local", "staging", "production"],
+        })
+      ).toMatchObject({
+        value: "No environment",
+        environment: { environment: null, held: true },
+      });
+    });
+
+    it("is the site's own name for the deployment, else production or development, where the environment could not be read", () => {
       expect(
         factOf(
           { ...HEALTHY, environment: { production: true, label: "Staging" } },

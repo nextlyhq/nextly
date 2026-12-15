@@ -421,3 +421,39 @@ describe("an upload finishing after the field is gone", () => {
     expect(onCommit).not.toHaveBeenCalled();
   });
 });
+
+describe("one media control", () => {
+  it("holds Choose, Upload and the link field ('Paste a link') in one group, the buttons on a line of their own", () => {
+    renderField({
+      services: { MediaPicker: libraryReturning(PICKED), uploadMedia: vi.fn() },
+    });
+    const group = screen.getByRole("group", { name: "Image" });
+    const actions = group.querySelector(".nx-background-image__actions");
+    if (actions === null) throw new Error("no line of buttons");
+    expect(
+      [...actions.querySelectorAll("button")].map(b => b.textContent)
+    ).toEqual(["Choose", "Upload"]);
+    const link = screen.getByRole("textbox", { name: "Image link" });
+    expect(link.getAttribute("placeholder")).toBe("Paste a link");
+    // The link field is the group's own line, after the buttons, never
+    // inside their line where a button could sit on it.
+    expect(link.parentElement).toBe(group);
+    expect(actions.contains(link)).toBe(false);
+    expect(
+      actions.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+  });
+
+  it("holds Replace and Remove on the same line once an image is set", () => {
+    renderField({
+      stored: "https://cdn.example.com/hero.jpg",
+      services: { MediaPicker: libraryReturning(PICKED) },
+    });
+    const actions = screen
+      .getByRole("group", { name: "Image" })
+      .querySelector(".nx-background-image__actions");
+    expect(
+      [...(actions?.querySelectorAll("button") ?? [])].map(b => b.textContent)
+    ).toEqual(["Replace", "Remove"]);
+  });
+});

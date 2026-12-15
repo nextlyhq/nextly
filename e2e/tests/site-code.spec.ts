@@ -22,6 +22,7 @@ import { canvasFrame, CANVAS_FRAME } from "./support/canvas-frame";
 import { signInAsLimitedUser } from "./support/limited-user";
 import { LOCK } from "./support/locks";
 import { olderPreviewToken } from "./support/preview-links";
+import { openSiteSettings } from "./support/settings-doors";
 import { test } from "./support/test";
 
 // The site's code is one per site, and the canvas check opens the homepage.
@@ -187,15 +188,7 @@ test("adds site code from Settings, says what it is, and it runs on a public pag
     await expect(canvasFrame(page).locator(".nx-canvas")).toBeVisible({
       timeout: 30_000,
     });
-    await page
-      .getByRole("navigation", { name: "Editor panels" })
-      .getByRole("button", { name: "Settings" })
-      .click();
-    await page
-      .getByRole("dialog", { name: /^Page settings · / })
-      .getByRole("button", { name: "Site settings" })
-      .click();
-    const dialog = page.getByRole("dialog", { name: "Site settings" });
+    const dialog = await openSiteSettings(page, "Code");
     const section = dialog.getByRole("region", { name: "Code" });
     // The summary names each place code is kept, the site's CSS first, and
     // says nothing is saved in any of them yet.

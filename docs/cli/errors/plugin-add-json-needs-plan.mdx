@@ -1,0 +1,26 @@
+---
+title: PLUGIN_ADD_JSON_NEEDS_PLAN
+description: "`nextly plugins add` was run with `--json` without `--plan` or `--dry-run`. With `--json` it gives the plan as one document and changes nothing."
+---
+
+## Cause
+
+`nextly plugins add` was run with `--json` without `--plan` or `--dry-run`. With `--json` it gives the plan as one document and changes nothing.
+
+This code is retired. `nextly plugins add --json` now applies the plan too, with `--yes`, and writes what it did as one document, with the package manager's output on standard error. No command ends with it any more; it is kept so a script or a log search that names it still reads correctly. Releases before the change ended the command with it:
+
+With `--json`, a command writes exactly one JSON document to standard output. `nextly plugins add --json` gave the plan as that document and changed nothing, and `--json` without `--plan` (or `--dry-run`) was refused before anything was read or changed.
+
+## Fix
+
+- On a release that still ends with it, run `nextly plugins add <name> --plan --json` to read the plan, then `nextly plugins add <name>` without `--json` to add it.
+- On a later release, run `nextly plugins add <name> --json --yes` to apply the plan and read what was done as one document.
+
+## Example
+
+```text
+✗ `nextly plugins add --json` gives the plan and changes nothing, so it needs `--plan`.
+  Why:  With `--json` the command writes one document, and adding the plugin starts a package manager whose output would mix with it. Nothing was changed.
+  Next: Run `nextly plugins add seo --plan --json` to read the plan, then `nextly plugins add seo` without `--json` to add it.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-add-json-needs-plan  (PLUGIN_ADD_JSON_NEEDS_PLAN)
+```

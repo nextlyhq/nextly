@@ -11,6 +11,10 @@
  * @module canonical
  */
 
+import type { PluginSiteView } from "@nextlyhq/plugin-sdk";
+// The one spelling of an address in a URL, through the SDK's routing entry.
+import { addressSegment } from "@nextlyhq/plugin-sdk/routing";
+
 import { originOf } from "./origin";
 
 /**
@@ -23,8 +27,37 @@ export function usableCanonical(
 ): string | undefined {
   const typed = value?.trim();
   if (typed === undefined || typed === "") return undefined;
-  if (typed.startsWith("/")) return onTheSite(typed) ? typed : undefined;
+  if (typed.startsWith("/")) {
+    return onTheSite(typed) ? spelledPath(typed) : undefined;
+  }
   return originOf(typed) === undefined ? undefined : typed;
+}
+
+/**
+ * A path from the root as every address is written: each segment by core's
+ * one serialiser (composed and percent-encoded), whether it was typed plainly
+ * or already escaped, so a canonical names a page exactly as its links and
+ * the sitemap do. A query or fragment is kept as typed. Nothing where the
+ * text holds what no URL can (a lone surrogate).
+ */
+function spelledPath(path: string): string | undefined {
+  const end = path.search(/[?#]/);
+  const pathname = end === -1 ? path : path.slice(0, end);
+  const rest = end === -1 ? "" : path.slice(end);
+  try {
+    const segments = pathname.split("/").map(segment => {
+      let plain = segment;
+      try {
+        plain = decodeURIComponent(segment);
+      } catch {
+        // A stray `%` that is no escape: written as the text it is.
+      }
+      return addressSegment(plain);
+    });
+    return `${segments.join("/")}${rest}`;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -60,29 +93,33 @@ export function typedCanonical(
   return origin !== undefined && own.has(origin) ? usable : undefined;
 }
 
-/** The environment variable naming the site's production addresses. */
-export const PRODUCTION_ADDRESSES_ENV = "NEXTLY_PRODUCTION_ADDRESSES";
-
-/** The origins in a comma-separated list, each once; unusable ones left out. */
-export function originsFrom(list: string | undefined): string[] {
-  if (list === undefined) return [];
+/**
+ * The origins of `addresses`, in order, each once; unusable ones left out.
+ * What every output reads the site's production addresses through: the
+ * rules' list (`SeoRules.productionAddresses`), which already holds core's
+ * where core names any ({@link siteProductionAddresses}).
+ */
+export function productionAddressesOf(
+  addresses: readonly string[] | undefined
+): string[] {
   return [
     ...new Set(
-      list.split(",").flatMap(address => originOf(address.trim()) ?? [])
+      (addresses ?? []).flatMap(address => originOf(address.trim()) ?? [])
     ),
   ];
 }
 
 /**
- * Where the site itself is served: the origins `NEXTLY_PRODUCTION_ADDRESSES`
- * names, which win, or else those the SEO settings hold. The one answer the
- * canonical rule and the staging guard both read.
+ * Where the site itself is served: the production addresses core names for
+ * the deploy (`ctx.site.productionAddresses`, from
+ * `NEXTLY_PRODUCTION_ADDRESSES`), which win, or else those the SEO settings
+ * hold. The one rule the site's rules, the canonical rule and the staging
+ * guard all read; the plugin never reads the variable itself.
  */
-export function productionAddressesOf(
+export function siteProductionAddresses(
+  site: Pick<PluginSiteView, "productionAddresses">,
   fromSettings: readonly string[] | undefined
 ): string[] {
-  const fromEnvironment = originsFrom(process.env[PRODUCTION_ADDRESSES_ENV]);
-  return fromEnvironment.length > 0
-    ? fromEnvironment
-    : originsFrom((fromSettings ?? []).join(","));
+  const fromCore = site.productionAddresses;
+  return productionAddressesOf(fromCore.length > 0 ? fromCore : fromSettings);
 }

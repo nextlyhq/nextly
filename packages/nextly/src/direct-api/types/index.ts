@@ -27,6 +27,8 @@ export type {
   DataFromSingleSlug,
   InProcessRow,
   RowFromCollectionSlug,
+  CollectionReadRow,
+  StatusOption,
   RowFromSingleSlug,
   UserContext,
   RequestContext,

@@ -179,7 +179,9 @@ describe("a plugin's types", () => {
   it("leave a plugin's Singles listed as the site's own when it has its own place, which lists only its collections", () => {
     const groups = arrangeContentMenu(
       {
-        collections: [row("forms", {}, { source: "plugin:forms" })],
+        collections: [
+          row("forms", { isPlugin: true }, { source: "plugin:forms" }),
+        ],
         singles: [
           row("form-settings", {}, { source: "plugin:forms" }),
           row("homepage"),
@@ -192,12 +194,12 @@ describe("a plugin's types", () => {
     ]);
   });
 
-  it("are left out when the plugin has its own place, such as a rail item", () => {
+  it("are left out when the plugin has its own place, such as a rail item, which lists them", () => {
     const groups = arrangeContentMenu(
       {
         collections: [
-          row("forms", {}, { source: "plugin:forms" }),
-          row("submissions", {}, { source: "plugin:forms" }),
+          row("forms", { isPlugin: true }, { source: "plugin:forms" }),
+          row("submissions", { isPlugin: true }, { source: "plugin:forms" }),
           row("posts"),
         ],
         singles: [],
@@ -205,6 +207,25 @@ describe("a plugin's types", () => {
       declared(["posts"], [], plugins)
     );
     expect(shape(groups)).toEqual(["collections: collection/posts"]);
+  });
+
+  it("list a collection the plugin's own place does not list as the site's own, placed outside Collections though the plugin is", () => {
+    // A plugin's own place lists only the collections marked `isPlugin`; one
+    // that is not, such as a page builder's Pages, is listed nowhere else.
+    const groups = arrangeContentMenu(
+      {
+        collections: [
+          row("pages", {}, { source: "plugin:forms" }),
+          row("forms", { isPlugin: true }, { source: "plugin:forms" }),
+          row("posts"),
+        ],
+        singles: [],
+      },
+      declared(["posts"], [], plugins)
+    );
+    expect(shape(groups)).toEqual([
+      "collections: collection/posts, collection/pages",
+    ]);
   });
 
   it("are arranged as the site's own when the configuration no longer declares the plugin", () => {

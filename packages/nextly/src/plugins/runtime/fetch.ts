@@ -22,7 +22,15 @@
  */
 import { NextlyError } from "../../errors/nextly-error";
 
-import { destinationAllowed, judgeAddress } from "./address-rules";
+import {
+  destinationAllowed,
+  judgeAddress,
+  judgeNamedAddress,
+  namesPrivateHost,
+  type AddressVerdict,
+  type PrivateHostEntry,
+} from "./address-rules";
+import { DEFAULT_TIMEOUT_SECONDS } from "./outbound-timeout";
 import type { SendArgs } from "./transport";
 
 /**
@@ -40,8 +48,6 @@ const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 3;
 /** A response body larger than this is refused rather than buffered. */
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
-/** How long one request may take, redirects included. */
-const TIMEOUT_MS = 30_000;
 /**
  * Request headers that do not survive a hop to another origin.
  *
@@ -109,11 +115,24 @@ export interface PluginFetchDeps {
   /** Development installs may reach localhost, for a fake provider in tests. */
   allowLoopback: boolean;
   /**
+   * Hosts the SITE OWNER named for this plugin in
+   * `security.pluginPrivateHosts`: each may answer with a loopback or private
+   * address, and may be reached over plain http when it does. Never from the
+   * plugin's manifest, which names public hosts only.
+   */
+  privateHosts?: readonly PrivateHostEntry[];
+  /**
    * The `User-Agent` sent when the caller names none. Some APIs refuse a
    * request without one — GitHub's REST API among them — and a name that says
    * which plugin is calling is what an operator on the other end needs.
    */
   userAgent?: string;
+  /**
+   * How long one request may take, redirects included, in seconds: the
+   * manifest's `capabilities.net.timeoutSeconds`, or
+   * {@link DEFAULT_TIMEOUT_SECONDS} when it declares none.
+   */
+  timeoutSeconds?: number;
 }
 
 /**
@@ -286,19 +305,49 @@ async function withDeadline<T>(
 }
 
 /**
- * `https:` only, with one exception for a local development server.
+ * `https:` only, with two exceptions that may use plain `http:`: a local
+ * development server, and a host the site owner named as private.
  *
  * A fake identity provider in a test suite has no certificate, and requiring
  * one would mean the only way to test a plugin is to turn this off entirely.
+ * A model server on the owner's LAN usually has none either. For the named
+ * host, whether its answers are actually private is checked once they are
+ * known (`assertPlainHttpPrivate`).
  */
-function assertUsableScheme(
-  url: URL,
-  isLocalhost: boolean,
-  allowLoopback: boolean
-): void {
+function assertUsableScheme(url: URL, plainHttpAllowed: boolean): void {
   if (url.protocol === "https:") return;
-  if (url.protocol === "http:" && isLocalhost && allowLoopback) return;
+  if (url.protocol === "http:" && plainHttpAllowed) return;
   refuse("scheme", { scheme: url.protocol, host: url.hostname });
+}
+
+/**
+ * Refuse plain `http:` to a named host that answers on the public internet.
+ *
+ * The owner's entry opens plain http for a PRIVATE service; a name that
+ * resolves publicly would carry the request unencrypted across the internet,
+ * so it keeps the `https:` rule every other host has.
+ */
+function assertPlainHttpPrivate(
+  answers: readonly ResolvedAddress[],
+  url: URL
+): void {
+  if (url.protocol !== "http:") return;
+  const exposed = answers.find(answer => judgeAddress(answer.address).allowed);
+  if (exposed === undefined) return;
+  refuse("scheme", {
+    scheme: url.protocol,
+    host: url.hostname,
+    address: exposed.address,
+  });
+}
+
+/**
+ * The name to resolve for a URL: its hostname without the brackets an IPv6
+ * literal is written in, which the resolver does not accept.
+ */
+function resolvableName(url: URL): string {
+  const host = url.hostname;
+  return host.startsWith("[") ? host.slice(1, -1) : host;
 }
 
 /**
@@ -311,15 +360,19 @@ function assertUsableScheme(
 function assertAnswersUsable(
   answers: readonly ResolvedAddress[],
   url: URL,
-  isLocalhost: boolean,
-  allowLoopback: boolean
+  access: HopAccess
 ): void {
+  // A host the owner named is judged by the rules for named hosts, which
+  // open loopback and private space and nothing else; every other host by
+  // the ordinary rules.
+  const judge: (address: string) => AddressVerdict = access.named
+    ? judgeNamedAddress
+    : judgeAddress;
   for (const answer of answers) {
-    const verdict = judgeAddress(answer.address);
+    const verdict = judge(answer.address);
     if (verdict.allowed) continue;
 
-    const loopbackInDev =
-      verdict.reason === "loopback" && isLocalhost && allowLoopback;
+    const loopbackInDev = verdict.reason === "loopback" && access.devLoopback;
     if (loopbackInDev) continue;
 
     refuse("address-refused", {
@@ -330,42 +383,80 @@ function assertAnswersUsable(
   }
 }
 
+/** What a hop may reach beyond the ordinary rules, decided from its URL. */
+interface HopAccess {
+  /** A development install reaching its own localhost. */
+  devLoopback: boolean;
+  /** A host and port the site owner named as private. */
+  named: boolean;
+}
+
+/**
+ * The exceptions one URL qualifies for.
+ *
+ * Decided per hop: a redirect reaches this again with its own URL, so a
+ * named host cannot hand a request on to an address nobody named.
+ */
+function hopAccess(url: URL, deps: PluginFetchDeps): HopAccess {
+  const isLocalhost =
+    url.hostname === "localhost" || url.hostname === "127.0.0.1";
+  return {
+    devLoopback: isLocalhost && deps.allowLoopback,
+    named: namesPrivateHost(url, deps.privateHosts ?? []),
+  };
+}
+
+/**
+ * Refuse a host and port neither the manifest nor the owner names.
+ *
+ * The port as well as the host: an entry naming only the host allows its
+ * scheme's default port, and `host:port` names another. A development
+ * loopback target may use any port, since a fake provider's is not known
+ * until it listens.
+ */
+function assertDestinationDeclared(
+  url: URL,
+  allowlist: readonly string[],
+  access: HopAccess
+): void {
+  if (access.named) return;
+  if (destinationAllowed(url, allowlist, access.devLoopback)) return;
+  refuse("host-not-declared", {
+    host: url.hostname,
+    port: url.port === "" ? null : url.port,
+  });
+}
+
+/** Every answer the resolver gives for a URL's host, or a refusal for none. */
+async function resolvedAnswers(
+  url: URL,
+  deps: PluginFetchDeps
+): Promise<ResolvedAddress[]> {
+  const answers = await deps.resolve(resolvableName(url));
+  if (answers.length === 0) {
+    refuse("unresolved", { host: url.hostname });
+  }
+  return answers;
+}
+
 /**
  * Check one URL, and return the address to send it to.
  *
  * Exported for the tests, because this is where every refusal is decided and
  * a redirect has to pass through exactly the same check as the first request.
+ * Each step is its own function, so the order they run in reads here.
  */
 export async function vetUrl(
   url: URL,
   deps: PluginFetchDeps
 ): Promise<ResolvedAddress[]> {
-  // `https:` only, with one exception for a local development server: a fake
-  // identity provider in a test suite has no certificate, and requiring one
-  // would mean the only way to test a plugin is to turn this off entirely.
-  const isLocalhost =
-    url.hostname === "localhost" || url.hostname === "127.0.0.1";
-  assertUsableScheme(url, isLocalhost, deps.allowLoopback);
+  const access = hopAccess(url, deps);
+  assertUsableScheme(url, access.devLoopback || access.named);
+  assertDestinationDeclared(url, deps.allowlist, access);
 
-  // The port as well as the host: an entry naming only the host allows its
-  // scheme's default port, and `host:port` names another. A development
-  // loopback target may use any port, since a fake provider's is not known
-  // until it listens.
-  if (
-    !destinationAllowed(url, deps.allowlist, isLocalhost && deps.allowLoopback)
-  ) {
-    refuse("host-not-declared", {
-      host: url.hostname,
-      port: url.port === "" ? null : url.port,
-    });
-  }
-
-  const answers = await deps.resolve(url.hostname);
-  if (answers.length === 0) {
-    refuse("unresolved", { host: url.hostname });
-  }
-
-  assertAnswersUsable(answers, url, isLocalhost, deps.allowLoopback);
+  const answers = await resolvedAnswers(url, deps);
+  assertAnswersUsable(answers, url, access);
+  if (access.named && !access.devLoopback) assertPlainHttpPrivate(answers, url);
 
   // Every answer, not just the first: a provider publishing several records
   // for failover expects a client to fall back when one is temporarily
@@ -391,15 +482,19 @@ export function createPluginFetch(
     const redirectMode = merged.redirect ?? "follow";
     let remaining = MAX_REDIRECTS;
     // Fixed BEFORE the loop, so every hop spends the same budget. Set inside,
-    // each redirect would start a fresh thirty seconds and a chain of them
-    // could hold a worker far past the bound this constant states.
-    const deadlineAt = Date.now() + TIMEOUT_MS;
+    // each redirect would start a fresh budget and a chain of them could hold
+    // a worker far past the limit the manifest states.
+    const timeoutSeconds = deps.timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS;
+    const deadlineAt = Date.now() + timeoutSeconds * 1000;
     // The request as it stands for THIS hop. A redirect may change it: the
     // original was replayed unchanged to every target, so an OAuth form or a
     // binary credential posted to one allowed host was re-sent verbatim to
     // whatever other allowed host it redirected to.
     let hop: RequestInit = withDefaultUserAgent(merged, deps.userAgent);
     let redirected = false;
+    // The rules this hop is judged by. A redirect keeps the owner's named
+    // hosts only while it comes FROM one (`depsAfterRedirect`).
+    let hopDeps = deps;
     for (;;) {
       // Inside the deadline AND against the caller's cancellation, because
       // the DNS lookup it performs is outside every timer this function
@@ -407,7 +502,7 @@ export function createPluginFetch(
       // disconnected would otherwise keep waiting on a stalled resolver
       // until the fixed budget answered for it. The lookup itself cannot
       // be interrupted, but the caller is released the moment it cancels.
-      const response = await sendOneHop(url, hop, deps, {
+      const { response, addresses } = await sendOneHop(url, hop, hopDeps, {
         deadlineAt,
         callerSignal: merged.signal ?? undefined,
       });
@@ -424,9 +519,40 @@ export function createPluginFetch(
       const from = url;
       url = resolvedLocation(location, url);
       hop = nextHop(hop, response.status, from, url);
+      hopDeps = depsAfterRedirect(deps, hopDeps, from, addresses);
       redirected = true;
     }
   };
+}
+
+/**
+ * The rules the hop after a redirect from `from` is judged by.
+ *
+ * A named private host is reachable by a redirect only from a named host that
+ * actually answered privately, as a browser's Private Network Access lets only
+ * a private origin reach a private address. Naming a host is not what makes it
+ * private: a named name that resolved to a public address is a public origin,
+ * and a public origin answering with a redirect into the LAN is the pivot that
+ * would otherwise turn the owner's entry into a way in from outside. From such
+ * a hop on, the request is judged as if nothing were named.
+ */
+function depsAfterRedirect(
+  deps: PluginFetchDeps,
+  current: PluginFetchDeps,
+  from: URL,
+  fromAddresses: readonly ResolvedAddress[]
+): PluginFetchDeps {
+  const namedSource = namesPrivateHost(from, current.privateHosts ?? []);
+  if (namedSource && answeredPrivately(fromAddresses)) return deps;
+  return { ...deps, privateHosts: [] };
+}
+
+/**
+ * Whether every address a hop was vetted against is private or loopback: none
+ * is one the ordinary rules would let a plugin reach as a public host.
+ */
+function answeredPrivately(addresses: readonly ResolvedAddress[]): boolean {
+  return addresses.every(answer => !judgeAddress(answer.address).allowed);
 }
 
 /**
@@ -598,12 +724,15 @@ async function sendOneHop(
   hop: RequestInit,
   deps: PluginFetchDeps,
   bounds: { deadlineAt: number; callerSignal?: AbortSignal }
-): Promise<Response> {
+): Promise<{ response: Response; addresses: ResolvedAddress[] }> {
   const addresses = await raceCallerAbort(
     withDeadline(vetUrl(url, deps), bounds.deadlineAt, url),
     bounds.callerSignal
   );
-  return firstConnectedAddress(
+  // The vetted addresses go back with the response, because whether a
+  // redirect from this hop may keep the owner's named hosts depends on
+  // whether this hop answered privately (`depsAfterRedirect`).
+  const response = await firstConnectedAddress(
     (hop.method ?? "GET").toUpperCase(),
     addresses,
     () => bounds.callerSignal?.aborted === true,
@@ -618,6 +747,7 @@ async function sendOneHop(
         maxBodyBytes: MAX_BODY_BYTES,
       })
   );
+  return { response, addresses };
 }
 
 /**

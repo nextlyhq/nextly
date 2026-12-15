@@ -20,6 +20,7 @@ import * as React from "react";
 
 import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import type { EditorState } from "../../store/editor-state";
+import { FieldRow } from "../field-row";
 import { HeldByLock } from "../held-by-lock";
 import type { PanelSection } from "../panel-section";
 import { SettingSlot } from "../settings-filter";
@@ -72,13 +73,11 @@ export function AccordionIconField({
   return (
     <SettingSlot ids={["disclosureIcon"]}>
       <HeldByLock reasonId={heldBy}>
-        <div
-          className="nx-inspector__field"
+        <FieldRow
+          label={ICON_WORDS}
+          labelId={`${id}-label`}
           data-content-control="accordion-icon"
         >
-          <p className="nx-inspector__field-name" id={`${id}-label`}>
-            {ICON_WORDS}
-          </p>
           <SegmentedChoice
             id={id}
             labelledBy={`${id}-label`}
@@ -114,7 +113,7 @@ export function AccordionIconField({
               </ChromeTooltip>
             </TooltipProvider>
           )}
-        </div>
+        </FieldRow>
       </HeldByLock>
     </SettingSlot>
   );

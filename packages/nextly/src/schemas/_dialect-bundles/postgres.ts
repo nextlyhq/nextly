@@ -53,7 +53,9 @@ export {
 export { nextlyLimitStore } from "../limit-store/postgres";
 export { nextlyCacheTagExpiries } from "../cache-tag-expiries/postgres";
 export { nextlyCliCredentialsPg as nextlyCliCredentials } from "../cli-credentials/postgres";
+export { nextlyCliSignInRequestsPg as nextlyCliSignInRequests } from "../cli-sign-in-requests/postgres";
 export { nextlyDataRunsPg as nextlyDataRuns } from "../data-runs/postgres";
+export { nextlyHeldWritesPg as nextlyHeldWrites } from "../held-writes/postgres";
 export { nextlySpentChallenges } from "../spent-challenges/postgres";
 export { nextlySchemaOwners } from "../schema-owners/postgres";
 export { nextlyWidgetLayout } from "../widget-layout/postgres";
@@ -181,3 +183,5 @@ export {
 // a fresh database, for the reason the release tables above give.
 export { nextlyPreviewLinksPg as nextlyPreviewLinks } from "../preview-links/postgres";
 export { nextlyLanguagesPg as nextlyLanguages } from "../languages/postgres";
+// Deleted items, kept until restored or removed for good.
+export { nextlyTrashPg as nextlyTrash } from "../trash/postgres";

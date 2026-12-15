@@ -392,20 +392,56 @@ describe("the rail's panel keys", () => {
     }
   });
 
-  it("can be turned off in Help, and then none answers or is offered", async () => {
-    // A key with no modifier can be set off by speech input; WCAG 2.1.4 asks
-    // for a way to turn it off.
+  it("keeps the switch in Help where the host draws no Settings to hold it", async () => {
     const store = memoryStore();
     renderShell({ store, renderPanel: panel => <p>{panel} panel</p> });
     fireEvent.click(railItem("Help"));
     const keys = await screen.findByRole("switch", {
       name: "Single-letter shortcuts",
     });
+    fireEvent.click(keys);
+    await waitFor(() => expect(readPreferences(store).panelKeys).toBe(false));
+  });
+
+  it("can be turned off in Settings, not in Help, and then none answers or is offered", async () => {
+    // A key with no modifier can be set off by speech input; WCAG 2.1.4 asks
+    // for a way to turn it off. It is a setting, so it is in Settings: the
+    // shell hands its switch to the host's Settings among the editor's
+    // preferences, and Help only lists the keys.
+    const store = memoryStore();
+    renderShell({
+      store,
+      renderPanel: panel => <p>{panel} panel</p>,
+      renderSettings: dialog =>
+        dialog.open ? (
+          <section aria-label="Host settings">
+            {dialog.editorPreferences}
+          </section>
+        ) : null,
+    });
+    fireEvent.click(railItem("Help"));
+    await screen.findByRole("dialog");
+    expect(
+      screen.queryByRole("switch", { name: "Single-letter shortcuts" })
+    ).toBeNull();
+    // It says where the switch is.
+    expect(
+      screen.getByText("Turn single-letter shortcuts on or off in Settings.")
+    ).toBeTruthy();
+    fireEvent.keyDown(document.activeElement ?? document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    fireEvent.click(railItem("Settings"));
+    const keys = within(
+      screen.getByRole("region", { name: "Host settings" })
+    ).getByRole("switch", { name: "Single-letter shortcuts" });
     expect(keys.getAttribute("aria-checked")).toBe("true");
 
     fireEvent.click(keys);
-    fireEvent.keyDown(document.activeElement ?? document, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(keys.getAttribute("aria-checked")).toBe("false")
+    );
+    act(() => keys.blur());
 
     fireEvent.keyDown(document.body, { key: "l" });
     expect(railItem("Layers").getAttribute("aria-pressed")).toBe("false");
@@ -789,7 +825,7 @@ describe("Help", () => {
     const dialog = await screen.findByRole("dialog", { name: "Help" });
     // The shell's own region binding, read from the live registry rather than
     // from a list written for Help.
-    expect(dialog.textContent).toContain("Move to the next area of the editor");
+    expect(dialog.textContent).toContain("Move to the next part of the editor");
 
     fireEvent.keyDown(document.activeElement ?? document.body, {
       key: "Escape",
@@ -852,6 +888,24 @@ describe("Settings, as the host's dialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
     expect(item.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("tells the host whether the rail's item or its own request opened it", () => {
+    const { handed, renderSettings } = settingsHost();
+    renderShell({ renderSettings, openSettingsRequest: { count: 1 } });
+    expect(handed.at(-1)).toMatchObject({ open: true, openedBy: "request" });
+    // The item opened nothing, so it is not shown pressed.
+    expect(
+      screen
+        .getByRole("button", { name: "Settings" })
+        .getAttribute("aria-pressed")
+    ).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    // Closing keeps what opened it, so the host closes the same dialog.
+    expect(handed.at(-1)).toMatchObject({ open: false, openedBy: "request" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(handed.at(-1)).toMatchObject({ open: true, openedBy: "rail" });
   });
 
   it("hands the dialog the rail's item to return focus to", () => {

@@ -22,10 +22,12 @@ It ships as a plugin, `@nextlyhq/plugin-page-builder`.
 - **Icons.** The Icon block draws one icon from the built-in [Lucide](https://lucide.dev)
   set as inline SVG, rendered on the server, so a published page ships no script for it.
   Its **Icon** control (Content tab) opens a search-first picker that offers the icons you
-  used last first. It is sized by its font size and drawn in its text colour (Style tab).
-  Leave **Screen reader label** empty for a decorative icon, which screen readers skip;
-  fill it in for an icon that says something on its own. A linked icon is named by its
-  label, or by the icon's name when there is none. The page stores the icon's id
+  used last first. It is sized by its font size and drawn in its text colour: under the
+  icon, **Style › Size** takes you to its size. **Decorative** (on for a new icon) hides it
+  from screen readers; turn it off for an icon that says something on its own and give it
+  a **Screen reader label** for what it means. A linked icon is never decorative: name it
+  for where the link goes, or it is named by the icon's name. An icon saved before
+  **Decorative** existed reads as it did: decorative with an empty label, named with one. The page stores the icon's id
   (`lucide:star`); an id the set no longer draws renders nothing, and the editor says so.
 - **Accordions.** A new accordion starts with three questions, "Question 1" to
   "Question 3", each with a Text answer to write over. While the accordion or one of its
@@ -133,7 +135,7 @@ builder opens.
 
 The Page Builder has its own item in the admin's rail, right after **Forms** (after
 **Media** on a site without the form builder). Its panel lists the libraries pages are
-built from, each with how many you can see: **Saved sections**, **Components**, **Header & footer** and
+built from, each with how many you can see: **Sections**, **Components**, **Header & footer** and
 **Collection templates**. Under **Checks**, **Connected fields to fix** shows a badge while any
 connected field needs fixing.
 
@@ -150,8 +152,8 @@ Clicking the item opens the **Page Builder** overview
   and it is listed here.
 
 The overview is for people who can edit pages. Anyone else opening the item lands on the
-first library they can read. To keep the Page Builder under **Plugins** instead, set its
-placement in `admin.pluginOverrides`:
+first library they can read. To list the Page Builder's items inside **Collections** instead
+of as its own item, set its placement in `admin.pluginOverrides`:
 
 ```ts
 import { defineConfig } from "nextly";
@@ -159,11 +161,15 @@ import { defineConfig } from "nextly";
 export default defineConfig({
   admin: {
     pluginOverrides: {
-      "nextlyhq-plugin-page-builder": { placement: "plugins" },
+      "nextlyhq-plugin-page-builder": { placement: "collections" },
     },
   },
 });
 ```
+
+The places are the main menu (`"standalone"`), `"collections"`, `"singles"`, `"users"`,
+`"settings"` and `"none"`; a single item can be moved with `items`. See
+[Admin UI](/docs/plugins/admin-ui).
 
 ## Render the pages
 
@@ -176,9 +182,11 @@ anything it is drawn from, refreshes it.
 ```tsx
 // src/app/(frontend)/[...slug]/page.tsx
 import { createPublicBlocksPage } from "@nextlyhq/blocks-react/next";
+import { loadSiteStyle, SITE_STYLE_SLUG } from "@nextlyhq/plugin-page-builder";
 import { getNextly } from "nextly";
 import type {
   NextlyContentReader,
+  NextlySingleReader,
   PublicSiteSettingsSource,
 } from "nextly/runtime";
 
@@ -191,11 +199,14 @@ const instance = () => getNextly({ config: nextlyConfig });
 // Annotated rather than inferred: without a contextual type these `args`
 // parameters are implicitly `any`, which fails `next build` under strict mode.
 const reader: NextlyContentReader &
+  NextlySingleReader &
   PublicSiteSettingsSource & {
     media: Pick<NextlyInstance["media"], "findByID">;
   } = {
   find: async args => (await instance()).find(args),
   findByID: async args => (await instance()).findByID(args),
+  // The site style is a single, read through this.
+  findSingle: async args => (await instance()).findSingle(args),
   // The site's name, address, logo and time zone a page shows, read from this
   // instance. Omit it and the page shows the settings of the process's
   // registered instance, and the route warns once.
@@ -211,15 +222,13 @@ const route = createPublicBlocksPage({
   collections: ["pages"],
   field: "content",
   nextly: reader,
-  styleContext: {
-    breakpoints: {
-      viewport: [
-        { id: "base", label: "Base" },
-        { id: "tablet", label: "Tablet", maxWidth: 1024 },
-        { id: "mobile", label: "Mobile", maxWidth: 640 },
-      ],
-      container: [],
-    },
+  // The site style the editor saved, over pageBuilder({ siteStyle }): its
+  // screen sizes, tokens and styles. The route reads the page builder's
+  // remotePatterns, limits and maxQueries itself, so it states none of them.
+  siteStyles: {
+    read: () => loadSiteStyle({ nextly: reader }),
+    // Named so that saving the site style refreshes cached pages.
+    singles: [SITE_STYLE_SLUG],
   },
 });
 
@@ -237,9 +246,11 @@ export default route.ContentPage;
 ```
 
 <Callout>
-  The breakpoints are optional. A site that states none, here or in the editor,
-  is drawn at the built-in Tablet (1024px) and Mobile (640px) sizes, on the
-  canvas and on published pages alike. A set you state replaces them whole.
+  The breakpoints are optional. A site that states none, in
+  `pageBuilder({ siteStyle })` or in the editor, is drawn at the built-in Tablet
+  (1024px) and Mobile (640px) sizes, on the canvas and on published pages alike.
+  A set you state replaces them whole. Every option the route reads for you:
+  [pageBuilder() options](/docs/page-builder/options).
 </Callout>
 
 The route draws the blocks your site registered, the core set and every block a plugin adds,
@@ -289,7 +300,7 @@ const route = createPublicBlocksPage({
   collections: ["pages"],
   field: "content",
   nextly: reader,
-  // Your route's other options stay as they are, its `styleContext` among them.
+  // Your route's other options stay as they are, its `siteStyles` among them.
   imageCopies: pageBuilderImageCopies(reader),
 });
 ```
@@ -434,9 +445,9 @@ ones: **Tablet** at 1024px and **Mobile** at 640px. The canvas and the published
 same set, so a Menu left at its default shows "☰" on phones from the start. They are never
 stored: the screen size editor lists them, and changing one saves your own set, which then
 replaces them whole. A site always keeps at least one screen size, since removing them all
-would bring the built-in ones back. A host stating its own set in code states it in
-`pageBuilder({ siteStyle })` as well as in its route's `styleContext`, so the editor draws
-the same sizes the route publishes.
+would bring the built-in ones back. A host stating its own set in code states it once, in
+`pageBuilder({ siteStyle })`: the editor draws those sizes, and a route reading the site
+style through `loadSiteStyle()` publishes them.
 
 In the editor, the device buttons choose which breakpoint you are styling. The base
 breakpoint is named **Desktop**. The width the canvas lays the page out at is shown beside
@@ -473,12 +484,13 @@ published page would never show them. Styles a page already held there still sav
   files, such as a `globals.css` that styles `h2` or `body`, do not reach the canvas, and
   boxes size as `border-box`, which most site resets set.
 - **Saved breakpoints reach a page only when its route reads them.** Breakpoints you save
-  in the editor are stored in the plugin's `site-style` single. The route above compiles
-  against the breakpoints it declares in `styleContext` and never reads that single, so a
-  breakpoint added in the editor styles the canvas but not the published page. To serve
-  what the editor saved, pass `siteStyles` to `createBlocksPage`, with `loadSiteStyle` and
-  `SITE_STYLE_SLUG` from `@nextlyhq/plugin-page-builder`, and give the reader
-  `findSingle`, adding `NextlySingleReader` from `nextly/runtime` to its type:
+  in the editor are stored in the plugin's `site-style` single. A route without
+  `siteStyles` never reads that single, so a breakpoint added in the editor styles the
+  canvas but not the published page. To serve what the editor saved, pass `siteStyles` to
+  `createBlocksPage`, with `loadSiteStyle` and `SITE_STYLE_SLUG` from
+  `@nextlyhq/plugin-page-builder`, and give the reader `findSingle`, adding
+  `NextlySingleReader` from `nextly/runtime` to its type. `loadSiteStyle` starts from
+  `pageBuilder({ siteStyle })`, so the route states no breakpoints of its own:
 
 ```tsx
 // src/app/(frontend)/[...slug]/page.tsx, serving the breakpoints the editor saved
@@ -521,19 +533,9 @@ const { ContentPage, generateMetadata } = createBlocksPage({
     // Named so that saving the site style refreshes cached pages.
     singles: [SITE_STYLE_SLUG],
   },
-  // Used until breakpoints are saved in the editor: a new site has none
-  // stored. Optional: with none stated anywhere, the built-in Tablet and
-  // Mobile sizes apply.
-  styleContext: {
-    breakpoints: {
-      viewport: [
-        { id: "base", label: "Base" },
-        { id: "tablet", label: "Tablet", maxWidth: 1024 },
-        { id: "mobile", label: "Mobile", maxWidth: 640 },
-      ],
-      container: [],
-    },
-  },
+  // No styleContext: until breakpoints are saved in the editor, the page uses
+  // the ones in pageBuilder({ siteStyle }), or the built-in Tablet and Mobile
+  // sizes where the code states none.
 });
 
 export { generateMetadata };
@@ -601,7 +603,8 @@ export const Homepage = defineSingle({
 A page's address is its slug, and it may sit beneath another page's: type
 `docs/getting-started/install` in the slug and the page is served at
 `/docs/getting-started/install`. Each part is normalised as a one-part address
-is (`Getting Started` becomes `getting-started`), and one leading or trailing `/`
+is (`Getting Started` becomes `getting-started`, `ہمارے بارے میں` becomes
+`ہمارے-بارے-میں`; see [Entry addresses](/docs/configuration/collections#entry-addresses)), and one leading or trailing `/`
 is dropped. An address with an empty part (`docs//install`), a `.` or `..` part, a
 part with no letters or numbers left, a reserved path (`admin`, `api/...`,
 `_next/...`, one part or several) or more than 255 characters is refused when the page is saved, with
@@ -697,7 +700,9 @@ build: against a database without the plugin's tables, the build stops and names
 command.
 
 A page is served as `createBlocksPage` serves it. An entry is drawn with its
-collection's published template, reading the entry as a visitor would, and takes
+collection's published template (the alternate it picked, while that is published, else
+the default; see [Alternate templates](/docs/page-builder/compose-through-the-api#alternate-templates)),
+reading the entry as a visitor would, and takes
 its title, description and image from the template's SEO settings. A path nobody
 holds is not found, and so is an entry with neither a published template nor a
 published own design (below).
@@ -721,17 +726,19 @@ kept, so a miss there is answered by `notFound()` and the handler is not called.
 An entry with its own design ([An entry's own design](/docs/page-builder/compose-through-the-api#an-entrys-own-design))
 is drawn with that design instead, and takes its SEO settings from it, once the design
 is published. Until then, and after it is removed, the entry keeps its collection's
-template. A draft own design is never drawn by this route, in preview mode too:
+template. Nothing offers an entry a new own design: an entry that should look different
+picks an alternate template instead. A draft own design is never drawn by this route, in preview mode too:
 preview it in the editor. Publishing, unpublishing or
 removing an own design refreshes the entry's cached page, as a change to the template
-does. The design is read with the template in one query, through
+does. The design is read with the templates in one query, after the entry's pick, through
 `pageBuilderContent()`'s `templates.readFor`; a provider written by hand without it
-draws every entry with its collection's template.
+draws every entry with its collection's default template. A host that renames the
+plugin's collections passes `templatePicksCollection` beside `templatesCollection`.
 
 #### An entry's list split into pages
 
-Where the design drawing an entry (its published own design, else its collection's
-published template) splits a Collection list into pages, the entry holds that list's
+Where the design drawing an entry (its published own design, else the published alternate
+template it picked, else its collection's published default) splits a Collection list into pages, the entry holds that list's
 later pages beside its address, as a page does: `/blog/hello/page/2`,
 `/blog/hello/page/3` and on, as one claim, and the route serves each by drawing the
 entry with that page of the list. `/blog/hello/page/1` redirects to `/blog/hello`,
@@ -743,7 +750,9 @@ its list shows one page, linking to no later page, until the page frees the addr
 then pages without the entry being saved. An entry left waiting for its own address,
 because another document holds it, waits for its later pages as well, and is given both
 together once that document frees the address. Turning Split into pages off, unpublishing the paged design, or
-removing it frees the later pages and keeps the entry's address. Later pages are not
+removing it frees the later pages and keeps the entry's address. Picking another template, or
+publishing, unpublishing or deleting an alternate, settles the later pages of the entries
+that picked it the same way. Later pages are not
 pre-rendered by `createPublicContentPage`; each renders on its first request.
 
 An entry keeps its address while its own design is published, even when its

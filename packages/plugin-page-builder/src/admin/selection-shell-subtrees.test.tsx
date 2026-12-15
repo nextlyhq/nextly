@@ -172,6 +172,24 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => {
       draggingBlockName: null,
     }),
     useInlineText: () => ({ onDoubleClick: () => {} }),
+    // The rail's gear opens the site's Settings; this file is about Page
+    // settings, which the editor's own requests open. The shell is told
+    // every opening is such a request, through one function for as long
+    // as the editor hands the same one, so what it memoises stays kept.
+    BuilderShell: (
+      props: React.ComponentProps<typeof real.BuilderShell>
+    ): React.JSX.Element => {
+      const render = props.renderSettings;
+      const asRequest = React.useMemo(
+        () =>
+          render === undefined
+            ? undefined
+            : (dialog: Parameters<typeof render>[0]) =>
+                render({ ...dialog, openedBy: "request" }),
+        [render]
+      );
+      return <real.BuilderShell {...props} renderSettings={asRequest} />;
+    },
   };
 });
 
@@ -220,6 +238,9 @@ vi.mock("./site-style-read", () => ({
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
+  // The site's environment in the editor's bar: the admin's own, tested
+  // beside it, and nothing here.
+  EnvironmentBarMark: () => null,
   useDocumentOpensIn: () => null,
   PIN_TO_DASHBOARD_ACTION: "pin-to-dashboard",
   useMediaResolver: (

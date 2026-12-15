@@ -7,6 +7,8 @@
 
 import { isNextBuildPhase } from "@nextlyhq/adapter-drizzle/build-phase";
 
+import { buildErrorResponse } from "../api/error-response";
+import { readOrGenerateRequestId } from "../api/request-id";
 import { buildAuthRouterDeps } from "../auth/handlers/deps-bridge";
 import { routeAuthRequest } from "../auth/handlers/router";
 import { setSessionStandingBoot } from "../auth/session/session-standing";
@@ -23,6 +25,8 @@ import {
   recordRegisteredLocalization,
   registeredLocalization,
 } from "../di/registered-localization";
+import { NextlyError } from "../errors/nextly-error";
+import { runWithRequestScope } from "../hooks/request-scope";
 import { awaitBootMigrations } from "../init/boot-migrations-gate";
 import {
   buildServiceConfig,
@@ -524,7 +528,8 @@ export async function handleAuthRequest(
   params: string[],
   _httpMethod: string
 ): Promise<Response> {
-  await ensureServicesInitialized();
+  const notServing = await answerWhenNotServing(req);
+  if (notServing) return notServing;
 
   // Build the auth path from params (e.g., ["auth", "login"] -> "login")
   // Handle nested paths like ["auth", "verify-email", "resend"] -> "verify-email/resend"
@@ -533,7 +538,14 @@ export async function handleAuthRequest(
   // Build deps from DI container and route to the appropriate handler
 
   const deps = buildAuthRouterDeps(getService as (name: string) => unknown);
-  const response = await routeAuthRequest(req, authPath, deps);
+  // Pins the request for everything the route reaches, as every other HTTP
+  // boundary does, so the links its emails carry (a password reset, an
+  // email verification) can be built from the address it came in on, and a
+  // hook it runs is told about the request rather than taking it for
+  // background work.
+  const response = await runWithRequestScope(req, () =>
+    routeAuthRequest(req, authPath, deps)
+  );
 
   if (response) {
     return response;
@@ -546,6 +558,41 @@ export async function handleAuthRequest(
     }),
     { status: 404, headers: { "Content-Type": "application/json" } }
   );
+}
+
+/**
+ * Initializes the services, or answers with the error that kept them from
+ * starting. Null when they serve.
+ *
+ * The admin's first reads are auth routes (setup status, the session), and a
+ * start that fails there used to escape as the framework's bare 500, which
+ * the admin can only take for a server it cannot reach. A `NextlyError` is
+ * answered with its own envelope instead, as the admin's startup request
+ * already answers the same failure for each of its parts, so a failure with a
+ * remedy says it (`database/sqlite-driver-build`). Any other throw escapes as
+ * before. Logged here, since an answered error no longer reaches the
+ * framework's own log.
+ */
+async function answerWhenNotServing(req: Request): Promise<Response | null> {
+  try {
+    await ensureServicesInitialized();
+    return null;
+  } catch (error) {
+    if (!NextlyError.is(error)) throw error;
+    const requestId = readOrGenerateRequestId(req);
+    try {
+      const { getNextlyLogger } = await import("../observability/logger");
+      getNextlyLogger().error({
+        kind: "auth-route-not-serving",
+        ...error.toLogJSON(requestId),
+        route: new URL(req.url).pathname,
+        method: req.method,
+      });
+    } catch {
+      // A logger that cannot write must not turn the answer into a 500.
+    }
+    return buildErrorResponse(error, { requestId });
+  }
 }
 
 /**

@@ -263,7 +263,9 @@ export interface DocumentFieldsOfTypeRead {
  */
 export function useDocumentFieldsOfType(
   fieldType: string
-): ((read?: DocumentFieldsOfTypeRead) => readonly DocumentFieldOfType[]) | null {
+):
+  | ((read?: DocumentFieldsOfTypeRead) => readonly DocumentFieldOfType[])
+  | null {
   const source = useContext(DocumentFormContext);
   const form = source?.form;
   const fields = source?.fields;
