@@ -42,7 +42,9 @@ export interface ComponentUsedOn {
  * counted, is absent: the list then says nothing for it rather than a number
  * nobody counted.
  */
-export type ComponentUsedOnResponse = Readonly<Record<string, ComponentUsedOn>>;
+export type ComponentUsedOnResponse = Readonly<
+  Record<string, ComponentUsedOn>
+>;
 
 /** Where the Collection templates list reads how many entries each draws. */
 export const TEMPLATE_USES_ROUTE_PATH = "/templates/used-on";
