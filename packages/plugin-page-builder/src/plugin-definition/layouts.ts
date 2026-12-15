@@ -5,7 +5,7 @@
  * Layout, remove a Layout, and list the Layouts an author may choose.
  */
 import { DEFAULT_LIMITS } from "@nextlyhq/blocks-engine";
-import type { PluginRoute } from "@nextlyhq/plugin-sdk";
+import { NextlyError, type PluginRoute } from "@nextlyhq/plugin-sdk";
 
 import { areaComponentRoute } from "../area-component-route";
 import { COMPONENTS_SLUG } from "../collections/components";
@@ -70,7 +70,33 @@ export function installLayoutReadinessNotice(ctx: InitContext): void {
     settings:
       ctx.self.singles[PAGE_BUILDER_SETTINGS_SLUG] ??
       PAGE_BUILDER_SETTINGS_SLUG,
+    components: ctx.self.collections[COMPONENTS_SLUG] ?? COMPONENTS_SLUG,
   });
+}
+
+/**
+ * A route that works on header & footer sets, answering "not found" once the
+ * carry-over of the sets to each page's own header and footer has started:
+ * from then on a set is no longer the site's default nor any page's choice,
+ * and choosing or changing one would be overruled by what the carry-over
+ * already wrote. Before it starts it answers as it always did.
+ */
+function whileSetsOffered(def: Definition, route: PluginRoute): PluginRoute {
+  return {
+    ...route,
+    handler: async (req, ctx) => {
+      const carryOver = def.state.defaultLayoutSetup?.carryOver;
+      if (
+        carryOver !== undefined &&
+        (carryOver.retirement.carried || (await carryOver.mark.read()) !== null)
+      ) {
+        throw NextlyError.notFound({
+          logContext: { reason: "header-footer-sets-retired" },
+        });
+      }
+      return route.handler(req, ctx);
+    },
+  };
 }
 
 /** The routes Layouts contribute, by name. */
@@ -92,12 +118,12 @@ export function routesForLayouts(def: Definition): {
     // than an edit to the settings Single, because choosing a default has
     // preconditions (the Layout is published, the caller may publish
     // Layouts) that a plain Single write cannot state.
-    makeDefault: makeDefaultRoute(),
+    makeDefault: whileSetsOffered(def, makeDefaultRoute()),
     // Remove Layout: the one way a Layout is deleted or unpublished, fenced
     // and checked so no page and not the site's default is taken from
     // under it. The Layout's own delete and unpublish refuse every write
     // that does not come through here.
-    removeLayout: removeLayoutRoute(),
+    removeLayout: whileSetsOffered(def, removeLayoutRoute()),
     // The Layouts an author may choose for a page, with the published
     // regions the editor draws around it, read as the author from the
     // component store the editor's library reads, under the bounds the
@@ -108,31 +134,46 @@ export function routesForLayouts(def: Definition): {
     ),
     // How many pages use each set the caller may read, counted as the
     // system and answered as numbers only.
-    layoutCounts: layoutCountsRoute(),
+    layoutCounts: whileSetsOffered(def, layoutCountsRoute()),
     // The publisher of the first header or footer, told once that it now
     // fills the default: asked by the screen they published from.
     fillNotices: fillNoticesRoute(),
     // A set's rename and copy from the builder's Pages panel, each gated by
     // the set write it makes and written as the caller.
-    layoutWrites: layoutWriteRoutes(componentStoreOf(opts)),
+    layoutWrites: layoutWriteRoutes(componentStoreOf(opts)).map(route =>
+      whileSetsOffered(def, route)
+    ),
     // The components marked for an area, and the write putting one in a
     // set's area: the builder's "Use a component" menu on the starter.
+    // The list of components marked for an area stays: the page's Header
+    // and Footer rows list from it. Only the write into a set's area goes.
     layoutArea: layoutAreaRoutes(
       componentStoreOf(opts),
       () => opts.limits ?? DEFAULT_LIMITS
+    ).map(route =>
+      route.method === "GET" ? route : whileSetsOffered(def, route)
     ),
     // Every published component a set's header or footer may name, the
     // ones marked for the area first: the set view's pickers in the builder.
-    setAreaChoices: setAreaChoicesRoute(
-      componentStoreOf(opts),
-      () => opts.limits ?? DEFAULT_LIMITS
+    setAreaChoices: whileSetsOffered(
+      def,
+      setAreaChoicesRoute(
+        componentStoreOf(opts),
+        () => opts.limits ?? DEFAULT_LIMITS
+      )
     ),
     // "+ Create a header" in a set's picker: the component alone, the
     // starter's design, created as the caller; the set's form takes it.
-    areaComponent: areaComponentRoute(componentStoreOf(opts)),
+    areaComponent: whileSetsOffered(
+      def,
+      areaComponentRoute(componentStoreOf(opts))
+    ),
     // "Create a header" on the band the canvas draws where the default set
     // has no header (or footer): the starter design, created as the caller
     // and put in the default.
-    createInArea: createInAreaRoute(componentStoreOf(opts)),
+    createInArea: whileSetsOffered(
+      def,
+      createInAreaRoute(componentStoreOf(opts))
+    ),
   };
 }
