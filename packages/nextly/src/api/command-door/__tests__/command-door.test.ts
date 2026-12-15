@@ -43,11 +43,21 @@ import {
 } from "../../../domains/limits/limit-store";
 import { createMemoryLimitStore } from "../../../domains/limits/memory-limit-store";
 import { readOperation } from "../../../operations/__tests__/fixtures";
-import type { OperationSite } from "../../../operations/definition";
+import {
+  queuedStubRun,
+  STUB_EXPORT,
+  stubExportOperation,
+} from "../../../operations/__tests__/long-run-fixtures";
+import { JOBS_OPERATIONS } from "../../../operations/core/jobs";
+import type {
+  OperationDefinition,
+  OperationSite,
+} from "../../../operations/definition";
 import {
   assembleOperationList,
   type OperationListSources,
 } from "../../../operations/list";
+import type { OperationRunRecord } from "../../../operations/long/runs";
 import type { OperationRunRow } from "../../../operations/run/activity";
 import { rateLimitClient } from "../../../plugins/routes/route-options";
 import type { CommandDoorApiKey } from "../authenticate";
@@ -126,6 +136,10 @@ async function doorAt(
     siteState?: SiteFacts;
     /** A read of the site that fails, as a broken database or start would. */
     failingRead?: keyof SiteFacts;
+    /** Core operations listed after the fixture's own. */
+    core?: readonly OperationDefinition[];
+    /** The site's run record; one holding a single queued run unless said. */
+    runs?: OperationRunRecord;
   } = {}
 ): Promise<Door> {
   const credentialStore = memoryCliCredentialStore();
@@ -190,6 +204,7 @@ async function doorAt(
         examples: [{ summary: "Read here", input: {} }],
         doors: ["local"],
       }),
+      ...(options.core ?? []),
     ],
     plugins: options.plugins,
   });
@@ -246,6 +261,7 @@ async function doorAt(
       limits,
       phoneSignInAllowed: () => options.phoneSignIn !== false,
       operations: () => Promise.resolve(operations),
+      runs: () => options.runs ?? runRecord(),
       // Who holds every permission: this suite is about the door, and the
       // run path's own check is held on a database elsewhere.
       actorFor: caller =>
@@ -319,6 +335,19 @@ async function doorAt(
 }
 
 const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
+
+/** A run record holding one queued run, counting what it is asked. */
+function runRecord() {
+  const run = queuedStubRun();
+  return {
+    start: vi.fn(() => Promise.resolve(run)),
+    get: vi.fn(() => Promise.resolve(run)),
+    list: vi.fn(() => Promise.resolve([run])),
+    cancel: vi.fn(() => Promise.resolve(run)),
+    resume: vi.fn(() => Promise.resolve(run)),
+    kindOf: vi.fn(() => Promise.resolve(run.kind)),
+  } satisfies OperationRunRecord;
+}
 
 async function errorOf(response: Response) {
   const body = (await response.json()) as {
@@ -611,6 +640,131 @@ describe("the command door's runs", () => {
     expect(door.rows[0]).toMatchObject({ outcome: "done", level: "read" });
   });
 
+  it("starts a long operation's run on the site's run record, answered 202 with its job", async () => {
+    const runs = runRecord();
+    const door = await doorAt("full", { core: [stubExportOperation], runs });
+    const response = await door.call("POST", bearer(door.signIn), undefined, {
+      operation: STUB_EXPORT,
+      input: { items: 3 },
+    });
+    expect(response.status).toBe(202);
+    const body = (await response.json()) as {
+      status?: string;
+      job?: { id?: string; operation?: string; state?: string };
+    };
+    expect(body.status).toBe("started");
+    expect(body.job).toMatchObject({
+      id: "run-1",
+      operation: STUB_EXPORT,
+      state: "queued",
+    });
+    // Recorded once, for the jobs runner, under the operation's own ID.
+    expect(runs.start).toHaveBeenCalledTimes(1);
+    expect(runs.start).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: STUB_EXPORT, runsIn: "jobs" })
+    );
+  });
+
+  it("lists and reads background runs through the site door", async () => {
+    const runs = runRecord();
+    const door = await doorAt("full", {
+      core: [stubExportOperation, ...JOBS_OPERATIONS],
+      runs,
+    });
+    const listed = await door.call("POST", bearer(door.signIn), undefined, {
+      operation: "jobs.list",
+      input: {},
+    });
+    expect(listed.status).toBe(200);
+    expect(await listed.json()).toMatchObject({
+      status: "done",
+      result: { items: [expect.objectContaining({ id: "run-1" })] },
+    });
+    const read = await door.call("POST", bearer(door.signIn), undefined, {
+      operation: "jobs.get",
+      input: { id: "run-1" },
+    });
+    expect(read.status).toBe(200);
+    expect(await read.json()).toMatchObject({
+      status: "done",
+      result: { id: "run-1", operation: STUB_EXPORT, state: "queued" },
+    });
+    // Read through the one record the door was handed.
+    expect(runs.list).toHaveBeenCalledTimes(1);
+    expect(runs.get).toHaveBeenCalledWith("run-1");
+  });
+
+  it("tells a failed run's stored failure only as a fixed message through the site door", async () => {
+    // A step's thrown message, as a driver words it: table names and a rejected value.
+    const stored =
+      'duplicate key value violates unique constraint "nextly_posts_pkey": Key (id)=(p-41) already exists';
+    const failed = {
+      ...queuedStubRun(),
+      state: "failed" as const,
+      error: stored,
+    };
+    const runs = { ...runRecord(), get: vi.fn(() => Promise.resolve(failed)) };
+    const door = await doorAt("full", {
+      core: [stubExportOperation, ...JOBS_OPERATIONS],
+      runs,
+    });
+    const read = await door.call("POST", bearer(door.signIn), undefined, {
+      operation: "jobs.get",
+      input: { id: "run-1" },
+    });
+    expect(read.status).toBe(200);
+    const text = await read.text();
+    expect(JSON.parse(text)).toMatchObject({
+      result: {
+        state: "failed",
+        failure: { message: "The background run failed." },
+      },
+    });
+    expect(text).not.toContain("nextly_posts_pkey");
+  });
+
+  it("keeps resuming a run for a person's own sign-in, refusing an agent pass", async () => {
+    const runs = runRecord();
+    const door = await doorAt("full", {
+      core: [stubExportOperation, ...JOBS_OPERATIONS],
+      runs,
+    });
+    const asked = (token: string) =>
+      door.call("POST", bearer(token), undefined, {
+        operation: "jobs.resume",
+        input: { id: "run-1" },
+      });
+
+    const byAgent = await asked(door.pass);
+    expect((await errorOf(byAgent)).code).toBe("OPERATION_KEPT_FOR_PERSON");
+    expect(runs.resume).not.toHaveBeenCalled();
+
+    // The control: the person's own sign-in resumes it.
+    const byPerson = await asked(door.signIn);
+    expect(byPerson.status).toBe(200);
+    expect(runs.resume).toHaveBeenCalledWith("run-1");
+    // The run it steered comes back as the outcome's job, as the same command gives it locally.
+    expect(await byPerson.json()).toMatchObject({
+      status: "done",
+      job: { id: "run-1", operation: STUB_EXPORT, state: "queued" },
+    });
+  });
+
+  it("hands on a list's page, so the next one can be asked for", async () => {
+    const door = await doorAt("full", {
+      core: [stubExportOperation, ...JOBS_OPERATIONS],
+    });
+    const listed = await door.call("POST", bearer(door.signIn), undefined, {
+      operation: "jobs.list",
+      input: {},
+    });
+    expect(listed.status).toBe(200);
+    expect(await listed.json()).toMatchObject({
+      status: "done",
+      page: { next: null, truncated: false },
+    });
+  });
+
   it("answers an operation without the site door exactly as an unknown ID", async () => {
     const door = await doorAt("full");
     const local = await door.call("POST", bearer(door.signIn), undefined, {
@@ -746,8 +900,10 @@ describe("the command door's discovery document", () => {
               permission: { kind: "permission", name: "read-stock" },
               level: "read",
               long: true,
+              // A long operation records a run, so it writes: it offers a dry run, and keeps
+              // the fixture's plan.
+              dryRun: true,
               source: { kind: "plugin", name: plugin },
-              plan: undefined,
             }),
           ],
         },

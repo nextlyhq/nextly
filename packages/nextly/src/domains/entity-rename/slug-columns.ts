@@ -499,6 +499,15 @@ export const SLUG_COLUMNS: readonly SlugColumn[] = [
     onRename: "follow",
   },
   {
+    // The entity's deleted entries, in the trash: a record follows its
+    // collection, so the trash lists it under the new slug. Only a
+    // collection's entries are trashed, and a slug names one entity of
+    // either kind, so the slug alone finds them.
+    table: "nextly_trash",
+    slugColumn: "scope_slug",
+    onRename: "follow",
+  },
+  {
     // The translations suggested for the entity's documents. A row follows its
     // document; its key is of the text's address within the document, which no
     // slug is part of, so it is kept.
@@ -630,6 +639,13 @@ export const SLUG_COLUMNS: readonly SlugColumn[] = [
     onRename: "follow-json",
     names: releaseEventNames,
     rewrite: releaseEventRenamed,
+  },
+  {
+    table: "nextly_trash",
+    slugColumn: "collection_id",
+    onRename: "keep",
+    reason:
+      "The registry id of the collection that trashed the entry, not a slug: it stays the same across a rename.",
   },
   {
     table: "nextly_events",

@@ -7,7 +7,7 @@ description: "A command from the operation list was given --cwd naming another f
 
 A command from the operation list was given --cwd naming another folder than the one it was run in, whose environment named its database, so nothing was read or changed.
 
-The command line reads its environment files, and so `DATABASE_URL`, from the folder it is run in. With `--cwd` naming another project, a command from the operation list would read that project's configuration and work on this folder's database, so it is stopped before anything is read. The run ends with exit code 1.
+The command line reads its environment files, and so `DATABASE_URL`, from the folder it is run in. With `--cwd` naming another project, a command from the operation list would read that project's configuration and work on this folder's database, so it is stopped before anything is read. The run ends with exit code 1; `nextly trash list`, `restore` and `empty`, which are stopped the same way, end with exit code 2.
 
 ## Fix
 

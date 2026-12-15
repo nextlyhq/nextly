@@ -45,6 +45,17 @@ const OWN_EXIT_CODES: Readonly<Record<string, readonly string[]>> = {
   ],
   "users create-admin": ["2 refused: a database not on this machine"],
   "users:create-admin": ["2 refused: a database not on this machine"],
+  // The trash commands refuse a database that is not on this machine, and
+  // `--cwd` naming another project, before anything is read, as the run path
+  // refuses them (`cli/commands/trash.ts`).
+  ...Object.fromEntries(
+    ["trash empty", "trash list", "trash restore"].map(words => [
+      words,
+      [
+        "2 refused: a database not on this machine, or --cwd naming another project",
+      ],
+    ])
+  ),
   // `runWhoami`'s refusals.
   whoami: [
     "2 acts as no one: no administrator yet, the chosen person can no longer act, or the database is not on this machine",

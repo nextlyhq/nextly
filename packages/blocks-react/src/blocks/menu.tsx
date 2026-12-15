@@ -566,9 +566,12 @@ export const menu: BlockDefinition<MenuProps, PageContext> = defineBlock({
   baseStyles: MENU_LOOK_DEFAULTS,
   props: {
     links: MENU_LINKS_PROP,
+    // The Phone menu section's words are short enough for the panel's label
+    // column: "Collapse at" a screen size, "Show 'Menu' label" beside the
+    // ☰ button, and how the menu "Opens".
     phoneMenuOn: {
       section: "Phone menu",
-      label: "Show ☰ menu on",
+      label: "Collapse at",
       type: "select",
       // Drawn by the editor with the site's own screen sizes among these.
       display: "menu-phone-on",
@@ -582,13 +585,13 @@ export const menu: BlockDefinition<MenuProps, PageContext> = defineBlock({
     },
     showMenuWord: {
       section: "Phone menu",
-      label: "Show the word Menu",
+      label: "Show 'Menu' label",
       type: "checkbox",
       whenUnset: true,
     },
     phoneMenuOpens: {
       section: "Phone menu",
-      label: "Phone menu opens",
+      label: "Opens",
       type: "select",
       options: ["below", "full"],
       optionLabels: { below: "Below the header", full: "Full screen" },

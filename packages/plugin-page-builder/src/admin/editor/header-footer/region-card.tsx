@@ -22,7 +22,12 @@ import { Button } from "@nextlyhq/ui";
 import { useId, type JSX, type ReactNode } from "react";
 
 import { useComponentFacts } from "../../component-facts-client";
-import { siteRegionName, type RegionCardFacts } from "../../page-layout";
+import {
+  siteRegionName,
+  useMayOfferAnotherPart,
+  UseAnotherPartOnPage,
+  type RegionCardFacts,
+} from "../../page-layout";
 
 import { UseAComponent } from "./use-a-component";
 
@@ -49,9 +54,18 @@ export function regionRefusal(
   return `The site ${areaWord(area)} isn't part of this page. Change it in ${where}.`;
 }
 
+/** Where the region comes from, as the card's sentence opens. */
+function fromSentence(facts: RegionCardFacts): string {
+  if (facts.from === "page") return `${facts.setTitle}, chosen for this page.`;
+  if (facts.from === "site") {
+    return `The site's default ${areaWord(facts.area)}.`;
+  }
+  return `From the ${facts.setTitle} header & footer.`;
+}
+
 /** Where the region comes from and how far a change to it reaches. */
-function reachSentence(setTitle: string, pages: PagesShown): string {
-  const from = `From the ${setTitle} header & footer.`;
+function reachSentence(facts: RegionCardFacts, pages: PagesShown): string {
+  const from = fromSentence(facts);
   // Nothing counted, or a count of none, which an unsaved choice of set can
   // give: the sentence says what is true without a number.
   if (pages === undefined || pages.count === 0) {
@@ -74,11 +88,18 @@ export function RegionCard({
   onEdit,
   onOpenSettings,
   replace,
+  another,
   onShowSetSettings,
   onShowSets,
 }: {
   facts: RegionCardFacts;
   pages: PagesShown;
+  /**
+   * "Use another header on this page", beside Edit: the page's own Header
+   * (or Footer) row's choice, offered from the header itself. Absent on a
+   * Single and on a set's own screen, where a page chooses nothing.
+   */
+  another?: ReactNode;
   /** Edit the region; absent for someone who may not edit components. */
   onEdit: (() => void) | undefined;
   /** Open the page's settings, where it chooses its header and footer. */
@@ -115,7 +136,7 @@ export function RegionCard({
         </h2>
       </div>
       <p className="nx-pb-setting__line nx-pb-region-card__line--relaxed">
-        {reachSentence(facts.setTitle, pages)}
+        {reachSentence(facts, pages)}
       </p>
       {facts.note === undefined ? null : (
         <p className="nx-pb-setting__line">{facts.note}</p>
@@ -125,19 +146,15 @@ export function RegionCard({
           {`You can't change the site ${word}. Ask someone who can edit components.`}
         </p>
       ) : null}
-      {onEdit === undefined && replace === undefined ? null : (
-        <div className="nx-pb-region-card__actions">
-          {onEdit === undefined ? null : (
-            <Button type="button" size="sm" onClick={onEdit}>
-              {word === "header" ? "Edit header" : "Edit footer"}
-            </Button>
-          )}
-          {replace}
-        </div>
-      )}
+      <CardActions
+        word={word}
+        onEdit={onEdit}
+        replace={replace}
+        another={another}
+      />
       {facts.single === true ? (
         <ChooseInSets word={word} onShowSets={onShowSets} />
-      ) : (
+      ) : another !== undefined ? null : (
         <ChooseAnother
           word={word}
           onOpenSettings={onOpenSettings}
@@ -145,6 +162,34 @@ export function RegionCard({
         />
       )}
     </section>
+  );
+}
+
+/** The card's actions: Edit, the starter's replacement, another for the page. */
+function CardActions({
+  word,
+  onEdit,
+  replace,
+  another,
+}: {
+  word: "header" | "footer";
+  onEdit: (() => void) | undefined;
+  replace: ReactNode;
+  another: ReactNode;
+}): JSX.Element | null {
+  if (onEdit === undefined && replace === undefined && another === undefined) {
+    return null;
+  }
+  return (
+    <div className="nx-pb-region-card__actions">
+      {onEdit === undefined ? null : (
+        <Button type="button" size="sm" onClick={onEdit}>
+          {word === "header" ? "Edit header" : "Edit footer"}
+        </Button>
+      )}
+      {replace}
+      {another}
+    </div>
   );
 }
 
@@ -232,6 +277,9 @@ export function SelectedRegionCard({
   onShowSets?: (() => void) | undefined;
 }): JSX.Element {
   const read = useComponentFacts(facts.componentId);
+  const mayOffer = useMayOfferAnotherPart();
+  const offerAnother =
+    mayOffer && facts.single !== true && onShowSetSettings === undefined;
   return (
     <RegionCard
       facts={facts}
@@ -240,9 +288,17 @@ export function SelectedRegionCard({
       onOpenSettings={onOpenSettings}
       onShowSetSettings={onShowSetSettings}
       onShowSets={onShowSets}
+      // A page's own choice, offered where a page is being edited: not on a
+      // Single, which always shows the site's, nor on a set's own screen.
+      {...(offerAnother
+        ? { another: <UseAnotherPartOnPage part={facts.area} /> }
+        : {})}
       // On a set's own screen the starter is replaced in its settings'
-      // picker, as any header is, not by a write to the published set.
-      {...(facts.starter && onShowSetSettings === undefined
+      // picker, as any header is, not by a write to the published set; a
+      // part chosen on its own comes from no set to replace it in.
+      {...(facts.starter &&
+      onShowSetSettings === undefined &&
+      facts.from === undefined
         ? {
             replace: (
               <UseAComponent

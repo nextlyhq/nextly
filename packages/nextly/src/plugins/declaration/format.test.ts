@@ -105,7 +105,6 @@ describe("a declaration in format 1", () => {
       "install and uninstall steps",
       { steps: { install: true, uninstall: false } },
     ],
-    ["the live switch", { liveSwitch: true }],
     [
       "what it may access",
       {
@@ -124,6 +123,53 @@ describe("a declaration in format 1", () => {
     ],
     ["steps before removing it", { beforeRemove: ["Export your redirects."] }],
     ["the name it is shown by", { displayName: "SEO" }],
+    [
+      "a longer outbound time limit",
+      { access: { outbound: ["api.example.com"], timeoutSeconds: 120 } },
+    ],
+    [
+      "the admin pages it adds, each with its place or none",
+      {
+        admin: {
+          pages: [
+            { path: "overview", place: "standalone" },
+            { path: "reports/monthly", place: "settings" },
+            { path: "hidden", place: "none" },
+            { path: "unplaced" },
+          ],
+        },
+      },
+    ],
+    [
+      "its main page, one of its pages",
+      { admin: { pages: [{ path: "overview" }], main: "overview" } },
+    ],
+    [
+      "its main page, one of its collections",
+      { admin: { main: { collection: "forms" } } },
+    ],
+    [
+      "its settings page",
+      { admin: { pages: [{ path: "settings" }], settings: "settings" } },
+    ],
+    ["its icon", { admin: { icon: "Search" } }],
+    ...[
+      "blue",
+      "teal",
+      "green",
+      "amber",
+      "rust",
+      "rose",
+      "violet",
+      "slate",
+    ].map((tint): [string, Record<string, unknown>] => [
+      `the tint ${tint}`,
+      { admin: { tint } },
+    ]),
+    [
+      "the page that holds its setup",
+      { admin: { pages: [{ path: "overview" }], setup: "overview" } },
+    ],
   ])("holds %s", (_, fields) => {
     expect(read(fields)).toEqual({
       kind: "declared",
@@ -264,11 +310,6 @@ describe("a declaration in format 1", () => {
       "nextly.steps.uninstall",
     ],
     [
-      "a live switch that is not yes or no",
-      { liveSwitch: "yes" },
-      "nextly.liveSwitch",
-    ],
-    [
       "a public address without its slash",
       { access: { publicAddresses: ["sitemap.xml"] } },
       "nextly.access.publicAddresses.0",
@@ -284,6 +325,16 @@ describe("a declaration in format 1", () => {
       "nextly.access.rawSql",
     ],
     [
+      "an outbound time limit past 300 seconds",
+      { access: { outbound: ["api.example.com"], timeoutSeconds: 301 } },
+      "nextly.access.timeoutSeconds",
+    ],
+    [
+      "an outbound time limit that is not a whole number",
+      { access: { outbound: ["api.example.com"], timeoutSeconds: 1.5 } },
+      "nextly.access.timeoutSeconds",
+    ],
+    [
       "an empty step before removing",
       { beforeRemove: [" "] },
       "nextly.beforeRemove.0",
@@ -292,6 +343,57 @@ describe("a declaration in format 1", () => {
       "an empty name to be shown by",
       { displayName: " " },
       "nextly.displayName",
+    ],
+    [
+      "an admin page with a leading slash",
+      { admin: { pages: [{ path: "/overview" }] } },
+      "nextly.admin.pages.0.path",
+    ],
+    [
+      "an admin page in the retired Plugins place",
+      { admin: { pages: [{ path: "overview", place: "plugins" }] } },
+      "nextly.admin.pages.0.place",
+    ],
+    [
+      "an admin page listed twice",
+      { admin: { pages: [{ path: "a" }, { path: "a" }] } },
+      "nextly.admin.pages",
+    ],
+    [
+      "a main page it does not list",
+      { admin: { pages: [{ path: "overview" }], main: "reports" } },
+      "nextly.admin.main",
+    ],
+    [
+      "a main collection that is not a slug",
+      { admin: { main: { collection: "my forms" } } },
+      "nextly.admin.main",
+    ],
+    [
+      "a settings page it does not list",
+      { admin: { settings: "settings" } },
+      "nextly.admin.settings",
+    ],
+    ["an empty icon", { admin: { icon: " " } }, "nextly.admin.icon"],
+    [
+      "a tint outside the eight",
+      { admin: { tint: "purple" } },
+      "nextly.admin.tint",
+    ],
+    [
+      "a colour value as the tint",
+      { admin: { tint: "#3366ff" } },
+      "nextly.admin.tint",
+    ],
+    [
+      "a setup page it does not list",
+      { admin: { pages: [{ path: "overview" }], setup: "setup" } },
+      "nextly.admin.setup",
+    ],
+    [
+      "a key under admin it does not know",
+      { admin: { colour: "blue" } },
+      "nextly.admin",
     ],
     ["a field it does not know", { tier: "official" }, "nextly"],
   ])("the author's reading refuses %s", (_, fields, path) => {
@@ -366,6 +468,32 @@ describe("that the plugin sends email", () => {
   });
 });
 
+describe("where the plugin shows in the admin", () => {
+  /**
+   * Added after format 1 as an optional key, so it keeps the format: a
+   * declaration without it is read as before, and a key under it that this
+   * Nextly does not know is read past by a site and refused by the author's
+   * check, as any other key is.
+   */
+  it("is read in format 1, past a key it does not hold, which the author's reading refuses", () => {
+    const admin = { tint: "blue", shape: "round" };
+    expect(read({ admin })).toEqual({
+      kind: "declared",
+      declaration: { ...BASE, admin: { tint: "blue" } },
+    });
+    expect(readStrictly({ admin }).kind).toBe("invalid");
+    expect(read({})).toEqual({ kind: "declared", declaration: BASE });
+  });
+
+  it("no longer holds the live switch, which a site reads past and the author's reading refuses", () => {
+    expect(read({ liveSwitch: true })).toEqual({
+      kind: "declared",
+      declaration: BASE,
+    });
+    expect(readStrictly({ liveSwitch: true }).kind).toBe("invalid");
+  });
+});
+
 describe("the declaration's JSON Schema", () => {
   it("describes every field the format holds, and refuses any other", () => {
     const schema = pluginPackageDeclarationJsonSchema() as {
@@ -376,6 +504,7 @@ describe("the declaration's JSON Schema", () => {
     expect(Object.keys(schema.properties).sort()).toEqual(
       [
         "access",
+        "admin",
         "agentTools",
         "beforeRemove",
         "collections",
@@ -389,7 +518,6 @@ describe("the declaration's JSON Schema", () => {
         "extends",
         "files",
         "format",
-        "liveSwitch",
         "plugin",
         "plugins",
         "sendsEmail",

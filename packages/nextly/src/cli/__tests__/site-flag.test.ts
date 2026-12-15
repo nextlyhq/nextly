@@ -35,6 +35,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { readOperation } from "../../operations/__tests__/fixtures";
+import { queuedStubRun } from "../../operations/__tests__/long-run-fixtures";
+import { jobOf } from "../../operations/long/job";
 import { runProgram } from "../../operations/core/__tests__/run-program";
 import { openSignInStore, type StoredSignIn } from "../keychain";
 import { settingsFolder } from "../local-settings";
@@ -72,7 +74,21 @@ const LOCAL_ONLY = readOperation({
   examples: [{ summary: "Tidy", input: {} }],
   doors: ["local"],
 });
-const OPERATIONS = [POSTS_LIST, LOCAL_ONLY];
+/** A long operation: on a site, its run starts in the background and its job comes back. */
+const POSTS_EXPORT = readOperation({
+  id: "posts.export",
+  command: ["posts", "export"],
+  summary: "Export posts",
+  input: z.object({}),
+  examples: [{ summary: "Export", input: {} }],
+  long: true,
+  // A long operation records a run, so it writes: it offers a dry run.
+  dryRun: true,
+});
+const OPERATIONS = [POSTS_LIST, LOCAL_ONLY, POSTS_EXPORT];
+
+/** A run ID as a site's run record makes one. */
+const RUN_ID = "0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39";
 
 /** The access token kept for the site: never to be printed. */
 const TOKEN = "eyJfixture.access-token-d41d8cd98f00.signature";
@@ -283,6 +299,26 @@ describe("a command run on a saved site", () => {
     expect(text.stdout).not.toContain("● LIVE");
   });
 
+  it("hands on a list's page from the site, so the next one can be asked for", async () => {
+    await signIn();
+    answersCaller("Sara Malik");
+    const page = { limit: 1, next: "cursor-2", total: null, truncated: false };
+    site.routes.set("POST /command", () => ({
+      status: 200,
+      body: {
+        message: "Ran `nextly posts list`.",
+        operation: "posts.list",
+        status: "done",
+        exitCode: 0,
+        result: { items: [{ id: "p1" }] },
+        page,
+      },
+    }));
+    const run = await nextly("posts", "list", "--site", "live", "--json");
+    expect(run.code).toBe(0);
+    expect(documentOf(run.stdout)).toMatchObject({ ok: true, page });
+  });
+
   it("is named by NEXTLY_SITE set in the process environment", async () => {
     await signIn();
     answersCaller("Sara Malik");
@@ -395,6 +431,71 @@ describe("a command run on a saved site", () => {
     expect(run.code).toBe(2);
     expect(run.stderr).toContain("AI_ACCESS_LEVEL_EXCEEDED");
     expect(run.stderr).toContain("This site's AI access is Read only");
+  });
+
+  it("hands back a long operation's run started on the site, with how to follow it there", async () => {
+    await signIn();
+    answersCaller("Sara Malik");
+    site.answer = {
+      kind: "document",
+      document: {
+        ...fixtureDocument(site.url),
+        operations: [
+          {
+            id: "posts.export",
+            version: 1,
+            command: ["posts", "export"],
+            level: "read",
+            long: true,
+          },
+        ],
+      },
+    };
+    // The job as the site's door makes it, under a run ID as the site's run record makes one.
+    const job = {
+      ...(await jobOf(queuedStubRun(), undefined, "site")),
+      id: RUN_ID,
+    };
+    site.routes.set("POST /command", () => ({
+      status: 202,
+      body: {
+        message: "`nextly posts export` runs in the background.",
+        operation: "posts.export",
+        status: "started",
+        exitCode: 0,
+        job,
+      },
+    }));
+
+    const json = await nextly("posts", "export", "--site", "live", "--json");
+    expect(json.code).toBe(0);
+    expect(documentOf(json.stdout)).toMatchObject({
+      ok: true,
+      job: { id: RUN_ID, state: "queued" },
+    });
+
+    const text = await nextly("posts", "export", "--site", "live");
+    expect(text.code).toBe(0);
+    expect(text.stdout).toContain(`Runs in the background as ${RUN_ID}.`);
+    expect(text.stdout).toContain(`nextly jobs get ${RUN_ID} --site live`);
+
+    // A run ID no run record makes, carrying a terminal escape: the answer is refused unread,
+    // and nothing of the ID reaches the terminal.
+    site.routes.set("POST /command", () => ({
+      status: 202,
+      body: {
+        message: "`nextly posts export` runs in the background.",
+        operation: "posts.export",
+        status: "started",
+        exitCode: 0,
+        job: { ...job, id: "run-1\u001b]0;owned\u0007\u001b[2J" },
+      },
+    }));
+    const hostile = await nextly("posts", "export", "--site", "live");
+    expect(hostile.code).toBe(1);
+    expect(hostile.stderr).toContain("not one this command line can read");
+    expect(hostile.stdout + hostile.stderr).not.toContain("\u001b");
+    expect(hostile.stdout + hostile.stderr).not.toContain("owned");
   });
 
   it("refuses, under NEXTLY_SITE, a command its door does not run, sending nothing", async () => {

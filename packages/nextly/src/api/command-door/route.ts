@@ -400,6 +400,9 @@ async function liveDeps(): Promise<CommandDoorDeps> {
     actorFor: async caller =>
       (await import("./site-actor")).siteActorFor(adapter)(caller),
     siteState: lazySiteReads(),
+    // The run record the jobs runner and the command line share, so a run started here is the
+    // one `nextly jobs` follows.
+    runs: () => getService("dataRuns"),
   };
 }
 

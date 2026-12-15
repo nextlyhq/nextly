@@ -63,7 +63,7 @@ import {
   stepContinuedNotice,
 } from "../../domains/i18n/migration/step-windows";
 import { siteDefaultLanguage } from "../../domains/i18n/migration/transition-recorder";
-import { databaseIdentity } from "../../domains/schema/builder-save/saved-database";
+import { appDatabaseIdentity } from "../../domains/schema/builder-save/saved-database";
 import {
   recheckBeforeFiles,
   settleAfterMigrate,
@@ -1007,11 +1007,10 @@ export async function runMigrate(
       adapter: adapter as unknown as DrizzleAdapter,
       projectRoot: cwd,
       migrationsDir: appMigrationsDir,
-      // The database this run reaches, so a marker of a save against another one stays.
-      database: databaseIdentity(
-        dbValidation.databaseUrl,
-        configResult.config.db.postgres?.schema
-      ),
+      // The database this run reaches, so a marker of a save against another one stays. Named by
+      // the app's URL, as the app named it when it recorded the save, though this run connects
+      // over the direct URL where one is set.
+      database: appDatabaseIdentity(configResult.config.db.postgres?.schema),
       // The run's busy-table bounds, from its flags, for the settle's lock too.
       busyBounds: bounds,
       ...(configResult.config.db.migrateLockTtlSeconds === undefined
@@ -6692,5 +6691,3 @@ export { splitSqlStatements };
 // F11: dropped local generateUUID() in favor of node:crypto's randomUUID,
 // which is what the rest of the codebase uses (matches schema/migration-journal
 // pattern from F8 PR 5). Avoids re-implementing UUID v4 generation.
-
-export { registerMigrateCommand } from "./migrate.command";

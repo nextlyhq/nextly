@@ -193,6 +193,39 @@ describe("the bar a Text is offered", () => {
   });
 });
 
+describe("Clear formatting", () => {
+  it("is offered after Link where the editor can clear, and presses its verb, keeping the caret", () => {
+    const clearFormatting = vi.fn();
+    serve();
+    const target = formatBar.get().target;
+    if (target === null) throw new Error("no passage served");
+    act(() => {
+      formatBar.open({
+        ...target,
+        session: { ...target.session, clearFormatting },
+      });
+    });
+    drawBar();
+    const bar = screen.getByRole("toolbar", { name: FORMAT_BAR_WORDS.bar });
+    const names = [...bar.querySelectorAll("button")].map(
+      button => button.getAttribute("aria-label") ?? button.textContent
+    );
+    expect(names).toEqual(["Bold", "Italic", "Link", "Clear formatting"]);
+    const clear = screen.getByRole("button", { name: "Clear formatting" });
+    // An icon, named in words, with no state of its own to say.
+    expect(clear.textContent).toBe("");
+    expect(clear.hasAttribute("aria-pressed")).toBe(false);
+    const press = new MouseEvent("mousedown", {
+      bubbles: true,
+      cancelable: true,
+    });
+    clear.dispatchEvent(press);
+    expect(press.defaultPrevented).toBe(true);
+    fireEvent.click(clear);
+    expect(clearFormatting).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("a link", () => {
   it("refuses an address that would run script, and applies a real one", () => {
     const { session } = serve();

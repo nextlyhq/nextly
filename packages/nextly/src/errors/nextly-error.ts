@@ -470,6 +470,42 @@ export class NextlyError extends Error {
   }
 
   /**
+   * A restore or an emptying of a collection whose trash permission's name
+   * (`restore-<collection>` or `empty-<collection>`) another permission holds:
+   * one the trash's own seeding did not make, such as one made by hand
+   * through the permissions API or by a review workflow's step. That row
+   * keeps its grants, and the trash does not take it for its own, so it
+   * refuses that collection until the permission is renamed or deleted,
+   * which the admin has no control for: a super admin does it through the
+   * REST permissions API. The message names the permission and those calls;
+   * `publicData` carries both names.
+   */
+  static trashPermissionHeldByAnother(opts: {
+    permission: string;
+    collection: string;
+  }): NextlyError {
+    return new NextlyError({
+      code: "TRASH_PERMISSION_HELD_BY_ANOTHER",
+      publicMessage:
+        `The permission \`${opts.permission}\` was not made by the trash, so the ` +
+        `trash does not use it, and deleted entries of "${opts.collection}" cannot ` +
+        `be restored or removed for good. As a super admin, rename it with ` +
+        `\`PATCH /admin/api/permissions/{id}\`, or delete it with ` +
+        `\`DELETE /admin/api/permissions/{id}\` once no role holds it: the next ` +
+        `start makes the trash's own.`,
+      publicData: {
+        permission: opts.permission,
+        collection: opts.collection,
+      },
+      logContext: {
+        permission: opts.permission,
+        collection: opts.collection,
+        reason: "trash-permission-held-by-another",
+      },
+    });
+  }
+
+  /**
    * A read or write of a collection or Single the database has not been
    * migrated for: the column of one of its declared fields is missing, its
    * table is missing, or this running instance never registered it (an
@@ -602,6 +638,31 @@ export class NextlyError extends Error {
       code: "AI_ACCESS_LEVEL_EXCEEDED",
       publicMessage: `This site's AI access is ${opts.setting}, which lets agents run ${opts.agentsMayRun}, and this run of \`${opts.command}\` is a ${opts.level}. Nothing was changed. Someone who manages AI access can change the level in Settings › AI › Access.`,
       logContext: { setting: opts.setting, level: opts.level },
+    });
+  }
+
+  /**
+   * An agent pass asked for while AI access is Off. The message names the
+   * switch that holds it there: the setting an owner turns on in Settings,
+   * or the deploy-time lock (`NEXTLY_AI=off`, or the config's `ai: "off"`),
+   * which nothing in the admin lifts. The caller is a person signed in to
+   * the command line, so where the switch is set is theirs to know.
+   *
+   * @experimental
+   */
+  static agentPassAIAccessOff(opts: {
+    /** The lock holding the level at Off, as it is set; null for the setting. */
+    lockedBy: string | null;
+    logContext?: Record<string, unknown>;
+  }): NextlyError {
+    const publicMessage =
+      opts.lockedBy === null
+        ? "This site's AI access is Off, so no agent pass is issued. Someone who manages AI access can turn it on in Settings › AI › Access."
+        : `AI is turned off on this site by \`${opts.lockedBy}\`, so no agent pass is issued. Nothing in the admin turns it back on: it is set where the site is deployed or in its configuration.`;
+    return new NextlyError({
+      code: "AGENT_PASS_AI_ACCESS_OFF",
+      publicMessage,
+      logContext: { lockedBy: opts.lockedBy, ...opts.logContext },
     });
   }
 

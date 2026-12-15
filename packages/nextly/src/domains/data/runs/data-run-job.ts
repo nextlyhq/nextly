@@ -105,6 +105,19 @@ export function passRunner(jobId: string, execution: PassExecution): RunRunner {
 }
 
 /**
+ * The pass job a run waits on, from the holder its record names: the job a
+ * queued or between-passes run was handed to (the bare job id), or the job
+ * whose execution holds it (`<job id>#<generation>.<attempt>`, see
+ * {@link passRunner}); `null` when no pass holds or was handed it. Kept
+ * beside `passRunner`, the one place the holder's spelling is made.
+ */
+export function passJobOf(holder: string | null): string | null {
+  if (holder === null || holder === "") return null;
+  const mark = holder.indexOf("#");
+  return mark === -1 ? holder : holder.slice(0, mark);
+}
+
+/**
  * The job's current execution, as its row says: the attempt the jobs runner
  * wrote before starting the handler (a newer attempt moves it on; a person's
  * Retry starts it again at 1), and the generation that Retry started. `null`

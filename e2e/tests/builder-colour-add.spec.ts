@@ -1,12 +1,16 @@
 /**
  * Adding colours in the browser.
  *
- * - Every named group ends with its own "+ Add color": pressed in the first,
- *   a middle and the last group, the new colour lands last in that group
- *   with its editor open, and all three are where they were after a reload.
- * - The pinned "+ Add color" at the tab's foot opens the add editor: a name,
- *   a chosen group and "Different color in dark mode" make a colour with a
- *   dark value in that group, and one Undo takes it back.
+ * - Every named group ends with its own "+ Add color", which opens the one
+ *   Add color form, filing the colour in that group: pressed in the first,
+ *   a middle and the last group, nothing is added until the form's "Add
+ *   color", the new colour then lands last in that group, and all three are
+ *   where they were after a reload.
+ * - The pinned "+ Add color" at the tab's foot opens the same form: Name,
+ *   Color with its contrast as one badge, Cancel and Add color, with no
+ *   group menu and no dark-mode switch. The colour is filed in no group,
+ *   listed with the colours no group names ("Colors"), and shown selected,
+ *   its own editor open, and one Undo takes it back.
  * - The pinned add works from the keyboard alone.
  */
 import { expect, type Locator, type Page } from "@playwright/test";
@@ -97,24 +101,32 @@ async function listed(panel: Locator): Promise<[string, string[]][]> {
     );
 }
 
-/** Adds from a group's own row, names the colour, and closes its editor. */
+/**
+ * Adds from a group's own row: its form adds nothing until its "Add color",
+ * which adds the colour named, in that group.
+ */
 async function addInto(
   page: Page,
   panel: Locator,
   group: string,
   name: string
 ) {
+  // Read from the page itself: the open form hides the panel from roles.
+  const rows = panel.locator(".nx-vars__row");
+  const before = await rows.count();
   await panel
     .getByRole("button", { name: `Add color to ${group}`, exact: true })
     .click();
-  const editor = page.getByRole("dialog", { name: "Edit New colour" });
-  await expect(editor).toBeVisible();
-  const field = editor.getByLabel("Name", { exact: true });
+  const form = page.getByRole("dialog", { name: "Add a color" });
+  await expect(form).toBeVisible();
+  const field = form.getByLabel("Name", { exact: true });
   await expect(field).toBeFocused();
   await field.fill(name);
-  await field.press("Enter");
-  await page.keyboard.press("Escape");
-  await expect(editor).toBeHidden();
+  // Nothing added yet: as many rows as before, and no "New colour".
+  await expect(rows).toHaveCount(before);
+  await expect(panel.getByText("New colour")).toHaveCount(0);
+  await form.getByRole("button", { name: "Add color", exact: true }).click();
+  await expect(form).toBeHidden();
 }
 
 test("each group's own Add color adds at its end, kept across a reload", async ({
@@ -155,7 +167,7 @@ test("each group's own Add color adds at its end, kept across a reload", async (
   }
 });
 
-test("the pinned Add color adds to the chosen group with a dark value, and one Undo takes it back", async ({
+test("the pinned Add color files the colour in no group, shows it selected, and one Undo takes it back", async ({
   page,
 }) => {
   test.setTimeout(300_000);
@@ -166,43 +178,51 @@ test("the pinned Add color adds to the chosen group with a dark value, and one U
     await openEditorWith(page, NODES, "add-text");
     const panel = await openColours(page);
     await panel.getByRole("button", { name: "Add color", exact: true }).click();
-    const editor = page.getByRole("dialog", { name: "Add a color" });
-    await expect(editor).toBeVisible();
-    await editor.getByLabel("Name", { exact: true }).fill("Pinned");
-    await editor.getByRole("combobox", { name: /^Group, / }).click();
-    await page.getByRole("option", { name: "Accents", exact: true }).click();
-    await editor
-      .getByRole("switch", { name: "Different color in dark mode" })
-      .click();
-    await expect(editor.getByLabel("Dark", { exact: true })).toBeVisible();
-    await expect(editor.getByRole("table", { name: "Contrast" })).toBeVisible();
-    await editor
-      .getByRole("button", { name: "Add color", exact: true })
-      .click();
-    await expect(editor).toBeHidden();
+    const form = page.getByRole("dialog", { name: "Add a color" });
+    await expect(form).toBeVisible();
+    // Its title, Name, Color, Cancel and Add color: no preview, no group
+    // menu, no dark switch.
+    await expect(form.getByText("New color", { exact: true })).toBeVisible();
+    await expect(form.getByRole("combobox")).toHaveCount(0);
+    await expect(form.getByRole("switch")).toHaveCount(0);
+    await expect(form.getByLabel("Color", { exact: true })).toBeVisible();
+    await form.getByLabel("Name", { exact: true }).fill("Pinned");
+    // The contrast is one badge, its details on hover.
+    const badge = form.getByRole("button", { name: /^Contrast/ });
+    await expect(badge).toBeVisible();
+    await badge.hover();
+    await expect(page.getByRole("tooltip")).toContainText("On background");
+    await form.getByRole("button", { name: "Add color", exact: true }).click();
+    await expect(form).toBeHidden();
+    // Shown selected: its own editor open beside its row, which keeps its
+    // ⋯ and so Move to group….
+    const own = page.getByRole("dialog", { name: "Edit Pinned" });
+    await expect(own).toBeVisible();
+    await expect(own.getByLabel("Light", { exact: true })).toBeVisible();
+    const row = panel.locator('[data-variable-key="color.pinned"]');
+    await expect(row).toHaveAttribute("data-open");
     await expect
-      .poll(
-        async () =>
-          (await listed(panel)).find(([name]) => name === "Accents")?.[1]
-      )
-      .toContain("Pinned");
+      .poll(async () => {
+        const token = (await storedTokens(page))?.tokens?.find(
+          each => each.label === "Pinned"
+        );
+        return token === undefined ? "missing" : (token.group ?? "no group");
+      })
+      .toBe("no group");
+    await page.keyboard.press("Escape");
+    await expect(own).toBeHidden();
+    // Listed last with the colours no group names, "Colors", which comes
+    // first: not in the last group.
     await expect
-      .poll(async () =>
-        (await storedTokens(page))?.tokens?.find(
-          token => token.label === "Pinned"
-        )
-      )
-      .toMatchObject({
-        group: "Accents",
-        values: { dark: expect.any(String) },
-      });
+      .poll(async () => {
+        const [name, names] = (await listed(panel))[0] ?? ["", []];
+        return [name, names.at(-1)];
+      })
+      .toEqual(["Colors", "Pinned"]);
     // One step: the colour is gone after a single Undo.
     await page.getByRole("button", { name: "Undo", exact: true }).click();
     await expect
-      .poll(
-        async () =>
-          (await listed(panel)).find(([name]) => name === "Accents")?.[1]
-      )
+      .poll(async () => (await listed(panel)).flatMap(([, names]) => names))
       .not.toContain("Pinned");
   } finally {
     await seed(page, before ?? { tokens: [] });
@@ -243,6 +263,15 @@ test("the pinned Add color works from the keyboard alone", async ({ page }) => {
     await expect(add).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(editor).toBeHidden();
+    // Its own editor opens with the focus, and Escape closes it onto its row.
+    const own = page.getByRole("dialog", { name: "Edit Keys" });
+    await expect(own).toBeVisible();
+    await expect(own.locator(":focus")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(own).toBeHidden();
+    await expect(
+      panel.locator('[data-variable-key="color.keys"]')
+    ).toBeFocused();
     await expect
       .poll(async () => (await listed(panel)).flatMap(([, names]) => names))
       .toContain("Keys");

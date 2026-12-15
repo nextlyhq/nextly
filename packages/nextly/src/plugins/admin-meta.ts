@@ -20,6 +20,7 @@ import type {
 } from "./admin-contributions";
 import { contributedListFilters } from "./admin-filters";
 import type { PluginTranslations } from "./contributions";
+import { isPluginTileTint } from "./declaration/tints";
 import {
   publishedDocumentSurfaces,
   type PublishedActionHolds,
@@ -47,7 +48,7 @@ import {
   resolvePluginLanding,
   resolvePluginSettingsPage,
 } from "./plugin-landing";
-import { publishedPluginPanel } from "./plugin-panel";
+import { ownPageRegistered, publishedPluginPanel } from "./plugin-panel";
 import { pluginAdminSlug } from "./plugin-slug";
 import { collectPluginTranslations } from "./plugin-translations";
 import { collectPluginRoutes } from "./routes/collect-routes";
@@ -120,7 +121,24 @@ export interface PluginAdminMeta {
    * without one, and for a disabled plugin, whose pages are not drawn.
    */
   settingsPage?: string;
+  /**
+   * Its `tint` is one of the eight tile tints, or absent, in which case the
+   * tile is slate: a name outside the palette is left out rather than drawn.
+   */
   appearance?: PluginAdminAppearance;
+  /**
+   * @experimental Where the plugin's setup lives: `page`, one of its own
+   * pages, and `progress`, the route of its own that answers
+   * `{ done, total }`, read with that route's own permission when the
+   * Plugins screen is drawn. The count itself is never carried here, so
+   * this metadata reads no plugin's state. Absent when the plugin names no
+   * setup page of its own, and for a disabled plugin, whose pages are not
+   * drawn; `progress` is absent when it names no `GET` route it serves.
+   */
+  setup?: {
+    page: string;
+    progress?: { method: "GET"; path: string; fullPath: string };
+  };
   collections: string[];
   /** Slugs of contributed singles, for the detail page's contributions view. */
   singles?: string[];
@@ -406,6 +424,45 @@ function mountableRoutes(
 }
 
 /**
+ * The appearance the admin draws: a `tint` outside the palette, which a
+ * plugin or a site's override written in JavaScript can give, is left out,
+ * so the tile falls back to slate as it does for none.
+ */
+function drawnAppearance(
+  appearance: PluginAdminAppearance | undefined
+): PluginAdminAppearance | undefined {
+  if (appearance?.tint === undefined || isPluginTileTint(appearance.tint)) {
+    return appearance;
+  }
+  const { tint: _unknown, ...rest } = appearance;
+  return rest;
+}
+
+/**
+ * Where the plugin's setup lives, for the admin: the setup page when it is
+ * one of the plugin's own pages, and the progress route when it is one of the
+ * `GET` routes the plugin serves (`routes`, already checked to mount).
+ * Anything else is left out in silence, as an unknown settings page is.
+ */
+function setupMeta(
+  plugin: PluginDefinition,
+  routes: PluginAdminMeta["routes"]
+): PluginAdminMeta["setup"] {
+  const setup = plugin.admin?.setup;
+  if (typeof setup?.page !== "string") return undefined;
+  if (ownPageRegistered(plugin, setup.page) !== true) return undefined;
+  const route = (routes ?? []).find(
+    served => served.method === "GET" && served.path === setup.progress
+  );
+  return route === undefined
+    ? { page: setup.page }
+    : {
+        page: setup.page,
+        progress: { method: "GET", path: route.path, fullPath: route.fullPath },
+      };
+}
+
+/**
  * A plugin's entry-list filters for the admin, from the reduction the boot
  * check runs, so the admin is offered exactly the filters that passed it;
  * each named collection under the slug the admin serves it as, so a renamed
@@ -524,7 +581,7 @@ export function buildPluginAdminMeta(
       placement: resolvedPluginPlacement(plugin, hostOverride),
       order: hostOverride?.order ?? plugin.admin?.order,
       after: hostOverride?.after ?? plugin.admin?.after,
-      appearance: effectiveAppearance,
+      appearance: drawnAppearance(effectiveAppearance),
       // Registered slugs, through the host's rename (`pluginEntitySlugs`).
       collections: entities.collections,
     };
@@ -645,6 +702,8 @@ export function buildPluginAdminMeta(
     const declaredRoutes = mountableRoutes(plugin, plugins);
     if (isEnabled) {
       if (declaredRoutes) meta.routes = declaredRoutes;
+      const setup = setupMeta(plugin, declaredRoutes);
+      if (setup !== undefined) meta.setup = setup;
     } else if (declaredRoutes) {
       meta.whenEnabled = { routes: declaredRoutes };
     }

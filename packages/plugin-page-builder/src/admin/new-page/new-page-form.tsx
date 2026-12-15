@@ -17,6 +17,7 @@
  *
  * @module admin/new-page/new-page-form
  */
+import { isInvisibleText } from "@nextlyhq/blocks-engine";
 import {
   apiErrorMessage,
   navigateTo,
@@ -34,11 +35,17 @@ import {
 
 import {
   pageSlugOfTitle,
+  pageTitleFallsBack,
   type CreatedPageItem,
   type CreatePageRequest,
   type NewPageFacts,
 } from "../../pages-write-contract";
 import { entryCreatePath } from "../editor/mount/builder-address";
+import {
+  charactersLeftWords,
+  useTitleLimit,
+  type CompositionHandlers,
+} from "../editor/shared/title-limit";
 import { createPage } from "../pages-client";
 
 import { useNewPageFacts } from "./new-page-facts";
@@ -246,11 +253,11 @@ export function NewPageForm({
     unsaved,
     onCreated
   );
-  // Set once "Create page" was pressed with no title, and cleared as soon as
-  // one is typed: checked when the author asks to create, then as they fix it.
-  const [missing, setMissing] = useState(false);
-  const titled = inputs.title.trim() !== "";
-  const problem = missing ? NEW_PAGE_WORDS.titleNeeded : refusal?.title;
+  const { limit, titled, setMissing, onTitle, problem } = useTitleRule(
+    inputs,
+    refusal,
+    setRefusal
+  );
   // A collection whose pages have no URL of their own has no hint.
   const hinted = facts === undefined || facts.address !== null;
 
@@ -261,26 +268,24 @@ export function NewPageForm({
       noValidate
       onSubmit={event => {
         event.preventDefault();
-        if (!titled) {
-          setMissing(true);
-          titleField.current?.focus();
+        // Nothing is made while the title is refused: the field says why
+        // (missing is said once asked), keeps the text, and takes focus.
+        if (titled && limit.tooLong === undefined) {
+          void create({ collection, title: inputs.title.trim() });
           return;
         }
-        void create({ collection, title: inputs.title.trim() });
+        setMissing(!titled);
+        titleField.current?.focus();
       }}
     >
       <TitleRow
         id={`${id}-title`}
         input={titleField}
         title={inputs.title}
-        onTitle={next => {
-          inputs.setTitle(next);
-          if (next.trim() !== "") setMissing(false);
-          if (refusal?.title !== undefined) {
-            setRefusal({ ...refusal, title: undefined });
-          }
-        }}
+        onTitle={onTitle}
         problem={problem}
+        left={limit.left}
+        composition={limit.composition}
         hintId={hinted ? `${id}-url` : undefined}
       >
         {hinted ? (
@@ -289,6 +294,7 @@ export function NewPageForm({
             address={facts?.address ?? undefined}
             current={inputs.read.current}
             fromTitle={titled ? pageSlugOfTitle(inputs.title) : ""}
+            fallsBack={titled && pageTitleFallsBack(inputs.title.trim())}
           />
         ) : null}
       </TitleRow>
@@ -304,6 +310,41 @@ export function NewPageForm({
       />
     </form>
   );
+}
+
+/**
+ * The title held to the title rule: its limit, whether it holds anything
+ * visible, and why it is refused on its field (missing once Create page was
+ * pressed, else over the limit as it is typed, else the server's refusal),
+ * each refusal going once the title is typed again.
+ */
+function useTitleRule(
+  inputs: { title: string; setTitle: (title: string) => void },
+  refusal: Refusal | undefined,
+  setRefusal: (refusal: Refusal | undefined) => void
+) {
+  // Set once "Create page" was pressed with no title, and cleared as soon as
+  // one is typed: checked when the author asks to create, then as they fix it.
+  const [missing, setMissing] = useState(false);
+  // Counted as the page is made: trimmed. A title of spaces or zero-width
+  // characters reads as blank, so it is missing too.
+  const limit = useTitleLimit(inputs.title, text => text.trim());
+  const onTitle = (next: string) => {
+    inputs.setTitle(next);
+    if (!isInvisibleText(next)) setMissing(false);
+    if (refusal?.title !== undefined) {
+      setRefusal({ ...refusal, title: undefined });
+    }
+  };
+  return {
+    limit,
+    titled: !isInvisibleText(inputs.title),
+    setMissing,
+    onTitle,
+    problem: missing
+      ? NEW_PAGE_WORDS.titleNeeded
+      : (limit.tooLong ?? refusal?.title),
+  };
 }
 
 /** A refusal shown above the buttons: fields the page also needs, or the server's reason. */
@@ -336,6 +377,8 @@ function TitleRow({
   title,
   onTitle,
   problem,
+  left,
+  composition,
   hintId,
   children,
 }: {
@@ -344,14 +387,21 @@ function TitleRow({
   title: string;
   onTitle: (title: string) => void;
   problem: string | undefined;
+  /** The characters left under the limit, once the title nears it. */
+  left: number | undefined;
+  composition: CompositionHandlers;
   hintId: string | undefined;
   children: JSX.Element | null;
 }): JSX.Element {
   const problemId = `${id}-problem`;
-  // The hint, and the line under it saying the URL moved on, empty until
-  // it does: an empty description adds nothing to what is read.
+  const leftId = `${id}-left`;
+  // The count, the note that the address falls back, the hint, and the line
+  // under it saying the URL moved on, each empty until it applies: an empty
+  // description adds nothing to what is read.
   const describedBy = [
     problem === undefined ? undefined : problemId,
+    left === undefined ? undefined : leftId,
+    hintId === undefined ? undefined : `${hintId}-fallback`,
     hintId,
     hintId === undefined ? undefined : `${hintId}-moved`,
   ].filter(part => part !== undefined);
@@ -369,8 +419,23 @@ function TitleRow({
           describedBy.length === 0 ? undefined : describedBy.join(" ")
         }
         onChange={event => onTitle(event.target.value)}
+        {...composition}
         className="h-9"
       />
+      {/* The admin's own look for the count, this dialog being the admin's. */}
+      {left === undefined ? null : (
+        <p
+          id={leftId}
+          className={
+            left < 0
+              ? "text-xs tabular-nums text-destructive"
+              : "text-xs tabular-nums text-muted-foreground"
+          }
+          data-slot="title-characters-left"
+        >
+          {charactersLeftWords(left)}
+        </p>
+      )}
       {problem === undefined ? null : (
         <p id={problemId} role="alert" className="text-xs text-destructive">
           {problem}

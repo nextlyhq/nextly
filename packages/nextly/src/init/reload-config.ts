@@ -189,6 +189,7 @@ import { STORAGE_FORMAT } from "../schemas/storage-format";
 import type { VersionsConfig } from "../schemas/versions/types";
 import { FieldGroupSchemaService } from "../services/field-groups/field-group-schema-service";
 import { refusedConfiguredAddresses } from "../shared/address-rule";
+import { appDatabaseUrl } from "../shared/lib/database-url";
 import { consoleLogger } from "../shared/types";
 import type { SanitizedNextlyConfig } from "../shared/types/config";
 import type { SingleHooks } from "../singles/config/types";
@@ -3592,7 +3593,7 @@ async function applyReloadHolding(
   // classification only), so it's self-contained.
   const databaseName =
     dialect === "mysql"
-      ? extractDatabaseNameFromUrl(process.env.DATABASE_URL)
+      ? extractDatabaseNameFromUrl(appDatabaseUrl(process.env)?.url)
       : undefined;
 
   // The registry merges above add back every declared entity the desired schema lacks, from its

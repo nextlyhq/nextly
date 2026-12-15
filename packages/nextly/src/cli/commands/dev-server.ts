@@ -106,6 +106,7 @@ import {
   SingleRegistryService,
   type SyncSingleResult,
 } from "../../services/singles/single-registry-service";
+import { schemaDatabaseUrl } from "../../shared/lib/database-url";
 import type { CommandContext } from "../context";
 import { exitWithError } from "../errors";
 import {
@@ -824,7 +825,7 @@ export async function performAutoSync(
   const db = drizzleAdapter.getDrizzle();
   const databaseName =
     dialect === "mysql"
-      ? extractDatabaseNameFromUrl(process.env.DATABASE_URL)
+      ? extractDatabaseNameFromUrl(schemaDatabaseUrl(process.env)?.url)
       : undefined;
 
   // F8 PR 5: construct the journal inline — db-sync runs in CLI

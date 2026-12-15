@@ -487,5 +487,3 @@ export async function migrateResolveAction(
     exitWithError(context.logger, error);
   }
 }
-
-export { registerMigrateResolveCommand } from "./migrate-resolve.command";
