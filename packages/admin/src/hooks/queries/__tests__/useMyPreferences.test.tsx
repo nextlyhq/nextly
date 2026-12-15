@@ -16,7 +16,11 @@
  * drawn change. A change made before the read answered builds on that copy.
  * It is read here as stored, not through the hook's own lenient reader.
  */
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  isCancelledError,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import {
@@ -714,6 +718,39 @@ describe("a change made while the first read is on its way", () => {
     await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
     return view;
   }
+
+  it("settles the preferences in error when neither its answer nor a read since came, until a later answer", async () => {
+    api.get
+      .mockReturnValueOnce(new Promise(() => {}))
+      .mockRejectedValueOnce(new Error("500"));
+    api.patch
+      .mockRejectedValueOnce(new Error("500"))
+      .mockResolvedValueOnce({ item: { ...SERVER, editorPanel: "open" } });
+    const { result } = await renderBeforeRead();
+
+    act(() => {
+      result.current.change({ editorPanel: "folded" });
+    });
+    // The change refused, the read after it refused: never read. Not the
+    // let-go read's own cancellation, which says nothing of a failure.
+    await waitFor(() => {
+      expect(result.current.preferences.isError).toBe(true);
+      expect(isCancelledError(result.current.preferences.error)).toBe(false);
+    });
+    // What was drawn is still drawn: only the answer's absence is said.
+    expect(result.current.drawn()).toEqual({
+      ...DEFAULT_PREFERENCES,
+      editorPanel: "folded",
+    });
+    expect(result.current.preferences.fetchStatus).toBe("idle");
+
+    // A later change, whose answer comes, settles it again.
+    act(() => {
+      result.current.change({ editorPanel: "open" });
+    });
+    await waitFor(() => expect(result.current.preferences.isError).toBe(false));
+    expect(result.current.drawn()).toEqual({ ...SERVER, editorPanel: "open" });
+  });
 
   it("is not drawn away when that read answers after it", async () => {
     const device: MyPreferences = {

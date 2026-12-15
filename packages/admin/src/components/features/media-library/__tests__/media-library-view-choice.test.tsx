@@ -24,7 +24,9 @@ import {
   MY_PREFERENCES_KEY,
   MY_PREFERENCES_PATH,
   type MyPreferences,
+  type MyPreferencesChange,
   noteAnswerDrawn,
+  useChangeMyPreferences,
 } from "@admin/hooks/queries/useMyPreferences";
 import { authSessionKey } from "@admin/hooks/queries/useAuthSession";
 import {
@@ -163,11 +165,23 @@ function serveMedia() {
   });
 }
 
+/** Another preference's change, as the editors' panel toggle makes one. */
+const changeAnother = vi.hoisted(() => ({
+  send: undefined as undefined | ((change: MyPreferencesChange) => void),
+}));
+
+/** What another screen of the page renders: one that changes a preference. */
+function OtherPreference() {
+  changeAnother.send = useChangeMyPreferences();
+  return null;
+}
+
 function renderMedia(queryClient = createTestQueryClient()) {
   serveMedia();
   renderWithProviders(
     <MediaProvider>
       <MediaLibrary />
+      <OtherPreference />
     </MediaProvider>,
     { queryClient }
   );
@@ -468,24 +482,65 @@ describe("another person confirmed while Media stays open", () => {
 describe("preferences drawn ahead of the server's first answer", () => {
   it("are not taken for the person's view: Media waits for the server's", async () => {
     // The page's first read is on its way, and another preference (the
-    // editors' panel) was changed meanwhile: the page draws its preferences
-    // on the defaults, whose grid the server never confirmed.
-    const read = deferred<MyPreferences>();
-    prefs.get.mockReturnValue(read.promise);
-    const queryClient = createTestQueryClient();
-    queryClient.setQueryData(MY_PREFERENCES_KEY, {
-      ...DEFAULT_PREFERENCES,
-      editorPanel: "folded",
-    });
-    renderMedia(queryClient);
+    // editors' panel) is changed meanwhile: the read is let go, and the page
+    // draws its preferences on the defaults, whose grid the server never
+    // confirmed.
+    prefs.get.mockReturnValue(new Promise(() => {}));
+    const saved = deferred<unknown>();
+    prefs.patch.mockReturnValue(saved.promise);
+    renderMedia();
+    await waitFor(() => expect(prefs.get).toHaveBeenCalledTimes(1));
+    act(() => changeAnother.send?.({ editorPanel: "folded" }));
+    await waitFor(() => expect(prefs.patch).toHaveBeenCalledTimes(1));
+    // Past the let-go read's own settling, so a fallback it caused is seen.
+    await act(() => new Promise(resolve => setTimeout(resolve, 50)));
 
     expect(document.querySelector("[data-media-view-pending]")).not.toBeNull();
     expect(drawn.grid).toBe(0);
 
     // The change's answer: every preference as the server keeps them.
-    act(() => {
-      serverAnswered(queryClient, { ...answer("list"), editorPanel: "folded" });
-    });
+    await act(async () =>
+      saved.resolve({ item: { ...answer("list"), editorPanel: "folded" } })
+    );
+    await itemsShown();
+
+    expect(drawn.list).toBeGreaterThan(0);
+    expect(drawn.grid).toBe(0);
+  });
+});
+
+describe("when the person's preferences could never be read", () => {
+  /**
+   * The page's first read was let go for a change of another preference made
+   * while it was on its way, and that change and the read after it both
+   * failed: the route answered 500 each time.
+   */
+  async function neverRead() {
+    const failed = Object.assign(new Error("Internal error"), { status: 500 });
+    prefs.get
+      .mockReset()
+      .mockReturnValueOnce(new Promise(() => {}))
+      .mockRejectedValue(failed);
+    prefs.patch.mockReset().mockRejectedValue(failed);
+    renderMedia();
+    await waitFor(() => expect(prefs.get).toHaveBeenCalledTimes(1));
+    act(() => changeAnother.send?.({ editorPanel: "folded" }));
+    await waitFor(() => expect(prefs.patch).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(prefs.get).toHaveBeenCalledTimes(2));
+  }
+
+  it("opens the grid, and its files show", async () => {
+    await neverRead();
+    await itemsShown();
+
+    expect(drawn.grid).toBeGreaterThan(0);
+    expect(drawn.list).toBe(0);
+    expect(document.querySelector("[data-media-view-pending]")).toBeNull();
+  });
+
+  it("opens the view the server last answered on this device for the person", async () => {
+    keptOnDevice(PERSON, answer("list"));
+    await neverRead();
     await itemsShown();
 
     expect(drawn.list).toBeGreaterThan(0);

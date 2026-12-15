@@ -5,7 +5,7 @@
  * picked in either clears it, since a view spans every folder.
  */
 
-import { useQueryClient } from "@tanstack/react-query";
+import { isCancelledError, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 import {
@@ -148,14 +148,19 @@ export function useMediaViewMode(): [
   // server's for this person: a change of another preference made before the
   // first read answered draws its preferences on the device's copy or the
   // defaults, whose view the server never confirmed.
-  // Read whatever it holds, so its arrival draws Media again: the query draws
-  // again only for what a render read.
+  // Read whatever it holds, and whether it was read at all, so either changing
+  // draws Media again: the query draws again only for what a render read.
   const data = preferences.data;
+  // An error that only says the read was let go for a change is no failure
+  // to read: that change's own answer brings the preferences. Only a read that
+  // failed, or a page that gave up reading them (`notePreferencesUnread`), is.
+  const failure = preferences.error;
+  const unread = preferences.isError && !isCancelledError(failure);
   const confirmed = hasDrawnAnAnswer(queryClient) ? data?.mediaView : undefined;
   const known: MediaViewMode | undefined =
     confirmed ??
     preferencesFromStartup(queryClient)?.mediaView ??
-    (preferences.isError ? (viewKeptOnDevice() ?? "grid") : undefined);
+    (unread ? (viewKeptOnDevice() ?? "grid") : undefined);
   const view = drawn ?? known;
   useEffect(() => {
     if (drawn === undefined && known !== undefined) {

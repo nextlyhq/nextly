@@ -227,6 +227,34 @@ export function noteAnswerDrawn(queryClient: QueryClient, session: number) {
 }
 
 /**
+ * Say, on the query itself, that the person's preferences could not be read
+ * for change number `mine`: the first read was let go for a change, and
+ * neither that change's answer nor a read since came (the route refused, or
+ * what sends changes did not load). The query is settled in error, keeping
+ * what it draws, so a screen waiting for the person's own answer can stop
+ * waiting; only while no answer of the server's is drawn for this person and
+ * `mine` is the latest change. A later answer of the server's settles it again.
+ */
+export function notePreferencesUnread(
+  queryClient: QueryClient,
+  mine: number,
+  session: number
+): void {
+  if (mine !== sent || !stillTheirs(session) || hasDrawnAnAnswer(queryClient)) {
+    return;
+  }
+  queryClient
+    .getQueryCache()
+    .find({ queryKey: MY_PREFERENCES_KEY, exact: true })
+    ?.setState({
+      status: "error",
+      fetchStatus: "idle",
+      error: new Error("The person's preferences could not be read."),
+      errorUpdatedAt: Date.now(),
+    });
+}
+
+/**
  * What sends changes and reads links, loaded once, with the first change:
  * one promise, so every change waits on the same load and is handed on in
  * the order it was made.
@@ -299,7 +327,9 @@ function sendChange(queryClient: QueryClient, change: MyPreferencesChange) {
     module => module.sendDrawnChange(queryClient, change, mine, session),
     () => {
       // Not loaded (the admin was updated, or the network dropped): the
-      // change stays drawn and is not kept, as a refused one.
+      // change stays drawn and is not kept, as a refused one, and where no
+      // answer of the server's is drawn, the preferences were never read.
+      notePreferencesUnread(queryClient, mine, session);
     }
   );
 }
