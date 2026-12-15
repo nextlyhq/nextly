@@ -35,6 +35,26 @@ describe("what an app's build reaches", () => {
     }
   );
 
+  // A command's registration (`*.command.ts`) brings `commander` and the
+  // terminal's own run, and printing a run's first line is the program's
+  // alone. A development server bundles every module the app reaches, so
+  // neither may be in an app's graph: the boot path takes the work a command
+  // does, never the command, and a site's catalogue of commands declares
+  // first lines without printing them.
+  it.each(["init.ts", "routeHandler.ts", "api/media-handlers.ts"])(
+    "reaches no command registration and no first-line printing from %s",
+    async entry => {
+      const { modules } = await bundledFrom(entry);
+      expect(
+        modules.filter(
+          file =>
+            /^cli\/commands\/.*\.command\.ts$/.test(file) ||
+            file === "cli/first-line-print.ts"
+        )
+      ).toEqual([]);
+    }
+  );
+
   it("does reach the keychain from the CLI program, so the walk can see it", async () => {
     const { packages } = await bundledFrom("cli/program.ts");
     expect(packages.has(KEYCHAIN)).toBe(true);

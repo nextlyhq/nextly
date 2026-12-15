@@ -19,6 +19,7 @@ import { buildAuthRouterDeps } from "../auth/handlers/deps-bridge";
 import { RateLimiter } from "../auth/middleware/rate-limiter";
 import { container, getService } from "../di";
 import { buildAuditLogWriter } from "../domains/audit/audit-log-writer";
+import { effectiveAIAccessLevel } from "../domains/command-door/ai-access-setting";
 import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly } from "../init";
 import { env } from "../lib/env";
@@ -78,6 +79,7 @@ async function liveDeps(): Promise<CliSignInRouteDeps> {
     placeSources: placeSources(config),
     allowedOrigins: env.NEXTLY_ALLOWED_ORIGINS_PARSED ?? [],
     authenticate: requireRouteAuthentication,
+    aiAccess: () => effectiveAIAccessLevel(getService("metaService")),
     emailOf: async userId => {
       const [row] = await adapter.select<{ email?: unknown }>("users", {
         columns: ["email"],

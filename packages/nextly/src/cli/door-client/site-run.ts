@@ -28,6 +28,7 @@ import { z } from "zod";
 import type { DiscoveryDocument } from "../../api/command-door/discovery/document";
 import { RISK_LEVELS } from "../../operations/definition";
 import { getCoreVersion } from "../../plugins/core-version";
+import { DATA_RUN_STATES } from "../../schemas/data-runs/types";
 import { freshSignIn } from "../commands/login-renew";
 import {
   callSite,
@@ -50,8 +51,16 @@ import {
   type StoredSignIn,
 } from "../keychain";
 import { settingsFolder } from "../local-settings";
+import { agentIn } from "../render/terminal";
 import { savedSiteNamed, type SavedSite } from "../saved-sites";
 
+import { agentLabel } from "./agent-label";
+import {
+  askForPass,
+  keepAgentPass,
+  keptPassFor,
+  withAgentPass,
+} from "./agent-pass";
 import { doorHeaders, readDiscovery, realFetch } from "./discovery";
 
 /** What a run on a saved site reaches, replaceable in a test. */
@@ -64,6 +73,26 @@ export interface SiteDoorDeps {
   /** This machine's sign-ins: the system keychain, or the private file. */
   openStore: () => Promise<{ store: SignInStore; warning: string | null }>;
   now: () => number;
+  /** Who runs the command: the person, or an agent (`SiteRunner`). */
+  runner: () => Promise<SiteRunner>;
+}
+
+/**
+ * Who runs a command on a saved site. A person only at a terminal with no coding agent found
+ * running the command line; otherwise an agent, by the name its detection gives it (`none` where
+ * no terminal is attached and no agent is found), with the label its pass is asked for under.
+ *
+ * @experimental
+ */
+export type SiteRunner =
+  | { kind: "person" }
+  | { kind: "agent"; agent: string; label: string };
+
+/** Who runs this process's command, from its environment and its standard input. */
+async function thisRunner(): Promise<SiteRunner> {
+  const agent = await agentIn(process.env);
+  if (agent === null && process.stdin.isTTY === true) return { kind: "person" };
+  return { kind: "agent", agent: agent ?? "none", label: agentLabel(agent) };
 }
 
 /**
@@ -80,6 +109,7 @@ export function realSiteDoorDeps(projectFolder: string): SiteDoorDeps {
     openStore: () =>
       openSignInStore({ settingsFolder: settingsFolder(), projectFolder }),
     now: Date.now,
+    runner: thisRunner,
   };
 }
 
@@ -165,17 +195,66 @@ async function signInTo(
 }
 
 /**
- * The bearer token a run on `saved` sends. The one place the credential is
- * chosen: the person's own sign-in, renewed when due. Where an agent or no
- * terminal is detected, the run is to use an agent pass made from that
- * sign-in instead; that choice belongs here, beside this one, once the site
- * can issue a pass.
+ * The credential a run on `saved` sends, and, where it is a kept agent pass, how to replace it
+ * once should the site refuse it (a pass revoked since it was kept).
+ */
+interface RunCredential {
+  token: string;
+  replacePass?: () => Promise<string>;
+}
+
+/**
+ * The credential a run on `saved` sends. The one place it is chosen:
+ * - a person at a terminal sends their own sign-in, renewed when due;
+ * - an agent, or a run with no terminal attached, sends an agent pass made from that sign-in:
+ *   the one kept for the agent while it has time left, so its runs are one session, or a new one
+ *   asked of the site and kept. The sign-in's own token goes only to the pass's route.
  */
 async function credentialFor(
   saved: SavedSite,
   deps: SiteDoorDeps
-): Promise<string> {
+): Promise<RunCredential> {
   const { store } = await deps.openStore();
+  const signIn = await signedInTo(saved, store, deps);
+  const runner = await deps.runner();
+  if (runner.kind === "person") return { token: signIn.accessToken };
+  const asked = async (from: StoredSignIn): Promise<string> => {
+    const answer = await askForPass(
+      deps.fetch,
+      saved.url,
+      from.accessToken,
+      runner.label,
+      {}
+    );
+    if (answer.kind === "unreachable") {
+      throw siteCallFailed(saved.url, null, { code: null, message: null });
+    }
+    if (answer.kind === "refused") throw doorRefusal(saved, answer.answer);
+    await keepAgentPass(
+      store,
+      deps.settingsFolder,
+      from,
+      runner.agent,
+      answer.pass,
+      deps.now()
+    );
+    return answer.pass.accessToken;
+  };
+  const kept = keptPassFor(signIn, runner.agent, deps.now());
+  if (kept === undefined) return { token: await asked(signIn) };
+  return {
+    token: kept.accessToken,
+    replacePass: () =>
+      asked(withAgentPass(signIn, runner.agent, undefined, deps.now())),
+  };
+}
+
+/** The person's sign-in to `saved`, renewed when due, or the refusal saying why there is none. */
+async function signedInTo(
+  saved: SavedSite,
+  store: SignInStore,
+  deps: SiteDoorDeps
+): Promise<StoredSignIn> {
   const stored = await signInTo(store, saved);
   if (stored === null) throw siteNotSignedIn(saved.name, saved.url, false);
   const fresh = await freshSignIn(stored, {
@@ -186,7 +265,7 @@ async function credentialFor(
   });
   switch (fresh.kind) {
     case "fresh":
-      return fresh.signIn.accessToken;
+      return fresh.signIn;
     case "ended":
       throw siteNotSignedIn(saved.name, saved.url, true);
     case "unreachable":
@@ -236,12 +315,12 @@ function doorRefusal(saved: SavedSite, answer: SiteAnswer): CliError {
   });
 }
 
-/** Who the door takes `token` to be. */
-async function callerOf(
+/** Who the door takes `token` to be, or null where it takes the token for no one (401). */
+async function callerOrRefused(
   saved: SavedSite,
   token: string,
   deps: SiteDoorDeps
-): Promise<SiteCaller> {
+): Promise<SiteCaller | null> {
   const answer = await callSite(deps.fetch, saved.url, "/command/caller", {
     method: "GET",
     bearer: token,
@@ -250,6 +329,7 @@ async function callerOf(
   if (answer === null) {
     throw siteCallFailed(saved.url, null, { code: null, message: null });
   }
+  if (answer.status === 401) return null;
   if (answer.status !== 200) throw doorRefusal(saved, answer);
   const parsed = CallerSchema.safeParse(answer.body);
   if (!parsed.success) {
@@ -290,8 +370,15 @@ export async function reachSite(
       getCoreVersion()
     );
   }
-  const token = await credentialFor(saved, deps);
-  const caller = await callerOf(saved, token, deps);
+  const credential = await credentialFor(saved, deps);
+  let token = credential.token;
+  let caller = await callerOrRefused(saved, token, deps);
+  // A kept pass the site no longer takes (revoked since it was kept) is replaced once.
+  if (caller === null && credential.replacePass !== undefined) {
+    token = await credential.replacePass();
+    caller = await callerOrRefused(saved, token, deps);
+  }
+  if (caller === null) throw siteNotSignedIn(saved.name, saved.url, true);
   return { saved, discovery, caller, token };
 }
 
@@ -310,37 +397,72 @@ export function liveLine(site: Pick<ReachedSite, "saved" | "caller">): string {
   return `● LIVE ${host} · ${who}`;
 }
 
-/** A run's answer from the door, for a run that went ahead, was planned or is held. */
-const RunAnswerSchema = z.object({
-  status: z.enum(["done", "planned", "held"]),
-  exitCode: z.number().int().min(0).max(255),
-  result: z.unknown().optional(),
-  plan: z
+/**
+ * The parts of a started run's job this command line reads, bounded as every other answer from a
+ * site is, and nothing more: a site's other job fields are dropped unread. Its ID is a UUID, as the
+ * site's run record makes every run ID, so nothing in it reaches a terminal as anything but text;
+ * the state is one of the run states, and progress is counts.
+ */
+const SiteJobSchema = z.object({
+  id: z.string().uuid(),
+  state: z.enum(DATA_RUN_STATES),
+  progress: z
     .object({
-      id: z.string().max(100),
-      fingerprint: z.string().max(200),
-      level: z.enum(RISK_LEVELS),
-      steps: z.array(z.string().max(2000)).max(500),
-      triggers: z
-        .array(
-          z.object({
-            kind: z.enum(["webhook", "email", "search"]),
-            count: z.number().int().min(0).optional(),
-            detail: z.string().max(500).optional(),
-          })
-        )
-        .max(500),
-    })
-    .optional(),
-  approval: z
-    .object({
-      id: z.string().max(100),
-      link: z.string().max(2048),
-      expiresAt: z.string().max(64),
-      state: z.literal("waiting"),
+      stage: z.string().max(200).optional(),
+      done: z.number().int().min(0).optional(),
+      total: z.number().int().min(0).optional(),
     })
     .optional(),
 });
+
+/**
+ * A run's answer from the door, for a run that went ahead, was planned, is held, or started a
+ * long operation's background run, whose job it hands back.
+ */
+const RunAnswerSchema = z
+  .object({
+    status: z.enum(["done", "planned", "held", "started"]),
+    exitCode: z.number().int().min(0).max(255),
+    result: z.unknown().optional(),
+    plan: z
+      .object({
+        id: z.string().max(100),
+        fingerprint: z.string().max(200),
+        level: z.enum(RISK_LEVELS),
+        steps: z.array(z.string().max(2000)).max(500),
+        triggers: z
+          .array(
+            z.object({
+              kind: z.enum(["webhook", "email", "search"]),
+              count: z.number().int().min(0).optional(),
+              detail: z.string().max(500).optional(),
+            })
+          )
+          .max(500),
+      })
+      .optional(),
+    approval: z
+      .object({
+        id: z.string().max(100),
+        link: z.string().max(2048),
+        expiresAt: z.string().max(64),
+        state: z.literal("waiting"),
+      })
+      .optional(),
+    job: SiteJobSchema.optional(),
+    // A list's page: the cursor goes back to the site as `--after`, so it is bounded like any
+    // other text a site sends.
+    page: z
+      .object({
+        limit: z.number().int().min(0).max(100_000),
+        next: z.string().max(500).nullable(),
+        total: z.number().int().min(0).nullable(),
+        truncated: z.boolean(),
+      })
+      .optional(),
+  })
+  // A started run is followed by its ID, so its answer always carries its job.
+  .refine(answer => answer.status !== "started" || answer.job !== undefined);
 
 /**
  * How a run on a site ended, as the door answered: its exit code, its

@@ -85,5 +85,3 @@ export async function upgradeAction(
     exitWithError(logger, error);
   }
 }
-
-export { registerUpgradeCommand } from "./upgrade.command";

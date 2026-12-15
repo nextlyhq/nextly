@@ -248,8 +248,12 @@ export const COLOUR_SELECTION_WORDS = {
     `Moved ${String(count)} ${count === 1 ? "color" : "colors"} to ${group}.`,
   undo: "Undo",
   removeHeading: (count: number): string => `Remove ${String(count)} colors?`,
+  // With nothing to remove the button is disabled and says what it does:
+  // "Remove colors", never "Remove 0 colors".
   removeGo: (count: number): string =>
-    `Remove ${String(count)} ${count === 1 ? "color" : "colors"}`,
+    count === 0
+      ? "Remove colors"
+      : `Remove ${String(count)} ${count === 1 ? "color" : "colors"}`,
   builtInStays: (name: string): string => `${name} is built in, so it stays.`,
   pageStays: (name: string): string =>
     `${name} is used on this page, so it stays.`,
@@ -478,7 +482,10 @@ export const PASTE_COLOR_WORDS = {
   updates: (name: string): string => `Updates ${name}`,
   linesRead: (n: number): string => `${String(n)} line${plural(n)} read`,
   nameFor: (value: string): string => `Name for ${value}`,
-  add: (n: number): string => `Add ${String(n)} color${plural(n)}`,
+  // With nothing to add the button is disabled and says what it does:
+  // "Add colors", never "Add 0 colors".
+  add: (n: number): string =>
+    n === 0 ? "Add colors" : `Add ${String(n)} color${plural(n)}`,
   summary: (adds: number, updates: number, skipped: number): string =>
     [
       `${String(adds)} new`,

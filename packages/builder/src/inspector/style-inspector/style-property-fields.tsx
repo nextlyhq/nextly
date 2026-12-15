@@ -40,6 +40,7 @@ import {
   type StylePolicy,
 } from "../../styles/style-values";
 import { CssHint } from "../css-hint";
+import { SideBySideRow } from "../field-row";
 import { fieldLabel } from "../inspector";
 
 import { APPEAR_PROPERTY, AppearPlay } from "./appear-play";
@@ -363,7 +364,7 @@ function PositionOffsetsRow({
     .sort((a, b) => offsetRank(a, orientation) - offsetRank(b, orientation));
   if (shown.length === 0) return null;
   return (
-    <div className="nx-position__offsets" data-offsets={shown.length}>
+    <SideBySideRow className="nx-position__offsets" data-offsets={shown.length}>
       {shown.map(control => (
         <PropertyField
           key={[state, breakpoint, property.property, ...control.path].join(
@@ -377,7 +378,7 @@ function PositionOffsetsRow({
           surroundings={surroundings}
         />
       ))}
-    </div>
+    </SideBySideRow>
   );
 }
 
@@ -700,7 +701,10 @@ function FormChoice({
       >
         {formNamesOf(variant).map((name, index) => {
           const checked = index === active;
-          return (
+          // A radius's forms are icons, named by their words on hover, on
+          // keyboard focus and to assistive technology.
+          const Icon = corners?.icons[index];
+          const button = (
             <button
               key={`${index}:${name}`}
               ref={button => {
@@ -709,13 +713,25 @@ function FormChoice({
               type="button"
               role="radio"
               aria-checked={checked}
+              {...(Icon === undefined ? {} : { "aria-label": name })}
               // The group's one tab stop is the chosen form.
               tabIndex={checked ? 0 : -1}
               onClick={() => choose(index)}
               onKeyDown={step}
             >
-              {name}
+              {Icon === undefined ? (
+                name
+              ) : (
+                <Icon size={16} aria-hidden="true" />
+              )}
             </button>
+          );
+          return Icon === undefined ? (
+            button
+          ) : (
+            <CssHint key={`${index}:${name}`} summary={name} writes={undefined}>
+              {button}
+            </CssHint>
           );
         })}
       </div>
