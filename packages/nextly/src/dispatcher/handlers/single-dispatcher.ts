@@ -71,7 +71,11 @@ import {
   landingPush,
   nextSteps,
 } from "../../domains/schema/builder-save/landing-push";
-import { settleKeptPerLanguage } from "../../domains/schema/builder-save/per-language-answers";
+import {
+  type PushAnswers,
+  refusePerLanguageDeletes,
+  settleKeptPerLanguage,
+} from "../../domains/schema/builder-save/per-language-answers";
 import { pushCarriesValues } from "../../domains/schema/builder-save/push-carries-values";
 import {
   renamedFieldsOf,
@@ -1507,6 +1511,8 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
         body,
         builtBy: "collection",
         layout: { perLanguage: storesPerLanguage(single), fileRetypes: false },
+        // Named as its save names it, for the refusals of a container's rules the answer repeats.
+        entity: { kind: "single", slug },
       });
     },
   },
@@ -2124,7 +2130,24 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
           // settled as the save's file settles them (`settleKeptPerLanguage`): each new field's
           // stated default in the document's default-language row, and the person's answer for a
           // field made required.
+          // A delete of too many rows among those answers is refused before the push, so nothing of
+          // the save is applied.
+          const answers: PushAnswers = {
+            tableName,
+            localized: isLocalized,
+            oldFields: single.fields,
+            newFields: fields as unknown as FieldDefinition[],
+            eventResolutions,
+            legacy: legacyBundle,
+            fills: undefined,
+            rowFills: fileAnswers.rowFills,
+            renameResolutions,
+          };
           const pushThenSettle = async () => {
+            await refusePerLanguageDeletes(
+              { db: adapter.getDrizzle(), dialect },
+              answers
+            );
             const pushed = await pushAndReconcileCompanion(
               push,
               desired,
@@ -2133,17 +2156,7 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
             );
             await settleKeptPerLanguage(
               { db: adapter.getDrizzle(), dialect, entity: "single" },
-              {
-                tableName,
-                localized: isLocalized,
-                oldFields: single.fields,
-                newFields: fields as unknown as FieldDefinition[],
-                eventResolutions,
-                legacy: legacyBundle,
-                fills: undefined,
-                rowFills: fileAnswers.rowFills,
-                renameResolutions,
-              }
+              answers
             );
             return pushed;
           };

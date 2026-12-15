@@ -341,7 +341,9 @@ describe("the allowlist", () => {
   // shrank with them.
   // 424 -> 409: the fifteen entries for the bell's removed or rewritten files
   // each recorded one offence.
-  const EXPECTED_TOTAL = 409;
+  // 409 -> 408: one of the five recorded offences in `cli/commands/migrate-create.ts`
+  // no longer exists, and the record shrank with it.
+  const EXPECTED_TOTAL = 408;
 
   it("matches its pinned size exactly", () => {
     expect(readAllowlist().size).toBe(EXPECTED_ENTRIES);
