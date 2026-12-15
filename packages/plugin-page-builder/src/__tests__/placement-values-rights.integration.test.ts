@@ -157,7 +157,12 @@ describe.each(getConfiguredTestDialects())(
     }
 
     beforeAll(async () => {
-      t = await createTestNextly({ dialect, plugins: [pageBuilder()] });
+      // Seeded as a start seeds, so the plugin's own permissions exist to grant.
+      t = await createTestNextly({
+        dialect,
+        plugins: [pageBuilder()],
+        seedPublic: true,
+      });
       // The site's first user is its owner, granted everything. Made first, so
       // the author below holds only what the role gives them.
       const first = await t.nextly.users.create({
@@ -172,7 +177,7 @@ describe.each(getConfiguredTestDialects())(
         password: "Password123!",
         data: { name: "Author", isActive: true },
       });
-      const permissions = await t.nextly.permissions.find({ limit: 500 });
+      const permissions = await t.nextly.permissions.find({ limit: 1000 });
       const ids = [
         "read-pages",
         "update-pages",

@@ -55,6 +55,7 @@ describe("the Page Builder's page editor permissions", () => {
       expect(declared.presets).toEqual(["admin", "editor", "author"]);
       expect(declared.grantOnCreationToHoldersOf).toEqual([
         { action: "update", fieldType: BLOCKS_TYPE },
+        { action: "create", fieldType: BLOCKS_TYPE },
       ]);
       // None is an action an Author's preset never takes.
       expect(["manage", "publish", "delete"]).not.toContain(declared.action);

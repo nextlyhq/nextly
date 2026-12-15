@@ -490,7 +490,12 @@ describe.each(getConfiguredTestDialects())(
           nodes: [heading("lead", "Lead")],
         },
       });
-      const reads = ["read-patterns", "read-articles", "update-articles"];
+      const reads = [
+        "read-patterns",
+        "read-articles",
+        "update-articles",
+        ...PAGE_EDITOR_PERMISSIONS,
+      ];
       const editor = await holding(t, reads);
       const publisher = await holding(t, [...reads, "publish-articles"]);
       const request: PageActionRequest = {
@@ -808,6 +813,7 @@ describe.each(getConfiguredTestDialects())(
         const { cookie } = await holding(t, [
           "read-site_components",
           "update-site_components",
+          ...PAGE_EDITOR_PERMISSIONS,
         ]);
 
         const added = await edit(cookie, card, {

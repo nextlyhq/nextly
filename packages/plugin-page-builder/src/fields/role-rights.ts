@@ -110,11 +110,14 @@ export const RIGHT_FOR_KIND: Readonly<Record<PageEditKind, RoleRightName>> = {
 const ROLE_RIGHTS_GROUP = "Page editor";
 
 /**
- * Who gets every switch when it first appears: each role that may update a
- * document with a Page Builder field, so an upgrade takes nothing away.
+ * Who gets every switch when it first appears: each role that may create or
+ * update a document with a Page Builder field, so an upgrade takes nothing
+ * away. Creating is named too: a role that may only create such documents
+ * filled them before the switches existed, and still does.
  */
 const HELD_BY_EDITORS: readonly PermissionHolding[] = [
   { action: "update", fieldType: BLOCKS_TYPE },
+  { action: "create", fieldType: BLOCKS_TYPE },
 ];
 
 /**

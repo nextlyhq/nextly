@@ -10,10 +10,11 @@
  * changes nothing a switch covers (a publish of the stored draft, a save of
  * other fields) asks none.
  *
- * Who is asked: trusted server code passes, as the write's own access lets
- * it; a person or an API key on their own permissions; a write that does not
- * say who makes it is refused, since a check that cannot tell must not let a
- * change through.
+ * Who is asked: a person or an API key, on their own permissions. Trusted
+ * server code passes, and so does a write that names no caller: core names
+ * the caller on every save a person or a key makes, and judges again without
+ * one only what such a save already brought (a promoted draft, a publish of
+ * every language, the plugin's own rewrites).
  *
  * A block the write adds may copy one it did not author: a duplicate of a
  * block the page holds, the entry a create copies, a section placed from the
@@ -164,8 +165,13 @@ async function kindsOfChange(
       vouched,
     });
   const kinds = read(copied);
+  // The library only vouches for blocks the write adds, which a write with no
+  // structure change has none of; and a write that only places asks nothing
+  // the library could take away.
   const placedOnly = [...kinds].every(kind => kind === "structure");
-  if (placedOnly || args.write === undefined) return kinds;
+  if (!kinds.has("structure") || placedOnly || args.write === undefined) {
+    return kinds;
+  }
   const ids = libraryIds(written, baselines);
   const library = [
     ...(await libraryDocuments(
@@ -194,20 +200,15 @@ export async function roleRightIssues(
   deps: RoleRightsJudgeDeps
 ): Promise<PluginFieldIssue[]> {
   // A value judged on its own, with no write behind it, changes no page.
-  if (args.write === undefined) return [];
-  const caller = args.write.caller;
-  if (caller?.kind === "system") return [];
+  const caller = args.write?.caller;
+  // Trusted server code passes, as the write's own access lets it. A write
+  // that names no caller is one core judges again after the save that made
+  // it, which named its caller and was judged here then: a draft promoted
+  // when it is published, every language published at once, a rewrite the
+  // plugin makes. Every save a person or a key makes names its caller.
+  if (caller === undefined || caller.kind === "system") return [];
   const needed = rightsFor(await kindsOfChange(value, args, stored, deps));
   if (needed.length === 0) return [];
-  if (caller === undefined) {
-    return [
-      {
-        path: args.path,
-        code: ROLE_RIGHT_REFUSED,
-        message: `${label}: this page can't be changed here: the write doesn't say who is making it.`,
-      },
-    ];
-  }
   const missing: RoleRightName[] = [];
   for (const right of needed) {
     const { action, resource } = ROLE_RIGHTS[right];

@@ -416,7 +416,11 @@ describe.each(getConfiguredTestDialects())(
     it("asks each action's right before reading anything", async () => {
       const t = await boot();
       const reader = await holding(t, ["read-templates"]);
-      const creator = await holding(t, ["read-templates", "create-templates"]);
+      const creator = await holding(t, [
+        "read-templates",
+        "create-templates",
+        ...PAGE_EDITOR_PERMISSIONS,
+      ]);
 
       // No create right: refused, even for a collection that does not exist,
       // so the answer says nothing about which collections there are.

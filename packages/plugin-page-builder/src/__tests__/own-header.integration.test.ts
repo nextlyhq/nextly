@@ -42,6 +42,8 @@ import {
 } from "../layout-writes-contract";
 import { pageBuilder } from "../plugin";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 /** The Direct API calls this suite makes staff and content with, trusted. */
 interface Direct {
   users: {
@@ -246,7 +248,7 @@ describe.each(getConfiguredTestDialects())(
           isActive: true,
         },
       });
-      const seeded = await direct.permissions.find({ limit: 500 });
+      const seeded = await direct.permissions.find({ limit: 1000 });
       async function keyHolding(slugs: string[]): Promise<string> {
         rolesMade += 1;
         const tag = `oh-${rolesMade}`;
@@ -270,7 +272,11 @@ describe.each(getConfiguredTestDialects())(
           })
         ).key;
       }
-      const reads = ["read-layouts", "read-components"];
+      const reads = [
+        "read-layouts",
+        "read-components",
+        ...PAGE_EDITOR_PERMISSIONS,
+      ];
       const sets = ["create-layouts", "publish-layouts"];
       const components = ["create-components", "publish-components"];
       maker = await keyHolding([...reads, ...sets, ...components]);

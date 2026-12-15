@@ -63,6 +63,9 @@ const MAKE_LIBRARY = [
   "create-components",
   "publish-components",
   "read-components",
+  // Creating sections and components holds the page editor's permissions
+  // since they appeared, as an upgraded site's roles that create them do.
+  ...PAGE_EDITOR_PERMISSIONS,
 ];
 
 /** A block, with CSS where given. */
@@ -445,6 +448,7 @@ describe.each(getConfiguredTestDialects())(
         "gatekeeper",
         `read-${GATED}`,
         `update-${GATED}`,
+        ...PAGE_EDITOR_PERMISSIONS,
         ...MAKE_LIBRARY
       );
       const live = page([block("a", { customCss: BLOCK_CSS }), block("b")]);
