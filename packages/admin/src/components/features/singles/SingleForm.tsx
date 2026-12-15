@@ -2073,6 +2073,8 @@ export function SingleForm({
           fields={allFields}
           // So a field recording its own state stays quiet where this does.
           keepsRecoveryPoints={keepsRecoveryPoints}
+          // The share link's document, for a view's own share.
+          share={previewLink.shareDocument}
         >
           <EntryLocaleProvider value={localeCtx}>
             {/* Above the header — which mounts the history panel — and above

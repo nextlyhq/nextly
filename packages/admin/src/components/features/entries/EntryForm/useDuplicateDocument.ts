@@ -13,9 +13,11 @@
  *
  * @module components/features/entries/EntryForm/useDuplicateDocument
  */
+import { useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 
 import { toast } from "@admin/components/ui";
+import { refreshAfterCreate } from "@admin/hooks/queries/useCreateEntry";
 import { useCan } from "@admin/hooks/useCan";
 import { getErrorMessage } from "@admin/lib/errors/error-types";
 import { navigateTo } from "@admin/lib/navigation";
@@ -44,6 +46,7 @@ export function useDuplicateDocument(
   // The route's gate: a duplicate is a create.
   const mayCreate = useCan(`create-${collectionSlug}`);
   const addressOf = useDocumentAddress();
+  const queryClient = useQueryClient();
   const duplicate = useCallback(async (): Promise<DocumentActionOutcome> => {
     try {
       // A copy starts as a draft, whatever its source is: it goes live
@@ -53,6 +56,9 @@ export function useDuplicateDocument(
         entryId,
         hasStatus ? { status: "draft" } : undefined
       );
+      // The copy is a new entry: its collection's lists and counts are
+      // read again, so going back to the list shows it.
+      refreshAfterCreate(queryClient, collectionSlug);
       toast.success("Duplicated");
       navigateTo(
         addressOf({
@@ -68,7 +74,7 @@ export function useDuplicateDocument(
       // Said already, in the toast.
       return { ok: false, reason: "failed", message, reported: true };
     }
-  }, [addressOf, collectionSlug, entryId, hasStatus]);
+  }, [addressOf, collectionSlug, entryId, hasStatus, queryClient]);
   if (entryId === "" || !mayCreate) return {};
   return { onDuplicate: duplicate };
 }
