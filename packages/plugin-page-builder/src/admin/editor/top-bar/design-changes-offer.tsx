@@ -41,7 +41,7 @@ import { DesignChangeText } from "../design/publish-design-changes";
 
 /** The words the offer says, in one place for its tests. */
 export const DESIGN_CHANGES_OFFER_WORDS = {
-  title: (count: number) =>
+  title: (count: number): string =>
     count === 1
       ? "Publish the design change too?"
       : `Publish the ${String(count)} design changes too?`,

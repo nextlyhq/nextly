@@ -33,19 +33,20 @@ import {
 
 /** The words this control says, in one place for its tests. */
 export const DESIGN_CHANGES_WORDS = {
-  button: (count: number) => `Publish design changes · ${String(count)}`,
+  button: (count: number): string =>
+    `Publish design changes · ${String(count)}`,
   title: "Design changes not published",
   hint: "You see these in the builder and in Preview. Visitors see them after you publish.",
   readOnly: "Only someone who can change the site's design can publish these.",
   discard: "Discard",
-  discardName: (name: string) => `Discard the change to ${name}`,
+  discardName: (name: string): string => `Discard the change to ${name}`,
   discardAll: "Discard all",
-  discardAllAsk: (count: number) =>
+  discardAllAsk: (count: number): string =>
     count === 1
       ? "Discard this change? The builder goes back to the published value."
       : `Discard all ${String(count)} changes? The builder goes back to the published values.`,
   keep: "Keep",
-  publish: (count: number) =>
+  publish: (count: number): string =>
     count === 1 ? "Publish 1 change" : `Publish ${String(count)} changes`,
   working: "Working…",
 } as const;
