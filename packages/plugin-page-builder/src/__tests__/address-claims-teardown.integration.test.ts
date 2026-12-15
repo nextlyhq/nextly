@@ -6,14 +6,19 @@
  * waits for them first, and a start that stopped part way leaves the claims
  * to the next one.
  *
+ * The pages' pass is held part way through deterministically, by a read hook
+ * on the pages that waits while the case holds it, and the teardown begins
+ * while it waits, as a command's does.
+ *
  * What separates a correct teardown from a plausibly broken one: a pass left
- * running logs, after the teardown returns, that it could not read the
- * pages (or what the store follows from) through the closed connection; and
- * a teardown that stopped the passes for good, or recorded a part-way start
- * as settled, would leave the next normal start's pages unclaimed.
+ * running reads through the closed connection once it is let go, and says it
+ * could not read the pages; and a teardown that stopped the passes for good,
+ * or recorded a part-way start as settled, would leave the next normal
+ * start's pages unclaimed.
  *
  * @module __tests__/address-claims-teardown.integration.test
  */
+import { definePlugin } from "@nextlyhq/plugin-sdk";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -38,11 +43,34 @@ import {
   type SiteDatabase,
 } from "./site-database-harness";
 
-/** How long a pass left running has to show itself after the teardown. */
-const AFTER_TEARDOWN_MS = 1500;
-
-/** The warnings of the address store's start-up passes. */
+/** The warnings of the address store's start-up passes, or a closed pool's. */
 const ADDRESS_STORE_WARNING = /addresses to claim|address store|not connected/i;
+
+/**
+ * Page reads held while `hold` is set: each waits for it to be let go. Set
+ * only for the start the case tears down, so its pages' pass is under way.
+ */
+let hold: {
+  readonly released: Promise<void>;
+  readonly reached: () => void;
+} | null = null;
+
+/** A plugin whose read hook on the pages waits while a case holds them. */
+const holdingPageReads = definePlugin({
+  name: "@t/holding-page-reads",
+  version: "1.0.0",
+  nextly: ">=0.0.0",
+  init(ctx) {
+    ctx.hooks.on("afterRead", "pages", async hook => {
+      const current = hold;
+      if (current !== null) {
+        current.reached();
+        await current.released;
+      }
+      return (hook as { data?: unknown }).data;
+    });
+  },
+});
 
 describe.each(getConfiguredTestDialects())(
   "the address store's start-up passes at teardown (%s)",
@@ -51,6 +79,7 @@ describe.each(getConfiguredTestDialects())(
     let database: SiteDatabase | undefined;
 
     afterEach(async () => {
+      hold = null;
       await current?.destroy();
       current = undefined;
       await database?.drop();
@@ -63,7 +92,7 @@ describe.each(getConfiguredTestDialects())(
       await current?.destroy();
       current = await createTestNextly({
         adapter: await adapterOn(on),
-        plugins: [pageBuilder()],
+        plugins: [pageBuilder(), holdingPageReads],
         collections: [postsCollection()],
         ...(warned === undefined
           ? {}
@@ -88,12 +117,12 @@ describe.each(getConfiguredTestDialects())(
       database = on;
       let t = await boot(on);
       await startupSettled(t);
-      for (let n = 1; n <= 30; n += 1) {
+      for (let n = 1; n <= 3; n += 1) {
         await savePage(t, `Page ${n}`, `page-${n}`);
       }
       const settled = await held(t);
-      expect(settled.filter(row => row.includes("pages:"))).toHaveLength(30);
-      // Removed behind the store's back, so the next start's passes have
+      expect(settled.filter(row => row.includes("pages:"))).toHaveLength(3);
+      // Removed behind the store's back, so the next start's pages' pass has
       // every page to claim again.
       for (const row of await claimRows(t)) {
         if (row.holderCollection !== "pages") continue;
@@ -103,14 +132,40 @@ describe.each(getConfiguredTestDialects())(
           overrideAccess: true,
         });
       }
+      expect((await held(t)).filter(row => row.includes("pages:"))).toEqual([]);
 
-      // A start torn down at once, as a command booted for a hook is: its
-      // passes are under way in the background as the teardown begins.
+      // A start whose pages' pass is held at its first read of the pages,
+      // torn down while it waits, as a command booted for a hook is.
+      let release!: () => void;
+      let reached!: () => void;
+      const waiting = new Promise<void>(resolve => {
+        reached = resolve;
+      });
+      hold = {
+        released: new Promise<void>(resolve => {
+          release = resolve;
+        }),
+        reached,
+      };
       const warned: string[] = [];
       t = await boot(on, warned);
-      await t.destroy();
+      await waiting;
+      // Let go once the teardown has begun: a teardown that waits for the
+      // pass lets it end first; one that does not has closed the database.
+      const teardown = t.destroy();
       current = undefined;
-      await new Promise(resolve => setTimeout(resolve, AFTER_TEARDOWN_MS));
+      const letGo = new Promise<void>(resolve =>
+        setTimeout(() => {
+          release();
+          resolve();
+        }, 200)
+      );
+      await teardown;
+      hold = null;
+      // A pass the teardown left running ends after it, once let go: given
+      // the time to reach the closed database and say so.
+      await letGo;
+      await new Promise(resolve => setTimeout(resolve, 1000));
       expect(warned.filter(line => ADDRESS_STORE_WARNING.test(line))).toEqual(
         []
       );
