@@ -1,0 +1,198 @@
+/**
+ * The page editor's two views of one page, in a browser: "Page | Details" in
+ * one top bar. A block edited in Page and a field changed in Details survive
+ * switching back and forth, with the selected block, the canvas zoom and
+ * scroll, the place in the fields, Undo and the errors on screen kept; no
+ * save request is made and the leave guard never asks. The view is in the
+ * address, so a reload and Back open the view they name. Only the canvas's
+ * tools step aside in Details.
+ *
+ * @module tests/page-editor-views.spec
+ */
+import { expect, type Locator, type Page } from "@playwright/test";
+
+import { clickBlock, selection, structure } from "./canvas/editor-driver";
+import { gotoAdmin } from "./support/admin";
+import { pageDetails } from "./support/settings-doors";
+import { test } from "./support/test";
+
+const API = "/admin/api";
+const STAMP = `${Date.now().toString(36)}${Math.round(Math.random() * 1e4)}`;
+
+/** A page tall enough to scroll, so its scroll can be kept. */
+async function seedPage(page: Page, name: string): Promise<string> {
+  await gotoAdmin(page, "/");
+  const nodes = Array.from({ length: 24 }, (_, index) => ({
+    id: `h${index}`,
+    type: "core/heading",
+    version: 1,
+    props: { text: `Heading ${index}`, level: "h2" },
+  }));
+  const made = await page.request.post(`${API}/collections/pages/entries`, {
+    data: {
+      title: `${name} ${STAMP}`,
+      slug: `${name.toLowerCase().replaceAll(" ", "-")}-${STAMP}`,
+      content: { formatVersion: 1, kind: "page", nodes },
+    },
+  });
+  expect(made.ok(), `creating the page: ${made.status()}`).toBe(true);
+  return ((await made.json()) as { item: { id: string } }).item.id;
+}
+
+const canvas = (page: Page): Locator =>
+  page.getByRole("region", { name: "Canvas" });
+
+const viewSwitch = (page: Page, name: "Page" | "Details"): Locator =>
+  page.getByRole("group", { name: "View" }).getByRole("button", { name });
+
+async function openBuilder(page: Page, id: string, query = ""): Promise<void> {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await gotoAdmin(
+    page,
+    `/collections/pages/${id}/builder?field=content${query}`
+  );
+}
+
+/** The canvas's own scroll, read from whatever scrolls inside it. */
+function canvasScroll(page: Page): Promise<number> {
+  return canvas(page).evaluate(region => {
+    const scroller = [region, ...region.querySelectorAll("*")].find(
+      element => element.scrollHeight > element.clientHeight + 4
+    );
+    return scroller?.scrollTop ?? 0;
+  });
+}
+
+async function scrollCanvas(page: Page, by: number): Promise<void> {
+  await canvas(page).evaluate((region, delta) => {
+    const scroller = [region, ...region.querySelectorAll("*")].find(
+      element => element.scrollHeight > element.clientHeight + 4
+    );
+    scroller?.scrollBy(0, delta);
+  }, by);
+}
+
+const zoom = (page: Page): Locator =>
+  page.getByRole("button", { name: /^Canvas zoom/ });
+
+test.describe("Page | Details", () => {
+  test("keeps every change, the selection, zoom, scroll and Undo across switches, saving and asking nothing", async ({
+    page,
+  }) => {
+    const id = await seedPage(page, "Two views");
+    await openBuilder(page, id);
+    await expect(canvas(page)).toBeVisible({ timeout: 60_000 });
+    await expect(viewSwitch(page, "Page")).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+
+    // Any write of the page, and the leave guard, are watched throughout.
+    const writes: string[] = [];
+    page.on("request", request => {
+      if (
+        new URL(request.url()).pathname.includes(`/entries/${id}`) &&
+        ["PATCH", "PUT", "POST"].includes(request.method())
+      ) {
+        writes.push(request.method());
+      }
+    });
+
+    // In Page: duplicate a block (one edit), zoom in, scroll.
+    await clickBlock(page, "h1");
+    await page.keyboard.press("ControlOrMeta+d");
+    await expect.poll(() => structure(page)).toHaveLength(25);
+    const selected = await selection(page);
+    expect(selected).toHaveLength(1);
+    await page.getByRole("button", { name: "Zoom in" }).click();
+    const zoomed = await zoom(page).getAttribute("aria-label");
+    await scrollCanvas(page, 600);
+    const scrolled = await canvasScroll(page);
+    expect(scrolled).toBeGreaterThan(0);
+
+    // Details: the fields, with only the canvas's tools gone from the bar.
+    await viewSwitch(page, "Details").click();
+    const details = pageDetails(page);
+    await expect(details).toBeVisible();
+    await expect(new URL(page.url()).searchParams.get("view")).toBe("details");
+    await expect(zoom(page)).toBeHidden();
+    await expect(
+      page.getByRole("button", { name: "Right panel" })
+    ).toBeHidden();
+    await expect(
+      page.getByRole("navigation", { name: "Editor panels" })
+    ).toBeHidden();
+    await expect(
+      page.locator('[data-topbar="end"]').getByRole("button", {
+        name: "Preview",
+      })
+    ).toBeVisible();
+    const summary = details.getByRole("textbox", { name: "Summary" });
+    await summary.fill(`Changed in Details ${STAMP}`);
+    await details.evaluate(element => element.scrollBy(0, 200));
+    const fieldsScroll = await details.evaluate(element => element.scrollTop);
+
+    // Back to Page: the edit, the selection, the zoom and the scroll kept.
+    await viewSwitch(page, "Page").click();
+    await expect(canvas(page)).toBeVisible();
+    await expect.poll(() => structure(page)).toHaveLength(25);
+    expect(await selection(page)).toEqual(selected);
+    await expect(zoom(page)).toHaveAttribute("aria-label", zoomed ?? "");
+    expect(await canvasScroll(page)).toBe(scrolled);
+
+    // Details again: the field's change and the place in the fields kept.
+    await viewSwitch(page, "Details").click();
+    await expect(summary).toHaveValue(`Changed in Details ${STAMP}`);
+    expect(await details.evaluate(element => element.scrollTop)).toBe(
+      fieldsScroll
+    );
+
+    // Undo, from the bar, still takes the block edit back.
+    await viewSwitch(page, "Page").click();
+    await page.getByRole("button", { name: /^Undo/ }).click();
+    await expect.poll(() => structure(page)).toHaveLength(24);
+
+    // Nothing was saved, and nothing asked.
+    expect(writes).toEqual([]);
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  });
+
+  test("opens the view the address names, on a reload and Back", async ({
+    page,
+  }) => {
+    const id = await seedPage(page, "Address");
+    await openBuilder(page, id, "&view=details");
+    await expect(pageDetails(page)).toBeVisible({ timeout: 60_000 });
+    await expect(viewSwitch(page, "Details")).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+
+    await page.reload();
+    await expect(pageDetails(page)).toBeVisible({ timeout: 60_000 });
+
+    await viewSwitch(page, "Page").click();
+    await expect(canvas(page)).toBeVisible();
+    await page.goBack();
+    await expect(pageDetails(page)).toBeVisible();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  });
+
+  test("keeps the errors a refused save put on screen across a switch", async ({
+    page,
+  }) => {
+    const id = await seedPage(page, "Errors kept");
+    await openBuilder(page, id, "&view=details");
+    const details = pageDetails(page);
+    await expect(details).toBeVisible({ timeout: 60_000 });
+    const title = details.getByRole("textbox", { name: "Title", exact: true });
+    await title.fill("");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect(title).toHaveAttribute("aria-invalid", "true");
+
+    await viewSwitch(page, "Page").click();
+    await viewSwitch(page, "Details").click();
+    await expect(title).toHaveAttribute("aria-invalid", "true");
+    await expect(title).toHaveValue("");
+  });
+});
