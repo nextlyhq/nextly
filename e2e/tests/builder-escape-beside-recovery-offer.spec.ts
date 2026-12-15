@@ -57,37 +57,49 @@ test("Escape on the canvas selects the block's Section while the last visit's ch
   await page.setViewportSize({ width: 1440, height: 900 });
   await openEditorWith(page, NODES, "offer-kept");
 
-  // A change left unsaved, stored as the author's recovery point.
-  const recorded = page.waitForRequest(
-    request =>
-      request.method() === "PUT" &&
-      new URL(request.url()).pathname.endsWith("/autosave")
-  );
-  await clickBlock(page, "offer-gone");
-  await page.keyboard.press("Delete");
-  await expect(await block(page, "offer-gone")).toHaveCount(0);
-  await recorded;
-
-  // The page opened again offers it, open by Save as the page arrives.
-  await gotoAdmin(page, "/singles/homepage");
-  await page
-    .locator(PAGE_BUILDER_CARD)
-    .getByRole("link", { name: OPEN_BUILDER_ACTION })
-    .click();
-  await expect(await block(page, "offer-kept")).toBeVisible({
-    timeout: 30_000,
-  });
   const offer = page.getByRole("dialog").filter({ hasText: LAST_VISIT });
-  await expect(offer).toBeVisible();
+  try {
+    // A change left unsaved, stored as the author's recovery point.
+    const recorded = page.waitForRequest(
+      request =>
+        request.method() === "PUT" &&
+        new URL(request.url()).pathname.endsWith("/autosave")
+    );
+    await clickBlock(page, "offer-gone");
+    await page.keyboard.press("Delete");
+    await expect(await block(page, "offer-gone")).toHaveCount(0);
+    await recorded;
 
-  await clickBlock(page, "offer-kept");
-  await expect.poll(() => selection(page)).toEqual(["offer-kept"]);
-  await page.keyboard.press("Escape");
-  await expect.poll(() => selection(page)).toEqual(["offer-band"]);
+    // The page opened again offers it, open by Save as the page arrives.
+    await gotoAdmin(page, "/singles/homepage");
+    await page
+      .locator(PAGE_BUILDER_CARD)
+      .getByRole("link", { name: OPEN_BUILDER_ACTION })
+      .click();
+    await expect(await block(page, "offer-kept")).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(offer).toBeVisible();
 
-  // Answered, so no later spec on the Homepage opens to this offer.
-  if (await offer.isVisible()) {
-    await offer.getByRole("button", { name: "Discard" }).click();
-    await expect(offer).toHaveCount(0);
+    await clickBlock(page, "offer-kept");
+    await expect.poll(() => selection(page)).toEqual(["offer-kept"]);
+    // Still open as Escape is pressed: the case under test, not a page
+    // whose offer has gone.
+    await expect(offer).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect.poll(() => selection(page)).toEqual(["offer-band"]);
+  } finally {
+    // Answered whatever happened above, so no later spec on the Homepage
+    // opens to this offer: Save opens it where it has closed, and a Save
+    // pressed before the page was reopened stores the change instead,
+    // which leaves no recovery point either.
+    const save = page.locator('[data-topbar="end"] [data-action="save"]');
+    if (!(await offer.isVisible()) && (await save.isVisible())) {
+      await save.click();
+    }
+    if (await offer.isVisible()) {
+      await offer.getByRole("button", { name: "Discard" }).click();
+      await expect(offer).toHaveCount(0);
+    }
   }
 });

@@ -78,9 +78,11 @@ export const CANVAS_ESCAPE_PRIORITY = 1;
  * handled, which the shortcut manager honours before the editor is asked. A
  * press on the canvas page never reaches it, since the canvas is another
  * document; counting the popover here left that press doing nothing at all.
- * So a floating dialog counts only where it says it is modal
- * (`aria-modal="true"`). The dialog primitive sets no such attribute on its
- * own modals, so a dialog outside the floating layer still counts as one.
+ * So a dialog counts where it is drawn outside the floating layer, as the
+ * dialog primitive's modals are (it marks none `aria-modal`), or where it says
+ * `aria-modal="true"`, as a host's own modal may. A popover the primitive
+ * makes modal traps the focus inside itself, so every press it could miss
+ * starts inside it, where the floating-layer rule already leaves it alone.
  */
 export function modalIsOpen(root: Document | undefined): boolean {
   if (root === undefined) return false;
