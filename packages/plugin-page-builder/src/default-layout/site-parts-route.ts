@@ -87,10 +87,26 @@ interface PartsSlugs extends DefaultLayoutSlugs {
   readonly components: string;
 }
 
-function slugsOf(ctx: SitePartsRouteContext): PartsSlugs {
+/**
+ * Where component definitions are kept, as the plugin was told
+ * (`componentReadiness.collection`): a host's own store, or, where none is
+ * named, the plugin's Components. The defaults name components of that
+ * store, as the page route and the builder read them.
+ */
+export interface SitePartsStore {
+  readonly collection?: string;
+}
+
+function slugsOf(
+  ctx: SitePartsRouteContext,
+  store: SitePartsStore
+): PartsSlugs {
   return {
     layouts: ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG,
-    components: ctx.self.collections[COMPONENTS_SLUG] ?? COMPONENTS_SLUG,
+    components:
+      store.collection ??
+      ctx.self.collections[COMPONENTS_SLUG] ??
+      COMPONENTS_SLUG,
     settings:
       ctx.self.singles[PAGE_BUILDER_SETTINGS_SLUG] ??
       PAGE_BUILDER_SETTINGS_SLUG,
@@ -183,11 +199,15 @@ function titleOf(row: Record<string, unknown>): string {
 async function partOptions(
   nextly: Pick<SitePartsDirectApi, "find">,
   components: string,
-  part: PagePart
+  part: PagePart,
+  /** Whether the store is the plugin's own, whose "Use as" field marks it. */
+  marked: boolean
 ): Promise<SitePartOption[]> {
   const rows = await nextly.find({
     collection: components,
-    where: { area: { equals: part } },
+    // A host's own store has no "Use as": every published component is
+    // offered there.
+    where: marked ? { area: { equals: part } } : {},
     status: "published",
     limit: SITE_PART_OPTIONS_LIMIT,
     sort: "title",
@@ -210,14 +230,22 @@ async function partOptions(
  */
 export async function readSiteParts(
   ctx: SitePartsRouteContext,
-  nextly: SitePartsDirectApi
+  nextly: SitePartsDirectApi,
+  store: SitePartsStore = {}
 ): Promise<SitePartsRead> {
-  const slugs = slugsOf(ctx);
+  const slugs = slugsOf(ctx, store);
   const settings = await readLayoutSettings(nextly, slugs);
   const header = storedChoice(settings, "header");
   const footer = storedChoice(settings, "footer");
   const [headerOptions, footerOptions] = await Promise.all(
-    PAGE_PARTS.map(part => partOptions(nextly, slugs.components, part))
+    PAGE_PARTS.map(part =>
+      partOptions(
+        nextly,
+        slugs.components,
+        part,
+        store.collection === undefined
+      )
+    )
   );
   const chosen = [header, footer].flatMap(choice =>
     choice?.kind === "component" ? [choice.id] : []
@@ -326,9 +354,10 @@ function namedIds(body: SitePartsBodyValue): string[] {
 export async function saveSiteParts(
   req: Request,
   ctx: SitePartsRouteContext,
-  nextly: SitePartsDirectApi
+  nextly: SitePartsDirectApi,
+  store: SitePartsStore = {}
 ): Promise<Response> {
-  const slugs = slugsOf(ctx);
+  const slugs = slugsOf(ctx, store);
   // Preconditions first: nothing below runs for a caller who may not put a
   // component live.
   await requireComponentPublisher(ctx, slugs.components);
@@ -354,7 +383,7 @@ export async function saveSiteParts(
   await restoreIfUnpublished(nextly, slugs, ctx, { body, before, ids });
   return respondMutation<SitePartsRead>(
     "Site header and footer saved.",
-    await readSiteParts(ctx, nextly)
+    await readSiteParts(ctx, nextly, store)
   );
 }
 
@@ -446,8 +475,8 @@ async function requireComponentPublisher(
   });
 }
 
-/** The two routes, under the site permission. */
-export function sitePartsRoutes(): [
+/** The two routes, under the site permission, over the component store. */
+export function sitePartsRoutes(store: SitePartsStore = {}): [
   {
     method: "GET";
     path: string;
@@ -467,14 +496,14 @@ export function sitePartsRoutes(): [
       path: SITE_PARTS_ROUTE_PATH,
       requiredPermission: MANAGE_SITE_PERMISSION,
       handler: async (_req, ctx) =>
-        Response.json(await readSiteParts(ctx, await getCachedNextly())),
+        Response.json(await readSiteParts(ctx, await getCachedNextly(), store)),
     },
     {
       method: "PUT",
       path: SITE_PARTS_ROUTE_PATH,
       requiredPermission: MANAGE_SITE_PERMISSION,
       handler: async (req, ctx) =>
-        saveSiteParts(req, ctx, await getCachedNextly()),
+        saveSiteParts(req, ctx, await getCachedNextly(), store),
     },
   ];
 }

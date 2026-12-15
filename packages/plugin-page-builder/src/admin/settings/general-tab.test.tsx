@@ -49,6 +49,13 @@ vi.mock("../editor/site-settings/settings-homepage", () => ({
   ),
 }));
 
+// The builder's canvas reads the page's header and footer through its own
+// read, asked again once the site's change.
+const askChoicesAgain = vi.fn();
+vi.mock("../page-layout", () => ({
+  useAskChoicesAgain: () => askChoicesAgain,
+}));
+
 let partsRead: SitePartsRead;
 const refetch = vi.fn();
 const saved = vi.fn<(request: SitePartsRequest) => Promise<SitePartsRead>>();
@@ -91,6 +98,7 @@ beforeEach(() => {
   toasts.success.mockReset();
   toasts.error.mockReset();
   refetch.mockReset();
+  askChoicesAgain.mockReset();
 });
 afterEach(cleanup);
 
@@ -149,6 +157,8 @@ describe("Settings' General tab", () => {
       footer: { kind: "none" },
     });
     expect(setHomePage).toHaveBeenCalledWith("a");
+    // The canvas behind the builder's dialog draws the new header and footer.
+    expect(askChoicesAgain).toHaveBeenCalled();
   });
 
   it("sends only what changed: the homepage alone writes no header or footer", async () => {

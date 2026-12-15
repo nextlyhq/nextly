@@ -128,6 +128,69 @@ describe("reading the site's header and footer", () => {
   });
 });
 
+describe("a host that keeps its components in a store of its own", () => {
+  /** A Direct API over two collections, recording which each read asks. */
+  function twoStores() {
+    const asked: string[] = [];
+    const rows: Record<string, { id: string; title: string }[]> = {
+      components: [{ id: "own", title: "Plugin header" }],
+      "site-blocks": [
+        { id: "b1", title: "Brand header" },
+        { id: "b2", title: "Brand footer" },
+      ],
+    };
+    let stored: Record<string, unknown> = { _rev: "1" };
+    const nextly = {
+      find: async (args: {
+        collection: string;
+        where: Record<string, { in?: string[] } | undefined>;
+      }) => {
+        asked.push(args.collection);
+        const ids = args.where.id?.in;
+        return {
+          items: (rows[args.collection] ?? []).filter(
+            row => ids === undefined || ids.includes(row.id)
+          ),
+          meta: { hasNext: false },
+        };
+      },
+      findSingle: async () => stored,
+      updateSingle: async (args: { data: Record<string, unknown> }) => {
+        const { _rev, _overwrite, ...data } = args.data;
+        void _rev;
+        void _overwrite;
+        stored = { ...stored, ...data, _rev: "2" };
+        return { item: stored };
+      },
+    } as unknown as SitePartsDirectApi;
+    return { nextly, asked, stored: () => stored };
+  }
+
+  it("offers and saves the host's components, not the plugin's own", async () => {
+    const { nextly, asked, stored } = twoStores();
+    const store = { collection: "site-blocks" };
+    const read = await readSiteParts(CTX, nextly, store);
+    expect(read.options.header.map(option => option.id)).toEqual(["b1", "b2"]);
+    await saveSiteParts(
+      put({ header: { kind: "component", id: "b1" } }),
+      CTX,
+      nextly,
+      store
+    );
+    expect(stored()).toMatchObject({ defaultHeader: "b1" });
+    expect(asked.every(collection => collection === "site-blocks")).toBe(true);
+    // The plugin's own component is not the host's, so it is refused.
+    await expect(
+      saveSiteParts(
+        put({ header: { kind: "component", id: "own" } }),
+        CTX,
+        nextly,
+        store
+      )
+    ).rejects.toThrow(/published/);
+  });
+});
+
 describe("saving the site's header and footer", () => {
   it("writes both parts in one marked write, from the version it read", async () => {
     const { nextly, writes, stored } = site(HEADERS, { defaultHeader: "h1" });

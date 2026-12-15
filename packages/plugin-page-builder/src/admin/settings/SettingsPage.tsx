@@ -12,10 +12,11 @@
  * @module admin/settings/SettingsPage
  */
 import {
+  LeaveGuard,
   usePluginClientConfig,
   usePluginRoute,
 } from "@nextlyhq/plugin-sdk/admin";
-import { useEffect, useMemo, useState, type JSX } from "react";
+import { useMemo, useState, type JSX } from "react";
 
 import {
   PAGE_BUILDER_PLUGIN_NAME,
@@ -35,19 +36,13 @@ import { PageBuilderBreadcrumb } from "../page-breadcrumb";
 import { SETTINGS_INTRO, SETTINGS_TITLE } from "./settings-words";
 
 /**
- * The page's guard: while any tab holds a draft, leaving the page (a reload,
- * closing the tab) asks first, as the browser asks.
+ * Which tabs hold a draft, as the tabs tell it, and whether any does: the
+ * page's leave guard asks while one does.
  */
-function useUnsavedGuard(): SettingsGuard {
+function useUnsavedTabs(): { unsaved: boolean; guard: SettingsGuard } {
   const [drafts, setDrafts] = useState<Record<string, boolean>>({});
   const unsaved = Object.values(drafts).some(Boolean);
-  useEffect(() => {
-    if (!unsaved) return;
-    const ask = (event: BeforeUnloadEvent): void => event.preventDefault();
-    window.addEventListener("beforeunload", ask);
-    return () => window.removeEventListener("beforeunload", ask);
-  }, [unsaved]);
-  return useMemo(() => {
+  const guard = useMemo(() => {
     const note = (tab: string) => (editing: boolean) =>
       setDrafts(held =>
         held[tab] === editing ? held : { ...held, [tab]: editing }
@@ -61,6 +56,7 @@ function useUnsavedGuard(): SettingsGuard {
       setSavingGeneral: () => {},
     };
   }, []);
+  return { unsaved, guard };
 }
 
 /** Page Builder → Settings. */
@@ -78,35 +74,39 @@ export function PageBuilderSettingsPage(): JSX.Element {
     staleTime: 0,
   });
   const saveBreakpoints = useBreakpointWriter(configSiteStyle);
-  const guard = useUnsavedGuard();
+  const { unsaved, guard } = useUnsavedTabs();
   return (
-    <div className="min-h-[calc(100vh-4rem)] w-full max-w-full px-4 py-6 @sm/content:px-6 @sm/content:py-8 @2xl/content:px-8">
-      <PageBuilderBreadcrumb page={SETTINGS_TITLE} />
-      <div className="mb-6">
-        <h1 className="text-xl font-semibold tracking-tight">
-          {SETTINGS_TITLE}
-        </h1>
-        <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-          {SETTINGS_INTRO}
-        </p>
+    // A link inside the admin, Back or Forward, or closing the tab asks the
+    // admin's own unsaved-changes question while a tab holds a draft.
+    <LeaveGuard isDirty={unsaved}>
+      <div className="min-h-[calc(100vh-4rem)] w-full max-w-full px-4 py-6 @sm/content:px-6 @sm/content:py-8 @2xl/content:px-8">
+        <PageBuilderBreadcrumb page={SETTINGS_TITLE} />
+        <div className="mb-6">
+          <h1 className="text-xl font-semibold tracking-tight">
+            {SETTINGS_TITLE}
+          </h1>
+          <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
+            {SETTINGS_INTRO}
+          </p>
+        </div>
+        {/* The builder's own tokens, so the tabs draw as they do there. */}
+        <div className="nx-builder-tokens nx-pb-settings-page">
+          <SiteSettingsTabs
+            site={site}
+            breakpoints={{
+              // The read names them; this stands in only until it answers.
+              value: siteBreakpoints(configSiteStyle),
+              onSave: saveBreakpoints,
+              status: "ready",
+              // No canvas here to follow a change: the read is asked again.
+              refresh: site.refetch,
+            }}
+            guard={guard}
+            // A page has nothing to close; a step's "Close" leaves it as it is.
+            onClose={() => {}}
+          />
+        </div>
       </div>
-      {/* The builder's own tokens, so the tabs draw as they do there. */}
-      <div className="nx-builder-tokens nx-pb-settings-page">
-        <SiteSettingsTabs
-          site={site}
-          breakpoints={{
-            // The read names them; this stands in only until it answers.
-            value: siteBreakpoints(configSiteStyle),
-            onSave: saveBreakpoints,
-            status: "ready",
-            // No canvas here to follow a change: the read is asked again.
-            refresh: site.refetch,
-          }}
-          guard={guard}
-          // A page has nothing to close; a step's "Close" leaves it as it is.
-          onClose={() => {}}
-        />
-      </div>
-    </div>
+    </LeaveGuard>
   );
 }

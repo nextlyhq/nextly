@@ -38,6 +38,7 @@ import {
   useHeaderFooterInCode,
 } from "../header-footer-in-code";
 import { useHomePage, useSetHomePage } from "../home-page-client";
+import { useAskChoicesAgain } from "../page-layout";
 
 import {
   GENERAL_DISCARD,
@@ -108,7 +109,9 @@ async function saveChanges(
   changes: Draft,
   setHomePage: (id: string) => Promise<unknown>,
   /** The settings' version the pickers were read at. */
-  version: string | undefined
+  version: string | undefined,
+  /** Tells the page's own header and footer reads the site's have changed. */
+  partsChanged: () => void
 ): Promise<Draft> {
   const request: SitePartsRequest = {
     ...(changes.header === undefined ? {} : { header: changes.header }),
@@ -119,6 +122,8 @@ async function saveChanges(
     await saveSiteParts(
       version === undefined ? request : { ...request, version }
     );
+    // A canvas behind the builder's dialog draws the new header and footer.
+    partsChanged();
   }
   if (changes.homepage === undefined) return {};
   // Undefined is a refusal, which the hook has already reported.
@@ -138,6 +143,7 @@ export function GeneralTab({
   const setHomePage = useSetHomePage(error =>
     toast.error(error.message || "Couldn't set the homepage.")
   );
+  const askChoicesAgain = useAskChoicesAgain();
   // A draft equal to what is saved is no change, so Save stays quiet.
   const changes = changesOf(
     draft,
@@ -151,7 +157,12 @@ export function GeneralTab({
   const save = async (): Promise<void> => {
     setSaving(true);
     try {
-      const left = await saveChanges(changes, setHomePage, parts.data?.version);
+      const left = await saveChanges(
+        changes,
+        setHomePage,
+        parts.data?.version,
+        askChoicesAgain
+      );
       setDraft(left);
       if (Object.keys(left).length === 0) toast.success(GENERAL_SAVED);
     } catch (reason) {

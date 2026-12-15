@@ -624,7 +624,7 @@ export const pageBuilder = (
         pages.pageCollection,
         breakpoints.siteSettings,
         // Settings' General tab: the site's default header and footer.
-        ...sitePartsRoutes(),
+        ...sitePartsRoutes(componentStoreOf(opts)),
         breakpoints.siteBreakpoints,
         breakpoints.siteCssPrefix,
         breakpoints.siteBreakpointRemoval,
