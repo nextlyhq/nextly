@@ -279,7 +279,8 @@ fieldset.nx-inspector__fields {
 
 /*
  * A label's words and its tag on one line: the words shrink only once the
- * tag has given way.
+ * tag has given way, and then take a second line between words, never
+ * narrower than their longest word, so a word is never broken ("Colo r").
  */
 .nx-style-inspector .nx-inspector__field > label {
   flex-wrap: nowrap;
@@ -291,7 +292,7 @@ fieldset.nx-inspector__fields {
   > label
   > .nx-style-inspector__field-label-text {
   flex: 0 1 auto;
-  min-width: 0;
+  min-width: min-content;
 }
 
 /*

@@ -271,6 +271,13 @@ describe("a style field's row", () => {
       ".nx-style-inspector .nx-style-inspector__field-label-text {"
     );
     expect(FLAT).not.toContain("7.5rem) minmax(min-content, 1fr)");
+    // Wrapped between words, never through one: the words keep their
+    // longest word's width while the source tag beside them gives way.
+    expect(
+      ruleBody(
+        ".nx-style-inspector .nx-inspector__field > label > .nx-style-inspector__field-label-text"
+      )
+    ).toContain("min-width: min-content");
   });
 
   it("keeps a list's chosen value on one line, cut rather than wrapped", () => {
