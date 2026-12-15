@@ -1891,26 +1891,34 @@ describe("Remove unused…", () => {
 });
 
 describe("a role that may not change the site's design", () => {
-  it("shows the styles read-only: no rename, no Remove, no Remove unused", async () => {
-    const onRename = vi.fn(async () => ({ ok: true as const }));
-    const { access } = accessOf();
-    await panel({ readOnly: true, access, onRename });
-    expect(
-      screen.getByText(
-        "You can view the site’s shared styles but not change them."
-      )
-    ).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Remove unused…" })).toBeNull();
-    const details = await open(/^Old note/, "Old note");
-    const name = within(details).getByLabelText("Name");
-    expect(name.hasAttribute("readonly")).toBe(true);
-    fireEvent.change(name, { target: { value: "New" } });
-    fireEvent.keyDown(name, { key: "Enter" });
-    expect(onRename).not.toHaveBeenCalled();
-    expect(
-      within(details).queryByRole("button", { name: "Remove" })
-    ).toBeNull();
-  });
+  it.each([
+    ["once every page is counted", true],
+    ["while pages are still being counted", false],
+  ])(
+    "shows the styles read-only %s: no rename, no Remove, no Remove unused",
+    async (_when, whole) => {
+      const onRename = vi.fn(async () => ({ ok: true as const }));
+      const { access } = accessOf({ whole });
+      await panel({ readOnly: true, access, onRename });
+      expect(
+        screen.getByText(
+          "You can view the site’s shared styles but not change them."
+        )
+      ).toBeTruthy();
+      expect(
+        screen.queryByRole("button", { name: "Remove unused…" })
+      ).toBeNull();
+      const details = await open(/^Old note/, "Old note");
+      const name = within(details).getByLabelText("Name");
+      expect(name.hasAttribute("readonly")).toBe(true);
+      fireEvent.change(name, { target: { value: "New" } });
+      fireEvent.keyDown(name, { key: "Enter" });
+      expect(onRename).not.toHaveBeenCalled();
+      expect(
+        within(details).queryByRole("button", { name: "Remove" })
+      ).toBeNull();
+    }
+  );
 });
 
 describe("a search the host keeps", () => {

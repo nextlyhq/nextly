@@ -857,9 +857,7 @@ describe("a part's own value", () => {
 describe("read-only", () => {
   it("offers no add, no menu and no changes to a role that may not change design", () => {
     const { writeStyles } = mount({ readOnly: true });
-    expect(
-      screen.queryByRole("button", { name: "+ Add text style" })
-    ).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add text style" })).toBeNull();
     expect(
       screen.queryByRole("button", { name: /^More actions for/ })
     ).toBeNull();
@@ -904,9 +902,7 @@ describe("the section's fold", () => {
     expect(
       screen.queryByRole("button", { name: /^Text styles: Eyebrow/ })
     ).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: "+ Add text style" })
-    ).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add text style" })).toBeNull();
     fireEvent.click(toggle);
     expect(onFold).toHaveBeenCalledWith("text-styles", false);
   });
