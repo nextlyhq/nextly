@@ -1,5 +1,14 @@
 # @nextlyhq/adapter-sqlite
 
+## 0.0.2-alpha.91
+
+### Patch Changes
+
+- [#6039](https://github.com/nextlyhq/nextly/pull/6039) [`fcb33b6`](https://github.com/nextlyhq/nextly/commit/fcb33b611b69db50d873759ddc099f5b4ea25573) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A new project made with features ticked (Page Builder, SEO, Forms) is set up again. The installer adds each through the project's own `nextly plugins add`, which now applies a change only once it is approved, and the installer had no terminal to ask at, so every add was refused and the project was left half made. The installer now passes the approval you gave by ticking the feature.
+
+- Updated dependencies [[`fcb33b6`](https://github.com/nextlyhq/nextly/commit/fcb33b611b69db50d873759ddc099f5b4ea25573)]:
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.91
+
 ## 0.0.2-alpha.90
 
 ### Patch Changes
