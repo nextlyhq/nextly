@@ -39,7 +39,12 @@
  */
 import type { FieldConfig } from "nextly/config";
 import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
-import { useForm, type FieldValues, type UseFormReturn } from "react-hook-form";
+import {
+  FormProvider,
+  useForm,
+  type FieldValues,
+  type UseFormReturn,
+} from "react-hook-form";
 
 import {
   EntryLocaleProvider,
@@ -155,8 +160,11 @@ type PastVersionDocumentTab = Extract<
  * of a type (`useDocumentFieldsOfType`) finds the version's.
  * The panel is also wrapped in the version's own locale, as the content
  * view is, so a tab's preview describes the version's language rather than
- * the live editor's. Made whatever the editor shows, as hooks must be;
- * drawn only around a past version's tab panels.
+ * the live editor's, and in a FormProvider over that form, so a tab asking
+ * React Hook Form's context (`useFormContext`) is answered by the version's
+ * form rather than the live editor's one it still sits inside. Made whatever
+ * the editor shows, as hooks must be; drawn only around a past version's tab
+ * panels.
  */
 function usePastVersionFrame(
   values: Readonly<Record<string, unknown>> | undefined,
@@ -189,7 +197,7 @@ function usePastVersionFrame(
           fields={documentFields}
           localized={localized}
         >
-          {panel}
+          <FormProvider {...form}>{panel}</FormProvider>
         </DocumentFormSource>
       </EntryLocaleProvider>
     ),

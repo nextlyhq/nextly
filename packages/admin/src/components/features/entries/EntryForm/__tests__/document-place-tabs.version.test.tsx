@@ -21,8 +21,9 @@ import { render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { AdminContributionsMeta } from "nextly/config";
 import type { ReactElement, ReactNode } from "react";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
+import { useFormContext, useFormState } from "react-hook-form";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -90,6 +91,17 @@ const viewed = vi.hoisted(() => ({ current: null as ViewedVersion | null }));
 const drawn = vi.hoisted(() => ({
   seo: undefined as Record<string, unknown> | undefined,
   extras: undefined as Record<string, unknown> | undefined,
+  /**
+   * What React Hook Form's context answered the seo tab's own
+   * `useFormContext` with, read as its values, as it drew, and again after
+   * the tab wrote through it.
+   */
+  seoForm: undefined as Record<string, unknown> | undefined,
+  seoFormAfterWrite: undefined as Record<string, unknown> | undefined,
+  /** The live document's form, as the bar above the tabs holds it. */
+  liveForm: undefined as Record<string, unknown> | undefined,
+  /** Whether the live document's form is dirty. */
+  liveDirty: undefined as boolean | undefined,
   /** What the seo tab's own document hooks answered, as it drew. */
   seoHooks: undefined as
     | {
@@ -179,6 +191,14 @@ vi.mock("@admin/hooks/queries/useVersions", async importOriginal => ({
 vi.mock("../DocumentBar", () => ({
   DocumentBar: () => {
     const { setViewing } = useDocumentHistory();
+    // The live document's form, as React Hook Form's context names it here:
+    // the bar sits above the tabs, inside the editor's own provider. Its
+    // state is subscribed, so what a test reads after a tab's write is what
+    // the form holds then.
+    const live = useFormContext<Record<string, unknown>>();
+    const liveState = useFormState();
+    drawn.liveForm = { ...live.getValues() };
+    drawn.liveDirty = liveState.isDirty;
     useEffect(() => {
       setViewing(viewed.current);
     }, [setViewing]);
@@ -284,6 +304,19 @@ const SEO_TAB = "@acme/a/admin#SeoTab";
 registerComponent(SEO_TAB, ((props: Record<string, unknown>) => {
   drawn.seo = props;
   setters.seo = props.setBadge as (badge: unknown) => void;
+  // The form React Hook Form's context names, as a plugin asking for it
+  // would see: whose values the tab's own form reads answer.
+  const form = useFormContext<Record<string, unknown>>();
+  drawn.seoForm = { ...form.getValues() };
+  // A tab that writes through that context, as one could: once, while a past
+  // version is on screen, from an effect after the draw.
+  const wrote = useRef(false);
+  useEffect(() => {
+    if (wrote.current || props.pastVersion === undefined) return;
+    wrote.current = true;
+    form.setValue("seo", "Written through the context", { shouldDirty: true });
+    drawn.seoFormAfterWrite = { ...form.getValues() };
+  }, [form, props.pastVersion]);
   // The public document hooks, as a plugin's tab reads and writes through
   // them: what they answer here is what the tab is told the document holds.
   const values = useDocumentValues(["seo"]);
@@ -433,6 +466,10 @@ beforeEach(() => {
   viewed.current = null;
   drawn.seo = undefined;
   drawn.extras = undefined;
+  drawn.seoForm = undefined;
+  drawn.seoFormAfterWrite = undefined;
+  drawn.liveForm = undefined;
+  drawn.liveDirty = undefined;
   drawn.seoHooks = undefined;
   setters.seo = undefined;
   setters.extras = undefined;
@@ -518,6 +555,25 @@ describe("the place tabs on a past version of a document", () => {
       screen.getByTestId("seo-tab").click();
     });
     expect(drawn.seoHooks?.wrote).toBe(false);
+  });
+
+  it("answers a tab's useFormContext with the version's form, and a write leaves the live one alone", () => {
+    renderOnVersion();
+
+    // The live form above the panel holds "Hello world" and "Live seo": a
+    // plugin tab asking React Hook Form's context for a form is answered
+    // with the version's own, so it cannot reach the live one through it.
+    expect(drawn.seoForm).toEqual({
+      title: "Old title",
+      seo: "Old seo",
+      body: "Old body",
+    });
+    // The tab wrote through its context form, and the write landed there.
+    expect(drawn.seoFormAfterWrite?.seo).toBe("Written through the context");
+    // The live form is untouched and clean: it holds what the author typed,
+    // and the next Save after the version closes stores none of the write.
+    expect(drawn.liveForm?.seo).toBe("Live seo");
+    expect(drawn.liveDirty).toBe(false);
   });
 
   it("finds the version's fields of a type, among the document's own declarations", () => {
