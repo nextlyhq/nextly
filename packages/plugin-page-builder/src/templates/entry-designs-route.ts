@@ -551,6 +551,22 @@ function pickingMeta(
   };
 }
 
+/**
+ * Whether the caller may pick the template of the entry `ask` names, asked
+ * only where the collection has a default, which every pick falls back to:
+ * without one the answer is no whatever the caller may do, and asking it of
+ * one entry reads that entry.
+ */
+function mayPickWhereDefault(
+  hasDefault: boolean,
+  ask: EntryDesignsAsk,
+  reads: EntryDesignsReads
+): Promise<boolean> {
+  return hasDefault
+    ? reads.mayPick(ask.collection, ask.entry)
+    : Promise.resolve(false);
+}
+
 /** A collection's templates as one read finds them: its default, its alternates. */
 interface CollectionTemplateRows {
   /** The default's row, the one naming the collection, or undefined. */
@@ -715,13 +731,10 @@ export async function readEntryDesigns(
     readablePicks(ask, reads),
   ]);
   const template = templateOf(rows.base);
-  // Asked only where the collection has a default, which every pick falls
-  // back to: without one the answer is no whatever the caller may do, and
-  // asking it of one entry reads that entry.
   const picking = pickingOf(
     rows.alternates,
     picks,
-    template !== null && (await reads.mayPick(collection, ask.entry))
+    await mayPickWhereDefault(template !== null, ask, reads)
   );
   const { items } = designs;
   // The page builder serves the entries only at a template address, declared
