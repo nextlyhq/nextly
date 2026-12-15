@@ -6,10 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import {
-  collectionTrailRoot,
-  trailStartSteps,
-} from "../collection-trail-root";
+import { collectionTrailRoot, trailStartSteps } from "../collection-trail-root";
 
 const BUILDER = {
   name: "@acme/builder",

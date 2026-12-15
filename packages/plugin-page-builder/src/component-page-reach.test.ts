@@ -521,7 +521,12 @@ describe("counting several components in one request", () => {
       siteParts: { defaultHeader: "site-header" },
       pages: [
         { id: "home", layout: null, noHeaderFooter: null },
-        { id: "black-friday", layout: null, noHeaderFooter: null, header: "promo" },
+        {
+          id: "black-friday",
+          layout: null,
+          noHeaderFooter: null,
+          header: "promo",
+        },
       ],
     });
     const counted: PageReachSources = {
