@@ -455,7 +455,7 @@ async function requireComponentPublisher(
  * (`siteHeaderFooter: "code"`): the code decides them, so the default
  * header and footer are not chosen here.
  */
-export const SITE_PARTS_IN_CODE =
+const SITE_PARTS_IN_CODE =
   "This site's header and footer are set by your developer in the site's code, so they can't be changed here.";
 
 /** The two routes, under the site permission, over the component store. */

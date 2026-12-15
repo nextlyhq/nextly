@@ -121,7 +121,7 @@ function renderStudio(): void {
       merged={
         { tokens: [spare, accent], order: ["t-accent", "t-spare"] } as never
       }
-      supplied={undefined}
+      code={undefined}
       pending={false}
     >
       <VariablesTab tab="colours" />

@@ -155,7 +155,7 @@ const LOCKED_SETTING_WORDS: Readonly<Record<SiteSettingKey, string>> = {
  * route: the Settings routes before they read anything, and the Single's
  * own guard for every other write.
  */
-export function lockedSettingRefusal(key: SiteSettingKey): NextlyError {
+function lockedSettingRefusal(key: SiteSettingKey): NextlyError {
   return new NextlyError({
     code: "FORBIDDEN",
     publicMessage: LOCKED_SETTING_WORDS[key],

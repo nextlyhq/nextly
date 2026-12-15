@@ -1344,11 +1344,8 @@ export function editorPanelRenderer({
                     siteStylePending,
                     siteStyleError
                   )}
-                  supplied={configSiteStyle?.tokens}
-                  // What the site's code locks, shown read-only.
-                  {...(configSiteStyle?.locked === undefined
-                    ? {}
-                    : { locked: configSiteStyle.locked })}
+                  // The site's code tier: its tokens, and what it locks.
+                  code={configSiteStyle}
                   pending={siteStylePending}
                   // The class surface's library, the one the Shared styles tab
                   // lists, so a style using a variable says what it sets.

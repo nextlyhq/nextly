@@ -80,16 +80,12 @@ import { usedOnPage, type PageDocument } from "./used-on-page";
  * Nothing where the site's code sets no range.
  */
 function fluidRangeFromCode(
-  supplied: SiteTokenSet | undefined,
-  locked: SiteStyleData["locked"],
+  code: Pick<SiteStyleData, "tokens" | "locked"> | undefined,
   shown: SiteTokenSet | undefined
 ): Pick<TokensPanelProps, "fluidRangeFromCode"> {
   const layers = siteSetting(
     "fluidRange",
-    {
-      ...(supplied === undefined ? {} : { tokens: supplied }),
-      ...(locked === undefined ? {} : { locked }),
-    },
+    code,
     shown === undefined ? undefined : { tokens: shown }
   );
   if (layers.code === undefined) return {};
@@ -128,8 +124,7 @@ function fluidRangeFromCode(
  */
 export function TokensStudio({
   merged,
-  supplied,
-  locked,
+  code,
   pending,
   classes,
   importing = {},
@@ -139,10 +134,11 @@ export function TokensStudio({
 }: {
   /** The site's tokens as the canvas compiles them: config under stored. */
   merged: SiteTokenSet | undefined;
-  /** What the site's own code supplies, which the stored tier layers over. */
-  supplied: SiteTokenSet | undefined;
-  /** The settings the site's code locks. */
-  locked?: SiteStyleData["locked"];
+  /**
+   * The site's code tier: the tokens it supplies, which the stored tier
+   * layers over, and the settings it locks.
+   */
+  code: Pick<SiteStyleData, "tokens" | "locked"> | undefined;
   /** Whether the read is still in flight, as against having failed. */
   pending: boolean;
   /**
@@ -202,6 +198,7 @@ export function TokensStudio({
    * database on the first edit — the same fault as saving the merged set, one
    * tier further down.
    */
+  const supplied = code?.tokens;
   const baseline = resolveSiteTokens(supplied);
   const preview = useTokenPreview(baseline);
   /*
@@ -248,7 +245,7 @@ export function TokensStudio({
   const studio: TokensPanelProps = {
     tokens: shown,
     supplied: baseline,
-    ...fluidRangeFromCode(supplied, locked, shown),
+    ...fluidRangeFromCode(code, shown),
     issue,
     ...optionalNotice(notice),
     absence: absenceOf(pending),

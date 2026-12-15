@@ -114,7 +114,7 @@ function Studio({
       frame={tabs => (
         <TokensStudio
           merged={tokens}
-          supplied={undefined}
+          code={undefined}
           pending={false}
           {...(mode === undefined ? {} : { mode })}
         >
