@@ -47,6 +47,7 @@ import {
   useState,
   type JSX,
   type KeyboardEvent,
+  type MemoExoticComponent,
   type MouseEvent,
   type RefObject,
 } from "react";
@@ -310,7 +311,7 @@ function markScheme(region: HTMLElement | null): void {
 const PAGE_SCHEME_ATTRIBUTE = "data-nx-page-scheme";
 
 /** What a region's content is drawn from. */
-interface RegionContentProps {
+export interface RegionContentProps {
   document: BlockDocument;
   definitions: DefinitionsById | undefined;
   rendered: Omit<PageRendererProps, "document" | "siteStyles"> | undefined;
@@ -323,7 +324,9 @@ interface RegionContentProps {
  * The region's own document, drawn with the canvas's inputs, and drawn again
  * only when one of them changes (`sameRegionDraw`).
  */
-const RegionContent = memo(function RegionContent({
+export const RegionContent: MemoExoticComponent<
+  (props: RegionContentProps) => JSX.Element
+> = memo(function RegionContent({
   document,
   definitions,
   rendered,

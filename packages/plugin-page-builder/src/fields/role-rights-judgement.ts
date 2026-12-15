@@ -11,10 +11,9 @@
  * other fields) asks none.
  *
  * Who is asked: a person or an API key, on their own permissions. Trusted
- * server code passes, and so does a write that names no caller: core names
- * the caller on every save a person or a key makes, and judges again without
- * one only what such a save already brought (a promoted draft, a publish of
- * every language, the plugin's own rewrites).
+ * server code (`system`) passes. A write that names no caller is refused a
+ * change a permission covers, since nothing tells it apart from a person's:
+ * core names the caller on every write it judges.
  *
  * A block the write adds may copy one it did not author: a duplicate of a
  * block the page holds, the entry a create copies, a section placed from the
@@ -28,13 +27,13 @@
 import {
   COMPONENT_INSTANCE_TYPE,
   isPlainRecord,
-  pageEditKinds,
+  pageEditKindsPerForm,
   walkNodes,
   type BlockDocument,
   type BlockNode,
   type MigrationSource,
+  type PageEditDefinitions,
   type PageEditKind,
-  type SlotDefaultSource,
 } from "@nextlyhq/blocks-engine";
 import type { PluginFieldIssue, PluginFieldWrite } from "@nextlyhq/plugin-sdk";
 
@@ -43,6 +42,7 @@ import { asDocument } from "../component-store-source";
 import type { JudgedField, StoredForms } from "./added-undefined-ids";
 import { copiedSourceValues } from "./copied-source";
 import type { CssLibrary, StoreAddress } from "./custom-css-judgement";
+import { detachedCopies, type DetachSource } from "./detached-copies";
 import { upgradedBy } from "./layers-lock-judgement";
 import {
   RIGHT_FOR_KIND,
@@ -51,18 +51,31 @@ import {
   roleRightRefusal,
   type RoleRightName,
 } from "./role-rights";
+import { rowStoredForms } from "./row-stored-forms";
+
+/** The field judged, with the write's top-level payload (a row's id among it). */
+type JudgedWrite = JudgedField & {
+  readonly data?: Record<string, unknown>;
+  /** Core's word that no entry write is behind the value. */
+  readonly notAnEntryWrite?: true;
+};
 
 /** The most library documents one write reads to vouch for its new blocks. */
 const MAX_LIBRARY_READ = 20;
 
 /** What judging the switches needs beyond the write. */
 export interface RoleRightsJudgeDeps {
-  /** The site's blocks, whose prop declarations say which tab a prop is on. */
-  readonly definitions: SlotDefaultSource;
+  /**
+   * The site's blocks: which tab each prop is on, and what a block starts as
+   * when it is placed.
+   */
+  readonly definitions: PageEditDefinitions;
   /** Upgrades stored blocks to their current version before comparing. */
   readonly migration?: MigrationSource;
   /** Where saved sections and components are kept. */
   readonly library?: CssLibrary;
+  /** How a placed component is detached, so the blocks it leaves are recognised. */
+  readonly detach?: DetachSource;
 }
 
 /** The saved sections new blocks were placed from, and the components the stored forms placed. */
@@ -97,15 +110,22 @@ function libraryIds(
   return { sections: [...sections], components: [...components] };
 }
 
-/** The stored documents of a library, both forms; one that can't be read vouches for nothing. */
+/** One stored library document, by id, in one form. */
+type LibraryForm = ReadonlyMap<string, BlockDocument>;
+
+/** The stored documents of a library, by form; one that can't be read vouches for nothing. */
 async function libraryDocuments(
   write: PluginFieldWrite,
   store: StoreAddress | undefined,
   ids: readonly string[]
-): Promise<BlockDocument[]> {
+): Promise<LibraryForm[]> {
   if (store === undefined || ids.length === 0) return [];
   const read = ids.slice(0, MAX_LIBRARY_READ);
-  const documents: BlockDocument[] = [];
+  const documents: LibraryForm[] = [];
+  // Both forms, deliberately: the editor draws a placed component with its
+  // working draft overlaid (`library-route`), so a component detached there
+  // leaves what the draft drew; and a section's either form is the library's
+  // own content, as the custom CSS check reads it.
   for (const form of ["published", "draft"] as const) {
     try {
       const found = await write.readStoredOf({
@@ -114,11 +134,13 @@ async function libraryDocuments(
         field: store.field,
         form,
       });
-      for (const stored of found.values()) {
+      const byId = new Map<string, BlockDocument>();
+      for (const [id, stored] of found) {
         if (stored.kind !== "value") continue;
         const document = asDocument(stored.value);
-        if (document !== null) documents.push(document);
+        if (document !== null) byId.set(id, document);
       }
+      documents.push(byId);
     } catch {
       continue;
     }
@@ -135,57 +157,68 @@ function rightsFor(kinds: ReadonlySet<PageEditKind>): RoleRightName[] {
 }
 
 /**
- * The kinds of change a write makes, read against the stored forms, the entry
- * a create copies, and, where blocks it placed would otherwise count as more
- * than placing, the library they came from.
+ * The kinds of change a write makes to each stored form it changes (a draft
+ * save changes the draft; a publish, either), read against those forms, the
+ * entry a create copies, and, where blocks it placed would otherwise count as
+ * more than placing, the library they came from.
  */
 async function kindsOfChange(
   value: unknown,
-  args: JudgedField,
+  args: JudgedWrite,
   stored: () => Promise<StoredForms>,
   deps: RoleRightsJudgeDeps
-): Promise<Set<PageEditKind>> {
+): Promise<Set<PageEditKind>[]> {
   const emptied = value === null || value === undefined || value === "";
   const upgrade = upgradedBy(deps.migration);
   // Both sides upgraded to the blocks' current versions, so a block stored,
   // or sent, at an older version is compared as the editor saves it.
   const sent = emptied ? null : asDocument(value);
   const written = sent === null ? null : upgrade(sent);
-  const forms = await stored();
+  // A field in a repeater's row has no stored form core's read can name; it
+  // is read from the entry instead, so an unchanged row asks nothing.
+  const asked = await stored();
+  const forms = asked.readable ? asked : await rowStoredForms(args);
   const baselines = forms.readable ? forms.forms.map(upgrade) : [];
   // Emptying a page that can't be read is a removal of whatever it held.
-  if (written === null && !forms.readable) return new Set(["structure"]);
+  if (written === null && !forms.readable) return [new Set(["structure"])];
   const copied = (await copiedSourceValues(args))
     .map(asDocument)
     .filter((doc): doc is BlockDocument => doc !== null)
     .map(upgrade);
   const read = (vouched: readonly BlockDocument[]) =>
-    pageEditKinds(written, baselines, {
+    pageEditKindsPerForm(written, baselines, {
       definitions: deps.definitions,
       vouched,
     });
-  const kinds = read(copied);
+  const perForm = read(copied);
   // The library only vouches for blocks the write adds, which a write with no
   // structure change has none of; and a write that only places asks nothing
   // the library could take away.
-  const placedOnly = [...kinds].every(kind => kind === "structure");
-  if (!kinds.has("structure") || placedOnly || args.write === undefined) {
-    return kinds;
-  }
+  const vouchable = perForm.some(
+    kinds =>
+      kinds.has("structure") && [...kinds].some(kind => kind !== "structure")
+  );
+  if (!vouchable || args.write === undefined) return perForm;
   const ids = libraryIds(written, baselines);
-  const library = [
-    ...(await libraryDocuments(
-      args.write,
-      deps.library?.patterns,
-      ids.sections
-    )),
-    ...(await libraryDocuments(
-      args.write,
-      deps.library?.components,
-      ids.components
-    )),
-  ].map(upgrade);
-  return library.length === 0 ? kinds : read([...copied, ...library]);
+  const upgradeEach = (form: LibraryForm): LibraryForm =>
+    new Map([...form].map(([id, document]) => [id, upgrade(document)]));
+  const sections = (
+    await libraryDocuments(args.write, deps.library?.patterns, ids.sections)
+  ).map(upgradeEach);
+  const components = (
+    await libraryDocuments(args.write, deps.library?.components, ids.components)
+  ).map(upgradeEach);
+  // A component detached leaves what its stored instance drew, its own
+  // overrides among it, not the definition alone.
+  const detached = components.flatMap(form =>
+    detachedCopies(baselines, form, deps.detach)
+  );
+  const library = [...sections, ...components].flatMap(form => [
+    ...form.values(),
+  ]);
+  return library.length === 0 && detached.length === 0
+    ? perForm
+    : read([...copied, ...library, ...detached]);
 }
 
 /**
@@ -194,26 +227,36 @@ async function kindsOfChange(
  */
 export async function roleRightIssues(
   value: unknown,
-  args: JudgedField,
+  args: JudgedWrite,
   label: string,
   stored: () => Promise<StoredForms>,
   deps: RoleRightsJudgeDeps
 ): Promise<PluginFieldIssue[]> {
-  // A value judged on its own, with no write behind it, changes no page.
+  // A value core says no entry write is behind (a default fill, a stored
+  // value judged again) changes no page. One with neither is a write core
+  // did not name, refused below as one naming no caller is.
+  if (args.write === undefined && args.notAnEntryWrite === true) return [];
   const caller = args.write?.caller;
-  // Trusted server code passes, as the write's own access lets it. A write
-  // that names no caller is one core judges again after the save that made
-  // it, which named its caller and was judged here then: a draft promoted
-  // when it is published, every language published at once, a rewrite the
-  // plugin makes. Every save a person or a key makes names its caller.
-  if (caller === undefined || caller.kind === "system") return [];
-  const needed = rightsFor(await kindsOfChange(value, args, stored, deps));
-  if (needed.length === 0) return [];
-  const missing: RoleRightName[] = [];
-  for (const right of needed) {
-    const { action, resource } = ROLE_RIGHTS[right];
-    if (!(await caller.can(action, resource))) missing.push(right);
+  // Trusted server code passes, as the write's own access lets it: core
+  // names it `system` wherever the write is made with `overrideAccess`.
+  if (caller?.kind === "system") return [];
+  const perForm = (await kindsOfChange(value, args, stored, deps)).map(
+    rightsFor
+  );
+  // Nothing a switch covers, against some form the write changes.
+  if (perForm.some(needed => needed.length === 0)) return [];
+  // A write that names no caller cannot be told apart from a person's, so a
+  // change a permission covers is refused rather than let through.
+  if (caller === undefined) {
+    return [
+      {
+        path: args.path,
+        code: ROLE_RIGHT_REFUSED,
+        message: `${label}: this page can't be changed here: the write doesn't say who is making it.`,
+      },
+    ];
   }
+  const missing = await fewestMissing(caller, perForm);
   return missing.length === 0
     ? []
     : [
@@ -223,4 +266,34 @@ export async function roleRightIssues(
           message: roleRightRefusal(label, missing),
         },
       ];
+}
+
+/**
+ * The switches the caller lacks for the change to the form it is allowed
+ * most of: none where it holds every switch the change to some form needs,
+ * as it may publish over either. Each switch is asked once.
+ */
+async function fewestMissing(
+  caller: { can(action: string, resource: string): Promise<boolean> },
+  perForm: readonly (readonly RoleRightName[])[]
+): Promise<RoleRightName[]> {
+  const held = new Map<RoleRightName, boolean>();
+  const holds = async (right: RoleRightName) => {
+    const known = held.get(right);
+    if (known !== undefined) return known;
+    const { action, resource } = ROLE_RIGHTS[right];
+    const answer = await caller.can(action, resource);
+    held.set(right, answer);
+    return answer;
+  };
+  let missing: RoleRightName[] | undefined;
+  for (const needed of perForm) {
+    const lacking: RoleRightName[] = [];
+    for (const right of needed) if (!(await holds(right))) lacking.push(right);
+    if (lacking.length === 0) return [];
+    if (missing === undefined || lacking.length < missing.length) {
+      missing = lacking;
+    }
+  }
+  return missing ?? [];
 }

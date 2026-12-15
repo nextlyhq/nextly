@@ -85,7 +85,7 @@ export function BindingsToFixChip({
     // the canvas narrows, until the author takes over.
     if (canvas !== null) revealWhileSettling(canvas, nodeId);
   };
-  const label = `${String(rows.length)} ${rows.length === 1 ? "connected field" : "connected fields"} to fix`;
+  const label = `${String(rows.length)} ${rows.length === 1 ? "missing field" : "missing fields"}`;
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>

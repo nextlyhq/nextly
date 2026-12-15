@@ -219,3 +219,76 @@ describe("createEditorRestore, after the form is reset", () => {
     expect(values.title).toBe("Then");
   });
 });
+
+describe("a restored field's mark", () => {
+  it("names the version each restored field came from, until it is saved", () => {
+    const { form } = fakeForm({ title: "Now", excerpt: "Now", body: "B" });
+    const restore = createEditorRestore(form);
+    let told = 0;
+    restore.subscribe?.(() => (told += 1));
+
+    restore.apply(
+      { title: "Then", excerpt: "Then" },
+      3,
+      undefined,
+      "“Launch copy”"
+    );
+
+    expect(restore.markOf?.("title")).toBe("“Launch copy”");
+    expect(restore.markOf?.("excerpt")).toBe("“Launch copy”");
+    expect(restore.markOf?.("body")).toBeUndefined();
+    expect(told).toBe(1);
+
+    restore.saved();
+
+    expect(restore.markOf?.("title")).toBeUndefined();
+    expect(restore.markOf?.("excerpt")).toBeUndefined();
+    expect(told).toBe(2);
+  });
+
+  it("goes when the restore is undone", () => {
+    const { form } = fakeForm({ title: "Now" });
+    const restore = createEditorRestore(form);
+    let told = 0;
+    restore.subscribe?.(() => (told += 1));
+
+    const applied = restore.apply(
+      { title: "Then" },
+      3,
+      undefined,
+      "2 Oct, 14:02"
+    );
+    applied.undo();
+
+    expect(restore.markOf?.("title")).toBeUndefined();
+    expect(told).toBe(2);
+  });
+
+  it("goes from a field edited after its restore, and stays on the others", () => {
+    const { values, form } = fakeForm({ title: "Now", excerpt: "Now" });
+    const restore = createEditorRestore(form);
+
+    restore.apply(
+      { title: "Then", excerpt: "Then" },
+      3,
+      undefined,
+      "“Launch copy”"
+    );
+    values.title = "Then, edited";
+
+    expect(restore.markOf?.("title")).toBeUndefined();
+    expect(restore.markOf?.("excerpt")).toBe("“Launch copy”");
+  });
+
+  it("stops telling a listener once it unsubscribes", () => {
+    const { form } = fakeForm({ title: "Now" });
+    const restore = createEditorRestore(form);
+    let told = 0;
+    const off = restore.subscribe?.(() => (told += 1));
+
+    off?.();
+    restore.apply({ title: "Then" }, 3, undefined, "“Launch copy”");
+
+    expect(told).toBe(0);
+  });
+});

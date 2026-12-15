@@ -37,6 +37,10 @@ import {
 import { FormProvider, useWatch, type UseFormReturn } from "react-hook-form";
 
 import type { ViewedVersion } from "@admin/components/features/versions/document-history-context";
+import {
+  DocumentViewHistoryProvider,
+  type DocumentViewHistoryProviderProps,
+} from "@admin/components/features/versions/document-view-history";
 import { useSuppressAdminChrome } from "@admin/components/layout/ChromeSuppression";
 import { PluginSlot } from "@admin/components/shared/plugin-slot";
 import type { PlaceTabEntry } from "@admin/components/shared/target-slot";
@@ -93,6 +97,7 @@ import {
 } from "./RecoveryOfferContext";
 import type { KeepOutcome, PendingRecovery } from "./useDocumentActionBindings";
 import type { DocumentLockSurface } from "./useDocumentLockSurface";
+import { useDocumentViewRestore } from "./view-version-restore";
 
 /** The view the route names, as the page hands it to the editor. */
 export interface DocumentViewMount {
@@ -110,6 +115,11 @@ export interface DocumentViewMount {
    * the view draws it. Absent, the view has no second view to show.
    */
   details?: (omitted: string | undefined) => ReactNode;
+  /**
+   * The document's history, for the view to place in its own layout
+   * (`useDocumentViewHistory`); absent, the view offers none.
+   */
+  history?: DocumentViewHistoryInput;
 }
 
 /** Which document the view is of, in the props the view receives. */
@@ -144,6 +154,17 @@ export interface DocumentViewBodyProps {
    */
   banner?: ReactNode;
 }
+
+/** What the editor tells the view's history; the rest is the view body's own. */
+export type DocumentViewHistoryInput = Omit<
+  DocumentViewHistoryProviderProps,
+  "unsaved" | "restoreAsDraft" | "writesHeld" | "children"
+> & {
+  /** Read the document back as the author's own change, after a restore. */
+  takeOwnChange: () => Promise<void>;
+  /** The document's version (`_rev`) as the editor last read it. */
+  readVersion: string | undefined;
+};
 
 /**
  * A document view's second view: the document's own form body, shown in
@@ -782,7 +803,8 @@ function ViewArea({
   editing: ViewFieldResolution<FieldConfig>;
   refusal: ViewFieldRefusal | null;
   withdrawn: boolean;
-  generation: number;
+  /** The recovery restores and the version restores, each drawing it afresh. */
+  generation: string;
   reloads: number;
   component: string;
   viewProps: DocumentViewProps;
@@ -836,6 +858,77 @@ function fieldViewProps(
       ? {}
       : { fieldPathIn: pathIn }),
   };
+}
+
+/**
+ * Why the view is read-only for as long as it is open, where it is: a
+ * reader's view draws the document for reading rather than waiting for edits
+ * to come back, as it waits out a colleague's claim.
+ */
+function lastingReadOnly(
+  lock: Pick<DocumentLockSurface, "readOnlyBecause">
+): Pick<DocumentViewProps, "readOnlyBecause"> {
+  return lock.readOnlyBecause === undefined
+    ? {}
+    : { readOnlyBecause: lock.readOnlyBecause };
+}
+
+/**
+ * The document's history around the view, where the editor gives it one: the
+ * restore it offers is the view body's own, which draws the view afresh, so
+ * the view is away while either kind of restore runs and is drawn again
+ * after each.
+ */
+function ViewHistory({
+  history,
+  writesHeld,
+  form,
+  recovery,
+  area,
+}: {
+  history: DocumentViewHistoryInput | undefined;
+  writesHeld: boolean;
+  form: UseFormReturn<Record<string, unknown>>;
+  recovery: { withdrawn: boolean; generation: number };
+  /** What fills the view's area, apart from whether it is away. */
+  area: Omit<Parameters<typeof ViewArea>[0], "withdrawn" | "generation">;
+}): JSX.Element {
+  // A version restored as the draft is drawn afresh too, as a recovery
+  // restore is: the view may keep its own copy of what it edits.
+  const restore = useDocumentViewRestore(form, history);
+  const scope = history?.scope ?? null;
+  const { restoreAsDraft } = restore;
+  const restoreHere = useCallback<
+    DocumentViewHistoryProviderProps["restoreAsDraft"]
+  >(
+    args =>
+      scope === null
+        ? Promise.resolve({
+            ok: false,
+            message: "This document isn't saved yet.",
+          })
+        : restoreAsDraft({ ...args, scope }),
+    [scope, restoreAsDraft]
+  );
+  const drawn = (
+    <ViewArea
+      {...area}
+      withdrawn={recovery.withdrawn || restore.withdrawn}
+      generation={`${recovery.generation}:${restore.generation}`}
+    />
+  );
+  if (history === undefined) return drawn;
+  const { takeOwnChange: _readBack, readVersion: _read, ...props } = history;
+  return (
+    <DocumentViewHistoryProvider
+      {...props}
+      writesHeld={writesHeld}
+      unsaved={restore.unsaved}
+      restoreAsDraft={restoreHere}
+    >
+      {drawn}
+    </DocumentViewHistoryProvider>
+  );
 }
 
 export function DocumentViewBody({
@@ -903,6 +996,7 @@ export function DocumentViewBody({
     ...target,
     control: form.control,
     readOnly: lock.readOnly,
+    ...lastingReadOnly(lock),
     exit,
     ...(editing.kind === "field" ? fieldViewProps(editing, pathIn) : {}),
   };
@@ -959,14 +1053,18 @@ export function DocumentViewBody({
                   form={form}
                   recovering={recovering}
                 >
-                  <ViewArea
-                    editing={editing}
-                    refusal={refusal}
-                    withdrawn={offered.withdrawn}
-                    generation={offered.generation}
-                    reloads={lock.reloads}
-                    component={view.component}
-                    viewProps={viewProps}
+                  <ViewHistory
+                    history={view.history}
+                    writesHeld={lock.actionsDisabled}
+                    form={form}
+                    recovery={offered}
+                    area={{
+                      editing,
+                      refusal,
+                      reloads: lock.reloads,
+                      component: view.component,
+                      viewProps,
+                    }}
                   />
                 </DetailsProviders>
               </DocumentRestoreProvider>

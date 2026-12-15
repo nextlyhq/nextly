@@ -53,10 +53,16 @@ describe("the Page Builder's page editor permissions", () => {
   it("gives each to the presets that edit, warns before granting code, and grants each on upgrade to whoever may update a Page Builder document", () => {
     for (const declared of ROLE_RIGHT_DECLARATIONS) {
       expect(declared.presets).toEqual(["admin", "editor", "author"]);
-      expect(declared.grantOnCreationToHoldersOf).toEqual([
+      const editors = [
         { action: "update", fieldType: BLOCKS_TYPE },
         { action: "create", fieldType: BLOCKS_TYPE },
-      ]);
+      ];
+      // The design switch also goes to whoever may change the site's design.
+      expect(declared.grantOnCreationToHoldersOf).toEqual(
+        declared.resource === "page-builder-design-system"
+          ? [...editors, { action: "update", resource: "site-style" }]
+          : editors
+      );
       // None is an action an Author's preset never takes.
       expect(["manage", "publish", "delete"]).not.toContain(declared.action);
     }

@@ -129,6 +129,13 @@ export interface DesignChangesOptions {
    * Settings screen), so a draft held on another of its tabs is kept.
    */
   readonly reloadWhereNoEditor?: boolean;
+  /**
+   * Whether the site style is read as the screen mounts (the default), or
+   * only once the waiting changes are asked for (`settle`): the page's
+   * Publish asks only as a page is published, so opening an entry reads
+   * nothing of the site's design.
+   */
+  readonly readOnMount?: boolean;
 }
 
 /**
@@ -137,9 +144,9 @@ export interface DesignChangesOptions {
  */
 export function useDesignChanges(
   defaults: SiteStyleData | undefined,
-  { reloadWhereNoEditor = true }: DesignChangesOptions = {}
+  { reloadWhereNoEditor = true, readOnMount = true }: DesignChangesOptions = {}
 ): DesignChanges {
-  const { data, refetch, readFresh } = useStoredSiteStyle();
+  const { data, refetch, readFresh } = useStoredSiteStyle({ readOnMount });
   const held = useHeldSiteStyle();
   const history = useContext(SiteStyleHistoryContext);
   const { rewritten: rewrittenHere } = useContext(StyleRevisionContext);

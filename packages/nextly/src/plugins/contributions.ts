@@ -690,11 +690,20 @@ export interface PluginFieldValidateArgs {
    * single-connection database it would queue behind the transaction it is
    * part of.
    *
-   * Absent where no entry write is behind the validation: a default value
-   * being judged, or a caller of `validateFieldValues`. A validator that needs
-   * it decides for itself what its absence means.
+   * Absent where no entry write is behind the validation, and then
+   * `notAnEntryWrite` says so.
    */
   write?: PluginFieldWrite;
+  /**
+   * @experimental Set where core validates a value no entry write makes: a
+   * default value being judged, a stored value judged again after a schema
+   * change, or a caller of `validateFieldValues`. Nobody changes a document,
+   * so a check on who writes has nothing to ask.
+   *
+   * A validation with neither `write` nor this is one core did not mean to
+   * make without a write, and a validator judging who writes should refuse it.
+   */
+  notAnEntryWrite?: true;
 }
 
 /**

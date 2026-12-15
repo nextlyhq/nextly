@@ -369,6 +369,103 @@ describe.each(getConfiguredTestDialects())(
       expect(await readTokens()).toContain("color.brand");
     });
 
+    it("refuses restoring a version whose change the role may not make, and restores it for a role that may", async () => {
+      const t = await boot();
+      const id = await made(t, page(text("t1")));
+      // A second version adds a block: restoring the first removes it.
+      const all = await holding(
+        t,
+        ...EDIT_PAGES,
+        ...ALL_RIGHTS.map(roleRightSlug)
+      );
+      expect(await save(t, id, all, page(text("t1"), text("t2")))).toBe(
+        "saved"
+      );
+      const versions = (await t.nextly.versions.list({
+        collection: "pages",
+        id,
+        overrideAccess: true,
+      } as never)) as unknown as { items: { versionNo: number }[] };
+      const oldest = Math.min(...versions.items.map(row => row.versionNo));
+      const restore = (who: string) =>
+        t.nextly.versions
+          .restore({
+            collection: "pages",
+            id,
+            versionNo: oldest,
+            fields: ["content"],
+            _overwrite: true,
+            user: { id: who },
+            overrideAccess: false,
+          } as never)
+          .then(
+            () => "saved",
+            (error: unknown) => JSON.stringify(error)
+          );
+      const without = await holding(t, ...EDIT_PAGES, ...allBut("structure"));
+      const kept = await stored(t, id);
+      expect(await restore(without)).toContain(ROLE_RIGHTS.structure.label);
+      // And through the REST route, as the History panel restores.
+      const params = [
+        "collections",
+        "pages",
+        "entries",
+        id,
+        "versions",
+        String(oldest),
+        "restore",
+      ];
+      const cookie = await sessionOf(t, without);
+      const viaRest = await createDynamicHandlers().POST(
+        new Request(`${ORIGIN}/api/${params.join("/")}`, {
+          method: "POST",
+          headers: {
+            cookie: `${cookie}; nextly_csrf=${CSRF}`,
+            "x-csrf-token": CSRF,
+            origin: ORIGIN,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ fields: ["content"], _overwrite: true }),
+        }),
+        { params: Promise.resolve({ params }) }
+      );
+      const restText = await viaRest.text();
+      expect(viaRest.status, restText).toBeGreaterThanOrEqual(400);
+      expect(restText).toContain(ROLE_RIGHTS.structure.label);
+      expect(await stored(t, id)).toBe(kept);
+      // CONTROL: a role holding every switch restores it.
+      expect(await restore(all)).toBe("saved");
+      expect(await stored(t, id)).not.toContain('"t2"');
+    });
+
+    it("lists each switch as turned on by updating or creating pages, the collection its field is on", async () => {
+      const t = await boot();
+      // The site's owner, who reads the permission list the role editor does.
+      const owners = (await t.nextly.users.find({
+        where: { email: { equals: "owner@example.com" } },
+      } as never)) as unknown as { items: { id: string }[] };
+      const cookie = await sessionOf(t, String(owners.items[0]?.id));
+      const params = ["permissions"];
+      const response = await createDynamicHandlers().GET(
+        new Request(`${ORIGIN}/api/permissions?limit=1000`, {
+          headers: { cookie: `${cookie}; nextly_csrf=${CSRF}`, origin: ORIGIN },
+        }),
+        { params: Promise.resolve({ params }) }
+      );
+      const body = (await response.json()) as {
+        items: { slug: string; turnsOnWith?: string[] }[];
+      };
+      expect(response.status).toBe(200);
+      for (const right of ALL_RIGHTS) {
+        const listed = body.items.find(
+          item => item.slug === roleRightSlug(right)
+        );
+        expect(listed?.turnsOnWith, right).toEqual(
+          expect.arrayContaining(["update-pages", "create-pages"])
+        );
+      }
+    });
+
     it("refuses adding a block through the REST route, naming the switch, with the page unchanged", async () => {
       const t = await boot();
       const who = await holding(t, ...EDIT_PAGES, ...allBut("structure"));
@@ -396,6 +493,139 @@ describe.each(getConfiguredTestDialects())(
       expect(response.status).toBeGreaterThanOrEqual(400);
       expect(body).toContain(ROLE_RIGHTS.structure.label);
       expect(await stored(t, id)).toBe(kept);
+    });
+
+    /** Grants the Public role, which a write by nobody signed in is judged by, `slugs`. */
+    async function grantPublic(t: TestNextly, slugs: readonly string[]) {
+      const role = (await t.nextly.roles.find({ limit: 100 })).items.find(
+        found => found.slug === "public"
+      );
+      if (role === undefined) throw new Error("no Public role");
+      const permissions = await t.nextly.permissions.find({ limit: 1000 });
+      const ids = slugs.map(slug => {
+        const found = permissions.items.find(item => item.slug === slug);
+        if (found === undefined) throw new Error(`${slug} is not seeded`);
+        return String(found.id);
+      });
+      const held = await t.nextly.roles.getPermissions({ id: String(role.id) });
+      await t.nextly.roles.setPermissions({
+        roleId: String(role.id),
+        permissionIds: [
+          ...new Set([...held.map(found => String(found.id)), ...ids]),
+        ],
+      });
+    }
+
+    it("judges an API key by its own scope, refusing what the key may not do though its owner may", async () => {
+      const t = await boot();
+      // The owner holds every switch; the key, all but building.
+      const owner = await holding(
+        t,
+        ...EDIT_PAGES,
+        ...ALL_RIGHTS.map(roleRightSlug)
+      );
+      const id = await made(t, page(text("t1")));
+      const kept = await stored(t, id);
+      const handler = t.getService<{
+        updateEntry: (
+          params: Record<string, unknown>,
+          data: Record<string, unknown>
+        ) => Promise<{ success: boolean }>;
+      }>("collectionsHandler");
+      const byKey = (permissions: string[]) =>
+        handler.updateEntry(
+          {
+            collectionName: "pages",
+            entryId: id,
+            userId: owner,
+            authenticatedScope: { actorType: "apiKey", permissions },
+          },
+          { content: page(text("t1"), text("t2", "")), _overwrite: true }
+        );
+      const narrow = await byKey([...EDIT_PAGES, ...allBut("structure")]);
+      expect(narrow.success).toBe(false);
+      expect(JSON.stringify(narrow)).toContain(ROLE_RIGHTS.structure.label);
+      expect(await stored(t, id)).toBe(kept);
+      // CONTROL: a key holding the switch too saves the same write.
+      const whole = await byKey([
+        ...EDIT_PAGES,
+        ...ALL_RIGHTS.map(roleRightSlug),
+      ]);
+      expect(whole.success).toBe(true);
+    });
+
+    /** Save `content` as nobody signed in: "saved", or the refusal. */
+    async function saveAsVisitor(
+      t: TestNextly,
+      id: string,
+      content: Record<string, unknown>
+    ): Promise<string> {
+      try {
+        await t.nextly.update({
+          collection: "pages",
+          id,
+          data: { content, _overwrite: true },
+          overrideAccess: false,
+        } as never);
+      } catch (error) {
+        return JSON.stringify(error);
+      }
+      return "saved";
+    }
+
+    it("judges a write by nobody signed in by the Public role's switches", async () => {
+      const t = await boot();
+      await grantPublic(t, [
+        "read-pages",
+        "update-pages",
+        roleRightSlug("content"),
+      ]);
+      const id = await made(t, page(text("t1")));
+      const kept = await stored(t, id);
+      // Without Change structure, adding a block is refused, naming it.
+      expect(
+        await saveAsVisitor(t, id, page(text("t1"), text("t2", "")))
+      ).toContain(ROLE_RIGHTS.structure.label);
+      expect(await stored(t, id)).toBe(kept);
+      // Granted it, the same write is saved.
+      await grantPublic(t, [roleRightSlug("structure")]);
+      expect(await saveAsVisitor(t, id, page(text("t1"), text("t2", "")))).toBe(
+        "saved"
+      );
+      expect(await stored(t, id)).toContain('"t2"');
+    });
+
+    it("refuses a write by nobody signed in through the REST route by the Public role's switches", async () => {
+      const t = await boot();
+      await grantPublic(t, [
+        "read-pages",
+        "update-pages",
+        roleRightSlug("content"),
+      ]);
+      const id = await made(t, page(text("t1")));
+      const kept = await stored(t, id);
+      const params = ["collections", "pages", "entries", id];
+      const patch = () =>
+        createDynamicHandlers().PATCH(
+          new Request(`${ORIGIN}/api/${params.join("/")}`, {
+            method: "PATCH",
+            headers: { origin: ORIGIN, "content-type": "application/json" },
+            body: JSON.stringify({
+              content: page(text("t1"), text("t2", "")),
+              _overwrite: true,
+            }),
+          }),
+          { params: Promise.resolve({ params }) }
+        );
+      const refused = await patch();
+      const body = await refused.text();
+      expect(refused.status, body).toBeGreaterThanOrEqual(400);
+      expect(body).toContain(ROLE_RIGHTS.structure.label);
+      expect(await stored(t, id)).toBe(kept);
+      // CONTROL: Public given the switch, the same write is saved.
+      await grantPublic(t, [roleRightSlug("structure")]);
+      const saved = await patch();
+      expect(saved.status, await saved.text()).toBe(200);
     });
   }
 );

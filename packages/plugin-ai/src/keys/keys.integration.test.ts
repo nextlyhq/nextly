@@ -618,6 +618,9 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
       const bodies: Record<string, unknown> = {
         "PUT /keys/:provider": { key: SAVED_KEY },
         "PUT /roles/:role": { provider: "openai", model: "gpt-6.1-terra" },
+        "PUT /never-send": {
+          fields: [{ collection: "posts", field: "notes" }],
+        },
       };
       const answers: string[] = [];
       const routes = definition.contributes?.routes ?? [];

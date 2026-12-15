@@ -49,8 +49,9 @@ import { mergeSiteStyleSection } from "../site-style-merge";
 import { readSiteStyleRecord } from "../site-style-record";
 import { SITE_STYLE_SLUG } from "../site-style-storage";
 
-import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
 import { post } from "./transfer-harness";
+
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
 
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);

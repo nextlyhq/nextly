@@ -36,6 +36,7 @@ import {
 import { NODE_ID_ATTRIBUTE } from "@nextlyhq/blocks-react";
 
 import { layerLabel } from "../panels/layers/layers";
+import { measurementOfText } from "../styles/style-numeric";
 
 import type { SpacingSide } from "./spacing-bands";
 import {
@@ -136,7 +137,20 @@ export function gapReadingOf(block: Element): GapReading {
   // Taking out a gap of zero moves no margin either, and there is no gap for
   // the block's own to override. The compiler writes the container type's
   // gap as `gap` on the container too, so its size is read there.
-  return held.rowGap === "0px" ? NO_GAP : { kind: "own", ownerId };
+  return isZeroLength(held.rowGap) ? NO_GAP : { kind: "own", ownerId };
+}
+
+/**
+ * Whether a computed gap is no space: zero in whatever unit it is in (`0px`,
+ * and also `0%`, which a percentage gap keeps as its computed value), or
+ * `normal`, which a computed gap keeps as the keyword and the page spaces
+ * blocks in flow by nothing for. Read through the one parse of a
+ * measurement, so a unit is never compared as a string.
+ */
+function isZeroLength(value: string | undefined): boolean {
+  // A DOM that computes no gap (a test's) has nothing to read as zero.
+  if (value === undefined) return false;
+  return value === "normal" || measurementOfText(value)?.number === 0;
 }
 
 /**

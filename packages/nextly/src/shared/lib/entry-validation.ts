@@ -190,10 +190,15 @@ export interface ValidateEntryOptions {
   fractionalNumberStorage?: boolean;
   /**
    * The entry write being validated, for the field types that judge a value
-   * against stored rows. Absent where no entry write is behind the validation,
-   * and then no type is handed one.
+   * against stored rows. It names who makes it ({@link JudgedEntryWrite}): a
+   * validator that may only let some callers change a value refuses a write
+   * that does not say.
+   *
+   * Required, so a path that validates a write cannot leave it out: one that
+   * deliberately validates no entry write (a schema's default fill, a stored
+   * value judged again) names {@link NOT_AN_ENTRY_WRITE}, and says there why.
    */
-  write?: EntryWriteContext;
+  write: JudgedEntryWrite | NotAnEntryWrite;
   /**
    * A component's fields by its slug. A component held inside a group or a
    * repeater is stored in that container's value, so the component write,
@@ -272,6 +277,71 @@ export interface EntryWriteContext {
     target: PluginStoredValuesTarget
   ): Promise<ReadonlyMap<string, PluginStoredValue>>;
 }
+
+/**
+ * What a validation names as its write where no entry write is behind it: a
+ * schema's default fill, a stored value judged again after a schema change, a
+ * value a plugin checks on its own. No document is changed by anyone, so a
+ * field type that judges who writes is told so (`PluginFieldValidateArgs.
+ * notAnEntryWrite`) and has nothing to ask. Each site naming it says why.
+ */
+export const NOT_AN_ENTRY_WRITE: NotAnEntryWrite = Object.freeze({
+  notAnEntryWrite: true,
+});
+
+/** The type of {@link NOT_AN_ENTRY_WRITE}. */
+export interface NotAnEntryWrite {
+  readonly notAnEntryWrite: true;
+}
+
+/** Whether a validation's write is {@link NOT_AN_ENTRY_WRITE}. */
+export function isNotAnEntryWrite(
+  write: EntryWriteContext | NotAnEntryWrite | undefined
+): write is NotAnEntryWrite {
+  return (
+    write !== undefined &&
+    "notAnEntryWrite" in write &&
+    write.notAnEntryWrite === true
+  );
+}
+
+/**
+ * The entry write a validation judges, or `undefined` where it names none:
+ * {@link NOT_AN_ENTRY_WRITE}, or, from a caller the compiler did not check,
+ * nothing at all.
+ */
+function entryWriteOf(
+  options: Pick<ValidateEntryOptions, "write">
+): JudgedEntryWrite | undefined {
+  const write = options.write as ValidateEntryOptions["write"] | undefined;
+  return write === undefined || isNotAnEntryWrite(write) ? undefined : write;
+}
+
+/**
+ * What a plugin field type is told of the write: the write itself, that no
+ * entry write is behind the value, or, from a caller the compiler did not
+ * check, neither, which a type judging who writes refuses.
+ */
+function pluginWriteArgs(
+  options: Pick<ValidateEntryOptions, "write">,
+  type: string
+): { write: PluginFieldWrite } | { notAnEntryWrite: true } | object {
+  const write = options.write as ValidateEntryOptions["write"] | undefined;
+  if (write === undefined) return {};
+  return isNotAnEntryWrite(write)
+    ? { notAnEntryWrite: true as const }
+    : { write: fieldWriteFor(write, type) };
+}
+
+/**
+ * An entry write as validation is handed it: with the caller always named, so
+ * a path that judges a write cannot leave out who makes it. Trusted server
+ * code is named too, as `system` (`fieldWriteCaller`), so a validator never
+ * has to read "nobody named" as "trusted".
+ */
+export type JudgedEntryWrite = EntryWriteContext & {
+  readonly caller: PluginFieldWriteCaller;
+};
 
 /**
  * The language a write is judged in, as every validator is told it: none for
@@ -1259,7 +1329,7 @@ async function validateFieldValue(
     const customValidate = field.validate as CustomFieldValidator;
     // Told the language the write is judged in (`req.locale`), as a plugin
     // type's validator is: none for the default language.
-    const locale = writtenLanguage(options.write);
+    const locale = writtenLanguage(entryWriteOf(options));
     try {
       const result = await customValidate(value, {
         data,
@@ -1346,9 +1416,7 @@ async function validatePluginFieldType(
       // while walking a repeater row, which says nothing about whether the
       // entry itself is being created.
       mode: write.mode,
-      ...(options.write === undefined
-        ? {}
-        : { write: fieldWriteFor(options.write, field.type) }),
+      ...pluginWriteArgs(options, field.type),
     });
 
     if (result === true) return;
@@ -1500,12 +1568,14 @@ async function validateContainedComponents(
   }
 }
 
-/** `options` without the entry write a plugin field type is handed. */
+/**
+ * `options` naming no entry write: a stored row's value is judged as it is
+ * kept, which no one is writing.
+ */
 function withoutEntryWrite(
   options: ValidateEntryOptions
 ): ValidateEntryOptions {
-  const { write: _entryWrite, ...rest } = options;
-  return rest;
+  return { ...options, write: NOT_AN_ENTRY_WRITE };
 }
 
 async function validateFields(
@@ -1572,7 +1642,7 @@ export async function validateEntryData(
   await validateFields(
     fields,
     data,
-    { data: options.write?.payload ?? data, mode: options.mode },
+    { data: entryWriteOf(options)?.payload ?? data, mode: options.mode },
     "",
     options,
     issues

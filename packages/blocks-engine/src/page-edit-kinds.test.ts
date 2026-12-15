@@ -14,6 +14,7 @@ const definitions: SlotDefaultSource = {
     type === "test/heading"
       ? {
           version: 1,
+          defaultProps: { level: 2, size: "m" },
           props: {
             text: { type: "text", role: "content" },
             level: { type: "select" },
@@ -21,7 +22,10 @@ const definitions: SlotDefaultSource = {
           },
         }
       : type === "test/section"
-        ? { version: 1, props: {} }
+        ? {
+            version: 1,
+            props: { width: { type: "length", group: "style" } },
+          }
         : undefined,
 };
 
@@ -146,9 +150,48 @@ describe("pageEditKinds", () => {
     expect(
       kinds(
         page([]),
-        page([heading("n", { styles: padding({ blockStart: "13px" }) })])
+        page([
+          heading("n", {
+            props: { level: 2, size: "m" },
+            styles: padding({ blockStart: "13px" }),
+          }),
+        ])
       )
     ).toEqual(["customValues", "layout", "structure"]);
+  });
+
+  it("asks only structure of a new block at its defaults, and the switch for each prop it starts beyond them", () => {
+    const placed = (props: Record<string, unknown>) =>
+      kinds(page([]), page([heading("n", { props })]));
+    // Its defaults, and words left empty for the author to type.
+    expect(placed({ text: "", level: 2, size: "m" })).toEqual(["structure"]);
+    // Words of its own are words; a Style-tab setting off its default is layout.
+    expect(placed({ text: "Typed", level: 2, size: "m" })).toEqual([
+      "content",
+      "structure",
+    ]);
+    expect(placed({ text: "", level: 2, size: "xl" })).toEqual([
+      "layout",
+      "structure",
+    ]);
+  });
+
+  it("asks every kind of a prop the block does not declare, on a new block or a stored one", () => {
+    const every = ["code", "content", "customValues", "layout", "structure"];
+    expect(
+      kinds(page([]), page([heading("n", { props: { level: 2, odd: 1 } })]))
+    ).toEqual(every);
+    const stored = page([heading("h")]);
+    expect(
+      kinds(
+        stored,
+        page([
+          heading("h", {
+            props: { text: "Hello", level: 2, size: "m", odd: 1 },
+          }),
+        ])
+      )
+    ).toEqual(every);
   });
 
   it("calls picking a named spacing step a words change, and typing one a layout change with a custom value", () => {
@@ -305,5 +348,96 @@ describe("pageEditKinds", () => {
     expect([
       ...pageEditKinds(written, [published, draft], { definitions }),
     ]).toEqual([]);
+  });
+
+  it("sets aside only a block's own id when it recognises a copy, so a changed attribute id is still code", () => {
+    const original = heading("a", { attributes: { id: "intro" } });
+    const stored = page([original]);
+    // A fresh block id, and an attribute id that differs: not a copy.
+    expect(
+      kinds(
+        stored,
+        page([original, { ...original, id: "b", attributes: { id: "other" } }])
+      )
+    ).toEqual(["code", "content", "structure"]);
+  });
+
+  it("calls a typed value on a prop that takes the site's named values a custom value", () => {
+    const sized = (width: unknown) =>
+      page([{ ...section("s", []), props: { width } }]);
+    const stored = sized({ $token: "width.wide" });
+    expect(kinds(stored, sized({ $token: "width.narrow" }))).toEqual([
+      "layout",
+    ]);
+    expect(kinds(stored, sized("123px"))).toEqual(["customValues", "layout"]);
+  });
+
+  it("asks every kind of a change to a component's variants, exposed properties or slots", () => {
+    const every = ["code", "content", "customValues", "layout", "structure"];
+    const component = (variants: unknown): BlockDocument =>
+      ({
+        formatVersion: 1,
+        kind: "component",
+        nodes: [heading("h")],
+        variants,
+      }) as unknown as BlockDocument;
+    expect(
+      kinds(
+        component({ loud: { label: "Loud", overrides: {} } }),
+        component({ loud: { label: "Loud", overrides: { t: "x" } } })
+      )
+    ).toEqual(every);
+  });
+
+  it("judges a structured style value leaf by leaf, so an image's address is never a custom value", () => {
+    const stored = page([heading("h")]);
+    const background = (value: Record<string, unknown>) =>
+      styled({ base: { base: { background: value } } } as BlockNode["styles"]);
+    // An image chosen by its address: a leaf that offers no named values.
+    expect(kinds(stored, background({ url: "/hero.jpg" }))).toEqual([
+      "content",
+    ]);
+    // A colour typed over it is a custom value; the site's named one is not.
+    expect(
+      kinds(stored, background({ url: "/hero.jpg", overlay: "#000000" }))
+    ).toEqual(["content", "customValues"]);
+    expect(
+      kinds(
+        stored,
+        background({ url: "/hero.jpg", overlay: { $token: "color.ink" } })
+      )
+    ).toEqual(["content"]);
+  });
+
+  it("judges a value against the alternative that reads it, so a typed weight or layer is a custom value", () => {
+    const stored = page([heading("h")]);
+    const style = (value: Record<string, unknown>) =>
+      styled({ base: { base: value } } as BlockNode["styles"]);
+    // A number typed where the site names its weights and layers.
+    expect(kinds(stored, style({ fontWeight: 537 }))).toEqual([
+      "content",
+      "customValues",
+    ]);
+    expect(kinds(stored, style({ position: { zIndex: 7 } }))).toContain(
+      "customValues"
+    );
+    // A keyword the property accepts, or the site's named weight, is not.
+    expect(kinds(stored, style({ fontWeight: "bold" }))).toEqual(["content"]);
+    expect(
+      kinds(stored, style({ fontWeight: { $token: "weight.heavy" } }))
+    ).toEqual(["content"]);
+  });
+
+  it("calls a placed component's slot overridden with nothing a structure change", () => {
+    const instance = (slots?: Record<string, BlockNode[]>): BlockNode => ({
+      id: "i",
+      type: COMPONENT_INSTANCE_TYPE,
+      version: 1,
+      props: { componentId: "c1" },
+      ...(slots === undefined ? {} : { slots }),
+    });
+    expect(kinds(page([instance()]), page([instance({ tail: [] })]))).toEqual([
+      "structure",
+    ]);
   });
 });

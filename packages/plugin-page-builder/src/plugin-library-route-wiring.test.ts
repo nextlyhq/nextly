@@ -18,13 +18,19 @@ import { describe, expect, it } from "vitest";
 import type { PluginRoutePermissionScope as PermissionScope } from "@nextlyhq/plugin-sdk";
 
 import { COMPONENTS_SLUG } from "./collections/components";
+import { PAGES_SLUG } from "./collections/pages";
 import { PATTERNS_SLUG } from "./collections/patterns";
 
 import {
   COMPONENT_LIBRARY_ROUTE_PATH,
   LIBRARY_ROUTE_PATH,
 } from "./library-contract";
+import { componentLibraryAdmission } from "./library-route";
 import { pageBuilder } from "./plugin";
+import {
+  mayReadForBuilderDrawing,
+  type SiteStyleRouteContext,
+} from "./site-style-route";
 
 describe("the library route is contributed, not merely written", () => {
   const routes = pageBuilder().contributes?.routes ?? [];
@@ -66,81 +72,112 @@ describe("the component library route is contributed beside it", () => {
     route => route.path === COMPONENT_LIBRARY_ROUTE_PATH
   );
 
-  it("is mounted at the path the editor asks for, and is NOT public", () => {
+  it("is mounted at the path the editor asks for, is NOT public, and judges each caller", () => {
     expect(components).toBeDefined();
     expect(components?.method).toBe("GET");
     expect(components?.public).not.toBe(true);
+    // No single permission at the gate: the handler asks, before any read.
+    expect(components?.checksAccess).toBe(true);
+  });
+});
+
+/**
+ * A caller holding exactly `grants` (`action-resource`), on a host that
+ * renamed the plugin's components collection to `host_components`.
+ */
+function asking(grants: readonly string[]): SiteStyleRouteContext & {
+  asked: string[];
+} {
+  const asked: string[] = [];
+  return {
+    asked,
+    config: { singles: [] },
+    self: {
+      collections: { [COMPONENTS_SLUG]: "host_components" },
+      singles: {},
+    },
+    caller: {
+      can: async (action, resource) => {
+        asked.push(`${action}-${resource}`);
+        return grants.includes(`${action}-${resource}`);
+      },
+    },
+    services: {
+      collections: {
+        listCollections: async () => ({
+          data: [],
+          pagination: { hasMore: false },
+        }),
+      },
+      singles: { list: async () => ({ data: [], total: 0 }) },
+    },
+  };
+}
+
+/** The shared drawing admission, as the plugin's wiring hands it in. */
+const drawing =
+  (store: { collection?: string }) =>
+  (ctx: SiteStyleRouteContext): Promise<boolean> =>
+    mayReadForBuilderDrawing(ctx, store);
+
+describe("who the component library answers, and how", () => {
+  it("answers as themselves whoever may read the components collection, under the host's rename", async () => {
+    // Its own question, not the pattern route's. A role that may read
+    // components and not patterns would otherwise be refused the definitions
+    // its pages are drawn from, and every instance would render as a
+    // placeholder.
+    expect(
+      await componentLibraryAdmission(
+        asking(["read-host_components"]),
+        {},
+        drawing({})
+      )
+    ).toBe("own");
   });
 
-  it("demands the COMPONENTS collection's read permission, following a rename", () => {
-    // Its own gate, not the pattern route's. A role that may read components
-    // and not patterns would otherwise be refused the definitions its pages
-    // are drawn from, and every instance would render as a placeholder — the
-    // same route answering 403 for the caller most in need of it.
-    const required = components?.requiredPermission;
-    expect(typeof required).toBe("function");
-
-    const renamed = (required as (scope: PermissionScope) => string)({
-      plugin: "@nextlyhq/plugin-page-builder",
-      collection: (declared, action) =>
-        `${action}-${declared === COMPONENTS_SLUG ? "host_components" : declared}`,
-      single: (declared, action) => `${action}-${declared}`,
-    });
-    expect(renamed).toBe("read-host_components");
+  it("asks about a CONFIGURED store literally, even when its name collides with the plugin's own", async () => {
+    // A configured store is read by its own slug, so it is asked by it too:
+    // the renamed permission says nothing about the store actually read.
+    const store = { collection: COMPONENTS_SLUG };
+    expect(
+      await componentLibraryAdmission(
+        asking([`read-${COMPONENTS_SLUG}`]),
+        store
+      )
+    ).toBe("own");
+    expect(
+      await componentLibraryAdmission(
+        asking(["read-host_components"]),
+        store,
+        drawing(store)
+      )
+    ).toBeNull();
   });
 
-  it("gates on a CONFIGURED store literally, even when its name collides with the plugin's own", () => {
-    /*
-     * The scope's `collection` helper resolves a slug the PLUGIN declared
-     * through the host's rename. A configured store is not that: the read uses
-     * the slug literally, so the gate has to as well.
-     *
-     * The two disagree exactly when a host renames the contributed
-     * `components` collection and then points the store at a different one
-     * that happens to be called `components`. Resolved through the helper, the
-     * gate demands read on the RENAMED collection while the handler reads the
-     * configured one — so a caller holding `read-components` is refused, and
-     * one holding the renamed permission is admitted to a collection that
-     * permission says nothing about.
-     */
-    const routes =
-      pageBuilder({
-        componentReadiness: { collection: COMPONENTS_SLUG, field: "blocks" },
-      }).contributes?.routes ?? [];
-    const required = routes.find(
-      route => route.path === COMPONENT_LIBRARY_ROUTE_PATH
-    )?.requiredPermission;
-
-    const slug = (required as (scope: PermissionScope) => string)({
-      plugin: "@nextlyhq/plugin-page-builder",
-      collection: (declared, action) =>
-        `${action}-${declared === COMPONENTS_SLUG ? "host_components" : declared}`,
-      single: (declared, action) => `${action}-${declared}`,
-    });
-
-    expect(slug).toBe("read-components");
+  it("asks about the collection the plugin was told components live in", async () => {
+    const store = { collection: "site_components" };
+    expect(
+      await componentLibraryAdmission(
+        asking(["read-site_components"]),
+        store,
+        drawing(store)
+      )
+    ).toBe("own");
   });
 
-  it("gates on the collection the plugin was told components live in, when it was told one", () => {
-    // The readiness notice already follows `componentReadiness.collection`;
-    // the editor's read follows the same statement, so a host that keeps its
-    // definitions in a collection of its own says so once. A store the plugin
-    // does not own resolves to its own name, which is what the scope helper
-    // does for a slug the plugin never contributed.
-    const routes =
-      pageBuilder({
-        componentReadiness: { collection: "site_components", field: "blocks" },
-      }).contributes?.routes ?? [];
-    const required = routes.find(
-      route => route.path === COMPONENT_LIBRARY_ROUTE_PATH
-    )?.requiredPermission;
+  it("answers the published definitions to someone who may only read pages", async () => {
+    expect(
+      await componentLibraryAdmission(
+        asking([`read-${PAGES_SLUG}`]),
+        {},
+        drawing({})
+      )
+    ).toBe("published");
+  });
 
-    const slug = (required as (scope: PermissionScope) => string)({
-      plugin: "@nextlyhq/plugin-page-builder",
-      collection: (declared, action) =>
-        `${action}-${declared === COMPONENTS_SLUG ? "host_components" : declared}`,
-      single: (declared, action) => `${action}-${declared}`,
-    });
-    expect(slug).toBe("read-site_components");
+  it("refuses someone who may read neither the components nor anything the builder opens", async () => {
+    expect(
+      await componentLibraryAdmission(asking(["read-media"]), {}, drawing({}))
+    ).toBeNull();
   });
 });

@@ -1262,10 +1262,22 @@ is for with `singles`, as one on a collection's page names its `collections`:
 
 ```tsx
 import { useEffect } from "react";
-import { useWatch } from "react-hook-form";
+import { useWatch, type Control, type FieldValues } from "react-hook-form";
 import type { DocumentTabProps } from "@nextlyhq/plugin-sdk/admin";
 
-export function TitleCheckTab({ control, setBadge }: DocumentTabProps) {
+export function TitleCheckTab(props: DocumentTabProps) {
+  // A past version on screen has no form to read: there is nothing live to check.
+  if ("pastVersion" in props) return <p>Showing a past version.</p>;
+  return <LiveTitleCheck control={props.control} setBadge={props.setBadge} />;
+}
+
+function LiveTitleCheck({
+  control,
+  setBadge,
+}: {
+  control: Control<FieldValues>;
+  setBadge: DocumentTabProps["setBadge"];
+}) {
   // What the author has typed, saved or not.
   const title = useWatch({ control, name: "title" });
   const tooLong = typeof title === "string" && title.length > 60;

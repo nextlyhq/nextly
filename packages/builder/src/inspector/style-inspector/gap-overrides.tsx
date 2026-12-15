@@ -13,7 +13,10 @@ import * as React from "react";
 
 import { nodeElement } from "../../canvas/canvas-addressing";
 import { useCanvasFrame } from "../../canvas/canvas-frame-context";
-import { observeRenderedTree } from "../../canvas/rendered-tree";
+import {
+  observeCanvasResize,
+  observeRenderedTree,
+} from "../../canvas/rendered-tree";
 import { gapReadingOf } from "../../canvas/spacing-gap";
 import { ownMarginOverridesGap } from "../../glossary/words";
 import { layerLabel } from "../../panels/layers/layers";
@@ -60,8 +63,9 @@ function sameNames(a: readonly string[], b: readonly string[]): boolean {
 /**
  * {@link gapOverridesIn} for the edited block, kept current: read after each
  * change to the page, the device or the state, once more on the next frame,
- * as the canvas may draw a change a frame after the panel, and whenever the
- * canvas draws blocks inside the container (one that loads later). `asked`
+ * as the canvas may draw a change a frame after the panel, whenever the
+ * canvas draws blocks inside the container (one that loads later), and
+ * whenever the canvas is resized. `asked`
  * is false where the panel edits no block of the page.
  */
 function useGapOverrides(
@@ -85,6 +89,10 @@ function useGapOverrides(
     const container = nodeElement(root, nodeId);
     const stop =
       container === null ? undefined : observeRenderedTree(container, read);
+    // And on a resize of the canvas, whose width a media or container query
+    // can answer by turning the container to flex or grid, or changing a
+    // block's margin, with no element added or re-marked.
+    const stopSizes = observeCanvasResize(root, read);
     // Guarded: a DOM without frames (a test's) still reads on the changes.
     const view = root.ownerDocument.defaultView;
     const frame =
@@ -93,6 +101,7 @@ function useGapOverrides(
         : undefined;
     return () => {
       stop?.();
+      stopSizes();
       if (frame !== undefined) view?.cancelAnimationFrame(frame);
     };
   }, [asked, canvas, nodeId, editor.document, state, breakpoint]);

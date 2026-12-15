@@ -16,7 +16,7 @@
 import type { PluginPermission } from "../../../plugins/contributions";
 import { permissionSlug } from "../../../schemas/_zod/rbac";
 
-import { heldPermissionsOf, type EntityFields } from "./permission-holdings";
+import { heldPermissionsOf, type EntitySchemas } from "./permission-holdings";
 
 /** A listed permission, as far as this reads it. */
 interface ListedPermission {
@@ -35,8 +35,11 @@ type DeclaringPlugin = {
 export interface TurnsOnWithDeps {
   /** The plugins the site booted with; absent, nothing turns on with anything. */
   readonly plugins: readonly DeclaringPlugin[] | undefined;
-  /** Every collection and Single, with its fields as stored; read at most once. */
-  readonly entities: () => Promise<readonly EntityFields[]>;
+  /**
+   * Every collection and Single with its fields as stored, and the field
+   * groups they reference; read at most once.
+   */
+  readonly schemas: () => Promise<EntitySchemas>;
 }
 
 /**
@@ -48,11 +51,13 @@ export async function withTurnsOnWith<P extends ListedPermission>(
   permissions: readonly P[],
   deps: TurnsOnWithDeps
 ): Promise<Array<P & { turnsOnWith?: string[] }>> {
-  let entities: readonly EntityFields[] | undefined;
+  let schemas: EntitySchemas | undefined;
   // A registry that can't be read turns nothing on by field type: the list
   // is still answered, and the admin decides each switch by hand.
   const readOnce = async () =>
-    (entities ??= await deps.entities().catch(() => []));
+    (schemas ??= await deps
+      .schemas()
+      .catch(() => ({ entities: [], fieldGroups: new Map() })));
   const out: Array<P & { turnsOnWith?: string[] }> = [];
   for (const permission of permissions) {
     const holdings = declaredHoldings(permission, deps.plugins);

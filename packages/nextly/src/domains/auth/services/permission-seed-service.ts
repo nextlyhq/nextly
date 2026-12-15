@@ -35,6 +35,7 @@ import {
   heldPermissionsOf,
   type CreationGrantedPermission,
   type EntityFields,
+  type EntitySchemas,
   type HeldPermission,
 } from "./permission-holdings";
 import {
@@ -721,12 +722,13 @@ export class PermissionSeedService extends BaseService {
     perm: CreationGrantedPermission,
     sources: readonly HeldPermission[]
   ): Promise<{ id: string; created: boolean }> {
-    const existing = await (
-      this.db as RBACDatabaseInstance
-    ).query.permissions.findFirst({
-      where: { action: perm.action, resource: perm.resource },
-      columns: { id: true },
-    });
+    // Matched as every ensure matches a permission, without regard to case,
+    // so a declaration spelled differently from its row finds that row.
+    const existing = await this.permissionService.permissionIdIn(
+      this.db,
+      perm.action,
+      perm.resource
+    );
     const ensureExisting = () =>
       this.permissionService.ensurePermission(
         perm.action,
@@ -778,20 +780,17 @@ export class PermissionSeedService extends BaseService {
         await tx.insert(permissions).values(row);
         const granted = new Set<string>();
         for (const source of sources) {
-          const held = await tx
-            .select({ id: permissions.id })
-            .from(permissions)
-            .where(
-              and(
-                eq(permissions.action, source.action),
-                eq(permissions.resource, source.resource)
-              )
-            );
-          if (held.length === 0) continue;
+          // The same identity, read on the creating transaction.
+          const heldId = await this.permissionService.permissionIdIn(
+            tx,
+            source.action,
+            source.resource
+          );
+          if (heldId === null) continue;
           const holders = await tx
             .select({ roleId: rolePermissions.roleId })
             .from(rolePermissions)
-            .where(eq(rolePermissions.permissionId, String(held[0].id)));
+            .where(eq(rolePermissions.permissionId, heldId));
           for (const { roleId } of holders) {
             const role = String(roleId);
             if (granted.has(role)) continue;
@@ -1184,7 +1183,7 @@ export class PermissionSeedService extends BaseService {
           ? await this.ensureWithCreationGrants(
               { ...perm, meta },
               await heldPermissionsOf(perm.grantOnCreationToHoldersOf, () =>
-                this.entityFields()
+                this.entitySchemas()
               )
             )
           : await this.permissionService.ensurePermission(
@@ -1750,39 +1749,43 @@ export class PermissionSeedService extends BaseService {
     return owned;
   }
 
-  /** Every collection's and Single's slug with its stored fields. */
-  private async entityFields(): Promise<EntityFields[]> {
-    try {
-      const found: EntityFields[] = [];
-      if (this.tables?.dynamicCollections) {
-        const rows: Array<{ slug: unknown; fields: unknown }> = await this.db
-          .select({
-            slug: this.tables.dynamicCollections.slug,
-            fields: this.tables.dynamicCollections.fields,
-          })
-          .from(this.tables.dynamicCollections);
-        for (const row of rows) {
-          found.push({ slug: String(row.slug), fields: row.fields });
-        }
+  /**
+   * Every collection's and Single's slug with its stored fields, and the field
+   * groups their fields may reference, for a field-type holding. A read that
+   * fails throws, so the permission is not created this boot and the next one
+   * grants it whole, rather than creating it granted to nobody for good.
+   */
+  private async entitySchemas(): Promise<EntitySchemas> {
+    const entities: EntityFields[] = [];
+    for (const table of [
+      this.tables?.dynamicCollections,
+      this.tables?.dynamicSingles,
+    ]) {
+      if (!table) continue;
+      const rows: Array<{ slug: unknown; fields: unknown }> = await this.db
+        .select({ slug: table.slug, fields: table.fields })
+        .from(table);
+      for (const row of rows) {
+        entities.push({ slug: String(row.slug), fields: row.fields });
       }
-      if (this.tables?.dynamicSingles) {
-        const rows: Array<{ slug: unknown; fields: unknown }> = await this.db
-          .select({
-            slug: this.tables.dynamicSingles.slug,
-            fields: this.tables.dynamicSingles.fields,
-          })
-          .from(this.tables.dynamicSingles);
-        for (const row of rows) {
-          found.push({ slug: String(row.slug), fields: row.fields });
-        }
-      }
-      return found;
-    } catch {
-      this.logger.warn(
-        "Could not read the entity tables — a permission granted to holders of a field type's entities was granted to none."
-      );
-      return [];
     }
+    const fieldGroups = new Map<string, unknown>();
+    if (this.tables?.dynamicFieldGroups) {
+      const registryTable = await resolveRegistryTableName(this.adapter);
+      try {
+        const rows = await this.adapter.queryStatement<{
+          slug: string;
+          fields: unknown;
+        }>(
+          sql`SELECT ${sql.identifier("slug")}, ${sql.identifier("fields")} FROM ${sql.identifier(registryTable)}`
+        );
+        for (const row of rows) fieldGroups.set(String(row.slug), row.fields);
+      } catch (error) {
+        // A site with no field-group registry yet holds no field group.
+        if (!isMissingTable(error, this.dialect)) throw error;
+      }
+    }
+    return { entities, fieldGroups };
   }
 
   private async getAllCollectionSlugs(): Promise<string[]> {

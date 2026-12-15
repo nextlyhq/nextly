@@ -59,6 +59,9 @@ let lastStored: BlockDocument | undefined;
 /** Resets the host's form, as a save does to what the server stored. */
 let resetForm: ((next: FieldValues) => void) | undefined;
 
+/** Whether the shell was last drawn for a page that may only be looked at. */
+let shellReadOnly: boolean | undefined;
+
 /** Where the page's collection opens, and its list; null as outside one. */
 let opensIn: {
   opensIn: string;
@@ -93,36 +96,41 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => {
       topBarEnd,
       children,
       canvasStrip,
+      readOnly,
     }: {
       onExit?: () => void;
       exitLabel?: string;
       topBarEnd?: React.ReactNode;
       children?: React.ReactNode;
       canvasStrip?: React.ReactNode;
-    }): React.JSX.Element => (
-      // The providers the real shell gives what it draws: its shortcut
-      // manager and its tooltips.
-      <ShortcutProvider>
-        <TooltipProvider>
-          <div>
-            <header aria-label="Editor actions">
-              {/* Named by the host's words for it where it gives some, as
+      readOnly?: boolean;
+    }): React.JSX.Element => {
+      shellReadOnly = readOnly;
+      return (
+        // The providers the real shell gives what it draws: its shortcut
+        // manager and its tooltips.
+        <ShortcutProvider>
+          <TooltipProvider>
+            <div>
+              <header aria-label="Editor actions">
+                {/* Named by the host's words for it where it gives some, as
                   the real arrow is. */}
-              <button type="button" onClick={onExit}>
-                {exitLabel ?? "Leave editor"}
-              </button>
-              {/* The host's controls at the bar's end: the ⋯ menu. */}
-              {topBarEnd}
-            </header>
-            {/* The real shell's strip slot, above the canvas. */}
-            {canvasStrip === undefined ? null : (
-              <div data-testid="canvas-strip">{canvasStrip}</div>
-            )}
-            {children}
-          </div>
-        </TooltipProvider>
-      </ShortcutProvider>
-    ),
+                <button type="button" onClick={onExit}>
+                  {exitLabel ?? "Leave editor"}
+                </button>
+                {/* The host's controls at the bar's end: the ⋯ menu. */}
+                {topBarEnd}
+              </header>
+              {/* The real shell's strip slot, above the canvas. */}
+              {canvasStrip === undefined ? null : (
+                <div data-testid="canvas-strip">{canvasStrip}</div>
+              )}
+              {children}
+            </div>
+          </TooltipProvider>
+        </ShortcutProvider>
+      );
+    },
     BreakpointManager: nothing,
     BreakpointSwitcher: nothing,
     InspectorPanel: nothing,
@@ -213,6 +221,9 @@ vi.mock("../site-style-read", () => ({
 vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   // No second view of the page: the editor draws no Details.
   useDocumentDetails: () => null,
+  // No history offered here: the bar draws no History.
+  useDocumentViewHistory: () => null,
+  DocumentHistoryPanel: () => null,
   // The site's environment in the editor's bar: the admin's own, tested
   // beside it, and nothing here.
   EnvironmentBarMark: () => null,
@@ -426,6 +437,7 @@ function Host({
   field = CONTENT_FIELD,
   fieldPath,
   readOnly = false,
+  readOnlyBecause,
   stored = {
     body: pageSaying(BODY_TEXT),
     content: pageSaying(CONTENT_TEXT),
@@ -434,6 +446,7 @@ function Host({
   field?: DocumentViewProps["field"];
   fieldPath?: string;
   readOnly?: boolean;
+  readOnlyBecause?: DocumentViewProps["readOnlyBecause"];
   stored?: FieldValues;
 }): React.JSX.Element {
   const { control, reset } = useForm<FieldValues>({ defaultValues: stored });
@@ -445,6 +458,7 @@ function Host({
         field={field}
         {...(fieldPath === undefined ? {} : { fieldPath })}
         readOnly={readOnly}
+        {...(readOnlyBecause === undefined ? {} : { readOnlyBecause })}
         exit={exit}
       />
       <Values control={control} />
@@ -463,6 +477,7 @@ beforeEach(() => {
   values = undefined;
   lastStored = undefined;
   resetForm = undefined;
+  shellReadOnly = undefined;
   opensIn = null;
   exit.mockClear();
   vi.mocked(navigateTo).mockClear();
@@ -599,6 +614,72 @@ describe("a document that may not be edited", () => {
     ).not.toBeNull();
     expect(container.textContent).toContain(CONTENT_TEXT);
     expect(container.textContent).not.toContain(BODY_TEXT);
+  });
+});
+
+describe("a page the person may only look at", () => {
+  it("opens the editor itself, view-only, rather than the read-only page", () => {
+    const { container } = render(<Host readOnly readOnlyBecause="access" />);
+
+    // The same editor everyone else gets, seeded from the field, with the
+    // shell told to leave out its sides.
+    expect(editorChrome()).not.toBeNull();
+    expect(seeded).toEqual([pageSaying(CONTENT_TEXT)]);
+    expect(shellReadOnly).toBe(true);
+    expect(
+      container.querySelector('[data-slot="page-miniature-surface"]')
+    ).toBeNull();
+  });
+
+  it("writes nothing into the form on leaving, whatever the editor holds", () => {
+    // The control is "commits an edit into the named field on leaving",
+    // above: the same edit and leave, which writes there.
+    render(<Host readOnly readOnlyBecause="access" />);
+    act(() => edit?.(EDITED));
+    fireEvent.click(screen.getByRole("button", { name: "Leave editor" }));
+
+    expect(values?.content).toEqual(pageSaying(CONTENT_TEXT));
+    expect(exit).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens view-only from the work the editor held, once it lost the right to edit", () => {
+    // The editor's unsaved edit lands in the form as it unmounts; the
+    // view-only editor that replaces it reads the page after that, not
+    // before it.
+    const { rerender } = render(<Host />);
+    act(() => edit?.(EDITED));
+    rerender(<Host readOnly readOnlyBecause="access" />);
+
+    expect(seeded.at(-1)).toEqual(EDITED);
+    expect(shellReadOnly).toBe(true);
+  });
+
+  it("opens again on a newer page read into the form, as another author saved it", () => {
+    render(<Host readOnly readOnlyBecause="access" />);
+    expect(seeded).toEqual([pageSaying(CONTENT_TEXT)]);
+
+    // The same page read again, as a new object: nothing is drawn again.
+    act(() =>
+      resetForm?.({
+        body: pageSaying(BODY_TEXT),
+        content: pageSaying(CONTENT_TEXT),
+      })
+    );
+    expect(seeded).toHaveLength(1);
+
+    // Someone else's save, read in: the view-only editor opens on it.
+    act(() => resetForm?.({ body: pageSaying(BODY_TEXT), content: EDITED }));
+    expect(seeded.at(-1)).toEqual(EDITED);
+  });
+
+  it("draws the editor with its sides for someone who may edit", () => {
+    // CONTROL: no lasting reason, no View only.
+    render(<Host />);
+
+    // Not told to leave anything out: the prop is absent for an editor.
+    expect(shellReadOnly).toBeUndefined();
+    // The control's editor did draw, so the absence above is measured.
+    expect(editorChrome()).not.toBeNull();
   });
 });
 
