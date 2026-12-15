@@ -154,9 +154,9 @@ export interface BuilderShellProps {
    * A count travels with it for the reason `openPanelRequest` carries one: the
    * same device asked for twice is two requests, and a value that repeated
    * itself would look unchanged. The shell stores the choice with the author's
-   * other preferences and, when it is a different device from the one being
-   * edited, puts the zoom back to fitting, since a zoom chosen for one width
-   * rarely suits another.
+   * other preferences and leaves the zoom as it is: fitting fits the new
+   * width, and a chosen scale stays, so a switch never changes how the author
+   * is looking at the page.
    */
   editingBreakpointRequest?: {
     readonly breakpoint: string | null;

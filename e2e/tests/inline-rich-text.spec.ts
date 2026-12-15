@@ -272,14 +272,14 @@ test.describe("a passage edited on the canvas", () => {
     const size = await rendered.evaluate(
       element => getComputedStyle(element).fontSize
     );
-    // The baseline's own `2.25em` against an unstyled 16px ancestor, so 36px.
-    // Not merely "larger than a paragraph": that is satisfied by any styling at
-    // all, including a host's, and this has to be THIS library's value or the
-    // test is not exercising the change. The unit matters to the number — `em`
-    // multiplies whatever this heading inherits, which is what lets an author's
-    // page or block typography reach it, so a size set anywhere above the
-    // canvas would move this figure rather than break the mechanism.
-    expect(size).toBe("36px");
+    // A new site's own H1 size, which grows from 32px to 48px across the
+    // site's fluid range; this canvas is wider than the range, so 48px (the
+    // clamp's top, computed to within a rounding of it). Not merely "larger
+    // than a paragraph": that is satisfied by any styling at all, including a
+    // host's, and this has to be the site's heading value or the test is not
+    // exercising the change. A size set anywhere above the canvas would move
+    // this figure rather than break the mechanism.
+    expect(Number.parseFloat(size)).toBeCloseTo(48, 1);
 
     await enterPassage(page, 0.55);
 

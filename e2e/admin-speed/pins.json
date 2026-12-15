@@ -103,9 +103,9 @@
         "unanswered": [],
         "pictures": {
           "firstScreenRequests": 12,
-          "firstScreenBytes": 590315,
+          "firstScreenBytes": 252752,
           "requests": 25,
-          "bytes": 1150234,
+          "bytes": 485041,
           "reloadRequests": 1,
           "revisitRequests": 0
         }
@@ -122,9 +122,9 @@
         "unanswered": [],
         "pictures": {
           "firstScreenRequests": 12,
-          "firstScreenBytes": 584414,
+          "firstScreenBytes": 251886,
           "requests": 12,
-          "bytes": 584414
+          "bytes": 251886
         }
       },
       "mediaList": {
@@ -143,9 +143,9 @@
         "unanswered": [],
         "pictures": {
           "firstScreenRequests": 12,
-          "firstScreenBytes": 590315,
+          "firstScreenBytes": 37650,
           "requests": 25,
-          "bytes": 1150234,
+          "bytes": 75991,
           "reloadRequests": 1,
           "revisitRequests": 0
         }
@@ -255,9 +255,9 @@
         "unanswered": [],
         "pictures": {
           "firstScreenRequests": 12,
-          "firstScreenBytes": 590315,
+          "firstScreenBytes": 252752,
           "requests": 25,
-          "bytes": 1150234,
+          "bytes": 485041,
           "reloadRequests": 1,
           "revisitRequests": 0
         }
@@ -274,9 +274,9 @@
         "unanswered": [],
         "pictures": {
           "firstScreenRequests": 12,
-          "firstScreenBytes": 584414,
+          "firstScreenBytes": 251886,
           "requests": 12,
-          "bytes": 584414
+          "bytes": 251886
         }
       },
       "mediaList": {
@@ -295,9 +295,9 @@
         "unanswered": [],
         "pictures": {
           "firstScreenRequests": 12,
-          "firstScreenBytes": 590315,
+          "firstScreenBytes": 37650,
           "requests": 25,
-          "bytes": 1150234,
+          "bytes": 75991,
           "reloadRequests": 1,
           "revisitRequests": 0
         }
@@ -407,9 +407,9 @@
         "unanswered": [],
         "pictures": {
           "firstScreenRequests": 12,
-          "firstScreenBytes": 590315,
+          "firstScreenBytes": 252752,
           "requests": 25,
-          "bytes": 1150234,
+          "bytes": 485041,
           "reloadRequests": 1,
           "revisitRequests": 0
         }
@@ -426,9 +426,9 @@
         "unanswered": [],
         "pictures": {
           "firstScreenRequests": 12,
-          "firstScreenBytes": 584414,
+          "firstScreenBytes": 251886,
           "requests": 12,
-          "bytes": 584414
+          "bytes": 251886
         }
       },
       "mediaList": {
@@ -447,9 +447,9 @@
         "unanswered": [],
         "pictures": {
           "firstScreenRequests": 12,
-          "firstScreenBytes": 590315,
+          "firstScreenBytes": 37650,
           "requests": 25,
-          "bytes": 1150234,
+          "bytes": 75991,
           "reloadRequests": 1,
           "revisitRequests": 0
         }

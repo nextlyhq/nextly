@@ -409,6 +409,16 @@ export const FLUID_WORDS = {
   rangeRefused: "Starts growing at must be the smaller width, both in px.",
 } as const;
 
+/**
+ * A growing size switched to Fixed, before it applies: the one size it will
+ * keep, its large-screen end, said first and applied only when pressed.
+ */
+export const FIXED_KEEPS_WORDS = {
+  note: (size: string): string => `Fixed keeps ${size} on every screen.`,
+  keep: (size: string): string => `Keep ${size}`,
+  cancel: "Cancel",
+} as const;
+
 /** What a fluid size makes: "32px at 360px, growing to 48px at 1280px". */
 export function fluidSentence(
   small: number,
