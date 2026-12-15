@@ -295,6 +295,8 @@ for (const dialect of getConfiguredTestDialects()) {
           operations: () => Promise.resolve(list),
           actorFor: siteActorFor(t.adapter),
           siteState: commandDoorSiteReads,
+          // The site's own run record, as the live door is handed it.
+          runs: () => t.getService("dataRuns"),
         })
       );
       whoIs = async token => {

@@ -25,6 +25,14 @@ import {
   installDependencies,
   nextlyPackagesToInstall,
 } from "./installers/dependencies";
+import {
+  addFeatures,
+  FEATURE_PLUGINS,
+  FeatureAddError,
+  featureCommand,
+  languagesLine,
+  pluginFeatures,
+} from "./installers/features";
 import { recordLaunchingPackageManager } from "./installers/package-manager-field";
 import { DATABASES, connectionMismatch } from "./lib/choices";
 import {
@@ -547,6 +555,9 @@ export async function createNextly(
       packageManager:
         guidedResult.chosen.packageManager ?? options.packageManager,
       git: plan.git,
+      // What the creation step adds, and what it tells the person to add.
+      features: plan.start === "plugin" ? [] : plan.features,
+      languages: plan.start === "plugin" ? [] : plan.languages,
     };
     // A package manager chosen on the review is held to the folder's own.
     if (options.packageManager) {
@@ -1161,6 +1172,69 @@ export async function createNextly(
     }
   }
 
+  // --- Add the features ---
+
+  // Each ticked feature is added by the project's own `nextly plugins add`, so
+  // a project made with one matches a project that adds it later. That command
+  // applies the plugin's tables to the database the env files name, so it runs
+  // only where that database is known to work: SQLite, or a server address the
+  // person gave. Otherwise, and when nothing was installed, the commands are
+  // named in the next steps instead, never dropped.
+  const features =
+    projectType === "plugin" ? [] : pluginFeatures(options.features);
+  const featuresLeft: string[] = [];
+  let plugAndPlay = false;
+  if (features.length > 0) {
+    const databaseKnown =
+      databaseType === "sqlite" ||
+      (databaseUrl !== undefined && databaseUrl !== database.connectionUrl);
+    // Yarn's Plug'n'Play installs leave no node_modules folder, and
+    // `nextly plugins add` finds an installed plugin there.
+    plugAndPlay =
+      projectInfo.packageManager === "yarn" &&
+      (await fs.pathExists(path.join(cwd, ".pnp.cjs")));
+    if (skipInstall || joinsWorkspace || !databaseKnown || plugAndPlay) {
+      featuresLeft.push(
+        ...features.map(feature =>
+          featureCommand(feature, projectInfo.packageManager)
+        )
+      );
+    } else {
+      const s = p.spinner();
+      s.start(`Adding ${FEATURE_PLUGINS[features[0]].label}...`);
+      try {
+        await addFeatures(
+          cwd,
+          features,
+          projectInfo.packageManager,
+          ({ feature, label }) => {
+            s.stop(`Added ${label}`);
+            const next = features[features.indexOf(feature) + 1];
+            if (next) s.start(`Adding ${FEATURE_PLUGINS[next].label}...`);
+          }
+        );
+      } catch (error) {
+        if (!(error instanceof FeatureAddError)) throw error;
+        s.stop(`Failed to add ${FEATURE_PLUGINS[error.feature].label}`);
+        // The folder is kept: everything before this step is in it, and the
+        // command adds the feature again once its cause is fixed.
+        p.cancel(
+          scrubbed(
+            redactConnection(
+              `${error.message}\nThe project is in ${cwd}. To add it again, run there: ${error.command}`,
+              databaseUrl
+            ),
+            commandArguments
+          )
+        );
+        return stopInstall(1, {
+          step: "install_dependencies",
+          error_code: "install_failed",
+        });
+      }
+    }
+  }
+
   // --- Success output ---
 
   const pm = projectInfo.packageManager;
@@ -1227,6 +1301,24 @@ export async function createNextly(
       `  Visit ${pc.cyan("http://localhost:3000/admin/setup")} to create your admin account.`
     );
     lines.push("");
+
+    // The features chosen but not added above, with the command for each.
+    if (featuresLeft.length > 0) {
+      lines.push(
+        skipInstall || joinsWorkspace
+          ? "  Add the features you chose once the dependencies are installed:"
+          : plugAndPlay
+            ? `  Add the features you chose once Yarn installs into node_modules (${pc.bold("nodeLinker: node-modules")} in .yarnrc.yml, then ${pc.bold("yarn install")}); nextly plugins add can't read Plug'n'Play installs yet:`
+            : `  Add the features you chose once ${pc.bold("DATABASE_URL")} is set:`
+      );
+      for (const command of featuresLeft) lines.push(`  ${pc.bold(command)}`);
+      lines.push("");
+    }
+    const languages = languagesLine(options.languages);
+    if (languages) {
+      lines.push(`  ${languages}`);
+      lines.push("");
+    }
 
     // Storage note
     lines.push(
