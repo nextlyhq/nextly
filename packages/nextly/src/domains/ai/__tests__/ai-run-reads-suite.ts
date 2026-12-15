@@ -23,6 +23,7 @@ import { signAccessToken } from "../../../auth/jwt/sign";
 import {
   apiKeyScope,
   apiKeyScopeFrom,
+  scopeKeyId,
 } from "../../../auth/authenticated-scope";
 import { runWithCallerScope } from "../../../auth/caller-scope";
 import {
@@ -754,6 +755,7 @@ export function describeAIRunReads(dialect: TestDialect): void {
           return {
             id: String(made.meta.id),
             prefix: made.meta.keyPrefix,
+            raw: made.key,
             headers: { authorization: `Bearer ${made.key}` },
           };
         }
@@ -1203,6 +1205,60 @@ export function describeAIRunReads(dialect: TestDialect): void {
             const handBuilt = await directRun(narrower, key.id);
             expect(handBuilt.providerAsked).toBe(false);
             expectRefused(handBuilt.run, "key-mismatch", [key.id]);
+          });
+
+          /**
+           * The scope and id `nextly.access.checkApiKey` answers for a key, as
+           * a site's own route authenticates one.
+           */
+          async function checkedKey(raw: string) {
+            const checked = await t.nextly.access.checkApiKey({ rawKey: raw });
+            if (!checked.valid || checked.actor === undefined) {
+              throw new Error("checkApiKey did not accept the key");
+            }
+            return { actor: checked.actor, apiKeyId: checked.apiKeyId };
+          }
+
+          it("runs a checkApiKey scope named by the key id checkApiKey returns with it", async () => {
+            const key = await freshKey("checked, own id");
+            const checked = await checkedKey(key.raw);
+            expect(checked.apiKeyId).toBe(key.id);
+            expect(scopeKeyId(checked.actor)).toBe(key.id);
+            const { run, reads } = await directRun(
+              checked.actor,
+              checked.apiKeyId
+            );
+            expect(run.ok).toBe(true);
+            expect(reads.map(read => read.ok)).toEqual([true, true]);
+          });
+
+          it("refuses a checkApiKey scope named by another key's id, though it runs with its own", async () => {
+            const key = await freshKey("checked, named by another");
+            const alike = await freshKey("checked, the other key");
+            const checked = await checkedKey(key.raw);
+            // CONTROL: the scope runs with the id it came with.
+            const own = await directRun(checked.actor, checked.apiKeyId);
+            expect(own.run.ok).toBe(true);
+            const other = await directRun(checked.actor, alike.id);
+            expect(other.providerAsked).toBe(false);
+            expectRefused(other.run, "key-mismatch", [key.id, alike.id]);
+          });
+
+          it("refuses a checkApiKey scope's next read once its key is revoked mid-run", async () => {
+            const key = await freshKey("checked, revoked mid-run");
+            const checked = await checkedKey(key.raw);
+            const { run, reads } = await directRun(
+              checked.actor,
+              checked.apiKeyId,
+              () => revoke(key.id)
+            );
+            expect(run.ok).toBe(true);
+            expect(reads[0]?.ok).toBe(true);
+            expectRefused(
+              reads[1] ?? { ok: true, value: null },
+              "key-revoked",
+              [key.id, key.prefix]
+            );
           });
 
           it("runs a key's own scope named by its own id while a key alike stands, and refuses the next read once that key is revoked mid-run", async () => {
