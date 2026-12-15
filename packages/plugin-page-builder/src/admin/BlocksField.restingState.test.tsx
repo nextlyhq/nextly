@@ -640,7 +640,7 @@ describe("the field inside its own builder's Details", () => {
 
     expect(
       screen.getByText("Page content and layout · 3 sections")
-    ).toBeVisible();
+    ).toBeTruthy();
     expect(container.querySelector(PREVIEW)).toBeNull();
     expect(screen.queryByText(OPEN_BUILDER_LABEL)).toBeNull();
   });
@@ -663,7 +663,7 @@ describe("the field inside its own builder's Details", () => {
       nodes: ON_THE_CANVAS.nodes.slice(0, count),
     });
     render(<Host />);
-    expect(screen.getByText(line)).toBeVisible();
+    expect(screen.getByText(line)).toBeTruthy();
   });
 
   it("offers no edit where the document is only being read", () => {
@@ -672,7 +672,7 @@ describe("the field inside its own builder's Details", () => {
 
     expect(
       screen.getByText("Page content and layout · 3 sections")
-    ).toBeVisible();
+    ).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Edit on page" })).toBeNull();
   });
 

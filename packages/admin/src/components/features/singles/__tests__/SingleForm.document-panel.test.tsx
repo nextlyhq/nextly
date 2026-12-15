@@ -586,7 +586,8 @@ describe("a Single's document panel in a document view's Details", () => {
     );
 
     const inDetails = within(screen.getByTestId("details"));
-    expect(inDetails.getByLabelText("Title")).toHaveValue("Hello");
+    // The Single declares no title of its own, so its label is its title.
+    expect(inDetails.getByLabelText("Title")).toHaveValue("Landing Page");
     const panel = inDetails.getByRole("complementary", {
       name: "Document panel",
     });
