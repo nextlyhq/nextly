@@ -112,27 +112,36 @@ import type { DropdownMenuItemProps } from "../types/dropdown-menu";
 const MenuModalContext = React.createContext<boolean | undefined>(undefined);
 
 /**
- * Give the focus back to the button that opened the menu, at once.
+ * Give the focus back to the button that opened the menu, at once, and say
+ * whether it went there.
  *
  * Escape closes a menu and returns the focus to its menu button (WAI-ARIA
  * APG, menu button pattern). Radix does that from a timer run after the
  * menu is gone, and until it runs nothing holds the focus: a key pressed in
  * that gap reaches the page's body, and an editor that reads "nothing
- * focused" as "on the page" acts on it there. Moving it here, while the
- * Escape is handled, closes the gap; Radix then sees the focus already
- * moved out of the menu and does not move it again.
+ * focused" as "on the page" acts on it there. Moving it while the Escape is
+ * handled closes the gap.
  *
- * Only while the focus is still in the menu, so focus a caller's own Escape
- * handling moved elsewhere stays where it was put. The trigger is the one
- * the content is labelled by, which is how Radix ties the two together.
+ * The menu is the one the Escape was pressed in, found as Radix finds it
+ * (`data-radix-menu-content`), and only while the focus is still in it, so
+ * focus a caller's own Escape handling moved elsewhere stays where it was
+ * put. The trigger is the element the menu is labelled by AND that says it
+ * controls the menu, the two ways Radix ties them together; where a caller
+ * has relabelled the menu, or nothing matches, the focus is left to Radix.
  */
-function returnFocusToTrigger(content: HTMLElement | null): void {
-  if (content === null) return;
-  const owner = content.ownerDocument;
-  if (!content.contains(owner.activeElement)) return;
-  const triggerId = content.getAttribute("aria-labelledby");
-  if (triggerId === null) return;
-  owner.getElementById(triggerId)?.focus();
+function returnFocusToTrigger(event: KeyboardEvent): boolean {
+  const target = event.target;
+  if (target === null || !("closest" in target)) return false;
+  const menu = (target as Element).closest("[data-radix-menu-content]");
+  if (menu === null) return false;
+  const owner = menu.ownerDocument;
+  if (!menu.contains(owner.activeElement)) return false;
+  const triggerId = menu.getAttribute("aria-labelledby");
+  const trigger = triggerId === null ? null : owner.getElementById(triggerId);
+  if (trigger === null || menu.id === "") return false;
+  if (trigger.getAttribute("aria-controls") !== menu.id) return false;
+  trigger.focus();
+  return owner.activeElement === trigger;
 }
 
 /**
@@ -263,40 +272,37 @@ const DropdownMenuContent: React.ForwardRefExoticComponent<
       onEscapeKeyDown,
       onFocusOutside,
       onInteractOutside,
+      onCloseAutoFocus,
       ...props
     },
     ref
   ) => {
     const portalContainer = usePortalContainer();
     const modal = React.useContext(MenuModalContext);
-    const content = React.useRef<HTMLDivElement | null>(null);
-    const setContent = React.useCallback(
-      (node: HTMLDivElement | null) => {
-        content.current = node;
-        if (typeof ref === "function") ref(node);
-        else if (ref !== null) ref.current = node;
-      },
-      [ref]
-    );
     // The focus goes back to the trigger as the Escape is handled, not from
     // Radix's timer after the menu is gone (`returnFocusToTrigger`). Not where
     // the caller keeps the Escape (the menu stays open), nor where it chooses
     // the focus on close itself (`onCloseAutoFocus`), nor in a modal menu,
     // whose focus trap would pull the focus back in until the menu is gone;
     // Radix's own return serves those as before.
-    const ownsCloseFocus = props.onCloseAutoFocus !== undefined;
-    // Set while the focus is handed back: the move out of the menu is the
-    // Escape's own, not the author leaving the menu, so the caller's "outside"
-    // handlers do not hear it. Radix's own still do, and so it does not move
-    // the focus a second time once the menu is gone.
+    const ownsCloseFocus = onCloseAutoFocus !== undefined;
+    // Set while the focus is handed back. The move out of the menu is the
+    // Escape's own, not the author leaving it: the caller's "outside"
+    // handlers do not hear it, and it is kept from closing the menu a second
+    // time (a controlled menu would be told to close twice).
     const returning = React.useRef(false);
+    // Set once the focus has been handed back, until the menu's close focus
+    // is asked for: Radix's late return then stays put, so a focus the
+    // author has moved on since (the next key) is not pulled back.
+    const handedBack = React.useRef(false);
     const escape = React.useCallback(
       (event: KeyboardEvent) => {
+        handedBack.current = false;
         onEscapeKeyDown?.(event);
         if (event.defaultPrevented || modal !== false || ownsCloseFocus) return;
         returning.current = true;
         try {
-          returnFocusToTrigger(content.current);
+          handedBack.current = returnFocusToTrigger(event);
         } finally {
           returning.current = false;
         }
@@ -305,7 +311,8 @@ const DropdownMenuContent: React.ForwardRefExoticComponent<
     );
     const focusOutside = React.useCallback(
       (event: FocusOutsideEvent) => {
-        if (!returning.current) onFocusOutside?.(event);
+        if (returning.current) event.preventDefault();
+        else onFocusOutside?.(event);
       },
       [onFocusOutside]
     );
@@ -315,14 +322,19 @@ const DropdownMenuContent: React.ForwardRefExoticComponent<
       },
       [onInteractOutside]
     );
+    const closeAutoFocus = React.useCallback((event: Event) => {
+      if (handedBack.current) event.preventDefault();
+      handedBack.current = false;
+    }, []);
 
     return (
       <DropdownMenuPrimitive.Portal container={portalContainer}>
         <DropdownMenuPrimitive.Content
-          ref={setContent}
+          ref={ref}
           onEscapeKeyDown={escape}
           onFocusOutside={focusOutside}
           onInteractOutside={interactOutside}
+          onCloseAutoFocus={onCloseAutoFocus ?? closeAutoFocus}
           sideOffset={sideOffset}
           className={cn(
             "z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-[8rem] overflow-y-auto overflow-x-hidden rounded-lg  border border-border bg-popover p-1 text-popover-foreground shadow-md data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 origin-[--radix-dropdown-menu-content-transform-origin]",

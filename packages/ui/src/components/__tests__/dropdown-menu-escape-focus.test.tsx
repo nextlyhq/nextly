@@ -158,13 +158,94 @@ describe("DropdownMenu, closed with Escape", () => {
 
   it("leaves a modal menu's focus to Radix, which holds it in the menu until it closes", async () => {
     const { trigger, item } = openMenu({}, true);
+    const focused = vi.fn();
+    trigger.addEventListener("focus", focused);
     escape(item);
     // Not moved at once: the modal menu's focus trap would pull it back.
     expect(document.activeElement).not.toBe(trigger);
     await act(async () => {
       await new Promise(resolve => setTimeout(resolve, 0));
     });
-    // Radix's own return still brings it to the trigger.
+    // Radix's own return still brings it to the trigger, once: never sent
+    // there first and pulled back in by the trap.
     expect(document.activeElement).toBe(trigger);
+    expect(focused).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not pull the focus back when the next key moved it on before Radix's return ran", async () => {
+    const { item } = openMenu();
+    escape(item);
+    // Straight after the Escape, the author's next key takes the focus on.
+    const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
+    act(() => elsewhere.focus());
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it("tells a controlled menu's owner to close once per Escape", () => {
+    const changes: boolean[] = [];
+    function Controlled(): React.JSX.Element {
+      const [open, setOpen] = React.useState(false);
+      return (
+        <DropdownMenu
+          open={open}
+          onOpenChange={next => {
+            changes.push(next);
+            setOpen(next);
+          }}
+        >
+          <DropdownMenuTrigger>Actions</DropdownMenuTrigger>
+          <DropdownMenuContent>
+            <DropdownMenuItem>Duplicate</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      );
+    }
+    render(<Controlled />);
+    const trigger = screen.getByRole("button", { name: "Actions" });
+    act(() => trigger.focus());
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    const item = screen.getByRole("menuitem", { name: "Duplicate" });
+    act(() => item.focus());
+    escape(item);
+    expect(document.activeElement).toBe(trigger);
+    expect(changes).toEqual([true, false]);
+  });
+
+  it("still tells the caller of a real move outside after an Escape closed the menu before", () => {
+    const onFocusOutside = vi.fn();
+    const { trigger, item } = openMenu({ onFocusOutside });
+    escape(item);
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    act(() => screen.getByRole("menuitem", { name: "Duplicate" }).focus());
+    act(() => screen.getByRole("button", { name: "Elsewhere" }).focus());
+    expect(onFocusOutside).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the focus to Radix where the caller has relabelled the menu", () => {
+    render(
+      <div>
+        <button type="button" id="label-button">
+          Label button
+        </button>
+        <DropdownMenu>
+          <DropdownMenuTrigger>Actions</DropdownMenuTrigger>
+          <DropdownMenuContent aria-labelledby="label-button">
+            <DropdownMenuItem>Duplicate</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    );
+    const trigger = screen.getByRole("button", { name: "Actions" });
+    act(() => trigger.focus());
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    const item = screen.getByRole("menuitem", { name: "Duplicate" });
+    act(() => item.focus());
+    escape(item);
+    expect(document.activeElement).not.toBe(
+      screen.getByRole("button", { name: "Label button" })
+    );
   });
 });
