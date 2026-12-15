@@ -284,10 +284,10 @@ describe.each(getConfiguredTestDialects())(
     async function expectSaved(who: string, change: Change): Promise<void> {
       const id = await made(change.before);
       expect(await save(id, who, change.after), change.name).toBe("saved");
+      // Every block as written, its props, classes and styles included, in
+      // order: a write that answered "saved" but kept the old values fails.
       expect(JSON.parse(await stored(id)).content.nodes, change.name).toEqual(
-        (change.after.nodes as Row[]).map(node =>
-          expect.objectContaining({ id: node.id })
-        )
+        (change.after.nodes as Row[]).map(node => expect.objectContaining(node))
       );
     }
 
