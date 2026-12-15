@@ -7,7 +7,7 @@
  *
  * @module @nextlyhq/plugin-page-builder/admin/editor/canvas/editor-canvas-region
  */
-import type { RegionArea } from "@nextlyhq/blocks-engine";
+import { componentUsageIn, type RegionArea } from "@nextlyhq/blocks-engine";
 import { blockNameOf } from "@nextlyhq/builder";
 import {
   AccordionAddQuestion,
@@ -291,6 +291,12 @@ function canvasWaits(view: EditorView): boolean {
   );
 }
 
+/** Whether the page drawn places a component, or may: read to its end. */
+function placesComponents(view: EditorView): boolean {
+  const usage = componentUsageIn(view.reveal.document.nodes);
+  return usage.ids.length > 0 || !usage.complete;
+}
+
 /**
  * The canvas of a page that may only be looked at: drawn in its frame at
  * each screen size, with a click selecting a block and its marks, and no
@@ -302,10 +308,15 @@ function viewOnlyCanvasRegion(view: EditorView): React.JSX.Element {
   const { componentLibrary, visitorUnreadable, readMedia, editor } = view;
   return (
     <>
-      <ComponentsUnavailableNote
-        state={componentLibrary.state}
-        retry={componentLibrary.retry}
-      />
+      {/* Only where the page places a component: someone who may only look
+          at a page is often not let read the site's components, and on a
+          page with none the note would warn of nothing. */}
+      {placesComponents(view) ? (
+        <ComponentsUnavailableNote
+          state={componentLibrary.state}
+          retry={componentLibrary.retry}
+        />
+      ) : null}
       <SiteLayoutNote
         fallback={view.canvasFallback}
         onRetry={view.retryCanvas}

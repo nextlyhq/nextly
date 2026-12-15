@@ -50,8 +50,11 @@ const builderAt = (id: string) =>
   new RegExp(`/admin/collections/pages/${id}/builder\\?field=content`);
 
 const canvas = (page: Page) => page.getByRole("region", { name: "Canvas" });
-const bar = (page: Page) =>
-  page.getByRole("banner", { name: "Editor actions" });
+/**
+ * The editor's top bar, by its own name. A `<header>` inside the admin's
+ * main area is no banner landmark, so it is found as the element it is.
+ */
+const bar = (page: Page) => page.locator('header[aria-label="Editor actions"]');
 const viewOnly = (page: Page) => page.getByTestId("builder-view-only");
 
 // One reader for the whole file: signing in spends the auth budget.
@@ -100,6 +103,8 @@ test.describe("a page someone may only read", () => {
     await expect(canvas(page)).toBeVisible({ timeout: 60_000 });
     await expect(await block(page, HEADING)).toBeVisible({ timeout: 60_000 });
 
+    // The bar is there, so every absence below is measured against it.
+    await expect(bar(page)).toBeVisible();
     // The mark, with its reason.
     await expect(viewOnly(page)).toBeVisible();
     await expect(viewOnly(page)).toContainText("View only");
@@ -123,21 +128,37 @@ test.describe("a page someone may only read", () => {
     // Looking around still works: Preview, and selecting a block, which
     // draws no toolbar to edit it with.
     await expect(
-      bar(page).getByRole("button", { name: "Preview", exact: true })
+      bar(page)
+        .getByRole("button", { name: /^Preview/ })
+        .first()
+    ).toBeVisible();
+    // A page placing no component warns of no component it cannot read.
+    await expect(page.getByText(/components could not be loaded/)).toHaveCount(
+      0
+    );
+    // The bottom bar names only what works: no typing, no command search.
+    await expect(
+      page.getByText("Click a block to select it", { exact: true })
     ).toBeVisible();
     await clickBlock(page, HEADING);
     await expect(page.getByRole("toolbar", { name: /block/i })).toHaveCount(0);
   });
 
   test("reads the page's fields in Details, still View only", async () => {
-    await bar(page).getByRole("button", { name: "Details" }).click();
+    await bar(page)
+      .getByRole("group", { name: "View" })
+      .getByRole("button", { name: "Details" })
+      .click();
     await expect(page).toHaveURL(/[?&]view=details/);
     const title = page.getByRole("textbox", { name: "Title" }).first();
     await expect(title).toHaveValue(TITLE);
     await expect(title).not.toBeEditable();
     await expect(viewOnly(page)).toBeVisible();
 
-    await bar(page).getByRole("button", { name: "Page" }).click();
+    await bar(page)
+      .getByRole("group", { name: "View" })
+      .getByRole("button", { name: "Page" })
+      .click();
     await expect(canvas(page)).toBeVisible();
   });
 
@@ -172,13 +193,13 @@ test.describe("a page someone may only read", () => {
   test("is refused a write by the server, as before", async () => {
     const write = await reader.context.request.patch(
       `/admin/api/collections/pages/entries/${pageId}`,
-      { data: { title: `${TITLE} changed` } }
+      { data: { title: `${TITLE} changed`, _overwrite: true } }
     );
     expect(write.status()).toBe(403);
     // CONTROL: the same write as the editor lands.
     const control = await admin.patch(
       `/admin/api/collections/pages/entries/${pageId}`,
-      { data: { title: TITLE } }
+      { data: { title: TITLE, _overwrite: true } }
     );
     expect(control.ok(), await control.text()).toBe(true);
   });

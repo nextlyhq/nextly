@@ -57,7 +57,6 @@ import {
   isOrphanedSingle,
 } from "./declared-singles";
 import { SITE_STYLE_ROUTE_PATH } from "./library-contract";
-import type { ComponentStore } from "./library-route";
 import { builderBlocksFields } from "./nested-blocks-fields";
 import {
   registryRecords,
@@ -69,6 +68,12 @@ import {
   SITE_STYLE_SLUG,
   type SiteStyleReader,
 } from "./site-style-storage";
+
+/**
+ * Where the component definitions live, as far as these questions go: the
+ * store the plugin was told, or, absent, its own collection.
+ */
+type ComponentStoreName = { readonly collection?: string | undefined };
 
 /**
  * What the route reads of the plugin route context: the caller, the plugin's
@@ -250,7 +255,7 @@ export function siteLocales(config: LocalizedConfig): string[] {
  */
 export async function mayReadSiteStyle(
   ctx: SiteStyleRouteContext,
-  store: Pick<ComponentStore, "collection">
+  store: ComponentStoreName
 ): Promise<boolean> {
   const { caller } = ctx;
   // Nobody identified may not; the route is authenticated, so the dispatcher
@@ -272,7 +277,7 @@ export async function mayReadSiteStyle(
  */
 async function mayOnBuilderDocument(
   ctx: SiteStyleRouteContext,
-  store: Pick<ComponentStore, "collection">,
+  store: ComponentStoreName,
   action: "update" | "read"
 ): Promise<boolean> {
   const { caller } = ctx;
@@ -312,7 +317,7 @@ async function mayOnBuilderDocument(
  */
 export async function mayDrawSiteStyle(
   ctx: SiteStyleRouteContext,
-  store: Pick<ComponentStore, "collection">
+  store: ComponentStoreName
 ): Promise<boolean> {
   return (await siteStyleReadFor(ctx, store)) !== null;
 }
@@ -324,12 +329,27 @@ export async function mayDrawSiteStyle(
  * be published, to someone who may only read something the builder opens,
  * so the page editor can draw the page for them view-only; else not at all.
  */
+/**
+ * The one admission for what the page editor draws a page with, for someone
+ * who may only look at it: whether the caller may read some document the
+ * builder opens. Every read that answers such a caller asks this and nothing
+ * else, so the rule cannot drift between them: the site style
+ * (`siteStyleReadFor`), the site's CSS (`mayDrawSiteStyle`), the published
+ * component definitions and the published Layout regions.
+ */
+export function mayReadForBuilderDrawing(
+  ctx: SiteStyleRouteContext,
+  store: ComponentStoreName
+): Promise<boolean> {
+  return mayOnBuilderDocument(ctx, store, "read");
+}
+
 export async function siteStyleReadFor(
   ctx: SiteStyleRouteContext,
-  store: Pick<ComponentStore, "collection">
+  store: ComponentStoreName
 ): Promise<"full" | "drawing" | null> {
   if (await mayReadSiteStyle(ctx, store)) return "full";
-  return (await mayOnBuilderDocument(ctx, store, "read")) ? "drawing" : null;
+  return (await mayReadForBuilderDrawing(ctx, store)) ? "drawing" : null;
 }
 
 /**
@@ -340,7 +360,7 @@ export async function siteStyleReadFor(
 export async function readSiteStyleForEditor(
   ctx: SiteStyleRouteContext,
   nextly: SiteStyleReader,
-  store: Pick<ComponentStore, "collection">
+  store: ComponentStoreName
 ): Promise<EditorSiteStyle> {
   const answer = await siteStyleReadFor(ctx, store);
   if (answer === null) {
@@ -373,9 +393,7 @@ export async function readSiteStyleForEditor(
  * `requiredPermission`: one permission cannot say "Design's read, or the
  * right to edit something the builder opens", so the handler asks.
  */
-export function siteStyleRoute(
-  store: Pick<ComponentStore, "collection"> = {}
-): {
+export function siteStyleRoute(store: ComponentStoreName = {}): {
   method: "GET";
   checksAccess: true;
   path: string;

@@ -409,17 +409,21 @@ function useStoredFieldValue<TFieldValues extends FieldValues>(
  * has. Built here so the editor's body passes one finished element.
  */
 function editorBreadcrumb(
-  editor: React.ComponentProps<typeof SelectionBreadcrumb>["editor"],
-  componentTitle: React.ComponentProps<
-    typeof SelectionBreadcrumb
-  >["componentTitle"],
+  { editor, componentLibrary, readOnly }: EditorView,
   location: string | undefined
 ): React.JSX.Element {
+  const componentTitle = componentLibrary.titleOf;
   return (
     <SelectionBreadcrumb
       editor={editor}
       {...(location === undefined ? {} : { rootLabel: location })}
-      hints={{ editText: true, goUp: true, commandPalette: true }}
+      // Only the keys that work: a page that may only be looked at has no
+      // block keys, no typing into a block and no command search.
+      hints={whileEditing(
+        readOnly,
+        { editText: true, goUp: true, commandPalette: true },
+        {}
+      )}
       {...(componentTitle === undefined ? {} : { componentTitle })}
     />
   );
@@ -955,8 +959,7 @@ function EditorBody<TFieldValues extends FieldValues>({
             // editor binds all three: inline editing and the block keyboard
             // actions below, and the palette it mounts.
             breadcrumb={editorBreadcrumb(
-              editor,
-              componentLibrary.titleOf,
+              view,
               // On a set's screen the trail starts at the set, not a page.
               set === undefined ? place.location : SET_TRAIL_ROOT
             )}

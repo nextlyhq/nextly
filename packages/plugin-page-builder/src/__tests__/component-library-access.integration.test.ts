@@ -7,8 +7,10 @@
  * panel are all handed its rows. So a component this answer leaves out is
  * offered nowhere, and what is pinned here is the line between the two
  * callers: one holding the collection's read permission is listed the
- * site's components, and one without it is refused, so none reaches any of
- * the three.
+ * site's components, and one without it who may only read a page is given
+ * the PUBLISHED definitions alone, so the page they look at view-only draws
+ * as it does on the site: no draft, and no component never published. One
+ * who may read neither is refused, so none reaches any of the three.
  *
  * @module __tests__/component-library-access.integration.test
  */
@@ -58,6 +60,18 @@ interface Direct {
     data: Record<string, unknown>;
     overrideAccess?: boolean;
   }): Promise<{ item: { id: string | number } }>;
+  update(args: {
+    collection: string;
+    id: string;
+    data: Record<string, unknown>;
+    overrideAccess?: boolean;
+  }): Promise<unknown>;
+  findByID(args: {
+    collection: string;
+    id: string;
+    overrideAccess?: boolean;
+    status?: "all";
+  }): Promise<Record<string, unknown>>;
 }
 
 interface ApiKeys {
@@ -113,8 +127,12 @@ describe.each(getConfiguredTestDialects())(
     let t: TestNextly;
     /** Reads pages and components. */
     let reader = "";
-    /** Reads pages and not components. */
+    /** Reads pages and not components: someone who may only look at a page. */
     let outsider = "";
+    /** Reads nothing the builder opens, nor components. */
+    let stranger = "";
+    /** The published component given a working draft. */
+    let promoId = "";
 
     beforeAll(async () => {
       t = await createTestNextly({
@@ -165,12 +183,14 @@ describe.each(getConfiguredTestDialects())(
 
       reader = await keyHolding(["read-pages", `read-${COMPONENTS_SLUG}`]);
       outsider = await keyHolding(["read-pages"]);
+      // Holds a read of something the builder never opens: its usage index.
+      stranger = await keyHolding(["read-nx_pb_class_usage"]);
 
       for (const [title, slug] of [
         ["Promo card", "promo-card"],
         ["Call to action", "call-to-action"],
       ]) {
-        await direct.create({
+        const made = await direct.create({
           collection: COMPONENTS_SLUG,
           data: {
             title,
@@ -180,7 +200,27 @@ describe.each(getConfiguredTestDialects())(
           },
           overrideAccess: true,
         });
+        if (slug === "promo-card") promoId = String(made.item.id);
       }
+      // A working draft over the published promo card, as an author saves
+      // one: a save of the live document naming no status.
+      await direct.update({
+        collection: COMPONENTS_SLUG,
+        id: promoId,
+        data: { content: definition("Draft wording"), _overwrite: true },
+        overrideAccess: true,
+      });
+      // A component never published.
+      await direct.create({
+        collection: COMPONENTS_SLUG,
+        data: {
+          title: "Unpublished banner",
+          slug: "unpublished-banner",
+          status: "draft",
+          content: definition("Unpublished banner"),
+        },
+        overrideAccess: true,
+      });
     }, 180_000);
 
     afterAll(async () => {
@@ -192,19 +232,61 @@ describe.each(getConfiguredTestDialects())(
       expect(response.status, await response.clone().text()).toBe(200);
       const body = (await response.json()) as ComponentLibraryResponse;
 
+      // Every state they may read: the never-published one too, as before.
+      expect(body.items.map(item => item.title)).toEqual(
+        expect.arrayContaining(["Call to action", "Promo card"])
+      );
+    });
+
+    it("gives someone who may only read pages the published definitions, to draw the page", async () => {
+      const response = await ask(outsider);
+      expect(response.status, await response.clone().text()).toBe(200);
+      const body = (await response.json()) as ComponentLibraryResponse;
+
+      // What a placed component on their page draws from.
       expect(body.items.map(item => item.title).sort()).toEqual([
         "Call to action",
         "Promo card",
       ]);
+      const text = JSON.stringify(body);
+      // The published wording, not the working draft over it, and no
+      // component never published.
+      expect(text).toContain("Promo card");
+      expect(text).not.toContain("Draft wording");
+      expect(text).not.toContain("Unpublished banner");
     });
 
-    it("lists none to an author who may not read components at all", async () => {
-      const response = await ask(outsider);
+    it("refuses someone who may read nothing the builder opens", async () => {
+      const response = await ask(stranger);
 
       expect(response.status).toBe(403);
       const text = await response.text();
       expect(text).not.toContain("Promo card");
       expect(text).not.toContain("Call to action");
+    });
+
+    it("still refuses a write to a component by someone who may only read pages", async () => {
+      const handlers = createDynamicHandlers();
+      const segments = ["collections", COMPONENTS_SLUG, "entries", promoId];
+      const response = await handlers.PATCH(
+        new Request(`http://localhost/api/${segments.join("/")}`, {
+          method: "PATCH",
+          headers: {
+            authorization: `Bearer ${outsider}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ title: "Changed", _overwrite: true }),
+        }),
+        { params: Promise.resolve({ params: segments }) }
+      );
+      expect(response.ok, await response.clone().text()).toBe(false);
+      const stored = await (t.nextly as unknown as Direct).findByID({
+        collection: COMPONENTS_SLUG,
+        id: promoId,
+        overrideAccess: true,
+        status: "all",
+      });
+      expect(stored.title).toBe("Promo card");
     });
   }
 );

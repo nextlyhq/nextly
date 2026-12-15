@@ -66,7 +66,9 @@
   color: var(--nx-builder-text-muted);
 }
 
-.nx-pb-top-bar__kind {
+/* A small, quiet word beside the title: the set's kind, and "View only". */
+.nx-pb-top-bar__kind,
+.nx-pb-view-only {
   flex-shrink: 0;
   font-size: var(--text-xs);
   line-height: var(--text-xs--line-height);
@@ -89,17 +91,13 @@
  */
 .nx-pb-view-only {
   display: inline-flex;
-  flex-shrink: 0;
   align-items: center;
   gap: 0.25rem;
   min-height: 1.5rem;
   padding-inline: 0.5rem;
   border: 1px solid var(--nx-builder-border, var(--nx-border));
   border-radius: 9999px;
-  font-size: var(--text-xs);
-  line-height: var(--text-xs--line-height);
   font-weight: 500;
-  color: var(--nx-builder-text-muted, var(--nx-muted-foreground));
   cursor: default;
 }
 
