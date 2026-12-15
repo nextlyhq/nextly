@@ -27,6 +27,7 @@ import {
 } from "../../__tests__/helpers/run-nextly";
 
 import {
+  onlyFixtureRegistry,
   serveFixtureRegistry,
   type ServedRegistry,
 } from "./fixtures/plugins/registry";
@@ -102,10 +103,8 @@ describe("nextly add --dry-run", () => {
       );
       const env = {
         PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
-        npm_config_registry: registry.address,
-        // A home of its own, so this machine's ~/.npmrc settings stay out.
-        HOME: root,
-        USERPROFILE: root,
+        // The fixture registry and none of this machine's npm settings.
+        ...onlyFixtureRegistry(root, registry.address),
         DB_DIALECT: "sqlite",
       };
       const before = folderSnapshot(cwd);

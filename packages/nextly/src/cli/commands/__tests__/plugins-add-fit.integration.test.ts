@@ -37,6 +37,7 @@ import {
 import { PLUGIN_ADD_PLAN_SCHEMA } from "../plugins-add/plan";
 
 import {
+  onlyFixtureRegistry,
   serveFixtureRegistry,
   type ServedRegistry,
 } from "./fixtures/plugins/registry";
@@ -106,7 +107,11 @@ afterAll(async () => {
 });
 
 /** A project with a config, a build, a lockfile and `node_modules`, and a recording package manager. */
-function project(): { cwd: string; ran: string; env: Record<string, string> } {
+function project(): {
+  cwd: string;
+  ran: string;
+  env: Record<string, string | undefined>;
+} {
   const root = mkdtempSync(join(tmpdir(), "nextly-add-fit-"));
   made.push(root);
   const cwd = join(root, "project");
@@ -151,11 +156,8 @@ function project(): { cwd: string; ran: string; env: Record<string, string> } {
     ran,
     env: {
       PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
-      // A home of its own, so the registry settings of this machine's
-      // ~/.npmrc (a scope's own registry) don't reach past the fixture's.
-      HOME: root,
-      USERPROFILE: root,
-      npm_config_registry: registry.address,
+      // The fixture registry and none of this machine's npm settings.
+      ...onlyFixtureRegistry(root, registry.address),
       ...DATABASES.sqlite,
     },
   };

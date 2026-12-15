@@ -13,6 +13,7 @@
  */
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { join } from "node:path";
 
 import {
   registryPackageOf,
@@ -270,5 +271,33 @@ export async function serveFixtureRegistry(
       new Promise<void>((done, failed) =>
         server.close(error => (error ? failed(error) : done()))
       ),
+  };
+}
+
+/**
+ * The environment a run started from a test reads its registry settings
+ * from: the registry at `address` and nothing of this machine's. Every
+ * `npm_config_*` the test process inherited (a package manager running it
+ * sets its own, `userconfig` and scoped registries among them) is taken out,
+ * and the person's settings file and home point into `root`, where there is
+ * none.
+ */
+export function onlyFixtureRegistry(
+  root: string,
+  address: string
+): Record<string, string | undefined> {
+  const inherited = Object.fromEntries(
+    Object.keys(process.env)
+      .filter(name => /^npm_config_/i.test(name))
+      .map(name => [name, undefined])
+  );
+  const none = join(root, "no-npmrc");
+  return {
+    ...inherited,
+    npm_config_registry: address,
+    npm_config_userconfig: none,
+    NPM_CONFIG_USERCONFIG: none,
+    HOME: root,
+    USERPROFILE: root,
   };
 }
