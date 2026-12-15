@@ -50,12 +50,12 @@ A row's **⋯** menu holds **Rename**, **Duplicate**, **Move to group…**, **Ad
 dark value** (or **Remove dark value**) and **Remove**. A built-in colour has no
 **Remove**: its **Reset to built-in** puts back a value you changed.
 
-**+ Add color**, at the end of each open group, adds a colour to that group and
-opens it. **+ Add color** and **+ New group** also stay pinned at the foot of
-the tab. That **+ Add color** opens an editor beside the panel: the name, the
-group (any group, folded or not), the light value, a dark one under **Different
-color in dark mode**, and the contrast. Nothing is added until its **Add
-color**. **+ New group** adds a group at the end of the tab. A group's **⋯**
+**+ Add color**, at the end of each open group, adds a colour to that group.
+**+ Add color** and **+ New group** also stay pinned at the foot of the tab.
+Each opens a form beside the panel first: a colour's name and its colour, with
+its contrast, or a group's name. Nothing is added until the form's own **Add
+color** or **Add group** (see [Adding a variable](#adding-a-variable)). A new
+group joins the end of the tab. A group's **⋯**
 menu holds **Rename group** and **Remove group**. Groups and their order are
 only how the colours are shown: moving a colour never changes its code name or
 the CSS it writes.
@@ -113,6 +113,24 @@ site has one content width, so there is nothing to add beside it.
 **Other values** ends the tab, for a variable that fits no other group. **+ Add
 value** offers a **Size**, a **Number**, a **Duration** or a **Custom value**.
 The group is listed once it holds something.
+
+### Adding a variable
+
+Every **+ Add** in the Design panel opens a form beside the panel, with the
+fields for what it makes: a type size's **Size** and **Line height**, a shadow's
+layers, the font to pick. Nothing is made until you press the form's **Add**
+button, or **Enter** in one of its fields. **Cancel**, **Escape** or a click
+outside the form leave the list as it was.
+
+- A size keeps the unit you type or paste, such as `45rem`. A bare number takes
+  the unit shown beside it.
+- Leave **Name** empty and the variable is named by its value, such as "Radius
+  12 px" or "Color #1D2B6B". A font goes by its own name, so its form has no
+  **Name**.
+- **Add another** adds it and keeps the form open, empty, for the next one.
+
+The CSS name is made once, as you add it. Renaming a variable later changes
+only its label, so the pages that use it keep working.
 
 How the spacing variables space out a page is in
 [Spacing](/docs/page-builder/editor#spacing).
