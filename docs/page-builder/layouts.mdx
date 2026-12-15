@@ -134,10 +134,12 @@ while pages are being carried over. Once every page is carried over, the sets ar
   key answer "not found", and every write to it is refused the same way; server code reading it
   with no user finds no entries;
 - a page's `layout` field and `noHeaderFooter` switch are no longer written, and a read made for
-  a person or an API key leaves them out. A write that still sends the switch keeps its
-  meaning: None for each part neither the write nor the page chose itself. A version of a page
-  restored from before the carry-over keeps its own part choices, and a part it left to its set
-  follows the site default.
+  a person or an API key leaves them out. A write that still sends them keeps its meaning,
+  for each part neither the write nor the page chose itself: the switch gives None, and a set
+  that still exists gives the part it draws, by the rule above. This holds from the carry-over's
+  first pass, so a page put on a set while pages are being carried over loses nothing. A version
+  of a page restored from before the carry-over keeps its own part choices, and a part it left
+  to a set that is gone follows the site default.
 
 The collection and the two page fields stay declared as storage in this release, so no migration
 drops them while a site might still need them; a later release removes them.

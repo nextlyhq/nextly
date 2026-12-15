@@ -41,7 +41,7 @@ It needs no migration and no command. If the carry-over stops part way, the sets
 From its first pass the set routes (`/layouts/:id/make-default`, `/layouts/:id/remove`, and the routes behind the builder's set view) answer "not found". Once it has finished, the sets are no longer offered:
 
 - The `layouts` collection's entries are removed. Its admin screens, its REST entries routes and a Direct API call made for a person or an API key answer "not found", and every write to it is refused; `/transfer/layouts/:id/export` finds no set.
-- A page's `layout` field and `noHeaderFooter` switch are no longer written, and a person's or API key's read leaves them out. A write that still sends the switch gets None for each part neither it nor the page chose itself.
+- A page's `layout` field and `noHeaderFooter` switch are no longer written, and a person's or API key's read leaves them out. A write that still sends them keeps its meaning for each part neither it nor the page chose itself: the switch gives None, and a set that still exists gives the part it draws. This holds from the carry-over's first pass.
 - The collection and the two fields stay declared as storage in this release, so no migration drops them; a later release removes them.
 
 Publishing a page whose own header or footer isn't published now tells you what shows meanwhile.
