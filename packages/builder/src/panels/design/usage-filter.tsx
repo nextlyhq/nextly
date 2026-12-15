@@ -77,9 +77,14 @@ export function FilterCount({
   count: number | undefined;
 }): React.JSX.Element | null {
   if (count === undefined) return null;
-  // The space is read, so the choice is heard as "Unused 2"; the gap drawn
-  // between them is the sheet's.
-  return <span className="nx-usage-filter__count">{` ${String(count)}`}</span>;
+  // The space stands outside the number, so a choice's name keeps it and is
+  // heard as "Unused 2".
+  return (
+    <>
+      {" "}
+      <span className="nx-usage-filter__count">{count}</span>
+    </>
+  );
 }
 
 /** Which way an arrow key moves through the choices, or none. */

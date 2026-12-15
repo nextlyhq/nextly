@@ -46,9 +46,8 @@
   outline-offset: 1px;
 }
 
-/* How many rows a choice lists. Its leading space is kept as the gap. */
+/* How many rows a choice lists. */
 .nx-usage-filter__count {
-  white-space: pre;
   font-variant-numeric: tabular-nums;
 }
 

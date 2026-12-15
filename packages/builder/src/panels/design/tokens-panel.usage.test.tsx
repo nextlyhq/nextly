@@ -3,8 +3,7 @@
 /**
  * The Variables view with the host's usage reads: the count at the end of
  * each row, the status beside Remove, and Remove refusing in place while a
- * variable is used or not counted yet, with the places using it and Count
- * now.
+ * variable is used or not counted yet, with the places using it.
  *
  * `variable-usage.test` asserts the words; this drives them as an author
  * meets them.
@@ -261,7 +260,11 @@ describe("how widely each row's variable is used", () => {
     );
     expect(row(/^Text.*\. Not used$/)).toBeDefined();
     expect(row(/^Body.*\. Used in 1 place$/)).toBeDefined();
-    expect(row(/Some pages aren't counted yet\.$/)).toBeDefined();
+    expect(
+      row(
+        /^Space 4.*\. Used in at least 2 places\. Still checking the other pages\.$/
+      )
+    ).toBeDefined();
   });
 
   it("asks for each row's variable, and for a type size its line height too", async () => {
