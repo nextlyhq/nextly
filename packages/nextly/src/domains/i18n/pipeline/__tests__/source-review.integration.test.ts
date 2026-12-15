@@ -996,7 +996,13 @@ describe.each(getConfiguredTestDialects())(
         saves = 0;
         vi.spyOn(handler(), "getEntry").mockImplementation(async params => {
           const answer = await getEntry(params);
-          if (params.locale === "en" && saves < times) {
+          // Only the review's own reads of the source: the site's read of every language once a
+          // save has committed (who to tell that a translation is behind) is not one of them.
+          if (
+            params.locale === "en" &&
+            params.translations !== "all" &&
+            saves < times
+          ) {
             saves += 1;
             saved += 1;
             await save(post, "en", { title: `Hello ${saved}` });
