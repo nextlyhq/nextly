@@ -226,9 +226,7 @@ test.describe("block styles in the Styles tab", () => {
     await openEditorWith(page, [button("bs-plain", "Plain")], "bs-plain");
     await openStyles(page);
     await expect(
-      blockStyles(page).getByText(
-        "Saved styles for one kind of block. ★ marks the default, the style a block has until you pick another."
-      )
+      blockStyles(page).getByText("Saved styles for each kind of block.")
     ).toBeVisible();
     const shared = page.getByRole("region", { name: "Shared styles" });
     await expect(

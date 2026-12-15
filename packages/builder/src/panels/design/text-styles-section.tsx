@@ -46,6 +46,10 @@ import * as React from "react";
 import { useCanvasInputs } from "../../canvas/canvas-inputs";
 import { DESIGN_ADD_WORDS, EDITOR_WORDS } from "../../glossary/editor-words";
 import {
+  PANEL_EMPTY_WORDS,
+  PANEL_HELP_WORDS,
+} from "../../glossary/panel-help-words";
+import {
   styleWearers,
   useQueuedStyles,
   type SharedStylesHost,
@@ -59,6 +63,7 @@ import {
   type SharedStyleRow,
 } from "../../styles/shared-style-library";
 import { blockNameOf } from "../layers/layers";
+import { PanelEmpty, PanelInfo } from "../panel-help";
 
 import { AddPopover } from "./add-popover";
 import { BlockStyleNameField, RowMenuFrame } from "./block-style-row-menu";
@@ -228,6 +233,8 @@ export function TextStylesSection(
           fold={fold}
           summary={stylesSummary(options.length)}
         />
+        {/* What a text style is, one click away. */}
+        <PanelInfo help={PANEL_HELP_WORDS.textStyles} />
       </div>
       {fold?.folded === true ? null : (
         <TextStylesBody
@@ -277,11 +284,12 @@ function TextStylesBody({
           );
         })}
       </ul>
+      {/* None yet: its "+ Add text style", right under it, makes the first. */}
       {options.length === 0 ? (
-        <p className="nx-inspector__note">
-          No text styles yet. A text style is a whole look for text, which any
-          block can use from its Style tab.
-        </p>
+        <PanelEmpty
+          kind="text-styles"
+          title={PANEL_EMPTY_WORDS.textStyles.title}
+        />
       ) : null}
       {writable ? <AddRow panel={props} /> : null}
     </>
