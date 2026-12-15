@@ -6,8 +6,7 @@
  * answer for every page: "Some pages haven't been counted yet, so no variable
  * can be removed." The index covers the pages that existed before it only once
  * its backfill has walked them, and the backfill runs from a scheduler's jobs
- * pass or from the count route (Design's "Count now"). The suite's server has
- * no scheduler, so a fresh database is not counted until something asks, and a
+ * pass or from the count route. The suite's server has no scheduler, so a fresh database is not counted until something asks, and a
  * spec that removes a variable without asking first passes only after another
  * spec has counted: it failed when run alone, and on its first attempt in a
  * full run.
