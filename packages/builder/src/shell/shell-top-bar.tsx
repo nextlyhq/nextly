@@ -86,6 +86,15 @@ type TopBarProps = Pick<
   onInspector: () => void;
 };
 
+/**
+ * Whether the host's second view shows in place of the canvas: the canvas's
+ * tools (the centre column with the zoom, and the side-panel toggles) are
+ * hidden then, kept mounted, and nothing else in the bar moves. Provided by
+ * the shell's regions, read by the two parts it hides.
+ */
+export const CanvasToolsHiddenContext: React.Context<boolean> =
+  React.createContext(false);
+
 /** The bar itself, memoised, so it draws again only for a prop that changed. */
 const KeptTopBar = React.memo(function TopBar({
   headerRef,
@@ -172,7 +181,7 @@ const KeptTopBar = React.memo(function TopBar({
         ) : null}
         {topBar}
       </div>
-      <div data-topbar="centre" className="flex items-center gap-2">
+      <CentreColumn>
         {topBarCenter}
         {/*
           Rendered by the shell, not handed to the host as a slot, because the
@@ -192,7 +201,7 @@ const KeptTopBar = React.memo(function TopBar({
           appliedScale={appliedScale}
           onChange={onZoomPick}
         />
-      </div>
+      </CentreColumn>
       <div
         data-topbar="end"
         className="flex min-w-0 items-center justify-end gap-2"
@@ -211,6 +220,30 @@ const KeptTopBar = React.memo(function TopBar({
     </header>
   );
 });
+
+/**
+ * The bar's centre: the devices and the zoom. While the host's second view
+ * shows, invisible and inert rather than removed: its column keeps its place
+ * in the bar's grid, so the end column stays at the bar's end and nothing in
+ * the bar moves.
+ */
+function CentreColumn({
+  children,
+}: {
+  children: React.ReactNode;
+}): React.JSX.Element {
+  const hidden = React.useContext(CanvasToolsHiddenContext);
+  return (
+    <div
+      data-topbar="centre"
+      inert={hidden}
+      aria-hidden={hidden || undefined}
+      className={cn("flex items-center gap-2", hidden && "invisible")}
+    >
+      {children}
+    </div>
+  );
+}
 
 /**
  * The host's controls at the bar's end, after a thin rule. `null` and
@@ -300,8 +333,19 @@ function SidePanelToggles({
   onLeft: (() => void) | undefined;
   onInspector: () => void;
 }): React.JSX.Element {
+  // Stepped aside with the canvas while the host's second view shows:
+  // invisible and inert, keeping their width, so nothing else in the bar
+  // moves, the title's room included.
+  const hidden = React.useContext(CanvasToolsHiddenContext);
   return (
-    <div className="flex shrink-0 items-center gap-0.5">
+    <div
+      inert={hidden}
+      aria-hidden={hidden || undefined}
+      className={cn(
+        "flex shrink-0 items-center gap-0.5",
+        hidden && "invisible"
+      )}
+    >
       {onLeft === undefined ? null : (
         <PanelToggleButton
           label="Left panel"

@@ -122,6 +122,7 @@ import {
 } from "./inspector/media-summary-reader";
 import type { OpenAt } from "./mount/builder-address";
 import { insertCountsStoreFor } from "./mount/editor-preference-stores";
+import { usePageDetailsView } from "./mount/page-details";
 import { useReadBack } from "./mount/read-back";
 import { documentFrom } from "./mount/stored-document";
 import { useEditorMount, type EditorMount } from "./mount/use-editor-mount";
@@ -140,10 +141,7 @@ import {
   usePageFacts,
 } from "./page-settings/editor-settings";
 import { useSettingsPlace } from "./page-settings/settings-place";
-import {
-  SettingsTabRequestContext,
-  useSettingsTabRequestState,
-} from "./page-settings/settings-tab-request";
+import { SettingsTabRequestContext } from "./page-settings/settings-tab-request";
 import {
   EditorInsertPicker,
   editorPanelRenderer,
@@ -777,8 +775,9 @@ function EditorBody<TFieldValues extends FieldValues>({
     deviceRequest,
     setChosenDevice,
   } = view;
-  // Page settings opened at a plugin check's tab, and heard closing.
-  const settingsTabs = useSettingsTabRequestState(view.pages.openSettings);
+  // Page settings' doors: a page's Details, and Settings opened at a tab.
+  const views = usePageDetailsView(mount, set, settingsPlace, view);
+  const { settingsTabs } = views;
   // The site's Settings, asked for on a tab, where the editor draws them: a
   // set's own screen draws none (below).
   const siteAsk = set === undefined ? settingsTabs.askSite : undefined;
@@ -834,6 +833,7 @@ function EditorBody<TFieldValues extends FieldValues>({
     control: control as unknown as Control<FieldValues>,
     // At the bottom of Page settings, as in the ⋯ menu.
     openAsForm: shellExit(componentView, openAsForm),
+    details: views.details,
   });
 
   return (
@@ -866,6 +866,7 @@ function EditorBody<TFieldValues extends FieldValues>({
             editingBreakpointRequest={deviceRequest}
             onEditingBreakpointChange={setChosenDevice}
             appliedScale={appliedScale}
+            {...views.shell}
             // Whether the page is live, which the admin's own chrome would have
             // shown had this editor not asked for it to be hidden. `undoDepth` is
             // the editor's OWN dirty signal: the form's is false for as long as the
@@ -944,6 +945,7 @@ function EditorBody<TFieldValues extends FieldValues>({
         */}
             <BlockKeyboardActions
               editor={editor}
+              enabled={views.canvasKeys}
               // Esc with no block selected clears a selected header or footer,
               // or else leaves a look edited on its own.
               // Esc with nothing selected, and a selected header or footer's

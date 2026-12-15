@@ -152,3 +152,6 @@
 @import "./first-add.css";
 
 @import "./region-editing.css";
+
+/* Every panel's ⓘ, its one line of help, and its empty state. */
+@import "./panel-help.css";

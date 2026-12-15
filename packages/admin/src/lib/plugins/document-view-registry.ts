@@ -49,11 +49,23 @@ export type RegisteredDocumentView = NonNullable<
 export type DocumentKind = "collection" | "single";
 
 /**
+ * The query key a document view's address names its second view by: the
+ * document's own form body, which the view shows in place of its own surface
+ * while the key reads {@link DOCUMENT_DETAILS_VIEW}. Kept in the address so
+ * Back, a reload and a shared link open the same one.
+ */
+export const DOCUMENT_VIEW_PARAM = "view";
+
+/** The value of {@link DOCUMENT_VIEW_PARAM} that shows the form body. */
+export const DOCUMENT_DETAILS_VIEW = "details";
+
+/**
  * The query keys a document view's address uses to name a part of the
- * document: `field`, which of its fields the view edits, and `section`, the
- * part of that field it opens at. The form does not read them, so moving
- * between the document's edit address and its views with or without them stays
- * on the same document, and leaving a view drops them.
+ * document: `field`, which of its fields the view edits, `section`, the part
+ * of that field it opens at, and `view`, whether the form body shows in its
+ * place. The form does not read them, so moving between the document's edit
+ * address and its views with or without them stays on the same document, and
+ * leaving a view drops them.
  *
  * One list for both of those readers. Kept apart, the leave guard came to
  * accept a key the way back still carried, or the reverse.
@@ -61,6 +73,7 @@ export type DocumentKind = "collection" | "single";
 export const DOCUMENT_VIEW_ADDRESS_PARAMS: readonly string[] = [
   "field",
   "section",
+  DOCUMENT_VIEW_PARAM,
 ];
 
 const registry = new Map<string, RegisteredDocumentView>();

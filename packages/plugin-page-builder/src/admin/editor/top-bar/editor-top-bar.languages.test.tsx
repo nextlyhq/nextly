@@ -25,6 +25,8 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   DocumentLanguages: () => <p data-testid="languages" />,
   DocumentSaveAndPublish: () => null,
   EnvironmentBarMark: () => null,
+  // No second view of the page here: the bar draws no Page | Details.
+  useDocumentDetails: () => null,
 }));
 vi.mock("@nextlyhq/builder/shell", () => ({
   BreakpointSwitcher: () => null,
@@ -59,7 +61,7 @@ vi.mock("../page-checks/page-read-meter", () => ({ PageReadMeter: nothing }));
 function view(of: "page" | "set"): EditorView {
   return {
     editor: { document: { kind: of === "page" ? "page" : "header-footer" } },
-    page: {},
+    page: { document: { kind: of === "page" ? "page" : "header-footer" } },
     requestPanel: () => {},
     search: { setOpen: () => {} },
     chooseDevice: () => {},

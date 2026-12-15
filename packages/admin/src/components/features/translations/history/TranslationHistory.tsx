@@ -175,6 +175,7 @@ export function TranslationHistoryBody({
   // with the way to the document's own restore of it.
   return (
     <ViewedVersionBody
+      compared={history.host.compared ?? undefined}
       fields={history.versionFields}
       {...(historicalValues === null ? {} : { values: historicalValues })}
       actionsDisabled={actionsDisabled}

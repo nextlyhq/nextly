@@ -206,6 +206,21 @@ export interface BuilderShellProps {
   /** The ancestor breadcrumb, along the bottom bar. */
   breadcrumb?: React.ReactNode;
   /**
+   * A second view of the document, drawn in place of the canvas and the
+   * panels around it while `shown`: the document's own fields, say. The top
+   * bar stays, less the canvas's tools (the host's centre column, the zoom
+   * and the side-panel toggles), and so do its keys; the left bar, both side
+   * panels, the canvas and the bottom bar step aside.
+   *
+   * Neither side is unmounted by a switch. What steps aside is only made
+   * invisible and inert, keeping its size, so the canvas keeps its zoom, its
+   * scroll and its selection and the second view keeps its place. The second
+   * view is drawn from the first time it is shown, and kept after.
+   *
+   * @experimental
+   */
+  details?: { readonly shown: boolean; readonly content: React.ReactNode };
+  /**
    * A card floated over the canvas — the getting-started checklist today.
    *
    * Positioned by the shell rather than passed through `Canvas.overlay`,

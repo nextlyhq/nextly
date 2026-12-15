@@ -530,6 +530,28 @@ describe("describing a deletion", () => {
     );
   });
 
+  it("names a column made NOT NULL by its NULLs, not as the column deleted", () => {
+    expect(
+      describeDeletion({
+        kind: "column",
+        table: "dc_components",
+        column: "slug",
+        madeNotNull: true,
+      })
+    ).toBe("column dc_components.slug made NOT NULL");
+    expect(
+      describeDeletion({
+        kind: "column",
+        table: "dc_components",
+        column: "slug",
+        madeNotNull: true,
+        count: 2,
+      })
+    ).toBe(
+      "column dc_components.slug made NOT NULL (2 NULL values before the run)"
+    );
+  });
+
   it("says why it goes, after what and how much", () => {
     expect(
       describeDeletion({
@@ -563,6 +585,28 @@ describe("counting deletions", () => {
       "sqlite"
     );
     expect(counted).toEqual([table("posts"), column("posts", "x"), unnamed]);
+  });
+});
+
+describe("counting a column made NOT NULL", () => {
+  it("counts its NULLs, which are what the change puts at stake, not its values", async () => {
+    const counts: string[] = [];
+    const db = {
+      all: (query: unknown) => {
+        counts.push(JSON.stringify(query));
+        return [{ count: 2 }];
+      },
+    };
+    const made: Deletion = {
+      kind: "column",
+      table: "dc_components",
+      column: "slug",
+      madeNotNull: true,
+    };
+    const counted = await countDeletions([made], db, "sqlite");
+    expect(counted).toEqual([{ ...made, count: 2 }]);
+    expect(counts).toHaveLength(1);
+    expect(counts[0]).toContain("IS NULL");
   });
 });
 
