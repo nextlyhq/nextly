@@ -42,6 +42,7 @@ import {
 } from "@admin/hooks/queries/useAuthSession";
 import { protectedApi } from "@admin/lib/api/protectedApi";
 import { peekStartupAnswer } from "@admin/lib/api/startup-request";
+import { sessionOfBody, signedInEmail } from "@admin/lib/auth/session";
 import {
   deviceMemorySession,
   keepPersonalPreference,
@@ -153,19 +154,6 @@ function preferencesFrom(parsed: unknown): MyPreferences | undefined {
   };
 }
 
-/** The email a session's answer names, in either shape the route gives it. */
-function emailOfSession(body: unknown): string | undefined {
-  if (typeof body !== "object" || body === null) return undefined;
-  const session = body as { data?: unknown; user?: unknown };
-  const holder = (
-    typeof session.data === "object" && session.data !== null
-      ? session.data
-      : session
-  ) as { user?: { email?: unknown } };
-  const email = holder.user?.email;
-  return typeof email === "string" && email !== "" ? email : undefined;
-}
-
 /**
  * The person's preferences as the startup request answered them, read where
  * it already has, without waiting or taking them (`peekStartupAnswer`): for a
@@ -183,10 +171,14 @@ export function preferencesFromStartup(
   queryClient: QueryClient
 ): MyPreferences | undefined {
   const confirmed = queryClient.getQueryData<AuthSession>(authSessionKey);
-  const email = emailOfSession(peekStartupAnswer("/auth/session"));
+  const body = peekStartupAnswer("/auth/session");
+  const email =
+    typeof body === "object" && body !== null
+      ? signedInEmail(sessionOfBody(body))
+      : null;
   if (
     confirmed?.isAuthenticated !== true ||
-    email === undefined ||
+    email === null ||
     email !== confirmed.email
   ) {
     return undefined;

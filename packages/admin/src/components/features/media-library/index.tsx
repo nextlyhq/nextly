@@ -247,8 +247,8 @@ export function MediaLibrary({
     defaultSortOrder
   );
 
-  // State: UI. The grid is the default; the choice is kept per browser and
-  // drawn from the first render.
+  // State: UI. The person's grid or list, kept for them on the server (the
+  // grid by default); undefined until it is known, while Media draws neither.
   const [viewMode, setViewMode] = useMediaViewMode();
   const [openMenuId, setOpenMenuId] = React.useState<string | null>(null);
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(new Set());
@@ -876,7 +876,7 @@ export function MediaLibrary({
         view={{
           // Until the person's view is known (only where the startup request
           // did not carry it), the toggle shows the one the outline drew.
-          mode: viewMode ?? outlinedMediaView() ?? "grid",
+          mode: viewMode ?? outlinedMediaView(),
           onChange: setViewMode,
           hiddenColumns,
           onToggleColumn: toggleColumn,
@@ -950,7 +950,7 @@ export function MediaLibrary({
             {viewMode === undefined ? (
               // Neither view until the person's is known, so Media never
               // draws one and then swaps to the other: the loading outline's
-              // own items, so nothing changes shape when the view comes.
+              // own items, in the shape the outline drew.
               <div
                 aria-busy="true"
                 data-media-view-pending=""

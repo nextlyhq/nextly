@@ -6,7 +6,7 @@
  */
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 import {
   preferencesAnsweredOnDevice,
@@ -85,8 +85,8 @@ function viewKeptOnDevice(): MediaViewMode | undefined {
 /**
  * The view Media's loading outline draws while the session is confirmed, or
  * `undefined` for the neutral outline, which draws neither view
- * (`MEDIA_OUTLINE_FROM_DEVICE_COPY`). Media's own wait draws the same, so
- * nothing changes shape between the two.
+ * (`MEDIA_OUTLINE_FROM_DEVICE_COPY`). Media's own wait draws the same view's
+ * shape, so the view never changes between the two.
  */
 export function outlinedMediaView(): MediaViewMode | undefined {
   return MEDIA_OUTLINE_FROM_DEVICE_COPY ? viewKeptOnDevice() : undefined;
@@ -107,8 +107,10 @@ export function outlinedMediaView(): MediaViewMode | undefined {
  * folds do, or else the grid. So Media never draws one view and then swaps to
  * the other.
  *
- * Once drawn, the view changes only when the person chooses: a change made on
- * another device is drawn on the next visit.
+ * Once drawn, the view changes only when the person chooses: it is held from
+ * the first value Media draws, so a later answer of the server's (to a fold
+ * changed in the Content panel, say) carrying a view chosen on another device
+ * does not redraw Media under them; that view is drawn on the next visit.
  */
 export function useMediaViewMode(): [
   MediaViewMode | undefined,
@@ -122,12 +124,22 @@ export function useMediaViewMode(): [
     forgetHeldPreference(MEDIA_VIEW_MODE_KEY);
   }, []);
 
-  const view: MediaViewMode | undefined =
+  // The view Media has drawn, held from the first one known and changed only
+  // by the person's choice.
+  const [drawn, setDrawn] = useState<MediaViewMode | undefined>(undefined);
+  const known: MediaViewMode | undefined =
     preferences.data?.mediaView ??
     preferencesFromStartup(queryClient)?.mediaView ??
     (preferences.isError ? (viewKeptOnDevice() ?? "grid") : undefined);
+  const view = drawn ?? known;
+  useEffect(() => {
+    if (drawn === undefined && known !== undefined) setDrawn(known);
+  }, [drawn, known]);
   const choose = useCallback(
-    (next: MediaViewMode) => change({ mediaView: next }),
+    (next: MediaViewMode) => {
+      setDrawn(next);
+      change({ mediaView: next });
+    },
     [change]
   );
   return [view, choose];

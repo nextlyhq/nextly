@@ -685,8 +685,10 @@ export function FormOutline({
  * Media's items while their view is not known yet: the grid's square tiles, or
  * the list's own loading rows, in the shape of `view`, and for no view a
  * neutral box that is neither. Drawn by Media's loading outline, and by Media
- * itself while it waits for the person's view, so the two never differ in
- * shape. Each is marked `data-media-outline`, telling it from a view drawn.
+ * itself while it waits for the person's view, in the same view's shape. Media
+ * draws the grid's in its own card and padding, where its grid stands, as the
+ * outline's grid tiles have always stood a little apart from Media's. Each is
+ * marked `data-media-outline`, telling it from a view drawn.
  */
 export function MediaItemsOutline({
   view,
@@ -717,8 +719,8 @@ export function MediaItemsOutline({
 /**
  * The media library: its head, then its items in the shape of the person's
  * view where this device knows it (`outlinedMediaView`): a grid of square
- * tiles, or the list's own loading rows in the list's own card, so nothing
- * changes shape when Media takes over the wait. Where the device knows no
+ * tiles, or the list's own loading rows in the list's own card, so the view's
+ * shape stays when Media takes over the wait. Where the device knows no
  * view, the neutral outline, so nobody sees a grid before their list. Read
  * once, as the outline mounts.
  */

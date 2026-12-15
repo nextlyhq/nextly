@@ -103,7 +103,8 @@ export interface MediaLibraryToolbarProps {
   /** `<field>-<order>`, as the sort menu's values are written. */
   sort: { value: string; onChange: (value: string) => void };
   view: {
-    mode: ViewMode;
+    /** The view on screen; none while Media waits to know the person's. */
+    mode: ViewMode | undefined;
     onChange: (mode: ViewMode) => void;
     hiddenColumns: Set<string>;
     onToggleColumn: (key: string) => void;
@@ -256,7 +257,8 @@ function ViewModeToggle({
   value,
   onChange,
 }: {
-  value: ViewMode;
+  /** None pressed while the person's view is not known yet. */
+  value: ViewMode | undefined;
   onChange: (mode: ViewMode) => void;
 }): React.JSX.Element {
   const modes = [

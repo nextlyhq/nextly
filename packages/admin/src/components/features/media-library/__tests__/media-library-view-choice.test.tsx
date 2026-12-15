@@ -403,6 +403,29 @@ describe("the startup request's answer, after the person signed out and back in 
   });
 });
 
+describe("once Media has drawn a view", () => {
+  it("keeps it when a later answer carries a view chosen on another device", async () => {
+    const queryClient = renderMedia();
+    await itemsShown();
+    expect(drawn.grid).toBeGreaterThan(0);
+
+    // The server's answer to a change of another preference (a fold, say),
+    // carrying the list the person chose on another device meanwhile.
+    act(() => {
+      queryClient.setQueryData(MY_PREFERENCES_KEY, answer("list"));
+    });
+    // Past the query cache's own notice of the change, which comes on a later
+    // task, so a redraw it would cause has happened.
+    await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+
+    expect(drawn.list).toBe(0);
+    expect(screen.getByRole("button", { name: "Grid view" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+  });
+});
+
 describe("while Media waits for the person's view", () => {
   beforeEach(() => {
     prefs.get.mockReturnValue(new Promise(() => {}));
@@ -421,6 +444,13 @@ describe("while Media waits for the person's view", () => {
     ).not.toBeNull();
     expect(drawn.grid).toBe(0);
     expect(drawn.list).toBe(0);
+    // The toolbar says no view either.
+    for (const name of ["Grid view", "List view"]) {
+      expect(screen.getByRole("button", { name })).toHaveAttribute(
+        "aria-pressed",
+        "false"
+      );
+    }
   });
 
   it("draws the outline of the view the device kept, and neither view itself", async () => {
@@ -501,7 +531,6 @@ describe("choosing a view", () => {
     fireEvent.click(screen.getByRole("button", { name: "List view" }));
     await waitFor(() => expect(drawn.list).toBeGreaterThan(0));
     fireEvent.click(screen.getByRole("button", { name: "Grid view" }));
-    const gridBefore = drawn.grid;
 
     // The first change's answer is not the latest, so it is not drawn.
     await act(async () => first.resolve({ item: answer("list") }));
@@ -516,7 +545,11 @@ describe("choosing a view", () => {
       "aria-pressed",
       "true"
     );
-    expect(drawn.grid).toBeGreaterThan(gridBefore);
+    // The grid is what is on screen: its tiles, and no list row.
+    expect(
+      document.querySelector('div[role="button"][data-row-id]')
+    ).not.toBeNull();
+    expect(document.querySelector("tr[data-row-id]")).toBeNull();
   });
 
   it("leaves a choice the server refused drawn, and does not keep it on the device", async () => {
