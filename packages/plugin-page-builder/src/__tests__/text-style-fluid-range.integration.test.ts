@@ -50,6 +50,7 @@ import { readSiteStyleRecord } from "../site-style-record";
 import { SITE_STYLE_SLUG } from "../site-style-storage";
 
 import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+import { post } from "./transfer-harness";
 
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
@@ -234,6 +235,22 @@ describe.each(getConfiguredTestDialects())(
         status: response.status,
         body: (text === "" ? {} : JSON.parse(text)) as Record<string, unknown>,
       };
+    }
+
+    /**
+     * Publish every design change waiting, as "Publish design changes" does:
+     * a range change waits for it, with the sizes it remakes, and a published
+     * page draws the design as last published.
+     */
+    async function publishWaiting(cookie: string): Promise<void> {
+      const answer = await post(
+        cookie,
+        ["site", "style", "changes", "publish"],
+        {
+          all: true,
+        }
+      );
+      expect(answer.status).toBe(200);
     }
 
     /** The stored document, each section as the database hands it back. */
@@ -667,6 +684,7 @@ describe.each(getConfiguredTestDialects())(
       expect(after.classes.map(entry => entry.id)).toEqual(
         before.classes.map(entry => entry.id)
       );
+      await publishWaiting(designer);
       // The page draws it across the new range, and no longer the old.
       expect(await loadedCodeSize(t, code)).toBe(fluidValue(CODE_SIZES, NEW));
       const css = await publishedCss(t, code);
@@ -709,6 +727,7 @@ describe.each(getConfiguredTestDialects())(
       const after = await stored(t);
       expect(entryOf(after.classes, CODE_FLUID.id)).toBeUndefined();
       expect(entryOf(after.classes, "t-new")).toBeDefined();
+      await publishWaiting(designer);
       expect(await loadedCodeSize(t, code)).toBe(fluidValue(CODE_SIZES, NEW));
     });
 
@@ -727,6 +746,7 @@ describe.each(getConfiguredTestDialects())(
       const after = await stored(t);
       expect(Number(after.rev)).toBe(Number(before.rev) + 1);
       expect(entryOf(after.classes, CODE_FLUID.id)).toBeUndefined();
+      await publishWaiting(designer);
       expect(await loadedCodeSize(t, code)).toBe(fluidValue(CODE_SIZES, NEW));
       // And the next class-list save, which stores no override of it, is
       // not refused by the lock: a locked entry written outside the lock's

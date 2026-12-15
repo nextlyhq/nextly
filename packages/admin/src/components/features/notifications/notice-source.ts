@@ -13,10 +13,22 @@
  */
 import type { Notice } from "./notices-api";
 
+/**
+ * A core namespace whose name is not a word people read, and the word a row
+ * shows for it. Only core kinds reach it: a plugin's item is named by its
+ * `source` above, and no plugin may declare a kind in a core namespace.
+ */
+const CORE_SOURCE_WORDS: Readonly<Record<string, string>> = {
+  i18n: "Translations",
+};
+
 /** The area or plugin an item comes from, as a row names it. */
 export function noticeSource(notice: Pick<Notice, "kind" | "source">): string {
   if (notice.source) return notice.source.label;
   const namespace = notice.kind.split(".")[0] ?? "";
+  if (Object.hasOwn(CORE_SOURCE_WORDS, namespace)) {
+    return CORE_SOURCE_WORDS[namespace];
+  }
   const words = namespace.replace(/[-_]+/g, " ").trim();
   if (words === "") return "";
   return words.charAt(0).toUpperCase() + words.slice(1);
