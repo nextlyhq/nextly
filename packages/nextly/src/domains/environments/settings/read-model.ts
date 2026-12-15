@@ -59,8 +59,15 @@ export interface HeldSendView {
   words: HeldWords;
 }
 
-/** What Settings › Environments shows. @experimental */
-export interface EnvironmentSettingsView {
+/**
+ * The running site's environment as every signed-in person may see it: what
+ * the environment mark's details say on every page, and the first lines of
+ * Settings › Environments. Names no project, database or address: the stamp
+ * is its environment and when it was written.
+ *
+ * @experimental
+ */
+export interface SiteEnvironmentFacts {
   environment: SiteEnvironment;
   source: EnvironmentSource;
   /** The host's setting that decided it (`VERCEL_ENV=preview`), where the host did. */
@@ -74,15 +81,23 @@ export interface EnvironmentSettingsView {
   runMode: "next dev" | "next start";
   /** The site's own name for its environment (`admin.environment.label`). */
   label: string | null;
+  /** The database's stamp, without its project, or null where it has none yet. */
+  stamp: Pick<StampView, "environment" | "stampedAt"> | null;
+  /** The safety defaults in effect, the config's changes merged. */
+  defaults: SafetyDefaults;
+  /** The defaults the site's config changed. */
+  changedDefaults: ChangeableDefault[];
+}
+
+/** What Settings › Environments shows: the site's facts, and what only settings readers see. @experimental */
+export interface EnvironmentSettingsView
+  extends Omit<SiteEnvironmentFacts, "stamp"> {
+  /** The database's stamp, with the host's project it was written for. */
   stamp: StampView | null;
   /** The stamp this one replaced when a copy was adopted, and when. */
   adoptedFrom: (StampView & { adoptedAt: string }) | null;
   /** Whether the site is held, why and what waits: the held banner's answer. */
   held: HeldAnswer;
-  /** The safety defaults in effect, the config's changes merged. */
-  defaults: SafetyDefaults;
-  /** The defaults the site's config changed. */
-  changedDefaults: ChangeableDefault[];
   /**
    * The test inbox, where the environment's own email default sends all
    * email to it (staging): the address, or null for none set. Null where the
@@ -128,6 +143,35 @@ function databaseOnThisMachine(source: EnvironmentSource): boolean | null {
 }
 
 /**
+ * The running site's environment facts, from the environment service's one
+ * answer: read from memory, so a route every page asks may answer them.
+ *
+ * @experimental
+ */
+export function siteEnvironmentFacts(
+  state: SiteEnvironmentState,
+  site: { label: string | null; productionStart: boolean }
+): SiteEnvironmentFacts {
+  return {
+    environment: state.environment,
+    source: state.source,
+    hostSetting: state.source === "host" ? state.because : null,
+    databaseOnThisMachine: databaseOnThisMachine(state.source),
+    runMode: site.productionStart ? "next start" : "next dev",
+    label: site.label,
+    stamp:
+      state.stamp === null
+        ? null
+        : {
+            environment: state.stamp.environment,
+            stampedAt: state.stamp.stampedAt,
+          },
+    defaults: { ...state.defaults },
+    changedDefaults: changedSafetyDefaults(state.environment, state.defaults),
+  };
+}
+
+/**
  * What Settings › Environments shows for the running site.
  *
  * @experimental
@@ -136,6 +180,10 @@ export async function readEnvironmentSettings(
   deps: EnvironmentSettingsDeps
 ): Promise<EnvironmentSettingsView> {
   const { state } = deps;
+  const facts = siteEnvironmentFacts(state, {
+    label: deps.label,
+    productionStart: deps.productionStart,
+  });
   const ownDefaults = safetyDefaultsFor(state.environment);
   const [address, sends] = await Promise.all([
     ownDefaults.email === "catch-all"
@@ -145,20 +193,15 @@ export async function readEnvironmentSettings(
   ]);
   const adopted = state.stamp?.adoptedFrom ?? null;
   return {
-    environment: state.environment,
-    source: state.source,
-    hostSetting: state.source === "host" ? state.because : null,
-    databaseOnThisMachine: databaseOnThisMachine(state.source),
-    runMode: deps.productionStart ? "next start" : "next dev",
-    label: deps.label,
+    ...facts,
+    // The page's stamp names its project too: it is read by people who may
+    // read settings.
     stamp: state.stamp === null ? null : stampView(state.stamp),
     adoptedFrom:
       adopted === null
         ? null
         : { ...stampView(adopted.stamp), adoptedAt: adopted.adoptedAt },
     held: deps.held,
-    defaults: { ...state.defaults },
-    changedDefaults: changedSafetyDefaults(state.environment, state.defaults),
     testInbox: ownDefaults.email === "catch-all" ? { address } : null,
     heldSends:
       !deps.sendsNow || sends.length > 0

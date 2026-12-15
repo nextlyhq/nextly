@@ -1,0 +1,249 @@
+/**
+ * The environment mark, as every page draws it from the held route's answer:
+ *
+ * - local: a blue strip, "Local" in words; staging: an amber strip,
+ *   "Staging" in words; neither draws the top bar's label;
+ * - production: no strip, a calm "Live" label with no colour;
+ * - held, in any environment: the strip is red with "HELD" in words, and on
+ *   production the Live label says HELD too;
+ * - the config's label beside the name, the colour from the environment
+ *   whatever `tone` the config set;
+ * - a bad `NEXTLY_ENV`: "No environment", held;
+ * - each is a button named in words, which opens the details.
+ */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const fetched = vi.hoisted(() => ({ answer: undefined as unknown }));
+
+vi.mock("@admin/lib/api/fetcher", async () => {
+  const actual = await vi.importActual<typeof import("@admin/lib/api/fetcher")>(
+    "@admin/lib/api/fetcher"
+  );
+  return { ...actual, fetcher: async () => fetched.answer };
+});
+// The details read who may see settings and the site's name; neither is
+// what these tests are about.
+vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
+  useCurrentUserPermissions: () => ({ hasPermission: () => true }),
+}));
+vi.mock("@admin/hooks/queries/useGeneralSettings", () => ({
+  useGeneralSettings: () => ({ data: { applicationName: "Harbor Café" } }),
+}));
+
+import { EnvironmentMark } from "../EnvironmentMark";
+
+/** The site's facts, as the held route answers them. */
+function site(
+  environment: "local" | "staging" | "production",
+  label: string | null = null,
+  extra: Record<string, unknown> = {}
+): Record<string, unknown> {
+  return {
+    environment,
+    source: "config",
+    hostSetting: null,
+    databaseOnThisMachine: null,
+    runMode: "next start",
+    label,
+    stamp: { environment, stampedAt: "2026-11-14T10:02:00.000Z" },
+    defaults: { email: "log", webhooks: "off", search: "noindex" },
+    changedDefaults: [],
+    ...extra,
+  };
+}
+
+/** The answer for a site that is not held. */
+const calm = (
+  environment: "local" | "staging" | "production",
+  label: string | null = null
+) => ({ held: false, site: site(environment, label) });
+
+/** The answer for a site held because its stamp disagrees with the deploy. */
+const held = (environment: "staging" | "production") => ({
+  held: true,
+  environment,
+  source: "config",
+  reason: {
+    kind: "differs-from-stamp",
+    stamped: environment === "staging" ? "production" : "local",
+    environment,
+  },
+  sameDatabase: false,
+  waiting: [{ kind: "email", count: 3 }],
+  adopt: { may: false, ask: [] },
+  site: site(environment),
+});
+
+/** The strip and the top bar's label, as the layout and the bar mount them. */
+function drawMark(answer: unknown): QueryClient {
+  fetched.answer = answer;
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <EnvironmentMark place="strip" />
+      <header>
+        <EnvironmentMark place="bar" asked={false} />
+      </header>
+    </QueryClientProvider>
+  );
+  return client;
+}
+
+const strip = () => document.querySelector("[data-environment-strip]");
+const barLabel = () => document.querySelector("[data-environment-label]");
+
+/** The colour utilities an element and its children carry. */
+function colourClasses(element: Element): string {
+  return [element, ...Array.from(element.querySelectorAll("*"))]
+    .map(each => each.getAttribute("class") ?? "")
+    .join(" ");
+}
+
+beforeEach(() => {
+  fetched.answer = undefined;
+});
+
+describe("the environment mark", () => {
+  it("draws local as a blue strip, named Local in words, and no Live label", async () => {
+    drawMark(calm("local"));
+    await waitFor(() => expect(strip()).not.toBeNull());
+    expect(strip()?.getAttribute("data-environment-strip")).toBe("local");
+    const button = screen.getByRole("button", {
+      name: "Environment: Local. Open details",
+    });
+    expect(button).toHaveTextContent("Local");
+    expect(colourClasses(strip()!)).toContain("bg-environment-local-surface");
+    expect(colourClasses(strip()!)).toContain("text-environment-local");
+    expect(colourClasses(strip()!)).not.toMatch(/danger|staging/);
+    expect(barLabel()).toBeNull();
+  });
+
+  it("draws staging as an amber strip, named Staging in words", async () => {
+    drawMark(calm("staging"));
+    await waitFor(() => expect(strip()).not.toBeNull());
+    expect(strip()?.getAttribute("data-environment-strip")).toBe("staging");
+    expect(
+      screen.getByRole("button", { name: "Environment: Staging. Open details" })
+    ).toHaveTextContent("Staging");
+    expect(colourClasses(strip()!)).toContain("bg-environment-staging-surface");
+    expect(colourClasses(strip()!)).not.toMatch(/danger|environment-local/);
+    expect(barLabel()).toBeNull();
+  });
+
+  it("draws production as a calm Live label in the bar, with no strip and no colour", async () => {
+    drawMark(calm("production"));
+    await waitFor(() => expect(barLabel()).not.toBeNull());
+    expect(strip()).toBeNull();
+    expect(barLabel()).toHaveTextContent("Live");
+    expect(barLabel()).toHaveAccessibleName("Environment: Live. Open details");
+    expect(colourClasses(barLabel()!)).not.toMatch(
+      /environment-|danger|held-solid/
+    );
+  });
+
+  it("draws a held staging site's strip red, with HELD in words beside Staging", async () => {
+    drawMark(held("staging"));
+    await waitFor(() => expect(strip()).not.toBeNull());
+    expect(strip()?.getAttribute("data-environment-strip")).toBe("held");
+    const button = within(strip() as HTMLElement).getByRole("button");
+    expect(button).toHaveTextContent("Staging");
+    expect(button).toHaveTextContent("HELD");
+    expect(button).toHaveAccessibleName(
+      "Environment: Staging. Held: nothing is sent. Open details"
+    );
+    expect(colourClasses(strip()!)).toContain("bg-danger-surface");
+    expect(colourClasses(strip()!)).not.toMatch(/environment-staging/);
+    expect(barLabel()).toBeNull();
+  });
+
+  it("draws a held production site's strip red too, and HELD on its Live label", async () => {
+    drawMark(held("production"));
+    await waitFor(() => expect(strip()).not.toBeNull());
+    expect(strip()?.getAttribute("data-environment-strip")).toBe("held");
+    expect(
+      within(strip() as HTMLElement).getByRole("button")
+    ).toHaveTextContent("LiveHELD");
+    expect(barLabel()).toHaveTextContent("LiveHELD");
+    expect(colourClasses(strip()!)).toContain("bg-danger-surface");
+  });
+
+  it("shows the config's label beside the name, coloured by the environment and never by its tone", async () => {
+    // A tone in the answer, as a config that still sets one might send it:
+    // nothing reads it, so staging stays amber, not red.
+    drawMark({
+      held: false,
+      tone: "critical",
+      site: site("staging", "QA box", { tone: "critical" }),
+    });
+    await waitFor(() => expect(strip()).not.toBeNull());
+    const button = within(strip() as HTMLElement).getByRole("button");
+    expect(button).toHaveTextContent("Staging· QA box");
+    expect(button).toHaveAccessibleName(
+      "Environment: Staging, labelled QA box. Open details"
+    );
+    expect(strip()?.getAttribute("data-environment-strip")).toBe("staging");
+    expect(colourClasses(strip()!)).toContain("bg-environment-staging-surface");
+    expect(colourClasses(strip()!)).not.toMatch(/danger|held/);
+  });
+
+  it("names no environment where NEXTLY_ENV holds a value that isn't one, held", async () => {
+    drawMark({
+      held: true,
+      environment: "production",
+      source: "database-location",
+      reason: {
+        kind: "unknown-environment-value",
+        value: "prod",
+        allowed: ["local", "staging", "production"],
+      },
+      sameDatabase: false,
+      waiting: [],
+      adopt: { may: false, ask: [] },
+      site: site("production"),
+    });
+    await waitFor(() => expect(strip()).not.toBeNull());
+    expect(
+      within(strip() as HTMLElement).getByRole("button")
+    ).toHaveTextContent("No environmentHELD");
+    expect(barLabel()).toHaveTextContent("No environmentHELD");
+  });
+
+  it("draws nothing from an answer it can't read", async () => {
+    const client = drawMark({ held: false });
+    // The answer has arrived, and the observers have drawn from it.
+    await waitFor(() =>
+      expect(client.getQueryState(["environment", "held"])?.status).toBe(
+        "success"
+      )
+    );
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(strip()).toBeNull();
+    expect(barLabel()).toBeNull();
+  });
+
+  it("opens its details when pressed: which copy this is, and what it does", async () => {
+    drawMark(calm("staging", "QA"));
+    await waitFor(() => expect(strip()).not.toBeNull());
+    await userEvent.click(within(strip() as HTMLElement).getByRole("button"));
+    const details = await screen.findByRole("dialog", {
+      name: "This site's environment",
+    });
+    expect(details).toHaveTextContent(
+      "This is the staging copy of Harbor Café"
+    );
+    expect(details).toHaveTextContent(
+      "Staging · Set by NEXTLY_ENV=staging on the server"
+    );
+    expect(details).toHaveTextContent("Stamp");
+    expect(details).toHaveTextContent("Staging · 14 Nov 2026");
+    expect(details).toHaveTextContent("Email is written to the log.");
+    expect(
+      within(details).getByRole("link", { name: "Settings › Environments" })
+    ).toBeVisible();
+  });
+});

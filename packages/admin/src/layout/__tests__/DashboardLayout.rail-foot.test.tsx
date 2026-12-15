@@ -22,6 +22,10 @@ import { registerComponent } from "@admin/lib/plugins/component-registry";
 vi.mock("@admin/components/features/environments/HeldBanner", () => ({
   HeldBanner: () => null,
 }));
+// The environment mark reads the same answer, which these tests don't give.
+vi.mock("@admin/components/features/environments/EnvironmentMark", () => ({
+  EnvironmentMark: () => null,
+}));
 vi.mock("@admin/components/layout/sidebar/DualSidebar", async () => {
   const { RailFootPluginPlace } = await import(
     "@admin/components/layout/sidebar/RailFootPluginItems"

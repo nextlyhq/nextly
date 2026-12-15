@@ -46,6 +46,12 @@ vi.mock("../sidebar/UserProfileDropdown", () => ({
 import { DashboardHeader } from "./DashboardHeader";
 import { HeaderTrailProvider } from "./HeaderTrail";
 
+// The bar's environment label reads the held route's answer through a query
+// client these tests don't give; what it draws is the mark's own tests'.
+vi.mock("@admin/components/features/environments/EnvironmentMark", () => ({
+  EnvironmentMark: () => null,
+}));
+
 /** The trail's own facts, per kind of document: what an editor passes. */
 type TrailFor = DocumentTrailProps extends infer Props
   ? Props extends unknown

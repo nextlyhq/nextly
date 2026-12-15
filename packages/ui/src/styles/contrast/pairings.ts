@@ -658,7 +658,51 @@ const STATUS_TOKEN_PAIRS: Pairing[] = STATUS_TOKENS.flatMap((s): Pairing[] => [
   },
 ]);
 
+// The environment mark: the site's label and the address in the page's words
+// on the strip's tinted surface, the strip's edge against the page it rules
+// off, and HELD's words on its red. A held strip is the danger surface, whose
+// text pairs are held above. The environment's name in its own ink on its
+// strip is the agreed environment colours' own, which clear AA in light by
+// less than this table's margin (4.70:1 local, 4.73:1 staging), so it is held
+// to AA itself by the mark's own test (`EnvironmentMark.contrast.test.tsx` in
+// the admin) rather than here.
+const ENVIRONMENT_MARK: Pairing[] = [
+  ...(["local", "staging"] as const).flatMap((environment): Pairing[] => [
+    {
+      fg: "--nx-foreground",
+      bg: `--nx-environment-${environment}-surface`,
+      kind: "text",
+      label: `the site's label on the ${environment} strip`,
+    },
+    {
+      fg: "--nx-muted-foreground",
+      bg: `--nx-environment-${environment}-surface`,
+      kind: "text",
+      label: `the address on the ${environment} strip`,
+    },
+    {
+      fg: `--nx-environment-${environment}`,
+      bg: "--nx-background",
+      kind: "ui",
+      label: `the ${environment} strip's edge on the page`,
+    },
+  ]),
+  {
+    fg: "--nx-muted-foreground",
+    bg: "--nx-danger-surface",
+    kind: "text",
+    label: "the address on a held strip",
+  },
+  {
+    fg: "--nx-held-foreground",
+    bg: "--nx-held-solid",
+    kind: "text",
+    label: "HELD on its red",
+  },
+];
+
 export const PAIRINGS: Pairing[] = [
+  ...ENVIRONMENT_MARK,
   ...STATUS_TOKEN_PAIRS,
   ...CHART_MARKS,
   ...BASE_TEXT,
