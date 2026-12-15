@@ -79,9 +79,15 @@ interface Received {
 async function startModelServer(): Promise<{
   baseURL: string;
   received: Received[];
+  /**
+   * Work done inside the next request's answer, before it fails with a 503:
+   * what happens on the site while a provider is answering. Used once.
+   */
+  failNext: { during?: () => Promise<void> };
   close(): Promise<void>;
 }> {
   const received: Received[] = [];
+  const failNext: { during?: () => Promise<void> } = {};
   const handle = (request: IncomingMessage, response: ServerResponse) => {
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -91,6 +97,16 @@ async function startModelServer(): Promise<{
       ) as Record<string, unknown>;
       const model = String(body["model"]);
       received.push({ model, body });
+      const during = failNext.during;
+      if (during !== undefined) {
+        failNext.during = undefined;
+        void during().then(() => {
+          response.statusCode = 503;
+          response.setHeader("content-type", "application/json");
+          response.end(JSON.stringify({ error: { message: "busy" } }));
+        });
+        return;
+      }
       if (model === "slow") return;
       response.setHeader("content-type", "application/json");
       if (model === "locked") {
@@ -138,6 +154,7 @@ async function startModelServer(): Promise<{
   return {
     baseURL: `http://localhost:${port}/v1`,
     received,
+    failNext,
     close: async () => {
       for (const server of servers) server.closeAllConnections();
       await Promise.all(
@@ -638,14 +655,25 @@ describe.each(getConfiguredTestDialects())(
           "an-editors-only-draft-note"
         );
         // The same person through a key that may only read posts doesn't.
+        const narrow = ["use-ai", "read-posts"];
+        await personWith(site, "posts-reader", narrow);
+        const key = await site.nextly.apiKeys.create({
+          userId: editorId,
+          name: "reads posts only",
+          tokenType: "role-based",
+          roleId: await roleIdOf(site, "posts-reader"),
+          expiresIn: "unlimited",
+        });
         expect(
           (
             await run("draft-note", "posts", postId, undefined, {
               user: { id: editorId },
               actor: {
                 actorType: "apiKey",
-                permissions: ["use-ai", "read-posts"],
+                permissions: narrow,
+                roles: ["posts-reader"],
               },
+              apiKeyId: String(key.doc.id),
             })
           ).code
         ).toBeNull();
@@ -653,6 +681,52 @@ describe.each(getConfiguredTestDialects())(
         const asKey = JSON.stringify(models.received.at(-1)?.body);
         expect(asKey).toContain("Spring ride");
         expect(asKey).not.toContain("an-editors-only-draft-note");
+      },
+      SLOW
+    );
+
+    it(
+      "stops a run whose API key is revoked while the provider answers: no retry is sent, and the run refuses",
+      async () => {
+        const permissions = ["use-ai", "read-posts"];
+        const keyOwner = await personWith(site, "key-owner", permissions);
+        const roleSlug = "key-owner";
+        const made = await site.nextly.apiKeys.create({
+          userId: keyOwner,
+          name: "revoked mid-run",
+          tokenType: "role-based",
+          roleId: await roleIdOf(site, roleSlug),
+          expiresIn: "unlimited",
+        });
+        const keyId = String(made.doc.id);
+        // The key is revoked while the first try's answer is on its way,
+        // and that answer is a failure worth retrying.
+        models.failNext.during = async () => {
+          await site.nextly.apiKeys.revoke({ id: keyId });
+        };
+        const before = models.received.length;
+        const from = events.length;
+        const failed = await run("describe", "posts", postId, undefined, {
+          user: { id: keyOwner },
+          actor: { actorType: "apiKey", permissions, roles: [roleSlug] },
+          apiKeyId: keyId,
+        });
+        expect(failed).toMatchObject({
+          output: null,
+          code: "AI_CALLER_NO_LONGER_STANDS",
+        });
+        // The first try only: the retry stopped before anything was sent.
+        expect(models.received.length).toBe(before + 1);
+        expect(eventsOf("describe", from)).toMatchObject([
+          { result: "failed" },
+        ]);
+        expect(
+          tracer.spans.filter(
+            span =>
+              span.name === "ai.run" &&
+              span.attributes["error.type"] === "AI_CALLER_NO_LONGER_STANDS"
+          )
+        ).toHaveLength(1);
       },
       SLOW
     );
@@ -881,6 +955,19 @@ describe.each(getConfiguredTestDialects())(
     });
   }
 );
+
+/** The id of the role `slug`. */
+async function roleIdOf(site: TestNextly, slug: string): Promise<string> {
+  const roles = await site.nextly.roles.find({
+    overrideAccess: true,
+    limit: 1000,
+  } as never);
+  const found = (
+    roles as { items: { id: unknown; slug: string }[] }
+  ).items.find(role => role.slug === slug);
+  if (found === undefined) throw new Error(`no role ${slug}`);
+  return String(found.id);
+}
 
 /** A person holding a new role made of exactly the permissions named. */
 async function personWith(

@@ -552,6 +552,20 @@ exports[`each code, as a command ends with it > AI_ANSWER_UNUSABLE 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/ai-answer-unusable  (AI_ANSWER_UNUSABLE)"
 `;
 
+exports[`each code, as a command ends with it > AI_CALLER_NO_LONGER_STANDS 1`] = `
+"✗ The AI task "@acme/seo/meta-description" stopped: whoever it runs for may no longer use it (their API key revoked, expired or changed, or their account no longer active). Nothing more was sent to a model.
+  Why:  Before each model call, the first try, each retry and a fallback, the AI package asks Nextly again whether whoever the run is for still stands. They didn't, so the run stopped there, whatever it had done before.
+  Next: Run the task again as a person, or with an API key, that may still use AI. If the key was revoked on purpose, nothing needs doing.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-caller-no-longer-stands  (AI_CALLER_NO_LONGER_STANDS)"
+`;
+
+exports[`each code, as a command ends with it > AI_CALLER_NOT_RECHECKABLE 1`] = `
+"✗ The AI task "@acme/seo/meta-description" can't run: this version of Nextly can't confirm, during a run, that whoever it runs for may still use it. Upgrade Nextly and @nextlyhq/plugin-ai together. Nothing was read or sent to a model.
+  Why:  Before each model call the AI package asks Nextly again whether whoever the run is for still stands: their API key not revoked, expired or changed, their account active. A Nextly older than the package can't be asked, and a run doesn't go on with a caller nobody can re-check.
+  Next: Upgrade Nextly and @nextlyhq/plugin-ai together to the same version, then run the task again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-caller-not-recheckable  (AI_CALLER_NOT_RECHECKABLE)"
+`;
+
 exports[`each code, as a command ends with it > AI_PROVIDER_FAILED 1`] = `
 "✗ The AI provider "openai" failed to answer the "writer" role's request (status 503), after 3 tries. Nothing was written.
   Why:  The provider took the request and failed it: a busy (429) or failing (5xx) answer is retried at most twice before the run gives up.

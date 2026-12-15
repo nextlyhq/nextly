@@ -15,6 +15,8 @@ import type { AIRuntime, RoleTarget } from "../runtime";
 
 import { answerOf } from "./answer";
 import {
+  callerNoLongerStands,
+  callerNotRecheckable,
   providerFailed,
   providerRefused,
   providerTimedOut,
@@ -254,6 +256,7 @@ async function oneTry(
  * when this is the fallback.
  */
 async function tries(
+  run: PipelineRun,
   target: RoleTarget,
   request: ModelRequest,
   limits: CallLimits,
@@ -264,6 +267,7 @@ async function tries(
   const left = () => clock.deadline - Date.now();
   if (left() < limits.minAttemptMs) throw clock.last ?? outOfTime(target);
   for (let attempt = 1; ; attempt += 1) {
+    await callerStillStands(run);
     const outcome = await oneTry(
       target,
       request,
@@ -286,6 +290,32 @@ async function tries(
       throw clock.last;
     }
     await new Promise(resolve => setTimeout(resolve, wait));
+  }
+}
+
+/** The reason core refuses a run's caller who no longer stands. */
+const CALLER_FELL = "ai-run-caller-no-longer-stands";
+
+/**
+ * Asks core again whether the run's caller still stands, before a model
+ * call: the first try, each retry and the role's fallback, since a key can
+ * be revoked, or an account closed, while a run waits on a provider. Once
+ * they don't, nothing more is sent, and the run fails; the refusal is never
+ * a provider's failure, so no retry or fallback follows it. Core asks the
+ * same once before handing the run over, and before each of its reads.
+ */
+async function callerStillStands(run: PipelineRun): Promise<void> {
+  const request = run.request;
+  if (request.recheckCaller === undefined) {
+    throw callerNotRecheckable(`${run.task.owner}/${run.task.name}`);
+  }
+  try {
+    await request.recheckCaller();
+  } catch (error) {
+    if (NextlyError.is(error) && error.logContext?.["reason"] === CALLER_FELL) {
+      throw callerNoLongerStands(`${run.task.owner}/${run.task.name}`);
+    }
+    throw error;
   }
 }
 
@@ -344,7 +374,7 @@ export async function callModel(
   const clock: CallClock = { deadline: run.startedAt + limits.runMs };
   try {
     const { result, answeredBy } = await runtime.call(run.role.role, target =>
-      tries(target, request, limits, clock, tracer, span)
+      tries(run, target, request, limits, clock, tracer, span)
     );
     return {
       answer: result.answer,

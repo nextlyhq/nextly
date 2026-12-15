@@ -177,11 +177,12 @@ export function requestFor(
   return {
     task: ref,
     declaration,
-    // Core's reader and check, as a run core admitted carries them: the
-    // fixture site never reads through the reader, and the check passes
-    // every answer.
+    // Core's reader, check and re-check of the caller, as a run core admitted
+    // carries them: the fixture site never reads through the reader, the
+    // check passes every answer, and the caller always still stands.
     content: unreadable,
     checkAnswer: output => Promise.resolve({ value: output }),
+    recheckCaller: () => Promise.resolve(),
     input,
     target: { collection: "posts", id: "p1" },
     personId: "person-1",

@@ -24,6 +24,16 @@ function runError(code: string, publicMessage: string): NextlyError {
 }
 
 export const AI_CASES = {
+  AI_CALLER_NOT_RECHECKABLE: () =>
+    runError(
+      "AI_CALLER_NOT_RECHECKABLE",
+      `The AI task "${TASK}" can't run: this version of Nextly can't confirm, during a run, that whoever it runs for may still use it. Upgrade Nextly and @nextlyhq/plugin-ai together. Nothing was read or sent to a model.`
+    ),
+  AI_CALLER_NO_LONGER_STANDS: () =>
+    runError(
+      "AI_CALLER_NO_LONGER_STANDS",
+      `The AI task "${TASK}" stopped: whoever it runs for may no longer use it (their API key revoked, expired or changed, or their account no longer active). Nothing more was sent to a model.`
+    ),
   AI_RUN_HAS_NO_READER: () =>
     runError(
       "AI_RUN_HAS_NO_READER",

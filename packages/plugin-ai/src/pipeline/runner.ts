@@ -7,7 +7,7 @@ import type { AIRunner, AIRuntime } from "../runtime";
 import { CALL_LIMITS, callModel, type CallLimits } from "./call";
 import { checkWithCore } from "./check";
 import { checkTarget, gatherData } from "./data";
-import { taskNotDescribed } from "./errors";
+import { callerNotRecheckable, taskNotDescribed } from "./errors";
 import { buildRequest } from "./request";
 import { runPipeline } from "./run";
 import type { PipelineSite } from "./site";
@@ -49,6 +49,11 @@ export function pipelineSteps(
       Promise.resolve().then(() => {
         checkResultTarget(run.task);
         checkTarget(run.task, run.request);
+        // A Nextly too old to re-check the run's caller: every run reads or
+        // calls a model, and none goes on with a caller nobody can re-check.
+        if (run.request.recheckCaller === undefined) {
+          throw callerNotRecheckable(`${run.task.owner}/${run.task.name}`);
+        }
       }),
     budget: run => checkBudget(run, deps),
     instructions: run => siteInstructions(run, deps),

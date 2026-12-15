@@ -51,21 +51,25 @@ A task that reads fields runs on one entry or on a Single: a run on a collection
 
 Each try at the model may take up to a minute. The package declares a 75-second limit for Nextly's plugin transport, a backstop that the pipeline's own limits come well inside. The whole call, retries and fallback included, has a deadline of two and a half minutes: a try gets no more than what is left of it, and no try or fallback starts with under ten seconds left. A try that times out, can't connect, or is answered as busy (`429`) or failing (`5xx`) is tried again, at most twice, after a short wait. A refused key (`401`, `403`), any other refused request, an address the transport won't reach, or an answer of the wrong shape is never retried: it would fail the same way again. When the first provider's tries are used up, a role's [fallback](/docs/ai#a-fallback-for-a-role) is asked, if it has one.
 
+Before every model call, the first try, each retry and a fallback, the package asks Nextly again whether whoever the run is for still stands: their API key not revoked, expired or changed, their account active. Nextly asks the same before it hands the run over and before each read. Once they no longer stand, the run stops before its next call with [`AI_CALLER_NO_LONGER_STANDS`](/docs/cli/errors/ai-caller-no-longer-stands), and nothing more is sent. A Nextly too old to be asked refuses runs with [`AI_CALLER_NOT_RECHECKABLE`](/docs/cli/errors/ai-caller-not-recheckable).
+
 ## When a run fails
 
 A run that fails writes nothing, and ends with a plain message naming the provider and the role, never the key, under one of these codes. The API, the admin and the command line show the same code, with one exception: an answer of the wrong shape is refused by Nextly's own check of the task's shape, so the API and the admin show Nextly's code for a failed outside service, which the command line reads as `AI_ANSWER_UNUSABLE`.
 
-| Code                                                                            | When                                                                               |
-| ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| [`AI_TASK_NOT_DESCRIBED`](/docs/cli/errors/ai-task-not-described)               | Nextly gave the run no description of its task: `nextly` is older than the package |
-| [`AI_TARGET_NOT_AN_ENTRY`](/docs/cli/errors/ai-target-not-an-entry)             | the task reads an entry's fields, and the run names a collection without an entry  |
-| [`AI_RUN_HAS_NO_READER`](/docs/cli/errors/ai-run-has-no-reader)                 | the task reads content, and the run was started as trusted server code             |
-| [`AI_PROVIDER_REFUSED`](/docs/cli/errors/ai-provider-refused)                   | the provider refused the key or the request                                        |
-| [`AI_PROVIDER_TIMED_OUT`](/docs/cli/errors/ai-provider-timed-out)               | every try ran past its time limit                                                  |
-| [`AI_PROVIDER_UNREACHABLE`](/docs/cli/errors/ai-provider-unreachable)           | the provider couldn't be reached                                                   |
-| [`AI_PROVIDER_FAILED`](/docs/cli/errors/ai-provider-failed)                     | the provider kept failing, or answered with something unreadable                   |
-| [`AI_ANSWER_UNUSABLE`](/docs/cli/errors/ai-answer-unusable)                     | the answer wasn't in the task's shape (on the command line)                        |
-| [`AI_RESULT_TARGET_UNAVAILABLE`](/docs/cli/errors/ai-result-target-unavailable) | the task keeps its result where this version can't write it yet                    |
+| Code                                                                            | When                                                                                          |
+| ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| [`AI_TASK_NOT_DESCRIBED`](/docs/cli/errors/ai-task-not-described)               | Nextly gave the run no description of its task: `nextly` is older than the package            |
+| [`AI_TARGET_NOT_AN_ENTRY`](/docs/cli/errors/ai-target-not-an-entry)             | the task reads an entry's fields, and the run names a collection without an entry             |
+| [`AI_RUN_HAS_NO_READER`](/docs/cli/errors/ai-run-has-no-reader)                 | the task reads content, and the run was started as trusted server code                        |
+| [`AI_CALLER_NO_LONGER_STANDS`](/docs/cli/errors/ai-caller-no-longer-stands)     | whoever the run is for no longer stands (a revoked key, a closed account) before a model call |
+| [`AI_CALLER_NOT_RECHECKABLE`](/docs/cli/errors/ai-caller-not-recheckable)       | `nextly` is too old to say whether the run's caller still stands                              |
+| [`AI_PROVIDER_REFUSED`](/docs/cli/errors/ai-provider-refused)                   | the provider refused the key or the request                                                   |
+| [`AI_PROVIDER_TIMED_OUT`](/docs/cli/errors/ai-provider-timed-out)               | every try ran past its time limit                                                             |
+| [`AI_PROVIDER_UNREACHABLE`](/docs/cli/errors/ai-provider-unreachable)           | the provider couldn't be reached                                                              |
+| [`AI_PROVIDER_FAILED`](/docs/cli/errors/ai-provider-failed)                     | the provider kept failing, or answered with something unreadable                              |
+| [`AI_ANSWER_UNUSABLE`](/docs/cli/errors/ai-answer-unusable)                     | the answer wasn't in the task's shape (on the command line)                                   |
+| [`AI_RESULT_TARGET_UNAVAILABLE`](/docs/cli/errors/ai-result-target-unavailable) | the task keeps its result where this version can't write it yet                               |
 
 ## Tracing
 

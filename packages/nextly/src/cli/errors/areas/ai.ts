@@ -1,9 +1,10 @@
 /**
  * Codes for an AI task's run that ended without a result: the task came
- * without its description, named no entry to read or no one to read as, the
- * provider refused it, took too long, couldn't be reached or failed, the
- * model's answer wasn't in the task's shape, or the task keeps its result
- * somewhere the site can't write yet.
+ * without its description, named no entry to read or no one to read as, its
+ * caller no longer stood or couldn't be asked about, the provider refused
+ * it, took too long, couldn't be reached or failed, the model's answer
+ * wasn't in the task's shape, or the task keeps its result somewhere the
+ * site can't write yet.
  *
  * The AI package's run pipeline throws each as a `NextlyError` under the
  * same code, so a run started from the admin, an agent or the command line
@@ -65,6 +66,24 @@ export const AI_CODES = defineCodes({
       "AI_RUN_HAS_NO_READER",
       "A run reads content as its caller, judged as that person's or API key's own read would be. Trusted server code names no caller, so a task that reads content has no one to read it as.",
       "Run the task as a person, or with an API key, that may read what it reads."
+    ),
+  },
+  AI_CALLER_NOT_RECHECKABLE: {
+    cause:
+      "The AI package was handed a run with no way to ask again, during the run, whether its caller may still use it, which a Nextly older than the package doesn't give, so nothing was read or sent to a model.",
+    from: from(
+      "AI_CALLER_NOT_RECHECKABLE",
+      "Before each model call the AI package asks Nextly again whether whoever the run is for still stands: their API key not revoked, expired or changed, their account active. A Nextly older than the package can't be asked, and a run doesn't go on with a caller nobody can re-check.",
+      "Upgrade Nextly and @nextlyhq/plugin-ai together to the same version, then run the task again."
+    ),
+  },
+  AI_CALLER_NO_LONGER_STANDS: {
+    cause:
+      "Whoever an AI task's run was for could no longer use it when it was about to call a model (their API key revoked, expired or changed, or their account no longer active), so the run stopped and nothing more was sent.",
+    from: from(
+      "AI_CALLER_NO_LONGER_STANDS",
+      "Before each model call, the first try, each retry and a fallback, the AI package asks Nextly again whether whoever the run is for still stands. They didn't, so the run stopped there, whatever it had done before.",
+      "Run the task again as a person, or with an API key, that may still use AI. If the key was revoked on purpose, nothing needs doing."
     ),
   },
   AI_RESULT_TARGET_UNAVAILABLE: {

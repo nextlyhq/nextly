@@ -11,6 +11,8 @@
   "AI_ACCESS_LEVEL_EXCEEDED": "An agent asked through the site's command door for a run above what the site's AI access level lets agents run, so it was refused before anything was changed.",
   "AI_ACCESS_OFF": "The site's command door and its discovery document answered as not there: the site's AI access is Off, or the address is not a Nextly site.",
   "AI_ANSWER_UNUSABLE": "The AI provider's answer to an AI task couldn't be read: it wasn't in the shape the task asks for, or wasn't an answer at all, so the run was stopped and nothing was written.",
+  "AI_CALLER_NOT_RECHECKABLE": "The AI package was handed a run with no way to ask again, during the run, whether its caller may still use it, which a Nextly older than the package doesn't give, so nothing was read or sent to a model.",
+  "AI_CALLER_NO_LONGER_STANDS": "Whoever an AI task's run was for could no longer use it when it was about to call a model (their API key revoked, expired or changed, or their account no longer active), so the run stopped and nothing more was sent.",
   "AI_PROVIDER_FAILED": "The AI provider answered an AI task's request with a failure of its own (busy, or failing) on every try, or with an answer that couldn't be read, so nothing was written.",
   "AI_PROVIDER_REFUSED": "The AI provider refused an AI task's request: its key (a 401 or 403 answer) or the request itself (another 4xx answer), so nothing was written.",
   "AI_PROVIDER_TIMED_OUT": "The AI provider didn't answer an AI task's request in time: every try ran past its time limit, or the run's deadline came first, so nothing was written.",

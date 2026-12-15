@@ -11,6 +11,8 @@ export const AI_RUN_CODES = [
   "AI_TASK_NOT_DESCRIBED",
   "AI_TARGET_NOT_AN_ENTRY",
   "AI_RUN_HAS_NO_READER",
+  "AI_CALLER_NOT_RECHECKABLE",
+  "AI_CALLER_NO_LONGER_STANDS",
   "AI_RESULT_TARGET_UNAVAILABLE",
   "AI_PROVIDER_REFUSED",
   "AI_PROVIDER_TIMED_OUT",
@@ -23,13 +25,15 @@ type AIRunCode = (typeof AI_RUN_CODES)[number];
 
 /**
  * The status each code answers with over HTTP: 400 when the run asks what
- * its task can't do, 502 when the provider failed, 504 when it took too long, 503 when the site can't do what
+ * its task can't do, 401 when its caller no longer stands, 502 when the provider failed, 504 when it took too long, 503 when the site can't do what
  * the task asks yet.
  */
 const STATUS: Record<AIRunCode, number> = {
   AI_TASK_NOT_DESCRIBED: 503,
   AI_TARGET_NOT_AN_ENTRY: 400,
   AI_RUN_HAS_NO_READER: 400,
+  AI_CALLER_NOT_RECHECKABLE: 503,
+  AI_CALLER_NO_LONGER_STANDS: 401,
   AI_RESULT_TARGET_UNAVAILABLE: 503,
   AI_PROVIDER_REFUSED: 502,
   AI_PROVIDER_TIMED_OUT: 504,
@@ -158,6 +162,32 @@ export function runHasNoReader(request: {
   return aiRunError(
     "AI_RUN_HAS_NO_READER",
     `The AI task "${task}" reads content, and this run names no one to read it as: it was started as trusted server code. Run it as a person or with an API key. Nothing was read or sent to a model.`,
+    { task }
+  );
+}
+
+/**
+ * Core handed the run no way to ask again whether its caller still stands: a
+ * Nextly older than this package. A run that reads content or calls a model
+ * on a caller nobody can re-check is refused.
+ */
+export function callerNotRecheckable(task: string): NextlyError {
+  return aiRunError(
+    "AI_CALLER_NOT_RECHECKABLE",
+    `The AI task "${task}" can't run: this version of Nextly can't confirm, during a run, that whoever it runs for may still use it. Upgrade Nextly and @nextlyhq/plugin-ai together. Nothing was read or sent to a model.`,
+    { task }
+  );
+}
+
+/**
+ * The run's caller no longer stands (their API key revoked, expired or
+ * changed, their account no longer active), asked again before a model call.
+ * Core's refusal says nothing of which, and nor does this.
+ */
+export function callerNoLongerStands(task: string): NextlyError {
+  return aiRunError(
+    "AI_CALLER_NO_LONGER_STANDS",
+    `The AI task "${task}" stopped: whoever it runs for may no longer use it (their API key revoked, expired or changed, or their account no longer active). Nothing more was sent to a model.`,
     { task }
   );
 }
