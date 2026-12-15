@@ -248,6 +248,37 @@ async function clickLink(page: Page, href: string): Promise<void> {
 }
 
 /**
+ * From the dashboard to the Posts list the way a reader goes: the Content menu, then its Posts
+ * link, each a real click. On the wide layout the rail's Content link opens the panel beside the
+ * column; on a phone the drawer's Content entry opens the panel inside the drawer, over the
+ * column, which closes once Posts is followed.
+ */
+async function openPostsFromTheContentMenu(
+  page: Page,
+  wide: boolean
+): Promise<void> {
+  if (wide) {
+    await page
+      .getByRole("navigation")
+      .getByRole("link", { name: "Content", exact: true })
+      .click();
+    await page
+      .getByTestId("sub-sidebar")
+      .getByRole("link", { name: "Posts", exact: true })
+      .click();
+    return;
+  }
+  await page.getByRole("button", { name: "Open the navigation menu" }).click();
+  const drawer = page.getByRole("dialog", { name: "Navigation menu" });
+  await drawer.getByRole("button", { name: "Content" }).click();
+  await drawer
+    .getByTestId("sub-sidebar")
+    .getByRole("link", { name: "Posts", exact: true })
+    .click();
+  await expect(drawer).toBeHidden();
+}
+
+/**
  * Where the rail's Content link goes from the dashboard: a page away from it that every reader
  * with content has, whatever the site seeded. Read from the rail's own link, which is in the page
  * at every width (hidden on a phone, behind the drawer), so following it is an in-app visit.
@@ -390,10 +421,10 @@ for (const size of WIDTHS) {
     await forgetShifts(page);
     await measureLeavingTheDashboard(page);
 
-    // Followed with a real click, as a reader does: the column moving with a
-    // navigation the reader started is not a layout shift, and the browser
-    // records it as following input.
-    await clickLink(page, "/admin/collections/posts");
+    // Followed with real clicks, as a reader does, through the Content menu:
+    // the column moving with a navigation the reader started is not a layout
+    // shift, and the browser records it as following input.
+    await openPostsFromTheContentMenu(page, wide);
     await page.waitForURL(/\/admin\/collections\/posts/);
     await waitForShellAnswers(page);
     if (wide) {
