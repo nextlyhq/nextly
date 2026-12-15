@@ -158,11 +158,11 @@ fieldset.nx-inspector__fields {
    * label, so the field is focused either way.
    */
   /*
-   * Shown when its field is pointed at or focused. The section heading's dot
-   * says which sections hold values at a glance, and a dot beside every field
-   * as well was the noise the design leaves out. Faded rather than hidden, so
-   * the dot keeps its place (nothing shifts when it appears) and its spoken
-   * label, which `visibility` or `display` would take away.
+   * A dot for a value from elsewhere is shown when its field is pointed at
+   * or focused: that value's source is named in words beside it already.
+   * Faded rather than hidden, so the dot keeps its place (nothing shifts
+   * when it appears) and its spoken label, which `visibility` or `display`
+   * would take away.
    */
   opacity: 0;
   transition: opacity 120ms ease-out;
@@ -173,8 +173,20 @@ fieldset.nx-inspector__fields {
   opacity: 1;
 }
 
+/*
+ * A value set here is marked always, without pointing at it, so an author
+ * reads at a glance what this block changes and which rows a reset brings
+ * back. Drawn before the label's words, the label kept in its own colour:
+ * the dot alone says "set here". Only drawn there: in the document it keeps
+ * the shared row's set-mark place after the words (`field-row.tsx`), so the
+ * label is still read as its name first.
+ */
 .nx-style-inspector__provenance[data-provenance="authored"] {
+  order: -1;
+  /* The label's own gap sets it off from the words it comes before. */
+  margin-inline: 0;
   background-color: var(--nx-chart-2);
+  opacity: 1;
 }
 
 .nx-style-inspector__provenance[data-provenance="inherited"] {
@@ -198,22 +210,23 @@ fieldset.nx-inspector__fields {
 }
 
 /*
- * Where an inherited value comes from, in at most three words, always in
- * sight: the value the control shows greyed is half an answer without it.
- * A muted pill on the label's line, after the label's words, as the agreed
- * design draws it beside a value. One line, so the row stays one line: it
- * gives way before the label does (its shrink a hundred times the label's),
- * ending in an ellipsis, its whole source in its tooltip and its name.
+ * Where an inherited value comes from, always in sight: "from Hero style",
+ * "from site". The value the control shows is half an answer without it.
+ * Quiet words in small type, in the panel's muted text colour, which reads at
+ * 4.5:1 on the panel in both themes: a value from elsewhere is a value in
+ * force, never drawn as if disabled. Inside the field's box, after the value
+ * it marks, where the box shows the value alone; else with the label, under
+ * its words beside a control and after them above one (below). One line: after
+ * the label's words it gives way before the label does (its shrink a hundred
+ * times the label's), ending in an ellipsis, its whole source in its tooltip
+ * and its name.
  */
 .nx-style-inspector__source-tag {
   flex: 0 100 auto;
   min-width: 0;
   overflow: hidden;
-  padding: 0 0.375rem;
-  border: 1px solid var(--nx-builder-border);
-  border-radius: 999px;
-  font-size: 0.6875rem;
-  font-weight: 500;
+  font-size: 0.65625rem;
+  font-weight: 400;
   line-height: 1.4;
   color: var(--nx-builder-text-muted);
   text-overflow: ellipsis;
@@ -221,33 +234,41 @@ fieldset.nx-inspector__fields {
 }
 
 /*
- * An empty size field draws the value in force in its box and its tag
- * beside it there, where the tag marks the value it belongs to. The label's
- * own tag is then drawn out of sight, kept for the field's accessible name.
+ * The value in force from elsewhere, shown in an empty field as its
+ * placeholder, read in the panel's muted text colour at full strength. The
+ * admin's fields draw a placeholder at half strength, which reads as a
+ * disabled field and falls under 4.5:1; here the placeholder is the value
+ * the page shows. Its "from …" words, and the dot a value set here has,
+ * keep it apart from a value set on this block.
+ */
+.nx-style-inspector .nx-inspector__field input::placeholder {
+  color: var(--nx-builder-text-muted);
+  opacity: 1;
+}
+
+/*
+ * Where the tag is drawn, one rule for every field and at every width the
+ * panel takes. A box that shows the value alone (a list, a font, a short
+ * plain number) has the room for it after the value: "Inter from site",
+ * "1.5 from Body". A box that holds a unit too, a value too long to share
+ * it, and a colour beside its swatch have not, so it is read on the label's
+ * side (below). `source-tag.tsx` decides which, from what the field shows.
+ *
+ * While the box draws it, the label's own tag is out of sight, kept for the
+ * field's accessible name.
  */
 .nx-style-inspector__in-field-tag {
   display: flex;
   /*
-   * A word of it, 3.5rem, where the box has the room, and less where it
-   * hasn't: the tag gives its room up before the value, its unit and the
-   * label beside the box do. A container, so its width is the room the box
-   * gives it rather than its words: what the box needs at the least
-   * (min-content), which the row's label column is measured against, counts
-   * none of it. With a minimum width of its own the tag widened the box past
-   * what its value needs, and at the panel's narrowest and default widths
-   * the label beside it was cut to "He…" for Height.
+   * The room the box has left after the value, its words starting right
+   * after it. A container, so its width is that room rather than its words:
+   * what the box needs at the least counts none of it, and a long source
+   * never takes the room of the label beside the box.
    */
-  flex: 0 1 3.5rem;
+  flex: 1 1 0;
   min-width: 0;
   container-type: inline-size;
   padding-inline-end: 0.25rem;
-}
-
-/* Under a word's room the tag is not drawn at all: never a lone letter. */
-@container (max-width: 3.4rem) {
-  .nx-style-inspector__in-field-tag > * {
-    display: none;
-  }
 }
 
 /*
@@ -261,14 +282,106 @@ fieldset.nx-inspector__fields {
   line-height: 1.4;
 }
 
-/* Its place kept while the field's own value is typed over it. */
-.nx-style-inspector__in-field-tag[data-held] {
-  visibility: hidden;
+/*
+ * The short value it follows, as `source-tag.tsx` counts one: five
+ * characters and the field's start padding. Only while the value in force
+ * shows: once one is typed the tag goes and the field takes the whole box.
+ */
+.nx-style-inspector
+  .nx-inspector__field:not([data-side])
+  > .nx-style-inspector__numeric:has(> .nx-style-inspector__in-field-tag)
+  > input:first-child:placeholder-shown {
+  flex: 0 0 calc(5ch + 1rem);
+  min-width: 0;
+  padding-inline-end: 0.25rem;
 }
 
+.nx-style-inspector__numeric:has(> input:not(:placeholder-shown))
+  > .nx-style-inspector__in-field-tag {
+  display: none;
+}
+
+/*
+ * In a list's box the tag follows the value straight after its words,
+ * "Inter from site ⌄", the chevron kept at the box's end. The pair takes the
+ * room the box gives and counts none of it in the least room the row needs,
+ * as a list's value alone does (`style-inspector.css`), so the label beside
+ * the box is never cut for it.
+ */
+.nx-style-inspector__with-source {
+  display: flex;
+  flex: 1 1 0;
+  align-items: baseline;
+  gap: 0.25rem;
+  min-width: 0;
+  inline-size: 0;
+}
+
+/* The value as wide as its words, so its source follows them. */
+.nx-style-inspector
+  .nx-style-inspector__with-source
+  > [data-slot="select-value"],
+.nx-style-inspector .nx-style-inspector__with-source > .nx-font-pick__value {
+  flex: 0 1 auto;
+  min-width: 0;
+  inline-size: auto;
+}
+
+/*
+ * As wide as its words, and given up long before the value's, down to
+ * "from site": a value never hides where it comes from, since the label's own
+ * tag is out of sight. No container here: the pair already counts none of its
+ * words in what the row needs, and the tag takes its width from them.
+ */
+.nx-style-inspector__with-source > .nx-style-inspector__in-field-tag {
+  flex: 0 100 auto;
+  min-width: 3rem;
+  container-type: normal;
+  padding-inline-end: 0;
+}
+
+/*
+ * A typed field holding the tag draws as one box, the tag inside it, as a
+ * field with a unit does (`style-inspector.css`): the box takes the border,
+ * background and focus ring, and the field inside gives its own up. The
+ * spacing sides keep their own drawing.
+ */
+.nx-inspector__field:not([data-side])
+  > .nx-style-inspector__numeric:has(> .nx-style-inspector__in-field-tag) {
+  gap: 0;
+  border: 1px solid var(--nx-input);
+  border-radius: var(--radius-md);
+  background: var(--nx-background);
+}
+
+.nx-inspector__field:not([data-side])
+  > .nx-style-inspector__numeric:has(> .nx-style-inspector__in-field-tag):has(
+    [aria-invalid="true"]
+  ) {
+  border-color: var(--nx-destructive);
+}
+
+.nx-inspector__field:not([data-side])
+  > .nx-style-inspector__numeric:has(
+    > .nx-style-inspector__in-field-tag
+  ):focus-within {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: -1px;
+}
+
+.nx-inspector__field:not([data-side])
+  > .nx-style-inspector__numeric:has(> .nx-style-inspector__in-field-tag)
+  > input {
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+/* A side of a box is named by its place, its label's line not drawn. */
 .nx-inspector__field:has(.nx-style-inspector__in-field-tag)
   > label
-  .nx-style-inspector__source-tag {
+  .nx-style-inspector__source-tag,
+.nx-inspector__field[data-side] > label .nx-style-inspector__source-tag {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -293,6 +406,65 @@ fieldset.nx-inspector__fields {
   > .nx-style-inspector__field-label-text {
   flex: 0 1 auto;
   min-width: min-content;
+}
+
+/*
+ * Beside its control, a label has no room for the tag after its words
+ * ("Font weight" alone nearly fills the column), so the tag takes the line
+ * under them, the whole column wide: "Font size", "from Text style". The two
+ * lines are as tall as the control beside them, so a row is no taller for
+ * its source and no control moves once a value is set.
+ */
+.nx-style-inspector
+  .nx-inspector__field[data-row="beside"]:not(
+    :has(.nx-style-inspector__in-field-tag)
+  )
+  > :is(label, .nx-inspector__field-name):has(
+    > .nx-style-inspector__source-tag
+  ) {
+  display: flex;
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+.nx-style-inspector
+  .nx-inspector__field[data-row="beside"]:not(
+    :has(.nx-style-inspector__in-field-tag)
+  )
+  > :is(label, .nx-inspector__field-name)
+  > .nx-style-inspector__source-tag {
+  order: 1;
+  flex: 0 0 100%;
+  line-height: 0.75rem;
+  /* A pixel of room over and under the letters, which the ellipsis' clipping
+     would shave at so tight a line, given back so the line is no taller. */
+  padding-block: 1px;
+  margin-block: -1px;
+}
+
+/*
+ * Out of sight once something is typed over the value it names, a color's
+ * first characters before they are a color included, its line kept so the
+ * row holds still. Only where the field shows that value as its placeholder.
+ */
+.nx-style-inspector
+  .nx-inspector__field:has(
+    input[placeholder]:not([placeholder=""], :placeholder-shown)
+  )
+  > label
+  > .nx-style-inspector__source-tag {
+  visibility: hidden;
+}
+
+/*
+ * A cell of values side by side is half the panel wide, and has nothing to
+ * reset while its value comes from elsewhere: its label takes the end slot's
+ * room too, for the tag after its words.
+ */
+.nx-style-inspector
+  .nx-inspector__field[data-cell]
+  > label:has(> .nx-style-inspector__source-tag) {
+  grid-column: 1 / -1;
 }
 
 /*

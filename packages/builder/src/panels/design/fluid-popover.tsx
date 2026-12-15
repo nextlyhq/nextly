@@ -134,6 +134,7 @@ function SizePair({
   small,
   large,
   readOnly,
+  said,
   onSmall,
   onLarge,
   onCommit,
@@ -141,6 +142,8 @@ function SizePair({
   small: string;
   large: string;
   readOnly: boolean;
+  /** The id of the sentence under them, which says what is wrong with one. */
+  said: string;
   onSmall: (text: string) => void;
   onLarge: (text: string) => void;
   onCommit?: () => void;
@@ -151,20 +154,25 @@ function SizePair({
     label: string,
     value: string,
     onChange: (text: string) => void
-  ): React.JSX.Element => (
-    <div className="nx-fluid__size">
-      <label className="nx-vars-editor__label" htmlFor={`${id}-${end}`}>
-        {label}
-      </label>
-      <PxInput
-        id={`${id}-${end}`}
-        value={value}
-        readOnly={readOnly}
-        onChange={onChange}
-        {...(onCommit === undefined ? {} : { onCommit })}
-      />
-    </div>
-  );
+  ): React.JSX.Element => {
+    const invalid = sizeOf(value) === undefined;
+    return (
+      <div className="nx-fluid__size">
+        <label className="nx-vars-editor__label" htmlFor={`${id}-${end}`}>
+          {label}
+        </label>
+        <PxInput
+          id={`${id}-${end}`}
+          value={value}
+          readOnly={readOnly}
+          invalid={invalid}
+          describedBy={invalid ? said : undefined}
+          onChange={onChange}
+          {...(onCommit === undefined ? {} : { onCommit })}
+        />
+      </div>
+    );
+  };
   return (
     <div className="nx-fluid__sizes">
       {field("small", FLUID_WORDS.onSmall, small, onSmall)}
@@ -208,6 +216,7 @@ export function FluidSizeFields({
   hook: FluidHook;
   readOnly: boolean;
 }): React.JSX.Element {
+  const saidId = React.useId();
   // A range the site's code locks is not changed from here.
   const rangeLocked = React.useContext(FluidRangeLocked);
   const range = hook.range ?? DEFAULT_FLUID_RANGE;
@@ -230,11 +239,12 @@ export function FluidSizeFields({
         small={drafts.small}
         large={drafts.large}
         readOnly={readOnly}
+        said={saidId}
         onSmall={text => setDrafts(current => ({ ...current, small: text }))}
         onLarge={text => setDrafts(current => ({ ...current, large: text }))}
         onCommit={commit}
       />
-      <p className="nx-fluid__said" role="status">
+      <p className="nx-fluid__said" id={saidId} role="status">
         {ready === undefined
           ? FLUID_WORDS.typeTwo
           : fluidSentence(ready.small, ready.large, range)}

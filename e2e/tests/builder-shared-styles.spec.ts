@@ -328,7 +328,7 @@ test.describe("shared styles on a block", () => {
     // its name and tooltip.
     const tag = field.getByRole("note", { name: "Comes from Card" });
     await expect(tag).toBeVisible();
-    await expect(tag).toHaveText("Card");
+    await expect(tag).toHaveText("from Card");
 
     // Overridden on this block.
     await colourField(page).fill(BLACK.hex);

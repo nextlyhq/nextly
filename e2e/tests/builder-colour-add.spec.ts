@@ -111,8 +111,9 @@ async function addInto(
   group: string,
   name: string
 ) {
-  // Read from the page itself: the open form hides the panel from roles.
-  const rows = panel.locator(".nx-vars__row");
+  // Read from the page itself: the open form hides the panel from roles, and
+  // with it whatever is looked for inside it.
+  const rows = page.locator(".nx-vars__row");
   const before = await rows.count();
   await panel
     .getByRole("button", { name: `Add color to ${group}`, exact: true })
@@ -122,9 +123,9 @@ async function addInto(
   const field = form.getByLabel("Name", { exact: true });
   await expect(field).toBeFocused();
   await field.fill(name);
-  // Nothing added yet: as many rows as before, and no "New colour".
+  // Nothing added yet: as many rows as before, and no "New color".
   await expect(rows).toHaveCount(before);
-  await expect(panel.getByText("New colour")).toHaveCount(0);
+  await expect(rows.getByText("New color")).toHaveCount(0);
   await form.getByRole("button", { name: "Add color", exact: true }).click();
   await expect(form).toBeHidden();
 }
@@ -187,11 +188,25 @@ test("the pinned Add color files the colour in no group, shows it selected, and 
     await expect(form.getByRole("switch")).toHaveCount(0);
     await expect(form.getByLabel("Color", { exact: true })).toBeVisible();
     await form.getByLabel("Name", { exact: true }).fill("Pinned");
-    // The contrast is one badge, its details on hover.
+    // The contrast is one badge naming the pair it checked; its whole table
+    // opens on hover and stays once the pointer has left it.
     const badge = form.getByRole("button", { name: /^Contrast/ });
-    await expect(badge).toBeVisible();
+    await expect(badge).toContainText(/Text on (Page background|this color)/);
     await badge.hover();
-    await expect(page.getByRole("tooltip")).toContainText("On background");
+    const contrast = page.getByRole("dialog", { name: "Contrast" });
+    await expect(contrast).toContainText("On background");
+    await form.getByText("New color", { exact: true }).hover();
+    await page.waitForTimeout(500);
+    await expect(contrast).toBeVisible();
+    // Inside the badge's box the color's value is still whole.
+    expect(
+      await form
+        .getByLabel("Color", { exact: true })
+        .evaluate(input => input.scrollWidth <= input.clientWidth)
+    ).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(contrast).toBeHidden();
+    await expect(form).toBeVisible();
     await form.getByRole("button", { name: "Add color", exact: true }).click();
     await expect(form).toBeHidden();
     // Shown selected: its own editor open beside its row, which keeps its
@@ -199,7 +214,8 @@ test("the pinned Add color files the colour in no group, shows it selected, and 
     const own = page.getByRole("dialog", { name: "Edit Pinned" });
     await expect(own).toBeVisible();
     await expect(own.getByLabel("Light", { exact: true })).toBeVisible();
-    const row = panel.locator('[data-variable-key="color.pinned"]');
+    // From the page itself: its open editor hides the panel from roles.
+    const row = page.locator('[data-variable-key="color.pinned"]');
     await expect(row).toHaveAttribute("data-open");
     await expect
       .poll(async () => {

@@ -295,7 +295,7 @@ export const pageBuilder = (
     },
     // A deploy's `nextly migrate`, and `nextly plugins install`, count the
     // pages into the usage index, so a deployed site starts counted rather
-    // than refusing every removal until someone presses Count now
+    // than refusing every removal until a count has finished
     // (`usage-count-after-migrate`). The install covers a first deploy that
     // migrates before the plugin is installed, which skips `onMigrate`.
     // Bounded, and safe beside another run, as `onMigrate` must be.

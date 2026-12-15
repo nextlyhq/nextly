@@ -527,7 +527,7 @@ function InspectorTabList({
   // One segmented bar across the start of the panel, drawn unlike the value
   // choices below it; the classes carry the inspector's own tab rules over
   // the shared tabs'. The options menu is at
-  // the end of the search row below, after "Only changed", so the keyboard
+  // the end of the search row below, after "Set here", so the keyboard
   // meets the panel's head in the order it reads.
   return (
     <div className="nx-inspector__tabrow">
@@ -727,7 +727,7 @@ function SelectionInspector({
     added,
     inspection
   );
-  // "Find a setting" and "Only changed", kept across selections above this.
+  // "Find a setting" and "Set here", kept across selections above this.
   const filter = useFilterState();
   const find = useFindShortcut();
   // What the Style tab draws, while it is open, for the target it edits.
@@ -963,7 +963,7 @@ function SelectionInspector({
 }
 
 /**
- * Where else the selected block holds styles, under Style while Only changed
+ * Where else the selected block holds styles, under Style while Set here
  * is on: by device at the edited state, by state at the edited device.
  */
 function StyleChangedElsewhere({

@@ -24,6 +24,7 @@ import {
 
 import { block, clickBlock, selection } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
+import { openPanelSection } from "./support/builder-chrome";
 import { storedPageNodes, storedWords } from "./support/stored-page";
 import { test } from "./support/test";
 
@@ -97,6 +98,7 @@ async function select(page: Page, id: string): Promise<void> {
 /** Type `words` at the end of the Form's first field's label, staying in it. */
 async function typeInLabel(page: Page, words: string): Promise<Locator> {
   await select(page, FORM);
+  await openPanelSection(page, "Content", "Fields");
   await inspector(page)
     .getByRole("list", { name: "Fields" })
     .getByRole("button", { name: /^Name/ })

@@ -13,6 +13,7 @@ import type { NamedClass } from "@nextlyhq/blocks-engine";
 import { TooltipProvider } from "@nextlyhq/ui";
 import * as React from "react";
 
+import { USAGE_COUNT_WORDS } from "../../glossary/words";
 import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import { sharedStyleKindName } from "../../styles/shared-style-library";
 import { blockLabel } from "../add/inserter";
@@ -48,7 +49,7 @@ function variablesSource(
     usage: async (ids, signal) => {
       const read = await access.usage(ids, signal);
       // Each floor says whether the site is still counting it, so a row can
-      // tell "not counted yet" from a floor nothing will make whole.
+      // tell "still checking" from a floor nothing will make whole.
       const values =
         read.whole || read.counting === undefined
           ? read.variables
@@ -60,7 +61,6 @@ function variablesSource(
             );
       return { ...read, values };
     },
-    ...(access.count === undefined ? {} : { count: access.count }),
   };
 }
 
@@ -101,7 +101,7 @@ export interface VariableUsageHere {
 /**
  * The row's tooltip: its whole name, which the row cuts only past two
  * lines, and how widely it is used ("Used in 14 places", "Not used", or
- * "Not counted yet" while the count is being read). Shown when the row is
+ * "Still checking" while the count is being read). Shown when the row is
  * pointed at or takes focus, so keyboard and touch users meet it too. Above
  * the row and at its end. Closed while the row's editor or menu is open:
  * opened by the row's focus, it stayed up over the editor in a browser and
@@ -129,7 +129,7 @@ export function CountTip({
   const usage =
     reach === undefined
       ? counted
-        ? NOT_COUNTED
+        ? USAGE_COUNT_WORDS.stillChecking
         : undefined
       : variableCountWords(reach);
   // Wrapped whether or not the count has arrived, so the row's button is
@@ -155,9 +155,6 @@ export function CountTip({
     </TooltipProvider>
   );
 }
-
-/** What a row's tooltip says while its usage is still being read. */
-const NOT_COUNTED = "Not counted yet";
 
 /** How many places the in-use box names before "Show all". */
 const FIRST_USES = 5;

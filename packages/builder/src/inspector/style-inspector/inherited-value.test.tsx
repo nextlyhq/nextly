@@ -284,13 +284,13 @@ describe("a placed Button's empty fields in a state", () => {
       expect(background.painted).toBe("#2563eb");
       expect(background.swatchInherited).toBe(true);
       // The tier alone: the field names the variable already.
-      expect(background.tag).toBe("Block defaults");
+      expect(background.tag).toBe("from site");
       expect(background.whole).toBe(
         "Comes from this block's defaults in its base state, as the Primary variable"
       );
       const text = field("Color");
       expect(text.placeholder).toBe("Background");
-      expect(text.tag).toBe("Block defaults");
+      expect(text.tag).toBe("from site");
     });
 
     it(`says Normal in ${state} for a value the block sets in Normal`, () => {
@@ -302,14 +302,14 @@ describe("a placed Button's empty fields in a state", () => {
       const background = field("background › Color");
       expect(background.placeholder).toBe("#ff0000");
       expect(background.painted).toBe("#ff0000");
-      expect(background.tag).toBe("Normal");
+      expect(background.tag).toBe("from Normal");
     });
 
     it(`names the block style the value comes from in ${state}`, () => {
       placedButton(state, { classes: ["look:core/button:secondary"] });
       const background = field("background › Color");
       expect(background.placeholder).toBe("Surface");
-      expect(background.tag).toBe("Secondary style");
+      expect(background.tag).toBe("from Secondary style");
       expect(background.whole).toBe(
         "Comes from Secondary block style in its base state, as the Surface variable"
       );
@@ -404,9 +404,9 @@ describe("the Button's style editor (Design › Styles › Button › Primary)",
     expect(background.value).toBe("");
     expect(background.placeholder).toBe("Primary");
     expect(background.painted).toBe("#2563eb");
-    expect(background.tag).toBe("Block defaults");
+    expect(background.tag).toBe("from site");
     expect(field("Color").placeholder).toBe("Background");
-    expect(field("Color").tag).toBe("Block defaults");
+    expect(field("Color").tag).toBe("from site");
   });
 
   for (const state of ["Hover", "Disabled"]) {
@@ -422,11 +422,11 @@ describe("the Button's style editor (Design › Styles › Button › Primary)",
       const background = field("background › Color");
       expect(background.value).toBe("");
       expect(background.placeholder).toBe("#123456");
-      expect(background.tag).toBe("Normal");
+      expect(background.tag).toBe("from Normal");
       expect(background.whole).toBe("Comes from this style in its base state");
       const text = field("Color");
       expect(text.placeholder).toBe("Background");
-      expect(text.tag).toBe("Block defaults");
+      expect(text.tag).toBe("from site");
     });
   }
 
@@ -435,7 +435,7 @@ describe("the Button's style editor (Design › Styles › Button › Primary)",
     await chooseState("Hover");
     const background = field("background › Color");
     expect(background.placeholder).toBe("Surface");
-    expect(background.tag).toBe("Normal");
+    expect(background.tag).toBe("from Normal");
   });
 
   it("never shows the type's starred style under the style edited, which a block wearing it never gets", async () => {
@@ -448,10 +448,10 @@ describe("the Button's style editor (Design › Styles › Button › Primary)",
         : look
     );
     styleEditor(PRIMARY, library);
-    expect(field("background › Color").tag).toBe("Block defaults");
+    expect(field("background › Color").tag).toBe("from site");
     expect(field("background › Color").placeholder).toBe("Primary");
     await chooseState("Hover");
-    expect(field("Color").tag).toBe("Block defaults");
+    expect(field("Color").tag).toBe("from site");
     expect(field("Color").placeholder).toBe("Background");
   });
 
@@ -463,7 +463,7 @@ describe("the Button's style editor (Design › Styles › Button › Primary)",
     await chooseState("Hover");
     const radius = field("Border radius");
     expect(radius.placeholder).toBe("20");
-    expect(radius.tag).toBe("Block defaults");
+    expect(radius.tag).toBe("from Block defaults");
   });
 
   it("keeps a block's own style in its defaults' tier, where the defaults' Hover wins over its Normal", async () => {
@@ -498,7 +498,7 @@ describe("the Button's style editor (Design › Styles › Button › Primary)",
     await chooseState("Hover");
     const background = field("background › Color");
     expect(background.placeholder).toBe("#0000ff");
-    expect(background.tag).toBe("Block defaults");
+    expect(background.tag).toBe("from Block defaults");
     // And the page agrees: a block of the type, hovered, draws blue.
     const page = pageOf({ id: "p", type: "acme/push", props: {} });
     const placed = traceOf(page, library, blocks);
@@ -673,7 +673,7 @@ describe("a shared style in its editor", () => {
       frame.dispatchEvent(new Event("load"));
     });
     openEveryGroup();
-    await waitFor(() => expect(field("Font size").tag ?? "").toMatch(/^H2 · /));
+    await waitFor(() => expect(field("Font size").tag).toBe("from site"));
     expect(field("Font size").placeholder).toBe("30");
   });
 

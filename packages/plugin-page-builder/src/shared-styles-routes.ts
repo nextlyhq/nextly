@@ -629,7 +629,7 @@ function notWholeReason(
   }
   if (counted) {
     return {
-      message: `Some pages are still being counted, so no ${noun} can be removed yet. Try again shortly, or count them now with Count now.`,
+      message: `Some pages are still being counted, so no ${noun} can be removed yet. Try again shortly.`,
       used: false,
     };
   }
@@ -652,7 +652,7 @@ export type UncoveredReasons = (
  * An index that is not whole is counted first, for at most
  * {@link REMOVAL_COUNT_MS}, and judged again: on a site no scheduler drains,
  * nothing else counts the pages that existed before the index, and every
- * removal there would otherwise be refused until someone presses Count now.
+ * removal there would otherwise be refused for good.
  * The count is the backfill's own run, which records its progress and stops
  * quietly where a newer run has taken over, so two removals counting at once
  * neither count a page twice nor leave the index wrong.

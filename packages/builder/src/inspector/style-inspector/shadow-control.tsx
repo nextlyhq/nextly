@@ -221,7 +221,11 @@ export function ShadowControl(props: ShadowControlProps): React.JSX.Element {
                       layers === null ? null : writeShadow(layers, tokens)
                     )
             }
-            onEditAsCss={() => setAsCss(true)}
+            onEditAsCss={() => {
+              // The fields go, and what one of them refused goes with them.
+              setRefusal(undefined);
+              setAsCss(true);
+            }}
           />
         )}
         {names === undefined ? null : (

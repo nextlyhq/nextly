@@ -18,6 +18,7 @@ import {
 import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
+import { addThrough } from "./add-form.fixture";
 import { TokensPanel } from "./tokens-panel";
 import { DESIGN_TAB_GROUPS } from "./tokens-studio";
 
@@ -141,18 +142,19 @@ describe("the Spacing tab's groups", () => {
   it("adds a spacing from Spacing steps' add row into Spacing steps", async () => {
     render(<SpacingTab />);
     const steps = screen.getByRole("region", { name: "Spacing steps" });
-    fireEvent.click(
+    await addThrough(
       within(steps).getByRole("button", {
         name: "Add spacing to Spacing steps",
-      })
+      }),
+      "New spacing",
+      "Add spacing",
+      { Value: "12" }
     );
-    await screen.findByRole("dialog", { name: "Edit New spacing" });
     expect(
       document.querySelector(
-        '[data-fold="spacing-steps"] [data-variable-key="space.new-spacing"]'
+        '[data-fold="spacing-steps"] [data-variable-key="space.12-px"]'
       )
     ).not.toBeNull();
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   });
 
   it("names its two add rows apart, each by the list it adds to", () => {
@@ -233,14 +235,17 @@ describe("the Spacing tab's groups", () => {
 
   it("adds each kind to its own group, and other values to Other values", async () => {
     render(<SpacingTab />);
-    fireEvent.click(screen.getByRole("button", { name: "Add radius" }));
-    await screen.findByRole("dialog", { name: "Edit New radius" });
+    await addThrough(
+      screen.getByRole("button", { name: "Add radius" }),
+      "New radius",
+      "Add radius",
+      { Value: "12" }
+    );
     expect(
       document.querySelector(
-        '[data-group="radius"] [data-variable-key="radius.new-radius"]'
+        '[data-group="radius"] [data-variable-key="radius.12-px"]'
       )
     ).not.toBeNull();
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   });
 });
 

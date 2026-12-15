@@ -24,6 +24,7 @@ import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { HOW_TEXT_WORKS_DOCS_HREF } from "../../shell/docs-links";
+import { addThrough, fill, press } from "./add-form.fixture";
 import {
   TokensPanel,
   useVariablesHeader,
@@ -463,7 +464,7 @@ describe("the rows", () => {
     expectNoModeSwitch();
   });
 
-  it("shows one line with an Add type size action when there are no type sizes", () => {
+  it("shows one line with an Add type size action when there are no type sizes", async () => {
     const onChange = vi.fn();
     render(
       <Hosted
@@ -472,12 +473,17 @@ describe("the rows", () => {
       />
     );
     expect(screen.getByText(/No type sizes yet/)).toBeDefined();
-    fireEvent.click(screen.getByRole("button", { name: "Add type size" }));
+    await addThrough(
+      screen.getByRole("button", { name: "Add type size" }),
+      "New type size",
+      "Add type size",
+      { Name: "Intro", Size: "20px" }
+    );
     const names = (onChange.mock.calls[0]?.[0] as SiteTokenSet).tokens.map(
       t => t.name
     );
-    expect(names).toContain("font-size.new-size");
-    expect(names).toContain("line-height.new-size");
+    expect(names).toContain("font-size.intro");
+    expect(names).toContain("line-height.intro");
   });
 });
 
@@ -1134,9 +1140,7 @@ describe("a type size's line height", () => {
 });
 
 describe("a variable added past the first page", () => {
-  it("is shown and opened, though its group holds more than a page", async () => {
-    // Spacing, which is added at once; a colour's add opens the Add color
-    // form instead.
+  it("is shown and focused, though its group holds more than a page", async () => {
     const many: SiteTokenSet = {
       tokens: Array.from({ length: 51 }, (_, n) => ({
         name: `space.s${String(n)}`,
@@ -1145,14 +1149,15 @@ describe("a variable added past the first page", () => {
       })),
     };
     render(<Hosted tokens={many} groups={["spacing"]} />);
-    fireEvent.click(screen.getByRole("button", { name: "Add spacing" }));
-    const editor = await screen.findByRole("dialog");
-    expect(editor.getAttribute("aria-label")).toBe("Edit New spacing");
-    // Its row is mounted too (the open editor hides the rest of the page
-    // from the accessibility tree, so it is found by its key).
-    expect(
-      document.querySelector('[data-variable-key="space.new-spacing"]')
-    ).not.toBeNull();
+    await addThrough(
+      screen.getByRole("button", { name: "Add spacing" }),
+      "New spacing",
+      "Add spacing",
+      { Name: "Gutter", Value: "99" }
+    );
+    const added = document.querySelector('[data-variable-key="space.gutter"]');
+    expect(added).not.toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(added));
   });
 });
 
@@ -1610,16 +1615,18 @@ describe("each half of a type pair's dark value", () => {
   });
 });
 
-describe("a new variable's code name follows its name", () => {
+describe("a copy's code name follows its name", () => {
   it("however the name field is left, a click outside included", async () => {
     // A click outside closed the editor before the name field's blur had
     // committed, so the code name was made from the placeholder name and
     // the rename was lost for good.
     const onChange = vi.fn();
-    // Spacing, which is added at once; a colour's add opens the Add color
-    // form, which adds nothing on a click outside.
     render(<Hosted tokens={SITE} onChange={onChange} />);
-    fireEvent.click(screen.getByRole("button", { name: "Add spacing" }));
+    fireEvent.keyDown(
+      screen.getByRole("button", { name: "More actions for Space 4" }),
+      { key: "Enter" }
+    );
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Duplicate" }));
     const editor = await screen.findByRole("dialog");
     const name = within(editor).getByLabelText("Name");
     name.focus();
@@ -1867,11 +1874,12 @@ describe("a Design tab's view of the variables", () => {
       ctrlKey: false,
     });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Size" }));
-    // The group appears with its first variable, its editor open (which
-    // hides the rest of the page from the accessibility tree).
-    expect(await screen.findByRole("dialog")).toBeTruthy();
+    const form = await screen.findByRole("dialog", { name: "New size" });
+    fill(form, "Value", "12");
+    await press(form, "Add size");
+    // The group appears with its first variable.
     expect(
-      screen.getByRole("button", { name: /^Other values, 1$/, hidden: true })
+      await screen.findByRole("button", { name: /^Other values, 1$/ })
     ).toBeTruthy();
   });
 
@@ -1910,17 +1918,20 @@ describe("a Design tab's view of the variables", () => {
     expect(screen.getByRole("button", { name: "New group" })).toBeTruthy();
   });
 
-  it("keeps the host's search when a variable is added, its row held in view", async () => {
-    // "space" matches Space 4 but not "New spacing", which is held.
+  it("keeps the host's search when a variable is added", async () => {
     render(<Folding search="space" />);
-    fireEvent.click(screen.getByRole("button", { name: "Add spacing" }));
-    expect(await screen.findByRole("dialog")).toBeTruthy();
+    await addThrough(
+      screen.getByRole("button", { name: "Add spacing" }),
+      "New spacing",
+      "Add spacing",
+      { Name: "Space 8", Value: "32" }
+    );
     // Still narrowed: Text, which the search hides, is not drawn.
     expect(
       document.querySelector('[data-variable-key="color.text"]')
     ).toBeNull();
     expect(
-      document.querySelector('[data-variable-key="space.new-spacing"]')
+      document.querySelector('[data-variable-key="space.space-8"]')
     ).not.toBeNull();
   });
 
@@ -1933,20 +1944,25 @@ describe("a Design tab's view of the variables", () => {
       ctrlKey: false,
     });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Size" }));
-    expect(await screen.findByRole("dialog")).toBeTruthy();
+    const form = await screen.findByRole("dialog", { name: "New size" });
+    fill(form, "Value", "12");
+    await press(form, "Add size");
     expect(
-      screen
-        .getByRole("button", { name: /^Other values, 1$/, hidden: true })
-        .getAttribute("aria-expanded")
+      (
+        await screen.findByRole("button", { name: /^Other values, 1$/ })
+      ).getAttribute("aria-expanded")
     ).toBe("true");
   });
 
-  it("opens a folded group for what is added during a search, once the search is cleared", () => {
-    // Spacing, which is added at once; a colour's add opens the Add color
-    // form, which adds nothing until it is confirmed.
+  it("opens a folded group for what is added during a search, once the search is cleared", async () => {
     const { rerender } = render(<Folding initiallyFolded={["spacing"]} />);
     rerender(<Folding initiallyFolded={["spacing"]} search="space" />);
-    fireEvent.click(screen.getByRole("button", { name: "Add spacing" }));
+    await addThrough(
+      screen.getByRole("button", { name: "Add spacing" }),
+      "New spacing",
+      "Add spacing",
+      { Value: "32" }
+    );
     // The search is the host's to clear; cleared, the group stays open.
     rerender(<Folding initiallyFolded={["spacing"]} search="" />);
     expect(
