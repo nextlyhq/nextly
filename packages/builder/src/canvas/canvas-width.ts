@@ -462,6 +462,23 @@ export interface FrameSize {
 }
 
 /**
+ * The room a region of `region`'s size gives the frame inside the well round
+ * it: `well` taken off every side, and never less than none.
+ *
+ * The page is fitted into this rather than into the region itself, so at Fit
+ * the painted page stops `well` short of each of the region's edges and a
+ * selection ring outside a block at the page's edge is drawn in the well.
+ *
+ * @experimental
+ */
+export function roomInWell(region: FrameSize, well: number): FrameSize {
+  return {
+    width: Math.max(0, region.width - 2 * well),
+    height: Math.max(0, region.height - 2 * well),
+  };
+}
+
+/**
  * The scale that fits a whole frame into the region around it.
  *
  * BOTH dimensions, because the frame has a height of its own: fitting only the

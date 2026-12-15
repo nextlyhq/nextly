@@ -47,6 +47,12 @@ export interface PagesSearchRequest {
   readonly order: PagesSearchOrder;
   /** The language each page is searched and named in, when the request names one. */
   readonly locale?: string;
+  /**
+   * The one page collection to search, by slug, when the request names one:
+   * checked against the page collections by the search itself, which knows
+   * them.
+   */
+  readonly collection?: string;
 }
 
 /**
@@ -144,6 +150,14 @@ const querySchema = z.object({
     .optional(),
   [PAGES_SEARCH_PARAMS.order]: z.enum(["title", "collection"]).optional(),
   [PAGES_SEARCH_PARAMS.locale]: optionalText(PAGES_SEARCH_LOCALE_MAX),
+  // A slug's shape only: whether it names a page collection is the search's
+  // to say, against the page collections it reads.
+  [PAGES_SEARCH_PARAMS.collection]: z
+    .string()
+    .trim()
+    .min(1)
+    .max(EXCLUDE_PART_MAX)
+    .optional(),
 });
 
 /**
@@ -163,6 +177,7 @@ export function parsePagesSearchQuery(url: string | URL): PagesSearchRequest {
   const refs = query[PAGES_SEARCH_PARAMS.refs];
   const before = query[PAGES_SEARCH_PARAMS.before];
   const locale = query[PAGES_SEARCH_PARAMS.locale];
+  const collection = query[PAGES_SEARCH_PARAMS.collection];
   return {
     ...(search === undefined ? {} : { search }),
     limit: query[PAGES_SEARCH_PARAMS.limit] ?? PAGES_SEARCH_LIMIT_DEFAULT,
@@ -171,5 +186,6 @@ export function parsePagesSearchQuery(url: string | URL): PagesSearchRequest {
     ...(before === undefined ? {} : { before }),
     order: query[PAGES_SEARCH_PARAMS.order] ?? "title",
     ...(locale === undefined ? {} : { locale }),
+    ...(collection === undefined ? {} : { collection }),
   };
 }

@@ -128,6 +128,10 @@ export function componentsCollection(
     admin: {
       useAsTitle: "title",
       hidden: true,
+      // The list's columns until the reader chooses in Columns: the name,
+      // what it is for and its category. Slug is every row's id for code
+      // and other documents, so it is offered in Columns, not shown.
+      defaultColumns: ["title", "description", "category"],
       // The store's components are deleted only through Delete component,
       // which turns their copies into plain blocks first: the store refuses
       // any other delete, so its list offers no Delete of its own. The plugin

@@ -964,7 +964,7 @@ export async function removeSharedStyles(
 }
 
 /** The slice of the Direct API the store reads and writes the Single through. */
-interface SharedStyleDirectApi {
+export interface SharedStyleDirectApi {
   findSingle(args: { slug: string; overrideAccess: boolean }): Promise<unknown>;
   updateSingle(args: {
     slug: string;

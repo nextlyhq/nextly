@@ -36,6 +36,12 @@ vi.mock("@nextlyhq/plugin-sdk/client", () => ({
     permission === "update-site-style" ? can.update : false,
 }));
 
+// "Publish design changes" reads the site style on its own, through a query
+// this tab is drawn without here; its own tests draw it outside a panel too.
+vi.mock("../editor/design/publish-design-changes", () => ({
+  PublishDesignChangesInHeader: () => null,
+}));
+
 vi.mock("../site-style-client", async () => ({
   // Outside an editor: no history, and nothing drawn over the read.
   SiteStyleHistoryContext: (await import("react")).createContext(null),
