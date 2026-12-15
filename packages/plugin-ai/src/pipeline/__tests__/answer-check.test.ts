@@ -113,7 +113,7 @@ describe("core's check of the answer", () => {
     expect(fetch.bodies).toHaveLength(1);
   });
 
-  it("passing it: the value core made of it is kept and handed back, so core doesn't check it again", async () => {
+  it("passing it: the value core made of it is kept, and core gets back the answer it checked, which it knows", async () => {
     // What core's check made of the answer: its shape's own transforms run.
     const value = { alt: "A RED BICYCLE." };
     const kept: unknown[] = [];
@@ -125,8 +125,10 @@ describe("core's check of the answer", () => {
     expect(checked).toEqual([{ alt: "A red bicycle." }]);
     expect(reached).toEqual(["cacheKeep", "result"]);
     expect(kept).toEqual([{ answer: value }]);
-    // The very value core handed out, which it then reuses at the end.
-    expect(outcome.output).toBe(value);
+    // The very answer core checked, which it knows and answers with its own
+    // value at the end, rather than the value, which it would check again.
+    expect(outcome.output).toBe(checked[0]);
+    expect(outcome.output).not.toBe(value);
     expect(records).toMatchObject([{ result: "answered" }]);
   });
 

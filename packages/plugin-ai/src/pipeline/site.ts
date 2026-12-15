@@ -1,4 +1,8 @@
-import { NextlyError, type PluginContext } from "@nextlyhq/plugin-sdk";
+import {
+  addressableFields,
+  NextlyError,
+  type PluginContext,
+} from "@nextlyhq/plugin-sdk";
 import type { AIProviderRunRequest } from "nextly/ai-contract";
 import {
   extractFieldGroupReferences,
@@ -78,8 +82,10 @@ function heldBackPathsOf(
   components: (slug: string) => unknown,
   above: readonly string[] = []
 ): string[] {
-  if (!Array.isArray(fields)) return [];
-  return fields.flatMap((field: unknown) => {
+  // The fields at this level as core addresses them: an unnamed layout
+  // container's fields sit beside its siblings in the stored entry, so they
+  // are judged here at that level, not skipped with the container.
+  return addressableFields(fields).flatMap((field: unknown) => {
     if (!isRecord(field) || typeof field["name"] !== "string") return [];
     const at = [...above, field["name"]];
     const type = field["type"];
@@ -107,13 +113,10 @@ function heldBackPathsOf(
 
 /** Each field's name, of a registry's field list. */
 function namesOf(fields: unknown): string[] {
-  return Array.isArray(fields)
-    ? fields.flatMap((field: unknown) =>
-        isRecord(field) && typeof field["name"] === "string"
-          ? [field["name"]]
-          : []
-      )
-    : [];
+  // As core addresses them, an unnamed layout container's fields included.
+  return addressableFields(fields).flatMap((field: unknown) =>
+    isRecord(field) && typeof field["name"] === "string" ? [field["name"]] : []
+  );
 }
 
 /** The site a run reads from, over the plugin's context at its start. */

@@ -12,8 +12,9 @@ const ANSWER_REFUSED = "ai-provider-answer-unreadable";
  * output once the pipeline hands it back. Called once, right after the model
  * answers and before anything is written or kept. What it passes comes back
  * as the value core made of the answer (its shape's transforms run once),
- * and that value is what is kept and handed back: core recognises it and
- * doesn't check it again. Its refusal is the
+ * and that value is what is kept and written; core is handed back the answer
+ * it checked, which it knows, and answers with its own value, so the shape
+ * runs once. Its refusal is the
  * answer's verdict; any other failure (the run already ended) fails the run
  * as it says. A run with no check to call (a task core holds no declaration
  * for) has its answer unchecked here; it goes back to core as it came, and

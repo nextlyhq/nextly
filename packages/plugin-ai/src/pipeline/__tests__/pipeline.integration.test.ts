@@ -196,7 +196,8 @@ function task(
   name: string,
   role: "fast" | "writer" | "vision" | "image" | "embedding",
   reads: readonly string[],
-  input: z.ZodType = z.object({ hint: z.string() })
+  input: z.ZodType = z.object({ hint: z.string() }),
+  output: z.ZodType = z.object({ alt: z.string() })
 ) {
   return {
     name,
@@ -204,7 +205,7 @@ function task(
     title: name,
     description: `The ${name} task.`,
     input,
-    output: z.object({ alt: z.string() }),
+    output,
     role,
     instructions: "Describe the entry in one sentence.",
     reads,
@@ -249,6 +250,15 @@ function taskPlugin(): PluginDefinition {
             apiKey: z.string(),
             notes: z.string(),
           })
+        ),
+        // Its shape makes a number of the model's answer: what core checked
+        // must still be what it hands on, not checked again as a number.
+        task(
+          "alt-length",
+          "fast",
+          ["title"],
+          undefined,
+          z.object({ alt: z.string() }).transform(answer => answer.alt.length)
         ),
         // Each of these is mapped to a model that answers as its name says.
         task("hijackable", "writer", ["title", "body"]),
@@ -832,6 +842,20 @@ describe.each(getConfiguredTestDialects())(
         expect(eventsOf("describe", from)).toMatchObject([
           { result: "failed" },
         ]);
+      },
+      SLOW
+    );
+
+    it(
+      "hands on the value core's check made of the answer, a number from a shape that makes one, checked once",
+      async () => {
+        const before = models.received.length;
+        const ran = await run("alt-length", "posts", postId);
+        expect(ran.code).toBeNull();
+        // "A red bicycle." is 14 characters: the shape ran once, on the
+        // model's answer, and core didn't check the number against it.
+        expect(ran.output).toBe(14);
+        expect(models.received.length).toBe(before + 1);
       },
       SLOW
     );

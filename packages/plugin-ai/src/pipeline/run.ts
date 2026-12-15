@@ -145,15 +145,20 @@ export async function runPipeline(
       await record(ended, null);
       return { output: raw, usage: withLeftOut(usage, leftOutFields) };
     }
-    // What passed is handed on as the value core made of it, which core
-    // then recognises and doesn't check again.
+    // What passed is kept and written as the value core's check made of it.
     const handed = { answer: verdict.output };
     if (fresh !== undefined) {
       await steps.cacheKeep(run, prepared, handed, fresh);
     }
-    const output = await steps.result(run, handed);
+    await steps.result(run, handed);
     await record(ended, null);
-    return { output, usage: withLeftOut(usage, leftOutFields) };
+    // Core is handed back the answer it checked, never the value its check
+    // made: core knows the answer it checked and hands on its own value, so
+    // the shape's transforms run once. A transformed value handed back would
+    // be checked again against the shape, and one that is no longer an
+    // object (an answer made into a number) can't be told apart from a new
+    // answer.
+    return { output: raw, usage: withLeftOut(usage, leftOutFields) };
   } catch (error) {
     if (!recorded) {
       await record(admitted ? "failed" : "refused", codeOf(error), true);

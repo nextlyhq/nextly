@@ -222,6 +222,35 @@ describe("what the site's registries say of a slug", () => {
     );
   });
 
+  it("reads the fields of an unnamed layout group as its parent's, as core stores them", async () => {
+    const facts = await siteOf(
+      registryOf({
+        collections: {
+          posts: {
+            source: "code",
+            fields: [
+              { name: "title", type: "text" },
+              {
+                // Presentational only: no name, so its fields sit beside
+                // `title` in the stored entry.
+                type: "row",
+                fields: [
+                  { name: "doorCode", type: "password" },
+                  { name: "subtitle", type: "text" },
+                ],
+              },
+            ],
+          },
+        },
+      })
+    ).collectionFacts("posts");
+    expect([...facts.heldBackPaths]).toEqual(["doorCode"]);
+    expect([...(facts.fieldNames ?? [])].sort()).toEqual(
+      // Names are kept lowercased, as the never-send list matches them.
+      ["doorcode", "subtitle", "title"].sort()
+    );
+  });
+
   it("answers a Single from the Singles registry, its password fields held back by type", async () => {
     const facts = await siteOf(
       registryOf({
