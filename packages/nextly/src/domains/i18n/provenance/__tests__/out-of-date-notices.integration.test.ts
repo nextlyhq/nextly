@@ -282,18 +282,37 @@ describe.each(getConfiguredTestDialects())(
         title: title("French"),
         subject: { link: `/admin/collections/pages/${id}?locale=fr` },
       });
-      // The person who made the change is not told of it.
+      // Pat wrote no translation here; the next case has the changer's own text left behind.
       expect(await itemsOf("pat")).toEqual([]);
     });
 
-    it("tells nobody for a language nobody has written, and a draft-free save of a translation tells nobody else", async () => {
+    it("tells nobody of their own change, nor of a save of another translation", async () => {
       await boot(dialect);
       await person(app(), "tara", EDITS);
       await person(app(), "pat", EDITS);
       const id = await aboutUs();
       await save(id, "ur", { title: "Hamare bare mein", body: "Hum" }, "tara");
-      // Saving a translation leaves no other language behind.
-      expect(await stored()).toEqual([]);
+      // Pat translated the French, so the English change below leaves Pat's own text behind.
+      await save(id, "fr", { title: "À propos", body: "Nous" }, "pat");
+
+      await save(id, "en", { body: "We make better things." }, "pat");
+
+      // Pat made the change, so is not told of it; Tara still is.
+      expect(await itemsOf("pat")).toEqual([]);
+      expect((await onlyItemOf("tara")).title).toBe(title("Urdu"));
+
+      // Saving the Urdu leaves Pat's French as behind as before, and the French was not made from
+      // Urdu, so that save tells Pat nothing.
+      await save(id, "ur", { body: "Hum behtar" }, "tara");
+      expect(await itemsOf("pat")).toEqual([]);
+    });
+
+    it("tells nobody for a language nobody has written", async () => {
+      await boot(dialect);
+      await person(app(), "tara", EDITS);
+      await person(app(), "pat", EDITS);
+      const id = await aboutUs();
+      await save(id, "ur", { title: "Hamare bare mein", body: "Hum" }, "tara");
 
       await save(id, "en", { body: "We make better things." }, "pat");
 
