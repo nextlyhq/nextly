@@ -58,13 +58,14 @@ const SITE_GROUP = "site";
 const CHECKS_GROUP = "checks";
 
 /**
- * Who may open the Fonts page: whoever may change the site's design, the
- * permission every font route and the builder's Fonts screen ask, so the
- * people who may change the site's fonts in the builder may change them here.
+ * Who may open the Fonts page, Settings open on Fonts: whoever may change the
+ * site's design, the permission every font route and the Fonts tab ask, so
+ * the people who may change the site's fonts in the builder may change them
+ * here.
  */
 const CHANGE_DESIGN_PERMISSION = `update-${SITE_STYLE_SLUG}`;
 
-/** The Fonts page's address segment, after the plugin's own. */
+/** The Fonts page's address segment, after the plugin's own: Settings on Fonts. */
 const FONTS_PAGE_PATH = "/fonts";
 
 /** The Fonts page's address from the admin's root, which its item opens. */
@@ -109,12 +110,14 @@ export const PAGE_BUILDER_PAGES: PluginAdminPage[] = [
     component: FONTS_PAGE_COMPONENT,
     requiredPermission: CHANGE_DESIGN_PERMISSION,
   },
-  // The site's settings, for those who may change them: the permission
-  // every write on the page asks.
+  // The site's settings, with no permission of its own: a page asks one,
+  // and its tabs answer to two, the site's (General, Screen sizes, Code) and
+  // the design's (Fonts). The page shows each tab to those its permission
+  // names, and someone holding neither is told so; every write on it still
+  // asks its own permission at the server.
   {
     path: SETTINGS_PAGE_PATH,
     component: SETTINGS_PAGE_COMPONENT,
-    requiredPermission: MANAGE_SITE_PERMISSION,
   },
 ];
 
@@ -148,7 +151,7 @@ function libraryItem(
 }
 
 /**
- * The panel's items: the libraries, then the site's Settings and fonts,
+ * The panel's items: the libraries, then the site's Settings and Fonts,
  * then the site-wide report of bindings that no longer fit.
  *
  * Components holds the site's headers and footers too, under its tabs.
@@ -177,7 +180,9 @@ export const PAGE_BUILDER_MENU: PluginMenuItem[] = [
     label: "Settings",
     to: SETTINGS_PAGE_HREF,
     icon: "Settings",
-    // Asks what its page asks, so it is listed only for those it opens for.
+    // Listed for those who may manage the site, whom every tab but Fonts is
+    // for; an item asks one permission, so someone who may change only the
+    // design reaches Settings through the Fonts item instead.
     requiredPermission: MANAGE_SITE_PERMISSION,
     group: SITE_GROUP,
   },
@@ -192,6 +197,9 @@ export const PAGE_BUILDER_MENU: PluginMenuItem[] = [
     badge: { attention: BINDINGS_TO_FIX_ATTENTION_ID },
     hidesAtZero: true,
   },
+  // Settings, open on Fonts. An item asks one permission and Settings is
+  // for two, so this is the way in for someone who may change the design but
+  // not manage the site; someone who may do both sees both items.
   {
     label: "Fonts",
     to: FONTS_PAGE_HREF,

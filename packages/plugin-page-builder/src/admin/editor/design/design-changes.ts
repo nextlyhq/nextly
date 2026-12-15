@@ -45,6 +45,8 @@ import {
 } from "../../site-style-client";
 import { useStoredSiteStyle } from "../../site-style-read";
 
+import { StyleRevisionContext } from "./site-style-history";
+
 /** One waiting change as the list shows it. */
 export interface DesignChangeItem {
   readonly key: string;
@@ -140,6 +142,7 @@ export function useDesignChanges(
   const { data, refetch, readFresh } = useStoredSiteStyle();
   const held = useHeldSiteStyle();
   const history = useContext(SiteStyleHistoryContext);
+  const { rewritten: rewrittenHere } = useContext(StyleRevisionContext);
   const mayChange = useCan("update-site-style");
   const items = useMemo(
     () => designChangeItems(data, defaults),
@@ -192,13 +195,14 @@ export function useDesignChanges(
       }
       // The studios hold their own copy of what they edit: once the read
       // holds the values put back, they remount on it, as after an undo.
-      // Where no editor holds them (the Fonts page), the screen is read
-      // afresh instead; everything on it is saved. A screen that draws none
-      // of them keeps what it shows.
+      // Where no editor holds them, the screen says which part of it shows
+      // them (the admin's Settings page: its Fonts tab), else it is read
+      // afresh; a screen that draws none of them keeps what it shows.
       if (history?.rewritten !== undefined) history.rewritten();
+      else if (rewrittenHere !== undefined) rewrittenHere();
       else if (reloadWhereNoEditor) window.location.reload();
     },
-    [refetch, history, reloadWhereNoEditor]
+    [refetch, history, rewrittenHere, reloadWhereNoEditor]
   );
   return { items, mayChange, settle, publish, discard };
 }

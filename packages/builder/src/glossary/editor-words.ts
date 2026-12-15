@@ -115,6 +115,20 @@ export const FONT_ROLE_WORDS = {
   heading: "Headings font",
   ownFont: "Your site's own font",
   sameAsBody: "Same as body",
+  mixed: "Set per heading",
+} as const;
+
+/**
+ * The jobs the site's fonts do, as the Fonts screen names them above its
+ * table of fonts: what headings and body text are set in, each with
+ * "Change". The same setting Design → Type's rows show as "Headings font"
+ * and "Body font".
+ */
+export const FONT_JOB_WORDS = {
+  heading: "Headings",
+  body: "Body text",
+  change: "Change",
+  jobs: "What each font is for",
 } as const;
 
 /**
