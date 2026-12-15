@@ -25,6 +25,8 @@ let status: Status = null;
 let storedAt = new Date(1_000);
 const writes: Array<{ path: string }> = [];
 let answer: { item?: FillNoticesResult } | undefined;
+/** Where a test holds the answer back, what it waits for. */
+let held: Promise<void> | undefined;
 const navigateTo = vi.fn();
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
@@ -33,6 +35,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   useDocumentActions: () => ({ saveState: { kind: "saved", at: storedAt } }),
   writePluginRoute: async (write: { path: string }) => {
     writes.push(write);
+    await held;
     return answer;
   },
 }));
@@ -57,9 +60,8 @@ window.matchMedia = ((query: string) => ({
 })) as typeof window.matchMedia;
 
 const { Toaster, toast } = await import("@nextlyhq/ui");
-const { showFillNotices, useFilledDefaultNotice } = await import(
-  "./filled-default-notice"
-);
+const { sayFillNotices, showFillNotices, useFilledDefaultNotice } =
+  await import("./filled-default-notice");
 
 const SETTINGS = "/admin/plugins/nextlyhq-plugin-page-builder/settings";
 
@@ -80,6 +82,7 @@ beforeEach(() => {
   storedAt = new Date(1_000);
   writes.length = 0;
   answer = undefined;
+  held = undefined;
   mayManageSite = true;
   navigateTo.mockClear();
 });
@@ -128,7 +131,7 @@ describe("the notice that a first header now fills the default", () => {
     ).toBeTruthy();
   });
 
-  it("offers the way to Settings to those who may manage the site, as their permissions stand when the answer comes", async () => {
+  it("offers the way to Settings to those who may manage the site, once their permissions say so", async () => {
     status = { status: "published", hasWorkingDraft: false };
     const screenOf = () => (
       <>
@@ -150,6 +153,9 @@ describe("the notice that a first header now fills the default", () => {
     mayManageSite = true;
     view.rerender(screenOf());
     expect(writes).toHaveLength(1);
+    expect(
+      screen.queryByRole("button", { name: "Change in Settings" })
+    ).toBeNull();
     answer = { item: filled("footer", "Acme footer") };
     storedAt = new Date(2_000);
     view.rerender(screenOf());
@@ -158,6 +164,39 @@ describe("the notice that a first header now fills the default", () => {
     ).toBeTruthy();
     expect(writes).toHaveLength(2);
   });
+
+  it.each([
+    ["the component's own screen", true],
+    ["a header published in place", false],
+  ])(
+    "goes by the permissions as they stand when the answer comes, on %s",
+    async (_where, ownScreen) => {
+      if (ownScreen) status = { status: "published", hasWorkingDraft: false };
+      const screenOf = () => (
+        <>
+          <Toaster />
+          <Screen isComponent={ownScreen} />
+        </>
+      );
+      mayManageSite = false;
+      answer = { item: filled("header", "Acme header") };
+      let release = () => {};
+      held = new Promise(resolve => {
+        release = resolve;
+      });
+      const view = render(screenOf());
+      if (!ownScreen) void sayFillNotices(() => mayManageSite);
+      expect(writes).toHaveLength(1);
+
+      mayManageSite = true;
+      view.rerender(screenOf());
+      act(() => release());
+      expect(
+        await screen.findByRole("button", { name: "Change in Settings" })
+      ).toBeTruthy();
+      expect(writes).toHaveLength(1);
+    }
+  );
 
   it("asks once the component is live with nothing unpublished, and says what it is answered", async () => {
     status = { status: "draft", hasWorkingDraft: false };

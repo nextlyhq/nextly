@@ -90,10 +90,14 @@ async function takeFillNotices(): Promise<FillNoticesResult | undefined> {
  * Ask for, and say, the fills waiting for the author once, right after a
  * component was published from a screen that is not its own: a header
  * published while it is edited in place, from the page it sits on.
+ * `mayManageSite` is asked as the answer comes, so permissions arriving
+ * meanwhile count.
  */
-export async function sayFillNotices(mayManageSite: boolean): Promise<void> {
+export async function sayFillNotices(
+  mayManageSite: () => boolean
+): Promise<void> {
   const result = await takeFillNotices();
-  if (result !== undefined) showFillNotices(result, mayManageSite);
+  if (result !== undefined) showFillNotices(result, mayManageSite());
 }
 
 /**

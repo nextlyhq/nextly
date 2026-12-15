@@ -702,7 +702,10 @@ function useRegionStore({
   // The session as it is now, whose lock a publish asks about as it goes.
   const sessionNow = useRef(session);
   sessionNow.current = session;
+  // Asked when a publish has its answer, not when it began.
   const mayManageSite = useMayManageSite();
+  const mayManageNow = useRef(mayManageSite);
+  mayManageNow.current = mayManageSite;
   const store = useCallback(
     async (intent: "save" | "publish"): Promise<boolean> => {
       if (area === undefined || field === undefined) return false;
@@ -788,7 +791,7 @@ function useRegionStore({
       // The regions are drawn from the published set and components: a
       // publish changes them, and a draft adds "Draft changes not live".
       rereadRegions();
-      if (intent === "publish") void sayFillNotices(mayManageSite);
+      if (intent === "publish") void sayFillNotices(() => mayManageNow.current);
       return true;
     },
     [
@@ -802,7 +805,6 @@ function useRegionStore({
       rereadRegions,
       writeHeldSettings,
       setBusy,
-      mayManageSite,
     ]
   );
   latest.current = store;

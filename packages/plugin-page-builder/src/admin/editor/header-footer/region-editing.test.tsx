@@ -158,6 +158,10 @@ afterEach(() => {
   writeHeld = undefined;
 });
 
+/** Whether the fill, as it was asked for, may be told with the way to Settings. */
+const saidToManage = (): boolean =>
+  (hoisted.fills.mock.calls[0] as [() => boolean])[0]();
+
 /** The page's held component settings' write, where a test gives one. */
 let writeHeld: (() => true | Promise<boolean>) | undefined;
 
@@ -796,7 +800,7 @@ describe("saving the header", () => {
     });
     await waitFor(() => expect(hoisted.fills).toHaveBeenCalledTimes(1));
     // With the way to change it, for someone who may.
-    expect(hoisted.fills).toHaveBeenCalledWith(true);
+    expect(saidToManage()).toBe(true);
   });
 
   it("says a fill without the way to change it to someone who may not manage the site", async () => {
@@ -804,7 +808,7 @@ describe("saving the header", () => {
     hoisted.session = sessionWith({
       publish: vi.fn(() => Promise.resolve(STORED)),
     });
-    render(<Host />);
+    const { rerender } = render(<Host />);
     await enterHeader();
     editHeader();
 
@@ -814,7 +818,13 @@ describe("saving the header", () => {
     );
 
     await waitFor(() => expect(hoisted.fills).toHaveBeenCalledTimes(1));
-    expect(hoisted.fills).toHaveBeenCalledWith(false);
+    expect(saidToManage()).toBe(false);
+
+    // Asked as the fill's own answer comes: permission arriving by then counts.
+    hoisted.mayManageSite = true;
+    rerender(<Host />);
+    expect(saidToManage()).toBe(true);
+    expect(hoisted.fills).toHaveBeenCalledTimes(1);
   });
 
   it("holds the header's removed fields before publishing it", async () => {

@@ -7,6 +7,8 @@
  * throws — which can take the sign-in screen with it, so the operator meets a
  * configuration mistake as an outage rather than as a failed start.
  */
+import { inspect } from "node:util";
+
 import { describe, expect, it } from "vitest";
 
 import type { PluginDefinition } from "./plugin-context";
@@ -120,11 +122,13 @@ describe("validatePluginMenus", () => {
   it.each(
     (["item", "child", "page"] as const).flatMap(where =>
       // What a config written in JavaScript can hold, alone or in a list: a
-      // misspelled constant is `undefined`, and no type stops it.
+      // misspelled constant is `undefined`, a list can have a hole, and no
+      // type stops either.
       [
         ...["", " ", null, 7, 0, false, true, { anyOf: ["read-x"] }],
         ...[[], [undefined], ["read-x", null], [7], [""], [" "], [["read-x"]]],
-      ].map(required => ({ where, required, shown: JSON.stringify(required) }))
+        ...[Array(1), Object.assign(Array(2), { 1: "read-x" })],
+      ].map(required => ({ where, required, shown: inspect(required) }))
     )
   )(
     "refuses a permission, or a list of them, that names none or something else ($where, $shown)",

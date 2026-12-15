@@ -212,7 +212,7 @@ describe("the Settings screen's tabs", () => {
     ).toBeTruthy();
   });
 
-  it("shows someone who may change only the design just Fonts, open on it", () => {
+  it("shows someone who may change only the design just Fonts, open on it", async () => {
     read = { ...READ, mayManageSite: false, breakpoints: null };
     render(<Tabs />);
     const tabs = within(screen.getByRole("tablist")).getAllByRole("tab");
@@ -221,7 +221,10 @@ describe("the Settings screen's tabs", () => {
       "ariaSelected",
       "true"
     );
-    expect(screen.getByRole("region", { name: "Site fonts" })).toBeTruthy();
+    // Waited for: Fonts is loaded when first opened.
+    expect(
+      await screen.findByRole("region", { name: "Site fonts" })
+    ).toBeTruthy();
     expect(screen.queryByText("General's choices")).toBeNull();
     expect(screen.queryByRole("region", { name: "Site code" })).toBeNull();
   });
@@ -253,14 +256,17 @@ describe("the Settings screen's tabs", () => {
       unmount();
       return answer;
     };
-    // The control: someone it is for lands on it.
-    // Waited for, as Code is loaded when first opened; loaded, it would draw
-    // at once below if it were shown.
-    render(<Tabs search="?tab=code" />);
-    expect(
-      await screen.findByRole("region", { name: "Site code" })
-    ).toBeTruthy();
-    cleanup();
+    // The control: someone they are for lands on each.
+    // Waited for, as Code and Fonts are loaded when first opened; loaded, they
+    // would draw at once below if they were shown.
+    for (const [tab, name] of [
+      ["code", "Site code"],
+      ["fonts", "Site fonts"],
+    ]) {
+      render(<Tabs search={`?tab=${tab}`} />);
+      expect(await screen.findByRole("region", { name })).toBeTruthy();
+      cleanup();
+    }
     expect(shownAt("?tab=code")).toMatchObject({ open: ["Code"], code: true });
 
     read = { ...READ, mayManageSite: false, breakpoints: null };

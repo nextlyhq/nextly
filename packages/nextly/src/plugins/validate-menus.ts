@@ -56,7 +56,8 @@ function permissionProblem(required: unknown): string | undefined {
     return isSlug(required) ? undefined : "not a permission slug";
   }
   if (required.length === 0) return "an empty list, which nobody holds";
-  return required.every(isSlug)
+  // Copied first: `every` passes over a hole in the list, as `[, "a"]` has.
+  return [...required].every(isSlug)
     ? undefined
     : "a list with an entry that is not a permission slug";
 }
