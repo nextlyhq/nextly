@@ -23,7 +23,6 @@ import { nextlyValidationFromZod } from "../../api/zod-to-nextly-error";
 import { FIELD_TYPE_CATALOG } from "../../collections/fields/catalog";
 import { isFieldLocalized } from "../../domains/i18n/classify-fields";
 import { joiningFieldsLosingValues } from "../../domains/i18n/migration/archive-preflight";
-import { deriveCompanionTableSpec } from "../../domains/i18n/migration/derive-companion-spec";
 import { fieldTurningTranslatedRefusal } from "../../domains/i18n/migration/disable-keeping-overlays";
 import { fieldsJoiningTranslation } from "../../domains/i18n/migration/field-joins-translation";
 import {
@@ -594,8 +593,9 @@ export interface TypeChangeEntity {
  * first, over the save's own reading of the change, in its own words: a translated text there that
  * would stop being translated (`textHeldPerLanguageRefusals`), and a shared value there that would
  * become translated (`fieldsTurningTranslatedInside`). Then one the save does not refuse, where the
- * value is lost all the same: the container's first text on an entity keeping nothing per language yet,
- * whose translations the save makes empty, so the first save in one language takes it from the others.
+ * value may be lost all the same: the container's first text. Whether its new translations are filled
+ * from the structure depends on the rest of the save, which is not seen here; left empty, the first
+ * later save in one language takes the value from the others.
  */
 function containerRefusal(
   args: {
@@ -656,36 +656,9 @@ function containerRefusal(
   }
   const firstText =
     !translatedInsideContainers(args.fields, args.path, saved) &&
-    translatedInsideContainers(args.fields, args.path, candidate) &&
-    keepsNothingPerLanguage(args);
+    translatedInsideContainers(args.fields, args.path, candidate);
   if (firstText) return { blocked: "joins-translation-inside", refusal: null };
   return null;
-}
-
-/**
- * Whether the entity keeps no translations table: none of `fields` has a column there, as the
- * table is made (`deriveCompanionTableSpec`). Its first text inside a container gets one made empty.
- */
-function keepsNothingPerLanguage(args: {
-  fields: readonly FieldDefinition[];
-  entity: TypeChangeEntity;
-  dialect: SupportedDialect;
-  builtBy: ColumnOrigin;
-}): boolean {
-  return (
-    deriveCompanionTableSpec({
-      slug: args.entity.slug,
-      kind: args.entity.kind,
-      fields: args.fields as unknown as Parameters<
-        typeof deriveCompanionTableSpec
-      >[0]["fields"],
-      dialect: args.dialect,
-      // Neither names a column; only whether the table has one is asked.
-      defaultLocale: "en",
-      collectionLocalized: true,
-      builtBy: args.builtBy,
-    }) === null
-  );
 }
 
 /**

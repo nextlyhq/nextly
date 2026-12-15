@@ -433,9 +433,8 @@ describe.each(["postgresql", "mysql", "sqlite"] as const)(
       },
     });
     /**
-     * Unavailable by the picker alone, where the save does not refuse it and loses the value all the
-     * same: the container's first text, on an entity with no translations table yet, whose table the
-     * save makes empty.
+     * Unavailable by the picker alone, where the save does not refuse it and may lose the value all the
+     * same: the container's first text, whose translations a save may make empty.
      */
     const FIRST_TEXT = {
       blocked: "joins-translation-inside",
@@ -541,8 +540,8 @@ describe.each(["postgresql", "mysql", "sqlite"] as const)(
       }
     );
 
-    // A container keeping no text before: its translations are made from its structure where the
-    // entity has a translations table, and nothing is taken; where it has none, the table is made empty.
+    // A container keeping no text before: its translations may be made empty, so the first later save
+    // in one language takes the value from the others, whatever else the entity keeps per language.
     it.each([
       ["a group", holding([pick("select")])],
       ["repeating rows", holding([pick("select")], { type: "repeater" })],
@@ -569,13 +568,13 @@ describe.each(["postgresql", "mysql", "sqlite"] as const)(
       ["a group", holding([pick("select")])],
       ["repeating rows", holding([pick("select")], { type: "repeater" })],
     ])(
-      "a select in %s with no text, the entity keeping a text per language beside it, becoming a text: open",
+      "a select in %s with no text, the entity keeping a text per language beside it, becoming a text: unavailable",
       async (_where, fields) => {
         expect(
           await picked(pick("select"), "text", {
             fields: [text("headline"), ...fields],
           })
-        ).toMatchObject({ blocked: null, refusal: null, outcome: "keeps" });
+        ).toMatchObject(FIRST_TEXT);
       }
     );
 

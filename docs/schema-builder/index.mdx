@@ -61,7 +61,7 @@ The field keeps its name, label and help text, where and when it shows, Unique, 
 
 Text inside a group or repeater is translated beside its structure (see [Repeaters, groups and components keep one structure](/docs/localization#repeaters-groups-and-components-keep-one-structure)), and two changes of it are unavailable. A type that stops translating the text would leave each language's text behind, so the save refuses it too, until it can be converted there. A type that keeps it translated and does not keep every value can't be checked there yet. Add a new field beside it instead.
 
-The reverse, a value every language shares inside a group or repeater, such as a select or a date, becoming a type that is translated there, is unavailable where it would lose the value. Where the group or repeater keeps text already, the next save of it in one language would take the value for that language alone, so the save refuses it. Where nothing in the collection, Single or field group is translated yet, the same would happen, and the picker shows it unavailable. Elsewhere the value becomes the default language's, which the other languages read until they are translated. Turn Localized off on the field and save, then change its type: the value stays shared.
+The reverse, a value every language shares inside a group or repeater, such as a select or a date, becoming a type that is translated there, is unavailable too: the next save in one language could take the value for that language alone, and the others would lose it. Where the group or repeater keeps text already, the save refuses the change as well. Turn Localized off on the field and save, then change its type: the value stays shared.
 
 ### Settings dialog
 

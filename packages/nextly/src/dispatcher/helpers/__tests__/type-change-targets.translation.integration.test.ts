@@ -422,6 +422,92 @@ describe.each(getConfiguredTestDialects())(
   }
 );
 
+// A value every language shares in a container with no text, on an entity keeping another text per
+// language already. Whether the container's new translations are filled from its structure depends on
+// what else the save changes, which the picker does not see, so it shows the change unavailable, with
+// its own sentence. The way out that sentence names keeps the value in every language.
+describe.each(getConfiguredTestDialects())(
+  "a value shared in a container with no text, beside a text kept per language, becoming a text (%s)",
+  dialect => {
+    const HEADLINE: Field = { name: "headline", type: "text" };
+    const COUNT: Field = { name: "count", type: "number" };
+    const SELECT: Field = {
+      name: "pick",
+      type: "select",
+      options: [{ label: "Red", value: "red" }],
+    };
+    const SHARED: Field = { ...SELECT, localized: false };
+    const SHARED_TEXT: Field = { name: "pick", type: "text", localized: false };
+
+    it.each(
+      [collection, single, fieldGroup].flatMap(of =>
+        (["group", "repeater"] as const).map(type => ({ of, type }))
+      )
+    )(
+      "$of.name, in a $type: unavailable, and open once Localized is off, every language keeping it",
+      async ({ of, type }) => {
+        const basePath = await mkdtemp(join(tmpdir(), "nextly-type-targets-"));
+        folders.push(basePath);
+        vi.stubEnv("NODE_ENV", "development");
+        instance = await createTestNextly({
+          dialect: dialect as TestDialect,
+          basePath,
+          db: DB,
+          localization: LOCALIZATION,
+        });
+        const entity = of(instance);
+        const holding = (field: Field): Field => ({
+          name: "meta",
+          type,
+          fields: [field, COUNT],
+        });
+        const metaIn = async (locale: string) =>
+          [(await entity.read(locale)).meta].flat() as Field[];
+        const picksIn = async (locale: string) =>
+          (await metaIn(locale)).map(each => each.pick);
+        /** The picker's answer for a text, the field being saved as `saved`. */
+        const toText = async (saved: Field) =>
+          (await entity.targets(holding(saved), saved)).find(
+            target => target.type === "text"
+          );
+
+        await entity.create(HEADLINE, holding(SELECT));
+        const value = { pick: "red", count: 1 };
+        await entity.write("en", {
+          headline: "One",
+          meta: type === "repeater" ? [value] : value,
+        });
+        // The second language has a translation of its own before the change, with no word of this one.
+        await entity.write("es", { headline: "Uno" });
+
+        expect(await toText(SELECT)).toMatchObject({
+          blocked: "joins-translation-inside",
+          refusal: null,
+          outcome: null,
+        });
+
+        await entity.save(HEADLINE, holding(SHARED));
+        expect(await toText(SHARED)).toMatchObject({
+          blocked: null,
+          outcome: "keeps",
+        });
+        await entity.save(HEADLINE, holding(SHARED_TEXT));
+        // Another field of the container changed in the second language, this one left as it reads.
+        const edited = (await metaIn("es")).map(each => ({
+          ...each,
+          count: 2,
+        }));
+        await entity.write("es", {
+          meta: type === "repeater" ? edited : edited[0],
+        });
+        expect(await picksIn("en")).toEqual(["red"]);
+        expect(await picksIn("es")).toEqual(["red"]);
+      },
+      300_000
+    );
+  }
+);
+
 // With no migration writer the save is made by the push, which changes no translations column's
 // type: the picker offers such a change only where the save would make it.
 describe.each(getConfiguredTestDialects().filter(d => d !== "sqlite"))(
