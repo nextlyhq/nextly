@@ -12,16 +12,17 @@
  *   "Publish" or "Publish changes" and the active width are whole. A bar that
  *   lets a column overflow draws controls over each other; one that shrinks
  *   every item cuts Save's or Publish's words.
- * - Narrowing the window from 1600 to 1280 with a short, a medium and a long
+ * - Narrowing the window from 1920 to 1280 with a short, a medium and a long
  *   title, Preview's word gives way only once the title has shortened, and
  *   keeps Preview's name; nothing else shortens or overlaps. A Preview that
  *   drops its word at a fixed width drops it while the short title is still
  *   whole.
  * - At 1280, 1366 and 1440 with the bar at its fullest (a published page, an
  *   unsaved change, and the last visit's changes on offer beside Save), and
- *   at 1280 with Retry save and twelve checks besides, no two controls overlap, each is what a pointer at its centre lands on, and
- *   Undo and Redo act on a real click. A bar whose start column cannot shrink
- *   enough spills Undo and Redo under the screen sizes beside it.
+ *   at 1280 with Retry save and twelve checks besides, History among them,
+ *   no two controls overlap, each is what a pointer at its centre lands on,
+ *   and Undo and Redo act on a real click. A bar whose start column cannot
+ *   shrink enough spills Undo and Redo under the screen sizes beside it.
  * - At 1280×800 on an empty page, the canvas is at least 480px wide and the
  *   start area is wholly inside it; the picker opened from "＋ Add a block"
  *   is wholly inside it too; and the line naming where a highlighted block
@@ -93,7 +94,12 @@ async function measureBar(bar: Locator) {
       ),
     ].filter(element => {
       const own = element.getBoundingClientRect();
-      return own.width > 0 && own.height > 0;
+      // A tool a tight bar sets aside keeps its box, out of sight; only those
+      // are left out, so any other control hidden is still measured.
+      const setAside =
+        element.closest("[data-topbar-tight]") !== null &&
+        getComputedStyle(element).visibility === "hidden";
+      return own.width > 0 && own.height > 0 && !setAside;
     });
     const nameOf = (element: HTMLElement) =>
       (element.getAttribute("aria-label") ?? element.textContent ?? "").trim();
@@ -268,7 +274,10 @@ test.describe("the top bar on a laptop", () => {
       title: "Spring sale",
       nodes: CONTENT,
     });
-    const { count, limit } = await openWithMeter(page, id, { width: 1600 });
+    // 1920 wide: the bar's every word, the meter's among them, needs about
+    // 1,770px with the environment label and the Page | Details switch
+    // beside the title, so at 1600 it is crowded already.
+    const { count, limit } = await openWithMeter(page, id, { width: 1920 });
     const prefix = meter(page).locator("[data-topbar-word]").first();
     const drawnWidth = () =>
       prefix.evaluate(element => element.getBoundingClientRect().width);
@@ -302,14 +311,15 @@ test.describe("the top bar on a laptop", () => {
     let ordered = 0;
     for (const title of titles) {
       const { id } = await createPage(page.request, { title, nodes: CONTENT });
-      await openWithMeter(page, id, { width: 1600 });
+      // From 1920, where every word is drawn: by 1600 the bar is crowded.
+      await openWithMeter(page, id, { width: 1920 });
       await openLeftPanel(page);
       await expect(titleButton(page)).toBeVisible();
       let titleAt: number | undefined;
       let previewAt: number | undefined;
       // Down to 1280, the editor's narrowest: below it the editor asks for
       // a wider window instead.
-      for (let width = 1600; width >= 1280; width -= 20) {
+      for (let width = 1920; width >= 1280; width -= 20) {
         await windowWidth(page, width);
         const shortened = await titleShortened(page);
         const word = await previewWord(page);
@@ -437,6 +447,25 @@ test.describe("the top bar on a laptop", () => {
     ).toBeVisible();
     await expectEveryControlReachable(page, "1280, Retry save and 12 checks");
 
+    // History is in the bar beside Save in this fullest state too: the
+    // check above already counted it among the controls that fit, so its
+    // being there is asserted rather than assumed.
+    await expect(
+      topBar(page).getByRole("button", { name: "History", exact: true })
+    ).toBeVisible();
+    await expect(topBar(page)).toHaveAttribute("data-tight", "");
+    // Tight, the canvas tools that gave way keep what they did: the zoom's
+    // menu with its name and tooltip, the dark preview as one toggle.
+    const zoom = topBar(page).getByRole("button", { name: /^Canvas zoom: / });
+    await expect(zoom).toBeVisible();
+    await expect(zoom).toHaveAttribute("title", /^Canvas zoom: /);
+    await expect(
+      topBar(page).getByRole("button", { name: "Zoom in", exact: true })
+    ).toBeHidden();
+    await expect(
+      topBar(page).getByRole("button", { name: "Preview in dark mode" })
+    ).toBeVisible();
+
     // At 1280, Undo and Redo take real clicks and act on the page.
     await undo.click();
     await expect(canvasBlock(page, HEADING)).toBeVisible();
@@ -478,9 +507,7 @@ async function expectEveryControlReachable(
   const unreachable: string[] = [];
   for (let index = 0; index < (await controls.count()); index += 1) {
     const control = controls.nth(index);
-    const box = await control.boundingBox();
-    if (box === null || box.width === 0 || box.height === 0) continue;
-    if (await control.isDisabled()) continue;
+    if (!(await pressable(control))) continue;
     const reached = await control.click({ trial: true, timeout: 2_000 }).then(
       () => true,
       () => false
@@ -494,6 +521,24 @@ async function expectEveryControlReachable(
     }
   }
   expect(unreachable, `not reachable by pointer at ${where}`).toEqual([]);
+}
+
+/**
+ * Whether a control is on the row to be pressed: drawn with a size, not a
+ * tool a tight bar has set aside (which keeps its box out of sight), and
+ * enabled. Any other control out of sight is pressed, and fails as one a
+ * pointer cannot reach.
+ */
+async function pressable(control: Locator): Promise<boolean> {
+  const box = await control.boundingBox();
+  if (box === null || box.width === 0 || box.height === 0) return false;
+  const setAside = await control.evaluate(
+    element =>
+      element.closest("[data-topbar-tight]") !== null &&
+      getComputedStyle(element).visibility === "hidden"
+  );
+  if (setAside) return false;
+  return !(await control.isDisabled());
 }
 
 /** A block on the canvas, by its id. */
