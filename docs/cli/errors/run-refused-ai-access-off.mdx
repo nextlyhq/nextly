@@ -1,0 +1,24 @@
+---
+title: RUN_REFUSED_AI_ACCESS_OFF
+description: "The approval rules refused a run through the site's command door or the AI apps' door while the site's AI access is Off, or held there by the AI lock, so nothing was changed."
+---
+
+## Cause
+
+The approval rules refused a run through the site's command door or the AI apps' door while the site's AI access is Off, or held there by the AI lock, so nothing was changed.
+
+While a site's AI access is Off, or the AI lock (`NEXTLY_AI=off` in the deployment, or `ai: "off"` in its config) holds it there, the site's command door and the AI apps' door are shut to every caller: an agent, an AI app, a person's own command-line sign-in and an API key alike. The door itself answers as if it did not exist first, so this code is the approval rules' second line, seen only when a run reaches them while the setting reads Off.
+
+## Fix
+
+- Ask someone who manages AI access to turn it on in Settings › AI › Access.
+- If the deployment sets `NEXTLY_AI=off`, or the config says `ai: "off"`, nothing in the admin lifts it: remove it from the deployment, then deploy again.
+
+## Example
+
+```text
+✗ An agent can't reach this site while AI access is Off, so nothing was changed.
+  Why:  With AI access Off, the site's command door and the AI apps' door are shut to every caller, a person's own command-line sign-in and API keys included.
+  Next: Ask someone who manages AI access to turn it on in Settings › AI › Access. If `NEXTLY_AI=off` or the config's `ai: "off"` holds it there, only the deployment can lift that.
+  Docs: https://nextlyhq.com/docs/cli/errors/run-refused-ai-access-off  (RUN_REFUSED_AI_ACCESS_OFF)
+```

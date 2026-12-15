@@ -547,7 +547,7 @@ function TypeTabSiteText({
 }
 
 /**
- * "Screen sizes for fluid text", where the view lists the type scale: the
+ * "Fluid text range", where the view lists the type scale: the
  * Text tab, or a view of every group. Changing a width remakes every size
  * made fluid in an editor, in the same edit, so it saves and undoes as one.
  */

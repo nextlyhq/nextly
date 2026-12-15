@@ -213,15 +213,34 @@ describe("a page's settings in the right panel", () => {
     expect(root.textContent).toContain("/");
     expect(root.textContent).toContain("Homepage");
     expect(root.querySelector("input")).toBeNull();
-    expect(
-      within(root).getByText("This is your homepage. /home redirects here.")
-    ).toBeTruthy();
+    expect(within(root).getByText("/home redirects here.")).toBeTruthy();
     expect(
       within(view).getByRole("textbox", { name: "Own address" })
     ).toHaveProperty("value", "home");
     const result = within(view).getByRole("region", { name: "Search result" });
     expect(within(result).getByText("/")).toBeTruthy();
     expect(within(result).queryByText("/home")).toBeNull();
+  });
+
+  it.each([
+    ["a page", { homepage: false, slugChanged: true }],
+    ["the homepage", { homepage: true, slugChanged: true }],
+  ])("keeps every help line on %s's panel to one sentence", (_name, state) => {
+    homepage.is = state.homepage;
+    live.savedPath = state.homepage ? "/home" : "/pricing";
+    mount(
+      "page",
+      { address: { ...ADDRESS, slugChanged: state.slugChanged } },
+      { title: "Home", slug: "home" }
+    );
+    const lines = [
+      ...panel("Page settings").querySelectorAll(".nx-inspector__note"),
+    ].map(line => line.textContent ?? "");
+    expect(lines.length).toBeGreaterThan(0);
+    // One sentence: one full stop, at the end, and none before it.
+    expect(
+      lines.filter(line => !/^[^.!?]*\.$/.test(line.replace(/\/[\w./-]*/g, "")))
+    ).toEqual([]);
   });
 
   it("writes the title through the document's own field, as typing in Settings does", () => {

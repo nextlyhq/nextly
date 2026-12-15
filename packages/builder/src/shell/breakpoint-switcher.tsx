@@ -10,11 +10,11 @@
  * what the author sees is the layout of the breakpoint they are editing.
  *
  * The base breakpoint is named Desktop. Each device is an icon whose
- * accessible name and tooltip give its name, its exact preview width and the
- * widths it styles ("Desktop · 1280px · styles for 1024px and wider"), and
- * the width being styled is always shown as text beside the buttons
- * ("1280px"): a rounded number that differs from the real one misleads
- * exactly where an author checks a boundary.
+ * accessible name and tooltip describe it the one way every surface does,
+ * its name and the widths it styles ("Desktop · 1025px and wider", "Tablet ·
+ * up to 1024px"), and the width the canvas draws it at is always shown as
+ * text beside the buttons ("1280px"): a rounded number that differs from the
+ * real one misleads exactly where an author checks a boundary.
  *
  * **Three buttons at most.** The base and the two widest breakpoints are
  * buttons; the rest are in a menu beside them, its own button rather than part
@@ -52,6 +52,12 @@ import {
   previewWidth,
   previewWidthRange,
 } from "../canvas/canvas-width";
+import {
+  describeScreenSize,
+  SCREEN_SIZE_WORDS,
+  screenSizeFrom,
+  screenSizeUpTo,
+} from "../glossary/words";
 import { ChromeTooltip } from "../shared/chrome-tooltip";
 import { radioGroupStep } from "../shared/roving-radios";
 import { authoredBreakpoints, BASE_DEVICE_LABEL } from "../styles/breakpoints";
@@ -105,20 +111,17 @@ export interface DeviceOption {
   label: string;
   /** The width the canvas lays this device out at. */
   preview: number | undefined;
-  /** Where the breakpoint applies, in words, as Settings lists it. */
-  range: string;
   /**
-   * The same widths as the device's control says them, after "styles for":
-   * "1024px and wider", "991px and narrower". From the same bound as
-   * {@link DeviceOption.range}, so the two cannot disagree.
+   * The widths it styles, in the one wording every surface uses: "1025px
+   * and wider" for Desktop, "up to 1024px" for the others.
    */
-  stylesFor: string;
+  range: string;
 }
 
 /**
  * The devices, base first, then each breakpoint from the widest down. One
- * answer for every surface that names them: these buttons, and Settings' list
- * of the site's breakpoints.
+ * answer for every surface that names them: these buttons, Settings' list of
+ * the site's screen sizes and its editor's Desktop row.
  */
 export function deviceOptions(
   breakpoints: BreakpointSet | undefined
@@ -132,8 +135,10 @@ export function deviceOptions(
       id: BASE_BREAKPOINT,
       label: BASE_DEVICE_LABEL,
       preview: previewWidth(breakpoints, BASE_BREAKPOINT),
-      range: from === undefined ? "every width" : `from ${from} pixels`,
-      stylesFor: from === undefined ? "every width" : `${from}px and wider`,
+      range:
+        from === undefined
+          ? SCREEN_SIZE_WORDS.everyWidth
+          : screenSizeFrom(from),
     },
     ...offeredTiers(breakpoints).map(tier => ({
       id: tier.id,
@@ -144,8 +149,7 @@ export function deviceOptions(
           def => def.id === tier.id && def.maxWidth === tier.maxWidth
         )?.label ?? tier.id,
       preview: tier.maxWidth,
-      range: `up to ${tier.maxWidth} pixels`,
-      stylesFor: `${tier.maxWidth}px and narrower`,
+      range: screenSizeUpTo(tier.maxWidth),
     })),
   ];
 }
@@ -173,19 +177,12 @@ const BUTTON_COUNT = 3;
 const FOCUS_RING =
   "focus-visible:ring-ring focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-offset-[color:var(--nx-builder-surface)] focus-visible:outline-none";
 
-/** What a device's menu item reads: its name and the width it is previewed at. */
-function shownLabel(option: DeviceOption): string {
-  return option.preview === undefined
-    ? option.label
-    : `${option.label} · ${option.preview}px`;
-}
-
 /**
- * A device's accessible name and tooltip: its name, its preview width and the
- * widths it styles, "Desktop · 1280px · styles for 1024px and wider".
+ * A device's menu item, accessible name and tooltip: its name and the widths
+ * it styles, "Desktop · 1025px and wider", "Tablet · up to 1024px".
  */
-function deviceName(option: DeviceOption): string {
-  return `${shownLabel(option)} · styles for ${option.stylesFor}`;
+export function deviceName(option: DeviceOption): string {
+  return describeScreenSize(option.label, option.range);
 }
 
 /** Why the devices cannot be chosen yet, for a gate that is not open. */
@@ -332,12 +329,8 @@ function MoreDevices({
           }}
         >
           {devices.map(device => (
-            <DropdownMenuRadioItem
-              key={device.id}
-              value={device.id}
-              aria-label={deviceName(device)}
-            >
-              {shownLabel(device)}
+            <DropdownMenuRadioItem key={device.id} value={device.id}>
+              {deviceName(device)}
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
@@ -499,9 +492,7 @@ export function BreakpointSwitcher({
         {/* Says which device is being styled when the choice changes, for an
           author who cannot see the buttons. */}
         <span className="sr-only" aria-live="polite">
-          {ready && active !== undefined
-            ? `Styling ${active.label}${active.preview === undefined ? "" : `, ${active.preview} pixels`}`
-            : ""}
+          {ready && active !== undefined ? `Styling ${deviceName(active)}` : ""}
         </span>
       </div>
       {overflow.length === 0 ? null : (

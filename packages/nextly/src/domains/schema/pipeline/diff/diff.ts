@@ -717,6 +717,26 @@ function isJsonColumnType(type: string): boolean {
 }
 
 /**
+ * A character set's exact NO PAD binary collation, under either server's
+ * name: MySQL's `<set>_0900_bin` and MariaDB's `<set>_nopad_bin`. Both compare
+ * by the characters themselves, trailing spaces included, so they are one
+ * comparison (`<set>_bin`, which ignores trailing spaces, is another).
+ */
+const EXACT_NO_PAD_COLLATION = /^([a-z0-9]+)_(?:0900|nopad)_bin$/;
+
+/**
+ * Whether two collation names compare alike: the same name, or the exact NO
+ * PAD collation of one character set under MySQL's and MariaDB's names. So a
+ * MariaDB slug, or a migration file's snapshot written where no server said
+ * its own name, is neither moved nor reported as drift against the other.
+ */
+function compareAlike(a: string, b: string): boolean {
+  if (a === b) return true;
+  const set = EXACT_NO_PAD_COLLATION.exec(a)?.[1];
+  return set !== undefined && EXACT_NO_PAD_COLLATION.exec(b)?.[1] === set;
+}
+
+/**
  * The collation change between two states of one column, where there is one.
  * Only where both sides state a collation: the desired side states one only
  * for a column that must compare exactly, and a side that states none (a
@@ -729,7 +749,7 @@ function collationChanged(
   curC: ColumnSpec
 ): ChangeColumnCollationOp[] {
   if (prevC.collation === undefined || curC.collation === undefined) return [];
-  if (prevC.collation === curC.collation) return [];
+  if (compareAlike(prevC.collation, curC.collation)) return [];
   return [
     {
       type: "change_column_collation",

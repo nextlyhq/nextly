@@ -392,17 +392,28 @@ describe("exactly one navigation source claims Pages", () => {
     ).toEqual([]);
 
     // The control. Without it an empty menu — or one this test could not read
-    // — satisfies the assertion above while saying nothing.
+    // — satisfies the assertion above while saying nothing. In the menu's
+    // order since the one Settings screen (#5939): Components, Sections,
+    // Header & footer and Collection templates, then the pages.
     expect(menu.map(item => item.collection)).toEqual([
-      PATTERNS_SLUG,
       COMPONENTS_SLUG,
+      PATTERNS_SLUG,
       LAYOUTS_SLUG,
       TEMPLATES_SLUG,
-      // The bindings report and the Fonts page, pages rather than
-      // collections.
+      // Settings, the bindings report and the Fonts page, pages rather
+      // than collections.
+      undefined,
       undefined,
       undefined,
     ]);
+    // Each of those pages is the plugin's own, none of them Pages.
+    expect(
+      menu
+        .filter(item => item.collection === undefined)
+        .every(item =>
+          item.to?.startsWith("/admin/plugins/nextlyhq-plugin-page-builder/")
+        )
+    ).toBe(true);
   });
 });
 
