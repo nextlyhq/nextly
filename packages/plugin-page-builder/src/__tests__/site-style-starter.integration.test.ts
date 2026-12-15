@@ -26,7 +26,11 @@ import {
   type TestDialect,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
-import { compileSiteSheet, resolveSiteTokens } from "@nextlyhq/blocks-engine";
+import {
+  compileSiteSheet,
+  DEFAULT_FLUID_RANGE,
+  resolveSiteTokens,
+} from "@nextlyhq/blocks-engine";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { pageBuilder } from "../plugin";
@@ -180,6 +184,10 @@ describe.each(getConfiguredTestDialects())(
         "font-size.h2",
         "font-size.h3",
       ]);
+      // Stored with the range they were made across, as Fluid stores them.
+      expect(
+        (readStoredJson(doc?.tokens) as { fluidRange?: unknown }).fluidRange
+      ).toEqual(DEFAULT_FLUID_RANGE);
 
       // The sheet the published page compiles writes every one of them, and
       // still writes the built-in `space.4` the Pricing starter reads.
@@ -255,6 +263,7 @@ describe.each(getConfiguredTestDialects())(
       expect(css).toContain(typeSizeWritten("h1", "2.25rem"));
       expect(css).toContain(typeSizeWritten("h2", "1.75rem"));
       expect(css).toContain(typeSizeWritten("h3", "1.375rem"));
+      expect(css).not.toMatch(/--site-font-size-h[1-3]:clamp\(/);
       // A first save that leaves the variables out keeps them as they are:
       // none.
       await t.nextly.updateSingle({
@@ -320,7 +329,6 @@ describe.each(getConfiguredTestDialects())(
       expect(await publishedCss(t)).toBe(cssBefore);
     });
 
-    /** A host's code tier supplying `tokens`. */
     /** A host's site style that its code supplies, with these values. */
     const codedStyle = (
       tokens: { name: string; values: { light: string } }[]

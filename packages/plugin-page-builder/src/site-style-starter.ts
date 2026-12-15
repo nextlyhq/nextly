@@ -53,10 +53,12 @@ import {
   fluidValue,
   tokenCustomProperty,
   tokenIdentity,
+  type FluidRangeWidths,
   type SiteToken,
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
 
+import { siteFluidRange } from "./site-fluid-range";
 import type { SiteStyleData } from "./site-style";
 
 /** The display group the spacing steps are listed under. */
@@ -127,18 +129,25 @@ const GROWING_HEADINGS: readonly (readonly [
 /**
  * A new site's own H1 to H3 sizes, as stored: the built-in variable's name,
  * so each takes the built-in's place, with the two sizes kept beside the
- * value they give, as "Fluid" keeps them, for the default fluid range a new
- * site starts with. Not in {@link STARTER_DESIGN_VALUES}, which an existing
- * site can add by hand: no path but a new site's first record writes these.
+ * value they give, as "Fluid" keeps them, grown across `range`, the fluid
+ * range the site uses. Not in {@link STARTER_DESIGN_VALUES}, which an
+ * existing site can add by hand: no path but a new site's first record
+ * writes these.
  */
-export const STARTER_HEADING_SIZES: readonly SiteToken[] = GROWING_HEADINGS.map(
-  ([level, small, large]): SiteToken => ({
-    name: `font-size.${level}`,
-    kind: "dimension",
-    values: { light: fluidValue({ small, large }, DEFAULT_FLUID_RANGE) },
-    fluid: { small, large },
-  })
-);
+function headingSizesAcross(range: FluidRangeWidths): SiteToken[] {
+  return GROWING_HEADINGS.map(
+    ([level, small, large]): SiteToken => ({
+      name: `font-size.${level}`,
+      kind: "dimension",
+      values: { light: fluidValue({ small, large }, range) },
+      fluid: { small, large },
+    })
+  );
+}
+
+/** The heading sizes a new site starts with, over the default fluid range. */
+export const STARTER_HEADING_SIZES: readonly SiteToken[] =
+  headingSizesAcross(DEFAULT_FLUID_RANGE);
 
 /**
  * Whether the host's code already supplies type sizes, in which case a new
@@ -227,20 +236,28 @@ export function firstTokensOf(
   return () => {
     if (!foundNew(key)) return undefined;
     const supplied = defaults?.tokens;
+    // The range the site uses, as the editor and the Single's write read
+    // it: the code's where it sets a valid one, else the default. The
+    // record has no range of its own yet, being created now.
+    const range = siteFluidRange(undefined, supplied) ?? DEFAULT_FLUID_RANGE;
     const starter = [
       ...(suppliesStarterGroups(supplied) ? [] : STARTER_DESIGN_VALUES),
-      ...(suppliesTypeSizes(supplied) ? [] : STARTER_HEADING_SIZES),
+      ...(suppliesTypeSizes(supplied) ? [] : headingSizesAcross(range)),
     ];
     if (starter.length === 0) return undefined;
     // By the CSS variable each writes: `space-m` and `space.m` write one.
     const written = (token: SiteToken): string =>
       tokenCustomProperty(tokenIdentity(token), "");
     const coded = new Set((supplied?.tokens ?? []).map(written));
-    return {
-      tokens: starter
-        .filter(token => !coded.has(written(token)))
-        .map(token => ({ ...token })),
-    };
+    const tokens = starter
+      .filter(token => !coded.has(written(token)))
+      .map(token => ({ ...token }));
+    // A stored size made with Fluid is stored with the range it was made
+    // across, as every save of the record keeps it, so a later merge that
+    // makes the fluid sizes again from the record alone gives the same.
+    return tokens.some(token => token.fluid !== undefined)
+      ? { tokens, fluidRange: range }
+      : { tokens };
   };
 }
 

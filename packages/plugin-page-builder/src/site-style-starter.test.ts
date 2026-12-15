@@ -169,7 +169,11 @@ describe("the new-site rule", () => {
       facts: async () => ({ accounts: false, pages: false }),
       ...QUIET,
     });
-    expect(first()).toEqual({ tokens: EVERY_STARTER });
+    // The heading sizes are stored with the range they were made across.
+    expect(first()).toEqual({
+      tokens: EVERY_STARTER,
+      fluidRange: DEFAULT_FLUID_RANGE,
+    });
     // A copy each time: nothing a write does to one reaches the next.
     expect(first()?.tokens[0]).not.toBe(STARTER_DESIGN_VALUES[0]);
 
@@ -263,9 +267,11 @@ describe("the new-site rule", () => {
     // The heading sizes are their own question: still seeded.
     expect(firstTokensOf(key, radius)()).toEqual({
       tokens: STARTER_HEADING_SIZES,
+      fluidRange: DEFAULT_FLUID_RANGE,
     });
     expect(firstTokensOf(key, steps)()).toEqual({
       tokens: STARTER_HEADING_SIZES,
+      fluidRange: DEFAULT_FLUID_RANGE,
     });
     // A host's own value under a starter's code name, in no group, stays
     // the host's: that one starter value isn't seeded over it.
@@ -299,7 +305,31 @@ describe("the new-site rule", () => {
     // CONTROL: a host supplying other variables still seeds.
     expect(firstTokensOf(key, colour)()).toEqual({
       tokens: EVERY_STARTER,
+      fluidRange: DEFAULT_FLUID_RANGE,
     });
+  });
+
+  it("grows the heading sizes across the fluid range the host's code sets, and stores that range with them", async () => {
+    const key = {};
+    await judgeStarterAtStart(key, {
+      facts: async () => ({ accounts: false, pages: false }),
+      ...QUIET,
+    });
+    const range = { min: 320, max: 1440 };
+    const seeded = firstTokensOf(key, {
+      tokens: { tokens: [], fluidRange: range },
+    })();
+    expect(seeded?.fluidRange).toEqual(range);
+    const h1 = seeded?.tokens.find(token => token.name === "font-size.h1");
+    expect(h1?.fluid).toEqual({ small: 32, large: 48 });
+    // 32px at 320 and 48px at 1440, not across 360 to 1280.
+    expect(h1?.values.light).toBe(fluidValue({ small: 32, large: 48 }, range));
+    expect(h1?.values.light).not.toBe(STARTER_HEADING_SIZES[0]?.values.light);
+    // A range the validator refuses is never stored: the default is used.
+    const refused = firstTokensOf(key, {
+      tokens: { tokens: [], fluidRange: { min: 900, max: 400 } },
+    })();
+    expect(refused?.fluidRange).toEqual(DEFAULT_FLUID_RANGE);
   });
 
   it("seeds no heading sizes where the host's code supplies type sizes, and still seeds spacing and radius", async () => {
@@ -368,7 +398,10 @@ describe("storing the starter values on a new site's record", () => {
       readRecord: async () => ({ tokens: null, rev: "3" }),
       writeTokens,
     });
-    expect(writeTokens).toHaveBeenCalledWith({ tokens: EVERY_STARTER }, "3");
+    expect(writeTokens).toHaveBeenCalledWith(
+      { tokens: EVERY_STARTER, fluidRange: DEFAULT_FLUID_RANGE },
+      "3"
+    );
   });
 
   it("leaves a record holding variables as it is, even an empty list", async () => {

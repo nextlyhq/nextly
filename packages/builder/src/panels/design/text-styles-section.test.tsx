@@ -508,9 +508,12 @@ describe("a device's own size", () => {
     expect(after?.base?.[BASE_BREAKPOINT]).toMatchObject({ fontSize: "12px" });
   });
 
-  it("is never written by looking: Tablet, then Mobile, each left by its field, writes nothing", () => {
+  it("is never written by looking: the Size switch's Tablet, then Mobile, each left by its field, writes nothing", () => {
     // Each size field writes as it loses focus, so leaving one for the
     // next device is where a size the author never set could be written.
+    // The Size switch is the panel's only device: it is never handed the
+    // canvas's previewed screen, so previewing Tablet or Phone can't reach
+    // it.
     const { writeStyles, onTokens } = mount();
     fireEvent.click(row(/^Text styles: Eyebrow/));
     for (const device of ["Desktop", "Tablet", "Mobile"] as const) {

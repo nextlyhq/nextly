@@ -484,6 +484,8 @@ export function SizeModes({
   fluid: FluidHook;
 }): React.JSX.Element {
   const headingId = React.useId();
+  // The sentence saying what Fixed keeps, which its two buttons answer.
+  const keepsId = React.useId();
   const range = fluid.range ?? DEFAULT_FLUID_RANGE;
   const mode = sizeModeOf(field.value, fluid.sizes);
   const custom =
@@ -560,14 +562,28 @@ export function SizeModes({
         </fieldset>
       </div>
       {kept === undefined ? null : (
-        <div className="nx-vars-editor__hint" role="note">
-          <span>{FIXED_KEEPS_WORDS.note(kept)}</span>
+        // Escape anywhere in the question cancels it, as Cancel does, and
+        // goes no further, so it closes nothing around the editor.
+        <div
+          className="nx-vars-editor__hint"
+          onKeyDown={event => {
+            if (event.key !== "Escape") return;
+            event.stopPropagation();
+            setAsked(undefined);
+          }}
+        >
+          {/* Announced as it appears: pressing Fixed moves no focus, so a
+              screen reader learns of the question here. */}
+          <span id={keepsId} role="status">
+            {FIXED_KEEPS_WORDS.note(kept)}
+          </span>
           <span>
             <Button
               type="button"
               variant="outline"
               size="sm"
               className="nx-vars-editor__button"
+              aria-describedby={keepsId}
               onClick={keep}
             >
               {FIXED_KEEPS_WORDS.keep(kept)}
@@ -577,6 +593,7 @@ export function SizeModes({
               variant="ghost"
               size="sm"
               className="nx-vars-editor__button"
+              aria-describedby={keepsId}
               onClick={() => setAsked(undefined)}
             >
               {FIXED_KEEPS_WORDS.cancel}
