@@ -1,0 +1,428 @@
+/**
+ * The project files a plugin declares: each copied from the plugin's own
+ * package to the path it names inside the project, an existing file (such
+ * as `next.config.ts`) wrapped where that is safe, and the person's own files
+ * that stop the plugin working named, never deleted.
+ *
+ * A file is only ever added new. Where a file is already at the path, it is
+ * the person's, and it is left as it is: the plan says what to add to it by
+ * hand, and the rest of the run goes on. Nothing is written outside the
+ * project folder: a path whose real location, links followed, leads out of
+ * it is left to the person too, and so is a path inside `.git` or
+ * `node_modules`, which are not the project's own files.
+ *
+ * Each file added is recorded, with a hash of what was written, in
+ * `nextly.plugins.json` beside the config, so removing the plugin later can
+ * tell whether a file is still as it was added.
+ *
+ * @module cli/commands/plugins-add/project-files
+ */
+import { createHash } from "node:crypto";
+import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { dirname, join, resolve, sep } from "node:path";
+
+import { z } from "zod";
+
+import { NextlyError } from "../../../errors/nextly-error";
+import type { PluginPackageDeclaration } from "../../../plugins/declaration/format";
+import type { ConfigParser } from "../generate-widget/config-edit";
+
+import { manualWrapLines, nextConfigWrapEdit } from "./next-config-edit";
+
+/** The record of the files each plugin added, beside the config. */
+const PLUGIN_RECORD_FILE = "nextly.plugins.json";
+
+/** The record's format; a change an older Nextly would misread is a new number. */
+const RECORD_FORMAT = 1;
+
+/** A file the declaration names: copied from the package, or an existing one wrapped. */
+type DeclaredFile = NonNullable<PluginPackageDeclaration["files"]>[number];
+
+/**
+ * One file in the plan:
+ *
+ * - `add`: copied from the package (`from`) to `path`;
+ * - `kept`: a file is at `path` already, and is left as it is; `byHand` says
+ *   what to add to it;
+ * - `wrap`: `path`'s export is wrapped in `wrapper`;
+ * - `wrapped`: it is wrapped in `wrapper` already;
+ * - `by-hand`: it can't be added or wrapped safely, as `reason` says, so
+ *   `byHand` gives what to do;
+ * - `conflict`: a file of the person's own that stops the plugin working, as
+ *   `reason` says; it is named, and never deleted.
+ */
+export interface PlannedFile {
+  path: string;
+  change: "add" | "kept" | "wrap" | "wrapped" | "by-hand" | "conflict";
+  from: string | null;
+  wrapper: string | null;
+  byHand: string[];
+  reason: string | null;
+}
+
+/** Whether `error` says the path is not there. */
+function isMissing(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === "ENOENT" || code === "ENOTDIR";
+}
+
+/** Whether something, a link included, is at `path`. */
+async function exists(path: string): Promise<boolean> {
+  try {
+    await lstat(path);
+    return true;
+  } catch (error) {
+    if (isMissing(error)) return false;
+    throw error;
+  }
+}
+
+/** Whether `path` is `root` or inside it. */
+const within = (root: string, path: string): boolean =>
+  path === root || path.startsWith(root + sep);
+
+/**
+ * Whether writing `file` in the project would write outside it: the path
+ * itself, or the real place of what is there now, links followed, or of the
+ * nearest folder above it that is there. A link that leads nowhere counts as
+ * outside, since where it would lead can't be shown to be inside.
+ */
+export async function outsideProject(
+  cwd: string,
+  file: string
+): Promise<boolean> {
+  const project = resolve(cwd);
+  const path = resolve(project, file);
+  if (!within(project, path)) return true;
+  const root = await realpath(project);
+  for (let at = path; within(project, at); at = dirname(at)) {
+    if (!(await exists(at))) continue;
+    try {
+      return !within(root, await realpath(at));
+    } catch (error) {
+      if (isMissing(error)) return true;
+      throw error;
+    }
+  }
+  return false;
+}
+
+/** The folders a plugin's file never goes into: they are not the project's own files. */
+const NOT_THE_PROJECTS = new Set([".git", "node_modules"]);
+
+/** Why Nextly won't write `file`, or null where it may. */
+async function whyNotWritten(
+  cwd: string,
+  file: string
+): Promise<string | null> {
+  if (file.split("/").some(part => NOT_THE_PROJECTS.has(part))) {
+    return `${file} is inside .git or node_modules, which Nextly never writes to`;
+  }
+  return (await outsideProject(cwd, file))
+    ? `${file} leads outside the project, through a link, and Nextly never writes outside it`
+    : null;
+}
+
+/** The `next.config` file names Next.js reads, in the order it looks for them. */
+const NEXT_CONFIG_NAMES = [
+  "next.config.ts",
+  "next.config.mjs",
+  "next.config.js",
+  "next.config.mts",
+  "next.config.cjs",
+] as const;
+
+/**
+ * The file a wrap goes to: for a `next.config` file, whichever the project
+ * has beside the declared path, since a project writes it in one of several
+ * languages; any other file as declared.
+ */
+async function wrapTarget(cwd: string, to: string): Promise<string> {
+  const name = to.split("/").at(-1) ?? to;
+  if (!(NEXT_CONFIG_NAMES as readonly string[]).includes(name)) return to;
+  const folder = to.slice(0, to.length - name.length);
+  for (const candidate of [name, ...NEXT_CONFIG_NAMES]) {
+    if (await exists(join(cwd, folder, candidate))) {
+      return `${folder}${candidate}`;
+    }
+  }
+  return to;
+}
+
+/** A wrap's plan, and the file's text after it where it can be made. */
+async function plannedWrap(
+  cwd: string,
+  file: Extract<DeclaredFile, { edit: "wrap" }>,
+  parser: ConfigParser
+): Promise<{ planned: PlannedFile; after?: string }> {
+  const path = await wrapTarget(cwd, file.to);
+  const wrapper = file.wrapper.export;
+  const byHand = (reason: string, lines: string[]) => ({
+    planned: {
+      path,
+      change: "by-hand" as const,
+      from: null,
+      wrapper,
+      byHand: lines,
+      reason,
+    },
+  });
+  const blocked = await whyNotWritten(cwd, path);
+  const lines = manualWrapLines(file.wrapper.import, wrapper);
+  if (blocked !== null) return byHand(blocked, lines);
+  const text = await readFile(join(cwd, path), "utf8").catch(() => undefined);
+  if (text === undefined) return byHand(`${path} is not there`, lines);
+  const edit = nextConfigWrapEdit({
+    file: path,
+    text,
+    parser,
+    from: file.wrapper.import,
+    wrapper,
+  });
+  if (edit.kind === "manual") return byHand(edit.reason, edit.lines);
+  const planned: PlannedFile = {
+    path,
+    change: edit.kind === "edit" ? "wrap" : "wrapped",
+    from: null,
+    wrapper,
+    byHand: [],
+    reason: null,
+  };
+  return edit.kind === "edit" ? { planned, after: edit.after } : { planned };
+}
+
+/** A copied file left as it is, since a file is there already and is the person's. */
+function keptCopy(
+  packageName: string,
+  file: Extract<DeclaredFile, { from: string }>
+): PlannedFile {
+  return {
+    path: file.to,
+    change: "kept",
+    from: file.from,
+    wrapper: null,
+    byHand: [`Add what ${packageName}/${file.from} holds to your ${file.to}.`],
+    reason: `${file.to} is there already and is yours, so it is left as it is`,
+  };
+}
+
+/** A copied file's plan: added, or left to the person where a file is there or it can't be written. */
+async function plannedCopy(
+  cwd: string,
+  packageName: string,
+  file: Extract<DeclaredFile, { from: string }>
+): Promise<PlannedFile> {
+  const planned = { path: file.to, from: file.from, wrapper: null };
+  const blocked = await whyNotWritten(cwd, file.to);
+  if (blocked !== null) {
+    return {
+      ...planned,
+      change: "by-hand",
+      byHand: [`Copy ${packageName}/${file.from} to ${file.to} yourself.`],
+      reason: blocked,
+    };
+  }
+  if (await exists(join(cwd, file.to))) return keptCopy(packageName, file);
+  return { ...planned, change: "add", byHand: [], reason: null };
+}
+
+/** The files the declaration names, each as adding the plugin would treat it now. */
+export async function plannedFiles(
+  cwd: string,
+  packageName: string,
+  declaration: Pick<PluginPackageDeclaration, "files" | "conflictingFiles">,
+  parser: ConfigParser
+): Promise<PlannedFile[]> {
+  const planned: PlannedFile[] = [];
+  for (const file of declaration.files ?? []) {
+    planned.push(
+      "from" in file
+        ? await plannedCopy(cwd, packageName, file)
+        : (await plannedWrap(cwd, file, parser)).planned
+    );
+  }
+  planned.push(...(await conflictsIn(cwd, declaration)));
+  return planned;
+}
+
+/** The conflicting files the declaration names that the project has. */
+export async function presentConflicts(
+  cwd: string,
+  declaration: Pick<PluginPackageDeclaration, "conflictingFiles">
+): Promise<{ path: string; reason: string }[]> {
+  const present: { path: string; reason: string }[] = [];
+  for (const conflict of declaration.conflictingFiles ?? []) {
+    if (await exists(join(cwd, conflict.path))) present.push(conflict);
+  }
+  return present;
+}
+
+/** The conflicting files the project has, as the plan names them. */
+async function conflictsIn(
+  cwd: string,
+  declaration: Pick<PluginPackageDeclaration, "conflictingFiles">
+): Promise<PlannedFile[]> {
+  return (await presentConflicts(cwd, declaration)).map(conflict => ({
+    path: conflict.path,
+    change: "conflict",
+    from: null,
+    wrapper: null,
+    byHand: [],
+    reason: conflict.reason,
+  }));
+}
+
+const RECORD = z.looseObject({
+  format: z.literal(RECORD_FORMAT),
+  plugins: z.record(
+    z.string(),
+    z.looseObject({
+      files: z.array(z.object({ path: z.string(), sha256: z.string() })),
+    })
+  ),
+});
+
+/** The record's shape: each plugin's added files, by package. */
+type PluginRecord = z.infer<typeof RECORD>;
+
+/** The record file of a project, beside its config, or at its root where it has none. */
+export function pluginRecordFile(
+  cwd: string,
+  configFile: string | undefined
+): string {
+  return join(
+    configFile === undefined ? resolve(cwd) : dirname(configFile),
+    PLUGIN_RECORD_FILE
+  );
+}
+
+/** The record as the file holds it, or a new one where there is none. */
+async function readRecord(file: string): Promise<PluginRecord> {
+  const text = await readFile(file, "utf8").catch(() => undefined);
+  if (text === undefined) return { format: RECORD_FORMAT, plugins: {} };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    parsed = undefined;
+  }
+  const record = RECORD.safeParse(parsed);
+  if (!record.success) {
+    throw NextlyError.conflict({
+      reason: "state",
+      message: `${PLUGIN_RECORD_FILE} can't be read as a record of format ${RECORD_FORMAT}: fix it, or remove it if no plugin's files are recorded there.`,
+    });
+  }
+  return record.data;
+}
+
+/** A hash of a file's content, as the record keeps it. */
+const sha256 = (bytes: Buffer): string =>
+  createHash("sha256").update(bytes).digest("hex");
+
+/** Records the files added for `packageName`, beside what the record holds already. */
+async function record(
+  file: string,
+  packageName: string,
+  added: readonly { path: string; sha256: string }[]
+): Promise<void> {
+  if (added.length === 0) return;
+  const current = await readRecord(file);
+  const entry = current.plugins[packageName] ?? { files: [] };
+  const paths = new Set(added.map(each => each.path));
+  current.plugins[packageName] = {
+    ...entry,
+    files: [
+      ...entry.files.filter(each => !paths.has(each.path)),
+      ...added,
+    ].sort((a, b) => a.path.localeCompare(b.path)),
+  };
+  await writeFile(file, `${JSON.stringify(current, null, 2)}\n`);
+}
+
+/** The bytes of a file in the plugin's package, refused where its real place leaves the package. */
+async function packageFile(packageDir: string, from: string): Promise<Buffer> {
+  const root = await realpath(packageDir);
+  let source: string;
+  try {
+    source = await realpath(join(packageDir, from));
+  } catch (error) {
+    if (!isMissing(error)) throw error;
+    throw NextlyError.conflict({
+      reason: "state",
+      message: `The plugin's package has no ${from}, which its declaration names.`,
+    });
+  }
+  if (!within(root, source)) {
+    throw NextlyError.conflict({
+      reason: "state",
+      message: `${from} in the plugin's package is a link that leads outside the package.`,
+    });
+  }
+  return readFile(source);
+}
+
+/** What adding the files did, each list as paths from the project. */
+export interface ProjectFilesAdded {
+  added: string[];
+  wrapped: string[];
+  /** Files the person adds to or wraps by hand, and their own files that conflict. */
+  left: PlannedFile[];
+}
+
+export interface AddProjectFilesInput {
+  cwd: string;
+  packageName: string;
+  /** The installed package's folder, the files are copied from. */
+  packageDir: string;
+  declaration: Pick<PluginPackageDeclaration, "files" | "conflictingFiles">;
+  parser: ConfigParser;
+  /** The record file, from `pluginRecordFile`. */
+  recordFile: string;
+}
+
+/**
+ * Adds the declared files as they stand now: copies each new one from the
+ * package (never over a file, even one made since the plan), wraps where it
+ * can, records each file added, and answers what it left to the person.
+ */
+export async function addProjectFiles(
+  input: AddProjectFilesInput
+): Promise<ProjectFilesAdded> {
+  const { cwd } = input;
+  const result: ProjectFilesAdded = { added: [], wrapped: [], left: [] };
+  const recorded: { path: string; sha256: string }[] = [];
+  for (const file of input.declaration.files ?? []) {
+    if ("edit" in file) {
+      const { planned, after } = await plannedWrap(cwd, file, input.parser);
+      if (after !== undefined) {
+        await writeFile(join(cwd, planned.path), after);
+        result.wrapped.push(planned.path);
+      } else if (planned.change !== "wrapped") {
+        result.left.push(planned);
+      }
+      continue;
+    }
+    const planned = await plannedCopy(cwd, input.packageName, file);
+    if (planned.change !== "add") {
+      result.left.push(planned);
+      continue;
+    }
+    const bytes = await packageFile(input.packageDir, file.from);
+    const target = join(cwd, file.to);
+    await mkdir(dirname(target), { recursive: true });
+    try {
+      // `wx`: a file made at the path since the plan is the person's too.
+      await writeFile(target, bytes, { flag: "wx" });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      result.left.push(keptCopy(input.packageName, file));
+      continue;
+    }
+    result.added.push(file.to);
+    recorded.push({ path: file.to, sha256: sha256(bytes) });
+  }
+  result.left.push(...(await conflictsIn(cwd, input.declaration)));
+  await record(input.recordFile, input.packageName, recorded);
+  return result;
+}

@@ -4,8 +4,9 @@
  *
  * The order: a copy of every project file the plan may touch, then the
  * install, the declaration checked against the plugin's own definition, the
- * config, the build step, the types, the config loaded with the plugin in
- * it, and only then the database, and the health check last. Every file step
+ * config, the env vars, the project files, the build step, the types, the
+ * config loaded with the plugin in it, and only then the database, and the
+ * health check last. Every file step
  * comes before the first database change, so most failures need no database
  * work at all.
  *
@@ -19,20 +20,26 @@
  */
 import { resolve } from "node:path";
 
+import { NextlyError } from "../../../errors/nextly-error";
+import type { PluginPackageDeclaration } from "../../../plugins/declaration/format";
 import type { CommandContext } from "../../context";
 import { environmentFolder } from "../../environment";
 
+import { addEnvVars } from "./env-vars";
 import {
   takeFileSnapshot,
   type FileSnapshot,
   type SnapshotPaths,
 } from "./file-snapshot";
 import type { HealthCheckItem } from "./health-check";
+import { findInstalledPackage } from "./installed-package";
 import {
+  allOf,
   PLUGIN_ADD_APPLY_STEPS,
   type PluginAddApplied,
   type PluginAddApplyStep,
 } from "./plan";
+import { addProjectFiles } from "./project-files";
 
 /** How a step that did not fail ended. */
 export interface StepDone {
@@ -403,4 +410,84 @@ export async function runDatabaseStep(
       detail: `this database has not been migrated yet; run "nextly migrate", then "nextly plugins install ${pluginName}", or let the build apply it`,
     };
   }
+}
+
+/**
+ * The env step: each variable the plugin reads that has no value added to
+ * the local env file and `.env.example`, without a value and without
+ * overwriting a line. What it writes is in the copy the apply took, so a
+ * later failure puts the files back.
+ */
+export async function runEnvStep(
+  cwd: string,
+  packageName: string,
+  declared: PluginPackageDeclaration["env"]
+): Promise<StepDone> {
+  if (declared === undefined || declared.length === 0) {
+    return { outcome: "skipped", detail: "it reads no env vars" };
+  }
+  const { added, kept, files } = await addEnvVars(cwd, packageName, declared);
+  const parts = [
+    ...(added.length > 0 && files.length > 0
+      ? [`added ${allOf(added)} to ${allOf(files)}, to fill in`]
+      : []),
+    ...(added.length > 0 && files.length === 0
+      ? [
+          `${allOf(added)} ${added.length === 1 ? "is" : "are"} in the env files already, to fill in`,
+        ]
+      : []),
+    ...(kept.length > 0 ? [`${allOf(kept)} kept as set`] : []),
+  ];
+  return {
+    outcome: files.length > 0 ? "done" : "skipped",
+    detail: parts.join("; "),
+  };
+}
+
+/**
+ * The files step: each file the plugin declares copied from its installed
+ * package, never over a file that is there, an existing file wrapped where
+ * that is safe, and each file added recorded beside the config. What it
+ * writes is in the copy the apply took, so a later failure removes it again.
+ */
+export async function runFilesStep(input: {
+  cwd: string;
+  packageName: string;
+  declaration: Pick<PluginPackageDeclaration, "files" | "conflictingFiles">;
+  recordFile: string;
+}): Promise<StepDone> {
+  const { declaration } = input;
+  if ((declaration.files ?? []).length === 0) {
+    return { outcome: "skipped", detail: "it adds no project files" };
+  }
+  const installed = await findInstalledPackage(input.cwd, input.packageName);
+  if (installed === undefined) {
+    throw NextlyError.conflict({
+      reason: "state",
+      message: `${input.packageName} is not installed, so its files can't be copied from it.`,
+    });
+  }
+  const { parse } = await import("@babel/parser");
+  const { added, wrapped, left } = await addProjectFiles({
+    cwd: input.cwd,
+    packageName: input.packageName,
+    packageDir: installed.dir,
+    declaration,
+    parser: parse,
+    recordFile: input.recordFile,
+  });
+  const yours = left.filter(each => each.change !== "conflict");
+  const parts = [
+    ...(added.length > 0 ? [`added ${allOf(added)}`] : []),
+    ...(wrapped.length > 0 ? [`wrapped ${allOf(wrapped)}`] : []),
+    ...(yours.length > 0
+      ? [
+          `left to you, as the plan says: ${allOf(yours.map(each => each.path))}`,
+        ]
+      : []),
+  ];
+  return {
+    outcome: added.length + wrapped.length > 0 ? "done" : "skipped",
+    detail: parts.length === 0 ? "nothing to add" : parts.join("; "),
+  };
 }
