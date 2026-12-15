@@ -21,7 +21,10 @@ import {
   type LockWorld,
 } from "../../../schema/pipeline/__tests__/helpers/schema-lock-world";
 import { resolutionStatements } from "../../../schema/pipeline/sql-templates/resolution-statements";
-import { answerLanguageRefusals } from "../answer-language";
+import {
+  answerLanguageError,
+  answerLanguageRefusals,
+} from "../answer-language";
 
 const MAIN = "als_posts";
 const COMPANION = "als_posts_locales";
@@ -105,9 +108,15 @@ describe.each(LOCK_DIALECTS)(
       expect(refusals).toEqual([
         {
           file: "20261214_000000_require_summary.sql",
-          message: `its answers are decided in "pt_BR", and this project's default language is "pt-BR".`,
+          message: `its answers are decided in "pt_BR", an older spelling of this project's default language, "pt-BR".`,
+          olderSpelling: "pt_BR",
         },
       ]);
+      // Settled by hand, the entries may still be under the older code: a refused `nextly migrate`
+      // stops before it converts them.
+      expect(answerLanguageError(refusals, "pt-BR").publicMessage).toContain(
+        'settle the entries in "pt-BR" by hand (their rows are under "pt_BR" until `nextly migrate` has converted them), and record it'
+      );
     });
 
     it("refuses it where the default is configured in the older spelling, which is read as `pt-BR`", async () => {

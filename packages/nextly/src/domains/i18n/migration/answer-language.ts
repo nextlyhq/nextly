@@ -34,6 +34,11 @@ interface AnsweringFile {
 export interface AnswerLanguageRefusal {
   file: string;
   message: string;
+  /**
+   * The language the file records, where it is this project's default in an older spelling: the
+   * code the database's rows are under until `nextly migrate` converts them.
+   */
+  olderSpelling?: string;
 }
 
 /**
@@ -55,6 +60,13 @@ export function answerLanguageRefusal(
   runsIn: string
 ): AnswerLanguageRefusal {
   const { name, answersIn } = file;
+  if (answersIn !== undefined && standard(answersIn) === runsIn) {
+    return {
+      file: `${name}.sql`,
+      message: `its answers are decided in "${answersIn}", an older spelling of this project's default language, "${runsIn}".`,
+      olderSpelling: answersIn,
+    };
+  }
   const message =
     answersIn === undefined
       ? `it fills or deletes entries by their default language's values, and records no language they are decided in; this project's default language is "${runsIn}".`
@@ -137,7 +149,14 @@ export function answerLanguageError(
   const them = one ? "it" : "them";
   const again = `Where no environment has applied ${them}, delete ${them} and make the save again with "${runsIn}" as the default language.`;
   const file = one ? refusals[0]?.file : "<file>";
-  const byHand = `Where one has, do ${one ? "its" : "each file's"} other statements by hand, settle the entries in "${runsIn}" by hand, and record ${one ? "it" : "the file"} with \`nextly migrate:resolve --applied ${file}\`.`;
+  // A refused run stops before it converts the rows still under an older spelling, so the entries
+  // may be under it when they are settled.
+  const older = refusals.find(each => each.olderSpelling)?.olderSpelling;
+  const stored =
+    older === undefined
+      ? ""
+      : ` (their rows are under "${older}" until \`nextly migrate\` has converted them)`;
+  const byHand = `Where one has, do ${one ? "its" : "each file's"} other statements by hand, settle the entries in "${runsIn}" by hand${stored}, and record ${one ? "it" : "the file"} with \`nextly migrate:resolve --applied ${file}\`.`;
   const next = `${again} ${byHand}`;
   return NextlyError.conflict({
     reason: "state",
