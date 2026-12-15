@@ -22,6 +22,7 @@ import {
   type StyleValue,
 } from "@nextlyhq/blocks-engine";
 import { Input, Switch } from "@nextlyhq/ui";
+import { Columns3, Grid2x2, Rows3 } from "lucide-react";
 import * as React from "react";
 
 import { offeredTiers } from "../../canvas/canvas-width";
@@ -395,6 +396,13 @@ function modeWrites(
 const MODE_LABELS = { stack: "Stack", row: "Row", grid: "Grid" } as const;
 
 /**
+ * Each way drawn as the blocks it lays out, named by its words: one under
+ * another, side by side, in columns and rows. The same pictures the panel's
+ * Display draws for a block, a flex row and a grid.
+ */
+const MODE_ICONS = { stack: Rows3, row: Columns3, grid: Grid2x2 } as const;
+
+/**
  * What each way of arranging does, in its tooltip, and under Arrange right
  * after the author chooses it.
  */
@@ -496,6 +504,7 @@ export function ArrangeFields({
           options={MODES}
           on={arrange.mode === "custom" ? undefined : arrange.mode}
           labels={MODE_LABELS}
+          icons={MODE_ICONS}
           labelId={labelId}
           writes={modeWrites(tiers, editing)}
           summaries={MODE_LINES}

@@ -304,7 +304,8 @@ describe("an open style section", () => {
 
 describe("the icon strip", () => {
   it("never shrinks to hide its last segment", () => {
-    expect(ruleBody(".nx-icon-choice__strip")).toContain("flex: none");
+    // It grows across the field column, but never shrinks below its icons.
+    expect(ruleBody(".nx-icon-choice__strip")).toMatch(/flex:\s*\d+ 0 auto/);
   });
 
   it("looks disabled, and ignores the pointer, in a locked section", () => {
