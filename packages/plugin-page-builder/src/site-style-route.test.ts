@@ -14,6 +14,7 @@ import { COMPONENTS_SLUG } from "./collections/components";
 import { PAGES_SLUG } from "./collections/pages";
 import { PAGE_BUILDER_PLUGIN_NAME } from "./library-contract";
 import {
+  mayDrawSiteStyle,
   mayReadSiteStyle,
   readSiteStyleForEditor,
   siteStyleReadFor,
@@ -270,13 +271,31 @@ describe("who may read the site style through the editor's route", () => {
   });
 
   it("refuses a caller who may only read what the builder edits", async () => {
-    // The question the canvas's site CSS asks, which stays an editor's.
+    // The editor's own question; a reader is answered for drawing below.
     expect(
       await mayReadSiteStyle(
         context([`read-${PAGES_SLUG}`, `read-${COMPONENTS_SLUG}`]),
         {}
       )
     ).toBe(false);
+  });
+});
+
+describe("who may have what the canvas draws a page with", () => {
+  it("lets someone who may only read pages draw it, as an editor may", async () => {
+    expect(await mayDrawSiteStyle(context([`read-${PAGES_SLUG}`]), {})).toBe(
+      true
+    );
+    expect(await mayDrawSiteStyle(context([`update-${PAGES_SLUG}`]), {})).toBe(
+      true
+    );
+  });
+
+  it("refuses someone who may read only what the builder does not open", async () => {
+    const ctx = context(["read-notes"], {
+      collections: [{ slug: "notes", fields: [{ name: "t", type: "text" }] }],
+    });
+    expect(await mayDrawSiteStyle(ctx, {})).toBe(false);
   });
 });
 

@@ -24,9 +24,10 @@
  * Someone who may only READ one of those documents is answered too, so the
  * page editor can draw the page for them view-only, without the design
  * changes waiting to be published: the sections they draw with, and nothing
- * the Design panel lists. Nobody else: not an anonymous caller, and not one
- * who may read none of those documents. Only this read answers them; the
- * canvas's site CSS, every write, publishing and the design changes route
+ * the Design panel lists. The canvas's read of the site's CSS answers them
+ * by the same rule (`mayDrawSiteStyle`), so the page looks as it does on the
+ * site. Nobody else: not an anonymous caller, and not one who may read none
+ * of those documents. Every write, publishing and the design changes route
  * keep their own answers.
  *
  * ## What it answers
@@ -302,6 +303,18 @@ async function mayOnBuilderDocument(
     if (await may(slug)) return true;
   }
   return false;
+}
+
+/**
+ * Whether the caller may have what the canvas draws the page with, the site
+ * style's sections and the site's CSS: anyone `siteStyleReadFor` answers at
+ * all, an editor or someone who may only look at a page.
+ */
+export async function mayDrawSiteStyle(
+  ctx: SiteStyleRouteContext,
+  store: Pick<ComponentStore, "collection">
+): Promise<boolean> {
+  return (await siteStyleReadFor(ctx, store)) !== null;
 }
 
 /**
