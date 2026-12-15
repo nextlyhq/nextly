@@ -188,9 +188,20 @@ many setup steps are done and how many there are, with `pluginSetupProgress` fro
 `@nextlyhq/plugin-sdk`:
 
 ```ts
-import { pluginSetupProgress, respondDoc } from "@nextlyhq/plugin-sdk";
+import {
+  pluginSetupProgress,
+  respondDoc,
+  type PluginRoute,
+  type PluginRouteContext,
+  type PluginSetupStep,
+} from "@nextlyhq/plugin-sdk";
 
-const setupProgressRoute = {
+// Your plugin's own read of its setup state: one entry per step, with `done`.
+declare function readSetupSteps(
+  ctx: PluginRouteContext
+): Promise<PluginSetupStep[]>;
+
+const setupProgressRoute: PluginRoute = {
   method: "GET",
   path: "/setup-progress",
   requiredPermission: "manage-redirects",
