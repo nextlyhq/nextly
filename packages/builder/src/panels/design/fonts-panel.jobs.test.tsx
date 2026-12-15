@@ -11,6 +11,7 @@
  */
 import type { FontFaceDef, SiteTokenSet } from "@nextlyhq/blocks-engine";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -219,6 +220,66 @@ describe("the installed fonts", () => {
 });
 
 describe("removing a font", () => {
+  it("asks about the next font afresh, with no refusal the last one met", async () => {
+    screenOf({ onRemoveFamily: async () => "The save failed." });
+    await chooseRemove("Brand");
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Remove Brand" })).getByRole(
+        "button",
+        { name: "Remove Brand" }
+      )
+    );
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      "The save failed."
+    );
+    await chooseRemove("Heebo");
+    const ask = screen.getByRole("group", { name: "Remove Heebo" });
+    expect(within(ask).queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps focus on the screen after a removal where there is no Add font", async () => {
+    const onRemoveFamily = vi.fn(async () => undefined);
+    screenOf({ onRemoveFamily, onAddFace: undefined, catalogue: undefined });
+    expect(screen.queryByRole("button", { name: /^Add font/ })).toBeNull();
+    await chooseRemove("Brand");
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Remove Brand" })).getByRole(
+        "button",
+        { name: "Remove Brand" }
+      )
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("group", { name: "Remove Brand" })).toBeNull()
+    );
+    expect(document.activeElement).not.toBe(document.body);
+    expect(
+      document.activeElement?.closest("[data-fonts-screen]")
+    ).not.toBeNull();
+  });
+
+  it("leaves the next font's question open when the last removal answers late", async () => {
+    let answer: (refusal: string | undefined) => void = () => undefined;
+    const onRemoveFamily = vi.fn(
+      () =>
+        new Promise<string | undefined>(resolve => {
+          answer = resolve;
+        })
+    );
+    screenOf({ onRemoveFamily });
+    await chooseRemove("Brand");
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Remove Brand" })).getByRole(
+        "button",
+        { name: "Remove Brand" }
+      )
+    );
+    await waitFor(() => expect(onRemoveFamily).toHaveBeenCalledTimes(1));
+    await chooseRemove("Heebo");
+    await act(async () => answer(undefined));
+    expect(screen.getByRole("group", { name: "Remove Heebo" })).toBeTruthy();
+  });
+
   it("asks before removing a font a job uses, saying where it is used", async () => {
     const onRemoveFamily = vi.fn(async () => undefined);
     screenOf({ onRemoveFamily });
@@ -289,5 +350,32 @@ describe("one answer to which font the headings are", () => {
     expect(
       screen.getByRole("button", { name: "Headings font (Brand)" })
     ).toBeTruthy();
+  });
+
+  it("is written alike by the jobs' Change and by Design → Type's own picker", async () => {
+    const faces = [...HEEBO, BEBAS, BRAND];
+    const fromType = vi.fn();
+    render(
+      <SiteFontRoles
+        tokens={SITE}
+        onChange={fromType}
+        readOnly={false}
+        faces={faces}
+        fromCode={[]}
+      />
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Headings font (Bebas Neue)" })
+    );
+    fireEvent.click(await screen.findByRole("option", { name: /^Brand/ }));
+    cleanup();
+    const fromJobs = vi.fn();
+    render(
+      <FontsScreen faces={faces} tokens={SITE} onTokensChange={fromJobs} />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Change Headings" }));
+    fireEvent.click(await screen.findByRole("option", { name: /^Brand/ }));
+    expect(fromType).toHaveBeenCalledTimes(1);
+    expect(fromJobs.mock.calls).toEqual(fromType.mock.calls);
   });
 });

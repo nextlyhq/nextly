@@ -76,6 +76,9 @@ export function FontTable({
   onRemoved,
 }: FontTableProps): React.JSX.Element {
   const [asking, setAsking] = React.useState<string | null>(null);
+  // The font asked about now, for a removal that answers after a later ask.
+  const asked = React.useRef(asking);
+  asked.current = asking;
   const rows = React.useMemo(
     () =>
       [...families].sort((a, b) =>
@@ -109,13 +112,18 @@ export function FontTable({
   return (
     <>
       {removing === undefined || onRemoveFamily === undefined ? null : (
+        // One question per font: keyed, so a refusal or a pending answer
+        // for one font never shows on the next font's question.
         <RemoveFont
+          key={removing.key}
           family={removing}
           here={usesOf(removing.key)}
           onKeep={() => setAsking(null)}
           onRemove={async () => {
             const refusal = await onRemoveFamily(removing);
-            if (refusal === undefined) {
+            // A removal answering after the author asked about another
+            // font leaves that question open, and focus with it.
+            if (refusal === undefined && asked.current === removing.key) {
               setAsking(null);
               onRemoved();
             }

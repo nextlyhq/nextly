@@ -403,11 +403,16 @@ function FontsList({
 }): React.JSX.Element {
   // The bar "Add font" is on, which the upload editor opens beside.
   const bar = React.useRef<HTMLDivElement>(null);
+  // Where focus goes once a removed font's row is gone and there is no
+  // "Add font" to take it: the list itself, rather than nothing.
+  const list = React.useRef<HTMLDivElement>(null);
   const openUpload =
     upload === undefined ? undefined : () => setUploading(true);
 
   return (
     <div
+      ref={list}
+      tabIndex={-1}
       className="nx-vars nx-fonts"
       data-read-only={readOnly ? "" : undefined}
     >
@@ -441,7 +446,7 @@ function FontsList({
             readOnly={readOnly}
             onRemoveFamily={onRemoveFamily}
             onOpenTokens={onOpenTokens}
-            onRemoved={() => addButton.current?.focus()}
+            onRemoved={() => (addButton.current ?? list.current)?.focus()}
           />
         )}
         <p className="nx-vars__note nx-fonts__privacy">
