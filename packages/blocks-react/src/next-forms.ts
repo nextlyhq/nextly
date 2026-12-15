@@ -188,25 +188,6 @@ function cachedDescribe(
 }
 
 /**
- * The plugins of the instance a route was given, where it is one rather than
- * a reader of one: its page builder is the one whose receiver the site's
- * forms post to, and the process's instance may be another site's, or none.
- * Empty where the route was given no instance carrying plugins.
- */
-export function ownPlugins(
-  nextly: object | undefined
-): Pick<PageFormsInput, "plugins"> {
-  const plugins: unknown =
-    nextly !== undefined && "plugins" in nextly ? nextly.plugins : undefined;
-  return typeof plugins === "object" && plugins !== null
-    ? {
-        plugins: () =>
-          plugins as ReturnType<NonNullable<PageFormsInput["plugins"]>>,
-      }
-    : {};
-}
-
-/**
  * How the page takes its forms' posts itself, where it can: its page builder
  * takes posts on the page (`take`), and that page builder is the process's
  * own, the one the page's server function reaches. A route given an

@@ -144,6 +144,26 @@ describe("a route's remote hosts and document limits", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
+  it("are the page builder's of the route's own instance, where its reader is one", async () => {
+    // The process's instance offers one site's options; the route reads
+    // through another site's instance, which offers its own.
+    offerOptions({ limits: siteLimits });
+    const ownLimits = { maxDepth: 5, maxNodes: 60, maxBytes: 20_000 };
+    const props = await drawnProps(
+      routeWith({
+        nextly: {
+          ...reader,
+          plugins: {
+            [SITE_RENDER_OPTIONS_SERVICE.plugin]: {
+              [SITE_RENDER_OPTIONS_SERVICE.service]: { limits: ownLimits },
+            },
+          },
+        } as never,
+      })
+    );
+    expect(props.limits).toEqual(ownLimits);
+  });
+
   it("are left unset where the page builder offers none, as before", async () => {
     const props = await drawnProps(routeWith({}));
     expect(props).not.toHaveProperty("hostPolicy");

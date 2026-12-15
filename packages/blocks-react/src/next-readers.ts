@@ -140,6 +140,30 @@ export function routeMaxQueries(config: BlocksPageConfig): number {
 }
 
 /**
+ * The plugins of the instance a route was given, where it is one rather than
+ * a reader of one: its page builder is the one whose receiver the site's
+ * forms post to and whose options its pages are drawn under, and the
+ * process's instance may be another site's, or none.
+ * Empty where the route was given no instance carrying plugins.
+ */
+export function ownPlugins(nextly: object | undefined): {
+  readonly plugins?: () => Readonly<
+    Record<string, Readonly<Record<string, unknown>>>
+  >;
+} {
+  const plugins: unknown =
+    nextly !== undefined && "plugins" in nextly ? nextly.plugins : undefined;
+  return typeof plugins === "object" && plugins !== null
+    ? {
+        plugins: () =>
+          plugins as Readonly<
+            Record<string, Readonly<Record<string, unknown>>>
+          >,
+      }
+    : {};
+}
+
+/**
  * The route's config with the page builder's `remotePatterns` and `limits`
  * filled in where the route states none of its own, so a site states them
  * once, in `pageBuilder({ … })`, and its pages are drawn under the values the
@@ -151,7 +175,10 @@ export function routeMaxQueries(config: BlocksPageConfig): number {
  * the two then disagree about which hosts a page may load and which nodes it
  * draws, which is the defect stating them once exists to prevent.
  *
- * Read per render, after the route has read its entry, which starts the site,
+ * Read per render, after the route has read its entry, which starts the site.
+ * From the route's own instance where its `nextly` is one (it carries
+ * `plugins`), as the page's forms are, so a route bound to one site of
+ * several reads that site's page builder; else from the process's instance,
  * as {@link routeMaxQueries} reads the page data limit. Returns the config
  * itself where there is nothing to add, and the same answer for every caller
  * in one render, so the page, its metadata and its list's pages are drawn
@@ -160,9 +187,11 @@ export function routeMaxQueries(config: BlocksPageConfig): number {
 export function siteRenderedConfig<T extends BlocksPageConfig>(config: T): T {
   let plugins: Parameters<typeof offeredSiteRenderOptions>[0];
   try {
-    plugins = requireNextly().plugins;
+    plugins = (
+      ownPlugins(config.nextly).plugins ?? (() => requireNextly().plugins)
+    )();
   } catch {
-    // No instance registered (a route reading through its own `nextly`
+    // No instance registered (a route reading through a reader of its own
     // only): no page builder to read from, and the route's own values stand.
     return config;
   }

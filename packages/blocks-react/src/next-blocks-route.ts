@@ -60,7 +60,7 @@ import {
   entryPathResolver,
 } from "./next-entry-paths";
 import { withFontVersions } from "./next-font-versions";
-import { ownPlugins, routedFormsFor } from "./next-forms";
+import { routedFormsFor } from "./next-forms";
 import { checkedLayoutsProvider } from "./next-layouts";
 import {
   MEDIA_TAG_COLLECTION,
@@ -85,6 +85,7 @@ import {
 import {
   readerFor,
   dataFor,
+  ownPlugins,
   routeMaxQueries,
   siteBlocks,
   siteBoundConfig,
