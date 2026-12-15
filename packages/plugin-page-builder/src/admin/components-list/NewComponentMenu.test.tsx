@@ -61,7 +61,10 @@ describe("New ▾ on the Components list", () => {
       "New footer",
     ]);
     expect(
-      items.map(item => item.closest("a")?.getAttribute("href") ?? item.getAttribute("href"))
+      items.map(
+        item =>
+          item.closest("a")?.getAttribute("href") ?? item.getAttribute("href")
+      )
     ).toEqual([
       "/admin/collections/site-components/create",
       "/admin/collections/site-components/create?use-as=header",

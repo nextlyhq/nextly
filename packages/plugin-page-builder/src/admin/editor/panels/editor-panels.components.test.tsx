@@ -36,6 +36,11 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => {
   };
 });
 
+// The page counts the Components list reads: none yet, as before an answer.
+vi.mock("../../library-lists/used-on-client", () => ({
+  useComponentsUsedOn: () => new Map(),
+}));
+
 vi.mock("../../pattern-library-client", async importOriginal => {
   const real = await importOriginal<Record<string, unknown>>();
   return {
@@ -169,6 +174,21 @@ describe("the Components panel the editor offers", () => {
 
     draw("components");
     expect(seen.components).not.toHaveProperty("onEditComponent");
+  });
+
+  it("gives each row's menu Where it's used and Delete, and Rename only where Edit is offered", () => {
+    draw("components", { onEditComponent: vi.fn() });
+    const offered = seen.components?.componentActions as Record<
+      string,
+      unknown
+    >;
+    expect(typeof offered.onRename).toBe("function");
+    expect(typeof offered.onWhereUsed).toBe("function");
+    expect(typeof offered.onDelete).toBe("function");
+    cleanup();
+
+    draw("components");
+    expect(seen.components?.componentActions).not.toHaveProperty("onRename");
   });
 
   it("says the read is on its way while it is", () => {

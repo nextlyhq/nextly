@@ -86,6 +86,7 @@ import {
   LineHeightInput,
   SizeModes,
   useDraft,
+  type MadeFixedHolder,
 } from "./variable-value-controls";
 
 /** What a text style's sample is drawn from: the canvas's own inputs. */
@@ -520,6 +521,17 @@ function SizeParts({
   const labelId = React.useId();
   const first = props.devices[0];
   const [chosen, choose] = React.useState(first?.id ?? TEXT_STYLE_BASE);
+  // What each device's Fixed replaced, kept here rather than in its size
+  // editor, which a switch to another device unmounts: back on the device,
+  // Fluid still brings back the two sizes it had.
+  const remembered = React.useRef(new Map<string, MadeFixedHolder>());
+  const rememberedOn = (id: string): MadeFixedHolder => {
+    const kept = remembered.current.get(id);
+    if (kept !== undefined) return kept;
+    const made: MadeFixedHolder = { current: undefined };
+    remembered.current.set(id, made);
+    return made;
+  };
   const device =
     props.devices.find(each => each.id === chosen) ?? props.devices[0];
   if (device === undefined) return null;
@@ -556,6 +568,7 @@ function SizeParts({
         onClear={() => set(device.id, "fontSize", null)}
         onTokens={props.onTokens}
         made={props.fluidSizes?.[device.id]}
+        remembered={rememberedOn(device.id)}
         onFluid={
           props.onFluid === undefined || readOnly
             ? undefined
@@ -761,6 +774,7 @@ function SizePart({
   onClear,
   onTokens,
   made,
+  remembered,
   onFluid,
 }: {
   device: TextStyleDevice;
@@ -775,6 +789,8 @@ function SizePart({
   onTokens: ((tokens: SiteTokenSet) => void) | undefined;
   /** The two sizes the size was made fluid from, where it was. */
   made: FluidSizes | undefined;
+  /** Where this device's Fixed keeps what it replaced, past a device switch. */
+  remembered: MadeFixedHolder;
   /** Store a size made fluid with its two sizes; absent, the size alone. */
   onFluid: ((sizes: FluidSizes, value: string) => void) | undefined;
 }): React.JSX.Element {
@@ -817,6 +833,7 @@ function SizePart({
             its two sizes and the sentence they make, never its code. */}
         <SizeModes
           heading={device.label}
+          remembered={remembered}
           label={label}
           value={size}
           placeholder={placeholder}

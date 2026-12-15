@@ -6,7 +6,8 @@
  * @module admin/library-lists/used-on-client
  */
 import { readPluginRoute, usePluginRoute } from "@nextlyhq/plugin-sdk/admin";
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
+import { useMemo } from "react";
 
 import { PAGE_BUILDER_PLUGIN_NAME } from "../../library-contract";
 import {
@@ -40,16 +41,43 @@ const componentUsedOn = batchedReader<ComponentUsedOn>(
 export function useComponentUsedOn(
   id: string
 ): ComponentUsedOn | null | undefined {
-  const { data } = useQuery({
+  const { data } = useQuery(usedOnQuery(id));
+  return data;
+}
+
+/** One component's count, read afresh each time it is shown. */
+function usedOnQuery(id: string) {
+  return {
     queryKey: ["page-builder", "component-used-on", id],
     queryFn: () => componentUsedOn(id),
     // Read afresh each time the list is opened: a page placing the component
     // is saved elsewhere, which knows nothing of these counts.
     staleTime: 0,
-    refetchOnMount: "always",
+    refetchOnMount: "always" as const,
     retry: false,
+  };
+}
+
+/**
+ * How many pages use each of these components, by id, the same read as the
+ * list's cells: asked together, one request per hundred. A component not
+ * read yet, or not counted for this reader, is absent.
+ */
+export function useComponentsUsedOn(
+  ids: readonly string[]
+): ReadonlyMap<string, ComponentUsedOn> {
+  const answers = useQueries({ queries: ids.map(usedOnQuery) });
+  const pairs = ids.flatMap((id, index) => {
+    const data = answers[index]?.data;
+    return data == null ? [] : [[id, data] as const];
   });
-  return data;
+  // One map for as long as the answers stay the same, built from their
+  // spelling, so what is built from it is not built again on every render.
+  const key = JSON.stringify(pairs);
+  return useMemo(
+    () => new Map(JSON.parse(key) as [string, ComponentUsedOn][]),
+    [key]
+  );
 }
 
 /** How many entries each collection template draws, read as the list opens. */

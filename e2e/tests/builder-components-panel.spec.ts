@@ -16,10 +16,10 @@
  *   Components opened on the rail, by click, by keyboard and by drag, lands
  *   in the same spot each time. A second placement path that drifted fails
  *   one of the six.
- * - Edit opens the component alone, saying how far a change reaches, and
- *   Back returns to the page with the panel still open.
+ * - Edit, from the row's ⋯ menu, opens the component alone, saying how far a
+ *   change reaches, and Back returns to the page with the panel still open.
  * - An author who may read components but not update them can place one and
- *   is offered no Edit.
+ *   is offered no Edit in the menu.
  * - The panel meets WCAG 2.2 AA in light and dark.
  *
  * Each test makes its own components and page, named uniquely, so no lock is
@@ -690,8 +690,9 @@ test.describe("the Components panel", () => {
       await openComponents(page);
 
       await page
-        .getByRole("button", { name: `Edit ${title}`, exact: true })
+        .getByRole("button", { name: `More actions for ${title}`, exact: true })
         .click();
+      await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
 
       await expect(page).toHaveURL(
         new RegExp(
@@ -802,11 +803,12 @@ test.describe("the Components panel, for an author who may not update components
     ).toHaveText("Adding after Heading");
 
     await expect(row(page, title)).toBeVisible({ timeout: 30_000 });
-    await expect(
-      page.locator(".nx-components-panel").getByRole("button", {
-        name: /^Edit /,
-      })
-    ).toHaveCount(0);
+    // The row's menu offers no Edit to an author who may not update it.
+    await page
+      .getByRole("button", { name: `More actions for ${title}`, exact: true })
+      .click();
+    await expect(page.getByRole("menuitem", { name: "Edit" })).toHaveCount(0);
+    await page.keyboard.press("Escape");
 
     await row(page, title).click();
     await saveDraft(page);

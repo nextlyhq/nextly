@@ -112,6 +112,7 @@ import {
   installAddressClaims,
   routesForPages,
   startAddressClaims,
+  stopAddressClaims,
 } from "./plugin-definition/pages";
 import { pluginJobs, pluginServices } from "./plugin-definition/services";
 import { routesForSiteCode } from "./plugin-definition/site-code";
@@ -441,6 +442,11 @@ export const pageBuilder = (
       const removed = removedSiteStyleOption(opts.siteStyle);
       if (removed !== undefined) ctx.logger.warn(removed);
     },
+    // The start's background work on the address store, stopped and waited
+    // for before the site's database closes under it (`stopAddressClaims`).
+    destroy: async () => {
+      await stopAddressClaims(state);
+    },
     // Seed the default Layout once the system is assembled, so a fresh site
     // has one before its first page is drawn. Deliberately not awaited:
     // `seedDefaultLayoutAtStart` says why, and catches every failure itself.
@@ -623,6 +629,9 @@ export const pageBuilder = (
         layouts.layoutChoices,
         layouts.layoutCounts,
         layouts.fillNotices,
+        // Why the header & footer conversion has not finished, for the
+        // admin's notice to those who may manage the site.
+        layouts.carryOverNotice,
         ...layouts.layoutWrites,
         ...layouts.layoutArea,
         layouts.setAreaChoices,

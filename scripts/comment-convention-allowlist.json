@@ -965,10 +965,6 @@
     "count": 1,
     "digests": ["a5018ae0a71d742a"]
   },
-  "packages/nextly/src/shared/lib/entry-validation.ts": {
-    "count": 1,
-    "digests": ["e1a209bef64068f6"]
-  },
   "packages/nextly/src/shared/types/config.ts": {
     "count": 3,
     "digests": ["11a7a27094cd37de", "13cbcea40d907b03", "b1d738515c522c67"]

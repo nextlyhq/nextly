@@ -85,6 +85,7 @@ import { siteOptions } from "../schema/tables";
 import { readSiteOption } from "../site-option-read";
 import { isStaleVersion, retryOnStale } from "../stale-retry";
 
+import type { CarryOverProblemStore } from "./carry-over-problem";
 import { carriedPageParts, type CarriedParts } from "./carry-over-rule";
 import {
   publishedComponentIds,
@@ -223,6 +224,8 @@ export interface CarryOverParts {
   /** The RESOLVED collection components are stored in. */
   readonly components: string;
   readonly info: (message: string, meta?: Record<string, unknown>) => void;
+  /** Where why the last pass stopped is kept, for the admin's notice. */
+  readonly problem: CarryOverProblemStore;
 }
 
 /** The Direct API surface the carry-over uses. */

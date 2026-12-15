@@ -777,11 +777,14 @@ function PageGroups({
   }
   if (list.state === "loading" && list.groups.length === 0) return null;
   const searching = query.trim() !== "";
-  // A search shows the groups it matched in; with no search every group
-  // shows, an empty one with its count of 0 and its way to make the first.
-  const shown = searching
-    ? list.groups.filter(group => group.total > 0 || group.items.length > 0)
-    : list.groups;
+  // A group shows while it has pages this author can open (or, searching,
+  // ones that match). With no search, the site's Pages shows however empty,
+  // under New page; another collection with none draws nothing, since its
+  // entries are made in Content and an empty group is only noise.
+  const shown = list.groups.filter(
+    group =>
+      group.total > 0 || group.items.length > 0 || (group.primary && !searching)
+  );
   if (shown.length === 0 && list.state === "ready") {
     return (
       <p className="nx-pb-pages__empty">

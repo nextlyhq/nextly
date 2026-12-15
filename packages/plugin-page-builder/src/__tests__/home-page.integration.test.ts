@@ -617,6 +617,22 @@ describe.each(getConfiguredTestDialects())(
       await homeRoute(manager, "POST", { page: homeId });
     });
 
+    // Settings opens for someone who may change only the site's design, on
+    // Fonts; General's homepage write still refuses them at the server, even
+    // holding every page permission the choice asks besides the site's.
+    it("refuses a person who may change the design and publish pages but not manage the site", async () => {
+      const designer = await personWith(t, "home-designer", [
+        "read-site-style",
+        "update-site-style",
+        "read-pages",
+        "update-pages",
+        "publish-pages",
+      ]);
+      expect(
+        (await homeRoute(designer, "POST", { page: otherId })).status
+      ).toBe(403);
+    });
+
     it("refuses a person who may not publish pages, and a document that is no page", async () => {
       const editor = await personWith(t, "home-editor", [
         "manage-page-builder-site",
