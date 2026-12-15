@@ -36,7 +36,7 @@ import {
   showsStrip,
   type EnvironmentMark,
 } from "./environment-mark-model";
-import { markAccessibleName, markName } from "./environment-mark-words";
+import { markName } from "./environment-mark-words";
 import type { EnvironmentDetailsPopoverProps } from "./EnvironmentDetails";
 import { HeldTag } from "./HeldTag";
 
@@ -89,6 +89,27 @@ function stripColours(
 /** The address the admin is open on, as the strip shows it. */
 function siteHost(): string {
   return typeof window === "undefined" ? "" : window.location.host;
+}
+
+/**
+ * The mark's words as its button's name: what it shows, in the order shown,
+ * with "Environment:" before them and "Open details" after for a screen
+ * reader alone. The name holds the visible words whole (WCAG 2.5.3), so a
+ * person who speaks what they see reaches the button. The words are given
+ * spaces between them, which a flex row does not draw, so the name reads
+ * them apart.
+ */
+function MarkWords({
+  children,
+}: {
+  children: React.ReactNode;
+}): React.JSX.Element {
+  return (
+    <>
+      <span className="sr-only">Environment:</span> {children}
+      <span className="sr-only">. Open details</span>
+    </>
+  );
 }
 
 /** What the mark's button takes to open its details. */
@@ -189,7 +210,6 @@ function EnvironmentStripView({
           <button
             type="button"
             {...trigger}
-            aria-label={markAccessibleName(mark)}
             className={cn(
               "-ml-1 inline-flex min-w-0 cursor-pointer items-center gap-2 rounded px-1 py-0.5 outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
               colours.hover
@@ -199,18 +219,28 @@ function EnvironmentStripView({
               aria-hidden="true"
               className={cn("size-[7px] flex-none rounded-full", colours.dot)}
             />
-            <span className={cn("font-semibold", colours.ink)}>
-              {markName(mark)}
-            </span>
-            {mark.label !== null && (
-              <span
-                title={mark.label}
-                className="max-w-[24ch] truncate font-medium text-foreground max-lg:max-w-[14ch]"
-              >
-                · {mark.label}
+            <MarkWords>
+              <span className={cn("font-semibold", colours.ink)}>
+                {markName(mark)}
               </span>
-            )}
-            {mark.held && <HeldTag />}
+              {mark.label !== null && (
+                <>
+                  {" "}
+                  <span
+                    title={mark.label}
+                    className="max-w-[24ch] truncate font-medium text-foreground max-lg:max-w-[14ch]"
+                  >
+                    · {mark.label}
+                  </span>
+                </>
+              )}
+              {mark.held && (
+                <>
+                  {" "}
+                  <HeldTag />
+                </>
+              )}
+            </MarkWords>
             <ChevronDown
               aria-hidden="true"
               className="size-3 flex-none text-muted-foreground"
@@ -244,20 +274,29 @@ function EnvironmentBarLabelView({
         <button
           type="button"
           {...trigger}
-          aria-label={markAccessibleName(mark)}
           data-environment-label=""
           className="inline-flex h-[26px] max-w-full min-w-0 flex-none cursor-pointer items-center gap-[7px] rounded-md border border-border bg-card px-[9px] text-[12.5px] font-semibold whitespace-nowrap text-foreground outline-none hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         >
-          {markName(mark)}
-          {mark.label !== null && (
-            <span
-              title={mark.label}
-              className="max-w-[16ch] truncate border-l border-border pl-[7px] font-medium text-muted-foreground"
-            >
-              {mark.label}
-            </span>
-          )}
-          {mark.held && <HeldTag />}
+          <MarkWords>
+            <span>{markName(mark)}</span>
+            {mark.label !== null && (
+              <>
+                {" "}
+                <span
+                  title={mark.label}
+                  className="max-w-[16ch] truncate border-l border-border pl-[7px] font-medium text-muted-foreground"
+                >
+                  {mark.label}
+                </span>
+              </>
+            )}
+            {mark.held && (
+              <>
+                {" "}
+                <HeldTag />
+              </>
+            )}
+          </MarkWords>
           <ChevronDown
             aria-hidden="true"
             className="-ml-0.5 size-3 flex-none text-muted-foreground"

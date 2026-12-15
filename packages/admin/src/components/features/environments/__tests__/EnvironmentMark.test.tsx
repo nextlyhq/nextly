@@ -9,7 +9,8 @@
  * - the config's label beside the name, the colour from the environment
  *   whatever `tone` the config set;
  * - a bad `NEXTLY_ENV`: "No environment", held;
- * - each is a button named in words, which opens the details.
+ * - each is a button named by the words it shows (WCAG 2.5.3), after
+ *   "Environment:", which opens the details.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
@@ -154,7 +155,7 @@ describe("the environment mark", () => {
     expect(button).toHaveTextContent("Staging");
     expect(button).toHaveTextContent("HELD");
     expect(button).toHaveAccessibleName(
-      "Environment: Staging. Held: nothing is sent. Open details"
+      "Environment: Staging HELD. Open details"
     );
     expect(colourClasses(strip()!)).toContain("bg-danger-surface");
     expect(colourClasses(strip()!)).not.toMatch(/environment-staging/);
@@ -167,8 +168,8 @@ describe("the environment mark", () => {
     expect(strip()?.getAttribute("data-environment-strip")).toBe("held");
     expect(
       within(strip() as HTMLElement).getByRole("button")
-    ).toHaveTextContent("LiveHELD");
-    expect(barLabel()).toHaveTextContent("LiveHELD");
+    ).toHaveTextContent("Live HELD");
+    expect(barLabel()).toHaveTextContent("Live HELD");
     expect(colourClasses(strip()!)).toContain("bg-danger-surface");
   });
 
@@ -182,9 +183,9 @@ describe("the environment mark", () => {
     });
     await waitFor(() => expect(strip()).not.toBeNull());
     const button = within(strip() as HTMLElement).getByRole("button");
-    expect(button).toHaveTextContent("Staging· QA box");
+    expect(button).toHaveTextContent("Staging · QA box");
     expect(button).toHaveAccessibleName(
-      "Environment: Staging, labelled QA box. Open details"
+      "Environment: Staging · QA box. Open details"
     );
     expect(strip()?.getAttribute("data-environment-strip")).toBe("staging");
     expect(colourClasses(strip()!)).toContain("bg-environment-staging-surface");
@@ -209,8 +210,8 @@ describe("the environment mark", () => {
     await waitFor(() => expect(strip()).not.toBeNull());
     expect(
       within(strip() as HTMLElement).getByRole("button")
-    ).toHaveTextContent("No environmentHELD");
-    expect(barLabel()).toHaveTextContent("No environmentHELD");
+    ).toHaveTextContent("No environment HELD");
+    expect(barLabel()).toHaveTextContent("No environment HELD");
   });
 
   it("draws nothing from an answer it can't read", async () => {

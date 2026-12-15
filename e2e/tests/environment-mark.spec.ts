@@ -11,7 +11,7 @@
  * - local and staging draw a strip, production a Live label in the top bar,
  *   and a held site a red strip with HELD; each on the dashboard and on a
  *   content page;
- * - the mark is a button named in words, and opens its details;
+ * - the mark is a button named by the words it shows, and opens its details;
  * - axe finds no contrast or naming fault in the mark or its details.
  *
  * Reads only; it shares nothing with other specs.
@@ -45,19 +45,19 @@ const STATES = [
   {
     state: "local",
     answer: { held: false, site: site("local", "Dev") },
-    name: "Environment: Local, labelled Dev. Open details",
+    name: "Environment: Local · Dev. Open details",
     strip: true,
   },
   {
     state: "staging",
     answer: { held: false, site: site("staging", "QA box") },
-    name: "Environment: Staging, labelled QA box. Open details",
+    name: "Environment: Staging · QA box. Open details",
     strip: true,
   },
   {
     state: "production",
     answer: { held: false, site: site("production", "Main") },
-    name: "Environment: Live, labelled Main. Open details",
+    name: "Environment: Live Main. Open details",
     strip: false,
   },
   {
@@ -76,7 +76,7 @@ const STATES = [
       adopt: { may: false, ask: ["Sara Malik"] },
       site: site("staging", null),
     },
-    name: "Environment: Staging. Held: nothing is sent. Open details",
+    name: "Environment: Staging HELD. Open details",
     strip: true,
   },
 ] as const;
@@ -124,6 +124,7 @@ async function axeFindings(page: Page, selector: string): Promise<string[]> {
     .withRules([
       "color-contrast",
       "button-name",
+      "label-content-name-mismatch",
       "aria-dialog-name",
       "nested-interactive",
     ])

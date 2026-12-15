@@ -1,8 +1,8 @@
 /**
  * The environment mark's words: the environment's name as the admin says it
  * (production is "Live"), the mark's name ("No environment" where
- * `NEXTLY_ENV` holds a value that isn't one), and the accessible names of the
- * mark and its tag, each in words, so the colour never carries the meaning
+ * `NEXTLY_ENV` holds a value that isn't one), and the accessible name of the
+ * environment's tag, each in words, so the colour never carries the meaning
  * alone.
  *
  * Kept out of the shell every page shares: they load with the mark as drawn,
@@ -30,16 +30,6 @@ export function markName(mark: EnvironmentMark): string {
   return mark.environment === null
     ? "No environment"
     : environmentName(mark.environment);
-}
-
-/**
- * The mark's accessible name: the environment, its label and whether it is
- * held, in words, and that it opens the details.
- */
-export function markAccessibleName(mark: EnvironmentMark): string {
-  const label = mark.label === null ? "" : `, labelled ${mark.label}`;
-  const held = mark.held ? ". Held: nothing is sent" : "";
-  return `Environment: ${markName(mark)}${label}${held}. Open details`;
 }
 
 /** The inline tag's accessible name, as System health and Settings show it. */
