@@ -275,12 +275,13 @@ describe.each(getConfiguredTestDialects())(
           });
           firstRead.done();
           await linked.reached;
-          return captureDeletedWith(
+          const { members } = await captureDeletedWith(
             tx,
             lockingReads(tx, t.adapter.dialect),
             { tableName: `dc_${AUTHORS}`, entryId: author },
             captureContext(t, tx)
           );
+          return members;
         });
         await firstRead.reached;
         // Linked from another request, committed after that snapshot.
@@ -442,6 +443,34 @@ describe.each(getConfiguredTestDialects())(
         }
       );
     });
+
+    it.each([
+      { way: "a delete", many: false },
+      { way: "a bulk delete", many: true },
+    ])(
+      "drops the cached reads of the entries $way takes, once it commits",
+      async ({ many }) => {
+        const t = await boot(dialect);
+        const { author, book } = await authorWithBook(t);
+        const revalidator = container.get<CacheRevalidator>("cacheRevalidator");
+        const flush = vi.spyOn(revalidator, "flush");
+
+        try {
+          if (many) {
+            await t.nextly.bulkDelete({ collection: AUTHORS, ids: [author] });
+          } else {
+            await t.nextly.delete({ collection: AUTHORS, id: author });
+          }
+          const tags = flush.mock.calls.flatMap(call =>
+            (call[0] as { tags: string[] }[]).flatMap(intent => intent.tags)
+          );
+          expect(tags).toContain(`nextly:${AUTHORS}:id:${author}`);
+          expect(tags).toContain(`nextly:${BOOKS}:id:${book}`);
+        } finally {
+          flush.mockRestore();
+        }
+      }
+    );
 
     it("invalidates the cached reads of the entries it took, and of what points at them", async () => {
       const t = await boot(dialect);

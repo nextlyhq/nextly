@@ -123,6 +123,23 @@ export async function membersOf(
   return members;
 }
 
+/**
+ * The collections of `members` the caller may not read, asked on the pool
+ * before the restore's transaction: a value of theirs is never shown.
+ */
+export async function membersUnread(
+  deps: Pick<RestoreDeps, "mayReadDeleted">,
+  members: readonly RestoreMember[]
+): Promise<Set<string>> {
+  const unread = new Set<string>();
+  for (const member of members) {
+    if (deps.mayReadDeleted && !(await deps.mayReadDeleted(member.slug))) {
+      unread.add(member.slug);
+    }
+  }
+  return unread;
+}
+
 /** A member as a record of its own, for the checks a record is asked. */
 export function memberRecord(
   record: TrashRecord,

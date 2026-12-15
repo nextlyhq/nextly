@@ -67,6 +67,7 @@ import {
 } from "./restore-json-relations";
 import {
   HeldRelations,
+  membersUnread,
   memberRecord,
   membersOf,
   putBackMembers,
@@ -1369,14 +1370,7 @@ export async function restoreTrashedEntry(
     );
   }
   const restoring = restoringOf(first, members);
-  // The collections of what the deletion took that the caller may not read,
-  // asked on the pool before the transaction: their values are never shown.
-  const valuesHidden = new Set<string>();
-  for (const member of members) {
-    if (deps.mayReadDeleted && !(await deps.mayReadDeleted(member.slug))) {
-      valuesHidden.add(member.slug);
-    }
-  }
+  const valuesHidden = await membersUnread(deps, members);
   return deps.adapter.transaction(async tx => {
     // Locked and read again: a restore or an emptying that committed since
     // the read above leaves nothing to restore.

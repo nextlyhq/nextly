@@ -20,14 +20,21 @@ import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import { sql, type SQL } from "drizzle-orm";
 
 import { NextlyError } from "../../errors/nextly-error";
+import {
+  buildEntryRevalidationIntent,
+  readRevalidateConfig,
+} from "../../revalidation/intent-builders";
+import type { RevalidationIntent } from "../../revalidation/types";
 import { STORAGE_FORMAT } from "../../schemas/storage-format";
 import type { DeletedWithMember } from "../../schemas/trash";
 import { cascadingKeys } from "../collections/services/entry-still-referenced";
+import { mergeIntents } from "../data/held-effects/held-writes";
 import { querySqlRows } from "../schema/pipeline/classifier/count-helpers";
 import type { SupportedDialect } from "../schema/services/runtime-schema-generator";
 
 import { captureEntry, type CaptureEntryInput } from "./capture-entry";
 import { storedFields } from "./capture-incoming";
+import { keptColumn } from "./kept-values";
 import { holdsPendingEdits } from "./pending-edits";
 
 /** The most entries one delete may take with it into the trash. */
@@ -47,6 +54,8 @@ interface CollectionAtTable {
   slug: string;
   id: string | undefined;
   fields: CaptureEntryInput["fields"];
+  /** Its registry row's `revalidate` setting, which its cached reads are dropped by. */
+  revalidate: unknown;
 }
 
 /** Every collection, by its own table, read on `tx`. */
@@ -58,8 +67,9 @@ async function collectionsByTable(
     slug: string;
     tableName: string;
     fields: unknown;
+    revalidate: unknown;
   }>("dynamic_collections", {
-    columns: ["id", "slug", "tableName", "fields"],
+    columns: ["id", "slug", "tableName", "fields", "revalidate"],
   });
   return new Map(
     rows.map(row => [
@@ -68,6 +78,7 @@ async function collectionsByTable(
         slug: row.slug,
         id: row.id === null ? undefined : String(row.id),
         fields: storedFields(row.fields),
+        revalidate: row.revalidate,
       },
     ])
   );
@@ -162,7 +173,49 @@ interface Walk {
   root: Reached;
   depth: number;
   members: DeletedWithMember[];
+  /** The cached reads of each entry kept, to drop once the delete commits. */
+  revalidation: (RevalidationIntent | undefined)[];
   seen: Set<string>;
+}
+
+/** What a delete takes with the entry: each entry kept, and the cached reads to drop. */
+export interface DeletedWith {
+  members: DeletedWithMember[];
+  /**
+   * The tags of every entry taken (its collection, id and slug), as a delete
+   * of each would drop them, for the delete to drop once it commits; undefined
+   * where it takes none, or none of its collections revalidates.
+   */
+  revalidation: RevalidationIntent | undefined;
+}
+
+/** The cached reads of `member` a delete of it drops, by its collection's own setting. */
+function revalidationOf(
+  member: DeletedWithMember,
+  revalidate: unknown
+): RevalidationIntent | undefined {
+  const own = member.stored.tables
+    .find(kept => kept.table === member.tableName)
+    ?.rows.at(0);
+  const slug = own === undefined ? undefined : keptColumn(own, "slug");
+  return buildEntryRevalidationIntent(
+    member.collection,
+    readRevalidateConfig({ revalidate: parsedSetting(revalidate) }),
+    {
+      id: member.entryId,
+      ...(typeof slug === "string" && slug !== "" ? { slug } : {}),
+    }
+  );
+}
+
+/** A stored JSON setting, read whichever way the dialect hands it back. */
+function parsedSetting(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  try {
+    return JSON.parse(value) as unknown;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -186,7 +239,7 @@ function reach(walk: Walk, table: string, entryId: string): boolean {
 
 /**
  * The entries deleting `root` takes with it, each kept whole, in the order
- * found, so each comes after what it is deleted with. `reads` is the view the
+ * found, so each comes after what it is deleted with, and their cached reads. `reads` is the view the
  * delete's capture reads through (current rows, on MySQL too).
  */
 export async function captureDeletedWith(
@@ -194,11 +247,12 @@ export async function captureDeletedWith(
   reads: TransactionContext,
   root: Reached,
   context: CaptureContext
-): Promise<DeletedWithMember[]> {
+): Promise<DeletedWith> {
   const walk: Walk = {
     root,
     depth: 1,
     members: [],
+    revalidation: [],
     seen: new Set([`${root.tableName}\u0000${root.entryId}`]),
   };
   let collections: Map<string, CollectionAtTable> | undefined;
@@ -224,7 +278,10 @@ export async function captureDeletedWith(
     }
     level = next;
   }
-  return walk.members;
+  return {
+    members: walk.members,
+    revalidation: mergeIntents(walk.revalidation),
+  };
 }
 
 /**
@@ -254,6 +311,7 @@ async function takeChildren(
     // read is never deleted for good in its place.
     if (member === undefined) throw notReadable(walk.root, at.child.slug);
     walk.members.push(member);
+    walk.revalidation.push(revalidationOf(member, at.child.revalidate));
     taken.push({ tableName: at.key.table, entryId });
   }
   return taken;

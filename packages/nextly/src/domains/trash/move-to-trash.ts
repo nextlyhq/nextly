@@ -16,6 +16,7 @@ import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import type { RequestActor } from "../../auth/request-actor";
 import { lockingReads } from "../../database/locking-reads";
 import { getService } from "../../di/service-access";
+import type { RevalidationIntent } from "../../revalidation/types";
 import { TRASH_TABLE } from "../../schemas/trash";
 import type { FieldGroupRegistryService } from "../field-groups/services/field-group-registry-service";
 import type { SupportedDialect } from "../schema/services/runtime-schema-generator";
@@ -78,7 +79,15 @@ export interface MoveEntryToTrashInput {
 
 /** Whether the entry went to the trash, and its record's id when it did. */
 export type MoveEntryToTrashResult =
-  | { trashed: true; trashId: string }
+  | {
+      trashed: true;
+      trashId: string;
+      /**
+       * The cached reads of the entries the delete takes with it, for the
+       * delete to drop once it commits, as it drops the entry's own.
+       */
+      deletedWithRevalidation?: RevalidationIntent;
+    }
   | { trashed: false };
 
 let warnedNoTrash = false;
@@ -159,7 +168,7 @@ export async function moveEntryToTrash(
   // deletes with their target, kept whole beside it, so one restore brings
   // them all back. Read before anything is removed; refused, before then,
   // where it is more than the trash keeps whole.
-  const deletedWith = await captureDeletedWith(
+  const { members: deletedWith, revalidation } = await captureDeletedWith(
     tx,
     reads,
     { tableName: input.tableName, entryId: input.entryId },
@@ -203,7 +212,13 @@ export async function moveEntryToTrash(
     trashedAt,
     purgeAt: new Date(trashedAt.getTime() + TRASH_KEEP_DAYS * DAY_MS),
   });
-  return { trashed: true, trashId };
+  return {
+    trashed: true,
+    trashId,
+    ...(revalidation === undefined
+      ? {}
+      : { deletedWithRevalidation: revalidation }),
+  };
 }
 
 /**

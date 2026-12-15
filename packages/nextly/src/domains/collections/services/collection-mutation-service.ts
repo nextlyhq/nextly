@@ -229,7 +229,7 @@ import {
 } from "../../content-events/write-event";
 import { dashboardPinsPresent } from "../../dashboard/dashboard-pins";
 import { transactionTableProbe } from "../../dashboard/table-presence";
-import { holdWrite } from "../../data/held-effects/held-writes";
+import { holdWrite, mergeIntents } from "../../data/held-effects/held-writes";
 import {
   droppedLanguages,
   droppedLanguageValues,
@@ -3024,6 +3024,11 @@ export class CollectionMutationService extends BaseService {
       actorName: string | null;
       /** The collection's registry row, whose id the trash record keeps. */
       collection: unknown;
+      /**
+       * Handed the cached reads of the entries the delete takes with this one,
+       * for the delete to drop with its own once it commits.
+       */
+      takenAlong?: (intent: RevalidationIntent) => void;
     }
   ): Promise<string | undefined> {
     const registryId =
@@ -3046,7 +3051,11 @@ export class CollectionMutationService extends BaseService {
       },
       this.logger
     );
-    return moved.trashed ? moved.trashId : undefined;
+    if (!moved.trashed) return undefined;
+    if (moved.deletedWithRevalidation !== undefined) {
+      args.takenAlong?.(moved.deletedWithRevalidation);
+    }
+    return moved.trashId;
   }
 
   /**
@@ -24676,6 +24685,8 @@ export class CollectionMutationService extends BaseService {
       // pre-transaction fetch, so a slug changed by a racing update or a
       // beforeDelete hook still busts the correct tag.
       let deletedSlugForRevalidation: string | undefined;
+      // The cached reads of the entries a relation deletes with this one.
+      let takenAlongRevalidation: RevalidationIntent | undefined;
       // Every locale's slug for a localized collection, read on the pool BEFORE
       // the transaction opens (like webhookFields above). Reading it inside the
       // transaction would either poison the transaction on error, or, on
@@ -24791,6 +24802,9 @@ export class CollectionMutationService extends BaseService {
             actor: actorForWrite(params.actor, params.user),
             actorName: params.user?.name ?? null,
             collection,
+            takenAlong: intent => {
+              takenAlongRevalidation = intent;
+            },
           });
 
           if (this.fieldGroupDataService) {
@@ -24946,17 +24960,21 @@ export class CollectionMutationService extends BaseService {
 
       // The tags this delete invalidates: the collection tag and the removed
       // entry's id/slug tags (in its locale), so lists and any cached read of
-      // the entry clear. The id tag survives the row's removal.
-      revalidationIntent = buildEntryRevalidationIntent(
-        params.collectionName,
-        readRevalidateConfig(collection),
-        {
-          id: params.entryId,
-          slug: deletedSlugForRevalidation,
-          locale: deletedLocaleForRevalidation,
-          localizedSlugs: deletedLocalizedSlugsForRevalidation,
-        }
-      );
+      // the entry clear. The id tag survives the row's removal. With them,
+      // those of every entry a relation deleted with it.
+      revalidationIntent = mergeIntents([
+        buildEntryRevalidationIntent(
+          params.collectionName,
+          readRevalidateConfig(collection),
+          {
+            id: params.entryId,
+            slug: deletedSlugForRevalidation,
+            locale: deletedLocaleForRevalidation,
+            localizedSlugs: deletedLocalizedSlugsForRevalidation,
+          }
+        ),
+        takenAlongRevalidation,
+      ]);
 
       // After the removal is durable: inside an enclosing SQLite transaction,
       // once it commits, and never for a deletion it rolls back.
@@ -29868,6 +29886,7 @@ export class CollectionMutationService extends BaseService {
       // Every row the entry stores is copied to the trash before the removal
       // below, which then goes on as before. Kept for the catch: a soft
       // failure before the row is removed withdraws the copy.
+      let takenAlongRevalidation: RevalidationIntent | undefined;
       const trashed = await this.moveDeletedEntryToTrash(tx, {
         collectionName: params.collectionName,
         tableName,
@@ -29878,6 +29897,9 @@ export class CollectionMutationService extends BaseService {
         actor: actorForWrite(params.actor, params.user),
         actorName: params.user?.name ?? null,
         collection,
+        takenAlong: intent => {
+          takenAlongRevalidation = intent;
+        },
       });
       trashedCopy = trashed;
 
@@ -30011,15 +30033,19 @@ export class CollectionMutationService extends BaseService {
       // The tags this delete invalidates, collected by the batch caller and
       // flushed once the shared transaction commits. Slug read from the assembled
       // document so a user-localized slug (in companion rows) still busts.
-      revalidationIntent = buildEntryRevalidationIntent(
-        params.collectionName,
-        readRevalidateConfig(collection),
-        {
-          id: entryId,
-          slug: readStringField(deletedDocument, "slug"),
-          locale: deletedLocale,
-        }
-      );
+      revalidationIntent = mergeIntents([
+        buildEntryRevalidationIntent(
+          params.collectionName,
+          readRevalidateConfig(collection),
+          {
+            id: entryId,
+            slug: readStringField(deletedDocument, "slug"),
+            locale: deletedLocale,
+          }
+        ),
+        // And those of every entry a relation deleted with it.
+        takenAlongRevalidation,
+      ]);
 
       // Execute afterDelete hooks (unless skipped)
       if (options.runHooks) {
