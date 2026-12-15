@@ -122,11 +122,6 @@ function store(): void {
  */
 const heldAtExit: unknown[] = [];
 
-/** The page's Details as the admin offers it, where a case shows it. */
-const details: { current: { shown: boolean; show: () => void } | null } = {
-  current: null,
-};
-
 // The editor asks the session's grants for shared styles; this file is not
 // about them, so the author holds the right to change the site's design.
 vi.mock("@nextlyhq/plugin-sdk/client", () => ({
@@ -298,8 +293,8 @@ vi.mock("./site-style-read", () => ({
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
-  // The page's Details, where a case shows it; none otherwise.
-  useDocumentDetails: () => details.current,
+  // No second view of the page: the editor draws no Details.
+  useDocumentDetails: () => null,
   // The site's environment in the editor's bar: the admin's own, tested
   // beside it, and nothing here.
   EnvironmentBarMark: () => null,
@@ -475,19 +470,8 @@ function FieldHost(): React.JSX.Element {
  * form held when it was called, so a case can tell a hand-back that happened
  * before leaving from one that never happened.
  */
-function ViewHost({
-  initial,
-}: {
-  /** Work the form already holds for the field, unsaved, as the view opens. */
-  initial?: BlockDocument;
-} = {}): React.JSX.Element {
-  const { control, getValues, setValue } = useEntryForm();
-  // Set once, before the view's first read, as a form left dirty holds it.
-  const [seeded] = React.useState(() => {
-    if (initial !== undefined) setValue("body", initial, { shouldDirty: true });
-    return true;
-  });
-  void seeded;
+function ViewHost(): React.JSX.Element {
+  const { control, getValues } = useEntryForm();
   return (
     <>
       <PageBuilderView
@@ -523,7 +507,6 @@ beforeEach(() => {
   draftListeners.clear();
   passage = null;
   heldAtExit.length = 0;
-  details.current = null;
   undoEdit = undefined;
   beforeStore = undefined;
   storedAt = null;
@@ -877,59 +860,5 @@ describe("the question asked before a publish", () => {
     // The edited document as stored, then the field the full-screen editor
     // leaves undrawn: a component only it places is still asked about.
     expect(offered?.documents()).toEqual([EDITED, SIDEBAR]);
-  });
-});
-
-describe("the page's Details beside the editor", () => {
-  it("hands the edited page to the form as Details shows, without leaving", () => {
-    const { rerender } = render(<ViewHost />);
-    editDocument();
-    details.current = { shown: true, show: () => {} };
-    rerender(<ViewHost />);
-
-    expect(saved).toEqual(EDITED);
-    expect(heldAtExit).toEqual([]);
-  });
-
-  it("puts back what the form held before the hand-over once the work handed over is undone", () => {
-    const { rerender } = render(<ViewHost />);
-    editDocument();
-    details.current = { shown: true, show: () => {} };
-    rerender(<ViewHost />);
-    expect(saved).toEqual(EDITED);
-    details.current = { shown: false, show: () => {} };
-    rerender(<ViewHost />);
-
-    // Undone on the canvas, back to the page as stored: the form no longer
-    // holds the edit, so leaving keeps nothing the author took back.
-    act(() => undoEdit?.());
-    expect(saved).toBeUndefined();
-  });
-
-  it("keeps work the form held from before the editor opened, once a later edit handed over is undone", () => {
-    // Blocks edited, the form opened, and the builder opened again without
-    // saving: the form holds work the server has not stored.
-    const EARLIER: BlockDocument = {
-      formatVersion: 1,
-      kind: "page",
-      nodes: [{ id: "e1", type: "core/heading", props: { text: "Earlier" } }],
-    } as BlockDocument;
-    const { rerender } = render(<ViewHost initial={EARLIER} />);
-    editDocument();
-    details.current = { shown: true, show: () => {} };
-    rerender(<ViewHost initial={EARLIER} />);
-    expect(saved).toEqual(EDITED);
-
-    act(() => undoEdit?.());
-    expect(saved).toEqual(EARLIER);
-  });
-
-  it("leaves a stored hand-over in the form: a store is not an undo", () => {
-    const { rerender } = render(<ViewHost />);
-    editDocument();
-    details.current = { shown: true, show: () => {} };
-    rerender(<ViewHost />);
-    store();
-    expect(saved).toEqual(EDITED);
   });
 });

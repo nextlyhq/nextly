@@ -36,7 +36,6 @@ import {
   type JSX,
 } from "react";
 import {
-  useController,
   useFormState,
   useWatch,
   type Control,
@@ -416,109 +415,6 @@ function useHostPublishQuestions<TFieldValues extends FieldValues>(input: {
  * The editor is taken by the two facts read from it, and the inline surface
  * by the three, so this module needs nothing from the one that builds them.
  */
-/**
- * Hand the editor's unsaved work to the form without leaving: the same
- * hand-over as leaving makes (`documentToHandOver`), from the editor's state
- * as last drawn, for a view of the form drawn beside the canvas. Nothing is
- * handed over with no unsaved work.
- *
- * Once handed over, the field holds that copy until the editor's work is
- * stored or taken back. Taken back (an undo to where the editor's history
- * was last stored), the field gets back what it held before the first
- * hand-over: work from before this editor opened, where there was some, or
- * the stored page. So it never keeps work the author undid, and never loses
- * work it held before. A store moves the save point itself, and leaves the
- * field to the store.
- */
-function useHandOver<TFieldValues extends FieldValues>(
-  state: {
-    editor: { undoDepth: number };
-    inline: Parameters<typeof documentToHandOver>[1];
-    savedAt: SavedAt;
-  },
-  latestDocument: { current: BlockDocument },
-  onCommit: (value: BlockDocument) => void,
-  flushHeld: (() => BlockDocument | null) | undefined,
-  field: { name: Path<TFieldValues>; control: Control<TFieldValues> }
-): () => void {
-  const handing = useRef(state);
-  useEffect(() => {
-    handing.current = state;
-  });
-  const before = useFieldBefore(field);
-  const work = hasUnsavedWork(state.editor, state.inline, state.savedAt);
-  const { savedAt } = state;
-  useEffect(() => {
-    if (work) return;
-    before.takeBack(savedAt);
-  }, [work, savedAt, before]);
-  return useCallback(() => {
-    finishFieldEdit();
-    const now = handing.current;
-    const document = documentToHandOver(
-      { document: latestDocument.current, undoDepth: now.editor.undoDepth },
-      now.inline,
-      now.savedAt,
-      flushHeld
-    );
-    if (document === null) return;
-    const first = before.keep(now.savedAt);
-    try {
-      onCommit(document);
-    } catch (error) {
-      // The row this field sits in is gone or moved: nothing was written,
-      // the work stays in the editor, and the author is told why, as a leave
-      // tells them.
-      if (first) before.forget();
-      if (!(error instanceof RowCommitRefused)) throw error;
-      toast.error(error.message);
-    }
-  }, [latestDocument, onCommit, flushHeld, before]);
-}
-
-/**
- * What the field held before the editor's first hand-over, kept with the
- * save point it was handed at, and put back once the work is taken back to
- * that same save point.
- */
-function useFieldBefore<TFieldValues extends FieldValues>({
-  name,
-  control,
-}: {
-  name: Path<TFieldValues>;
-  control: Control<TFieldValues>;
-}): {
-  /** Answers whether this is the first hand-over since the last take-back. */
-  keep: (savedAt: SavedAt) => boolean;
-  forget: () => void;
-  takeBack: (savedAt: SavedAt) => void;
-} {
-  const { field } = useController({ name, control });
-  const latest = useRef(field);
-  latest.current = field;
-  const held = useRef<{ value: unknown; savedAt: SavedAt } | null>(null);
-  return useMemo(
-    () => ({
-      keep: savedAt => {
-        if (held.current !== null) return false;
-        held.current = { value: latest.current.value, savedAt };
-        return true;
-      },
-      forget: () => {
-        held.current = null;
-      },
-      takeBack: savedAt => {
-        const was = held.current;
-        held.current = null;
-        if (was !== null && was.savedAt === savedAt) {
-          latest.current.onChange(was.value);
-        }
-      },
-    }),
-    []
-  );
-}
-
 export function useHostCommit<TFieldValues extends FieldValues>({
   name,
   address,
@@ -566,13 +462,6 @@ export function useHostCommit<TFieldValues extends FieldValues>({
   otherUnsavedWork?: boolean;
 }): {
   done: () => void;
-  /**
-   * Hand the editor's unsaved work to the form without closing anything, so
-   * a view of the form drawn beside the canvas reads the page as it is on
-   * screen. Nothing is stored and the history is untouched; with no unsaved
-   * work, nothing is handed over.
-   */
-  handOver: () => void;
   /**
    * The question asked before every publish (see `usePublishOffer`), to be
    * rendered anywhere inside the editor.
@@ -633,14 +522,6 @@ export function useHostCommit<TFieldValues extends FieldValues>({
   const storing = useCallback(
     () => lastCommitted.current ?? latestDocument.current,
     []
-  );
-
-  const handOver = useHandOver(
-    { editor, inline, savedAt: savePoint.savedAt },
-    latestDocument,
-    onCommit,
-    flushHeld,
-    { name, control }
   );
 
   /*
@@ -739,5 +620,5 @@ export function useHostCommit<TFieldValues extends FieldValues>({
     canExit: true,
   });
 
-  return { done, handOver, publishOffer, removalHold };
+  return { done, publishOffer, removalHold };
 }

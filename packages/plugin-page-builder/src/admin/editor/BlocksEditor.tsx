@@ -514,7 +514,7 @@ function EditorBody<TFieldValues extends FieldValues>({
       writeHeldSettings: mount.writeHeldSettings,
     },
   });
-  const { done, handOver, publishOffer, removalHold } = useHostCommit({
+  const { done, publishOffer, removalHold } = useHostCommit({
     name,
     address: place.address,
     control,
@@ -775,7 +775,7 @@ function EditorBody<TFieldValues extends FieldValues>({
     setChosenDevice,
   } = view;
   // Page settings' doors: a page's Details, and Settings opened at a tab.
-  const views = usePageDetailsView(mount, set, settingsPlace, handOver, view);
+  const views = usePageDetailsView(mount, set, settingsPlace, view);
   const { settingsTabs } = views;
   // The site's Settings, asked for on a tab, where the editor draws them: a
   // set's own screen draws none (below).

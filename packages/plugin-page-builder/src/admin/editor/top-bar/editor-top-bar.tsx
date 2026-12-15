@@ -198,6 +198,9 @@ export function useEditorTopBar(
             // design's stay in their Settings. Read from the page, not from
             // what is edited, so a header edited in place keeps the switch.
             views={pageEditor.document.kind === "page"}
+            // Details waits while a header or footer is edited in place:
+            // its Save, Publish and Done are the canvas's.
+            detailsHeld={regionBar !== undefined}
           />
         )}
       </>
@@ -217,6 +220,7 @@ export function useEditorTopBar(
       canvas,
       requestPanel,
       pageData,
+      regionBar,
     ]
   );
   const topBarCenter = React.useMemo(
@@ -327,6 +331,7 @@ const PageBarStart = React.memo(function PageBarStart({
   inline,
   pageData,
   views,
+  detailsHeld,
 }: {
   title: string;
   current: React.ComponentProps<typeof PageTitleSwitcher>["current"];
@@ -343,6 +348,8 @@ const PageBarStart = React.memo(function PageBarStart({
   pageData: PageDataCount | null;
   /** Whether the bar offers "Page | Details", on a page. */
   views: boolean;
+  /** Whether Details waits for a header or footer edited in place. */
+  detailsHeld: boolean;
 }): React.JSX.Element {
   return (
     <>
@@ -379,7 +386,7 @@ const PageBarStart = React.memo(function PageBarStart({
       <PageReadMeter count={pageData} />
       {/* Last in the start, as the agreed bar has it: "Page | Details",
           which swaps only what is under the bar. */}
-      {views ? <ViewSwitch /> : null}
+      {views ? <ViewSwitch detailsHeld={detailsHeld} /> : null}
     </>
   );
 });

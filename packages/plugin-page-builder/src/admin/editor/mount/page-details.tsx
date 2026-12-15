@@ -70,17 +70,16 @@ export interface PageDetailsView {
  * design), where the admin gives the view the form's body. The shell draws
  * it in place of the canvas, Page settings' doors open it, and the block
  * keys, which act on a canvas then out of sight, are off while it shows, so
- * Delete never removes a hidden block. As Details is shown, the canvas's
- * unsaved work is handed to the form, so the fields read the page as it is
- * on screen; nothing is stored, and nothing is undone. With it, the
- * editor's request to open Settings at a tab, which every door goes through.
+ * Delete never removes a hidden block. The canvas's blocks stay the
+ * editor's until a save or a leave hands them over, as on the canvas alone,
+ * so switching writes nothing to the form. With it, the editor's request to
+ * open Settings at a tab, which every door goes through.
  */
 export function usePageDetailsView(
   mount: { initialDocument: { kind: DocumentKind } },
   /** The header and footer set whose own screen this is, if it is one. */
   set: unknown,
   place: SettingsPlace | null,
-  handOver: () => void,
   view: DetailsEditorView
 ): PageDetailsView {
   const settingsTabs = useSettingsTabRequestState(view.pages.openSettings);
@@ -89,7 +88,7 @@ export function usePageDetailsView(
   const offered = useDocumentDetails({ offer: page });
   const details = page ? offered : null;
   const shown = details?.shown === true;
-  useFollowedCanvas(details, view, handOver);
+  useFollowedCanvas(details, view);
   // The field the builder edits, as the place names it to its tabs.
   const fieldName = place?.tabProps.designField ?? "";
   const content = useMemo(
@@ -107,38 +106,40 @@ export function usePageDetailsView(
 /** What Details reads of the editor: its page, its panels and its Settings. */
 interface DetailsEditorView {
   pages: { openSettings: () => void };
-  page: { document: unknown; selection: { ids: readonly string[] } };
+  page: { selection: { ids: readonly string[] } };
   openPanelRequest: unknown;
+  /** The bar's Save and Publish for a header edited in place, while one is. */
+  regionEditing: { topBar: unknown };
 }
 
 /**
- * Details and the canvas kept in step. While Details shows, the form holds
- * the page as it is on the canvas: handed over as Details is shown and again
- * after each change the bar makes to it there (Undo, Redo). And anything
- * that acts on the canvas from the bar (a check's fix selecting a block, a
- * search result adding or selecting one, "Go to Layers" opening a panel)
- * shows the canvas, so it never acts out of sight.
+ * Details and the canvas kept in step. Anything that acts on the canvas from
+ * the bar (a check's fix selecting a block, a search result adding or
+ * selecting one, "Go to Layers" opening a panel) shows the canvas, so it
+ * never acts out of sight. And while a header or footer is edited in place,
+ * whose Save, Publish and Done belong to the canvas, the canvas stays: an
+ * address that names Details (Back, Forward) returns to it.
  */
 function useFollowedCanvas(
   details: DocumentDetails | null,
-  view: DetailsEditorView,
-  handOver: () => void
+  view: DetailsEditorView
 ): void {
-  const shown = details?.shown === true;
-  const latest = useRef({ handOver, details });
-  latest.current = { handOver, details };
-  const { document, selection } = view.page;
-  useEffect(() => {
-    if (shown) latest.current.handOver();
-  }, [shown, document]);
+  const latest = useRef(details);
+  latest.current = details;
+  const { selection } = view.page;
   const selected = selection.ids.join(" ");
   const request = view.openPanelRequest;
+  const editingRegion = view.regionEditing.topBar !== undefined;
   const before = useRef({ selected, request });
   useEffect(() => {
     const was = before.current;
     before.current = { selected, request };
     if (was.selected === selected && was.request === request) return;
-    const now = latest.current.details;
+    const now = latest.current;
     if (now?.shown === true) now.show(false);
   }, [selected, request]);
+  const shown = details?.shown === true;
+  useEffect(() => {
+    if (shown && editingRegion) latest.current?.show(false);
+  }, [shown, editingRegion]);
 }

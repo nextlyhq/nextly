@@ -74,7 +74,8 @@ vi.mock("../page-checks/page-read-meter", () => ({
  */
 function view(
   kind: "page" | "component" | "template",
-  edited: "page" | "component" | "template" = kind
+  edited: "page" | "component" | "template" = kind,
+  regionBar: unknown = undefined
 ): EditorView {
   return {
     editor: { document: { kind: edited } },
@@ -99,7 +100,7 @@ function view(
     },
     siteTokens: undefined,
     canvasRegions: undefined,
-    regionEditing: { topBar: undefined, preview: undefined },
+    regionEditing: { topBar: regionBar, preview: undefined },
     siteStylePending: false,
     siteStyleError: null,
     editedBreakpoint: "base",
@@ -123,12 +124,14 @@ const PAGE = {
 function Bar({
   kind = "page",
   edited,
+  regionBar,
 }: {
   kind?: "page" | "component" | "template";
   edited?: "page" | "component" | "template";
+  regionBar?: unknown;
 }): React.JSX.Element {
   const { topBar, topBarCenter, topBarEnd } = useEditorTopBar(
-    view(kind, edited),
+    view(kind, edited, regionBar),
     PAGE
   );
   return (
@@ -251,5 +254,19 @@ describe("Page | Details in the page editor's bar", () => {
     details.current = { shown: true, show };
     render(<Bar kind="page" edited="component" />);
     expect(column("start")).toContain("switch");
+  });
+
+  it("holds Details, saying why, while a header is edited in place", () => {
+    details.current = { shown: false, show };
+    render(
+      <Bar kind="page" edited="component" regionBar={{ save: "header" }} />
+    );
+    const button = screen.getByRole("button", { name: "Details" });
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(button.getAttribute("title")).toBe(
+      "Finish editing the header or footer first"
+    );
+    fireEvent.click(button);
+    expect(show).not.toHaveBeenCalled();
   });
 });

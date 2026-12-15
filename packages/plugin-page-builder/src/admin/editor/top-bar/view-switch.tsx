@@ -17,7 +17,15 @@ import { EDITOR_WORDS } from "@nextlyhq/builder/shell";
 import { useDocumentDetails } from "@nextlyhq/plugin-sdk/admin";
 import type { JSX } from "react";
 
-export function ViewSwitch(): JSX.Element | null {
+/** Why Details waits, said on its button while a header is edited in place. */
+const DETAILS_HELD = "Finish editing the header or footer first";
+
+export function ViewSwitch({
+  detailsHeld = false,
+}: {
+  /** Whether Details waits for a header or footer edited in place. */
+  detailsHeld?: boolean;
+}): JSX.Element | null {
   const details = useDocumentDetails();
   if (details === null) return null;
   const { shown, show } = details;
@@ -42,9 +50,12 @@ export function ViewSwitch(): JSX.Element | null {
       <button
         type="button"
         aria-pressed={shown}
+        // Held, not removed, so the pair keeps its place, and it says why.
+        aria-disabled={detailsHeld || undefined}
+        title={detailsHeld ? DETAILS_HELD : undefined}
         className="nx-pb-view-switch__option"
         onClick={() => {
-          if (!shown) show(true);
+          if (!shown && !detailsHeld) show(true);
         }}
       >
         {EDITOR_WORDS.details}
