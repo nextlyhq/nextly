@@ -391,7 +391,11 @@ function withTitleMarks(
     return {
       ...column,
       cell: context => (
-        <span className="inline-flex min-w-0 items-center gap-2">
+        // Held to the cell's width: without a limit the row is as wide as the
+        // title's own cap, and a title whose column has given way is drawn
+        // over the next one. Within it the title is cut and the marks stay
+        // whole.
+        <span className="inline-flex max-w-full min-w-0 items-center gap-2">
           <span className="min-w-0 truncate">{cell(context)}</span>
           {marks(context.row)}
         </span>
