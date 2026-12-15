@@ -208,6 +208,8 @@ export function FluidSizeFields({
   hook: FluidHook;
   readOnly: boolean;
 }): React.JSX.Element {
+  // A range the site's code locks is not changed from here.
+  const rangeLocked = React.useContext(FluidRangeLocked);
   const range = hook.range ?? DEFAULT_FLUID_RANGE;
   const start = startingSizes(hook, range);
   const [drafts, setDrafts] = useSizeDrafts(start);
@@ -237,12 +239,20 @@ export function FluidSizeFields({
           ? FLUID_WORDS.typeTwo
           : fluidSentence(ready.small, ready.large, range)}
       </p>
-      {readOnly || hook.onRange === undefined ? null : (
+      {readOnly || rangeLocked || hook.onRange === undefined ? null : (
         <RangeLink range={range} onRange={hook.onRange} />
       )}
     </div>
   );
 }
+
+/**
+ * Whether the site's code locks the fluid range: then no Fluid editor offers
+ * "Change range", while the sizes themselves still change. Provided by the
+ * Design panel around every editor that opens a fluid size.
+ */
+export const FluidRangeLocked: React.Context<boolean> =
+  React.createContext(false);
 
 /** The gap between an editor and the fluid range opened beside it. */
 const BESIDE_EDITOR_GAP = 8;

@@ -134,6 +134,23 @@ describe("a screen size changed here over the code's", () => {
     expect(onSave).toHaveBeenCalledWith(CODE_SET);
   });
 
+  it("says why when going back to the code's sizes is refused", async () => {
+    read = readWith({
+      breakpoints: CHANGED_SET,
+      breakpointsFromCode: { code: CODE_SET, changed: true, locked: false },
+    });
+    onSave.mockImplementationOnce(
+      async () => "The site's screen sizes could not be saved." as never
+    );
+    draw("screenSizes");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Use the code value" })
+    );
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "The site's screen sizes could not be saved."
+    );
+  });
+
   it("says nothing where the screen sizes are the code's", () => {
     read = readWith({
       breakpointsFromCode: { code: CODE_SET, changed: false, locked: false },

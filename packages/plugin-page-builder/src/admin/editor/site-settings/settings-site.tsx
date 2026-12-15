@@ -579,26 +579,61 @@ function ScreenSizesTab({
             }}
             onSavingChange={setEditorSaving}
           />
-          {fromCode?.code === undefined ? null : (
-            <div className="nx-pb-site-tab__from-code">
-              <CodeValueMark
-                state={fromCode}
-                codeValue={screenSizesSaid(fromCode.code)}
-                // Said beside each size changed, where one is; a set that
-                // only lost a size the code has says it here.
-                showTag={changedTags.size === 0}
-                disabled={saving || manager.status !== "ready"}
-                // The code's set, saved through the same steps as an edit,
-                // so removing a size the admin added asks first. The route
-                // stores nothing for it, and the code's set applies again.
-                onUseCode={() => {
-                  if (fromCode.code !== undefined) void removal.save(fromCode.code);
-                }}
-              />
-            </div>
-          )}
+          <ScreenSizesFromCode
+            fromCode={fromCode}
+            // Said beside each size changed, where one is; a set that only
+            // lost a size the code has says it here.
+            showTag={changedTags.size === 0}
+            disabled={saving || manager.status !== "ready"}
+            save={removal.save}
+          />
         </div>
       </section>
+    </div>
+  );
+}
+
+/**
+ * Where the screen sizes come from, under their list, when the site's code
+ * sets them: "Changed here" with the code's sizes and "Use the code value",
+ * or "Set by your developer". "Use the code value" saves the code's set
+ * through the same steps as an edit, so removing a size the admin added asks
+ * first; the route stores nothing for it, and the code's set applies again.
+ * A refused save says why beside it, as the editor's own save does.
+ */
+function ScreenSizesFromCode({
+  fromCode,
+  showTag,
+  disabled,
+  save,
+}: {
+  fromCode: SiteSettingsRead["breakpointsFromCode"];
+  showTag: boolean;
+  disabled: boolean;
+  save: (next: BreakpointSet) => Promise<string | null | undefined>;
+}): JSX.Element | null {
+  const [refused, setRefused] = useState<string | null>(null);
+  const code = fromCode?.code;
+  if (fromCode === undefined || code === undefined) return null;
+  const useCode = async (): Promise<void> => {
+    setRefused(null);
+    const answer = await save(code);
+    if (typeof answer === "string") setRefused(answer);
+  };
+  return (
+    <div className="nx-pb-site-tab__from-code">
+      <CodeValueMark
+        state={fromCode}
+        codeValue={screenSizesSaid(code)}
+        showTag={showTag}
+        disabled={disabled}
+        onUseCode={() => void useCode()}
+      />
+      {refused === null ? null : (
+        <p role="alert" className="nx-pb-setting__refusal">
+          {refused}
+        </p>
+      )}
     </div>
   );
 }

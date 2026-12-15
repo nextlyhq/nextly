@@ -176,6 +176,24 @@ describe("the site's fluid range", () => {
     );
   });
 
+  it("offers no Change range where the site's code locks the range, and still takes the sizes", async () => {
+    render(
+      <Hosted
+        tokens={made}
+        fluidRangeFromCode={{
+          code: { min: 360, max: 1280 },
+          changed: false,
+          locked: true,
+        }}
+      />
+    );
+    const fluid = await fluidFor(/^Gap,/);
+    expect(
+      within(fluid).queryByRole("button", { name: "Change range" })
+    ).toBeNull();
+    expect(within(fluid).getByLabelText("On large screens")).toBeTruthy();
+  });
+
   it("opens beside a spacing's editor from Change range, with the same fields", async () => {
     const onChange = vi.fn();
     render(<Hosted tokens={made} onChange={onChange} />);

@@ -81,6 +81,7 @@ import {
   useListedGroups,
   useViewSearch,
 } from "./design-group-toggle";
+import { FluidRangeLocked } from "./fluid-popover";
 import {
   FLUID_RANGE_FOLD,
   FluidRangeBox,
@@ -312,11 +313,16 @@ export function TokensPanel(props: TokensPanelProps): React.JSX.Element {
   // The editors draw what is typed through the host's preview.
   return (
     <VariablePreview.Provider value={props.onPreview}>
-      {header === undefined ? (
-        <OwnHeader {...props} />
-      ) : (
-        <VariablesView {...props} header={header} placed={false} />
-      )}
+      {/* A range the site's code locks: no Fluid editor here changes it. */}
+      <FluidRangeLocked.Provider
+        value={props.fluidRangeFromCode?.locked === true}
+      >
+        {header === undefined ? (
+          <OwnHeader {...props} />
+        ) : (
+          <VariablesView {...props} header={header} placed={false} />
+        )}
+      </FluidRangeLocked.Provider>
     </VariablePreview.Provider>
   );
 }

@@ -20,6 +20,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 import {
   DESIGN_TAB_GROUPS,
+  FluidRangeLocked,
   TokensPanel,
   type DesignTab,
   type EditClasses,
@@ -42,6 +43,7 @@ import {
 import { createPortal } from "react-dom";
 
 import {
+  codeLocks,
   resolveSiteStyle,
   siteSetting,
   tokenOverrideOf,
@@ -270,7 +272,11 @@ export function TokensStudio({
           what it did in a toast. */}
       {header.overlays}
       <SharedStyleToOpen.Provider value={usage.toOpen}>
-        {children}
+        {/* Every tab's Fluid editors, a text style's among them: none
+            changes a range the site's code locks. */}
+        <FluidRangeLocked.Provider value={codeLocks(code, "fluidRange")}>
+          {children}
+        </FluidRangeLocked.Provider>
       </SharedStyleToOpen.Provider>
     </VariablesStudio.Provider>
   );

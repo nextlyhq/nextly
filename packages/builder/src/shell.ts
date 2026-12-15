@@ -940,6 +940,8 @@ export {
   type CodeValueState,
 } from "./panels/design/code-value-mark";
 export type { FluidRangeFromCode } from "./panels/design/fluid-range-box";
+/** @experimental Whether the site's code locks the fluid range (see the Design panel). */
+export { FluidRangeLocked } from "./panels/design/fluid-popover";
 export type {
   GroupFolds,
   TokensPanelProps,
