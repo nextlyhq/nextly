@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-On MySQL, a development start or `nextly db:sync` that adds an indexed field, or makes another change the schema push hands to drizzle-kit, no longer puts a slug back to the table's default collation. The slug keeps comparing exactly (`utf8mb4_0900_bin`), so two addresses that differ only in accents, case or a trailing space stay two addresses, and the next `nextly migrate` no longer stops on schema drift for the slug.
+On MySQL, a development start or `nextly db:sync` that adds an indexed field, or makes another change the schema push hands to drizzle-kit, no longer puts a slug back to the table's default collation. The slug keeps comparing exactly (`utf8mb4_0900_bin`), so two addresses that differ only in accents, case or a trailing space stay two addresses, and the next `nextly migrate` no longer stops on schema drift for the slug. A change listed as `column <table>.<column> made NOT NULL` now says its NULL count was read before the run, since an earlier statement of the same file may fill them.

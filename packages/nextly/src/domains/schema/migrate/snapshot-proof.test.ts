@@ -942,6 +942,9 @@ describe("a MySQL column restated by MODIFY or CHANGE", () => {
     // A collation the file's end does not record for the column is not shown, nor one on a
     // column it records none for.
     for (const statement of [
+      // The recorded collation beside a character set the snapshot does not record.
+      "ALTER TABLE `dc_posts` MODIFY COLUMN `slug` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin",
+      "ALTER TABLE `dc_posts` MODIFY COLUMN `slug` varchar(255) COLLATE utf8mb4_0900_bin CHARACTER SET utf8mb4",
       "ALTER TABLE `dc_posts` MODIFY COLUMN `slug` varchar(255) COLLATE utf8mb4_bin",
       "ALTER TABLE `dc_posts` MODIFY COLUMN `title` text COLLATE utf8mb4_0900_bin",
     ]) {
