@@ -480,3 +480,41 @@ describe("the entry list with a workflow's review filter", () => {
     expect(screen.getByText(/filters\s+couldn.t be loaded/)).toBeTruthy();
   });
 });
+
+describe("a filter in the list's address", () => {
+  const whereOf = (state: string): string =>
+    `?where=${encodeURIComponent(JSON.stringify({ state: { equals: state } }))}`;
+
+  it("returns to the first page when the address moves to another filter", () => {
+    // A plugin's tabs above the list lead to the same list under another
+    // `where`; a narrower one must not ask for a page past its last.
+    at(whereOf("open"));
+    render(<EntryList collectionSlug="tickets" />);
+    const props = tableProps.mock.calls.at(-1)?.[0] as {
+      onPageChange: (page: number) => void;
+    };
+    act(() => props.onPageChange(2));
+    expect(lastRead().page).toBe(3);
+
+    act(() => {
+      at(whereOf("closed"));
+      window.dispatchEvent(new Event("locationchange"));
+    });
+    expect(lastRead().where).toEqual({ state: { equals: "closed" } });
+    expect(lastRead().page).toBe(1);
+  });
+
+  it("keeps its page while the filter stands", () => {
+    at(whereOf("open"));
+    render(<EntryList collectionSlug="tickets" />);
+    const props = tableProps.mock.calls.at(-1)?.[0] as {
+      onPageChange: (page: number) => void;
+    };
+    act(() => props.onPageChange(2));
+    act(() => {
+      at(`${whereOf("open")}&other=1`);
+      window.dispatchEvent(new Event("locationchange"));
+    });
+    expect(lastRead().page).toBe(3);
+  });
+});

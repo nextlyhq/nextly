@@ -822,7 +822,7 @@ export function useEditorPanels<TFieldValues extends FieldValues>(
   // bar's button, so the state sits above both.
   const [searchOpen, setSearchOpen] = useState(false);
   // The Pages panel, and the request its rows send to open Settings.
-  const pages = usePagesPanel(editsAPage(mount, page.set), page.set?.id);
+  const pages = usePagesPanel(editsAPage(mount, page.set));
   // Which look the inspector edits on its own: chosen in the Design panel,
   // left by selecting a block or a header or footer, by the bar's Back, or
   // by Esc. Choosing one leaves a selected header or footer.

@@ -40,7 +40,6 @@ import type { SettingsTab } from "../../settings/settings-words";
 import { RemountOnStyleReplay } from "../design/site-style-history";
 import { siteStyleStatus } from "../design/site-style-studios";
 import type { EditorView } from "../editor-view";
-import { ManageSetsContext } from "../header-footer/manage-sets";
 import {
   SiteSettingsDialog,
   type SettingsBreakpoints,
@@ -239,18 +238,6 @@ type RenderSettings = NonNullable<
 >;
 
 /**
- * The builder's own list of header & footers: the Pages panel, opened at
- * its Header & footer group. Where a page's "Manage headers & footers"
- * goes, from Page settings and from the right panel alike.
- */
-export function openBuilderSets(
-  view: Pick<EditorView, "requestPanel" | "pages">
-): void {
-  view.requestPanel("pages");
-  view.pages.revealSets();
-}
-
-/**
  * The shell's Settings dialog: the site's Settings for the rail's gear (its
  * breakpoints read from the same answer the canvas and the device buttons
  * are), and Page settings for the editor's own requests, with the entry's
@@ -283,10 +270,6 @@ export function useEditorSettings(
   const saveBreakpoints = useLatestCallback(view.saveBreakpoints);
   const refreshSiteStyle = useLatestCallback(view.refreshSiteStyle);
   const openAsForm = useLatestOptionalCallback(of.openAsForm);
-  // The page's header & footer menu's "Manage headers & footers", and the
-  // site default line: Settings closes itself first, as it may be left (it
-  // asks over an unsaved draft); then the Pages panel opens on its sets.
-  const manageSets = useLatestCallback(() => openBuilderSets(view));
   // The page's header & footer choice, followed for as long as the page is
   // open here rather than while one of its menus is drawn.
   usePageChoiceFollowed(control, hasPageLayout && kind === "page");
@@ -321,44 +304,39 @@ export function useEditorSettings(
           )}
           page={open => (
             <RemountOnStyleReplay>
-              <ManageSetsContext.Provider value={manageSets}>
-                <SettingsDialog
-                  key={settingsKey}
-                  {...dialog}
-                  open={open}
-                  kind={kind}
-                  pageTitle={title}
-                  fieldName={fieldName}
-                  // Other plugins' tabs, in the same row as the page's own.
-                  place={place}
-                  // The page's header & footer, where its form has one.
-                  headerFooter={
-                    hasPageLayout ? (
-                      <HeaderFooterMenu control={control} />
-                    ) : null
-                  }
-                  openAsForm={openAsForm}
-                  // Built only while the dialog is drawn, from the page on screen.
-                  share={
-                    // Prepared only while Settings is open: the shell asks for
-                    // the dialog again each time it opens or closes.
-                    open
-                      ? pagePreview(
-                          document,
-                          { styleContext, definitions, limits },
-                          { seo, title }
-                        )
-                      : { title: title ?? "" }
-                  }
-                  address={address}
-                />
-              </ManageSetsContext.Provider>
+              <SettingsDialog
+                key={settingsKey}
+                {...dialog}
+                open={open}
+                kind={kind}
+                pageTitle={title}
+                fieldName={fieldName}
+                // Other plugins' tabs, in the same row as the page's own.
+                place={place}
+                // The page's header & footer, where its form has one.
+                headerFooter={
+                  hasPageLayout ? <HeaderFooterMenu control={control} /> : null
+                }
+                openAsForm={openAsForm}
+                // Built only while the dialog is drawn, from the page on screen.
+                share={
+                  // Prepared only while Settings is open: the shell asks for
+                  // the dialog again each time it opens or closes.
+                  open
+                    ? pagePreview(
+                        document,
+                        { styleContext, definitions, limits },
+                        { seo, title }
+                      )
+                    : { title: title ?? "" }
+                }
+                address={address}
+              />
             </RemountOnStyleReplay>
           )}
         />
       ),
     [
-      manageSets,
       settingsKey,
       kind,
       title,

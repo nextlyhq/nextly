@@ -58,6 +58,7 @@ import {
 } from "../../styles/plain-layout";
 import { useChoiceLine } from "../choice-line";
 import { layoutWritesText } from "../code-hints";
+import { FieldRow } from "../field-row";
 import type { BlockFamily } from "../inspector-sections";
 import { SegmentChoices } from "../segment-choices";
 import { SettingSlot } from "../settings-filter";
@@ -539,10 +540,17 @@ function AxisRow({
   const explained = size.choice === "custom" || line.shown;
   return (
     <div className="nx-inside-parent__axis">
-      <div className="nx-inspector__field">
-        <span className="nx-inspector__field-name" id={labelId}>
-          {axis.name}
-        </span>
+      <FieldRow
+        label={axis.name}
+        labelId={labelId}
+        // The field carries its own reset while it is drawn: one reset per
+        // row, in the row's end slot.
+        end={
+          fieldShown || reset === undefined ? undefined : (
+            <AxisResetButton reset={reset} />
+          )
+        }
+      >
         <SegmentChoices
           options={axis.choices}
           on={size.choice === "custom" ? undefined : size.choice}
@@ -561,10 +569,7 @@ function AxisRow({
             );
           }}
         />
-        {/* The field carries its own reset while it is drawn: one reset
-            per row. */}
-        {fieldShown ? null : <AxisResetButton reset={reset} />}
-      </div>
+      </FieldRow>
       {explained ? (
         <p className="nx-inspector__note" data-choice-line="">
           {axis.lines[size.choice]}
@@ -628,10 +633,7 @@ function FixedSizeBox({
   const sizeId = React.useId();
   if (fixed === undefined) return null;
   return (
-    <div className="nx-inspector__field">
-      <label className="nx-inspector__field-name" htmlFor={sizeId}>
-        {`${axis.name} set`}
-      </label>
+    <FieldRow label={`${axis.name} set`} htmlFor={sizeId}>
       <DraftInput
         id={sizeId}
         value={fixed}
@@ -641,7 +643,7 @@ function FixedSizeBox({
           if (typed !== "") apply(axis.plan("fixed", typed));
         }}
       />
-    </div>
+    </FieldRow>
   );
 }
 
@@ -680,10 +682,7 @@ function PlaceRow({
   // Its name above its four choices, which take the panel's whole width: the
   // parent's name ("Section's") beside the label column squeezed the label.
   return (
-    <div className="nx-inspector__field nx-inspector__field--stacked">
-      <span className="nx-inspector__field-name" id={labelId}>
-        {ALIGN_WORDS.name}
-      </span>
+    <FieldRow type="above" label={ALIGN_WORDS.name} labelId={labelId}>
       <SegmentChoices
         options={PLACES}
         on={place}
@@ -692,7 +691,7 @@ function PlaceRow({
         writes={writes}
         onChoose={onChoose}
       />
-    </div>
+    </FieldRow>
   );
 }
 

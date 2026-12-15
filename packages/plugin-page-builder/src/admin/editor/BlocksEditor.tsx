@@ -510,7 +510,6 @@ function EditorBody<TFieldValues extends FieldValues>({
     selection: panels.selectedRegion.selection,
     canvas: canvas.canvasElement,
     requestLayers: () => panels.requestPanel("layers"),
-    sets: panels,
     page: {
       rereadRegions: panels.rereadRegions,
       // A setting made on a placement in the header is made by its Save.
@@ -568,7 +567,7 @@ function EditorBody<TFieldValues extends FieldValues>({
     canvas.pageDataLimit
   );
   // A component published as the first header or footer: said once.
-  useFilledDefaultNotice(mount.initialDocument.kind, panels);
+  useFilledDefaultNotice(mount.initialDocument.kind);
   // The "Part of" toast offers the same Edit component the panel does.
   useOfferedEditComponent(
     mount.offerEditComponent,

@@ -232,10 +232,6 @@ function Host(): React.JSX.Element {
     selection,
     canvas: null,
     requestLayers: () => undefined,
-    sets: {
-      requestPanel: () => undefined,
-      pages: { revealSets: () => undefined },
-    },
     page: {
       rereadRegions: () => undefined,
       // None held unless a test holds one.

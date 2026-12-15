@@ -314,7 +314,8 @@ describe("text decoration's icons and style", () => {
   it("puts Style… beside the icons, and the popover's parts in rows", () => {
     const row = ruleBody(CHROME, ".nx-style-inspector__decoration");
     expect(row).toContain("display: flex");
-    expect(row).toContain("flex-wrap: wrap");
+    // Never under the icons: the label gives way to the two instead.
+    expect(row).toContain("flex-wrap: nowrap");
     // A control's height and a quiet edge, as the inspector's other buttons.
     const style = ruleBody(CHROME, ".nx-style-inspector__decoration-style");
     expect(style).toContain("block-size: var(--nx-builder-control-height)");

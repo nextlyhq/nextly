@@ -121,27 +121,11 @@ const pageChoice: {
   current: UnsavedPageChoice | null;
   readonly listeners: Set<() => void>;
   readonly droppers: Set<(setId: string) => void>;
-  /** Who reads the header & footers again when the menu made or removed one. */
-  readonly rereaders: Set<() => void>;
 } = {
   current: null,
   listeners: new Set(),
   droppers: new Set(),
-  rereaders: new Set(),
 };
-
-/**
- * Run `reread` whenever a page's menu makes or takes back a header & footer,
- * so a list of them (the Pages panel's) shows the change.
- */
-export function useRereadOnSetsChanged(reread: () => void): void {
-  useEffect(() => {
-    pageChoice.rereaders.add(reread);
-    return () => {
-      pageChoice.rereaders.delete(reread);
-    };
-  }, [reread]);
-}
 
 /** Say the open page's unsaved choice, or null once it is saved. */
 export function setUnsavedPageChoice(next: UnsavedPageChoice | null): void {
@@ -171,18 +155,6 @@ export function useUnsavedPageChoice(): UnsavedPageChoice | null {
 export function dropPageChoiceOf(setId: string): void {
   askToEndRegionEditing(setId);
   for (const drop of pageChoice.droppers) drop(setId);
-}
-
-/**
- * The header & footer a stored choice counts for, as the counts route counts
- * it: the one it names, the site default for none, nothing for None.
- */
-export function countedSetOf(
-  choice: StoredLayoutChoice,
-  defaultLayout: string | null
-): string | null {
-  if (choice.noHeaderFooter) return null;
-  return layoutRelationId(choice.layout) ?? defaultLayout;
 }
 
 /** Whether two stored choices say the same. */

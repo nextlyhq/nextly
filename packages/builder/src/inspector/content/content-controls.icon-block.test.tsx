@@ -143,6 +143,11 @@ function written(editor: {
 
 const decorativeSwitch = () =>
   screen.queryByRole("switch", { name: "Decorative" });
+/** The words the Decorative switch is described by, as a screen reader hears them. */
+const decorativeHint = (): string => {
+  const id = decorativeSwitch()?.getAttribute("aria-describedby") ?? "";
+  return document.getElementById(id)?.textContent ?? "";
+};
 const nameField = () =>
   screen.queryByRole("textbox", { name: "Screen reader label" });
 
@@ -163,6 +168,20 @@ describe("the Icon's Content tab", () => {
     expect(nameField()).toBeNull();
     fireEvent.click(decorative!);
     expect(written(editor).decorative).toBe(false);
+  });
+
+  it("describes Decorative as it is: how to name the icon while on, how it is read while off", () => {
+    mount({ icon: "lucide:star", label: "", decorative: true });
+    expect(decorativeHint()).toBe(
+      "Hidden from screen readers. Turn off to name it for what it means."
+    );
+    cleanup();
+    clearBlocks();
+    mount({ icon: "lucide:star", label: "Rated", decorative: false });
+    // Already off, so it never asks to be turned off.
+    expect(decorativeHint()).toBe(
+      "Screen readers read out the label below, or the icon's name until you give one."
+    );
   });
 
   it("gives a named icon its name", () => {
@@ -227,6 +246,10 @@ describe("the Icon's Content tab", () => {
     mount({ icon: "lucide:star", label: "" }, { version: 1 });
     expect(decorativeSwitch()?.getAttribute("aria-checked")).toBe("true");
     expect(nameField()).toBeNull();
+    // Unset, the default decides: on, so it is described as on.
+    expect(decorativeHint()).toBe(
+      "Hidden from screen readers. Turn off to name it for what it means."
+    );
     cleanup();
     clearBlocks();
     mount({ icon: "lucide:star", label: "Rated" }, { version: 1 });

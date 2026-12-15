@@ -139,6 +139,9 @@ function usePage({
     form,
     restore,
     fields: formFields,
+    // The page hands the declared layout beside the form's flat list, so its
+    // gates read the unnamed rows and groups the flat list leaves out.
+    layout: asThePage ? fields : undefined,
     rows: asThePage ? flatRows : rows,
     units,
     readOnly,
@@ -213,6 +216,15 @@ describe("what a restore may put back on a translation page", () => {
   it("is never a field that is in neither the form nor the rows", () => {
     const { result } = page();
     expect(result.current.editor.canEdit("gone")).toBe(false);
+  });
+
+  it("offers the document's editor only where the declared layout leaves the field open", () => {
+    const { result } = page({ asThePage: true });
+    // The read-only row around `boxed` is in the declared layout, which the
+    // form's flat list leaves out: without it, the hand-off would offer a
+    // restore the document's editor refuses, a link to a dead end.
+    expect(result.current.history.canEditInDocument("boxed")).toBe(false);
+    expect(result.current.history.canEditInDocument("title")).toBe(true);
   });
 
   it("follows a field's condition as the form stands when it is asked", () => {
