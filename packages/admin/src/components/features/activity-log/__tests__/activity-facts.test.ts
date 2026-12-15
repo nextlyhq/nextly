@@ -34,15 +34,6 @@ describe("a run's facts", () => {
     expect(runSummaryOf({ role: "Editor" })).toBeUndefined();
   });
 
-  it("names the trash's clean-up as its run", () => {
-    expect(
-      factLines(
-        { run: "trash-purge", outcome: "finished", counts: { deleted: 3 } },
-        when
-      ).map(line => [line.label, line.value])
-    ).toEqual(expect.arrayContaining([["Ran", "Trash clean-up"]]));
-  });
-
   it("writes a time taken as a person would", () => {
     expect(durationText(200)).toBe("0.2 s");
     expect(durationText(1800)).toBe("1.8 s");

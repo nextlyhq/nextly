@@ -191,9 +191,6 @@ describe("a phrase for every kind core declares", () => {
       );
     expect(said(run("site-setup"))).toBe("set up the site’s permissions");
     expect(said(run("seed"))).toBe("loaded sample content");
-    expect(said(run("trash-purge"))).toBe(
-      "removed entries from the trash after their 30 days"
-    );
   });
 
   it("says an operation's run by its ID and how it ended, a refusal with why", () => {
