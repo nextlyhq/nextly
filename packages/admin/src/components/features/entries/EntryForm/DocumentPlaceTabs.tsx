@@ -355,6 +355,89 @@ function usePastVersionTabCounts(
   };
 }
 
+/**
+ * Where the read of the version on screen stands, and the language it was
+ * captured in. Still being read, its values are empty until it lands, which
+ * says nothing about what it held; failed, they are empty too, and a tab
+ * must not show them as what the version held.
+ */
+function useVersionRead(): {
+  loading: boolean;
+  failed: boolean;
+  locale: string | null;
+} {
+  const { viewing } = useDocumentHistory();
+  return {
+    loading:
+      viewing !== null &&
+      viewing.snapshot === undefined &&
+      viewing.error === null,
+    failed: viewing !== null && viewing.error !== null,
+    locale: viewing?.locale ?? null,
+  };
+}
+
+/**
+ * What each tab is handed besides what every place's tab is, checked
+ * against what a document's tab is promised: the live arm while the live
+ * document shows, the past-version arm while a version does, whose values
+ * the editor hands over as they land. One object while nothing in it
+ * changes, so a tab is not drawn again on every render of the editor around
+ * it.
+ */
+function useDocumentTabProps(
+  viewingPastVersion: boolean,
+  form: DocumentTabsForm,
+  documentLock: DocumentLockGates,
+  versionValues: Readonly<Record<string, unknown>> | undefined,
+  versionRead: { loading: boolean; failed: boolean }
+): Readonly<Record<string, unknown>> {
+  const { control } = form;
+  const { readOnly, actionsDisabled } = documentLock;
+  const { loading, failed } = versionRead;
+  return useMemo(
+    () =>
+      viewingPastVersion
+        ? ({
+            pastVersion: { values: versionValues ?? {}, loading, failed },
+            documentLock: { readOnly: true, actionsDisabled: true },
+          } satisfies Omit<PastVersionDocumentTab, keyof PlaceTabProps>)
+        : ({
+            control,
+            documentLock: { readOnly, actionsDisabled },
+          } satisfies Omit<LiveDocumentTab, keyof PlaceTabProps>),
+    [
+      viewingPastVersion,
+      control,
+      readOnly,
+      actionsDisabled,
+      versionValues,
+      loading,
+      failed,
+    ]
+  );
+}
+
+/**
+ * What the strip is told while a past version is on screen: each tab's
+ * count and the content's, decided by the page, and the frame the panels
+ * are drawn in, which reads the version, never the live form above them.
+ * While the live document shows, nothing of the kind, and no tab withheld.
+ */
+function pastVersionPlaceProps(
+  viewingPastVersion: boolean,
+  versionCounts: ReturnType<typeof usePastVersionTabCounts>,
+  pastVersionFrame: (panel: ReactNode) => ReactNode
+) {
+  return viewingPastVersion
+    ? {
+        counts: versionCounts.counts,
+        contentCount: versionCounts.contentCount,
+        panelFrame: pastVersionFrame,
+      }
+    : { withheld: false };
+}
+
 export function DocumentPlaceTabs({
   place,
   form,
@@ -409,8 +492,6 @@ export function DocumentPlaceTabs({
 }): ReactNode {
   const t = useT();
   const { openTab, openTabChange } = useDocumentTabAddress();
-  const { control } = form;
-  const { readOnly, actionsDisabled } = documentLock;
   const shownTabChange = useContentFieldsCatchUp(form);
   // The counts read the comparison the host resolved — the version's own
   // bar reads it too.
@@ -419,51 +500,19 @@ export function DocumentPlaceTabs({
     place,
     fieldNames
   );
-  // One object while nothing in it changes, so a tab is not drawn again on
-  // every render of the editor around it. Checked against what a document's
-  // tab is promised, besides what every place's tab is handed: the live arm
-  // while the live document shows, the past-version arm while a version
-  // does, whose values the editor hands over as they land.
-  // Whether the version on screen is still being read: its values are empty
-  // until it lands, which says nothing about what it held.
-  const { viewing } = useDocumentHistory();
-  const versionLoading =
-    viewing !== null &&
-    viewing.snapshot === undefined &&
-    viewing.error === null;
-  // Whether that read failed: its values are empty then too, and a tab must
-  // not show them as what the version held.
-  const versionFailed = viewing !== null && viewing.error !== null;
+  const versionRead = useVersionRead();
   const pastVersionFrame = usePastVersionFrame(
     versionValues,
-    viewing?.locale ?? null,
+    versionRead.locale,
     documentFields,
     localized
   );
-  const tabProps = useMemo(
-    () =>
-      viewingPastVersion
-        ? ({
-            pastVersion: {
-              values: versionValues ?? {},
-              loading: versionLoading,
-              failed: versionFailed,
-            },
-            documentLock: { readOnly: true, actionsDisabled: true },
-          } satisfies Omit<PastVersionDocumentTab, keyof PlaceTabProps>)
-        : ({
-            control,
-            documentLock: { readOnly, actionsDisabled },
-          } satisfies Omit<LiveDocumentTab, keyof PlaceTabProps>),
-    [
-      viewingPastVersion,
-      control,
-      readOnly,
-      actionsDisabled,
-      versionValues,
-      versionLoading,
-      versionFailed,
-    ]
+  const tabProps = useDocumentTabProps(
+    viewingPastVersion,
+    form,
+    documentLock,
+    versionValues,
+    versionRead
   );
   return (
     <PlaceTabs
@@ -476,14 +525,11 @@ export function DocumentPlaceTabs({
       // A past version's comparison bar is drawn from inside the content;
       // kept rendered, the content hides itself (`DocumentColumnContent`).
       contentStaysRendered={viewingPastVersion}
-      {...(viewingPastVersion
-        ? {
-            counts: versionCounts.counts,
-            contentCount: versionCounts.contentCount,
-            // The panels read the version, never the live form above them.
-            panelFrame: pastVersionFrame,
-          }
-        : { withheld: viewingPastVersion })}
+      {...pastVersionPlaceProps(
+        viewingPastVersion,
+        versionCounts,
+        pastVersionFrame
+      )}
       contentLabel={t("nextly.places.document.content")}
       className={`pt-6 @4xl/content:pt-8 ${DOCUMENT_COLUMN_INSET}`}
     >
