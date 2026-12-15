@@ -1968,6 +1968,13 @@ function refuseIfWentLive(live: {
   });
 }
 
+/** `data` without its `slug`: the write as its caller sent it, where the server made the address. */
+function withoutSlug(data: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(data).filter(([key]) => key !== "slug")
+  );
+}
+
 /**
  * Refuse a save that made an entry's address from its title because the entry
  * had none when the save read it ({@link addressSourceOnSave}), where the row,
@@ -9885,7 +9892,7 @@ export class CollectionMutationService extends BaseService {
    * save names an address itself, or the entry already has one, nothing
    * changes: a stored address is never re-derived, so one a person typed, and
    * every one an entry has had while live, stays ({@link addressSourceOnSave}).
-   * Mutates `data`.
+   * Mutates `data`, and answers whether it gave it an address.
    */
   private async addressFromTitleOnSave(args: {
     data: Record<string, unknown>;
@@ -9893,7 +9900,14 @@ export class CollectionMutationService extends BaseService {
     collection: unknown;
     collectionName: string;
     isSlugTaken: (slug: string) => Promise<boolean>;
-  }): Promise<void> {
+    /**
+     * Where the save's own validation has already run (the pass after the
+     * hooks), how to judge the address made here by the field's rules
+     * (pattern, length, its own `validate`) before it is stored, as a value
+     * the save sent would have been.
+     */
+    judge?: Omit<EntryValidationArgs, "data">;
+  }): Promise<boolean> {
     const source = addressSourceOnSave({
       keepsStatus: this.keepsStatus(
         typeof args.collection === "object" ? args.collection : null
@@ -9902,12 +9916,17 @@ export class CollectionMutationService extends BaseService {
       sent: args.data,
       publishing: args.data.status === "published",
     });
-    if (source === undefined) return;
-    args.data.slug = await this.deriveSlug(
+    if (source === undefined) return false;
+    const slug = await this.deriveSlug(
       source,
       args.isSlugTaken,
       args.collectionName
     );
+    if (args.judge !== undefined) {
+      await this.assertEntryValid({ ...args.judge, data: { slug } });
+    }
+    args.data.slug = slug;
+    return true;
   }
 
   /**
@@ -19887,6 +19906,15 @@ export class CollectionMutationService extends BaseService {
           collection,
           collectionName: params.collectionName,
           isSlugTaken,
+          judge: {
+            fields,
+            collectionName: params.collectionName,
+            mode: "update",
+            user: params.user,
+            reader: params,
+            id: params.entryId,
+            draft: true,
+          },
         });
       }
 
@@ -27808,13 +27836,17 @@ export class CollectionMutationService extends BaseService {
         (await tx.selectOne<Record<string, unknown>>(tableName, {
           where: this.whereEq("slug", slug),
         })) != null;
-      await this.addressFromTitleOnSave({
-        data: finalData,
-        stored: existingEntry,
-        collection,
-        collectionName: params.collectionName,
-        isSlugTaken,
-      });
+      // A write its gate judged as a publish or an unpublish stays one: its
+      // publish is given the address after the edit check below.
+      if (rowAllowed === undefined) {
+        await this.addressFromTitleOnSave({
+          data: finalData,
+          stored: existingEntry,
+          collection,
+          collectionName: params.collectionName,
+          isSlugTaken,
+        });
+      }
       const { storedPaths, storedValues } = await this.keepDeniedFieldsAtStored(
         {
           data: finalData,
@@ -27918,25 +27950,6 @@ export class CollectionMutationService extends BaseService {
         }
       }
 
-      // A title the hooks gave an entry with no address makes its address
-      // too, and a save that publishes such an entry gives it one: nothing
-      // goes live without an address. Only where no field rule could deny
-      // this writer the address (`mayMakeAddressAfterHooks`).
-      if (
-        this.mayMakeAddressAfterHooks(
-          params.collectionName,
-          params.overrideAccess
-        )
-      ) {
-        await this.addressFromTitleOnSave({
-          data: finalData,
-          stored: existingEntry,
-          collection,
-          collectionName: params.collectionName,
-          isSlugTaken,
-        });
-      }
-
       // A collection storing slug paths has its slug held to them here too,
       // after every hook that may set it: a transactional update must not
       // store an address (`../admin`) its plain update would refuse. Other
@@ -27982,6 +27995,39 @@ export class CollectionMutationService extends BaseService {
         carryStoredPasswords(finalData, storedContainers, fields, reach)
       );
 
+      // A title the hooks gave an entry with no address makes its address
+      // too, and a save that publishes such an entry gives it one: nothing
+      // goes live without an address. Judged by the address field's rules,
+      // made only where no field rule could deny this writer the address
+      // (`mayMakeAddressAfterHooks`), and left out of the edit check below,
+      // so a write judged as a publish stays one.
+      let madeAddress = false;
+      if (
+        (rowAllowed === undefined || finalData.status === "published") &&
+        this.mayMakeAddressAfterHooks(
+          params.collectionName,
+          params.overrideAccess
+        )
+      ) {
+        madeAddress = await this.addressFromTitleOnSave({
+          data: finalData,
+          stored: existingEntry,
+          collection,
+          collectionName: params.collectionName,
+          isSlugTaken,
+          judge: {
+            fields,
+            collectionName: params.collectionName,
+            mode: "update",
+            user: params.user,
+            reader: params,
+            id: entryId,
+            tx,
+            draft: true,
+          },
+        });
+      }
+
       // Strip an explicit `status: undefined` AFTER every mutating hook has run.
       // A field-level beforeValidate/beforeChange hook can (re)introduce an own
       // `status: undefined`, which names no status change but would otherwise be
@@ -28006,7 +28052,10 @@ export class CollectionMutationService extends BaseService {
       // transaction's connection, which the row lock already holds.
       if (
         rowAllowed !== undefined &&
-        !isStatusOnlyWrite(finalData, "collection")
+        !isStatusOnlyWrite(
+          madeAddress ? withoutSlug(finalData) : finalData,
+          "collection"
+        )
       ) {
         // Its rule's filter limits the edit as an edit's own: matched against
         // the locked row now, and again after the write.

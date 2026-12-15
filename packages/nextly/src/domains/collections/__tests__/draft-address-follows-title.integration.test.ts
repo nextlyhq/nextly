@@ -13,7 +13,11 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { superAdminUser } from "../../../__tests__/fixtures/permission-holders";
+import {
+  grantTo,
+  superAdminUser,
+  userWhoMay,
+} from "../../../__tests__/fixtures/permission-holders";
 import { defineCollection, text } from "../../../config";
 import type { CollectionEntryService } from "../../../services/collections/collection-entry-service";
 import type { CollectionsHandler } from "../../../services/collections-handler";
@@ -119,6 +123,29 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
           }),
           text({ name: "body" }),
         ],
+      }),
+      // Drafts, with an address field that holds addresses to a pattern, and
+      // a hook that titles an untitled entry.
+      defineCollection({
+        slug: "patterned",
+        status: true,
+        fields: [
+          text({
+            name: "slug",
+            required: true,
+            unique: true,
+            validation: { pattern: "^post-" },
+          }),
+          text({ name: "body" }),
+        ],
+        hooks: {
+          beforeChange: [
+            ({ data }: { data?: Record<string, unknown> }) =>
+              data?.body === "name me" && !data.title
+                ? { ...data, title: "Spring launch" }
+                : data,
+          ],
+        },
       }),
       // Drafts, with a title the collection makes optional.
       defineCollection({
@@ -339,6 +366,44 @@ describe.each(getConfiguredTestDialects())(
         status: "published",
         slug: expect.stringMatching(GENERATED_SLUG),
       });
+    });
+
+    it("keeps a publish a publish, in a caller's transaction, when it gives the address", async () => {
+      // A caller who may publish and not update publishes an untitled entry
+      // whose title is optional: the address the server makes is not an edit.
+      const t = await boot(dialect);
+      await userWhoMay(t, "publisher", "read", ["optionals"]);
+      await grantTo(t, "publisher", "publish", ["optionals"]);
+      const id = await createdId(t, "optionals", {});
+      const entries = (
+        t.getService("collectionsHandler") as CollectionsHandler
+      ).getEntryService() as CollectionEntryService;
+      const published = await t.adapter.transaction(tx =>
+        entries.updateEntryInTransaction(
+          tx,
+          {
+            collectionName: "optionals",
+            entryId: id,
+            user: { id: "publisher" },
+            overrideAccess: false,
+          },
+          { status: "published", _overwrite: true }
+        )
+      );
+      expect(published.success, JSON.stringify(published)).toBe(true);
+      expect((await storedRow(t, "dc_optionals", id)).slug).toMatch(
+        GENERATED_SLUG
+      );
+    });
+
+    it("judges an address made from a hook's title by the address field's rules", async () => {
+      const t = await boot(dialect);
+      const id = await createdId(t, "patterned", { title: "", body: "x" });
+      expect((await storedRow(t, "dc_patterned", id)).slug).toBeNull();
+      await expect(
+        save(t, "patterned", id, { body: "name me" })
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+      expect((await storedRow(t, "dc_patterned", id)).slug).toBeNull();
     });
 
     it("keeps an address a person typed, even one shaped like a generated one", async () => {
