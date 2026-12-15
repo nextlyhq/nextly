@@ -346,16 +346,17 @@ describe("a Button's Size and Full width", () => {
     expect(tip.textContent).toContain("padding-inline-end: 30px");
   });
 
-  it("draws its choices in a row that moves them under the label when they don't fit", () => {
+  it("draws its choices under its label, a row labelled above at every width", () => {
     // Custom makes four choices, too wide beside the label in a narrow
-    // panel; the row's rule moves them under it rather than cutting the
-    // label to a few letters (styles/panel-room-styles.test.ts).
+    // panel; the row is labelled above whatever the width, so it never
+    // changes type as the panel narrows (styles/panel-room-styles.test.ts).
     mount("core/button", { base: { [BASE_BREAKPOINT]: { fontSize: "2rem" } } });
     open("Size");
     const row = screen
       .getByRole("radio", { name: "Custom" })
-      .closest(".nx-inspector__field");
+      .closest<HTMLElement>(".nx-inspector__field");
     expect(row?.classList.contains("nx-inspector__field--choices")).toBe(true);
+    expect(row?.dataset.row).toBe("above");
   });
 
   it("draws no Custom choice while a size is chosen", () => {
@@ -440,9 +441,11 @@ describe("a Button's Size and Full width", () => {
       screen.getByRole("radio", { name: "Small" }).getAttribute("aria-checked")
     ).toBe("true");
     open("Spacing");
+    // Named by the variable's name, never its identity or its CSS.
     expect(
-      screen.getAllByText("button.padding-y × 0.75").length
+      screen.getAllByText("Button padding (top and bottom) × 0.75").length
     ).toBeGreaterThan(0);
+    expect(screen.queryByText(/button\.padding-y/)).toBeNull();
   });
 });
 

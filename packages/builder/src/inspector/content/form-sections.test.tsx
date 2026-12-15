@@ -384,17 +384,21 @@ describe("a Form's After sending", () => {
     unfold("After sending");
     // Named for what it chooses, not the section's own title again.
     expect(
-      screen.queryByRole("radiogroup", { name: "After sending" })
+      screen.queryByRole("combobox", { name: "After sending" })
     ).toBeNull();
-    const choice = screen.getByRole("radiogroup", { name: "Then" });
+    // A menu beside its label, as with a picked form's three choices: the
+    // two choices' words do not both fit beside the label at the panel's
+    // default width, where buttons wrapped and cut "Show a message".
+    expect(screen.queryByRole("radiogroup", { name: "Then" })).toBeNull();
+    const trigger = screen.getByRole("combobox", { name: "Then" });
+    expect(trigger.textContent).toContain("Show a message");
+    fireEvent.click(trigger);
     expect(
-      within(choice)
-        .getAllByRole("radio")
-        .map(radio => [radio.textContent, radio.getAttribute("aria-checked")])
-    ).toEqual([
-      ["Show a message", "true"],
-      ["Go to a page", "false"],
-    ]);
+      screen.getAllByRole("option").map(option => option.textContent)
+    ).toEqual(["Show a message", "Go to a page"]);
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: "Escape",
+    });
     // Its own row, with what an empty one says.
     expect(screen.getByLabelText("Message")).toBeDefined();
     expect(
@@ -405,7 +409,8 @@ describe("a Form's After sending", () => {
   it("goes to a page through the shared link setting", () => {
     const editor = mount();
     unfold("After sending");
-    fireEvent.click(screen.getByRole("radio", { name: "Go to a page" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Then" }));
+    fireEvent.click(screen.getByRole("option", { name: "Go to a page" }));
     expect(written(editor).afterSending).toBe("page");
     cleanup();
     mount({ ...(form.defaultProps as object), afterSending: "page" });

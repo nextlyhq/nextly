@@ -33,6 +33,7 @@ import {
   spacingInForce,
 } from "../../glossary/editor-words";
 import {
+  siteVariables,
   spacingFieldLeaf,
   variableLabel,
   variablesFor,
@@ -126,10 +127,21 @@ function lengthWords(text: string): string {
   return match === null ? text.trim() : `${match[1]} ${match[2]}`;
 }
 
+/**
+ * CSS a row cannot say as written: a function (`var()`, `calc()`,
+ * `clamp()`). A number ("24px") or a keyword ("auto") reads as it is.
+ */
+const A_FUNCTION = /\(/;
+
 /** What a row reads its values against: the site's variables, and its steps. */
 interface RowReading {
   /** The spacing variables a value may read, to name it by. */
   readonly offered: readonly SiteVariable[];
+  /**
+   * Every variable the site declares: a value may read one no list offers
+   * (a Button's padding reads the button's own), still named by its name.
+   */
+  readonly known: readonly SiteVariable[];
   /** The axis a Section's steps are read on, for a Section's padding. */
   readonly sectionAxis: SectionAxis | undefined;
   /** The prefix the compile wrote variables under. */
@@ -194,7 +206,9 @@ function variableNamed(
 /** How a value is named in a row, from what the row reads against. */
 function nameOf(value: StyleValue | undefined, reading: RowReading): Named {
   if (value === undefined) return NONE_NAMED;
-  const variable = variableOfValue(value, reading.offered, reading.tokenPrefix);
+  const variable =
+    variableOfValue(value, reading.offered, reading.tokenPrefix) ??
+    variableOfValue(value, reading.known, reading.tokenPrefix);
   if (isTokenRef(value)) {
     const named = variableNamed(value.$token, variable, reading);
     // A multiple of a variable is no step of the list.
@@ -213,7 +227,11 @@ function nameOf(value: StyleValue | undefined, reading: RowReading): Named {
   const text = storedText(value);
   if (ZERO.test(text) && /\d/.test(text)) return NONE_NAMED;
   return {
-    name: lengthWords(text),
+    // CSS no step or variable names (a calc, a variable the site does not
+    // declare) is said in words, never shown as code.
+    name: A_FUNCTION.test(text)
+      ? SPACING_ROW_WORDS.cssValue
+      : lengthWords(text),
     key: CUSTOM,
     custom: true,
     variable: undefined,
@@ -526,6 +544,7 @@ function useGroupReading(
     first === undefined
       ? []
       : variablesFor(spacingFieldLeaf(first.leaf), tokens, mode);
+  const known = siteVariables(tokens, mode);
   const section = readsSectionSteps(property, node);
   const preset = releasablePreset(section, node, target, state, breakpoint);
   const ownAt = (control: StyleControl) =>
@@ -576,6 +595,7 @@ function useGroupReading(
     },
     readingOf: row => ({
       offered,
+      known,
       tokenPrefix,
       sectionAxis:
         section && row.controls[0] !== undefined
