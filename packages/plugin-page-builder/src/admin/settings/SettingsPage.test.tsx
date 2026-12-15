@@ -2,7 +2,8 @@
 /**
  * The admin's Settings page asks before an in-app move away drops a tab's
  * unsaved change: it wraps the tabs in the admin's own leave guard, dirty
- * while any tab says it holds a draft.
+ * while any tab says it holds a draft. The Fonts page is the same page, open
+ * on Fonts.
  */
 import { act, cleanup, render } from "@testing-library/react";
 import type { JSX, ReactNode } from "react";
@@ -43,14 +44,22 @@ vi.mock("../editor/design/site-style-breakpoints", () => ({
 vi.mock("../page-breadcrumb", () => ({ PageBuilderBreadcrumb: () => null }));
 
 let guard: SettingsGuard | undefined;
+// The tab each render asks the tabs to open on; which tabs a person sees, and
+// the one shown when the asked one isn't, is `settings-tabs.test`'s.
+const opensOn: (string | undefined)[] = [];
 vi.mock("../editor/site-settings/settings-site", () => ({
-  SiteSettingsTabs: (props: { guard: SettingsGuard }): null => {
+  SiteSettingsTabs: (props: {
+    guard: SettingsGuard;
+    initialTab?: string;
+  }): null => {
     guard = props.guard;
+    opensOn.push(props.initialTab);
     return null;
   },
 }));
 
 const { PageBuilderSettingsPage } = await import("./SettingsPage");
+const { FontsPage } = await import("../fonts/FontsPage");
 
 afterEach(cleanup);
 
@@ -81,5 +90,15 @@ describe("the admin's Settings page", () => {
     expect(dirty.at(-1)).toBe(true);
     act(() => guard?.setSavingGeneral(false));
     expect(dirty.at(-1)).toBe(false);
+  });
+
+  it("asks no tab of its own from its menu item, so the tabs open on General", () => {
+    render(<PageBuilderSettingsPage />);
+    expect(opensOn.at(-1)).toBeUndefined();
+  });
+
+  it("opens on Fonts from the Fonts menu item and a /fonts link", () => {
+    render(<FontsPage />);
+    expect(opensOn.at(-1)).toBe("fonts");
   });
 });

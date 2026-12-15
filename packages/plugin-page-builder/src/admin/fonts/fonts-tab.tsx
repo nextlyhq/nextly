@@ -30,15 +30,11 @@ import { useSiteStyle } from "../site-style-client";
 /**
  * The site's fonts, read from the site's stored style over its code's.
  *
- * @param props.labelledBy - The heading that names the screen, where the page
- *   around it draws one; absent, the screen draws its own "Fonts" title
+ * The screen draws its own "Fonts" title, the tab's.
+ *
  * @returns The tab's content
  */
-export function SiteFontsTab({
-  labelledBy,
-}: {
-  labelledBy?: string;
-}): JSX.Element {
+export function SiteFontsTab(): JSX.Element {
   const config = usePluginClientConfig(PLUGIN_SOURCE);
   // The host's code-stated tier, under the stored one, as the editor reads
   // it: the faces the site's code supplies are listed and cannot be removed.
@@ -60,7 +56,6 @@ export function SiteFontsTab({
         {...(classes === undefined ? {} : { classes })}
       >
         <SiteFontsScreen
-          {...(labelledBy === undefined ? {} : { labelledBy })}
           faces={offerableFaces(read.siteStyle, read.pending, read.error)}
           codeFaces={configSiteStyle.fonts}
           tokens={renderedTokens(read.siteStyle, read.pending, read.error)}

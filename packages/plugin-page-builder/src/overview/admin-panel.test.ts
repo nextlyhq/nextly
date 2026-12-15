@@ -116,7 +116,7 @@ describe("the Page Builder's panel", () => {
     ]);
   });
 
-  it("opens Settings, the plugin's settings page, for those who may manage the site", () => {
+  it("lists Settings for those who may manage the site, and opens its page to whoever its tabs are for", () => {
     const plugin = pageBuilder();
     const menu = plugin.contributes?.admin?.menu ?? [];
     const pages = plugin.contributes?.admin?.pages ?? [];
@@ -125,10 +125,13 @@ describe("the Page Builder's panel", () => {
       to: `${PAGES_PREFIX}/settings`,
       requiredPermission: "manage-page-builder-site",
     });
-    expect(pages.find(page => page.path === "/settings")).toMatchObject({
+    const page = pages.find(candidate => candidate.path === "/settings");
+    expect(page).toMatchObject({
       component: "@nextlyhq/plugin-page-builder/admin#PageBuilderSettingsPage",
-      requiredPermission: "manage-page-builder-site",
     });
+    // No permission of the page's own: one slug would shut out the people
+    // its other tab is for, so the page shows each tab by its own.
+    expect(page).not.toHaveProperty("requiredPermission");
     // Where the plugins screen's "Settings" goes.
     expect(plugin.admin).toMatchObject({
       settingsPage: `${PAGES_PREFIX}/settings`,

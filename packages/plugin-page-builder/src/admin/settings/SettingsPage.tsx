@@ -6,8 +6,12 @@
  * gear opens in a dialog, so an admin who never opens the builder finds them
  * and the two cannot disagree.
  *
- * Registered for those who may change the site's settings
- * (`manage-page-builder-site`), the permission every write on it asks.
+ * Registered with no permission of its own, since a page asks one permission
+ * and its tabs answer to two: General, Screen sizes and Code show to those
+ * who may manage the site (`manage-page-builder-site`), Fonts to those who
+ * may change its design (`update-site-style`), and someone holding neither
+ * is told so in place of the tabs. Every write on it asks its own permission
+ * at the server, whoever opened the page.
  *
  * @module admin/settings/SettingsPage
  */
@@ -33,7 +37,11 @@ import {
 } from "../editor/site-settings/settings-site";
 import { PageBuilderBreadcrumb } from "../page-breadcrumb";
 
-import { SETTINGS_INTRO, SETTINGS_TITLE } from "./settings-words";
+import {
+  SETTINGS_INTRO,
+  SETTINGS_TITLE,
+  type SettingsTab,
+} from "./settings-words";
 
 /**
  * Which tabs hold a draft or are saving, as the tabs tell it: the page's
@@ -64,8 +72,18 @@ function useUnsavedTabs(): {
   return { unsaved, saving, guard };
 }
 
-/** Page Builder → Settings. */
-export function PageBuilderSettingsPage(): JSX.Element {
+/**
+ * Page Builder → Settings.
+ *
+ * @param props.initialTab - The tab it opens on, where this person sees it:
+ *   Fonts from the Fonts menu item; General otherwise
+ * @returns The page
+ */
+export function PageBuilderSettingsPage({
+  initialTab,
+}: {
+  initialTab?: SettingsTab;
+} = {}): JSX.Element {
   const config = usePluginClientConfig(PLUGIN_SOURCE);
   // The host's code-stated style, which a stored set of breakpoints sits
   // over and which an emptied set would bring back.
@@ -109,6 +127,7 @@ export function PageBuilderSettingsPage(): JSX.Element {
               refresh: site.refetch,
             }}
             guard={guard}
+            {...(initialTab === undefined ? {} : { initialTab })}
             // A page has nothing to close; a step's "Close" leaves it as it is.
             onClose={() => {}}
           />
