@@ -30,6 +30,7 @@ import {
   registerDeclaredBlocks,
   runningBlocks,
 } from "./blocks/registration-service";
+import { clientRoles } from "./client-roles";
 import { collectionReach } from "./collection-reach";
 import { ensureCompositionGraphRow } from "./composition-graph-lock";
 import {
@@ -48,6 +49,7 @@ import {
 } from "./default-layout/site-parts-route";
 import { embedThumbnailRoute } from "./embed-thumbnail/route";
 import { blocksFieldType } from "./fields/blocksField";
+import { ROLE_RIGHT_DECLARATIONS } from "./fields/role-rights";
 import { editorFormsRoutes } from "./forms/editor-forms-route";
 import { placementReadsOf } from "./forms/placement-reads";
 import {
@@ -103,6 +105,7 @@ import {
 } from "./plugin-definition/layouts";
 import {
   componentStoreOf,
+  hostStoreOf,
   refreshCodeTier,
   refuseStoreSharingAPluginSlug,
   type PageBuilderOptions,
@@ -698,13 +701,20 @@ export const pageBuilder = (
         // templates. Asked by the address field's rules and the template
         // action.
         MANAGE_TEMPLATE_ROUTING_DECLARATION,
+        // What a role may change in the page editor, one switch per kind of
+        // change, each judged on the server inside every page write
+        // (`fields/role-rights`).
+        ...ROLE_RIGHT_DECLARATIONS,
       ],
+      // Two ready-made client roles, Content editor and Page builder, each an
+      // Editor narrowed by those switches, kept in step with the site's
+      // Editor. Defined, never given to anyone.
+      roles: clientRoles(hostStoreOf(componentStoreOf(opts))),
 
-      // No `publish` permission. One was declared here and nothing ever read
-      // it: publishing a page is a status change on the entry, which
-      // `update-pages` already covers, and no code path asked whether the user
-      // could publish. Granting it did nothing and withholding it prevented
-      // nothing. Declare it again alongside the check that reads it.
+      // No `publish` permission of its own: publishing a page is each
+      // collection's own Can publish level (`publish-<collection>`), which
+      // core asks on every path a status moves to published, so a second one
+      // here would be a switch that can be on while nothing happens.
       // The "Bindings to fix" card, for those who edit pages, hidden while
       // they may see no broken binding.
       dashboard: {

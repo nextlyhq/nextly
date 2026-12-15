@@ -161,9 +161,10 @@ function libraryItem(
  * collection, so its count is that collection's too.
  *
  * Each library's item is gated on reading its collection, through its
- * `collection`; "Bindings to fix" asks what its page asks. Its badge is the
+ * `collection`; "Missing fields" asks what its page asks. Its badge is the
  * report's Needs your attention line, so the panel, the dashboard and the
- * page give one number, and none at all while nothing needs fixing.
+ * page give one number; while that number is 0 the item is left out of the
+ * panel, and the page stays at its address.
  */
 export const PAGE_BUILDER_MENU: PluginMenuItem[] = [
   libraryItem("Components", COMPONENTS_SLUG, "Component"),
@@ -186,14 +187,15 @@ export const PAGE_BUILDER_MENU: PluginMenuItem[] = [
     group: SITE_GROUP,
   },
   {
-    label: "Connected fields to fix",
+    label: "Missing fields",
     to: BINDINGS_TO_FIX_PAGE_HREF,
-    // Neutral: the entry is there whether or not anything needs fixing; the
-    // badge says how many when something does.
     icon: "Unlink",
     requiredPermission: EDIT_PAGES_PERMISSION,
     group: CHECKS_GROUP,
+    // The badge says how many fields are missing; with none, the item is
+    // left out of the panel (shown while the number is read, or can't be).
     badge: { attention: BINDINGS_TO_FIX_ATTENTION_ID },
+    hidesAtZero: true,
   },
   // Settings, open on Fonts. An item asks one permission and Settings is
   // for two, so this is the way in for someone who may change the design but

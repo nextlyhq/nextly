@@ -7,6 +7,7 @@ import {
   fieldBuilderAddress,
   openBuilderAfterSave,
   openAtFromSearch,
+  pickAddress,
   sectionAddress,
   sectionFromSearch,
 } from "./builder-address";
@@ -236,6 +237,56 @@ describe("openAtFromSearch", () => {
   it("opens at neither when the address names neither, or names them empty", () => {
     expect(openAtFromSearch("")).toEqual({});
     expect(openAtFromSearch("?section=&block=")).toEqual({});
+  });
+
+  it("asks for a setting's field picker beside the block it belongs to", () => {
+    expect(openAtFromSearch("?block=nested&pick=text")).toEqual({
+      blockId: "nested",
+      pick: "text",
+    });
+  });
+
+  it("asks for the first setting where an address names several", () => {
+    expect(openAtFromSearch("?block=nested&pick=text&pick=level")).toEqual({
+      blockId: "nested",
+      pick: "text",
+    });
+  });
+
+  it("asks for no field picker without a block, or for an empty setting", () => {
+    expect(openAtFromSearch("?pick=text")).toEqual({});
+    expect(openAtFromSearch("?section=plans&block=nested&pick=text")).toEqual({
+      sectionId: "plans",
+    });
+    expect(openAtFromSearch("?block=nested&pick=")).toEqual({
+      blockId: "nested",
+    });
+  });
+});
+
+describe("pickAddress", () => {
+  it("adds the setting to a block's address, keeping what it names", () => {
+    const href = pickAddress(
+      "/admin/builder/pages/1?block=n1&field=body",
+      "text"
+    );
+    expect(href.split("?")[0]).toBe("/admin/builder/pages/1");
+    const params = new URLSearchParams(href.split("?")[1]);
+    expect(params.get("block")).toBe("n1");
+    expect(params.get("field")).toBe("body");
+    expect(params.get("pick")).toBe("text");
+    // Read back as the builder reads it.
+    expect(openAtFromSearch(`?${href.split("?")[1] ?? ""}`)).toEqual({
+      blockId: "n1",
+      pick: "text",
+    });
+  });
+
+  it("names the setting once, however often it is asked for", () => {
+    const once = pickAddress("/b?block=n1&pick=old", "text");
+    expect(new URLSearchParams(once.split("?")[1]).getAll("pick")).toEqual([
+      "text",
+    ]);
   });
 });
 

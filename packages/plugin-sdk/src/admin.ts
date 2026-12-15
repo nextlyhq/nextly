@@ -321,15 +321,25 @@ export { useLeaveWithoutWarning } from "@nextlyhq/admin/kit/document";
  *   contain. Storing actions wait for it and are refused, naming it, while its
  *   latest attempt has failed.
  *
+ * - `useDocumentMenuActions()` (@experimental) is the header's ⋯ rows for a
+ *   view that draws `<DocumentSaveAndPublish />`: `{ document, danger }`, in
+ *   the header's order with each row's reason, less what the pair's Publish
+ *   arrow holds (Unpublish). The same rows `useDocumentActions().actions`
+ *   lists, read before that list flattens the arrow's rows into `menu`; run
+ *   one with `run(id)`. Null outside a document editor. Intended to be
+ *   stable once the page editor that first uses it settles.
+ *
  * Running an action never bypasses the editor: a colleague's claim, a past
  * version on screen, a save in flight and the questions Unpublish and Discard
  * draft ask all apply exactly as they do to the header's controls.
  */
 export {
   useDocumentActions,
+  useDocumentMenuActions,
   useBeforeDocumentAction,
   useTrackedWrite,
   type DocumentActions,
+  type DocumentMenuActions,
   type DocumentAction,
   type ActionPlacement,
   type ActionGroup,
@@ -417,6 +427,43 @@ export {
   DocumentSaveAndPublish,
   useDocumentLifeStage,
   type DocumentLifeStage,
+} from "@nextlyhq/admin/kit/document";
+
+/**
+ * What would hold the document's publishing back now (@experimental), for a
+ * view that covers the form and says so before Publish is pressed.
+ *
+ * - `useDocumentPublishHolds()`: each field the rules the editor's Publish
+ *   judges by would refuse now (`path`, `label`, `message`), with `show()`,
+ *   which shows the field where the editor around the view can (the form's
+ *   own body in a view's Details) and answers whether it could. Judged by the
+ *   editor's own publish rules, never a copy of them. Null where it is not
+ *   known: outside a document's form, or an editor that records no publish
+ *   rules. What only the server can judge is said when Publish asks it.
+ *
+ * Intended to be stable once the page editor that first uses it settles.
+ */
+export {
+  useDocumentPublishHolds,
+  type DocumentPublishHold,
+} from "@nextlyhq/admin/kit/document";
+
+/**
+ * The document's share popover (@experimental), for a view that offers
+ * "Share preview link…" in a control of its own.
+ *
+ * - `useCanSharePreview()`: whether the editor offers to share a preview link
+ *   for this document, on the same terms as its own "Share preview link…".
+ * - `<DocumentSharePreview open onOpenChange>{anchor}</DocumentSharePreview>`:
+ *   the editor's share popover for this document, hanging from `anchor`;
+ *   `anchor` alone where nothing may be shared.
+ *
+ * Intended to be stable once the page editor that first uses it settles.
+ */
+export {
+  DocumentSharePreview,
+  useCanSharePreview,
+  type DocumentSharePreviewProps,
 } from "@nextlyhq/admin/kit/document";
 
 /**

@@ -1202,7 +1202,7 @@ function setsSpace(
   );
 }
 
-/** The flex column a Stack in block flow becomes to space its blocks. */
+/** The flex column a Stack that spaces nothing in flow becomes for its gap. */
 function columnSteps(
   state: StyleState,
   breakpoint: string
@@ -1220,10 +1220,10 @@ function columnSteps(
 }
 
 /**
- * The editor a Stack in block flow writes its space through: a space set
- * there also writes the flex column, in the same op, so it applies and one
- * undo takes both back. A style op holds the node's whole styles, so the
- * last one for the node is extended.
+ * The editor such a Stack writes its space through: a space set there also
+ * writes the flex column, in the same op, so it applies and one undo takes
+ * both back. A style op holds the node's whole styles, so the last one for
+ * the node is extended.
  */
 function columnOnSpace(
   editor: EditorState,
@@ -1264,7 +1264,7 @@ function columnOnSpace(
   };
 }
 
-/** The shared style a Stack in block flow writes its space through, likewise. */
+/** The shared style such a Stack writes its space through, likewise. */
 function sharedColumnOnSpace(
   target: Extract<StyleTarget, { kind: "shared" }>,
   state: StyleState,
@@ -1294,16 +1294,30 @@ function sharedColumnOnSpace(
 }
 
 /**
- * The editor and target the gap writes through: in a Stack in block
- * flow, ones that also write its flex column; elsewhere the panel's own.
+ * Whether a block type spaces its blocks in block flow: it declares a
+ * default gap (`childGap`), which the page writes as the top margin of each
+ * block after the first, and which a gap set on the block replaces there.
+ * The same definition the page's stylesheet is compiled from.
+ */
+function spacesFlow(blockType: string | undefined): boolean {
+  return blockType !== undefined && getBlock(blockType)?.childGap !== undefined;
+}
+
+/**
+ * The editor and target the gap writes through: the panel's own, so a gap
+ * leaves the layout as it is. Only a Stack in block flow of a type that
+ * spaces nothing in flow (one laid out as a grid by default, such as the
+ * Accordion and the Form) still writes its flex column beside the gap, since
+ * a gap there would otherwise reach no block.
  */
 function spaceWriters(
   surroundings: StyleFieldSurroundings,
   reading: ArrangeReading,
-  target: StyleTarget
+  target: StyleTarget,
+  blockType: string | undefined
 ): { editor: EditorState; written: StyleTarget } {
   const { arrange } = reading;
-  if (arrange.mode !== "stack" || arrange.flex) {
+  if (arrange.mode !== "stack" || arrange.flex || spacesFlow(blockType)) {
     return { editor: surroundings.editor, written: target };
   }
   const { state, breakpoint, nodeId, policy } = surroundings;
@@ -1388,7 +1402,6 @@ function GapFields({
   // Rows and columns set apart stay drawn wherever they apply, a Row's
   // included; only a Grid offers to set them apart.
   const apart = setApart || (apartOffered && apartAsked);
-  const { editor, written } = spaceWriters(surroundings, reading, target);
   const drawn = properties.filter(property =>
     apart ? property.property !== "gap" : property.property === "gap"
   );
@@ -1396,6 +1409,12 @@ function GapFields({
     surroundings.editor.document.nodes,
     surroundings.nodeId
   )?.type;
+  const { editor, written } = spaceWriters(
+    surroundings,
+    reading,
+    target,
+    blockType
+  );
   // One reading for as long as what it reads is the same, so the fields
   // drawn with it keep theirs.
   const spaced = Object.keys(space).length > 0;
@@ -1419,14 +1438,13 @@ function GapFields({
             provenanceOf={provenanceOf}
           />
         ))}
-        {/* Only where the gap shown is the container's default, which is the
-            one blocks in plain block flow are spaced by: a gap set on a
-            container whose blocks are not laid out flex or grid reaches none
-            of them, whatever their margins. And only a block's: a shared
-            style has no blocks inside it. */}
+        {/* The gap in force, the container's own or its default, is the top
+            margin of each block after the first in block flow, which a
+            block's own margin overrides. Only a block's: a shared style has
+            no blocks inside it. */}
         <GapOverridesLine
           surroundings={surroundings}
-          asked={target.kind === "block" && !spaced}
+          asked={target.kind === "block"}
         />
         {apartOffered && !apart ? (
           <button

@@ -1,0 +1,24 @@
+---
+title: AI_CALLER_NOT_RECHECKABLE
+description: "The AI package was handed a run with no way to ask again, during the run, whether its caller may still use it, which a Nextly older than the package doesn't give, so nothing was read or sent to a model."
+---
+
+## Cause
+
+The AI package was handed a run with no way to ask again, during the run, whether its caller may still use it, which a Nextly older than the package doesn't give, so nothing was read or sent to a model.
+
+Each run of an AI task comes from Nextly with a way to ask again whether whoever it runs for may still use it, and `@nextlyhq/plugin-ai` asks before each model call. A Nextly older than the package gives none, so the run is refused before anything is read or sent, rather than going on with a caller nobody can re-check.
+
+## Fix
+
+- Upgrade `nextly` and `@nextlyhq/plugin-ai` together, to the same version: they are released together.
+- Run the task again.
+
+## Example
+
+```text
+✗ The AI task "@acme/seo/meta-description" can't run: this version of Nextly can't confirm, during a run, that whoever it runs for may still use it. Upgrade Nextly and @nextlyhq/plugin-ai together. Nothing was read or sent to a model.
+  Why:  Before each model call the AI package asks Nextly again whether whoever the run is for still stands: their API key not revoked, expired or changed, their account active. A Nextly older than the package can't be asked, and a run doesn't go on with a caller nobody can re-check.
+  Next: Upgrade Nextly and @nextlyhq/plugin-ai together to the same version, then run the task again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-caller-not-recheckable  (AI_CALLER_NOT_RECHECKABLE)
+```

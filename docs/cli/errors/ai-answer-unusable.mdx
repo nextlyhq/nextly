@@ -1,0 +1,24 @@
+---
+title: AI_ANSWER_UNUSABLE
+description: "The AI provider's answer to an AI task couldn't be read: it wasn't in the shape the task asks for, or wasn't an answer at all, so the run was stopped and nothing was written."
+---
+
+## Cause
+
+The AI provider's answer to an AI task couldn't be read: it wasn't in the shape the task asks for, or wasn't an answer at all, so the run was stopped and nothing was written.
+
+Every answer is checked against the shape the task declares for its output before anything is done with it. An answer that isn't JSON, or isn't in that shape, is never used and nothing is written; the run is recorded as failed with what it cost. This is also what keeps content that tries to give the model other instructions from making a task do anything else: the site's content is sent only as data, the model is offered no tools, and an answer of another shape is refused. The answer isn't asked for again, since the same request would get the same kind of answer.
+
+## Fix
+
+- Run the task again.
+- If it keeps failing, map the task's role to a model that follows structured output well, in **Settings › AI**.
+
+## Example
+
+```text
+✗ The AI provider's answer could not be read, so the run was stopped.
+  Why:  Every answer is checked against the task's output shape before anything is done with it. An answer of another shape is never used, whatever it says, so content that tries to give the model other instructions can't make a task do anything else.
+  Next: Run the task again. If it keeps failing, map the task's role to a model that follows structured output well.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-answer-unusable  (AI_ANSWER_UNUSABLE)
+```

@@ -57,6 +57,11 @@ export interface ApiPermissionEntry extends ApiPermissionBase {
   orphaned: boolean;
   /** True for a permission the admin should warn before granting. */
   danger: boolean;
+  /**
+   * The permissions, by `<action>-<resource>`, whose giving turns this one on
+   * in the role editor; absent where its declaration names none.
+   */
+  turnsOnWith?: string[];
 }
 
 // Canonical pagination meta is { total, page, limit, totalPages, hasNext,

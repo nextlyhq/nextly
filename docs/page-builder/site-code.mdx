@@ -84,7 +84,8 @@ and the server refuses code there, as it does on a collection template, a saved 
 
 The server judges it again on every write that changes it, however the write was made:
 it refuses the change from anyone without the **Manage page builder site settings**
-permission and from any API key, refuses what the rules can't store, and keeps code the
+permission or their role's [**Edit code**](/docs/page-builder/roles) permission, and from
+any API key, refuses what the rules can't store, and keeps code the
 site's declared policy would block only where the author acknowledged exactly those
 findings. Each committed change writes an audit row with the page, the field, and the
 code's hashes, sizes and counts, never the code.

@@ -4,6 +4,7 @@
  * value marked rather than shown.
  */
 import type { BindingFieldShape } from "@nextlyhq/blocks-engine";
+import { NextlyError } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it, vi } from "vitest";
 
 import type {
@@ -463,6 +464,47 @@ describe("the picker's fields", () => {
     expect(answer.sources.at(-1)?.binding).toEqual({ source: "site" });
     // Refused is not failed: the payroll Single is still not named at all.
     expect(JSON.stringify(answer)).not.toContain("payroll");
+  });
+
+  /** The post's answer when the read of it as a visitor throws `error`. */
+  const askWithVisitorRead = (error: unknown) =>
+    readBindingFields(
+      { source: { kind: "collection", slug: "posts", id: "p1" } },
+      {
+        ...reads(),
+        published: async ref => {
+          if (rowKey(ref) === "posts:p1") throw error;
+          return reads().published(ref, []);
+        },
+      }
+    );
+
+  it("takes a visitor's refused read as nothing public, whatever the shapes say", async () => {
+    for (const refusal of [
+      NextlyError.authRequired(),
+      NextlyError.forbidden(),
+    ]) {
+      const answer = await askWithVisitorRead(refusal);
+      const post = answer.sources.find(source => source.label === "Post");
+      expect(post?.readFailed).toBeUndefined();
+      const fields = post?.fields ?? [];
+      for (const name of ["title", "author", "meta", "createdAt"]) {
+        expect(named(fields, name), name).toMatchObject({ public: false });
+      }
+      expect(JSON.stringify(post)).not.toContain("Spring sale");
+      expect(JSON.stringify(post)).not.toContain("Thirty per cent off");
+      expect(JSON.stringify(post)).not.toContain("Ada Lovelace");
+    }
+  });
+
+  it("still names a source whose visitor's read fails for a reason but access", async () => {
+    const answer = await askWithVisitorRead(new Error("connection reset"));
+    expect(answer.sources.find(source => source.label === "Post")).toEqual({
+      binding: { source: "entry" },
+      label: "Post",
+      fields: [],
+      readFailed: true,
+    });
   });
 });
 

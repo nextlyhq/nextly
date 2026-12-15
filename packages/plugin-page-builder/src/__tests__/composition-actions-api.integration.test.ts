@@ -53,10 +53,13 @@ import { MANAGE_SITE_PERMISSION } from "../site-settings";
 
 import { created, holding, person, post, unique } from "./transfer-harness";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 /** An author who may edit pages and components, and read what they place. */
 const AUTHOR = [
   "read-pages",
   "update-pages",
+  ...PAGE_EDITOR_PERMISSIONS,
   "read-patterns",
   "create-patterns",
   "publish-patterns",
@@ -487,7 +490,12 @@ describe.each(getConfiguredTestDialects())(
           nodes: [heading("lead", "Lead")],
         },
       });
-      const reads = ["read-patterns", "read-articles", "update-articles"];
+      const reads = [
+        "read-patterns",
+        "read-articles",
+        "update-articles",
+        ...PAGE_EDITOR_PERMISSIONS,
+      ];
       const editor = await holding(t, reads);
       const publisher = await holding(t, [...reads, "publish-articles"]);
       const request: PageActionRequest = {
@@ -604,6 +612,7 @@ describe.each(getConfiguredTestDialects())(
       const admin = await holding(t, [
         "read-layouts",
         "update-layouts",
+        ...PAGE_EDITOR_PERMISSIONS,
         "publish-layouts",
         MANAGE_SITE_PERMISSION,
       ]);
@@ -804,6 +813,7 @@ describe.each(getConfiguredTestDialects())(
         const { cookie } = await holding(t, [
           "read-site_components",
           "update-site_components",
+          ...PAGE_EDITOR_PERMISSIONS,
         ]);
 
         const added = await edit(cookie, card, {

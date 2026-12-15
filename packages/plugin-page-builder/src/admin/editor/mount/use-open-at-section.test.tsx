@@ -12,6 +12,7 @@
  * every render and drags the author back each time they scroll away.
  */
 import { NODE_ID_ATTRIBUTE } from "@nextlyhq/blocks-react";
+import { FIELD_PICKER_ITEM } from "@nextlyhq/builder";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -31,7 +32,16 @@ const DOCUMENT = {
       version: 1,
       props: {},
       slots: {
-        children: [{ id: "nested", type: "core/text", version: 1, props: {} }],
+        children: [
+          {
+            id: "nested",
+            type: "core/text",
+            version: 1,
+            props: {},
+            // A connection, as a "Pick another field" link names one.
+            bindings: { text: { $bind: "headline" } },
+          },
+        ],
       },
     },
   ],
@@ -55,22 +65,25 @@ function canvasElement(): HTMLDivElement {
 function setup(
   sectionId: string | undefined,
   canvas: HTMLElement | null,
-  blockId?: string
+  blockId?: string,
+  pick?: string
 ) {
   const select = vi.fn();
+  const askSetting = vi.fn();
   const requestPanel = vi.fn();
   const hook = renderHook(
     ({ canvas: root }: { canvas: HTMLElement | null }) =>
       useOpenAtSection({
         sectionId,
         blockId,
-        editor: { document: DOCUMENT as never, select },
+        pick,
+        editor: { document: DOCUMENT as never, select, askSetting },
         canvas: root,
         requestPanel,
       }),
     { initialProps: { canvas } }
   );
-  return { select, requestPanel, hook };
+  return { select, askSetting, requestPanel, hook };
 }
 
 describe("useOpenAtSection", () => {
@@ -311,5 +324,54 @@ describe("a canvas rendered in a frame", () => {
     expect(framed).toHaveLength(1);
     expect(strays).toEqual([]);
     expect(scroll).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("an address naming a setting to pick a field for", () => {
+  it("asks for the block's field picker for that setting, once", () => {
+    const canvas = canvasElement();
+    drawn(canvas, "nested");
+    const { select, askSetting, hook } = setup(
+      undefined,
+      canvas,
+      "nested",
+      "text"
+    );
+    // The builder's item for the picker, a real id: an unbuilt import read
+    // as undefined on both sides would agree with nothing asked for.
+    expect(FIELD_PICKER_ITEM).toEqual(expect.any(String));
+    expect(select).toHaveBeenCalledWith("nested");
+    expect(askSetting).toHaveBeenCalledWith("nested", {
+      tab: "content",
+      id: "text",
+      item: FIELD_PICKER_ITEM,
+    });
+    hook.rerender({ canvas });
+    expect(askSetting).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks nothing for a setting the block holds no connection on", () => {
+    // A setting it has no connection on, and one it has no such setting:
+    // the block is still opened, and no picker is asked for.
+    for (const pick of ["body", "constructor"]) {
+      const { select, askSetting, hook } = setup(
+        undefined,
+        canvasElement(),
+        "nested",
+        pick
+      );
+      expect(select).toHaveBeenCalledWith("nested");
+      expect(askSetting).not.toHaveBeenCalled();
+      hook.unmount();
+    }
+  });
+
+  it("asks nothing where the block is gone, or no setting is named", () => {
+    const gone = setup(undefined, canvasElement(), "deleted", "text");
+    expect(gone.askSetting).not.toHaveBeenCalled();
+    gone.hook.unmount();
+    const none = setup(undefined, canvasElement(), "nested");
+    expect(none.select).toHaveBeenCalledWith("nested");
+    expect(none.askSetting).not.toHaveBeenCalled();
   });
 });

@@ -88,27 +88,95 @@ export interface PluginPermission {
    * @experimental
    */
   presets?: readonly PresetRoleSlug[];
+  /**
+   * The roles that receive this permission when it first appears on a site:
+   * each role that then holds any of these. For a permission that narrows a
+   * power an existing one carried, so a site that upgrades keeps every
+   * ability it had until an administrator takes it away.
+   *
+   * Applied once, by the boot that creates the permission, in one transaction
+   * with it; a later boot finds it there and grants nothing, so a role an
+   * administrator has since taken it from keeps that choice. A fresh install
+   * creates it before any role holds the others, so there only `presets`
+   * decide. Super Admin receives every new permission anyway.
+   *
+   * @experimental
+   */
+  grantOnCreationToHoldersOf?: readonly PermissionHolding[];
 }
 
 /**
+ * @experimental One permission whose holders {@link
+ * PluginPermission.grantOnCreationToHoldersOf} names: one spelled out, or an
+ * action on every collection and Single that has a field of a type
+ * (`{ action: "update", fieldType: "blocks" }`), for a field type that can sit
+ * on an entity the plugin cannot name, such as one made in the Schema Builder.
+ */
+export type PermissionHolding =
+  | { readonly action: string; readonly resource: string }
+  | { readonly action: string; readonly fieldType: string };
+
+/**
  * @experimental A plugin-declared role bundle — a named set of permissions
- * an admin can grant as a unit. Seeded on boot (idempotent by slug), tagged
- * `isSystem: false`, and **never auto-assigned** to users (D36 — define, don't
- * grant). Reference permissions by their `${action}-${resource}` slug.
+ * an admin can grant as a unit, and **never auto-assigned** to users (D36 —
+ * define, don't grant). Reference permissions by their `${action}-${resource}`
+ * slug; a plugin names its own collections and Singles by the slugs it
+ * declares them under, and a host's rename is followed.
+ *
+ * Without `basedOn`, the role is made once (idempotent by slug), tagged
+ * `isSystem: false`, and left to the administrators to change. With
+ * `basedOn`, it is a built-in role kept in step with that preset: see
+ * {@link PluginRole.basedOn}.
  */
 export interface PluginRole {
   /**
    * Unique role slug (e.g. `'content-reviewer'`). `'super-admin'` and
-   * `'public'` are reserved for the built-in roles.
+   * `'public'` are reserved for the built-in roles, and a role `basedOn` a
+   * preset may not take a preset's slug either.
    */
   slug: string;
   /** Human-readable name (e.g. `'Content Reviewer'`). */
   name: string;
   description?: string;
-  /** Permission slugs this role bundles, e.g. `['read-posts', 'approve-posts']`. */
+  /**
+   * Permission slugs this role bundles, e.g. `['read-posts', 'approve-posts']`.
+   * With `basedOn`, the ones it holds beyond the preset's, after `without`.
+   */
   permissionSlugs: string[];
   /** Authority level (higher = more senior); default 0. */
   level?: number;
+  /**
+   * The built-in preset this role is a narrower version of. The role then
+   * holds what the preset holds on the site, less {@link PluginRole.without},
+   * plus `permissionSlugs`, and is brought back to that at every development
+   * start and every `nextly migrate`, as the presets are: it reaches a
+   * collection the preset reaches, one added later included. It is a
+   * built-in role, so administrators change it by copying it.
+   *
+   * A role of the site's own already under the slug or the name is never
+   * touched: this role is not made, and each start says so. A role kept so
+   * whose plugin is removed becomes an ordinary role, holding what it held.
+   *
+   * @experimental
+   */
+  basedOn?: PresetRoleSlug;
+  /**
+   * What a role {@link PluginRole.basedOn} a preset does not take from it:
+   * every action on `resource`, or only `actions`.
+   *
+   * @experimental
+   */
+  without?: readonly PluginRoleExclusion[];
+}
+
+/**
+ * @experimental Permissions a role based on a preset leaves out: every action
+ * on `resource` (a collection, Single or permission resource), or only
+ * `actions`.
+ */
+export interface PluginRoleExclusion {
+  readonly resource: string;
+  readonly actions?: readonly string[];
 }
 
 /**
@@ -622,11 +690,20 @@ export interface PluginFieldValidateArgs {
    * single-connection database it would queue behind the transaction it is
    * part of.
    *
-   * Absent where no entry write is behind the validation: a default value
-   * being judged, or a caller of `validateFieldValues`. A validator that needs
-   * it decides for itself what its absence means.
+   * Absent where no entry write is behind the validation, and then
+   * `notAnEntryWrite` says so.
    */
   write?: PluginFieldWrite;
+  /**
+   * @experimental Set where core validates a value no entry write makes: a
+   * default value being judged, a stored value judged again after a schema
+   * change, or a caller of `validateFieldValues`. Nobody changes a document,
+   * so a check on who writes has nothing to ask.
+   *
+   * A validation with neither `write` nor this is one core did not mean to
+   * make without a write, and a validator judging who writes should refuse it.
+   */
+  notAnEntryWrite?: true;
 }
 
 /**

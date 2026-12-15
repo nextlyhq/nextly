@@ -26,7 +26,10 @@ import {
   settingsFonts,
   uploadFont,
 } from "./support/fonts-settings";
-import { signInAsLimitedUser } from "./support/limited-user";
+import {
+  PAGE_EDITOR_PERMISSIONS,
+  signInAsLimitedUser,
+} from "./support/limited-user";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { writeHeaders } from "./support/usage-count";
@@ -277,6 +280,7 @@ test("a role that may not change the design sees the screen read-only, is not of
   const reader = await signInAsLimitedUser(browser, page.request, baseURL, [
     "read-pages",
     "update-pages",
+    ...PAGE_EDITOR_PERMISSIONS,
     "read-components",
     "read-site-style",
   ]);
@@ -307,12 +311,14 @@ test("a role that may not change the design sees the screen read-only, is not of
       0
     );
 
-    // In the admin: no Fonts item, and the page itself says no.
+    // In the admin: no Fonts item, and the page itself says no. The control:
+    // the panel draws the items this role may open (Components, which it may
+    // read; Missing fields is left out while nothing is missing).
     await gotoAdmin(view, "/plugins/nextlyhq-plugin-page-builder/overview");
     await expect(
       view
         .getByTestId("sub-sidebar")
-        .getByRole("link", { name: "Connected fields to fix" })
+        .getByRole("link", { name: /^Components\b/ })
     ).toBeVisible();
     await expect(
       view.getByTestId("sub-sidebar").getByRole("link", {

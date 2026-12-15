@@ -55,6 +55,12 @@
   background: var(--nx-builder-warning);
 }
 
+/* Something holds publishing back: the dot takes the danger colour, as a
+   refusal does, while the words stay the count. */
+.nx-page-checks-chip[data-holds] .nx-page-checks-chip__dot {
+  background: var(--nx-builder-danger);
+}
+
 .nx-page-checks-chip__tick {
   flex: none;
   width: 0.875rem;

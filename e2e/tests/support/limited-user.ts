@@ -20,6 +20,21 @@ import { createSignedInUser, uniqueTag } from "./accounts";
  * spec file, not once per test.
  */
 
+/**
+ * The Page Builder's page editor permissions: what a role that edits pages, or
+ * the site's design, holds after an upgrade. A role a test builds by slugs
+ * holds exactly those, so one meant to edit pages as an upgraded site's roles
+ * do names these too; each only narrows, so they change nothing else it may do.
+ */
+export const PAGE_EDITOR_PERMISSIONS: readonly string[] = [
+  "edit-page-builder-content",
+  "edit-page-builder-structure",
+  "edit-page-builder-layout",
+  "use-page-builder-custom-values",
+  "edit-page-builder-design-system",
+  "edit-page-builder-code",
+];
+
 export interface LimitedUser {
   context: BrowserContext;
   email: string;
