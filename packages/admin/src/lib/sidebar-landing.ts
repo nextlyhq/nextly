@@ -11,12 +11,17 @@
  * only narrowed to the reader's permissions and ordered.
  */
 
+import { isRemovedFromCode } from "@admin/components/features/entries/removed-from-code-notice";
+import { buildRoute, ROUTES } from "@admin/constants/routes";
 import { collectionSidebarGroup } from "@admin/lib/content-groups";
 import {
   filterCollectionItems,
   filterSingleItems,
 } from "@admin/lib/permissions/authorization";
-import type { ContentMenuGroup } from "@admin/services/collectionApi";
+import type {
+  ContentMenuGroup,
+  ContentMenuItem,
+} from "@admin/services/collectionApi";
 import type { ApiCollection, ApiSingle } from "@admin/types/entities";
 import type { AdminCapabilities } from "@admin/types/permissions";
 
@@ -184,4 +189,130 @@ export function getSidebarSinglesForLanding(
     pinned: deps.pinnedSingles,
   });
   return [...permitted].sort(comparator);
+}
+
+/** Whether the reader may read each kind of content type at all. */
+interface ContentKinds<T> {
+  collections: T;
+  singles: T;
+}
+
+/** The collections and Singles the reader may read, as the panel lists them. */
+interface ContentLists {
+  collections: readonly ApiCollection[];
+  singles: readonly ApiSingle[];
+}
+
+/**
+ * A Content menu item as the panel keys its rows and the person's last list
+ * is kept: `collection:<slug>` or `single:<slug>`.
+ */
+export function contentItemKey(item: ContentMenuItem): string {
+  return `${item.kind}:${item.slug}`;
+}
+
+/**
+ * The panel's everyday rows, by key: the collections and Singles of the kinds
+ * the reader may read, less a collection removed from code, which the panel
+ * lists under Removed instead. Every heading draws its items from this set,
+ * so what the panel draws and what Content falls back to are one answer.
+ */
+export function everydayContentKeys(
+  lists: ContentLists,
+  available: ContentKinds<boolean>
+): Set<string> {
+  const collections = available.collections ? lists.collections : [];
+  const singles = available.singles ? lists.singles : [];
+  return new Set([
+    ...collections
+      .filter(collection => !isRemovedFromCode(collection))
+      .map(collection => `collection:${collection.name}`),
+    ...singles.map(single => `single:${single.slug}`),
+  ]);
+}
+
+/** Where a click on Content goes: a list, a Single or a View, or the page saying there is none. */
+export type ContentLanding =
+  | { kind: "open"; href: string }
+  | { kind: "nothing-to-open" };
+
+/** The address a kept last list names, or null for one this admin has no page for. */
+function lastListHref(
+  lastList: string,
+  reviewsOffered: boolean
+): string | null {
+  const at = lastList.indexOf(":");
+  const kind = lastList.slice(0, at);
+  const slug = lastList.slice(at + 1);
+  if (kind === "collection") {
+    return buildRoute(ROUTES.COLLECTION_ENTRIES, { slug });
+  }
+  if (kind === "single") return buildRoute(ROUTES.SINGLE_EDIT, { slug });
+  // The one View the panel offers today, while reviews can wait for the reader.
+  if (kind === "view" && slug === "waiting" && reviewsOffered) {
+    return ROUTES.CONTENT_WAITING;
+  }
+  return null;
+}
+
+/**
+ * Where a click on Content lands: the list, Single or View the person last
+ * opened from the panel, while they may still read it; otherwise the first
+ * collection or Single the panel draws under its headings, in the server's
+ * order; and with neither, the page saying there is no content they can open.
+ *
+ * The first item is a collection or Single, never a View: a View is a filtered
+ * page, and Content opens a list. The same fallback serves a person with no
+ * kept list and one whose list was removed, hidden, or no longer granted, so
+ * there is one rule for where Content opens.
+ *
+ * "May still read" is asked of the lists the panel reads, so a removed grant
+ * or a deleted type falls back at once; a collection removed from code is
+ * still readable there, and opens. Pure, so the rail's link and the old
+ * addresses ask the same question of the same answers.
+ */
+export function contentLanding({
+  lastList,
+  groups,
+  lists,
+  available,
+  reviewsOffered,
+}: {
+  /** The kept last list, or null when none is kept or it may not be trusted yet. */
+  lastList: string | null;
+  /** The Content menu's headings, as the server arranges them for the reader. */
+  groups: readonly ContentMenuGroup[];
+  /** Every collection and Single the reader may read, as the panel lists them. */
+  lists: ContentLists;
+  /** Which kinds the reader may read. */
+  available: ContentKinds<boolean>;
+  /** Whether "Waiting for my review" is offered to this reader. */
+  reviewsOffered: boolean;
+}): ContentLanding {
+  if (lastList !== null) {
+    const readable =
+      lastList.startsWith("view:") ||
+      (available.collections &&
+        lists.collections.some(
+          collection => `collection:${collection.name}` === lastList
+        )) ||
+      (available.singles &&
+        lists.singles.some(single => `single:${single.slug}` === lastList));
+    const href = readable ? lastListHref(lastList, reviewsOffered) : null;
+    if (href !== null) return { kind: "open", href };
+  }
+  const everyday = everydayContentKeys(lists, available);
+  for (const group of groups) {
+    const first = group.items.find(item => everyday.has(contentItemKey(item)));
+    if (first !== undefined) {
+      return {
+        kind: "open",
+        href:
+          first.kind === "collection"
+            ? buildRoute(ROUTES.COLLECTION_ENTRIES, { slug: first.slug })
+            : buildRoute(ROUTES.SINGLE_EDIT, { slug: first.slug }),
+      };
+    }
+  }
+  return { kind: "nothing-to-open" };
 }

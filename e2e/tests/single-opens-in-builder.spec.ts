@@ -28,7 +28,6 @@ test.describe.configure({ lock: [LOCK.homepage], timeout: 180_000 });
 const HOMEPAGE_API = "/admin/api/singles/homepage";
 const BUILDER_URL = /\/admin\/singles\/homepage\/builder\?field=layout$/;
 const FORM_URL = /\/admin\/singles\/homepage$/;
-const CONTENT_URL = /\/admin\/content$/;
 
 const FIRST = "00000000-0000-4000-8000-00000000f601";
 const SECOND = "00000000-0000-4000-8000-00000000f602";
@@ -61,7 +60,7 @@ function contentList(page: Page): Locator {
     .getByRole("navigation", { name: "Content" });
 }
 
-/** The Content screen, by the rail's own entry, with the panel beside it. */
+/** Where Content lands, by the rail's own entry, with the panel beside it. */
 async function openContent(page: Page): Promise<void> {
   await gotoAdmin(page, "/");
   await waitForShellAnswers(page);
@@ -69,7 +68,7 @@ async function openContent(page: Page): Promise<void> {
     .getByRole("navigation")
     .getByRole("link", { name: "Content", exact: true })
     .click();
-  await page.waitForURL(CONTENT_URL);
+  await expect(contentList(page)).toBeVisible();
 }
 
 const canvas = (page: Page) => page.getByRole("region", { name: "Canvas" });
@@ -141,23 +140,14 @@ test.describe("where a Single opens", () => {
     await builderOpen(page);
   });
 
-  test("the sidebar's search and the Content screen's row open it there too", async ({
-    page,
-  }) => {
+  test("the Content panel's link opens it there too", async ({ page }) => {
     await openContent(page);
-    await page
-      .getByTestId("sub-sidebar")
-      .getByRole("textbox", { name: "Search content" })
-      .fill("Homepage");
-    await expect(
-      contentList(page).getByRole("link", { name: "Homepage", exact: true })
-    ).toHaveAttribute("href", BUILDER_URL);
-
-    const row = page
-      .getByRole("table", { name: "Singles" })
-      .getByRole("link", { name: "Homepage", exact: true });
-    await expect(row).toHaveAttribute("href", BUILDER_URL);
-    await row.click();
+    const link = contentList(page).getByRole("link", {
+      name: "Homepage",
+      exact: true,
+    });
+    await expect(link).toHaveAttribute("href", BUILDER_URL);
+    await link.click();
     await expect(page).toHaveURL(BUILDER_URL);
     await builderOpen(page);
   });
@@ -181,7 +171,7 @@ test.describe("where a Single opens", () => {
 });
 
 test.describe("the back arrow on a Single", () => {
-  test("is Back to content: it asks while work is unsaved, and opens the Content screen once saved", async ({
+  test("is Back to content: it asks while work is unsaved, and opens where Content lands once saved", async ({
     page,
   }) => {
     await seed(page);
@@ -217,11 +207,15 @@ test.describe("the back arrow on a Single", () => {
       page.locator('[data-topbar="end"]').getByText("Unsaved changes")
     ).toHaveCount(0);
     await back.click();
-    await expect(page).toHaveURL(CONTENT_URL);
+    // Content's own address leads on, in place of itself, to where a click on
+    // Content lands: off the builder, with the Content panel beside the page.
+    await page.waitForURL(
+      url =>
+        !url.pathname.startsWith("/admin/singles/homepage/builder") &&
+        url.pathname !== "/admin/content"
+    );
     await expect(leaveQuestion(page)).toHaveCount(0);
-    await expect(
-      page.getByRole("heading", { level: 1, name: "Content" })
-    ).toBeVisible();
+    await expect(contentList(page)).toBeVisible();
   });
 });
 

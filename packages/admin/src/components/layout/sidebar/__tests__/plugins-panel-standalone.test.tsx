@@ -117,8 +117,6 @@ function renderPluginsPanel(plugins: PluginMetadata[]) {
       <SubSidebarContent
         selectedMain="plugins"
         standaloneLabel=""
-        contentSearch=""
-        onContentSearchChange={() => undefined}
         hasCollectionsSection
         hasSinglesSection
         pluginSearch=""

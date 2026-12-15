@@ -1,0 +1,106 @@
+// @vitest-environment jsdom
+/**
+ * The page at `/admin/content`, `/admin/collections` and `/admin/singles`:
+ * it sends the reader where a click on Content lands, in place of the address
+ * asked at, or says there is no content they can open.
+ */
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { ContentLandingState } from "@admin/hooks/useContentLanding";
+import { CHANGE_SETTINGS } from "@admin/lib/permissions/system-policy";
+
+const state = vi.hoisted(() => ({
+  landing: { status: "pending" } as ContentLandingState,
+  permissions: [] as string[],
+}));
+const replaceTo = vi.hoisted(() => vi.fn());
+
+vi.mock("@admin/hooks/useContentLanding", () => ({
+  useContentLanding: () => state.landing,
+}));
+vi.mock("@admin/lib/navigation", () => ({
+  replaceTo: (path: string) => replaceTo(path),
+}));
+vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
+  useCurrentUserPermissions: () => ({
+    hasPermission: (slug: string) => state.permissions.includes(slug),
+  }),
+}));
+vi.mock("@admin/context/providers/BrandingProvider", () => ({
+  useBranding: () => ({ showBuilder: true }),
+}));
+
+import ContentLandingPage from "../index";
+
+beforeEach(() => {
+  replaceTo.mockClear();
+  state.permissions = [];
+});
+afterEach(() => cleanup());
+
+describe("Content's own address", () => {
+  it("sends the reader where Content lands, in place of the address", () => {
+    state.landing = {
+      status: "settled",
+      landing: { kind: "open", href: "/admin/collections/posts" },
+    };
+    render(<ContentLandingPage />);
+    expect(replaceTo).toHaveBeenCalledWith("/admin/collections/posts");
+    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+  });
+
+  it("claims nothing while the answers are on their way", () => {
+    state.landing = { status: "pending" };
+    render(<ContentLandingPage />);
+    expect(replaceTo).not.toHaveBeenCalled();
+    expect(screen.queryByText("No content you can open")).toBeNull();
+  });
+
+  it("says there is no content the reader can open, and sends them nowhere", () => {
+    state.landing = {
+      status: "settled",
+      landing: { kind: "nothing-to-open" },
+    };
+    render(<ContentLandingPage />);
+    expect(replaceTo).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("heading", { level: 1, name: "No content you can open" })
+    ).toBeTruthy();
+    expect(screen.getByText(/Ask an administrator for access/)).toBeTruthy();
+    expect(
+      screen.queryByRole("link", { name: /Create a collection/ })
+    ).toBeNull();
+  });
+
+  it("offers to build a collection to a reader who may change the schema", () => {
+    state.landing = {
+      status: "settled",
+      landing: { kind: "nothing-to-open" },
+    };
+    // What a schema change asks, read from the policy rather than spelled here.
+    state.permissions = [...CHANGE_SETTINGS];
+    render(<ContentLandingPage />);
+    expect(
+      screen
+        .getByRole("link", { name: /Create a collection/ })
+        .getAttribute("href")
+    ).toBe("/admin/builder/collections/new");
+  });
+
+  it("says a failed read rather than that there is nothing", () => {
+    state.landing = {
+      status: "failed",
+      failure: {
+        title: "Couldn't load your content",
+        description: "The admin couldn't load every collection and Single.",
+        error: null,
+        retry: () => {},
+      },
+    };
+    render(<ContentLandingPage />);
+    expect(screen.getByText("Couldn't load your content")).toBeTruthy();
+    expect(screen.queryByText("No content you can open")).toBeNull();
+    expect(replaceTo).not.toHaveBeenCalled();
+  });
+});

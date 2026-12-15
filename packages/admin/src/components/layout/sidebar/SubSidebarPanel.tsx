@@ -116,10 +116,19 @@ export function SubSidebarPanel({
   const layout = {
     isMobile,
     hasSubSidebar,
-    // From the selection alone, which follows the route: the track is held
-    // from the first paint on a page whose section has a panel, and absent on
-    // one whose section has none.
-    sectionHasPanel: isSubSidebarCategory(selectedMain, isFolderTreeVisible),
+    // From the selection, which follows the route: the track is held from the
+    // first paint on a page whose section has a panel, and absent on one whose
+    // section has none. A content section the reader can open nothing in has
+    // none either, once the answers say so: the page saying there is no content
+    // they can open then starts at the rail's edge, with no empty column.
+    sectionHasPanel:
+      isSubSidebarCategory(selectedMain, isFolderTreeVisible) &&
+      !(
+        content !== undefined &&
+        isContentSection(selectedMain) &&
+        !content.hasCollectionsSection &&
+        !content.hasSinglesSection
+      ),
     released: suppressed.has("subSidebar"),
   };
 

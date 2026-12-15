@@ -1,6 +1,10 @@
 /**
- * The Content panel: the Content menu's headings as the server arranges them
- * for the reader, in one list under one search (`ContentCollections`). Each
+ * The Content panel, top to bottom: one box, "Search or jump to…", that opens
+ * the command palette and never filters the panel (`PaletteSearchBox`); the
+ * Views' place, which today holds "Waiting for my review" where reviews can
+ * wait for the reader; then the Content menu's headings as the server arranges
+ * them for the reader (`ContentCollections`). Recent and Pinned take their
+ * places between the Views and the headings as they arrive. Each
  * of the site's groups holds its collections and Singles together; the types
  * that name none sit under Collections and then Singles; a plugin placed in
  * the menu has a folded group of its own.
@@ -27,17 +31,11 @@ import {
   useSidebarCollectionList,
   useSidebarSingleList,
 } from "@admin/hooks/useSidebarContentLists";
-import {
-  searchSidebarCollections,
-  searchSidebarSingles,
-} from "@admin/lib/sidebar-landing";
-import { cn } from "@admin/lib/utils";
 
 import { ContentCollections } from "./ContentCollections";
 import { useContentFolds } from "./lib/content-folds";
-import { contentPanelView } from "./lib/content-rail";
 import { PanelGhostRows } from "./RailColumn";
-import { SidebarSearch } from "./SidebarSearch";
+import { PaletteSearchBox } from "./SidebarSearch";
 
 /**
  * What the panel says when its lists' read failed. The collections and Singles are one read: if
@@ -61,8 +59,6 @@ function ContentReadFailure({
 }
 
 interface ContentPanelProps {
-  search: string;
-  onSearchChange: (value: string) => void;
   /** Whether the reader has collections to list. */
   hasCollections: boolean;
   /** Whether the reader has Singles to list. */
@@ -113,8 +109,6 @@ function useKeepLastList(): (event: MouseEvent<HTMLElement>) => void {
 }
 
 export function ContentPanel({
-  search,
-  onSearchChange,
   hasCollections,
   hasSingles,
   isActive,
@@ -127,43 +121,12 @@ export function ContentPanel({
   const folds = useContentFolds();
   const keepLastList = useKeepLastList();
 
-  // Counts come from the same search the lists draw with, so a heading's
-  // count can never disagree with what it lists.
-  const matchedCollections = searchSidebarCollections(
-    collections.items,
-    search
-  );
-  const matchedSingles = searchSidebarSingles(singles.items, search);
-  const pluginMatches = usePluginMatchCounts(search);
+  // How many plugin menu items each heading lists, beside its types.
   const pluginTotals = usePluginMatchCounts("");
-  const matches = {
-    collections: matchedCollections.length + pluginMatches.collections,
-    singles: matchedSingles.length + pluginMatches.singles,
-  };
-  const { nothingMatches } = contentPanelView({
-    search,
-    available: { collections: hasCollections, singles: hasSingles },
-    totals: {
-      collections: collections.items.length + pluginTotals.collections,
-      singles: singles.items.length + pluginTotals.singles,
-    },
-    matches,
-    // Complete, not merely loaded: a search may say nothing matched only
-    // once every page has arrived.
-    complete: {
-      collections: collections.isComplete,
-      singles: singles.isComplete,
-    },
-  });
 
   return (
     <div className="space-y-4 px-4 py-6">
-      <SidebarSearch
-        placeholder="Search content"
-        label="Search content"
-        value={search}
-        onChange={onSearchChange}
-      />
+      <PaletteSearchBox />
 
       <ContentReadFailure lists={[collections, singles]} />
 
@@ -188,11 +151,6 @@ export function ContentPanel({
                 singles: singles.items,
                 plugin: pluginTotals,
               }}
-              matched={{
-                collections: matchedCollections,
-                singles: matchedSingles,
-                plugin: pluginMatches,
-              }}
               available={{ collections: hasCollections, singles: hasSingles }}
               // Complete, not merely loaded: counts are drawn only once every
               // page of a kind has arrived.
@@ -200,24 +158,12 @@ export function ContentPanel({
                 collections: collections.isComplete,
                 singles: singles.isComplete,
               }}
-              search={search}
               isActive={isActive}
               folds={folds}
             />
           </>
         )}
       </nav>
-
-      {/* Always in the document, so the line is announced as it appears. */}
-      <p
-        role="status"
-        className={cn(
-          "px-3 text-sm text-muted-foreground",
-          !nothingMatches && "sr-only"
-        )}
-      >
-        {nothingMatches ? `Nothing matches “${search}”.` : null}
-      </p>
     </div>
   );
 }

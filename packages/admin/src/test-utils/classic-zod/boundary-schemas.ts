@@ -4,7 +4,6 @@
  * run each beside its `zod/mini` replacement on the same inputs
  * (`test-utils/same-outcome`). Test-only: no admin route imports this.
  *
- * - `chainedOverviewRow` — `content-overview/overview-rows`
  * - `chainedAxeAnswer` — `widgets/preview/accessibility`
  * - `chainedBlockListing` — `hooks/useBlockCatalogs`
  * - `chainedStoredHookEntry` — `lib/builder/stored-hook-summary`
@@ -16,20 +15,6 @@
  * @module test-utils/classic-zod/boundary-schemas
  */
 import { z } from "zod";
-
-const optionalText = z.string().min(1).optional().catch(undefined);
-
-export const chainedOverviewRow = z.object({
-  kind: z.enum(["collection", "single"]),
-  slug: z.string().min(1),
-  count: z.number().int().nonnegative().optional().catch(undefined),
-  draft: z.number().int().nonnegative().nullable().optional().catch(undefined),
-  updatedAt: optionalText,
-  userId: optionalText,
-  userName: optionalText,
-  actorType: optionalText,
-  identityErasedAt: optionalText,
-});
 
 export const chainedAxeAnswer = z.object({
   violations: z.array(

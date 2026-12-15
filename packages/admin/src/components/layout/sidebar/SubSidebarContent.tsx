@@ -38,9 +38,6 @@ const BuildersPanel = lazy(() =>
 interface SubSidebarContentProps {
   selectedMain: MainMenuCategory;
   standaloneLabel: string;
-  // Search state: one for both content kinds
-  contentSearch: string;
-  onContentSearchChange: (value: string) => void;
   /** Whether the reader has collections to list. */
   hasCollectionsSection: boolean;
   /** Whether the reader has Singles to list. */
@@ -61,8 +58,6 @@ interface SubSidebarContentProps {
 export function SubSidebarContent({
   selectedMain,
   standaloneLabel,
-  contentSearch,
-  onContentSearchChange,
   hasCollectionsSection,
   hasSinglesSection,
   pluginSearch,
@@ -81,8 +76,6 @@ export function SubSidebarContent({
   if (isContentSection(selectedMain)) {
     return (
       <ContentPanel
-        search={contentSearch}
-        onSearchChange={onContentSearchChange}
         hasCollections={hasCollectionsSection}
         hasSingles={hasSinglesSection}
         isActive={isActive}

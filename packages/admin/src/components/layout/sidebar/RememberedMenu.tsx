@@ -28,7 +28,7 @@ import { groupFoldKey, useContentFolds } from "./lib/content-folds";
 import { isContentSection, type ContentSection } from "./lib/content-rail";
 import { RailEntry } from "./RailColumn";
 import { getFilteredMenuItems } from "./sidebar-types";
-import { SidebarSearch } from "./SidebarSearch";
+import { PaletteSearchBox } from "./SidebarSearch";
 
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "./index";
 
@@ -168,13 +168,8 @@ export function RememberedContentBody({
   const folds = useContentFolds();
   return (
     <div className="space-y-4 px-4 py-6" data-testid="remembered-content">
-      <SidebarSearch
-        placeholder="Search content"
-        label="Search content"
-        value=""
-        onChange={() => {}}
-        disabled
-      />
+      {/* The panel's box, drawn where the panel draws it and not usable yet. */}
+      <PaletteSearchBox disabled />
       <nav aria-label="Content" className="space-y-4">
         {menu.parts.collections && menu.collections.length > 0 ? (
           <ContentFold

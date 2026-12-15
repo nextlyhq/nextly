@@ -24,6 +24,7 @@ import {
   NAV_SINGLES_PARAMS,
   useSingles,
 } from "@admin/hooks/queries/useSingles";
+import { useContentLanding } from "@admin/hooks/useContentLanding";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { useRouter } from "@admin/hooks/useRouter";
 import { useSidebarNavigation } from "@admin/hooks/useSidebarNavigation";
@@ -481,9 +482,6 @@ export function DualSidebar({
   // content kind once the lists settle.
   const shownMain = sectionShown(selectedMain, contentAvailable);
 
-  // One search for both content kinds: it carries over when the Content panel
-  // switches between Collections and Singles.
-  const [contentSearch, setContentSearch] = useState("");
   const [pluginSearch, setPluginSearch] = useState("");
 
   /**
@@ -537,6 +535,15 @@ export function DualSidebar({
           canAccessWebhooks: webhooksReachable,
         });
 
+  // Where a click on Content lands, read as Content's own address reads it, so
+  // the rail's link goes straight there rather than through that address.
+  const contentLandingState = useContentLanding();
+  const contentHref =
+    contentLandingState.status === "settled" &&
+    contentLandingState.landing.kind === "open"
+      ? contentLandingState.landing.href
+      : undefined;
+
   const resolveItemHref = (item: MainMenuItem): string =>
     resolveItemHrefHelper(
       item,
@@ -544,7 +551,8 @@ export function DualSidebar({
       // The panel's own inputs, so a rail item opens what its panel lists.
       standaloneReader,
       settingsHref,
-      capabilities.canManageSettings
+      capabilities.canManageSettings,
+      contentHref
     );
 
   // Resolve collections for the active standalone plugin section, by the same
@@ -640,8 +648,6 @@ export function DualSidebar({
         content={{
           selectedMain: shownMain,
           standaloneLabel,
-          contentSearch,
-          onContentSearchChange: setContentSearch,
           hasCollectionsSection,
           hasSinglesSection,
           pluginSearch,

@@ -12,8 +12,9 @@ import {
 
 // Where a primary sidebar icon points.
 //
-// Content lands on the Content overview, and collections and singles on its
-// one-table pages. Plugins follows the same convention and lands on the installed list, which renders an empty table
+// Content lands where a click on Content opens (`useContentLanding`), once
+// that is known, and on its own address, which leads there, until then; so do
+// the collections and singles addresses. Plugins follows the same convention and lands on the installed list, which renders an empty table
 // when nothing is installed. Standalone plugins have no section page, so they
 // go where `standalonePluginLanding` decides: the landing the plugin names, or
 // the first collection or menu item its panel lists for the reader.
@@ -38,11 +39,15 @@ export function resolveItemHref(
   // order to reach that page through the sub-sidebar. Navigating them to the
   // guarded page would bounce them to the dashboard and remove their only
   // route to it, so for them the icon stays a sub-sidebar opener.
-  canOpenPluginsPage = false
+  canOpenPluginsPage = false,
+  // Where a click on Content lands, once every answer it rests on is in: the
+  // person's last list, or the panel's first item. Unknown until then, when
+  // Content's own address leads there instead.
+  contentHref?: string
 ): string {
-  // The Content overview. On a phone the item still opens its panel rather
-  // than navigating (`railEntryNavigates`), and the panel's title leads here.
-  if (item.id === CONTENT_RAIL_ID) return ROUTES.CONTENT;
+  // On a phone the item still opens its panel rather than navigating
+  // (`railEntryNavigates`).
+  if (item.id === CONTENT_RAIL_ID) return contentHref ?? ROUTES.CONTENT;
   if (item.id === "collections") return ROUTES.COLLECTIONS;
   if (item.id === "singles") return ROUTES.SINGLES;
   if (item.id === "plugins") return canOpenPluginsPage ? ROUTES.PLUGINS : "#";
