@@ -37,6 +37,8 @@ import {
 } from "../layout-writes-contract";
 import { pageBuilder } from "../plugin";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 /** The Direct API calls this suite makes, trusted. */
 interface Direct {
   users: {
@@ -180,6 +182,7 @@ describe.each(getConfiguredTestDialects())(
         "create-components",
         "publish-components",
         "update-components",
+        ...PAGE_EDITOR_PERMISSIONS,
       ].map(slug => {
         const found = seeded.items.find(item => item.slug === slug);
         if (found === undefined) throw new Error(`${slug} is not seeded`);

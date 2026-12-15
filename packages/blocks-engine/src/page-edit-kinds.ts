@@ -1,0 +1,435 @@
+/**
+ * What kinds of change a write makes to a stored page: the one reading the
+ * server judges a role's Page Builder rights by, and the editor asks before
+ * it offers a control, so the two never disagree about what a change is.
+ *
+ * A change is one of five kinds, each a right a role may lack:
+ *
+ * - `content`: what a block says or shows (a prop marked `role: "content"`,
+ *   or any prop on its Content or Advanced tab), a placed component's chosen
+ *   properties and variant, the page's search settings, picking one of the
+ *   site's styles (a class), and picking one of the site's named values
+ *   (`{ $token }`) for any style property;
+ * - `structure`: adding, removing or moving a block, changing its type,
+ *   swapping a placed component, renaming or locking a block in Layers, and
+ *   binding a block to data (its bindings, or the conditions it is shown on);
+ * - `layout`: a block's spacing, layout, size, position or container
+ *   settings, other than picking a named value for one; a prop on its Style
+ *   tab; hiding it on a device;
+ * - `customValues`: a value typed in place of a named one, wherever the
+ *   property offers named values (a length, a color); never a keyword;
+ * - `code`: a block's HTML id, hand-typed classes and attributes. Custom CSS
+ *   and a page's code are judged by checks of their own, which know what a
+ *   saved section or a copied entry brings, so they are not counted here.
+ *
+ * A write is compared node by node, matched by id, with the stored form it
+ * changes least (a save of a draft changes the draft, a publish of that draft
+ * changes nothing). A block the write adds asks for `structure`, and its own
+ * design is judged as a change from nothing, unless it copies, apart from its
+ * ids, a block a stored form or a vouched document already holds: a
+ * duplicate, or a section placed from the site's library brings its design
+ * whole, which is what building with approved sections means. A change this
+ * reading does not recognise asks for every kind, so nothing new slips past.
+ *
+ * @module page-edit-kinds
+ * @experimental
+ */
+import type { BlockDocument, BlockNode } from "./document";
+import { COMPONENT_INSTANCE_TYPE } from "./document";
+import { isTokenRef } from "./document-styles";
+import { sameValueInAnyKeyOrder } from "./ops-values";
+import { isPlainRecord } from "./plain-record";
+import { getStyleProperty } from "./style/catalog";
+import type { StyleGroup } from "./style/catalog-types";
+import { shapeLeaves } from "./style/catalog-types";
+import { CSS_WIDE_KEYWORDS } from "./style/css-value-vocabulary";
+import type { SlotDefaultSource } from "./tree-slot-defaults";
+
+/** The kinds of change, in the order a refusal names them. */
+export const PAGE_EDIT_KINDS = [
+  "content",
+  "structure",
+  "layout",
+  "customValues",
+  "code",
+] as const;
+
+/** One kind of change a write can make to a page. */
+export type PageEditKind = (typeof PAGE_EDIT_KINDS)[number];
+
+/** What reading a write needs beyond the documents. */
+export interface PageEditKindsOptions {
+  /** The site's blocks, whose prop declarations say which tab a prop is on. */
+  readonly definitions: SlotDefaultSource;
+  /**
+   * Documents whose blocks a new block may copy without its design counting
+   * as a change: the saved sections it was placed from, the entry a create
+   * copies. The stored forms always vouch.
+   */
+  readonly vouched?: readonly BlockDocument[];
+}
+
+/** The style groups a block's arrangement is set in: "layout and spacing". */
+const LAYOUT_GROUPS: ReadonlySet<StyleGroup> = new Set([
+  "spacing",
+  "layout",
+  "dimensions",
+  "position",
+  "container",
+]);
+
+/**
+ * A node's own keys, and what a change to each is. `slots` is judged through
+ * where its children sit; `customCss` by its own check; the rest of the
+ * bookkeeping the editor and migrations keep (`version`, `migrationFailed`,
+ * `origin`) is no change an author makes.
+ */
+const NODE_KEY_KINDS: Readonly<Record<string, PageEditKind | "none" | "own">> =
+  {
+    id: "none",
+    slots: "none",
+    version: "none",
+    migrationFailed: "none",
+    origin: "none",
+    customCss: "none",
+    type: "structure",
+    bindings: "structure",
+    locked: "structure",
+    name: "structure",
+    classes: "content",
+    nosnippet: "content",
+    cssId: "code",
+    cssClasses: "code",
+    attributes: "code",
+    props: "own",
+    styles: "own",
+    visibility: "own",
+  };
+
+/**
+ * The kinds of change `written` makes, compared with each of the `stored`
+ * forms and answered for the one it changes least. No stored form is a new
+ * document, compared with an empty one; a `null` write empties the field.
+ *
+ * @experimental
+ */
+export function pageEditKinds(
+  written: BlockDocument | null,
+  stored: readonly BlockDocument[],
+  options: PageEditKindsOptions
+): Set<PageEditKind> {
+  const baselines = stored.length === 0 ? [null] : stored;
+  const copies = copyIndex([...stored, ...(options.vouched ?? [])]);
+  let least: Set<PageEditKind> | undefined;
+  for (const baseline of baselines) {
+    const found = kindsAgainst(written, baseline, copies, options.definitions);
+    if (least === undefined || found.size < least.size) least = found;
+    if (least.size === 0) break;
+  }
+  return least ?? new Set();
+}
+
+/** Where a node sits: its parent, slot and position among its siblings. */
+interface Placed {
+  readonly node: BlockNode;
+  readonly at: string;
+}
+
+/** Every node of a forest by id, with where it sits. */
+function placements(nodes: readonly BlockNode[]): Map<string, Placed> {
+  const found = new Map<string, Placed>();
+  const visit = (list: unknown, parent: string, slot: string) => {
+    if (!Array.isArray(list)) return;
+    list.forEach((node: unknown, index) => {
+      if (!isPlainRecord(node) || typeof node.id !== "string") return;
+      const block = node as unknown as BlockNode;
+      found.set(block.id, { node: block, at: `${parent}/${slot}/${index}` });
+      if (isPlainRecord(block.slots)) {
+        for (const [name, children] of Object.entries(block.slots)) {
+          visit(children, block.id, name);
+        }
+      }
+    });
+  };
+  visit(nodes, "", "");
+  return found;
+}
+
+/**
+ * A node as it reads apart from the ids it and its children carry, and the
+ * copy record: two blocks equal by it are one block placed twice.
+ */
+function copyKey(node: unknown): string {
+  const strip = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(strip);
+    if (!isPlainRecord(value)) return value;
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value).sort()) {
+      if (key === "id" || key === "origin") continue;
+      out[key] = strip(value[key]);
+    }
+    return out;
+  };
+  return JSON.stringify(strip(node));
+}
+
+/** Every block the vouching documents hold, at any depth, by its copy key. */
+function copyIndex(documents: readonly BlockDocument[]): ReadonlySet<string> {
+  const keys = new Set<string>();
+  for (const document of documents) {
+    for (const { node } of placements(document.nodes ?? []).values()) {
+      keys.add(copyKey(node));
+    }
+  }
+  return keys;
+}
+
+/**
+ * Whether two stored values hold the same data, whatever order their keys
+ * were written in: a database's JSON column reorders keys, so a page sent back
+ * untouched must not read as changed.
+ */
+const same = sameValueInAnyKeyOrder;
+
+function kindsAgainst(
+  written: BlockDocument | null,
+  baseline: BlockDocument | null,
+  copies: ReadonlySet<string>,
+  definitions: SlotDefaultSource
+): Set<PageEditKind> {
+  const kinds = new Set<PageEditKind>();
+  const before = placements(baseline?.nodes ?? []);
+  const after = placements(written?.nodes ?? []);
+  const copied = placementKinds(before, after, copies, kinds);
+  for (const [id, { node }] of after) {
+    if (copied.has(id)) continue;
+    nodeKinds(before.get(id)?.node, node, definitions, kinds);
+  }
+  documentKinds(baseline, written, kinds);
+  return kinds;
+}
+
+/**
+ * Into `kinds`, a structure change for every block added, removed or moved;
+ * answers the ids of the blocks a write copies whole, and everything inside
+ * them, which ask only for the placing.
+ */
+function placementKinds(
+  before: ReadonlyMap<string, Placed>,
+  after: ReadonlyMap<string, Placed>,
+  copies: ReadonlySet<string>,
+  kinds: Set<PageEditKind>
+): Set<string> {
+  const copied = new Set<string>();
+  for (const [id, { node, at }] of after) {
+    const old = before.get(id);
+    if (old !== undefined) {
+      if (old.at !== at) kinds.add("structure");
+      continue;
+    }
+    kinds.add("structure");
+    if (!copies.has(copyKey(node))) continue;
+    for (const inner of placements([node]).keys()) copied.add(inner);
+  }
+  for (const id of before.keys()) if (!after.has(id)) kinds.add("structure");
+  return copied;
+}
+
+/** Every kind: the answer for a change nothing here recognises. */
+function everyKind(kinds: Set<PageEditKind>): void {
+  for (const kind of PAGE_EDIT_KINDS) kinds.add(kind);
+}
+
+/** The document's own keys beyond its blocks: settings, format and kind. */
+function documentKinds(
+  before: BlockDocument | null,
+  after: BlockDocument | null,
+  kinds: Set<PageEditKind>
+): void {
+  const reformatted =
+    before !== null &&
+    after !== null &&
+    (before.formatVersion !== after.formatVersion ||
+      before.kind !== after.kind);
+  if (reformatted) everyKind(kinds);
+  const old = isPlainRecord(before?.settings) ? before.settings : {};
+  const next = isPlainRecord(after?.settings) ? after.settings : {};
+  for (const key of new Set([...Object.keys(old), ...Object.keys(next)])) {
+    if (!same(old[key], next[key]))
+      settingKinds(key, old[key], next[key], kinds);
+  }
+}
+
+/** What changing one of the page's settings is. */
+function settingKinds(
+  key: string,
+  before: unknown,
+  after: unknown,
+  kinds: Set<PageEditKind>
+): void {
+  // A page's code and CSS are judged by their own checks.
+  if (key === "code" || key === "customCss") return;
+  if (key === "seo") kinds.add("content");
+  else if (key === "styles") styleKinds(before, after, kinds);
+  else everyKind(kinds);
+}
+
+/** What changing one node's own keys is, from `before` (absent: a new block). */
+function nodeKinds(
+  before: BlockNode | undefined,
+  after: BlockNode,
+  definitions: SlotDefaultSource,
+  kinds: Set<PageEditKind>
+): void {
+  const old: Record<string, unknown> =
+    before === undefined ? {} : { ...before };
+  const next: Record<string, unknown> = { ...after };
+  for (const key of new Set([...Object.keys(old), ...Object.keys(next)])) {
+    if (same(old[key], next[key])) continue;
+    const kind = NODE_KEY_KINDS[key];
+    if (kind === undefined) everyKind(kinds);
+    else if (kind === "none") continue;
+    else if (kind !== "own") kinds.add(kind);
+    else if (key === "styles") styleKinds(old[key], next[key], kinds);
+    else if (key === "visibility") visibilityKinds(old[key], next[key], kinds);
+    // A new block's props are its starting words and settings: placing it
+    // is the change, judged as structure above.
+    else if (before !== undefined) {
+      propKinds(after, old[key], next[key], definitions, kinds);
+    }
+  }
+}
+
+/** Showing a block on some entries binds it to data; hiding it on a device is layout. */
+function visibilityKinds(
+  before: unknown,
+  after: unknown,
+  kinds: Set<PageEditKind>
+): void {
+  const old = isPlainRecord(before) ? before : {};
+  const next = isPlainRecord(after) ? after : {};
+  for (const key of new Set([...Object.keys(old), ...Object.keys(next)])) {
+    if (same(old[key], next[key])) continue;
+    if (key === "conditions") kinds.add("structure");
+    else if (key === "devices") kinds.add("layout");
+    else everyKind(kinds);
+  }
+}
+
+/** What changing a block's props is, prop by prop, by the tab each sits on. */
+function propKinds(
+  node: BlockNode,
+  before: unknown,
+  after: unknown,
+  definitions: SlotDefaultSource,
+  kinds: Set<PageEditKind>
+): void {
+  const old = isPlainRecord(before) ? before : {};
+  const next = isPlainRecord(after) ? after : {};
+  const schemas = definitions.get(node.type)?.props ?? {};
+  for (const prop of new Set([...Object.keys(old), ...Object.keys(next)])) {
+    if (same(old[prop], next[prop])) continue;
+    if (node.type === COMPONENT_INSTANCE_TYPE) {
+      // Which component is placed is the structure; what it shows is words.
+      kinds.add(prop === "componentId" ? "structure" : "content");
+      continue;
+    }
+    const schema = schemas[prop];
+    kinds.add(
+      schema?.group === "style" && schema.role !== "content"
+        ? "layout"
+        : "content"
+    );
+  }
+}
+
+/** Every value set under one node's styles, keyed by state, breakpoint and property. */
+function styleValues(styles: unknown): Map<string, unknown> {
+  const values = new Map<string, unknown>();
+  if (!isPlainRecord(styles)) return values;
+  for (const [state, byBreakpoint] of Object.entries(styles)) {
+    if (!isPlainRecord(byBreakpoint)) continue;
+    for (const [breakpoint, properties] of Object.entries(byBreakpoint)) {
+      if (!isPlainRecord(properties)) continue;
+      for (const [property, value] of Object.entries(properties)) {
+        values.set(JSON.stringify([state, breakpoint, property]), value);
+      }
+    }
+  }
+  return values;
+}
+
+/** What changing a node's or the page's styles is, property by property. */
+function styleKinds(
+  before: unknown,
+  after: unknown,
+  kinds: Set<PageEditKind>
+): void {
+  const old = styleValues(before);
+  const next = styleValues(after);
+  for (const key of new Set([...old.keys(), ...next.keys()])) {
+    const value = next.get(key);
+    if (same(old.get(key), value)) continue;
+    const property = (JSON.parse(key) as string[])[2];
+    const declared = getStyleProperty(property);
+    if (declared === undefined) {
+      // A property the catalog does not know is judged as the widest change.
+      kinds.add("layout");
+      kinds.add("customValues");
+      continue;
+    }
+    const arranges = LAYOUT_GROUPS.has(declared.group);
+    if (value !== undefined && isNamed(value)) kinds.add("content");
+    else kinds.add(arranges ? "layout" : "content");
+    if (value !== undefined && typesAValue(value, declared.shape)) {
+      kinds.add("customValues");
+    }
+  }
+}
+
+/** Whether every value set inside a style value is one of the site's named ones. */
+function isNamed(value: unknown): boolean {
+  if (isTokenRef(value)) return true;
+  if (!isPlainRecord(value)) return false;
+  const parts = Object.values(value);
+  return parts.length > 0 && parts.every(isNamed);
+}
+
+/**
+ * Whether a style value holds a value typed in place of a named one: a
+ * literal where the property offers named values, other than a keyword it
+ * accepts, a CSS-wide keyword, or zero.
+ */
+function typesAValue(
+  value: unknown,
+  shape: Parameters<typeof shapeLeaves>[0]
+): boolean {
+  const leaves = shapeLeaves(shape);
+  if (
+    !leaves.some(leaf => leaf.tokenKinds.length > 0 && leaf.kind !== "keyword")
+  ) {
+    return false;
+  }
+  const keywords = new Set<string>();
+  for (const leaf of leaves) {
+    const listed =
+      leaf.kind === "keyword"
+        ? leaf.values
+        : leaf.kind === "dimension" || leaf.kind === "url"
+          ? (leaf.keywords ?? [])
+          : [];
+    for (const word of listed) keywords.add(word.toLowerCase());
+  }
+  const typed = (part: unknown): boolean => {
+    if (isTokenRef(part)) return false;
+    if (isPlainRecord(part)) return Object.values(part).some(typed);
+    if (Array.isArray(part)) return part.some(typed);
+    if (part === 0 || part === "0") return false;
+    if (typeof part === "string") {
+      const word = part.trim().toLowerCase();
+      return !keywords.has(word) && !CSS_WIDE_KEYWORDS.has(word);
+    }
+    return typeof part === "number";
+  };
+  return typed(value);
+}

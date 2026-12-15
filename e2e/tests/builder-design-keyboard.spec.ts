@@ -30,7 +30,10 @@ import {
 import { emptyHomepage, openEditorWith } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { openDesignGroup } from "./support/design-groups";
-import { signInAsLimitedUser } from "./support/limited-user";
+import {
+  PAGE_EDITOR_PERMISSIONS,
+  signInAsLimitedUser,
+} from "./support/limited-user";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { countEveryPage } from "./support/usage-count";
@@ -574,6 +577,7 @@ async function expectControls(
 const AUTHOR = [
   "read-pages",
   "update-pages",
+  ...PAGE_EDITOR_PERMISSIONS,
   "read-components",
   "read-site-style",
 ];

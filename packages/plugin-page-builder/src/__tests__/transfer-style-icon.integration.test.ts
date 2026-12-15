@@ -36,12 +36,15 @@ import {
   unique,
 } from "./transfer-harness";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 /** Everything an import of a component and its styles writes. */
 const WRITES = [
   ...READS_EVERYTHING,
   "create-components",
   "publish-components",
   "update-site-style",
+  ...PAGE_EDITOR_PERMISSIONS,
 ];
 
 const ARROW: NamedClass = {

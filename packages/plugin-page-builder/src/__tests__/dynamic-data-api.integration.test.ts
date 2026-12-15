@@ -63,6 +63,8 @@ import {
   unique,
 } from "./transfer-harness";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 /** The collection the template draws, served at its address in code. */
 const STORIES = "dd_stories";
 const ADDRESS = "/stories";
@@ -75,6 +77,7 @@ const AUTHOR = [
   "read-templates",
   "create-templates",
   "update-templates",
+  ...PAGE_EDITOR_PERMISSIONS,
   "publish-templates",
   "delete-templates",
   "read-patterns",

@@ -1,0 +1,74 @@
+import { describe, expect, it } from "vitest";
+
+import { withTurnsOnWith } from "./permission-turns-on-with";
+
+const plugins = [
+  {
+    name: "@acme/builder",
+    contributes: {
+      permissions: [
+        {
+          action: "edit",
+          resource: "acme-layout",
+          grantOnCreationToHoldersOf: [
+            { action: "update", fieldType: "acme-blocks" },
+            { action: "read", resource: "posts" },
+          ],
+        },
+        { action: "export", resource: "acme-reports" },
+      ],
+    },
+  },
+];
+
+const entities = async () => [
+  { slug: "pages", fields: [{ type: "acme-blocks", name: "content" }] },
+  // Inside a group, stored as text, as SQLite hands it back.
+  {
+    slug: "posts",
+    fields: JSON.stringify([
+      {
+        type: "group",
+        name: "g",
+        fields: [{ type: "acme-blocks", name: "b" }],
+      },
+    ]),
+  },
+  { slug: "notes", fields: [{ type: "text", name: "title" }] },
+];
+
+describe("withTurnsOnWith", () => {
+  it("spells out a declared permission's holders as slugs, by field type and by name", async () => {
+    const [layout, reports, unowned] = await withTurnsOnWith(
+      [
+        { action: "edit", resource: "acme-layout", owner: "@acme/builder" },
+        { action: "export", resource: "acme-reports", owner: "@acme/builder" },
+        { action: "update", resource: "pages", owner: null },
+      ],
+      { plugins, entities }
+    );
+    expect(layout.turnsOnWith).toEqual([
+      "update-pages",
+      "update-posts",
+      "read-posts",
+    ]);
+    expect(reports.turnsOnWith).toBeUndefined();
+    expect(unowned.turnsOnWith).toBeUndefined();
+  });
+
+  it("matches the declaring plugin by name, never another plugin's declaration", async () => {
+    const [row] = await withTurnsOnWith(
+      [{ action: "edit", resource: "acme-layout", owner: "@other/plugin" }],
+      { plugins, entities }
+    );
+    expect(row.turnsOnWith).toBeUndefined();
+  });
+
+  it("still answers when the registry can't be read, naming only the holders it was told by name", async () => {
+    const [row] = await withTurnsOnWith(
+      [{ action: "edit", resource: "acme-layout", owner: "@acme/builder" }],
+      { plugins, entities: () => Promise.reject(new Error("down")) }
+    );
+    expect(row.turnsOnWith).toEqual(["read-posts"]);
+  });
+});

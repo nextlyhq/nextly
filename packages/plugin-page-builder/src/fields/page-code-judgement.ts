@@ -32,6 +32,7 @@ import {
   type StoredForms,
 } from "./added-undefined-ids";
 import { copiedSourceValues } from "./copied-source";
+import { ROLE_RIGHTS } from "./role-rights";
 
 /** The issue code a refused change to page code carries. */
 export const PAGE_CODE_REFUSED = "PAGE_CODE_REFUSED";
@@ -136,8 +137,9 @@ export interface CallerRefusalWords {
 /**
  * Whether the write's caller may change what runs or draws on every visit
  * to a published page (page code, custom CSS): a person (or trusted code),
- * never an API key, holding the site settings permission. Answers the
- * refusal's words, or null where the caller may.
+ * never an API key, holding the site settings permission and the role's
+ * "Edit code" switch. Answers the refusal's words, or null where the caller
+ * may.
  */
 export async function siteSettingsCallerRefusal(
   args: JudgedField,
@@ -150,7 +152,14 @@ export async function siteSettingsCallerRefusal(
     PAGE_CODE_PERMISSION.action,
     PAGE_CODE_PERMISSION.resource
   );
-  return may ? null : words.notPermitted;
+  if (!may) return words.notPermitted;
+  // And the role's "Edit code" switch, which narrows the site settings
+  // permission rather than replacing it, so an upgrade that grants the switch
+  // to every editor gives code to nobody who could not write it before.
+  const { action, resource, label } = ROLE_RIGHTS.code;
+  return (await caller.can(action, resource))
+    ? null
+    : `This change needs "${label}", which your role doesn't have.`;
 }
 
 /** What a caller refused a change to page code is told. */

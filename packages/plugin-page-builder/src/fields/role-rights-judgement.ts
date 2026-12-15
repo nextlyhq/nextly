@@ -1,0 +1,226 @@
+/**
+ * A role's Page Builder switches, judged on the server on every write of a
+ * blocks value, whatever the editor hid or offered first.
+ *
+ * The write is compared with the stored forms it changes
+ * (`changedFormsBaseline`), and each kind of change it makes
+ * (`pageEditKinds`: words, structure, layout, custom values, code) asks the
+ * switch that covers it (`role-rights`). A caller without one is refused,
+ * naming every switch the change needs, and nothing is stored. A write that
+ * changes nothing a switch covers (a publish of the stored draft, a save of
+ * other fields) asks none.
+ *
+ * Who is asked: a person or an API key, on their own permissions. Trusted
+ * server code passes, and so does a write that names no caller: core names
+ * the caller on every save a person or a key makes, and judges again without
+ * one only what such a save already brought (a promoted draft, a publish of
+ * every language, the plugin's own rewrites).
+ *
+ * A block the write adds may copy one it did not author: a duplicate of a
+ * block the page holds, the entry a create copies, a section placed from the
+ * site's library, or a component a stored form placed and the write detached.
+ * Those bring their design whole and ask only to be placed, so the library is
+ * read, within the same bound as the custom CSS check, only where a placed
+ * block would otherwise count as more.
+ *
+ * @module fields/role-rights-judgement
+ */
+import {
+  COMPONENT_INSTANCE_TYPE,
+  isPlainRecord,
+  pageEditKinds,
+  walkNodes,
+  type BlockDocument,
+  type BlockNode,
+  type MigrationSource,
+  type PageEditKind,
+  type SlotDefaultSource,
+} from "@nextlyhq/blocks-engine";
+import type { PluginFieldIssue, PluginFieldWrite } from "@nextlyhq/plugin-sdk";
+
+import { asDocument } from "../component-store-source";
+
+import type { JudgedField, StoredForms } from "./added-undefined-ids";
+import { copiedSourceValues } from "./copied-source";
+import type { CssLibrary, StoreAddress } from "./custom-css-judgement";
+import { upgradedBy } from "./layers-lock-judgement";
+import {
+  RIGHT_FOR_KIND,
+  ROLE_RIGHT_REFUSED,
+  ROLE_RIGHTS,
+  roleRightRefusal,
+  type RoleRightName,
+} from "./role-rights";
+
+/** The most library documents one write reads to vouch for its new blocks. */
+const MAX_LIBRARY_READ = 20;
+
+/** What judging the switches needs beyond the write. */
+export interface RoleRightsJudgeDeps {
+  /** The site's blocks, whose prop declarations say which tab a prop is on. */
+  readonly definitions: SlotDefaultSource;
+  /** Upgrades stored blocks to their current version before comparing. */
+  readonly migration?: MigrationSource;
+  /** Where saved sections and components are kept. */
+  readonly library?: CssLibrary;
+}
+
+/** The saved sections new blocks were placed from, and the components the stored forms placed. */
+function libraryIds(
+  written: BlockDocument | null,
+  stored: readonly BlockDocument[]
+): { sections: string[]; components: string[] } {
+  const sections = new Set<string>();
+  const components = new Set<string>();
+  walkNodes(written?.nodes ?? [], (node: BlockNode) => {
+    const origin = (node as { origin?: unknown }).origin;
+    if (
+      isPlainRecord(origin) &&
+      origin.from === "pattern" &&
+      typeof origin.id === "string"
+    ) {
+      sections.add(origin.id);
+    }
+  });
+  for (const form of stored) {
+    walkNodes(form.nodes ?? [], (node: BlockNode) => {
+      const props = (node as { props?: unknown }).props;
+      if (
+        node.type === COMPONENT_INSTANCE_TYPE &&
+        isPlainRecord(props) &&
+        typeof props.componentId === "string"
+      ) {
+        components.add(props.componentId);
+      }
+    });
+  }
+  return { sections: [...sections], components: [...components] };
+}
+
+/** The stored documents of a library, both forms; one that can't be read vouches for nothing. */
+async function libraryDocuments(
+  write: PluginFieldWrite,
+  store: StoreAddress | undefined,
+  ids: readonly string[]
+): Promise<BlockDocument[]> {
+  if (store === undefined || ids.length === 0) return [];
+  const read = ids.slice(0, MAX_LIBRARY_READ);
+  const documents: BlockDocument[] = [];
+  for (const form of ["published", "draft"] as const) {
+    try {
+      const found = await write.readStoredOf({
+        collection: store.collection,
+        ids: read,
+        field: store.field,
+        form,
+      });
+      for (const stored of found.values()) {
+        if (stored.kind !== "value") continue;
+        const document = asDocument(stored.value);
+        if (document !== null) documents.push(document);
+      }
+    } catch {
+      continue;
+    }
+  }
+  return documents;
+}
+
+/** The switches a set of kinds of change asks for, in the table's order. */
+function rightsFor(kinds: ReadonlySet<PageEditKind>): RoleRightName[] {
+  const wanted = new Set([...kinds].map(kind => RIGHT_FOR_KIND[kind]));
+  return (Object.keys(ROLE_RIGHTS) as RoleRightName[]).filter(right =>
+    wanted.has(right)
+  );
+}
+
+/**
+ * The kinds of change a write makes, read against the stored forms, the entry
+ * a create copies, and, where blocks it placed would otherwise count as more
+ * than placing, the library they came from.
+ */
+async function kindsOfChange(
+  value: unknown,
+  args: JudgedField,
+  stored: () => Promise<StoredForms>,
+  deps: RoleRightsJudgeDeps
+): Promise<Set<PageEditKind>> {
+  const emptied = value === null || value === undefined || value === "";
+  const upgrade = upgradedBy(deps.migration);
+  // Both sides upgraded to the blocks' current versions, so a block stored,
+  // or sent, at an older version is compared as the editor saves it.
+  const sent = emptied ? null : asDocument(value);
+  const written = sent === null ? null : upgrade(sent);
+  const forms = await stored();
+  const baselines = forms.readable ? forms.forms.map(upgrade) : [];
+  // Emptying a page that can't be read is a removal of whatever it held.
+  if (written === null && !forms.readable) return new Set(["structure"]);
+  const copied = (await copiedSourceValues(args))
+    .map(asDocument)
+    .filter((doc): doc is BlockDocument => doc !== null)
+    .map(upgrade);
+  const read = (vouched: readonly BlockDocument[]) =>
+    pageEditKinds(written, baselines, {
+      definitions: deps.definitions,
+      vouched,
+    });
+  const kinds = read(copied);
+  // The library only vouches for blocks the write adds, which a write with no
+  // structure change has none of; and a write that only places asks nothing
+  // the library could take away.
+  const placedOnly = [...kinds].every(kind => kind === "structure");
+  if (!kinds.has("structure") || placedOnly || args.write === undefined) {
+    return kinds;
+  }
+  const ids = libraryIds(written, baselines);
+  const library = [
+    ...(await libraryDocuments(
+      args.write,
+      deps.library?.patterns,
+      ids.sections
+    )),
+    ...(await libraryDocuments(
+      args.write,
+      deps.library?.components,
+      ids.components
+    )),
+  ].map(upgrade);
+  return library.length === 0 ? kinds : read([...copied, ...library]);
+}
+
+/**
+ * The issues a write raises for switches its caller lacks: none where it
+ * changes nothing a switch covers, or the caller holds every one it needs.
+ */
+export async function roleRightIssues(
+  value: unknown,
+  args: JudgedField,
+  label: string,
+  stored: () => Promise<StoredForms>,
+  deps: RoleRightsJudgeDeps
+): Promise<PluginFieldIssue[]> {
+  // A value judged on its own, with no write behind it, changes no page.
+  const caller = args.write?.caller;
+  // Trusted server code passes, as the write's own access lets it. A write
+  // that names no caller is one core judges again after the save that made
+  // it, which named its caller and was judged here then: a draft promoted
+  // when it is published, every language published at once, a rewrite the
+  // plugin makes. Every save a person or a key makes names its caller.
+  if (caller === undefined || caller.kind === "system") return [];
+  const needed = rightsFor(await kindsOfChange(value, args, stored, deps));
+  if (needed.length === 0) return [];
+  const missing: RoleRightName[] = [];
+  for (const right of needed) {
+    const { action, resource } = ROLE_RIGHTS[right];
+    if (!(await caller.can(action, resource))) missing.push(right);
+  }
+  return missing.length === 0
+    ? []
+    : [
+        {
+          path: args.path,
+          code: ROLE_RIGHT_REFUSED,
+          message: roleRightRefusal(label, missing),
+        },
+      ];
+}

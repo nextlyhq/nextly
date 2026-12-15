@@ -37,6 +37,7 @@ import {
 import { restoreClasses } from "./breakpoint-removal/restore";
 import { stripClass } from "./breakpoint-removal/strip";
 import { documentVersionOf } from "./document-version";
+import { holdsDesignSystemRight } from "./fields/role-rights";
 import {
   SHARED_STYLE_IN_USE_CODE,
   type StoredSiteStyle,
@@ -1132,10 +1133,14 @@ export function siteStyleSingle(
       // change of a design value waits for Publish.
       beforeChange: [recordDesignChanges()],
     },
-    // No `access` block, deliberately: read and update both fall through to
-    // the `read-site-style` / `update-site-style` permissions seeded with the
-    // single and granted to super_admin, so a role reaches this document only
-    // by being given one.
+    // Updating it also asks the role's "Edit the design system" switch, on
+    // every door to the Single (its REST route, the Direct API as a person),
+    // as the Design routes ask it: a rule only narrows, after the
+    // `update-site-style` permission it sits behind.
+    access: { update: holdsDesignSystemRight },
+    // No read rule, deliberately: read falls through to the
+    // `read-site-style` permission seeded with the single and granted to
+    // super_admin, so a role reaches this document only by being given one.
     //
     // A code-defined read rule cannot serve the anonymous render it would be
     // written for. A signed-in check refuses an absent user before consulting
