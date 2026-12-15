@@ -543,6 +543,7 @@ const OPTIONAL_FIELDS = [
   "id",
   "label",
   "group",
+  "purpose",
   "description",
   "extensions",
   "unreadExtension",
