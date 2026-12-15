@@ -44,20 +44,27 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /**
  * Two folders' contributions under one key, joined. Lists are joined in order
  * (routes, jobs, collections); records of named entries (services, limits) are
- * joined with a name given twice refused; anything else is one folder's alone,
- * and a second folder giving it is refused. A refusal names the key, so a
- * clash between two folders surfaces when the config is read, not as one
- * silently replacing the other.
+ * joined with a name given twice refused, unless both give a list under it,
+ * which is joined in order too (the activity log's `audit.kinds`); anything
+ * else is one folder's alone, and a second folder giving it is refused. A
+ * refusal names the key, so a clash between two folders surfaces when the
+ * config is read, not as one silently replacing the other.
  */
 function joined(key: string, held: unknown, added: unknown): unknown {
   if (Array.isArray(held) && Array.isArray(added)) return [...held, ...added];
   if (key !== "schema" && isRecord(held) && isRecord(added)) {
-    for (const name of Object.keys(added)) {
-      if (Object.prototype.hasOwnProperty.call(held, name)) {
+    const both: Record<string, unknown> = { ...held };
+    for (const [name, value] of Object.entries(added)) {
+      const kept = held[name];
+      if (!Object.prototype.hasOwnProperty.call(held, name)) {
+        both[name] = value;
+      } else if (Array.isArray(kept) && Array.isArray(value)) {
+        both[name] = [...kept, ...value];
+      } else {
         throw clash(`${key}.${name}`);
       }
     }
-    return { ...held, ...added };
+    return both;
   }
   throw clash(key);
 }
