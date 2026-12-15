@@ -12,6 +12,9 @@
  * Opened for one field asked for by name, the dialog says so to a screen
  * reader.
  *
+ * The version is named as the history list names it: by its name when it has
+ * one and otherwise by its day and time, its number secondary.
+ *
  * Each field is named as the editor lays it out, with the value it puts back,
  * so the person checks what they choose without leaving the dialog. Under the
  * list, three lines say what the restore changes and what it leaves alone.
@@ -38,6 +41,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -48,6 +52,7 @@ import {
 import { Link } from "@admin/components/ui/link";
 import { cn } from "@admin/lib/utils";
 
+import { versionName } from "./history-story-text";
 import type { RestoreRow } from "./restore-plan";
 import { restoreValueText } from "./restore-value-text";
 
@@ -118,6 +123,11 @@ export interface RestoreFieldsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   versionNo: number;
+  /**
+   * The version's record, which names it: its name, else when it was saved.
+   * Absent until it has arrived, when its number names it.
+   */
+  version?: { label?: string | null; createdAt?: string | null } | null;
   rows: RestoreRow[];
   /** The language a translated document's restore changes, by name. */
   language?: string;
@@ -399,6 +409,7 @@ export function RestoreFieldsDialog({
   open,
   onOpenChange,
   versionNo,
+  version,
   rows,
   language,
   only,
@@ -422,6 +433,15 @@ export function RestoreFieldsDialog({
   const sharedChosen = rows.filter(
     row => row.shared && chosen.has(row.name)
   ).length;
+  // Named as the history list names it, the number said after it.
+  const name = versionName({
+    versionNo,
+    label: version?.label ?? null,
+    createdAt: version?.createdAt ?? null,
+  });
+  const named = Boolean(version?.label || version?.createdAt);
+  const confirmText = count === 1 ? "Restore 1 field" : `Restore ${count} fields`;
+  const confirmContextId = useId();
 
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
@@ -430,7 +450,12 @@ export function RestoreFieldsDialog({
         onCloseAutoFocus={returnFocus}
       >
         <AlertDialogHeader>
-          <AlertDialogTitle>Restore from version {versionNo}?</AlertDialogTitle>
+          <AlertDialogTitle>Restore from {name}?</AlertDialogTitle>
+          {named ? (
+            <p className="text-xs text-muted-foreground">
+              Version {versionNo}
+            </p>
+          ) : null}
           <AlertDialogDescription>
             {chooseLine(restoreInDocument !== null, language)} They arrive as
             unsaved changes, so you can check them before saving.
@@ -483,10 +508,16 @@ export function RestoreFieldsDialog({
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction
             disabled={count === 0}
+            // Its context, which version it restores from, is said after its
+            // name, so the name stays the words it shows.
+            aria-describedby={confirmContextId}
             onClick={() => onConfirm(names)}
           >
-            {count === 1 ? "Restore 1 field" : `Restore ${count} fields`}
+            {confirmText}
           </AlertDialogAction>
+          <span id={confirmContextId} hidden>
+            {`From ${name}${named ? `, version ${versionNo}` : ""}`}
+          </span>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

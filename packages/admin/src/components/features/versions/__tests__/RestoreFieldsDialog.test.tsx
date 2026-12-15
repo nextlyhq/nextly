@@ -12,6 +12,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { render, screen, waitFor, within } from "@admin/__tests__/utils";
 
+import { versionTime } from "../history-story-text";
 import {
   RestoreFieldsDialog,
   RestoreInDocumentContext,
@@ -365,12 +366,41 @@ describe("RestoreFieldsDialog", () => {
     expect(screen.queryByText(/^Changes Spanish/)).toBeNull();
   });
 
-  it("asks a question naming the version", () => {
+  it("names a version whose record has not arrived by its number", () => {
     renderDialog();
 
     expect(
       screen.getByRole("alertdialog", { name: "Restore from version 3?" })
     ).toBeInTheDocument();
+  });
+
+  it("names a named version by its name, its number secondary", () => {
+    renderDialog({
+      version: { label: "Launch copy", createdAt: "2026-10-02T14:02:00" },
+    });
+
+    const dialog = screen.getByRole("alertdialog", {
+      name: "Restore from “Launch copy”?",
+    });
+    // The number is said after the name, never in its place.
+    expect(within(dialog).getByText("Version 3")).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("button", { name: "Restore 2 fields" })
+    ).toHaveAccessibleDescription("From “Launch copy”, version 3");
+  });
+
+  it("names an unnamed version by its day and time, its number secondary", () => {
+    const at = "2026-10-02T14:02:00";
+    renderDialog({ version: { label: null, createdAt: at } });
+
+    const dialog = screen.getByRole("alertdialog", {
+      name: `Restore from ${versionTime(at)}?`,
+    });
+    expect(screen.queryByText(/Restore from version/)).toBeNull();
+    expect(within(dialog).getByText("Version 3")).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("button", { name: "Restore 2 fields" })
+    ).toHaveAccessibleDescription(`From ${versionTime(at)}, version 3`);
   });
 });
 
