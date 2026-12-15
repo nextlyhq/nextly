@@ -17,8 +17,8 @@ import { installDefaultLayout } from "./install";
 function context() {
   return {
     self: { collections: {}, singles: {} },
-    hooks: { on: () => {} },
-    logger: { warn: () => {} },
+    hooks: { on: () => {}, onBeforeOperation: () => {} },
+    logger: { warn: () => {}, info: () => {} },
     db: {} as never,
     dialect: "sqlite" as const,
     services: { collections: { rewriteField: async () => ({}) as never } },
@@ -68,6 +68,7 @@ describe("the first-header fill the installed plugin wires", () => {
         hooks: {
           on: (phase: string, collection: string) =>
             on.push(`${phase} ${collection}`),
+          onBeforeOperation: () => {},
         },
       },
       { siteHeaderFooter, componentStore }

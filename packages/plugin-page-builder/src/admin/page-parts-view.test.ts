@@ -55,7 +55,12 @@ const choices: LayoutChoicesResponse = {
     more: false,
     matched: [],
     regionComponents: {},
-    regionDefinitions: {},
+    // The published definitions the selected and the default sets draw.
+    regionDefinitions: {
+      "main-h": { formatVersion: 1, kind: "page", nodes: [] },
+      "main-f": { formatVersion: 1, kind: "page", nodes: [] },
+      "landing-h": { formatVersion: 1, kind: "page", nodes: [] },
+    },
     siteParts: {
       defaultHeader: null,
       noDefaultHeader: false,
