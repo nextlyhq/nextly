@@ -915,6 +915,18 @@ export type {
  */
 export { GroupToggle } from "./panels/design/design-group-toggle";
 export { TokensPanel, useVariablesHeader } from "./panels/design/tokens-panel";
+/**
+ * @experimental The mark beside a setting the site's code sets that an
+ * admin can change too: "Changed here" with the code's value and "Use the
+ * code value", or "Set by your developer" where the code locks it.
+ */
+export {
+  ChangedHereTag,
+  CodeValueMark,
+  type CodeValueMarkProps,
+  type CodeValueState,
+} from "./panels/design/code-value-mark";
+export type { FluidRangeFromCode } from "./panels/design/fluid-range-box";
 export type {
   GroupFolds,
   TokensPanelProps,

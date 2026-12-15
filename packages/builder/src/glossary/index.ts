@@ -29,6 +29,7 @@ export {
   ADD_PANEL_WORDS,
   BOX_DESCRIPTION,
   CHOICE_WORDS,
+  CODE_VALUE_WORDS,
   CONNECT_WORDS,
   GAP_WORDS,
   HEADER_FOOTER_WORDS,
@@ -71,6 +72,7 @@ export {
   savedACopy,
   settingConnectedTo,
   turnedIntoComponent,
+  yourCodeSays,
   type ReuseFamily,
 } from "./words";
 export { PROPERTY_TIPS } from "./property-tips";

@@ -314,3 +314,9 @@
   text-underline-offset: 2px;
   color: var(--nx-builder-text);
 }
+
+/* Where the screen sizes come from, under their list: "Changed here", the
+   code's sizes and "Use the code value", or "Set by your developer". */
+.nx-pb-site-tab__from-code {
+  margin-top: 0.5rem;
+}

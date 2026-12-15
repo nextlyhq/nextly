@@ -688,6 +688,7 @@ export {
   ADD_PANEL_WORDS,
   BOX_DESCRIPTION,
   CHOICE_WORDS,
+  CODE_VALUE_WORDS,
   CONNECT_WORDS,
   CONVERSION_WORDS,
   DESIGN_ACTION_WORDS,
@@ -723,6 +724,7 @@ export {
   propertyCount,
   savedACopy,
   turnedIntoComponent,
+  yourCodeSays,
   type EditorWord,
   type ReuseFamily,
 } from "./glossary";

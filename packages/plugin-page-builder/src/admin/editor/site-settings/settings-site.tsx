@@ -14,8 +14,12 @@
  * @module admin/editor/site-settings/settings-site
  */
 import type { BreakpointSet } from "@nextlyhq/blocks-engine";
-import { SCREEN_SIZE_WORDS } from "@nextlyhq/builder";
-import { BASE_DEVICE_LABEL, BreakpointManager } from "@nextlyhq/builder/shell";
+import { CODE_VALUE_WORDS, SCREEN_SIZE_WORDS } from "@nextlyhq/builder";
+import {
+  BASE_DEVICE_LABEL,
+  BreakpointManager,
+  CodeValueMark,
+} from "@nextlyhq/builder/shell";
 import type { usePluginRoute } from "@nextlyhq/plugin-sdk/admin";
 import {
   AlertDialog,
@@ -487,6 +491,11 @@ function ScreenSizesTab({
   useEffect(() => {
     onSavingBreakpoints(saving);
   }, [saving, onSavingBreakpoints]);
+  // Where the sizes come from when the site's code sets them: each size
+  // changed here is tagged, and a set the code locks is not edited here.
+  const fromCode = read.breakpointsFromCode;
+  const changedTags = changedHereTags(manager.value, fromCode);
+  const locked = fromCode?.locked === true;
   // Reloaded, the editor starts again from the stored set, with no draft.
   const steps = {
     ...removal,
@@ -521,10 +530,14 @@ function ScreenSizesTab({
             key={removal.generation}
             {...manager}
             onSave={removal.save}
-            {...(removal.blocked === undefined
-              ? {}
-              : { blocked: removal.blocked })}
-            tags={undo.putBack}
+            {...(locked
+              ? { blocked: CODE_VALUE_WORDS.setByDeveloper }
+              : removal.blocked === undefined
+                ? {}
+                : { blocked: removal.blocked })}
+            // What an undo put back says so first; then each size changed
+            // here over the code's.
+            tags={new Map([...changedTags, ...undo.putBack])}
             editRequest={editRequest}
             onEditingChange={editing => {
               onEditingBreakpoints(editing);
@@ -533,10 +546,62 @@ function ScreenSizesTab({
             }}
             onSavingChange={setEditorSaving}
           />
+          {fromCode?.code === undefined ? null : (
+            <div className="nx-pb-site-tab__from-code">
+              <CodeValueMark
+                state={fromCode}
+                codeValue={screenSizesSaid(fromCode.code)}
+                // Said beside each size changed, where one is; a set that
+                // only lost a size the code has says it here.
+                showTag={changedTags.size === 0}
+                disabled={saving || manager.status !== "ready"}
+                // The code's set, saved through the same steps as an edit,
+                // so removing a size the admin added asks first. The route
+                // stores nothing for it, and the code's set applies again.
+                onUseCode={() => {
+                  if (fromCode.code !== undefined) void removal.save(fromCode.code);
+                }}
+              />
+            </div>
+          )}
         </div>
       </section>
     </div>
   );
+}
+
+/**
+ * Each screen size in `shown` the admin changed over the code's set (a size
+ * the code has at another width, or one the code does not have), tagged
+ * "Changed here", while a set changed here is in use.
+ */
+function changedHereTags(
+  shown: BreakpointSet,
+  fromCode: SiteSettingsRead["breakpointsFromCode"]
+): ReadonlyMap<string, string> {
+  const code = fromCode?.code;
+  if (code === undefined || fromCode?.changed !== true) return new Map();
+  const coded = new Map(
+    [...code.viewport, ...code.container].map(def => [def.id, def])
+  );
+  const tags = new Map<string, string>();
+  for (const def of [...shown.viewport, ...shown.container]) {
+    // The base size has no width of its own to change.
+    if (def.maxWidth === undefined) continue;
+    const was = coded.get(def.id);
+    if (was === undefined || was.maxWidth !== def.maxWidth) {
+      tags.set(def.id, CODE_VALUE_WORDS.changedHere);
+    }
+  }
+  return tags;
+}
+
+/** The code's screen sizes in one line: "Tablet · up to 1024px, Mobile · up to 640px". */
+function screenSizesSaid(set: BreakpointSet): string {
+  return [...set.viewport, ...set.container]
+    .filter(def => def.maxWidth !== undefined)
+    .map(def => `${def.label} · up to ${String(def.maxWidth)}px`)
+    .join(", ");
 }
 
 /**

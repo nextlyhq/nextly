@@ -43,8 +43,10 @@ import { createPortal } from "react-dom";
 
 import {
   resolveSiteStyle,
+  siteSetting,
   tokenOverrideOf,
   tokenSaveOutcome,
+  type SiteStyleData,
 } from "../../../site-style";
 import {
   readSiteStyleRecord,
@@ -70,6 +72,35 @@ import {
 
 import { useDesignBrowse, useDesignHeaderSlot } from "./design-panel";
 import { usedOnPage, type PageDocument } from "./used-on-page";
+
+/**
+ * Where the fluid text range comes from, as the Text tab marks it: from the
+ * one answer for every setting the code and the admin share, with what the
+ * panel shows (an edit not stored yet included) read as the admin's change.
+ * Nothing where the site's code sets no range.
+ */
+function fluidRangeFromCode(
+  supplied: SiteTokenSet | undefined,
+  locked: SiteStyleData["locked"],
+  shown: SiteTokenSet | undefined
+): Pick<TokensPanelProps, "fluidRangeFromCode"> {
+  const layers = siteSetting(
+    "fluidRange",
+    {
+      ...(supplied === undefined ? {} : { tokens: supplied }),
+      ...(locked === undefined ? {} : { locked }),
+    },
+    shown === undefined ? undefined : { tokens: shown }
+  );
+  if (layers.code === undefined) return {};
+  return {
+    fluidRangeFromCode: {
+      code: layers.code,
+      changed: layers.changed,
+      locked: layers.locked,
+    },
+  };
+}
 
 /**
  * The tokens studio, and the state that belongs to it rather than to the editor.
@@ -98,6 +129,7 @@ import { usedOnPage, type PageDocument } from "./used-on-page";
 export function TokensStudio({
   merged,
   supplied,
+  locked,
   pending,
   classes,
   importing = {},
@@ -109,6 +141,8 @@ export function TokensStudio({
   merged: SiteTokenSet | undefined;
   /** What the site's own code supplies, which the stored tier layers over. */
   supplied: SiteTokenSet | undefined;
+  /** The settings the site's code locks. */
+  locked?: SiteStyleData["locked"];
   /** Whether the read is still in flight, as against having failed. */
   pending: boolean;
   /**
@@ -214,6 +248,7 @@ export function TokensStudio({
   const studio: TokensPanelProps = {
     tokens: shown,
     supplied: baseline,
+    ...fluidRangeFromCode(supplied, locked, shown),
     issue,
     ...optionalNotice(notice),
     absence: absenceOf(pending),
