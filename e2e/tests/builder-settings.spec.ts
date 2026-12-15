@@ -291,7 +291,7 @@ test.describe("Settings", () => {
       ).toBeVisible();
       await expect(
         dialog.getByRole("listitem").filter({ hasText: "Wide phone" })
-      ).toContainText("up to 700 pixels");
+      ).toContainText("Wide phone · up to 700px");
 
       await closeSettings(page);
       // The new device is offered for styling: as a button when it is one of
@@ -336,7 +336,7 @@ test.describe("Settings", () => {
       await saveBreakpoints(page, dialog);
       await expect(
         dialog.getByRole("listitem").filter({ hasText: "Large phone" })
-      ).toContainText("up to 800 pixels");
+      ).toContainText("Large phone · up to 800px");
       await expect(
         dialog.getByRole("listitem").filter({ hasText: "Wide phone" })
       ).toHaveCount(0);
@@ -357,7 +357,7 @@ test.describe("Settings", () => {
       // The others are kept.
       await expect(
         dialog.getByRole("listitem").filter({ hasText: "Tablet" })
-      ).toContainText("up to 1024 pixels");
+      ).toContainText("Tablet · up to 1024px");
       await closeSettings(page);
       await expect(
         devices(page).getByRole("radio", { name: /^Large phone/ })
@@ -401,7 +401,7 @@ test.describe("Settings", () => {
 
       // The device chosen is now Tablet, shown as the active button.
       const chosen = devices(page).getByRole("radio", { checked: true });
-      await expect(chosen).toHaveAccessibleName(/^Tablet · 1024px · /);
+      await expect(chosen).toHaveAccessibleName("Tablet · up to 1024px");
       await expect(page.locator("[data-nx-active-width]")).toHaveText("1024px");
 
       await paintText(page);
@@ -467,7 +467,7 @@ test.describe("Settings", () => {
       await more.click();
       await page.getByRole("menuitemradio", { name: /^Small phone/ }).click();
       await expect(more).toHaveAccessibleName(
-        "More devices, styling Small phone · 400px · styles for 400px and narrower"
+        "More devices, styling Small phone · up to 400px"
       );
 
       await paintText(page);
@@ -859,10 +859,10 @@ test.describe("Removing a breakpoint in Settings", () => {
         .click();
       await expect(
         dialog.getByRole("listitem").filter({ hasText: "Tiny" })
-      ).toContainText("up to 360 pixels");
+      ).toContainText("Tiny · up to 360px");
       await expect(
         dialog.getByRole("listitem").filter({ hasText: "Small" })
-      ).toContainText("up to 480 pixels");
+      ).toContainText("Small · up to 480px");
       await expect(
         dialog.getByRole("button", { name: "Edit screen sizes" })
       ).toBeEnabled();
