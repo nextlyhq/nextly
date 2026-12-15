@@ -14,7 +14,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { TEXT_FORMAT } from "@nextlyhq/blocks-engine";
+import { TEXT_FORMAT, toOneParagraph } from "@nextlyhq/blocks-engine";
 
 import { heading } from "@nextlyhq/blocks-react/blocks";
 
@@ -201,7 +201,10 @@ describe("a heading's words in the panel", () => {
       version: 1,
     });
 
-  async function openHeadingField(read: () => unknown = READ_HI) {
+  async function openHeadingField(
+    read: () => unknown = READ_HI,
+    value: unknown = "Hi"
+  ) {
     const editorKeys = vi.fn();
     const attach = vi.fn((element: HTMLElement) => {
       // The editor's own key handling on the field, as Lexical's is: it
@@ -227,7 +230,7 @@ describe("a heading's words in the panel", () => {
         <RichTextField
           id="text"
           labelledBy="text-label"
-          value="Hi"
+          value={value}
           disabled={false}
           onCommit={committed}
           services={services}
@@ -255,6 +258,22 @@ describe("a heading's words in the panel", () => {
     // Stored as the string "Hi", as every heading was before it took
     // formatting; the editor reads the same words back as one paragraph.
     const { box, committed } = await openHeadingField();
+    await act(async () => {
+      fireEvent.keyDown(box, { key: "Enter" });
+    });
+    expect(document.activeElement).not.toBe(box);
+    expect(committed).not.toHaveBeenCalled();
+  });
+
+  it("writes nothing for a very long heading opened and left as it was", async () => {
+    // More lines than the one-paragraph restriction reads at once: the words
+    // left are compared with those opened before it, so its budget cutting
+    // the last lines is not taken for an edit and written over the heading.
+    const long = `${"x\n".repeat(25_000)}END`;
+    const { box, committed } = await openHeadingField(
+      () => toOneParagraph(long).value,
+      long
+    );
     await act(async () => {
       fireEvent.keyDown(box, { key: "Enter" });
     });

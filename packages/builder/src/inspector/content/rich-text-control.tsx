@@ -138,8 +138,12 @@ function passageChanged(
   oneParagraph: boolean
 ): boolean {
   if (!oneParagraph) return richTextChanged(stored, left);
+  // The stored words go through the restriction a second time, as rich text,
+  // as the editor's did: a string is read as its paragraph without a budget,
+  // so a very long one, left untouched, would otherwise differ from what the
+  // editor gives back by the lines the budget cuts, and be written short.
   return richTextChanged(
-    toOneParagraph(stored).value,
+    toOneParagraph(toOneParagraph(stored).value).value,
     toOneParagraph(left).value
   );
 }
