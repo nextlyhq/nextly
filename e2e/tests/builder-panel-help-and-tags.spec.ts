@@ -5,8 +5,8 @@
  *   the panel's narrowest (308px), 320px and its widest (520px), with each
  *   label measured against its control: never overlapping or touching it,
  *   and never cut short beside it.
- * - **Min and max side by side:** "Min width · Max width" share a line from
- *   a 320px panel (here 360px) and stack at the narrowest.
+ * - **Min and max side by side:** "Min width · Max width" share a line at
+ *   360px and still at the narrowest; no row changes type by width.
  * - **A source tag keeps its row one line:** a Text wearing a text style
  *   with a long name, at 320px, has no wrapped label in its Text group.
  * - **A note takes room kept for it:** the field under a colour does not
@@ -334,7 +334,10 @@ test.describe("the block panel's rows", () => {
 
   test.describe("min and max", () => {
     ownSeat(2);
-    test("sit side by side from 320px and one under the other at the narrowest", async ({
+    // Side by side at every width: a row never changes type as the panel
+    // narrows, and min and max are related values drawn as one side-by-side
+    // row (the block panel's three row types, nextlyhq/nextly#5921).
+    test("sit side by side at 360px and still at the narrowest", async ({
       page,
     }) => {
       const section = idOf(0);
@@ -370,8 +373,9 @@ test.describe("the block panel's rows", () => {
         Math.abs((await setInspectorWidth(page, inspector, 308)) - 308)
       ).toBeLessThanOrEqual(1);
       const [minW2, maxW2, minH2, maxH2] = await rows();
-      expect(maxW2!, "Max width under Min width").toBeGreaterThan(minW2!);
-      expect(maxH2!, "Max height under Min height").toBeGreaterThan(minH2!);
+      expect(minW2).toBeGreaterThan(0);
+      expect(maxW2, "Max width beside Min width at 308px").toBe(minW2);
+      expect(maxH2, "Max height beside Min height at 308px").toBe(minH2);
     });
   });
 
