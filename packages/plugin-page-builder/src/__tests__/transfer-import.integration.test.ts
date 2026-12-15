@@ -69,6 +69,8 @@ import {
 } from "./transfer-harness";
 import { withoutStarterValues } from "./site-without-starter";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 // Every case starts one or two sites and imports into them. On MySQL under
 // a loaded runner a case takes 7 to 30 s, against about 5 s on SQLite, so
 // the config's 30 s budget failed the first MySQL case twice running while
@@ -85,6 +87,7 @@ const WRITES_EVERYTHING = [
   "publish-patterns",
   "publish-layouts",
   "update-site-style",
+  ...PAGE_EDITOR_PERMISSIONS,
   "create-media",
   "update-media",
 ];
@@ -1719,6 +1722,7 @@ describe.each(getConfiguredTestDialects())(
       const manager = await holding(source, [
         "read-layouts",
         "update-layouts",
+        ...PAGE_EDITOR_PERMISSIONS,
         "publish-layouts",
         "manage-page-builder-site",
       ]);

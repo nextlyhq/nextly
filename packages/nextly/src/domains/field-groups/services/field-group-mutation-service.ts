@@ -30,8 +30,12 @@ import {
   type UnreadValues,
 } from "../../../shared/lib/denied-change";
 import {
+  isNotAnEntryWrite,
+  NOT_AN_ENTRY_WRITE,
   validateEntryData,
   type EntryWriteContext,
+  type JudgedEntryWrite,
+  type NotAnEntryWrite,
   type ValidationIssue,
 } from "../../../shared/lib/entry-validation";
 import { applyFieldDefaults } from "../../../shared/lib/field-defaults";
@@ -223,7 +227,7 @@ export interface SaveComponentDataParams {
    * component library: the host's entry, operation and connection. A read of
    * the host entry itself is refused ({@link instanceWriteOf}).
    */
-  write?: EntryWriteContext;
+  write: EntryWriteContext | NotAnEntryWrite;
 
   /**
    * Whether the values in `data` are the row's own, carried by an assembled
@@ -644,6 +648,37 @@ function instancesWrittenBy(
 }
 
 /**
+ * What an instance's validation names as its write: the host write seen
+ * through {@link instanceWriteOf}, or no entry write where its caller
+ * deliberately makes none. A caller the compiler did not check, naming
+ * neither, hands the instance's types neither, and a type judging who writes
+ * refuses it.
+ */
+function instanceValidationWrite(
+  write: EntryWriteContext | NotAnEntryWrite,
+  componentFields: readonly FieldConfig[]
+): { write: JudgedEntryWrite | NotAnEntryWrite } {
+  // Handed on as it came, missing, past the type it was declared with:
+  // validation reads a missing write as naming neither, and a type judging
+  // who writes refuses it.
+  const unchecked = write as typeof write | undefined;
+  if (unchecked === undefined) return { write: unchecked as never };
+  if (isNotAnEntryWrite(write)) return { write: NOT_AN_ENTRY_WRITE };
+  return {
+    write: instanceWriteOf(
+      write,
+      new Set(
+        componentFields.flatMap(field =>
+          typeof field.name === "string" ? [field.name] : []
+        )
+      ),
+      writeScope.getStore()?.access,
+      writeScope.getStore()?.executor
+    ),
+  };
+}
+
+/**
  * The host write's context as a field inside one of its field-group
  * instances sees it: the same entry, operation, language, payload, connection
  * and library reads, except a read of the host's own field named as one of
@@ -674,12 +709,17 @@ export function instanceWriteOf(
    * where `caller.can` is answered, or none on a pooled write.
    */
   executor?: unknown
-): EntryWriteContext {
+): JudgedEntryWrite {
   return {
     ...host,
-    ...(access === undefined
-      ? {}
-      : { caller: fieldWriteCaller(access, executor) }),
+    // The access the entry's write hands its field-group save, else the
+    // caller the host write names. A write that names neither is judged as
+    // one nobody signed in makes, refused whatever only some callers may
+    // change, never let through as trusted.
+    caller:
+      access === undefined
+        ? (host.caller ?? fieldWriteCaller({}, executor))
+        : fieldWriteCaller(access, executor),
     inFieldGroup: true,
     readStored: (allowedType, target) =>
       ownFields.has(topLevelName(target.field)) && readsTheHost(host, target)
@@ -1710,7 +1750,7 @@ export class FieldGroupMutationService extends BaseService {
     locale?: string;
     req?: Record<string, unknown>;
     /** See {@link SaveComponentDataParams.write}. */
-    write?: EntryWriteContext;
+    write: EntryWriteContext | NotAnEntryWrite;
     /** See {@link SaveComponentDataParams.assembledFromStorage}. */
     assembledFromStorage?: boolean;
   }): Promise<void> {
@@ -1831,7 +1871,7 @@ export class FieldGroupMutationService extends BaseService {
       data: ComponentInstanceData;
       locale?: string;
       req?: Record<string, unknown>;
-      write?: EntryWriteContext;
+      write: EntryWriteContext | NotAnEntryWrite;
       /** See {@link SaveComponentDataParams.assembledFromStorage}. */
       assembledFromStorage?: boolean;
     },
@@ -1969,7 +2009,7 @@ export class FieldGroupMutationService extends BaseService {
     locale?: string;
     req?: Record<string, unknown>;
     /** See {@link SaveComponentDataParams.write}. */
-    write?: EntryWriteContext;
+    write: EntryWriteContext | NotAnEntryWrite;
     /** See {@link SaveComponentDataParams.assembledFromStorage}. */
     assembledFromStorage?: boolean;
   }): Promise<void> {
@@ -2084,7 +2124,7 @@ export class FieldGroupMutationService extends BaseService {
       data: unknown;
       locale?: string;
       req?: Record<string, unknown>;
-      write?: EntryWriteContext;
+      write: EntryWriteContext | NotAnEntryWrite;
       /** See {@link SaveComponentDataParams.assembledFromStorage}. */
       assembledFromStorage?: boolean;
     },
@@ -2248,7 +2288,7 @@ export class FieldGroupMutationService extends BaseService {
     locale?: string;
     req?: Record<string, unknown>;
     /** See {@link SaveComponentDataParams.write}. */
-    write?: EntryWriteContext;
+    write: EntryWriteContext | NotAnEntryWrite;
     /** See {@link SaveComponentDataParams.assembledFromStorage}. */
     assembledFromStorage?: boolean;
   }): Promise<void> {
@@ -2413,7 +2453,7 @@ export class FieldGroupMutationService extends BaseService {
       data: unknown;
       locale?: string;
       req?: Record<string, unknown>;
-      write?: EntryWriteContext;
+      write: EntryWriteContext | NotAnEntryWrite;
       /** See {@link SaveComponentDataParams.assembledFromStorage}. */
       assembledFromStorage?: boolean;
     },
@@ -2955,10 +2995,10 @@ export class FieldGroupMutationService extends BaseService {
      * read from the field-level registry. The fields above come from the
      * stored definition, which carries constants and cannot carry a function.
      */
-    slug?: string,
-    storedId?: string,
+    slug: string | undefined,
+    storedId: string | undefined,
     /** The host write's context, seen through {@link instanceWriteOf}. */
-    write?: EntryWriteContext,
+    write: EntryWriteContext | NotAnEntryWrite,
     /** See {@link SaveComponentDataParams.assembledFromStorage}. */
     assembledFromStorage?: boolean
   ): Promise<void> {
@@ -3037,20 +3077,7 @@ export class FieldGroupMutationService extends BaseService {
         componentFields: nested,
         // A field type that reads the library judges this instance with the
         // host write's context, as it judges the host's own field.
-        ...(write === undefined
-          ? {}
-          : {
-              write: instanceWriteOf(
-                write,
-                new Set(
-                  componentFields.flatMap(field =>
-                    typeof field.name === "string" ? [field.name] : []
-                  )
-                ),
-                writeScope.getStore()?.access,
-                writeScope.getStore()?.executor
-              ),
-            }),
+        ...instanceValidationWrite(write, componentFields),
       }
     );
     if (issues.length > 0) {
@@ -3622,7 +3649,7 @@ export class FieldGroupMutationService extends BaseService {
    */
   private async prepareZoneBlock(args: {
     /** The host write's context; see `SaveComponentDataParams.write`. */
-    write?: EntryWriteContext;
+    write: EntryWriteContext | NotAnEntryWrite;
     instance: ComponentInstanceData;
     componentType: string;
     metaCache: Map<string, DynamicFieldGroupRecord>;

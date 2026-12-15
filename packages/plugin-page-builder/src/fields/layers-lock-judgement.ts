@@ -178,7 +178,7 @@ export async function layersLockIssues(
  * comparison only; never stored. A value that is not a document, and every
  * value when no migration source was given, is compared as it came.
  */
-function upgradedBy(
+export function upgradedBy(
   migration: MigrationSource | undefined
 ): <T>(value: T) => T {
   return value => {

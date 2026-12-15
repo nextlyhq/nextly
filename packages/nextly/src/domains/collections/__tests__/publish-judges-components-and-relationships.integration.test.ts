@@ -18,6 +18,8 @@ process.env.NEXTLY_SECRET =
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { NOT_AN_ENTRY_WRITE } from "../../../shared/lib/entry-validation";
+
 import { grantTo } from "../../../__tests__/fixtures/permission-holders";
 import {
   defineCollection,
@@ -1024,6 +1026,7 @@ describe.each(getConfiguredTestDialects())(
           parentId: ids.sweeping,
           parentTable: "dc_sweeping",
           access: { overrideAccess: true },
+          write: NOT_AN_ENTRY_WRITE,
           fields: [remark] as never,
           data: { remark: { body } },
           locale,
@@ -1035,6 +1038,7 @@ describe.each(getConfiguredTestDialects())(
         parentId: ids.growing,
         parentTable: "dc_growing",
         access: { overrideAccess: true },
+        write: NOT_AN_ENTRY_WRITE,
         fields: [fieldGroup({ name: "extra", component: "card" })] as never,
         data: { extra: card("stored") },
       });
@@ -1044,6 +1048,7 @@ describe.each(getConfiguredTestDialects())(
         parentId: ids.growingAll,
         parentTable: "dc_growing",
         access: { overrideAccess: true },
+        write: NOT_AN_ENTRY_WRITE,
         fields: [fieldGroup({ name: "extra", component: "card" })] as never,
         data: { extra: card("stored") },
       });

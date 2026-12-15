@@ -40,11 +40,14 @@ import type { TemplateActionResult } from "../templates/template-actions-contrac
 
 import { created, holding, person, post } from "./transfer-harness";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 /** Someone who looks after templates, short of nothing. */
 const TEMPLATE_AUTHOR = [
   "read-templates",
   "create-templates",
   "update-templates",
+  ...PAGE_EDITOR_PERMISSIONS,
   "publish-templates",
 ];
 
@@ -413,7 +416,11 @@ describe.each(getConfiguredTestDialects())(
     it("asks each action's right before reading anything", async () => {
       const t = await boot();
       const reader = await holding(t, ["read-templates"]);
-      const creator = await holding(t, ["read-templates", "create-templates"]);
+      const creator = await holding(t, [
+        "read-templates",
+        "create-templates",
+        ...PAGE_EDITOR_PERMISSIONS,
+      ]);
 
       // No create right: refused, even for a collection that does not exist,
       // so the answer says nothing about which collections there are.
@@ -608,6 +615,7 @@ describe.each(getConfiguredTestDialects())(
           "publish-components",
           "read-components",
           "update-components",
+          ...PAGE_EDITOR_PERMISSIONS,
         ]);
 
         const answered = await post(cookie, ["components", "from-selection"], {

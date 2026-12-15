@@ -189,6 +189,11 @@ function shippedSources(dir: string): string[] {
  * Texts that match a rule but name something else, by file. Each says why.
  */
 const ALLOWED: Readonly<Record<string, readonly string[]>> = {
+  // The role permission over the Style tab's Layout and Spacing sections,
+  // named after them.
+  "packages/plugin-page-builder/src/fields/role-rights.ts": [
+    "Change layout and spacing",
+  ],
   // A Next.js layout file, in a message to the site's developer.
   "packages/plugin-page-builder/src/site/index.tsx": [
     "(its Cache Components version), then import it from the layout that",

@@ -12,6 +12,7 @@ import {
   groupLevel,
   type PluginGroup,
 } from "@admin/lib/permissions/level-rows";
+import { levelsFor } from "@admin/lib/permissions/levels";
 import { offeredSwitches } from "@admin/lib/roles/role-screen-mode";
 import { cn } from "@admin/lib/utils";
 import type { Permission } from "@admin/types/ui/form";
@@ -147,21 +148,69 @@ export function PluginLevelGroup({
             {visitors && (
               <VisitorWriteWarning permissions={ownSwitches} held={held} />
             )}
-            <PermissionSwitches
-              permissions={ownSwitches}
-              name={displayName}
-              // A plugin's own action has no level to be named after: its
-              // permission's own name says what it does.
-              labelOf={ownLabel}
-              held={held}
-              locked={locked}
-              owned={owned}
-              disabled={disabled}
-              onChange={setOwn}
-            />
+            {headedGroups(ownSwitches).map(({ heading, permissions }) => (
+              <div key={heading ?? ""} className="flex flex-col gap-2">
+                {heading !== null && (
+                  <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                    {heading}
+                  </span>
+                )}
+                <PermissionSwitches
+                  permissions={permissions}
+                  name={displayName}
+                  // A plugin's own action has no level to be named after: its
+                  // permission's own name says what it does, and its
+                  // description the rest.
+                  labelOf={ownLabel}
+                  described
+                  held={held}
+                  locked={locked}
+                  owned={owned}
+                  disabled={disabled}
+                  onChange={setOwn}
+                />
+              </div>
+            ))}
+            {/* A plugin never declares publishing its own collections: that is
+                each collection's Can publish level, so say where it is. */}
+            {group.rows.some(row =>
+              levelsFor(row.kind).includes("publish")
+            ) && (
+              <p className="text-xs text-muted-foreground">
+                Publishing is each collection&apos;s Can publish level above.
+              </p>
+            )}
           </div>
         )}
       </CollapsibleContent>
     </Collapsible>
   );
 }
+
+/**
+ * A plugin's own permissions under the headings it filed them in, in the
+ * order each heading is first met. A plugin that filed none, or all under the
+ * default one, gets a single list with no heading, as before.
+ */
+function headedGroups(
+  permissions: readonly Permission[]
+): { heading: string | null; permissions: Permission[] }[] {
+  const byHeading = new Map<string, Permission[]>();
+  for (const permission of permissions) {
+    const heading = permission.group ?? DEFAULT_GROUP;
+    const listed = byHeading.get(heading) ?? [];
+    listed.push(permission);
+    byHeading.set(heading, listed);
+  }
+  const headings = [...byHeading.keys()];
+  if (headings.length === 1 && headings[0] === DEFAULT_GROUP) {
+    return [{ heading: null, permissions: [...permissions] }];
+  }
+  return headings.map(heading => ({
+    heading,
+    permissions: byHeading.get(heading) ?? [],
+  }));
+}
+
+/** The heading the server files a permission under when its plugin names none. */
+const DEFAULT_GROUP = "General";

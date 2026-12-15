@@ -42,6 +42,8 @@ import {
 import { SITE_STYLE_SLUG } from "../site-style-storage";
 import { USAGE_BACKFILL_JOB } from "../usage-backfill-job";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
 /** Where the class usage index's rows live. */
@@ -306,7 +308,11 @@ describe.each(getConfiguredTestDialects())(
     }
 
     const lockedCard = { ...card, locked: true };
-    const DESIGN = ["read-site-style", "update-site-style"];
+    const DESIGN = [
+      "read-site-style",
+      "update-site-style",
+      ...PAGE_EDITOR_PERMISSIONS,
+    ];
 
     it("holds a locked style against a Design manager without the lock permission", async () => {
       const { t } = await boot();
