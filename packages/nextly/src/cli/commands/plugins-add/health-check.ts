@@ -12,6 +12,11 @@
  * `nextly doctor` is not part of this release, so its part of the check is
  * reported as not run.
  *
+ * A plugin may declare files of the person's own that stop it working, such
+ * as a project's own `app/sitemap.ts` for SEO. Each one the project has is
+ * named, with the reason, as a warning: the check still passes, and the file
+ * is never deleted.
+ *
  * @module cli/commands/plugins-add/health-check
  */
 import { readFile } from "node:fs/promises";
@@ -20,12 +25,15 @@ import { resolve } from "node:path";
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import { NextlyError } from "../../../errors/nextly-error";
+import type { PluginPackageDeclaration } from "../../../plugins/declaration/format";
 import type { PluginDefinition } from "../../../plugins/plugin-context";
 import {
   clearConfigCache,
   loadConfig,
   type LoadConfigResult,
 } from "../../utils/config-loader";
+
+import { presentConflicts } from "./project-files";
 
 /** Each thing the health check asks, in the order it asks them. */
 const HEALTH_CHECKS = [
@@ -38,17 +46,23 @@ const HEALTH_CHECKS = [
   "doctor",
 ] as const;
 
-export type HealthCheckName = (typeof HEALTH_CHECKS)[number];
+/** Asked only of a plugin that declares files of the person's own it conflicts with. */
+type ConflictCheckName = "conflicting-files";
+
+export type HealthCheckName =
+  | (typeof HEALTH_CHECKS)[number]
+  | ConflictCheckName;
 
 /** How one check came out. */
 export interface HealthCheckItem {
   check: HealthCheckName;
   /**
-   * `passed` or `failed`; `left-to-build` where the run left the database to
+   * `passed` or `failed`; `warned` where it passed with something the person
+   * should know; `left-to-build` where the run left the database to
    * the build, so there is nothing on it to check yet; `not-run` where an
    * earlier check failed, or the check is not available.
    */
-  outcome: "passed" | "failed" | "left-to-build" | "not-run";
+  outcome: "passed" | "warned" | "failed" | "left-to-build" | "not-run";
   detail: string | null;
 }
 
@@ -82,6 +96,8 @@ export interface HealthCheckInput {
   ) => Promise<DatabaseHealth>;
   /** Whether the types file holds what the config generates now; the default generates it. */
   typesCurrent?: (loaded: LoadConfigResult, cwd: string) => Promise<boolean>;
+  /** The files of the person's own the plugin declares it conflicts with, and why. */
+  conflictingFiles?: PluginPackageDeclaration["conflictingFiles"];
 }
 
 /** An error's message, for a check's detail. */
@@ -340,8 +356,44 @@ const resultOf = (checks: HealthCheckItem[]): HealthCheckResult => ({
   checks,
 });
 
+/**
+ * The conflicting files the project has, named with their reasons as a
+ * warning; none where the plugin declares none.
+ */
+async function conflictChecks(
+  input: HealthCheckInput
+): Promise<HealthCheckItem[]> {
+  const declared = input.conflictingFiles ?? [];
+  if (declared.length === 0) return [];
+  const present = await presentConflicts(input.cwd, {
+    conflictingFiles: declared,
+  });
+  return [
+    present.length === 0
+      ? item("conflicting-files", "passed")
+      : item(
+          "conflicting-files",
+          "warned",
+          present
+            .map(
+              each =>
+                `${each.path} is yours and stops the plugin working: ${each.reason}. It is kept, never deleted.`
+            )
+            .join(" ")
+        ),
+  ];
+}
+
 /** Runs the health check. */
 export async function runHealthCheck(
+  input: HealthCheckInput
+): Promise<HealthCheckResult> {
+  const checks = await projectChecks(input);
+  return resultOf([...checks.checks, ...(await conflictChecks(input))]);
+}
+
+/** The checks of the config, the plugin, the types and the database. */
+async function projectChecks(
   input: HealthCheckInput
 ): Promise<HealthCheckResult> {
   // A fresh load: what an earlier step read is not taken for what is there now.

@@ -73,6 +73,7 @@ import {
   type PluginDeclarationDifference,
 } from "../../plugins/declaration/compare";
 import type { PluginSiteFacts } from "../../plugins/declaration/fits-site";
+import type { PluginPackageDeclaration } from "../../plugins/declaration/format";
 import { readPluginPackageDeclaration } from "../../plugins/declaration/read";
 import type { PluginDefinition } from "../../plugins/plugin-context";
 import {
@@ -122,6 +123,8 @@ import {
   applyPlan,
   HealthCheckFailed,
   runDatabaseStep,
+  runEnvStep,
+  runFilesStep,
   type StepDone,
 } from "./plugins-add/apply";
 import { buildScriptEdit } from "./plugins-add/build-script";
@@ -129,6 +132,7 @@ import {
   manualRegistrationLines,
   pluginRegistrationEdit,
 } from "./plugins-add/config-registration";
+import { plannedEnvVars } from "./plugins-add/env-vars";
 import type { SnapshotPaths } from "./plugins-add/file-snapshot";
 import {
   checkPluginFits,
@@ -143,6 +147,7 @@ import {
 } from "./plugins-add/installed-package";
 import {
   differencesFromPlan,
+  envAndFileNextSteps,
   lineDiff,
   pluginAddPlan,
   pluginAddPlanText,
@@ -152,6 +157,7 @@ import {
   type PluginAddPlanBuild,
   type PluginAddPlanConfig,
 } from "./plugins-add/plan";
+import { plannedFiles, pluginRecordFile } from "./plugins-add/project-files";
 import {
   entryText,
   optionProblem,
@@ -850,6 +856,10 @@ async function planAdd(
   });
   const planOnly = options.plan === true || options.dryRun === true;
   const config = await configSection(read, site, cwd, options, planOnly, notes);
+  // The env vars and project files as the project has them now.
+  const declared: Partial<PluginPackageDeclaration> =
+    check.reading.kind === "declared" ? check.reading.declaration : {};
+  const { parse } = await import("@babel/parser");
   const plan = pluginAddPlan({
     package: read.name,
     version: read.version,
@@ -862,6 +872,8 @@ async function planAdd(
     site,
     companions: await companionsOf(check, read, registry),
     config,
+    env: await plannedEnvVars(cwd, declared.env ?? []),
+    files: await plannedFiles(cwd, read.name, declared, parse),
     build: await buildSection(read.name, cwd),
     alreadyAdded: added,
     newerVersion:
@@ -1163,10 +1175,15 @@ async function typesStep(
   return { outcome: "done" };
 }
 
-/** The env files and generated files the apply may change, beside package.json, the lockfile and the config. */
+/**
+ * The env files, project files and generated files the apply may change,
+ * beside package.json, the lockfile and the config: each file the plan adds
+ * or wraps, and the record of added files, so a failure removes them again.
+ */
 async function touchedPaths(
   cwd: string,
-  options: ResolvedAddOptions
+  options: ResolvedAddOptions,
+  plan: PluginAddPlan
 ): Promise<SnapshotPaths> {
   const detected = detectPackageManager(cwd);
   const config = configFileOf(cwd, options);
@@ -1200,6 +1217,10 @@ async function touchedPaths(
       ...LOCKFILE_NAMES.map(name => join(detected.root, name)),
       ...(config === undefined ? [] : [config]),
       ...ENV_FILES.map(name => join(cwd, name)),
+      ...plan.files
+        .filter(file => file.change === "add" || file.change === "wrap")
+        .map(file => join(cwd, file.path)),
+      pluginRecordFile(cwd, config),
       typesFile,
       ...GENERATED_BESIDE_TYPES.map(beside),
     ],
@@ -1247,22 +1268,7 @@ async function installedPackages(
 /** What to do next once the plugin is added: the env vars and files still the person's, then start the site. */
 function nextSteps(plan: PluginAddPlan): string[] {
   return [
-    ...(plan.byNextly.env
-      ? plan.env.map(
-          variable =>
-            `Fill in ${variable.name} in ${variable.file}: ${variable.description}`
-        )
-      : plan.env.map(
-          variable =>
-            `Add ${variable.name}= to ${variable.file} and fill it in: ${variable.description}`
-        )),
-    ...(plan.byNextly.files
-      ? []
-      : plan.files.map(file =>
-          file.change === "add"
-            ? `Copy ${file.from ?? file.path} from the package to ${file.path}.`
-            : `Wrap the export of ${file.path} in ${file.wrapper ?? "the plugin's wrapper"}.`
-        )),
+    ...envAndFileNextSteps(plan),
     "Start your dev server (next dev) or run your build to see it.",
   ];
 }
@@ -1349,9 +1355,13 @@ async function apply(
   let registered: Registered | undefined;
   let database: StepDone["outcome"] = "skipped";
   const pluginName = () => registered?.plugin.name ?? name;
+  // The env vars and files the plan was made from, applied as they stand then.
+  const reading = readPluginPackageDeclaration(planned.read.manifest);
+  const declared: Partial<PluginPackageDeclaration> =
+    reading.kind === "declared" ? reading.declaration : {};
   const outcome = await applyPlan({
     cwd,
-    touches: await touchedPaths(cwd, options),
+    touches: await touchedPaths(cwd, options, planned.plan),
     steps: [
       {
         step: "install",
@@ -1373,6 +1383,17 @@ async function apply(
         step: "config",
         run: () => register(name, registered as Registered, cwd, options),
       },
+      { step: "env", run: () => runEnvStep(cwd, name, declared.env) },
+      {
+        step: "files",
+        run: () =>
+          runFilesStep({
+            cwd,
+            packageName: name,
+            declaration: declared,
+            recordFile: pluginRecordFile(cwd, configFileOf(cwd, options)),
+          }),
+      },
       { step: "build", run: () => addBuildStep(pluginName(), cwd) },
       { step: "types", run: () => typesStep(options, context) },
       { step: "load", run: () => loadsWithPlugin(pluginName(), cwd, options) },
@@ -1393,6 +1414,7 @@ async function apply(
             pluginName: pluginName(),
             database:
               database === "left-to-build" ? "left-to-build" : "applied",
+            conflictingFiles: declared.conflictingFiles,
           });
           const failed = health.checks.filter(
             each => each.outcome === "failed"

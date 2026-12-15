@@ -90,7 +90,7 @@ describe("the plan for a plugin declared like SEO", () => {
         "  + nextly.config.ts  plugins: [ …, seoPlugin() ]",
         "      + import { seoPlugin } from "@nextlyhq/plugin-seo";",
         "      +   plugins: [seoPlugin()],",
-        "  ! .env.local   NEXT_PUBLIC_SITE_URL=  (to fill in; add it yourself for now)",
+        "  + .env         NEXT_PUBLIC_SITE_URL=  (to fill in; also in .env.example)",
         "  + tables       seo_redirects, seo_settings → migrations; back up your database first",
         "  + database     runs its install step",
         "  + commands     seo.audit · seo.redirects.import · seo.redirects.export",
@@ -116,17 +116,17 @@ describe("the plan for a plugin declared like SEO", () => {
 });
 
 describe("the steps the person takes until the apply does them", () => {
-  it("marks the backup, each file and each env var as the person's own", async () => {
+  it("marks the backup as the person's own, and the files and env vars as Nextly's", async () => {
     const seo = pluginAddPlanText(await planFor("seo"));
     expect(seo).toContain(
-      "  ! .env.local   NEXT_PUBLIC_SITE_URL=  (to fill in; add it yourself for now)"
+      "  + .env         NEXT_PUBLIC_SITE_URL=  (to fill in; also in .env.example)"
     );
     expect(seo).toContain(
       "  + tables       seo_redirects, seo_settings → migrations; back up your database first"
     );
     const notes = pluginAddPlanText(await planFor("@nextly-labs/notes"));
     expect(notes).toContain(
-      "  ! file         app/notes/page.tsx from the package (add it yourself for now)"
+      "  + file         app/notes/page.tsx (from the package)"
     );
   });
 });
@@ -143,7 +143,7 @@ describe("the plan of each tier", () => {
           "  + nextly.config.ts  plugins: [ …, notesPlugin ]",
           "      + import { notesPlugin } from "@nextly-labs/notes";",
           "      +   plugins: [notesPlugin],",
-          "  ! file         app/notes/page.tsx from the package (add it yourself for now)",
+          "  + file         app/notes/page.tsx (from the package)",
           "  + collections  notes → migrations; back up your database first",
           "    access       declares no access beyond its own data",
           "  + build        nextly plugins install @nextly-labs/notes, after nextly migrate",
@@ -230,6 +230,8 @@ describe("the plan for a Labs plugin that has graduated", () => {
       byHand: [],
       reason: null,
     },
+    env: [],
+    files: [],
     build: {
       file: "package.json",
       change: "present",
@@ -268,12 +270,12 @@ describe("the plan document", () => {
     }
   });
 
-  it("says which steps Nextly takes itself: not yet the backup, the files or the env vars", async () => {
+  it("says which steps Nextly takes itself: the files and the env vars, not yet the backup", async () => {
     for (const name of ["seo", "@nextly-labs/notes"]) {
       expect((await planFor(name)).byNextly).toEqual({
         backup: false,
-        files: false,
-        env: false,
+        files: true,
+        env: true,
       });
     }
   });
