@@ -71,11 +71,17 @@ test("a refused save puts the server's reason on its field and keeps the edit", 
     expect.objectContaining({ path: "title", message: REASON })
   );
 
-  // The form puts it on Title, as the field's own error: the field is marked
-  // invalid and the reason is shown, not a toast that only says the save
-  // failed.
-  await expect(titleField).toHaveAttribute("aria-invalid", "true");
-  await expect(main.getByText(REASON).first()).toBeVisible();
+  // The form names Title in its list of fields to fix, with the server's
+  // own reason, rather than a message that only says the save failed. The
+  // entry in the list is a button that takes the author to the field.
+  const fix = page
+    .getByRole("listitem")
+    .filter({ hasText: "Please fix the following errors" });
+  await expect(fix).toBeVisible();
+  await expect(
+    fix.getByRole("button", { name: "Title", exact: true })
+  ).toBeVisible();
+  await expect(fix).toContainText(REASON);
   await expect(
     includingHidden(page).getByText("Validation failed.", { exact: true })
   ).toHaveCount(0);
