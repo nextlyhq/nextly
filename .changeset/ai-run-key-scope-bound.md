@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-A Direct API AI run, stream or embedding made with an API key's scope must now name, by `apiKeyId`, the very key authentication made that scope from (a scope built by hand is refused), so revoking that key stops the run even while another key with the same owner, role and grants still stands.
+A Direct API AI run, stream or embedding made with an API key's scope must now name, by `apiKeyId`, the very key authentication made that scope from (a scope built by hand is refused), so revoking that key stops the run even while another key with the same owner, role and grants still stands. `nextly.access.checkApiKey` now also returns the key's `apiKeyId` beside its `actor` scope, so a site's own route can pass both on.
