@@ -51,6 +51,11 @@ const toasts = vi.hoisted(() => ({
   }[],
 }));
 
+// "Publish design changes" reads the site style on its own, through a query
+// these studios are drawn without; its own tests draw it.
+vi.mock("./publish-design-changes", () => ({
+  PublishDesignChangesInHeader: () => null,
+}));
 vi.mock("@nextlyhq/ui", async importOriginal => {
   const actual = await importOriginal<typeof import("@nextlyhq/ui")>();
   return {

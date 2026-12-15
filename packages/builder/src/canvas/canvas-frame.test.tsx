@@ -159,6 +159,50 @@ describe("the canvas frame", () => {
     expect(reported).toHaveBeenLastCalledWith(1);
   });
 
+  it("fits the page inside a 4px well round it, so a ring at the page's edge has room outside it", () => {
+    /*
+     * The region measures 1288 by 808: Desktop's 1280 and the well on both
+     * sides. The page is painted at actual size into what the well leaves,
+     * and the stage holds the well as padding, so nothing runs past the
+     * region and a ring 4px outside a block flush with the page is drawn in
+     * the well rather than over the block.
+     */
+    class MeasuredRegion {
+      constructor(
+        private readonly report: (entries: { contentRect: DOMRect }[]) => void
+      ) {}
+      observe(): void {
+        this.report([{ contentRect: new DOMRect(0, 0, 1288, 808) }]);
+      }
+      disconnect(): void {}
+      unobserve(): void {}
+    }
+    vi.stubGlobal("ResizeObserver", MeasuredRegion);
+    try {
+      const reported = vi.fn();
+      const { container } = render(
+        <CanvasFrame
+          width={1280}
+          zoom={FIT_ZOOM}
+          onScale={reported}
+          title="Home"
+          source={TEST_SOURCE}
+        />
+      );
+      const frame = frameIn(container);
+      expect(frame.style.transform).toBe("scale(1)");
+      expect(reported).toHaveBeenLastCalledWith(1);
+      const box = frame.parentElement;
+      expect(box?.style.width).toBe("1280px");
+      expect(box?.style.height).toBe("800px");
+      const stage = box?.parentElement;
+      expect(stage?.classList.contains("nx-canvas-stage")).toBe(true);
+      expect(stage?.style.padding).toBe("4px");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("is named for the page it shows", () => {
     const { container } = render(
       <CanvasFrame width={1280} title="Pricing" source={TEST_SOURCE} />

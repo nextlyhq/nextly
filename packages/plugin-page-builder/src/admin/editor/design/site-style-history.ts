@@ -220,6 +220,7 @@ export function useSiteStyleHistory(): {
     return {
       settled,
       preview,
+      rewritten: () => setRevision(revision => revision + 1),
       record: step =>
         recorder.current?.({
           undo: replay(step.undo, "undone"),
