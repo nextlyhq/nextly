@@ -77,6 +77,12 @@ interface ActionsStub {
 }
 let documentActions: ActionsStub | null = null;
 
+/** The builder's Details around the field, where a case draws it there. */
+const inDetails: {
+  details: { shown: boolean; show: (shown: boolean) => void } | null;
+  unsaved: { path: string; value: unknown } | null;
+} = { details: null, unsaved: null };
+
 /** What the stored-style read answers with for the test in hand. */
 let siteStyleRead: { data: unknown; isPending: boolean; error: Error | null } =
   { data: undefined, isPending: false, error: null };
@@ -101,8 +107,9 @@ vi.mock("./site-style-read", () => ({
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
-  // No second view of the page: the editor draws no Details.
-  useDocumentDetails: () => null,
+  // No second view of the page, until a case opens its Details.
+  useDocumentDetails: () => inDetails.details,
+  useDocumentViewUnsaved: () => inDetails.unsaved,
   // No history offered here: the editor draws no History.
   useDocumentViewHistory: () => null,
   DocumentHistoryPanel: () => null,
@@ -280,6 +287,8 @@ function Host({
 }
 
 beforeEach(() => {
+  inDetails.details = null;
+  inDetails.unsaved = null;
   siteStyleRead = { data: undefined, isPending: false, error: null };
   componentAnswer = undefined;
   fetched.length = 0;
@@ -608,5 +617,70 @@ describe("the entry form on an entry never saved", () => {
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(action.disabled).toBe(false));
     expect(screen.queryByText("Please fix the errors.")).toBeNull();
+  });
+});
+
+describe("the field inside its own builder's Details", () => {
+  /** The canvas holds three blocks; the form still holds the one it opened with. */
+  const ON_THE_CANVAS = {
+    ...DOCUMENT,
+    nodes: ["a", "b", "c"].map(id => ({ ...DOCUMENT.nodes[0], id })),
+  };
+
+  function openDetails(path = "body", value: unknown = ON_THE_CANVAS) {
+    const show = vi.fn();
+    inDetails.details = { shown: true, show };
+    inDetails.unsaved = { path, value };
+    return show;
+  }
+
+  it("is one line, counting the sections the canvas holds, with no second page drawn", () => {
+    openDetails();
+    const { container } = render(<Host />);
+
+    expect(
+      screen.getByText("Page content and layout · 3 sections")
+    ).toBeTruthy();
+    expect(container.querySelector(PREVIEW)).toBeNull();
+    expect(screen.queryByText(OPEN_BUILDER_LABEL)).toBeNull();
+  });
+
+  it("goes back to the page from Edit on page, leaving the address to the admin", () => {
+    const show = openDetails();
+    render(<Host />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit on page" }));
+
+    expect(show.mock.calls).toEqual([[false]]);
+    expect(navigated).toEqual([]);
+  });
+
+  it.each([
+    [1, "Page content and layout · 1 section"],
+    [0, "Page content and layout · no sections yet"],
+  ])("says %i in words", (count, line) => {
+    openDetails("body", {
+      ...ON_THE_CANVAS,
+      nodes: ON_THE_CANVAS.nodes.slice(0, count),
+    });
+    render(<Host />);
+    expect(screen.getByText(line)).toBeTruthy();
+  });
+
+  it("offers no edit where the document is only being read", () => {
+    openDetails();
+    render(<Host readOnly />);
+
+    expect(
+      screen.getByText("Page content and layout · 3 sections")
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Edit on page" })).toBeNull();
+  });
+
+  it("keeps its card where the builder is open on another field", () => {
+    openDetails("other");
+    const { container } = render(<Host />);
+
+    expect(container.querySelector(PREVIEW)).not.toBeNull();
+    expect(screen.queryByText(/Page content and layout/)).toBeNull();
   });
 });

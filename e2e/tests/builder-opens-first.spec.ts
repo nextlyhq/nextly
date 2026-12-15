@@ -1,14 +1,14 @@
 /**
- * Pages open straight in the builder, and the rest of the document stays one
- * step away. A Pages row, a row found by search and a Continue card row open
+ * Pages open straight in the builder, with the rest of the document in its
+ * Details. A Pages row, a row found by search and a Continue card row open
  * the builder on the page's own field; a middle click opens it in a new tab,
  * and opening the form changes nothing about where the next click lands. (A
  * collection made at runtime opens the same way: `builder-opens-first-runtime`,
  * on a development server, since a production build makes none.) In the
- * builder, the top bar's ⋯ menu holds
- * "Open in the content editor", which carries an unsaved edit to the form and back without
- * asking, as the same words at the bottom of Page settings do, and "Pin to
- * dashboard", the entry page's own pin. The back arrow is
+ * builder, the top bar's ⋯ menu holds the page's own actions, "Pin to
+ * dashboard", the entry page's own pin, among them, and no way to the form:
+ * the page's fields are its Details, which Page settings opens with an
+ * unsaved edit kept. The back arrow is
  * "Back to Pages", asking first while work is unsaved; on a post, which opens
  * as a form, it stays "Exit editor" and returns to the form. No list row and
  * no entry header carries a pin of its own.
@@ -178,36 +178,27 @@ test.describe("where a page opens", () => {
 });
 
 test.describe("the builder's ⋯ menu", () => {
-  test("Open in the content editor carries an unsaved edit to the form and back, asking nothing", async ({
+  test("holds the page's own actions and no way to the form, whose fields are its Details", async ({
     page,
   }) => {
-    const title = `Open in the content editor ${RUN}`;
+    const title = `No way to the form ${RUN}`;
     const id = await savePage(page.request, title);
     await gotoAdmin(page, `${LIST}/${id}/builder?field=content`);
     await builderOpen(page);
-    await deleteSecondHeading(page);
 
     await moreMenu(page);
-    await page
-      .getByRole("menuitem", { name: "Open in the content editor" })
-      .click();
-    await expect(page).toHaveURL(formAt(id));
-    await expect(leaveQuestion(page)).toHaveCount(0);
-    // The form holds the edit, unsaved.
-    const bar = page.getByTestId("document-bar");
-    await expect(bar.getByText("Unsaved changes")).toBeVisible();
-
-    // And back to the builder by the bar's way in, on its main button's
-    // menu: the edit is still there.
-    await chooseFromMainMenu(page, "Open in builder");
-    await expect(page).toHaveURL(builderAt(id));
-    await expect(leaveQuestion(page)).toHaveCount(0);
-    await expect(await block(page, FIRST)).toBeVisible();
-    await expect(await block(page, SECOND)).toHaveCount(0);
+    const menu = page.getByRole("menu");
+    await expect(menu.getByRole("menuitem", { name: "Copy ID" })).toBeVisible();
+    await expect(
+      menu.getByRole("menuitem", { name: "Delete page…" })
+    ).toBeVisible();
+    await expect(
+      menu.getByRole("menuitem", { name: "Open in the content editor" })
+    ).toHaveCount(0);
   });
 
   // Page settings' door opens the page's Details now, the form's own fields in
-  // the editor, with no way out to the form there (the editor's ⋯ keeps it),
+  // the editor, with no way out to the form there, as the ⋯ menu has none,
   // so the case asserts Details holds the unsaved edit instead.
   test("Page settings' door opens Details, keeping an unsaved edit, with no way out to the form", async ({
     page,
