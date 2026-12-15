@@ -5,7 +5,7 @@
  * tests), the sign-in card, and the phone header a screen falls back to when
  * it takes the top bar away. With a logo configured, each draws that logo.
  */
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@admin/__tests__/utils";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 

@@ -84,15 +84,6 @@ vi.mock("./collection-templates-group", () => ({
   ),
 }));
 
-// The Header & footer group reads its own routes; it is tested on its own.
-vi.mock("../header-footer/header-footer-group", () => ({
-  HeaderFooterGroup: () => (
-    <section aria-label="Header & footer">
-      <button type="button" aria-label="Header & footer, 2" />
-    </section>
-  ),
-}));
-
 const client = {
   createPage:
     vi.fn<
@@ -220,9 +211,6 @@ function Harness() {
       <output aria-label="Settings request">
         {mount.settingsRequest?.count ?? "none"}
       </output>
-      <button type="button" onClick={mount.revealSets}>
-        Reveal sets
-      </button>
       <button type="button" onClick={mount.revealTemplates}>
         Reveal templates
       </button>
@@ -278,33 +266,32 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-describe("on a site that draws its header and footer in code", () => {
+describe("headers and footers", () => {
   afterEach(() => {
     clientConfig = undefined;
   });
 
-  it("draws no Header & footer group and says why, with the docs", async () => {
+  it("are not in the Pages panel: no group and no line about them", async () => {
+    // Headers and footers are components, listed in Components.
+    await mount([item("a", "Home")]);
+    expect(
+      screen.queryByRole("region", { name: "Header & footer" })
+    ).toBeNull();
+    expect(screen.queryByText(/header|footer/i)).toBeNull();
+  });
+
+  it("are not in the Pages panel on a site that draws its own in code", async () => {
     clientConfig = { siteHeaderFooter: "code" };
     await mount([item("a", "Home")]);
     expect(
       screen.queryByRole("region", { name: "Header & footer" })
     ).toBeNull();
-    const line = screen.getByText(
-      "This site draws its header and footer in code."
-    );
-    expect(line.querySelector("a")?.getAttribute("href")).toContain(
-      "a-site-that-draws-its-header-and-footer-in-code"
-    );
+    expect(screen.queryByText(/header|footer/i)).toBeNull();
   });
 
-  it("draws the group and no line on a site whose header and footer are the Page Builder's", async () => {
-    await mount([item("a", "Home")]);
-    expect(
-      screen.getByRole("region", { name: "Header & footer" })
-    ).toBeTruthy();
-    expect(
-      screen.queryByText("This site draws its header and footer in code.")
-    ).toBeNull();
+  it("are not offered to be shown from the panel's mount", () => {
+    const { result } = renderHook(() => usePagesPanel(true));
+    expect(result.current).not.toHaveProperty("revealSets");
   });
 });
 
@@ -507,7 +494,7 @@ describe("the list", () => {
 });
 
 describe("the panel's groups", () => {
-  it("shows Pages, then Header & footer, then Collection templates", async () => {
+  it("shows Pages, then Collection templates, and no Header & footer group", async () => {
     await mount([item("a", "Home")]);
     // The groups' folding headings, in the order they are drawn.
     const headings = screen
@@ -516,11 +503,7 @@ describe("the panel's groups", () => {
       .filter(label =>
         /^(Pages|Header & footer|Collection templates), \d+$/.test(label)
       );
-    expect(headings).toEqual([
-      "Pages, 1",
-      "Header & footer, 2",
-      "Collection templates, 1",
-    ]);
+    expect(headings).toEqual(["Pages, 1", "Collection templates, 1"]);
   });
 
   it("keeps the Pages group folded for the author who folded it, and only them", async () => {
@@ -547,26 +530,6 @@ describe("the panel's groups", () => {
         .getByRole("button", { name: "Pages, 1" })
         .getAttribute("aria-expanded")
     ).toBe("true");
-  });
-});
-
-describe("showing the sets", () => {
-  it("unfolds the Header & footer group when asked to show the sets", async () => {
-    kept.set(
-      "nextly:page-builder:pages-folds:ada",
-      JSON.stringify(["header-footer"])
-    );
-    Element.prototype.scrollIntoView = vi.fn();
-    await mount([item("a", "Home")]);
-    await userEvent.click(screen.getByRole("button", { name: "Reveal sets" }));
-    await vi.waitFor(() =>
-      expect(
-        JSON.parse(kept.get("nextly:page-builder:pages-folds:ada") ?? "[]")
-      ).toEqual([])
-    );
-    await vi.waitFor(() =>
-      expect(Element.prototype.scrollIntoView).toHaveBeenCalled()
-    );
   });
 });
 

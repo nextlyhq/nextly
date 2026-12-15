@@ -10,9 +10,10 @@ import { describe, expect, it } from "vitest";
 
 import { chromeStylesheetSource } from "./chrome-stylesheet";
 
+// Comments out, so a comment's commas are never read as a selector list's.
 const CHROME = chromeStylesheetSource(url =>
   readFileSync(fileURLToPath(url), "utf8")
-);
+).replace(/\/\*[\s\S]*?\*\//g, "");
 
 /** The body of the rule whose selector list names `selector`. */
 function ruleFor(selector: string): string | undefined {

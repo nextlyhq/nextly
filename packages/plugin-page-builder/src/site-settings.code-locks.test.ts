@@ -49,9 +49,7 @@ function removalOver(locked: boolean) {
   const removal = {
     stored,
     defaults: codeSiteStyle({
-      breakpoints: locked
-        ? { value: TABLET_1024, locked: true }
-        : TABLET_1024,
+      breakpoints: locked ? { value: TABLET_1024, locked: true } : TABLET_1024,
     }),
     count: async () => ({ removed: [], unreadable: 0, complete: true }),
   } as unknown as BreakpointRemoval;
@@ -75,7 +73,12 @@ describe("screen sizes the site's code locks", () => {
       { breakpoints: null },
     ]) {
       await expect(
-        writeSiteBreakpoints(post(body), ctx as never, { updateSingle }, removal)
+        writeSiteBreakpoints(
+          post(body),
+          ctx as never,
+          { updateSingle },
+          removal
+        )
       ).rejects.toMatchObject({
         code: "FORBIDDEN",
         publicMessage: LOCKED_WORDS,
@@ -146,13 +149,13 @@ describe("a CSS variable prefix the site's code locks", () => {
       { prefix: "--acme-", dryRun: true },
       { prefix: "--acme-" },
     ]) {
-      await expect(route.handler(post(body), ctx as never)).rejects.toMatchObject(
-        {
-          code: "FORBIDDEN",
-          publicMessage:
-            "The CSS variable prefix is set by your developer in the site's code, so it can't be changed here.",
-        }
-      );
+      await expect(
+        route.handler(post(body), ctx as never)
+      ).rejects.toMatchObject({
+        code: "FORBIDDEN",
+        publicMessage:
+          "The CSS variable prefix is set by your developer in the site's code, so it can't be changed here.",
+      });
     }
   });
 });
