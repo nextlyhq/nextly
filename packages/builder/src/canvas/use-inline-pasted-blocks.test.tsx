@@ -267,4 +267,33 @@ describe("a paste of headings or lists into a Text", () => {
     expect(findNode(editor.document.nodes, "t")?.type).toBe("core/text");
     expect(applied).toEqual([]);
   });
+
+  it("opens the Rich text again with the caret in the block the paste left it in", async () => {
+    const { attached } = await openText();
+    // What the editor shows after the paste: the caret in the empty
+    // paragraph after the heading, which has the heading's end's offset.
+    const words = document.querySelector<HTMLElement>("[data-nx-prop]");
+    if (words === null) throw new Error("no words");
+    words.innerHTML = "<p>Hello </p><h2>Privacy policy</h2><p><br></p>";
+    const empty = words.children[2];
+    if (empty === undefined) throw new Error("no empty paragraph");
+    const range = document.createRange();
+    range.setStart(empty, 0);
+    range.collapse(true);
+    document.getSelection()?.removeAllRanges();
+    document.getSelection()?.addRange(range);
+
+    await act(async () => {
+      attached[0]?.options.paragraph?.takeBlocks?.(PASTED);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(attached[1]?.session.focus).toHaveBeenCalledWith({
+      block: 2,
+      offset: 0,
+    });
+  });
 });

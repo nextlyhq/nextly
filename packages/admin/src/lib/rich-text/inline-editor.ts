@@ -89,8 +89,13 @@ export interface InlineRichTextSession {
    * a caller that knows where the author clicked must say so, or their first
    * keystroke appends to the end of the passage instead of editing the word
    * they double-clicked.
+   *
+   * `at` may also name a block and an offset into its words
+   * ({@link InlineCaretPlace}): where a character offset alone is ambiguous,
+   * as at the start of an empty paragraph after a heading, which has the
+   * same offset as the heading's end.
    */
-  focus(at?: number): void;
+  focus(at?: number | InlineCaretPlace): void;
   /**
    * The passage as it now stands, in the stored shape.
    *
@@ -157,6 +162,15 @@ export interface InlineRichTextSession {
    * passage held to one paragraph, which holds no blocks but its one.
    */
   block(kind: InlineBlockKind): void;
+}
+
+/**
+ * A caret's place in a passage by its block: the passage's `block`-th
+ * top-level block, `offset` characters into its words.
+ */
+export interface InlineCaretPlace {
+  readonly block: number;
+  readonly offset: number;
 }
 
 /** A mark a toolbar turns on and off. */
@@ -489,14 +503,25 @@ const WORD_LIST_MARKER = /mso-list:\s*ignore/i;
 /** A marker that numbers its item, as Lexical's own Word import reads one. */
 const WORD_NUMBERED_MARKER = /^[A-Za-z0-9]+[.)]/;
 
+/** A marker's number, where it is one ("4." or "4)"). */
+const WORD_NUMBER = /^(\d+)[.)]/;
+
 /** A Word list paragraph's place: its list, its depth, and its marker. */
 interface WordListItem {
   readonly element: Element;
   readonly list: string;
   readonly depth: number;
   readonly numbered: boolean;
+  /** The marker's number, where it is one: where a copied list starts. */
+  readonly number: number | undefined;
   /** The span holding the marker, taken out as the item becomes a `<li>`. */
   readonly marker: Element | null;
+}
+
+/** The number a Word list marker shows, or `undefined` for none. */
+function wordNumber(marker: string): number | undefined {
+  const found = WORD_NUMBER.exec(marker);
+  return found === null ? undefined : Number(found[1]);
 }
 
 /** `element` as a Word list item, or `null` when it is not one. */
@@ -513,6 +538,7 @@ function wordListItem(element: Element): WordListItem | null {
     list: found[1] ?? "",
     depth: Math.max(1, Number(found[2])),
     numbered: WORD_NUMBERED_MARKER.test(markerText),
+    number: wordNumber(markerText),
     marker,
   };
 }
@@ -579,7 +605,7 @@ function wordList(document: Document, run: readonly WordListItem[]): Element {
     while ((open.at(-1)?.depth ?? 0) > depth) open.pop();
     let level = open.at(-1);
     if (level === undefined || level.depth < depth) {
-      const list = document.createElement(entry.numbered ? "ol" : "ul");
+      const list = wordListElement(document, entry);
       (level?.item ?? level?.list)?.append(list);
       root ??= list;
       level = { depth, list, item: null };
@@ -590,6 +616,17 @@ function wordList(document: Document, run: readonly WordListItem[]): Element {
     level.item = item;
   }
   return root ?? document.createElement("ul");
+}
+
+/**
+ * The list a Word list item opens: numbered from the number its marker
+ * shows, so steps 4 and 5 copied alone stay 4 and 5.
+ */
+function wordListElement(document: Document, entry: WordListItem): Element {
+  const list = document.createElement(entry.numbered ? "ol" : "ul");
+  if (entry.number !== undefined && entry.number > 1)
+    list.setAttribute("start", String(entry.number));
+  return list;
 }
 
 /** A Word list paragraph's words as a list item, its marker left out. */
@@ -686,9 +723,13 @@ async function build(): Promise<InlineRichTextEditor> {
    * An offset past the end simply leaves the caret wherever the walk ran out,
    * which is the end — the same place it would have gone with no offset at all.
    */
-  const placeCaret = (offset: number): void => {
+  const placeCaret = (at: number | InlineCaretPlace): void => {
+    if (typeof at !== "number") {
+      placeCaretInBlock(at);
+      return;
+    }
     editor.update(() => {
-      let remaining = offset;
+      let remaining = at;
       for (const node of $textInOrder()) {
         const size = node.getTextContentSize();
         if (remaining <= size) {
@@ -701,12 +742,38 @@ async function build(): Promise<InlineRichTextEditor> {
   };
 
   /**
+   * Puts the caret in a top-level block, `offset` characters into its words:
+   * at its start when it holds none (an empty paragraph), and at the
+   * passage's end when there is no such block.
+   */
+  const placeCaretInBlock = (at: InlineCaretPlace): void => {
+    editor.update(() => {
+      const block = $getRoot().getChildAtIndex(at.block);
+      if (!$isElementNode(block)) return;
+      let remaining = at.offset;
+      for (const node of $textInOrder(block)) {
+        const size = node.getTextContentSize();
+        if (remaining <= size) {
+          node.select(remaining, remaining);
+          return;
+        }
+        remaining -= size;
+      }
+      if (remaining === 0 || block.getTextContentSize() === 0)
+        block.selectStart();
+      else block.selectEnd();
+    });
+  };
+
+  /**
    * The passage's text nodes in reading order, inside a read or an update:
    * what a character offset into the passage is counted across, both ways.
    */
-  const $textInOrder = (): ReturnType<typeof lexical.$createTextNode>[] => {
+  const $textInOrder = (
+    within: LexicalNode = $getRoot()
+  ): ReturnType<typeof lexical.$createTextNode>[] => {
     const found: ReturnType<typeof lexical.$createTextNode>[] = [];
-    const stack: LexicalNode[] = [$getRoot()];
+    const stack: LexicalNode[] = [within];
     while (stack.length > 0) {
       const node = stack.pop();
       if (node === undefined) continue;

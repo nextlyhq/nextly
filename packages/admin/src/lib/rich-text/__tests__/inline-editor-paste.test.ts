@@ -25,6 +25,7 @@ import {
   WORD,
   WORD_FROM_NESTED,
   WORD_NESTED_SIBLINGS,
+  WORD_STEPS_FOUR_AND_FIVE,
   type ClipboardFixture,
 } from "./paste-fixtures";
 
@@ -270,6 +271,21 @@ describe("a paste into a whole passage keeps its structure and drops its looks",
       "  - First sub-point",
       "  - Second sub-point",
       "  - Third sub-point",
+    ]);
+    session.detach();
+  });
+
+  it("from Microsoft Word, keeping where a copied numbered list starts", async () => {
+    const { session, element } = await attach(EMPTY);
+    session.focus(0);
+    await settle();
+
+    await paste(element, WORD_STEPS_FOUR_AND_FIVE);
+
+    expect(outline(session)).toEqual([
+      "number from 4:",
+      "  - Step four",
+      "  - Step five",
     ]);
     session.detach();
   });

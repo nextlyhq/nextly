@@ -97,8 +97,11 @@ import {
 interface Handover {
   readonly element: HTMLElement | null;
   readonly point: CaretPoint | null;
-  /** A character offset into the passage; past its end is its end. */
-  readonly caret?: number | undefined;
+  /**
+   * A character offset into the passage (past its end is its end), or a
+   * block and an offset into its words.
+   */
+  readonly caret?: number | CaretPlace | undefined;
 }
 
 const NO_HANDOVER: Handover = { element: null, point: null };
@@ -114,6 +117,37 @@ function passageIn(
   return doc === null
     ? null
     : editableElement(doc, { nodeId: editing.nodeId, prop: editing.prop });
+}
+
+/**
+ * A caret's place in a passage by its block: the passage's `block`-th
+ * top-level block, `offset` characters into its words.
+ */
+interface CaretPlace {
+  readonly block: number;
+  readonly offset: number;
+}
+
+/**
+ * Where the selection's caret is in `element`, by the top-level block it is
+ * in: unlike a character offset alone, it tells the start of an empty
+ * paragraph from the end of the heading before it.
+ */
+function caretPlaceIn(element: HTMLElement): CaretPlace | undefined {
+  const selection = element.ownerDocument.getSelection();
+  const at = selection?.focusNode ?? null;
+  if (selection === null || at === null || !element.contains(at)) {
+    return undefined;
+  }
+  const blocks = Array.from(element.children);
+  const block = blocks.findIndex(child => child.contains(at));
+  if (block === -1) return undefined;
+  const line = blocks[block];
+  const offset =
+    line === undefined
+      ? undefined
+      : characterOffsetIn(line, at, selection.focusOffset);
+  return offset === undefined ? undefined : { block, offset };
 }
 
 /** Where a point falls in a document's text, however this engine spells it. */
@@ -188,7 +222,7 @@ function caretOffsetAt(
  * one measure both a pointer's caret and the selection's are taken by.
  */
 function characterOffsetIn(
-  element: HTMLElement,
+  element: Element,
   container: Node,
   offset: number
 ): number | undefined {
@@ -262,7 +296,7 @@ export interface UseInlineRichTextResult {
 
 /** One consumer's hold on the shared editor, as this module uses it. */
 interface EditorSession {
-  focus(at?: number): void;
+  focus(at?: number | CaretPlace): void;
   read(): unknown;
   detach(): void;
   /** Keep this attachment when something else asks for the shared editor. */
@@ -602,7 +636,7 @@ interface PasteTurnHost {
   readonly turned: (
     written: BlockDocument,
     prop: string,
-    caret: number | undefined
+    caret: CaretPlace | undefined
   ) => void;
   /** The turn could not be made: the edit is finished as leaving it is. */
   readonly refused: () => void;
@@ -613,7 +647,7 @@ interface TypedPassage {
   readonly words: unknown;
   readonly editing: InlineRichTextEditing;
   readonly opened: unknown;
-  readonly caret: number | undefined;
+  readonly caret: CaretPlace | undefined;
 }
 
 /** The passage open on `element`, as typed, or `null` when none is. */
@@ -631,7 +665,7 @@ function passageTyped(
     words: live.session.read(),
     editing: live.editing,
     opened: live.opened,
-    caret: selectionOffsetIn(element),
+    caret: caretPlaceIn(element),
   };
 }
 

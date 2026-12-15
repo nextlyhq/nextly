@@ -160,3 +160,14 @@ export const WORD_NESTED_SIBLINGS: ClipboardFixture = {
   ].join(""),
   "text/plain": "o\tFirst sub-point\no\tSecond sub-point\no\tThird sub-point",
 };
+
+/** Copied from Microsoft Word: steps 4 and 5 of a numbered list. */
+export const WORD_STEPS_FOUR_AND_FIVE: ClipboardFixture = {
+  "text/html": [
+    '<html><head><meta name=Generator content="Microsoft Word 15"></head><body><!--StartFragment-->',
+    wordItem("Middle", 1, 1, "4.", "Step four"),
+    wordItem("Middle", 1, 1, "5.", "Step five"),
+    "<!--EndFragment--></body></html>",
+  ].join(""),
+  "text/plain": "4.\tStep four\n5.\tStep five",
+};
