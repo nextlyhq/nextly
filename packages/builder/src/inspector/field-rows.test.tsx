@@ -208,6 +208,15 @@ describe("a row from each Style group", () => {
     expect(rows.get("Size › Size")?.dataset.row).toBe("above");
   });
 
+  it("draws a minimum and a maximum as cells, their reset on the label's line", () => {
+    const rows = styleRows(editorFor("core/section", SECTION_STYLES));
+    for (const key of ["Size › Min width", "Size › Max width"]) {
+      expect(rows.get(key)?.hasAttribute("data-cell"), key).toBe(true);
+    }
+    // A row beside its label is no cell.
+    expect(rows.get("Size › Height")?.hasAttribute("data-cell")).toBe(false);
+  });
+
   it("puts a set value's reset in the row's end slot, beside or above", () => {
     const rows = styleRows(editorFor("core/section", SECTION_STYLES));
     for (const key of ["Size › Min width", "Effects › Box shadow"]) {
@@ -346,5 +355,28 @@ describe("a row", () => {
     expect(
       [...pair.children].map(cell => (cell as HTMLElement).dataset.row)
     ).toEqual(["above", "above"]);
+    expect(
+      [...pair.children].every(cell => cell.hasAttribute("data-cell"))
+    ).toBe(true);
+  });
+
+  it("makes a row with no type in a pair a cell labelled above, and a row inside its control none", () => {
+    const { container } = render(
+      <SideBySideRow>
+        <FieldRow label="Top" htmlFor="t">
+          <FieldRow label="Inner" htmlFor="i">
+            <input id="i" />
+          </FieldRow>
+        </FieldRow>
+      </SideBySideRow>
+    );
+    const cell = container.querySelector<HTMLElement>(
+      ".nx-field-pair > .nx-inspector__field"
+    );
+    expect(cell?.dataset.row).toBe("above");
+    expect(cell?.hasAttribute("data-cell")).toBe(true);
+    const inner = cell?.querySelector<HTMLElement>(".nx-inspector__field");
+    expect(inner?.dataset.row).toBe("beside");
+    expect(inner?.hasAttribute("data-cell")).toBe(false);
   });
 });

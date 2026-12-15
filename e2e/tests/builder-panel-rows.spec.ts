@@ -215,7 +215,8 @@ const TABS = ["Content", "Style", "Advanced"] as const;
  * The visible rows of the tab shown whose control reaches past its column,
  * into the end slot or out of the row: each by its label words and by how
  * many pixels it reaches over. The column ends the end slot and the gap
- * before it short of the row's end, whatever the row's type.
+ * before it short of the row's end, whatever the row's type, except in a
+ * cell of values side by side, whose end slot is on its label's line.
  */
 async function overreaching(inspector: Locator): Promise<string[]> {
   return inspector.evaluate(root => {
@@ -231,7 +232,11 @@ async function overreaching(inspector: Locator): Promise<string[]> {
         getComputedStyle(document.documentElement).fontSize
       );
       const gap = parseFloat(style.columnGap) || 0;
-      const limit = row.getBoundingClientRect().right - slot * rem - gap;
+      // A cell's end slot is on its label's line: its control has the
+      // cell's whole width.
+      const limit =
+        row.getBoundingClientRect().right -
+        (row.hasAttribute("data-cell") ? 0 : slot * rem + gap);
       const label = row.querySelector<HTMLElement>(
         ":scope > label, :scope > .nx-inspector__field-name"
       );
@@ -326,13 +331,14 @@ test.describe("the block panel's rows", () => {
     }
   });
 
-  test("start the Style tab's controls in the other tabs' label column, at the default width and the widest", async ({
+  test("start the Style tab's controls in the other tabs' label column, at the widest", async ({
     page,
   }) => {
     const inspector = await openBuilder(page);
-    // At the narrowest, a label gives way to a strip of icons that cannot
-    // shrink (the test above holds that it then stays clear of the end slot).
-    for (const width of [320, 520]) {
+    // Narrower, a label gives way to a control that cannot shrink (an icon
+    // strip, a number with its unit), which then stays clear of the end slot
+    // (the test below); with room for every control, the column is one.
+    for (const width of [520]) {
       await setInspectorWidth(page, inspector, width);
       for (const name of ["section", "button", "heading"] as const) {
         await select(page, inspector, name);

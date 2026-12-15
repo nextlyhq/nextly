@@ -84,7 +84,7 @@ describe("a position's offsets", () => {
     expect(() =>
       ruleBody(".nx-style-inspector .nx-field-pair > .nx-inspector__field")
     ).toThrow();
-    const cell = ".nx-field-pair > .nx-inspector__field";
+    const cell = ".nx-inspector__field[data-cell]";
     expect(ruleBody(cell)).toContain(
       "grid-template-columns: minmax(0, 1fr) var(--nx-field-end-slot)"
     );
@@ -110,7 +110,7 @@ describe("a position's offsets", () => {
     // beside row's label, the field spanning both lines, is a beside row's.
     expect(
       ruleBody(
-        '.nx-style-inspector .nx-inspector__field[data-row="above"] > :is([data-action="jump"], .nx-inspector__error), .nx-style-inspector .nx-field-pair > .nx-inspector__field > [data-action="jump"]'
+        '.nx-style-inspector .nx-inspector__field[data-row="above"] > :is([data-action="jump"], .nx-inspector__error)'
       )
     ).toContain("grid-column: 1 / -1");
     expect(

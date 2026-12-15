@@ -383,11 +383,7 @@ fieldset.nx-inspector__fields {
 
 .nx-style-inspector
   .nx-inspector__field[data-row="above"]
-  > :is([data-action="jump"], .nx-inspector__error),
-.nx-style-inspector
-  .nx-field-pair
-  > .nx-inspector__field
-  > [data-action="jump"] {
+  > :is([data-action="jump"], .nx-inspector__error) {
   grid-column: 1 / -1;
 }
 

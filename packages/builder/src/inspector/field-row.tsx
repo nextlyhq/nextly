@@ -120,6 +120,8 @@ export function FieldRow({
           : `nx-inspector__field ${className}`
       }
       data-row={type ?? unnamed}
+      // A cell of values side by side: its end slot on its label's line.
+      data-cell={unnamed === "above" ? "" : undefined}
     >
       <RowLabel
         label={label}
