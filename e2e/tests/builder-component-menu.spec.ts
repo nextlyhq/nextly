@@ -152,7 +152,8 @@ test.describe("A component's ⋯ menu in the Components panel", () => {
       "Edit",
       "Rename",
       "Duplicate",
-      /^Where it's used/,
+      // An unused component's says so once its pages are counted.
+      /^(Where it's used|Not used$)/,
       /^Delete/,
     ]);
   });

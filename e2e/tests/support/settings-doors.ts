@@ -1,7 +1,9 @@
 /**
  * The builder's two ways into settings: the left bar's gear opens the site's
  * Settings (General, Screen sizes, Code), and the right panel's "All page
- * settings…", with nothing selected, opens the page's own Page settings.
+ * settings…", with nothing selected, opens the page's own fields: its
+ * Details, in place of the canvas, for a page; a component's or a design's
+ * Settings dialog otherwise.
  *
  * @module support/settings-doors
  */
@@ -14,9 +16,9 @@ export function siteSettings(page: Page): Locator {
   return page.getByRole("dialog", { name: "Settings", exact: true });
 }
 
-/** Page settings, as its heading names it after the page. */
-export function pageSettingsDialog(page: Page): Locator {
-  return page.getByRole("dialog", { name: /^Page settings · / });
+/** A page's Details, drawn in place of the canvas. */
+export function pageDetails(page: Page): Locator {
+  return page.getByRole("region", { name: "Details" });
 }
 
 /**
@@ -40,8 +42,8 @@ export async function openSiteSettings(
 }
 
 /**
- * Open Page settings from the right panel, with nothing selected on the
- * canvas, in the editor already on screen.
+ * Open a page's Details from the right panel's "All page settings…", with
+ * nothing selected on the canvas, in the editor already on screen.
  */
 export async function openPageSettings(page: Page): Promise<Locator> {
   // Esc until nothing is selected, as an author leaves a block: the right
@@ -55,7 +57,16 @@ export async function openPageSettings(page: Page): Promise<Locator> {
     .getByRole("complementary", { name: "Right panel" })
     .getByRole("button", { name: /^All .* settings…$/ })
     .click();
-  const dialog = pageSettingsDialog(page);
-  await expect(dialog).toBeVisible();
-  return dialog;
+  const details = pageDetails(page);
+  await expect(details).toBeVisible();
+  return details;
+}
+
+/** Back to the canvas from a page's Details, by the bar's switch. */
+export async function showPage(page: Page): Promise<void> {
+  await page
+    .getByRole("group", { name: "View" })
+    .getByRole("button", { name: "Page" })
+    .click();
+  await expect(pageDetails(page)).toBeHidden();
 }

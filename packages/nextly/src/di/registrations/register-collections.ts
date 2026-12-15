@@ -24,6 +24,8 @@ import type { PermissionSeedService } from "../../domains/auth/services/permissi
 import type { RBACAccessControlService } from "../../domains/auth/services/rbac-access-control-service";
 import { DynamicCollectionService } from "../../domains/dynamic-collections";
 import { collectionMetadataFetcher } from "../../domains/dynamic-collections/services/collection-metadata-fetcher";
+import { TRANSLATION_OUT_OF_DATE_NOTICE } from "../../domains/i18n/translation-out-of-date-notice";
+import { registerNoticeKind } from "../../domains/notices/notice-kinds";
 import { releaseVisibilityFor } from "../../domains/releases/release-visibility";
 import { retentionPoliciesFrom } from "../../domains/retention/passes";
 import type { BuilderSaveSetup } from "../../domains/schema/builder-save/collection-save";
@@ -53,6 +55,10 @@ export function registerCollectionServices(ctx: RegistrationContext): void {
     migrationsDir,
     hookRegistry,
   } = ctx;
+
+  // The For-you item a translation's writers get when a change of its source leaves it behind,
+  // registered before any write of a document's languages can record one.
+  registerNoticeKind(TRANSLATION_OUT_OF_DATE_NOTICE);
 
   // CollectionService composes file manager, dynamic-collection,
   // metadata, relationship, access control, and entry services.

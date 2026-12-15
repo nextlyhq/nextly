@@ -25,6 +25,11 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   DocumentLanguages: () => <p data-testid="languages" />,
   DocumentSaveAndPublish: () => null,
   EnvironmentBarMark: () => null,
+  // No second view of the page here: the bar draws no Page | Details.
+  useDocumentDetails: () => null,
+  // No history offered here: the bar draws no History.
+  useDocumentViewHistory: () => null,
+  DocumentHistoryPanel: () => null,
 }));
 vi.mock("@nextlyhq/builder/shell", () => ({
   BreakpointSwitcher: () => null,
@@ -32,6 +37,7 @@ vi.mock("@nextlyhq/builder/shell", () => ({
   useDocumentView: (view: unknown) => view,
   useLatestCallback: (call: unknown) => call,
   useLatestOptionalCallback: (call: unknown) => call,
+  useShowInspector: () => undefined,
 }));
 vi.mock("./history-buttons", () => ({
   HistoryButtons: () => <p data-testid="history" />,
@@ -59,7 +65,7 @@ vi.mock("../page-checks/page-read-meter", () => ({ PageReadMeter: nothing }));
 function view(of: "page" | "set"): EditorView {
   return {
     editor: { document: { kind: of === "page" ? "page" : "header-footer" } },
-    page: {},
+    page: { document: { kind: of === "page" ? "page" : "header-footer" } },
     requestPanel: () => {},
     search: { setOpen: () => {} },
     chooseDevice: () => {},

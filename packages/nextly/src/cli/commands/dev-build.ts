@@ -48,6 +48,7 @@ import {
 import { runStatementsInTries } from "../../domains/schema/busy-table/run-on-session";
 import type { Deletion } from "../../domains/schema/migrate/data-loss-consent";
 import { pluginEntitySources } from "../../domains/schema/migrate/plugin/plugin-collection-sources";
+import { splitSqlStatements } from "../../domains/schema/migrate/split-sql";
 import { keepsMigrationFiles } from "../../domains/schema/migrate-create/snapshot-io";
 import { refuseFieldGroupSwitches } from "../../domains/schema/pipeline/companion-shape-switches";
 import { registryRows } from "../../domains/schema/pipeline/recorded-fields";
@@ -740,19 +741,10 @@ export async function syncUserFields(
 
   const migrationSQL = schemaService.generateMigrationSQL(mergedFields);
 
-  // Execute the migration SQL (same pattern as singles/components)
-  const statements = migrationSQL
-    .split("--> statement-breakpoint")
-    .map((s: string) => s.trim())
-    .filter((s: string) => s.length > 0)
-    .map((statement: string) =>
-      statement
-        .split("\n")
-        .filter((line: string) => !line.trim().startsWith("--"))
-        .join("\n")
-        .trim()
-    )
-    .filter((statement: string) => statement.length > 0);
+  // The statements, split as the migration runner splits SQL
+  // (`splitSqlStatements`): breakpoint markers and comment lines dropped, and
+  // never a split inside quoted text.
+  const statements = splitSqlStatements(migrationSQL, dialect);
 
   // Read before anything runs, so a bound outside its range is refused with nothing changed.
   const bounds = busyTableBounds({ env: process.env });

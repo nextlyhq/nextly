@@ -419,7 +419,14 @@ export function routesForTemplates(def: Definition): {
     // A collection's own designs, its template and its names, read as
     // the caller: what the admin's Design section, Design column and the
     // template's own designs list draw from.
-    entryDesigns: entryDesignsRoute({ guard: requireTemplateGuard }),
+    entryDesigns: entryDesignsRoute({
+      guard: requireTemplateGuard,
+      // An entry's frame's components, as the published renderer finds them.
+      components: {
+        store: componentStoreOf(opts),
+        limits: () => opts.limits ?? DEFAULT_LIMITS,
+      },
+    }),
     // The builder's Pages panel's templates: each with its collection, its
     // picture and the entries it draws.
     templatesPanel: templatesPanelRoute(

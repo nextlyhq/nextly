@@ -4,8 +4,8 @@
  * - "Fonts" heads the Body and Headings fonts, its left edge on the same
  *   line as every other section header in the tab;
  * - "Manage fonts…" sits at the header's right end, inside its row, and is
- *   the tab's only way to the Fonts screen (no link loose under the fonts);
- * - closing the Fonts screen hands focus back to it.
+ *   the tab's only way to the site's Fonts (no link loose under the fonts);
+ * - it opens Settings on Fonts, and closing Settings hands focus back to it.
  *
  * Black box like the rest of `e2e/`: no product code is imported.
  */
@@ -106,11 +106,15 @@ test("the Fonts header lines up with the other headers, with Manage fonts… at 
   const body = await box(fonts.getByRole("button", { name: /^Body font \(/ }));
   expect(link.y + link.height).toBeLessThanOrEqual(body.y);
 
-  // Open the Fonts screen and come back: focus is on the link again.
+  // Open Settings on Fonts and close it: focus is on the link again.
   await manage.click();
-  const back = panel.getByRole("button", { name: "Back to Design" });
-  await expect(back).toBeFocused();
-  await back.click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect(settings.getByRole("tab", { name: "Fonts" })).toHaveAttribute(
+    "aria-selected",
+    "true"
+  );
+  await page.keyboard.press("Escape");
+  await expect(settings).toHaveCount(0);
   await expect(panel.getByRole("tab", { name: "Text" })).toHaveAttribute(
     "aria-selected",
     "true"

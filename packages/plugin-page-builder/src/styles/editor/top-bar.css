@@ -26,6 +26,12 @@
   min-height: 0;
 }
 
+/* A page's Details, in place of the canvas: the page's ground, scrolled. */
+.nx-pb-page-details {
+  min-height: 100%;
+  background-color: var(--nx-background);
+}
+
 /* Where the editor can't be drawn: the document's form, in a column. */
 .nx-pb-view-fallback {
   max-width: var(--container-5xl);
@@ -60,7 +66,9 @@
   color: var(--nx-builder-text-muted);
 }
 
-.nx-pb-top-bar__kind {
+/* A small, quiet word beside the title: the set's kind, and "View only". */
+.nx-pb-top-bar__kind,
+.nx-pb-view-only {
   flex-shrink: 0;
   font-size: var(--text-xs);
   line-height: var(--text-xs--line-height);
@@ -76,10 +84,79 @@
   flex-shrink: 0;
 }
 
+/*
+ * "View only", on a page the person may only look at: a quiet outlined chip
+ * in the bar's own ink, so it reads as the page's state and not as a control
+ * or a warning.
+ */
+.nx-pb-view-only {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 1.5rem;
+  padding-inline: 0.5rem;
+  border: 1px solid var(--nx-builder-border, var(--nx-border));
+  border-radius: 9999px;
+  font-weight: 500;
+  cursor: default;
+}
+
+.nx-pb-view-only__icon {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+
 /* A square button holding only its icon. */
 .nx-pb-top-bar__icon-button {
   width: var(--nx-builder-control-height);
   padding-inline: 0;
+}
+
+/* ------------------------------------------------ the Page | Details switch */
+/*
+ * Two options in one bordered pair, the view on screen filled with the
+ * primary's ink and ground, so the pair reads the same in light and dark.
+ */
+.nx-pb-view-switch {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: stretch;
+  min-height: var(--nx-builder-control-height);
+  padding: 1px;
+  gap: 2px;
+  border: 1px solid var(--nx-builder-border, var(--nx-border));
+  border-radius: calc(var(--radius) - 2px);
+}
+
+/* Each option at least 24 px square, the smallest target WCAG 2.2 allows. */
+.nx-pb-view-switch__option {
+  display: inline-flex;
+  align-items: center;
+  min-width: 1.5rem;
+  min-height: 1.5rem;
+  padding-inline: 0.625rem;
+  border-radius: calc(var(--radius) - 4px);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  color: var(--nx-builder-text-muted, var(--nx-muted-foreground));
+}
+
+.nx-pb-view-switch__option[aria-pressed="true"] {
+  background-color: var(--nx-primary);
+  color: var(--nx-primary-foreground);
+  font-weight: 500;
+}
+
+@media (hover: hover) {
+  .nx-pb-view-switch__option[aria-pressed="false"]:hover {
+    background-color: var(--nx-accent);
+    color: var(--nx-accent-foreground);
+  }
+}
+
+.nx-pb-view-switch__option:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 1px;
 }
 
 /* ---------------------------------------------------- the title switcher */

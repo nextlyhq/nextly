@@ -21,6 +21,7 @@ import {
   navigateTo,
   readPluginRoute,
   useDocumentIdentity,
+  useDocumentDetails,
 } from "@nextlyhq/plugin-sdk/admin";
 import { Button, detectApplePlatform } from "@nextlyhq/ui";
 import { FileText, Search } from "lucide-react";
@@ -33,6 +34,7 @@ import {
   type PageReference,
   type PagesSearchResponse,
 } from "../../../pages-search-contract";
+import { EditorReadOnlyContext } from "../editor-read-only";
 import { builderAddress } from "../mount/builder-address";
 
 /** What the palette takes as a host's own results. */
@@ -57,12 +59,20 @@ type EditorSearchProps = Omit<
 export function EditorSearch({
   canvas,
   ...palette
-}: EditorSearchProps): React.JSX.Element {
+}: EditorSearchProps): React.JSX.Element | null {
   const pages = usePageSearch();
+  // A block found from the page's Details is shown on the canvas: the canvas
+  // comes back first, even for the block already selected.
+  const details = useDocumentDetails();
+  // None on a page that may only be looked at, nor its shortcut: its rows
+  // add, move and delete blocks, and the top bar offers no Search there.
+  const readOnly = React.useContext(EditorReadOnlyContext);
+  if (readOnly !== undefined) return null;
   return (
     <EditorCommandPalette
       {...palette}
       revealBlock={id => {
+        if (details?.shown === true) details.show(false);
         if (canvas !== null) revealNode(canvas, id);
       }}
       results={pages.results}

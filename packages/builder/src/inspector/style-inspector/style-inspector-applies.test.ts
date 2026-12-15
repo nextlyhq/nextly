@@ -158,9 +158,10 @@ const SIZE = [
 describe("a container's own rows", () => {
   it("shows a Stack (block flow) only what a block box uses", () => {
     register();
+    // Its gap included: in block flow it spaces the blocks inside.
     expect(
       shown(nested(), "outer", "layout", { cascade: read("outer", []) })
-    ).toEqual(["display"]);
+    ).toEqual(["display", "gap"]);
   });
 
   it("shows a Row its flex rows and no grid ones", () => {

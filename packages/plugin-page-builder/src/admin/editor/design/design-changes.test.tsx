@@ -20,6 +20,8 @@ const calls = vi.hoisted(() => ({
   order: [] as string[],
   data: undefined as unknown,
   readFails: false,
+  /** How each surface asked to read the site style. */
+  readOptions: [] as unknown[],
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
@@ -29,21 +31,29 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
     calls.order.push("write");
     return {};
   }),
+  // The page's Publish registers its question here; nothing publishes in
+  // these cases.
+  useBeforeDocumentAction: () => {},
+  usePluginClientConfig: () => undefined,
 }));
 vi.mock("@nextlyhq/plugin-sdk/client", () => ({ useCan: () => true }));
 vi.mock("../../site-style-read", () => ({
-  useStoredSiteStyle: () => ({
-    data: calls.data,
-    refetch: async () => {
-      calls.order.push("refetch");
-      return { isError: calls.readFails };
-    },
-    readFresh: async () => calls.data,
-  }),
+  useStoredSiteStyle: (options?: unknown) => {
+    calls.readOptions.push(options);
+    return {
+      data: calls.data,
+      refetch: async () => {
+        calls.order.push("refetch");
+        return { isError: calls.readFails };
+      },
+      readFresh: async () => calls.data,
+    };
+  },
 }));
 
 const { SiteStyleHistoryContext } = await import("../../site-style-client");
 const { useDesignChanges } = await import("./design-changes");
+const { StyleRevisionContext } = await import("./site-style-history");
 const { PublishDesignChangesInHeader } = await import(
   "./publish-design-changes"
 );
@@ -55,6 +65,7 @@ afterEach(() => {
   cleanup();
   calls.writes.length = 0;
   calls.order.length = 0;
+  calls.readOptions.length = 0;
 });
 
 const brand = (light: string) => ({
@@ -143,7 +154,7 @@ describe("the editor's design changes", () => {
 });
 
 describe("a discard where no editor holds the studios", () => {
-  it("reloads the screen, as on the Fonts page, so no control keeps the value put away", async () => {
+  it("reloads the screen where nothing says which part shows the values, so no control keeps the value put away", async () => {
     calls.data = waiting();
     const reload = vi.fn();
     const real = window.location;
@@ -155,6 +166,38 @@ describe("a discard where no editor holds the studios", () => {
       const { result } = renderHook(() => useDesignChanges(undefined));
       await act(() => result.current.discard(result.current.items));
       expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: real,
+      });
+    }
+  });
+});
+
+describe("a discard on a screen that says which part shows the values", () => {
+  it("has that part drawn afresh and reloads nothing, so the screen's other drafts stay", async () => {
+    calls.data = waiting();
+    const reload = vi.fn();
+    const rewritten = vi.fn(() => calls.order.push("remount"));
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(
+        StyleRevisionContext.Provider,
+        { value: { revision: 0, rewrites: 0, settling: false, rewritten } },
+        children
+      );
+    const real = window.location;
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...real, reload },
+    });
+    try {
+      const { result } = renderHook(() => useDesignChanges(undefined), {
+        wrapper,
+      });
+      await act(() => result.current.discard(result.current.items));
+      expect(calls.order).toEqual(["write", "refetch", "remount"]);
+      expect(reload).not.toHaveBeenCalled();
     } finally {
       Object.defineProperty(window, "location", {
         configurable: true,
@@ -247,5 +290,27 @@ describe("a discard whose read back fails", () => {
     } finally {
       calls.readFails = false;
     }
+  });
+});
+
+describe("when the site style is read", () => {
+  it("is read as the Design panel's list mounts, and only on demand for the page's Publish", async () => {
+    calls.data = waiting();
+    renderHook(() => useDesignChanges(undefined));
+    expect(calls.readOptions.at(-1)).toEqual({ readOnMount: true });
+
+    calls.readOptions.length = 0;
+    const { DesignChangesOffer } = await import(
+      "../top-bar/design-changes-offer"
+    );
+    render(createElement(DesignChangesOffer));
+    expect(calls.readOptions.length).toBeGreaterThan(0);
+    expect(
+      calls.readOptions.every(
+        options =>
+          (options as { readOnMount?: boolean } | undefined)?.readOnMount ===
+          false
+      )
+    ).toBe(true);
   });
 });

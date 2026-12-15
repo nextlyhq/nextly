@@ -147,6 +147,10 @@ export function adminContributions(def: Definition): PluginAdminContributions {
         component: BUILDER_VIEW_COMPONENT,
         label: "Page Builder",
         opensFirst: "mainField",
+        // Someone who may read a page but not change it opens it here too,
+        // as everyone else does, in the editor marked "View only": the same
+        // screen with no tool that edits, rather than a different one.
+        opensForReaders: true,
         openLabel: OPEN_IN_BUILDER,
         // "+ New" on such a list opens the New page dialog: only a title,
         // then straight into the builder on the saved draft, with no form to

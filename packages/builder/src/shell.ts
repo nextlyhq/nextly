@@ -82,6 +82,12 @@ export { pageStyleTrace } from "./styles/style-trace";
 export { useShellIsActive } from "./shell/shell-active";
 
 /**
+ * Show the inspector where the author hid it, from a control in the top bar
+ * that opens something in the right panel (the page editor's History).
+ */
+export { useShowInspector } from "./shell/show-inspector";
+
+/**
  * The command palette, published here beside the shell because it is a client
  * component for the same reason: it holds React state and registers a keyboard
  * binding through the shell's provider, so it belongs behind the same banner.
@@ -208,6 +214,16 @@ export {
  * Experimental until editing a header or footer in place settles.
  */
 export type { CanvasEditingRegion } from "./canvas/canvas-props";
+/*
+ * The shared frame the site draws an entry inside, drawn on the canvas
+ * around the page, quietened and out of reach. Experimental until
+ * collection templates settle.
+ */
+export {
+  ENTRY_FRAME_ATTRIBUTE,
+  EntryFrameContext,
+  type CanvasEntryFrame,
+} from "./canvas/canvas-entry-frame";
 export {
   RegionEditingScrim,
   type RegionEditingScrimProps,

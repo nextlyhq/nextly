@@ -23,6 +23,7 @@ import {
   type InsertionPreview,
 } from "../../canvas/insertion-preview";
 import {
+  COMPONENT_MENU_WORDS,
   propertiesCount,
   REUSE_FAMILY_WORDS,
   type ReuseFamily,
@@ -134,12 +135,20 @@ export function componentReach(entry: InsertEntry): string | undefined {
     exposedFields(entry.document).length +
     exposedSlotIds(entry.document).length;
   const parts = [
-    entry.usedOn === undefined
-      ? undefined
-      : `Used on ${entry.usedOn} ${entry.usedOn === 1 ? "page" : "pages"}`,
+    usedOnWords(entry.usedOn),
     properties === 0 ? undefined : propertiesCount(properties),
   ].filter(part => part !== undefined);
   return parts.length === 0 ? undefined : parts.join(" · ");
+}
+
+/**
+ * How many pages place a component, where every page was counted: "Not used"
+ * for none, as its ⋯ menu and the components list say, else "Used on 2 pages".
+ */
+function usedOnWords(usedOn: number | undefined): string | undefined {
+  if (usedOn === undefined) return undefined;
+  if (usedOn === 0) return COMPONENT_MENU_WORDS.notUsed;
+  return `Used on ${usedOn} ${usedOn === 1 ? "page" : "pages"}`;
 }
 
 /** The family a hover card names, in one line beside its mark. */

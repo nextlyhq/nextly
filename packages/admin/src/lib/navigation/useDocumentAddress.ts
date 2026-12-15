@@ -121,6 +121,9 @@ function useRuleReading<T>(
             document.slug,
             "updateInDefaultLanguage"
           ),
+          // Read-only in every language, as the document's own screen judges
+          // a reader, so a view drawing it read-only opens for them alone.
+          readsOnly: !canAccessCollection(document.slug, "update"),
           ...(options.locale === undefined ? {} : { locale: options.locale }),
           ...(defaultLocale ? { defaultLocale } : {}),
         },

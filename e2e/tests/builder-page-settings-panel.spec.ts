@@ -21,6 +21,7 @@ import {
   selection,
 } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
+import { pageDetails, showPage } from "./support/settings-doors";
 import { test } from "./support/test";
 
 const API = "/admin/api";
@@ -134,19 +135,16 @@ test("with nothing selected, the right panel shows the page's settings", async (
     `/${seeded.slug}`
   );
 
-  // "All page settings…" opens Page settings on General, whichever tab it
-  // was left on, among the tabs other plugins add to the same row.
-  const all = panel.getByRole("button", { name: "All page settings…" });
-  const dialog = page.getByRole("dialog", { name: /^Page settings · / });
-  const general = dialog.getByRole("tab", { name: "General" });
-  await all.click();
-  await expect(general).toHaveAttribute("aria-selected", "true");
-  await dialog.getByRole("tab", { name: "More details" }).click();
-  await expect(general).toHaveAttribute("aria-selected", "false");
-  await page.keyboard.press("Escape");
-  await expect(dialog).toBeHidden();
-  await all.click();
-  await expect(general).toHaveAttribute("aria-selected", "true");
+  // "All page settings…" opens the page's Details in place of the canvas,
+  // with no dialog, and the bar's Page goes back to the canvas.
+  await panel.getByRole("button", { name: "All page settings…" }).click();
+  await expect(pageDetails(page)).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(
+    pageDetails(page).getByRole("textbox", { name: "Title", exact: true })
+  ).toHaveValue(new RegExp(STAMP));
+  await showPage(page);
+  await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible();
 });
 
 test("a rename in the panel is the page's title everywhere, saved with its draft", async ({
@@ -176,16 +174,14 @@ test("a rename in the panel is the page's title everywhere, saved with its draft
   await expect(save).toBeEnabled();
   await expect(save).not.toHaveAttribute("aria-disabled", "true");
 
-  // Settings shows the same value.
+  // Details shows the same value.
   await pageSettings(page)
     .getByRole("button", { name: "All page settings…" })
     .click();
-  const dialog = page.getByRole("dialog", { name: /^Page settings · / });
   await expect(
-    dialog.getByRole("textbox", { name: "Title", exact: true })
+    pageDetails(page).getByRole("textbox", { name: "Title", exact: true })
   ).toHaveValue(renamed);
-  await page.keyboard.press("Escape");
-  await expect(dialog).toBeHidden();
+  await showPage(page);
 
   await pressSave(page);
   await expect(end.getByRole("button", { name: "Saved" })).toBeVisible();

@@ -12,3 +12,11 @@ import * as React from "react";
 /** Show the inspector, where it is hidden. */
 export const ShowInspectorContext: React.Context<(() => void) | undefined> =
   React.createContext<(() => void) | undefined>(undefined);
+
+/**
+ * Show the inspector where it is hidden, for a control in the shell's top
+ * bar that puts something in it; undefined outside a shell's top bar.
+ */
+export function useShowInspector(): (() => void) | undefined {
+  return React.useContext(ShowInspectorContext);
+}

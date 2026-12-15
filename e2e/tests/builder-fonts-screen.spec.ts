@@ -1,11 +1,11 @@
 /**
  * The one Fonts screen, every way in: Design → Type "Manage fonts…" and a
- * font picker's "Manage fonts…" open it over the Design panel with the canvas
- * kept, and the admin's Page Builder → Fonts draws it on a page of its own.
- * A font added on either surface is in the other: the admin's page lists it,
- * and the builder's font picker offers it. A role that may not change the
- * site's design sees the screen read-only in the builder, is not offered the
- * admin page, and is refused by the routes.
+ * font picker's "Manage fonts…" open the site's Settings on Fonts with the
+ * canvas kept, and the admin's Page Builder → Fonts opens the same Settings
+ * on Fonts. A font added on either surface is in the other: the admin's page
+ * lists it, and the builder's font picker offers it. A role that may only
+ * read the site's design keeps the read-only screen over the Design panel in
+ * the builder, is not offered the admin page, and is refused by the routes.
  *
  * Fonts are added by upload here, which needs no catalogue and so runs on a
  * production server too; the catalogue's add is `builder-fonts.spec.ts`'s.
@@ -18,6 +18,14 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { block, clickBlock, openEditorWith } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
+import {
+  designPanel,
+  fontJobs,
+  fontRow,
+  manageFonts,
+  settingsFonts,
+  uploadFont,
+} from "./support/fonts-settings";
 import { signInAsLimitedUser } from "./support/limited-user";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
@@ -69,62 +77,15 @@ async function restoreFonts(page: Page, fonts: unknown): Promise<void> {
   expect(response.ok(), `restoring the fonts: ${response.status()}`).toBe(true);
 }
 
-/** The Design panel, opened from the rail unless it was left open. */
-async function designPanel(page: Page): Promise<Locator> {
-  const panel = page.getByRole("region", { name: "Design panel" });
-  await page.getByRole("navigation", { name: "Editor panels" }).waitFor();
-  const open = await panel
-    .waitFor({ timeout: 3_000 })
-    .then(() => true)
-    .catch(() => false);
-  if (!open) {
-    await page
-      .getByRole("navigation", { name: "Editor panels" })
-      .getByRole("button", { name: "Design", exact: true })
-      .click();
-  }
-  return panel;
-}
-
-/** Design → Type → "Manage fonts…", and the screen it opens. */
-async function manageFonts(page: Page): Promise<Locator> {
-  const panel = await designPanel(page);
-  await panel.getByRole("tab", { name: "Text" }).click();
-  await panel.getByRole("button", { name: "Manage fonts…" }).click();
-  const fonts = panel.getByRole("region", { name: "Fonts" });
-  await expect(
-    fonts.getByRole("heading", { name: "On this site" })
-  ).toBeVisible();
-  return fonts;
-}
-
-/** Upload the fixture font on a Fonts screen, under `family`. */
-async function uploadFont(
+/** Upload the fixture font on a Fonts screen under `family`, then close its editor. */
+async function addFont(
   page: Page,
   fonts: Locator,
   family: string
 ): Promise<void> {
-  await fonts.getByRole("button", { name: "Add a font" }).click();
-  await page.getByRole("menuitem", { name: "Upload a font file" }).click();
-  const editor = page.getByRole("dialog", { name: "Upload a font file" });
-  const chooser = page.waitForEvent("filechooser");
-  await editor.getByRole("button", { name: "Choose file" }).click();
-  await (await chooser).setFiles(FONT_FILE);
-  await editor.getByLabel("Family").fill(family);
-  await editor
-    .getByRole("checkbox", {
-      name: "I have the right to use this font on the web",
-    })
-    .check();
-  await editor.getByRole("button", { name: "Upload" }).click();
-  // The editor stays open for the next style once this one is stored.
-  await expect(editor.getByText("No file chosen")).toBeVisible({
-    timeout: 30_000,
-  });
+  await uploadFont(page, fonts, family, FONT_FILE);
   await page.keyboard.press("Escape");
-  await expect(
-    fonts.getByRole("button", { name: new RegExp(`^${family},`) })
-  ).toBeVisible({ timeout: 30_000 });
+  await expect(fontRow(fonts, family)).toBeVisible({ timeout: 30_000 });
 }
 
 /** The heading's Font control in the inspector, opened on its list. */
@@ -156,95 +117,90 @@ async function documentKept(page: Page): Promise<boolean> {
   );
 }
 
-test("opens over the Design panel from Type and from a font picker, with the canvas kept", async ({
+test("opens Settings on Fonts from Type and from a font picker, with the canvas kept", async ({
   page,
 }) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await openEditorWith(page, NODES, HEADING);
   await markDocument(page);
+  const settings = page.getByRole("dialog", { name: "Settings" });
 
-  // From Type's "Manage fonts…": the screen in the panel's place.
+  // From Type's "Manage fonts…": Settings, open on its Fonts tab.
   const fonts = await manageFonts(page);
-  const panel = page.getByRole("region", { name: "Design panel" });
-  await expect(
-    fonts.getByRole("heading", { name: "Fonts", level: 2 })
-  ).toBeVisible();
-  await expect(panel.getByRole("tab", { name: "Text" })).toHaveCount(0);
+  await expect(settings.getByRole("tab", { name: "Fonts" })).toHaveAttribute(
+    "aria-selected",
+    "true"
+  );
   await expect(await block(page, HEADING)).toBeVisible();
-  // The keyboard is in the screen, on its way back.
+  await expectNoAxeViolations(page, { include: "[data-fonts-screen]" });
   await expect(
     fonts.getByRole("button", { name: "Back to Design" })
-  ).toBeFocused();
-  await expectNoAxeViolations(page, { include: "[data-fonts-screen]" });
+  ).toHaveCount(0);
 
-  // Back by keyboard: the Type tab again, focus on what opened the screen.
-  await page.keyboard.press("Enter");
+  // Closed by keyboard: the Design panel is where it was.
+  await page.keyboard.press("Escape");
+  await expect(settings).toHaveCount(0);
+  const panel = await designPanel(page);
   await expect(panel.getByRole("tab", { name: "Text" })).toHaveAttribute(
     "aria-selected",
     "true"
   );
-  await expect(
-    panel.getByRole("button", { name: "Manage fonts…" })
-  ).toBeFocused();
 
-  // From the inspector's font picker: the same screen, on the left side.
+  // From the inspector's font picker: the same Settings tab.
   const list = await openFontPicker(page);
   await expect(list).toBeVisible();
   await page
     .locator(".nx-font-pick__footer")
     .getByRole("button", { name: "Manage fonts…" })
     .click();
-  await expect(panel.getByRole("region", { name: "Fonts" })).toBeVisible();
+  await expect(settingsFonts(page)).toBeVisible();
   await expect(await block(page, HEADING)).toBeVisible();
   expect(await documentKept(page), "the editor was not reloaded").toBe(true);
 
-  // In the dark theme, reloaded: the screen the author left open is the one
-  // they come back to, and it passes the scan there too.
+  // In the dark theme too, it passes the scan.
   const here = new URL(page.url());
   await gotoAdmin(
     page,
     `${here.pathname.replace(/^\/admin/, "")}${here.search}`,
     "dark"
   );
-  await expect(
-    panel.getByRole("region", { name: "Fonts" }).getByRole("heading", {
-      name: "On this site",
-    })
-  ).toBeVisible({ timeout: 30_000 });
+  await manageFonts(page);
   await expectNoAxeViolations(page, { include: "[data-fonts-screen]" });
 });
 
-test("fits the narrowest panel, with no row scrolling sideways", async ({
+test("fits Settings at the editor's narrowest window, with no row scrolling sideways", async ({
   page,
 }) => {
-  test.setTimeout(120_000);
-  await page.setViewportSize({ width: 1280, height: 720 });
-  await openEditorWith(page, NODES, HEADING);
-  const fonts = await manageFonts(page);
-  const panel = page.getByRole("region", { name: "Design panel" });
-  const divider = page.getByRole("separator", { name: "Panel and canvas" });
-  await divider.focus();
-  await page.keyboard.press("Home");
-  await expect
-    .poll(async () => Math.round((await panel.boundingBox())?.width ?? 0))
-    .toBeLessThanOrEqual(240);
-  const sideways = await fonts.evaluate(element => {
-    const scrolled = [element, ...element.querySelectorAll("*")].find(
-      each =>
-        each.scrollWidth > each.clientWidth + 1 &&
-        getComputedStyle(each).overflowX !== "visible" &&
-        getComputedStyle(each).textOverflow !== "ellipsis" &&
-        // Text only a screen reader reads sits in a 1px box that is never
-        // drawn, so nobody can scroll it; anything drawn is still checked.
-        !(each.clientWidth <= 1 && each.clientHeight <= 1)
-    );
-    return scrolled === undefined ? null : scrolled.className;
-  });
-  expect(sideways, "nothing on the screen scrolls sideways").toBeNull();
-  await expect(
-    fonts.getByRole("heading", { name: "Fonts", level: 2 })
-  ).toBeInViewport();
+  test.setTimeout(180_000);
+  const before = await storedFonts(page);
+  try {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await openEditorWith(page, NODES, HEADING);
+    const fonts = await manageFonts(page);
+    // A font with a long name, so the table has a row whose text could push it
+    // sideways.
+    await addFont(page, fonts, `A font with a long family name ${STAMP}`);
+    const sideways = await fonts.evaluate(element => {
+      const scrolled = [element, ...element.querySelectorAll("*")].find(
+        each =>
+          each.scrollWidth > each.clientWidth + 1 &&
+          getComputedStyle(each).overflowX !== "visible" &&
+          getComputedStyle(each).textOverflow !== "ellipsis" &&
+          // Text only a screen reader reads sits in a 1px box that is never
+          // drawn, so nobody can scroll it; anything drawn is still checked.
+          !(each.clientWidth <= 1 && each.clientHeight <= 1)
+      );
+      return scrolled === undefined ? null : scrolled.className;
+    });
+    expect(sideways, "nothing on the screen scrolls sideways").toBeNull();
+    await expect(fonts.getByRole("table")).toBeVisible();
+    await expect(
+      fonts.getByRole("heading", { name: "Fonts", level: 2 })
+    ).toBeInViewport();
+  } finally {
+    await restoreFonts(page, before);
+  }
 });
 
 test("a font added on the admin's Fonts page is in the builder's picker, and one added in the builder is on the page", async ({
@@ -257,7 +213,7 @@ test("a font added on the admin's Fonts page is in the builder's picker, and one
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
 
-    // Page Builder → Fonts, from the admin's own panel.
+    // Page Builder → Fonts, from the admin's own panel: Settings, on Fonts.
     await gotoAdmin(page, "/plugins/nextlyhq-plugin-page-builder/overview");
     await page
       .getByTestId("sub-sidebar")
@@ -266,18 +222,21 @@ test("a font added on the admin's Fonts page is in the builder's picker, and one
       .click();
     await expect(page).toHaveURL(new RegExp(`${FONTS_PAGE}$`));
     await expect(
-      page.getByRole("heading", { name: "Fonts", level: 1 })
+      page.getByRole("heading", { name: "Settings", level: 1 })
     ).toBeVisible();
-    const adminScreen = page.getByRole("region", { name: "Fonts" });
+    await expect(page.getByRole("tab", { name: "Fonts" })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    );
+    const adminScreen = settingsFonts(page);
     for (const theme of ["light", "dark"] as const) {
       await gotoAdmin(page, FONTS_PAGE, theme);
-      await expect(
-        adminScreen.getByRole("heading", { name: "On this site" })
-      ).toBeVisible();
+      // The jobs are always shown; the table only once the site has a font.
+      await expect(fontJobs(adminScreen)).toBeVisible();
       await expectNoAxeViolations(page, { include: "[data-fonts-screen]" });
     }
     await gotoAdmin(page, FONTS_PAGE);
-    await uploadFont(page, adminScreen, fromAdmin);
+    await addFont(page, adminScreen, fromAdmin);
 
     // The builder's font picker offers it.
     await openEditorWith(page, NODES, HEADING);
@@ -287,9 +246,11 @@ test("a font added on the admin's Fonts page is in the builder's picker, and one
     ).toBeVisible();
     await page.keyboard.press("Escape");
 
-    // The reverse: added from the builder's screen...
+    // The reverse: added from the builder's Settings...
     const builderScreen = await manageFonts(page);
-    await uploadFont(page, builderScreen, fromBuilder);
+    await addFont(page, builderScreen, fromBuilder);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
     list = await openFontPicker(page);
     await expect(
       list.getByRole("option", { name: fromBuilder, exact: true })
@@ -298,12 +259,10 @@ test("a font added on the admin's Fonts page is in the builder's picker, and one
 
     // ...and listed on the admin's page.
     await gotoAdmin(page, FONTS_PAGE);
-    await expect(
-      adminScreen.getByRole("button", { name: new RegExp(`^${fromBuilder},`) })
-    ).toBeVisible({ timeout: 30_000 });
-    await expect(
-      adminScreen.getByRole("button", { name: new RegExp(`^${fromAdmin},`) })
-    ).toBeVisible();
+    await expect(fontRow(adminScreen, fromBuilder)).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(fontRow(adminScreen, fromAdmin)).toBeVisible();
   } finally {
     await restoreFonts(page, before);
   }
@@ -338,21 +297,24 @@ test("a role that may not change the design sees the screen read-only, is not of
       timeout: 30_000,
     });
 
-    // In the builder: the screen opens, shows the fonts, and changes nothing.
-    const fonts = await manageFonts(view);
+    // In the builder: the screen opens over Design, shows the fonts, and
+    // changes nothing.
+    const fonts = await manageFonts(view, "reader");
     await expect(
       fonts.getByText("You can view the site’s fonts but not change them.")
     ).toBeVisible();
-    await expect(fonts.getByRole("button", { name: "Add a font" })).toHaveCount(
+    await expect(fonts.getByRole("button", { name: "Add font" })).toHaveCount(
       0
     );
 
-    // In the admin: no Fonts item, and the page itself says no.
+    // In the admin: no Fonts item, and the page itself says no. The control:
+    // the panel draws the items this role may open (Components, which it may
+    // read; Missing fields is left out while nothing is missing).
     await gotoAdmin(view, "/plugins/nextlyhq-plugin-page-builder/overview");
     await expect(
       view
         .getByTestId("sub-sidebar")
-        .getByRole("link", { name: "Connected fields to fix" })
+        .getByRole("link", { name: /^Components\b/ })
     ).toBeVisible();
     await expect(
       view.getByTestId("sub-sidebar").getByRole("link", {

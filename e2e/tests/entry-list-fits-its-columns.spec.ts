@@ -68,16 +68,30 @@ async function expectLastColumnWhole(table: Locator): Promise<void> {
   ).toBe(true);
 }
 
-/** `text` is cut by its cap, and whole in that cell's tooltip. */
+/**
+ * `text` is cut inside its own cell, and whole in that cell's tooltip. The
+ * box holding the tooltip may hold the text in a box of its own that does
+ * the cutting (the title's does), so either may be the one cut. And neither
+ * reaches past its cell: a cut title drawn over the next column is not a fit.
+ */
 async function expectCutWithTooltip(
   table: Locator,
   text: string
 ): Promise<void> {
   const box = table.locator(`[data-capped-text][title="${text}"]`);
   await expect(box).toHaveCount(1);
-  expect(await box.evaluate(cell => cell.scrollWidth > cell.clientWidth)).toBe(
-    true
-  );
+  const { cut, past } = await box.evaluate(element => {
+    const cell = element.closest("td");
+    const right = (of: Element) => of.getBoundingClientRect().right;
+    return {
+      cut: [element, ...element.querySelectorAll("*")].some(
+        each => each.scrollWidth > each.clientWidth
+      ),
+      past: cell === null ? Infinity : right(element) - right(cell),
+    };
+  });
+  expect(cut, "the text is cut").toBe(true);
+  expect(past, "how far it reaches past its cell").toBeLessThanOrEqual(0.5);
 }
 
 for (const width of [1280, 1568]) {

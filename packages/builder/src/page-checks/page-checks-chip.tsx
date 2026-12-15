@@ -81,6 +81,11 @@ function countName(count: number): string {
   return `${String(count)} ${count === 1 ? "check" : "checks"}`;
 }
 
+/** The chip's name, in full whatever the bar draws of its words. */
+function chipName(count: number): string {
+  return count === 0 ? "Checks: nothing needs attention" : countName(count);
+}
+
 /**
  * The count's words: "2 checks", or "Checks" beside a tick at none. The
  * word after a count is one the editor's top bar sets aside once it is
@@ -334,10 +339,11 @@ export function PageChecksChip({
             type="button"
             className="nx-page-checks-chip"
             data-count={count}
-            // Named in full: the word may be set aside in a crowded bar.
-            aria-label={
-              count === 0 ? "Checks: nothing needs attention" : countName(count)
-            }
+            // Named in full: the word may be set aside in a crowded bar. The
+            // name is its tooltip too, so a pointer finds the word it sets
+            // aside.
+            aria-label={chipName(count)}
+            title={chipName(count)}
           >
             {count === 0 ? (
               <Check aria-hidden="true" className="nx-page-checks-chip__tick" />
