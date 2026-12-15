@@ -60,9 +60,7 @@ export function batchedReader<T>(
         answer => {
           for (const entry of carried) {
             entry.resolve(
-              Object.hasOwn(answer, entry.id)
-                ? (answer[entry.id] ?? null)
-                : null
+              Object.hasOwn(answer, entry.id) ? (answer[entry.id] ?? null) : null
             );
           }
         },
