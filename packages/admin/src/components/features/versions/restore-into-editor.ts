@@ -34,7 +34,7 @@ export interface RestoreNotice {
 }
 
 /** The words a restore undone is said in. */
-export function undoneMessage(count: number): string {
+function undoneMessage(count: number): string {
   const fields = count === 1 ? "1 field" : `${count} fields`;
   return `Restore undone: ${fields} put back as they were`;
 }
