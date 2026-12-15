@@ -67,16 +67,33 @@ export function runInstall(
 const INSTALL_SCRIPTS = ["preinstall", "install", "postinstall"] as const;
 
 /**
- * The install scripts `manifest` declares, by name: each of `preinstall`,
- * `install` and `postinstall` it has, and `install` where the registry says
- * it has one it builds by itself (a `binding.gyp` makes one).
+ * The scripts it also runs for a package installed from a folder (or a git
+ * address): npm runs `prepare` for a folder it links, and the hooks around it.
  */
-export function installScriptsOf(manifest: PackageManifest): string[] {
+const FOLDER_INSTALL_SCRIPTS = [
+  "preprepare",
+  "prepare",
+  "postprepare",
+] as const;
+
+/**
+ * The install scripts `manifest` declares, by name: each of `preinstall`,
+ * `install` and `postinstall` it has, `install` where the registry says it
+ * has one it builds by itself (a `binding.gyp` makes one), and, for a
+ * package installed from a folder, `prepare` and its hooks.
+ */
+export function installScriptsOf(
+  manifest: PackageManifest,
+  { fromFolder = false }: { fromFolder?: boolean } = {}
+): string[] {
   const scripts =
     typeof manifest.scripts === "object" && manifest.scripts !== null
       ? (manifest.scripts as Record<string, unknown>)
       : {};
-  const named: string[] = INSTALL_SCRIPTS.filter(
+  const run: readonly string[] = fromFolder
+    ? [...INSTALL_SCRIPTS, ...FOLDER_INSTALL_SCRIPTS]
+    : INSTALL_SCRIPTS;
+  const named = run.filter(
     name => typeof scripts[name] === "string" && scripts[name] !== ""
   );
   const builds =

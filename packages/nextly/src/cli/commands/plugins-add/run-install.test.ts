@@ -49,6 +49,15 @@ describe("installScriptsOf", () => {
     ).toEqual(["preinstall", "postinstall"]);
   });
 
+  it("names prepare and its hooks for a package installed from a folder, and only then", () => {
+    const manifest = { scripts: { prepare: "tsc", postprepare: "node x.js" } };
+    expect(installScriptsOf(manifest)).toEqual([]);
+    expect(installScriptsOf(manifest, { fromFolder: true })).toEqual([
+      "prepare",
+      "postprepare",
+    ]);
+  });
+
   it("names the install a native build makes", () => {
     expect(installScriptsOf({ hasInstallScript: true })).toEqual(["install"]);
     expect(installScriptsOf({ gypfile: true })).toEqual(["install"]);

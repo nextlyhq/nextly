@@ -674,7 +674,10 @@ describe("nothing hidden without a terminal", () => {
       const said = run.stdout + run.stderr;
       expect(run.status, said).toBe(2);
       expect(said).toContain("(PLUGIN_ADD_NEEDS_APPROVAL)");
-      expect(said).toContain("nextly plugins add @acme/apply-notes --yes");
+      // The command pins the version the plan showed.
+      expect(said).toContain(
+        "nextly plugins add @acme/apply-notes@1.0.0 --yes"
+      );
       expect(everyFile(site.cwd)).toEqual(before);
       expect(site.runs()).toEqual([]);
     },

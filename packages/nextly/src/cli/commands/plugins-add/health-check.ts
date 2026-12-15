@@ -19,6 +19,7 @@ import { resolve } from "node:path";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
+import { NextlyError } from "../../../errors/nextly-error";
 import type { PluginDefinition } from "../../../plugins/plugin-context";
 import {
   clearConfigCache,
@@ -98,13 +99,27 @@ async function typesMatch(
   loaded: LoadConfigResult,
   cwd: string
 ): Promise<boolean> {
-  const { generationRecordsOf, writesModuleDeclaration } = await import(
-    "../generate-types"
-  );
+  const {
+    generationRecordsOf,
+    publishConfiguredWorkflows,
+    writesModuleDeclaration,
+  } = await import("../generate-types");
   const { generateTypesFile } = await import(
     "../../utils/write-generated-types"
   );
   const { config } = loaded;
+  // The workflows' stage and step names, which the types carry, as generation
+  // publishes them first: a step since (the database step's boot) may have
+  // cleared what it published.
+  const { createContext } = await import("../../context");
+  const quiet = createContext({ quiet: true }).logger;
+  if (!(await publishConfiguredWorkflows(loaded, quiet, true, cwd))) {
+    throw NextlyError.conflict({
+      reason: "state",
+      message:
+        "The configured workflows could not be read, so the types could not be compared.",
+    });
+  }
   const records = await generationRecordsOf(loaded, cwd, { warn: () => {} });
   const empty =
     records.collections.length === 0 &&
@@ -163,9 +178,7 @@ async function databaseHealth(
       pluginModuleEntries(plugins, pluginName),
       (await readStatusLedger(drizzle, dialect, pluginName)).applied
     );
-    const pending = [...site, ...own]
-      .filter(each => each.status === "pending")
-      .map(each => each.filename);
+    const pending = unappliedMigrations([...site, ...own]);
     const installed =
       (await drizzle.tableExists("nextly_schema_events")) &&
       (
@@ -178,6 +191,23 @@ async function databaseHealth(
   } finally {
     await adapter.disconnect();
   }
+}
+
+/**
+ * The migrations a database has not applied: each pending, and each whose
+ * last attempt failed or stopped part way, which is as unapplied.
+ */
+export function unappliedMigrations(
+  statuses: readonly { filename: string; status: string }[]
+): string[] {
+  return statuses
+    .filter(
+      each =>
+        each.status === "pending" ||
+        each.status === "failed" ||
+        each.status === "unfinished"
+    )
+    .map(each => each.filename);
 }
 
 /** The plugins `plugin` requires that the config does not register. */

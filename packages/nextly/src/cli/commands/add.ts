@@ -830,7 +830,10 @@ async function planAdd(
   notes.push(...read.notes);
   // A plugin's own install scripts are never run: one that declares any is
   // refused before anything is installed.
-  const scripts = installScriptsOf(read.manifest);
+  // A folder is installed from where it is, which runs its `prepare` too.
+  const scripts = installScriptsOf(read.manifest, {
+    fromFolder: read.readFrom === "folder" && read.install !== undefined,
+  });
   if (scripts.length > 0) {
     throw pluginHasInstallScript(read.name, read.version, scripts);
   }
@@ -1431,7 +1434,9 @@ export async function runAdd(
   context: CommandContext,
   sources: AddSources = {}
 ): Promise<AddOutcome> {
-  const cwd = options.cwd ?? process.cwd();
+  // Absolute, so every path made from it names the project once, whatever
+  // `--cwd` was given as.
+  const cwd = resolve(options.cwd ?? process.cwd());
   // First: a plugin is added in code, so a run aimed at a site reads nothing.
   if (options.site !== undefined) throw pluginAddOnSite(options.site);
   const planOnly = options.plan === true || options.dryRun === true;

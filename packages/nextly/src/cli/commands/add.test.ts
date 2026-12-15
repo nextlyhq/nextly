@@ -416,7 +416,7 @@ describe("nextly plugins add", () => {
   const run = (
     given: string,
     // With the global `--config` a run may be given too.
-    options: AddCommandOptions & { config?: string } = {}
+    options: AddCommandOptions & { cwd?: string; config?: string } = {}
   ) =>
     runAdd(
       given,
@@ -427,7 +427,7 @@ describe("nextly plugins add", () => {
 
   /** Runs the command, returning the exit code it ended with, if it exited. */
   async function add(
-    options: AddCommandOptions = {},
+    options: AddCommandOptions & { cwd?: string } = {},
     given = "@acme/p"
   ): Promise<number | undefined> {
     try {
@@ -792,6 +792,19 @@ export default defineConfig({ plugins: [made.plugin] });
       expect(await config()).toBe(CONFIG);
     });
 
+    it("refuse a folder whose package has a prepare script, which a folder install runs", async () => {
+      const folder = join(project, "local-plugin");
+      await mkdir(folder, { recursive: true });
+      await writeFile(
+        join(folder, "package.json"),
+        JSON.stringify({ ...PLAIN.manifest, scripts: { prepare: "tsc" } })
+      );
+      await expect(run("./local-plugin")).rejects.toMatchObject({
+        code: "PLUGIN_HAS_INSTALL_SCRIPT",
+      });
+      expect(install.runs).toEqual([]);
+    });
+
     it("leave a dependency's build script to the package manager, and the plan names it", async () => {
       registry = fixtureRegistry({
         packages: {
@@ -849,6 +862,37 @@ export default defineConfig({ plugins: [made.plugin] });
       expect(printed.join("")).toMatch(
         /Failed at install: .*\nPut back as they were: package\.json, pnpm-lock\.yaml\.\nnode_modules was installed again from the restored lockfile\./
       );
+    });
+
+    it("with --cwd given as a relative path, puts package.json and the lockfile back", async () => {
+      // A project a short relative path names, below the folder the run
+      // starts in, as `--cwd app` names one.
+      const { relative: relativeTo } = await import("node:path");
+      const below = await mkdtemp(
+        join(process.cwd(), "node_modules", ".cache", "nextly-add-relative-")
+      );
+      try {
+        await writeFile(join(below, "pnpm-lock.yaml"), "");
+        await writeFile(join(below, "package.json"), MANIFEST);
+        await writeFile(join(below, "nextly.config.ts"), CONFIG);
+        const dir = join(below, "node_modules", "@acme", "p");
+        await mkdir(dir, { recursive: true });
+        await writeFile(
+          join(dir, "package.json"),
+          JSON.stringify(PLAIN.manifest)
+        );
+        await writeFile(join(dir, "index.js"), PLAIN.entry);
+        projectOf = () => below;
+        install.writesInto = below;
+        install.code = 1;
+        expect(await add({ cwd: relativeTo(process.cwd(), below) })).toBe(1);
+        expect(await readFile(join(below, "package.json"), "utf8")).toBe(
+          MANIFEST
+        );
+        expect(await readFile(join(below, "pnpm-lock.yaml"), "utf8")).toBe("");
+      } finally {
+        await rm(below, { recursive: true, force: true });
+      }
     });
 
     it("at the types, which end the process, puts every file back and removes the types written", async () => {

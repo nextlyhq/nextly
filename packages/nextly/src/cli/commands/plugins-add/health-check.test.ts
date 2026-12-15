@@ -12,11 +12,40 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { runHealthCheck, type HealthCheckInput } from "./health-check";
+import {
+  runHealthCheck,
+  unappliedMigrations,
+  type HealthCheckInput,
+} from "./health-check";
 
 /** The plugins each config text registers, as the loader would read them. */
 const loaded = vi.hoisted(() => ({
   configs: new Map<string, unknown[]>(),
+  // Whether the workflows' names were published before the types were made.
+  published: false,
+}));
+
+// Generation stood in for: the types it makes carry the workflows' names
+// only once they are published, as the real generator reads them.
+vi.mock("../generate-types", () => ({
+  publishConfiguredWorkflows: async () => {
+    loaded.published = true;
+    return true;
+  },
+  generationRecordsOf: async () => ({
+    collections: [{ slug: "posts" }],
+    singles: [],
+    components: [],
+    userFields: [],
+  }),
+  writesModuleDeclaration: () => false,
+}));
+
+vi.mock("../../utils/write-generated-types", () => ({
+  generateTypesFile: ({ cwd }: { cwd: string }) => ({
+    path: `${cwd}/nextly-types.ts`,
+    code: loaded.published ? "with the workflows\n" : "without them\n",
+  }),
 }));
 
 vi.mock("../../utils/config-loader", async () => ({
@@ -28,7 +57,12 @@ vi.mock("../../utils/config-loader", async () => ({
     const text = await readFile(`${cwd}/nextly.config.ts`, "utf8");
     const plugins = loaded.configs.get(text);
     if (plugins === undefined) throw new Error("The config did not parse.");
-    return { config: { plugins } };
+    return {
+      config: {
+        plugins,
+        typescript: { outputFile: "./nextly-types.ts" },
+      },
+    };
   },
 }));
 
@@ -125,6 +159,34 @@ describe("runHealthCheck", () => {
     expect(result.passed).toBe(false);
     expect(outcomes(result)["no-pending-migrations"]).toBe("failed");
     expect(outcomes(result)["recorded-installed"]).toBe("failed");
+  });
+
+  it("publishes the workflows' names before it makes the types it compares", async () => {
+    await writeFile(join(cwd, "nextly.config.ts"), configOf(BASE, NOTES));
+    await writeFile(join(cwd, "nextly-types.ts"), "with the workflows\n");
+    // As a step since (the database step's boot) left them cleared.
+    loaded.published = false;
+    const result = await runHealthCheck({
+      cwd,
+      pluginName: "@acme/notes",
+      database: "applied",
+      readDatabase: async () => ({ pending: [], installed: true }),
+    });
+    expect(
+      result.checks.find(each => each.check === "types-current")?.outcome
+    ).toBe("passed");
+  });
+
+  it("counts a migration that failed or stopped part way as not applied", () => {
+    expect(
+      unappliedMigrations([
+        { filename: "a", status: "applied" },
+        { filename: "b", status: "pending" },
+        { filename: "c", status: "failed" },
+        { filename: "d", status: "unfinished" },
+        { filename: "e", status: "applied (modified)" },
+      ])
+    ).toEqual(["b", "c", "d"]);
   });
 
   it("leaves the database parts to the build where the run left the database to it", async () => {
