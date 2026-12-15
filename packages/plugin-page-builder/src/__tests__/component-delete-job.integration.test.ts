@@ -838,6 +838,8 @@ describe.each(getConfiguredTestDialects())(
           },
         },
       });
+      // On how many pages, by the count the Components list says.
+      expect(stepped.item.pages).toEqual({ count: 1, complete: true });
       expect(rest.status).toBe(409);
       expect(rest.message).toContain('1 document uses it: "Holding"');
       // Made as the system, with nobody to name the documents to: counted.
@@ -1574,6 +1576,82 @@ describe.each(getConfiguredTestDialects())(
         expect(await layoutsNaming(t, cardId)).toEqual(["Racing"]);
       }
     );
+
+    /** One POST to another of the plugin's component routes. */
+    async function postTo(
+      cookie: string,
+      sub: string[],
+      body: unknown
+    ): Promise<{ status: number; body: unknown }> {
+      const url = `${ORIGIN}/api/plugins/${PAGE_BUILDER_PLUGIN_NAME}/${sub.join("/")}`;
+      const response = await createDynamicHandlers().POST(
+        new Request(url, {
+          method: "POST",
+          headers: {
+            cookie: `${cookie}; nextly_csrf=${CSRF}`,
+            "x-csrf-token": CSRF,
+            origin: ORIGIN,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(body),
+        }),
+        {
+          params: Promise.resolve({
+            params: ["plugins", ...PAGE_BUILDER_PLUGIN_NAME.split("/"), ...sub],
+          }),
+        }
+      );
+      const text = await response.text();
+      return {
+        status: response.status,
+        body: text === "" ? {} : JSON.parse(text),
+      };
+    }
+
+    it("renames a component on its live copy and its pending draft, publishing nothing", async () => {
+      const { t, cookie, anAuthor } = await boot();
+      const cardId = await card(t, "Promo");
+      // A pending edit of the component, saved without publishing.
+      await t.nextly.update({
+        collection: COMPONENTS_SLUG,
+        id: cardId,
+        data: { description: "A newer description", _overwrite: true },
+        overrideAccess: true,
+      });
+      const reader = await anAuthor("reader", ["read-components"]);
+
+      const renamed = await postTo(cookie, ["components", cardId, "rename"], {
+        title: "Site header",
+      });
+      const refused = await postTo(reader, ["components", cardId, "rename"], {
+        title: "Nope",
+      });
+
+      expect(renamed.status, JSON.stringify(renamed.body)).toBe(200);
+      const live = (await t.nextly.findByID({
+        collection: COMPONENTS_SLUG,
+        id: cardId,
+        overrideAccess: true,
+        status: "all",
+        depth: 0,
+      })) as unknown as Record<string, unknown>;
+      const draft = (await t.nextly.findByID({
+        collection: COMPONENTS_SLUG,
+        id: cardId,
+        overrideAccess: true,
+        status: "all",
+        depth: 0,
+        draft: true,
+      })) as unknown as Record<string, unknown>;
+      expect(live).toMatchObject({ title: "Site header", status: "published" });
+      expect(draft).toMatchObject({
+        title: "Site header",
+        description: "A newer description",
+        _isWorkingDraft: true,
+      });
+      // Without the right to change components, nothing is renamed.
+      expect(refused.status).toBe(403);
+    });
 
     it("refuses a cursor sent with a step of the delete", async () => {
       const { t, cookie } = await boot();

@@ -563,7 +563,8 @@ export function installComponentRemoval(
  * How many pages a change to a component reaches, for one request: through
  * other components by the usage index, and through the header and footer
  * pages draw, read live, the site's default included. The banner over a
- * component's own view and the Components list's "Used on" both say it.
+ * component's own view, the Components list's "Used on" and Delete
+ * component's refusal all say it.
  */
 function pageReachOf(
   def: Definition
@@ -762,6 +763,9 @@ export function routesForComponents(
     // refuses every write that does not come through here.
     componentDelete: componentDeleteRoutes({
       store: componentStoreOf(opts),
+      // A used component's refusal says on how many pages, by the count
+      // the Components list's "Used on" says.
+      pageReach: pageReachOf(def),
       install: () => {
         const installed = requireRewriteInstall();
         return {
