@@ -455,6 +455,14 @@ describe("which clipboard events are the blocks'", () => {
     document.getSelection()?.removeAllRanges();
   });
 
+  // The popovers and the modal below stay in the document otherwise, and an
+  // open modal would hold back every later test's copy.
+  afterEach(() => {
+    for (const open of document.querySelectorAll('[role="dialog"]')) {
+      (open.closest("[data-radix-popper-content-wrapper]") ?? open).remove();
+    }
+  });
+
   /** An open popover beside a control, as the page's recovery offer is drawn. */
   function openPopover(): HTMLElement {
     const layer = document.createElement("div");
