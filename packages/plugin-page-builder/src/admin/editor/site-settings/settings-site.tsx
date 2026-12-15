@@ -437,6 +437,11 @@ export function SiteSettingsTabs({
   onClose: () => void;
 }): JSX.Element | null {
   const [asked, setTab] = useState<SettingsTab>(initialTab);
+  // Fonts is drawn from the first time its tab opens, not before: drawn, it
+  // fetches its code and reads the site's fonts and their uses, work nobody
+  // asked for while another tab is open. Once drawn it stays, hidden like the
+  // others, so what it holds survives a visit to another tab.
+  const [fontsOpened, setFontsOpened] = useState(false);
   // Fonts is shown by the right to change the site's design, which every
   // font write asks; the other tabs by the right to manage the site.
   const mayChangeDesign = useCan("update-site-style");
@@ -489,6 +494,9 @@ export function SiteSettingsTabs({
   // The tab asked for where it is shown, else the first one shown: a link
   // to a tab this person may not see lands on one they may.
   const tab = shown.includes(asked) ? asked : first;
+  // Set while drawing, as React allows for state that follows what it is
+  // given (see `fontsOpened` above).
+  if (tab === "fonts" && !fontsOpened) setFontsOpened(true);
   const manager: SettingsBreakpoints = {
     // Read with the site permission, as their write is, so a role that may
     // manage them sees them without Design's read.
@@ -527,7 +535,7 @@ export function SiteSettingsTabs({
       ) : null}
       {shown.includes("fonts") ? (
         <TabsContent value="fonts" forceMount hidden={tab !== "fonts"}>
-          <SiteFontsTab />
+          {fontsOpened ? <SiteFontsTab /> : null}
         </TabsContent>
       ) : null}
       {shown.includes("screenSizes") ? (

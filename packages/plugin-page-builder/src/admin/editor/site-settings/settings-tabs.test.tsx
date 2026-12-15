@@ -183,6 +183,30 @@ describe("the Settings screen's tabs", () => {
     expect(screen.getByRole("region", { name: "Site fonts" })).toBeTruthy();
   });
 
+  it("draws Fonts only once its tab is opened, and keeps it drawn after", async () => {
+    render(<Tabs />);
+    // Long enough for a part fetched on mount to arrive and be drawn.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    // Not drawn while hidden either: a drawn Fonts tab reads the site's
+    // fonts and their uses whether or not anyone looks at it.
+    expect(
+      screen.queryByRole("region", { name: "Site fonts", hidden: true })
+    ).toBeNull();
+
+    await userEvent.click(screen.getByRole("tab", { name: "Fonts" }));
+    expect(
+      await screen.findByRole("region", { name: "Site fonts" })
+    ).toBeTruthy();
+    // Back on General, Fonts stays drawn, hidden, so what it holds stays.
+    await userEvent.click(screen.getByRole("tab", { name: "General" }));
+    expect(screen.queryByRole("region", { name: "Site fonts" })).toBeNull();
+    expect(
+      screen.getByRole("region", { name: "Site fonts", hidden: true })
+    ).toBeTruthy();
+  });
+
   it("shows someone who may change only the design just Fonts, open on it", () => {
     read = { ...READ, mayManageSite: false, breakpoints: null };
     render(<Tabs />);
