@@ -542,7 +542,7 @@ describe("the gap's value in force", () => {
     const row = gapRow();
     expect(hint(row)).toBe("16 → 20 px");
     const tag = row.querySelector("[data-source-tag]");
-    expect(tag?.textContent).toBe("Default gap · site");
+    expect(tag?.textContent).toBe("from site");
     expect(tag?.getAttribute("aria-label")).toBe(
       "Comes from this block's defaults, as the Default gap variable"
     );

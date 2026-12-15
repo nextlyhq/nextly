@@ -13,11 +13,12 @@
  *   case: "zindex", "z-index" and "zIndex" are one word.
  * - **Order** stays the panel's: a match never moves a setting, so the panel
  *   does not rearrange itself while the author types.
- * - **Only changed** keeps the settings holding a value of their own for what
+ * - **Set here** keeps the settings holding a value of their own for what
  *   is being edited.
  *
  * @module settings-index
  */
+import { SET_HERE_WORDS } from "../glossary/editor-words";
 import { industryWordsFor, saysWord } from "../glossary/industry-words";
 
 /** The panel's three tabs. */
@@ -244,7 +245,7 @@ function heldAt(styles: StoredStyles, state: string, device: string): number {
 
 /**
  * The values the edited target holds at the other devices and states, for
- * "Also changed on Tablet (2) · Hover (1)". Only those holding any are listed.
+ * "Also set on Tablet (2) · Hover (1)". Only those holding any are listed.
  */
 export function changedElsewhere(
   styles: StoredStyles | undefined,
@@ -270,12 +271,12 @@ export function changedElsewhere(
   };
 }
 
-/** "Also changed on Tablet (2) · Hover (1)", or nothing where none is. */
+/** "Also set on Tablet (2) · Hover (1)", or nothing where none is. */
 export function elsewhereLine(counts: ElsewhereCounts): string | undefined {
   const parts = [...counts.devices, ...counts.states].map(
     each => `${each.label} (${String(each.count)})`
   );
   return parts.length === 0
     ? undefined
-    : `Also changed on ${parts.join(" · ")}`;
+    : `${SET_HERE_WORDS.alsoSetOn} ${parts.join(" · ")}`;
 }

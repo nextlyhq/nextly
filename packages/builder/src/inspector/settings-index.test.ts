@@ -1,5 +1,5 @@
 /**
- * The settings index: what a typed word finds, what Only changed keeps, and
+ * The settings index: what a typed word finds, what Set here keeps, and
  * what the panel says of it.
  */
 import { describe, expect, it } from "vitest";
@@ -150,8 +150,6 @@ describe("where else a target holds values", () => {
         ],
       }
     );
-    expect(elsewhereLine(counts)).toBe(
-      "Also changed on Tablet (2) · Hover (1)"
-    );
+    expect(elsewhereLine(counts)).toBe("Also set on Tablet (2) · Hover (1)");
   });
 });

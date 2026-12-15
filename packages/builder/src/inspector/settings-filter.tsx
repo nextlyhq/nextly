@@ -366,7 +366,7 @@ export function FilterNote({
       <p className="nx-settings-note">
         {searching
           ? "No setting matches. Try another word."
-          : "Nothing changed on this block yet."}
+          : SET_HERE_WORDS.nothingSetHere}
       </p>
     );
   }
@@ -416,7 +416,7 @@ interface ElsewhereLink {
 }
 
 /**
- * "Also changed on Tablet (2) · Hover (1)": while Set here is on in
+ * "Also set on Tablet (2) · Hover (1)": while Set here is on in
  * Style, where else the edited target holds values, each a link that shows
  * that device or state.
  */
@@ -457,7 +457,7 @@ export function ChangedElsewhere({
   ];
   return (
     <p className="nx-settings-note">
-      Also changed on{" "}
+      {SET_HERE_WORDS.alsoSetOn}{" "}
       {links.map((each, index) => (
         <React.Fragment key={index}>
           {index === 0 ? null : " · "}
@@ -476,7 +476,7 @@ export interface ReportedStyle {
   readonly shared: boolean;
   /**
    * The target's own styles at every state and device: a shared style's
-   * while one is edited, the block's otherwise. What "Also changed on" reads.
+   * while one is edited, the block's otherwise. What "Also set on" reads.
    */
   readonly styles: unknown;
   /** How the block's parent arranges it, which "Inside its parent" offers by. */
@@ -550,7 +550,7 @@ export function useReportStyle(
   const latest = React.useRef({ sections, styles, added, kept });
   latest.current = { sections, styles, added, kept };
   // The target's other states and devices count too: a value there changes
-  // "Also changed on" though no section shown here changes.
+  // "Also set on" though no section shown here changes.
   const signature =
     sections === undefined || !on
       ? ""

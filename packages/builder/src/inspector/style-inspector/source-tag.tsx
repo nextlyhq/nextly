@@ -2,9 +2,9 @@
 
 /**
  * The tag beside an inherited value: where it comes from in at most three
- * words after "from" ("from H1 · default text", "from Text style", "from
- * Hero style", "from site default"), with the whole source in its tooltip
- * and its accessible name ("Comes from Default text: Heading 1").
+ * words after "from" ("from site", "from Text style", "from Hero style",
+ * "from Desktop"), with the whole source in its tooltip and its accessible
+ * name ("Comes from Default text: Heading 1").
  *
  * One component wherever a field says where its value comes from. A field
  * that shows the value in force in a box of its own (a number, a list, a
@@ -25,7 +25,7 @@ import { InheritedTag } from "./inherited-value";
 
 /** A source in the tag's few words and in full. */
 export interface SourceTagWords {
-  /** At most three words: "H1 · site text". */
+  /** At most three words: "site", "Hero style". */
   readonly tag: string;
   /** The whole source, said in the tooltip and as the tag's name. */
   readonly full: string;

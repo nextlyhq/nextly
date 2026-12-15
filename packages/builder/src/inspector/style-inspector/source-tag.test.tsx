@@ -145,7 +145,7 @@ describe("a source tag naming a variable", () => {
   function withVariable(
     from: unknown,
     entry: Record<string, unknown>,
-    label: string
+    label: string | undefined
   ) {
     const described = describeProvenance(
       {
@@ -161,17 +161,44 @@ describe("a source tag naming a variable", () => {
     return sourceWords(described, label);
   }
 
-  it("keeps to three words over a Site text row: the variable, then the site", () => {
+  it("says only the site over a Site text row, the variable in full", () => {
     expect(
       withVariable(
         { kind: "element", tag: "root" },
         { property: "font-family", value: "var(--site-font-body)" },
         "Body font"
-      ).tag
-    ).toBe("Body font · site");
+      )
+    ).toEqual({
+      tag: "site",
+      full: expect.stringMatching(/, as the Body font variable$/),
+    });
   });
 
-  it("names the site after a variable a block's defaults read", () => {
+  it("says only the site for a value of the site's own settings", () => {
+    // Which setting is the whole source's to say, not the tag's.
+    expect(
+      withVariable(
+        { kind: "element", tag: "h1" },
+        { property: "font-size", value: "48px" },
+        undefined
+      )
+    ).toEqual({ tag: "site", full: "Comes from Default text: Heading 1" });
+    expect(
+      withVariable(
+        { kind: "blockType", type: "core/section" },
+        {
+          property: "padding-block-start",
+          value: "var(--site-space-section-y)",
+        },
+        undefined
+      )
+    ).toEqual({
+      tag: "site",
+      full: "Comes from Site default: Section spacing",
+    });
+  });
+
+  it("says only the site for a variable a block's defaults read", () => {
     // A Divider's line reads the site's border color: the site sets it.
     expect(
       withVariable(
@@ -182,7 +209,7 @@ describe("a source tag naming a variable", () => {
         },
         "Border"
       ).tag
-    ).toBe("Border · site");
+    ).toBe("site");
   });
 
   it("names no site for a block default that reads no site variable", () => {
@@ -246,7 +273,7 @@ describe("a source tag naming a variable", () => {
       full: "Comes from Hero block style, as the Surface variable",
     });
     // One of the site's own settings, named in the field: the tag says
-    // which, as it does for a value reading no variable.
+    // "site", as it does for a value reading no variable.
     const site = describeProvenance(
       {
         kind: "inherited",
@@ -263,7 +290,7 @@ describe("a source tag naming a variable", () => {
       DEFAULT_TOKEN_PREFIX
     );
     if (site?.kind !== "inherited") throw new Error("not inherited");
-    expect(sourceWords(site, "Body font", true).tag).toBe(site.source);
+    expect(sourceWords(site, "Body font", true).tag).toBe("site");
   });
 });
 

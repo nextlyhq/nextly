@@ -312,8 +312,8 @@ describe("Set here", () => {
     openTab("Style");
     fireEvent.click(toggle());
     expect(shownProperties()).toEqual(["backgroundColor"]);
-    const line = screen.getByText(/^Also changed on/);
-    expect(line.textContent).toBe("Also changed on Hover (1)");
+    const line = screen.getByText(/^Also set on/);
+    expect(line.textContent).toBe("Also set on Hover (1)");
     fireEvent.click(within(line).getByRole("button", { name: "Hover (1)" }));
     expect(onState).toHaveBeenCalledWith("hover");
   });
@@ -331,9 +331,7 @@ describe("Set here", () => {
   it("says when a block holds nothing", () => {
     mount("spacer");
     fireEvent.click(toggle());
-    expect(shownPanel().textContent).toContain(
-      "Nothing changed on this block yet."
-    );
+    expect(shownPanel().textContent).toContain("Nothing set here yet.");
   });
 });
 
