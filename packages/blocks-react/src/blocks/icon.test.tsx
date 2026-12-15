@@ -220,16 +220,28 @@ describe("an icon stored before decorative was a choice", () => {
     return doc.nodes[0]?.props ?? {};
   }
 
-  it("is marked decorative where it had no label, and named where it had one", () => {
-    expect(upgraded({ icon: "lucide:star", label: "" })).toEqual({
-      icon: "lucide:star",
-      label: "",
-      decorative: true,
-    });
-    expect(upgraded({ icon: "lucide:star" }).decorative).toBe(true);
+  it("is marked named where it had a label, and left to read as before where it had none", () => {
     expect(
       upgraded({ icon: "lucide:truck", label: "Free delivery" }).decorative
     ).toBe(false);
+    // No label stored: one a binding fills is read when the page is drawn,
+    // after the upgrade, so the choice is left to that reading.
+    expect(upgraded({ icon: "lucide:star", label: "" })).toEqual({
+      icon: "lucide:star",
+      label: "",
+    });
+    expect(upgraded({ icon: "lucide:star" })).not.toHaveProperty("decorative");
+  });
+
+  it("keeps an icon named whose label a binding fills, as it was before", async () => {
+    // Upgraded with no label stored, then drawn with the label its binding
+    // gave it, as the page fills bindings after upgrading.
+    const props = upgraded({ icon: "lucide:truck", label: "" });
+    const svg = (
+      await draw({ ...(props as IconProps), label: "Free delivery" })
+    ).querySelector("svg");
+    expect(svg?.getAttribute("role")).toBe("img");
+    expect(svg?.getAttribute("aria-label")).toBe("Free delivery");
   });
 
   it("says what it said before, read with or without the upgrade", async () => {

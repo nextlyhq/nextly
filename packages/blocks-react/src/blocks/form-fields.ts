@@ -121,11 +121,27 @@ export function receiverKeepsName(name: string): boolean {
 }
 
 /**
+ * A name made unique by its number, as {@link uniqueName} writes it: a name
+ * of at most {@link MAX_NAME_LENGTH} characters, then "-2" up to the most
+ * fields a form reads. Read whole, so a name written back from
+ * {@link formFields} (a long one among them) is read as it was sent.
+ */
+function isNumberedName(name: string): boolean {
+  const numbered = /^(.+)-(\d{1,3})$/.exec(name);
+  if (numbered === null) return false;
+  const [, base = "", count = ""] = numbered;
+  const n = Number(count);
+  return base.length <= MAX_NAME_LENGTH && n >= 2 && n <= MAX_FIELDS;
+}
+
+/**
  * A stored name as it may be sent, or `""` where it cannot be: a name the
- * receiver keeps is made from the label instead.
+ * receiver keeps is made from the label instead. Past the longest name it is
+ * cut, unless it is a name made unique by its number.
  */
 function storedName(value: unknown): string {
-  const name = text(value).trim().slice(0, MAX_NAME_LENGTH);
+  const whole = text(value).trim();
+  const name = isNumberedName(whole) ? whole : whole.slice(0, MAX_NAME_LENGTH);
   return receiverKeepsName(name) ? "" : name;
 }
 

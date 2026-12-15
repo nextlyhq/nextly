@@ -214,6 +214,14 @@ describe("the Icon's Content tab", () => {
     ).toBeNull();
   });
 
+  it("offers the label of an icon stored before the choice whose label a binding fills", () => {
+    mount(
+      { icon: "lucide:star", label: "" },
+      { version: 1, bindings: { label: { $bind: "title" } } }
+    );
+    expect(nameField()).not.toBeNull();
+  });
+
   it("shows an icon stored before the choice as it reads: decorative with no label, named with one", () => {
     mount({ icon: "lucide:star", label: "" }, { version: 1 });
     expect(decorativeSwitch()?.getAttribute("aria-checked")).toBe("true");

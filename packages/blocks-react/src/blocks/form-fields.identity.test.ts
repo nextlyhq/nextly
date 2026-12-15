@@ -67,6 +67,16 @@ describe("a form stored before names were written", () => {
     expect(next[5]).toBe("not a field");
   });
 
+  it("keeps a long name made unique by its number when it is read again", () => {
+    // Two fields of one label whose name is 63 letters: the second is sent
+    // as that name and "-2", 65 characters, past the longest name kept.
+    const label = "a".repeat(63);
+    const legacy = [{ label }, { label }];
+    const today = sentNames(legacy);
+    expect(today[1]).toBe(`${label}-2`);
+    expect(sentNames(withSentNames(legacy))).toEqual(today);
+  });
+
   it("is left as it is where every name is already written", () => {
     const named = [{ label: "Email", name: "email" }];
     expect(withSentNames(named)).toBe(named);

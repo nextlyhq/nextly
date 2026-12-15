@@ -184,15 +184,16 @@ export async function renderIcon({
 }
 
 /**
- * Version 1 to 2: whether the icon is decorative becomes a choice of its own,
- * written as each icon read before it: decorative while its label was empty,
- * named once it had one. So an existing icon says what it said, and the
- * editor shows every icon's choice as it is, rather than inferring it.
+ * Version 1 to 2: whether the icon is decorative becomes a choice of its own.
+ * An icon with a label stored is written as named, as it read. One with none
+ * is left without the choice: a binding may fill its label, and bindings are
+ * filled after the upgrade, so the page goes on reading it as before
+ * (`iconIsDecorative`), named once its label holds words, hidden while not.
  */
 function fromVersion1(props: Record<string, unknown>): Record<string, unknown> {
-  return typeof props.decorative === "boolean"
+  return typeof props.decorative === "boolean" || iconIsDecorative(props)
     ? props
-    : { ...props, decorative: iconIsDecorative(props) };
+    : { ...props, decorative: false };
 }
 
 /**
@@ -235,7 +236,8 @@ export const icon: BlockDefinition<IconProps, PageContext> = defineBlock({
       hint: "Hidden from screen readers. Turn off to name it for what it means.",
       onlyWithout: ICON_LINK_PROPS,
     },
-    // Offered while the icon is named, and always once it links somewhere.
+    // Offered while the icon is named, while its label holds words or a
+    // binding fills it, and always once it links somewhere.
     label: {
       label: "Screen reader label",
       role: "content",
@@ -244,7 +246,7 @@ export const icon: BlockDefinition<IconProps, PageContext> = defineBlock({
       maxLength: 200,
       hint: "Say what the icon means here, or where its link goes, for screen readers.",
       onlyWhen: { decorative: [false] },
-      alsoWhenSet: ICON_LINK_PROPS,
+      alsoWhenSet: [...ICON_LINK_PROPS, "label"],
     },
     ...LINK_PROPS,
   },
