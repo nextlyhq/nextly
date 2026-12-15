@@ -26,6 +26,12 @@ const KEPT_END = 10;
  * joint, which the component's title may also hold; another name keeps its
  * last few graphemes. The whole name is on hover, and is what a screen
  * reader reads.
+ *
+ * The name takes its direction from its own first letters (`dir="auto"`),
+ * so a name an author wrote in Urdu reads right to left, its two parts in
+ * that order, in a left-to-right panel; a copy's own text after an English
+ * title is set apart in its own direction, so its punctuation stays where
+ * its language puts it.
  */
 export function RowName({
   id,
@@ -46,7 +52,12 @@ export function RowName({
         : -1;
   if (cut < 0) {
     return (
-      <span className="nx-layer-row__label" data-nx-layer={id} title={label}>
+      <span
+        className="nx-layer-row__label"
+        data-nx-layer={id}
+        title={label}
+        dir="auto"
+      >
         {label}
       </span>
     );
@@ -55,13 +66,25 @@ export function RowName({
   // ("Offer card 179 6758391650"), so the name is read whole from a copy of
   // its own and the parts are only drawn.
   return (
-    <span className="nx-layer-row__label" data-nx-layer={id} title={label}>
+    <span
+      className="nx-layer-row__label"
+      data-nx-layer={id}
+      title={label}
+      dir="auto"
+    >
       <span className="nx-sr-only">{label}</span>
       <span className="nx-layer-row__label-start" aria-hidden="true">
         {label.slice(0, cut)}
       </span>
       <span className="nx-layer-row__label-end" aria-hidden="true">
-        {label.slice(cut)}
+        {joined !== "" && cut === label.length - joined.length ? (
+          <>
+            {" · "}
+            <span dir="auto">{copyText}</span>
+          </>
+        ) : (
+          label.slice(cut)
+        )}
       </span>
     </span>
   );

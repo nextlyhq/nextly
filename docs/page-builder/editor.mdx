@@ -22,7 +22,9 @@ opens it in the editor, with nothing to fill in or save first.
 A collection with two Page Builder fields names the one its entries open on:
 
 ```ts
-admin: { mainField: "body" }
+admin: {
+  mainField: "body";
+}
 ```
 
 Startup is refused, naming the collection and both fields, when it names none,
@@ -1088,6 +1090,12 @@ The page title in the top bar is a switcher too: it lists the pages you opened m
 recently, in this browser, and **All pages…** opens the Pages panel.
 
 Opening another page with work not yet saved asks first, as leaving the editor does.
+
+Each title in these lists, and each block's name in Layers, reads in its own writing
+direction, so an Urdu title reads right to left beside English ones. The canvas previews
+a page in its language's direction whatever the admin's language: a translated page in
+the language being edited, any other page in the direction of its own words, unless the
+site's own layout sets one.
 
 ### New page
 

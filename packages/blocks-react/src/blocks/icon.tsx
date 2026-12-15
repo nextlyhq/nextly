@@ -7,8 +7,12 @@
  * loaded when first needed.
  *
  * Three ways to use it, told apart by the markup assistive technology reads:
- * decorative (no label), hidden; labelled, an image with that name; linked, a
- * link named by the label, or by the icon's own name when there is none.
+ * decorative, hidden; named, an image with its name; linked, a link named by
+ * the label, or by the icon's own name when there is none. Whether an icon
+ * is decorative is the author's choice (`decorative`); an icon stored before
+ * that choice existed reads as it always did, decorative while it has no
+ * label and named once it has one. A linked icon is never decorative: it is
+ * a link, and a link a screen reader cannot hear cannot be followed.
  *
  * @module blocks/icon
  */
@@ -31,8 +35,28 @@ import {
 export interface IconProps extends LinkProps {
   /** The icon, as `<set>:<name>`: `lucide:star`. */
   icon?: string;
-  /** What a screen reader says in place of the icon; empty means decorative. */
+  /** What a screen reader says in place of the icon, when it is named. */
   label?: string;
+  /**
+   * Whether the icon only decorates, and so is hidden from screen readers.
+   * Unset on an icon stored before the choice existed: decorative while its
+   * label is empty, as it read then.
+   */
+  decorative?: boolean;
+}
+
+/**
+ * Whether an icon is decorative: the author's choice, or, unchosen, whether
+ * its label is empty. One answer for the page and the editor's panel, which
+ * shows the choice an icon stored without one reads as.
+ */
+export function iconIsDecorative(props: {
+  readonly decorative?: unknown;
+  readonly label?: unknown;
+}): boolean {
+  return typeof props.decorative === "boolean"
+    ? props.decorative
+    : text(props.label).trim() === "";
 }
 
 /** An icon's name as a person would say it: `circle-arrow-up` → "Circle arrow up". */
@@ -131,7 +155,14 @@ export async function renderIcon({
     ctx.resolveEntryPath(collection, entryId, readClaimOf(node))
   );
   if (link === undefined) {
-    return renderIconSvg(resolved, { label, className });
+    // Decorative, hidden; named, by its name, or by the icon's own name
+    // while the author has given none, so an image is never left unnamed.
+    return iconIsDecorative(props)
+      ? renderIconSvg(resolved, { className })
+      : renderIconSvg(resolved, {
+          label: label.trim() === "" ? iconSpokenName(resolved.name) : label,
+          className,
+        });
   }
   // A link is named by the label, or by the icon's own name when the author
   // gave none: a link with no name is announced only as "link".
@@ -144,6 +175,18 @@ export async function renderIcon({
       {renderIconSvg(resolved)}
     </a>
   );
+}
+
+/**
+ * Version 1 to 2: whether the icon is decorative becomes a choice of its own,
+ * written as each icon read before it: decorative while its label was empty,
+ * named once it had one. So an existing icon says what it said, and the
+ * editor shows every icon's choice as it is, rather than inferring it.
+ */
+function fromVersion1(props: Record<string, unknown>): Record<string, unknown> {
+  return typeof props.decorative === "boolean"
+    ? props
+    : { ...props, decorative: iconIsDecorative(props) };
 }
 
 /**
@@ -163,7 +206,8 @@ const ICON_BASE_STYLES = {
 // library carries no dependency on the plugin SDK.
 export const icon: BlockDefinition<IconProps, PageContext> = defineBlock({
   name: ICON_TYPE,
-  version: 1,
+  version: 2,
+  migrate: { 1: fromVersion1 },
   description: "A symbol, decorative or labelled.",
   editor: {
     label: "Icon",
@@ -173,19 +217,30 @@ export const icon: BlockDefinition<IconProps, PageContext> = defineBlock({
   },
   baseStyles: ICON_BASE_STYLES,
   props: {
-    icon: { label: "Icon", role: "content", type: "icon" },
+    // Its size is in Style › Size, which the field points to.
+    icon: { label: "Icon", role: "content", type: "icon", display: "sized" },
+    // Whether screen readers skip the icon or hear its name. Drawn with the
+    // name below as one choice ("decorative" and "named" in the editor).
+    decorative: {
+      label: "Decorative",
+      role: "content",
+      type: "checkbox",
+      display: "icon-decorative",
+    },
     label: {
       label: "Screen reader label",
       role: "content",
       type: "text",
       // A name read out in place of the icon: a few words, in any language.
       maxLength: 200,
-      hint: "Read out in place of the icon. Leave empty when the text beside it already says the same.",
+      display: "icon-name",
+      hint: "Say what the icon means here, for screen readers.",
     },
     ...LINK_PROPS,
   },
-  defaultProps: { icon: "lucide:star", label: "" },
-  example: { props: { icon: "lucide:star", label: "" } },
+  // A new icon is decorative until the author names it.
+  defaultProps: { icon: "lucide:star", label: "", decorative: true },
+  example: { props: { icon: "lucide:star", label: "", decorative: true } },
   supports: {
     typography: true,
     color: true,

@@ -54,6 +54,7 @@ import * as React from "react";
 
 import { LIST_ITEM_WORDS, NO_ICON_WORDS } from "../../glossary/editor-words";
 import { radioGroupStep } from "../../shared/roving-radios";
+import type { AskedSetting } from "../../store/editor-asks";
 import { typedNumber, useLiveDraft } from "../../store/live-draft";
 import {
   fitsSideBySide,
@@ -64,6 +65,7 @@ import { commitOnEnter } from "../commit-on-enter";
 import { CssHint } from "../css-hint";
 import { FieldRow, type FieldRowType } from "../field-row";
 import { propLabel, type EditableProp } from "../inspector";
+import { SHORTCUT_IDS } from "../style-inspector/block-shortcuts-field";
 
 import { BlockStyleIconContext } from "./block-style-icon";
 import { CollectionControl, SortControl } from "./collection-loop-controls";
@@ -115,6 +117,18 @@ export {
 export { RichTextField } from "./rich-text-control";
 
 export { CONTENT_CONTROL_TYPES };
+
+/**
+ * Takes the author to one of the shown block's settings on another tab, as a
+ * page check's item does: the panel shows the tab, opens the setting's
+ * section and puts the cursor in it. Provided by the Content tab where the
+ * editor can; without it a control says where the setting is in words.
+ */
+export const AskSettingContext: React.Context<
+  ((setting: AskedSetting) => void) | undefined
+> = React.createContext<((setting: AskedSetting) => void) | undefined>(
+  undefined
+);
 
 /**
  * The words a block gives a prop to explain it (`hint`), shown under its
@@ -272,8 +286,9 @@ function typedRowType(prop: EditableProp): FieldRowType {
  * fall back to typing where the host cannot list them.
  */
 function TextControl(props: ContentControlProps): React.JSX.Element {
-  const typed = <TextishControl {...props} />;
   const display = props.prop.schema.display;
+  if (display === ICON_NAME_DISPLAY) return <IconNameControl {...props} />;
+  const typed = <TextishControl {...props} />;
   if (display === "collection") {
     return <CollectionControl {...props} fallback={typed} />;
   }
@@ -287,7 +302,16 @@ function TextControl(props: ContentControlProps): React.JSX.Element {
  * A yes-or-no prop, as a switch whose label says what "on" does ("Open by
  * default"), committed the moment it changes.
  */
-function CheckboxControl({
+function CheckboxControl(props: ContentControlProps): React.JSX.Element {
+  return props.prop.schema.display === ICON_DECORATIVE_DISPLAY ? (
+    <IconDecorativeControl {...props} />
+  ) : (
+    <SwitchControl {...props} />
+  );
+}
+
+/** A yes-or-no prop's switch row, as {@link CheckboxControl} draws it. */
+function SwitchControl({
   id,
   prop,
   disabled,
@@ -1072,6 +1096,7 @@ function IconControl({
             onCommit(prop.name, next ?? undefined);
           }}
         />
+        {prop.schema.display === ICON_SIZED_DISPLAY ? <IconSizeWay /> : null}
       </FieldRow>
       {!offersNoIcon(prop.name, styleIcon, none) ? null : (
         <NoIconSwitch
@@ -1082,6 +1107,115 @@ function IconControl({
         />
       )}
     </>
+  );
+}
+
+/**
+ * The `display` an Icon block's own props declare, for the three rows drawn
+ * for it here: the icon with the way to its size, whether it is decorative,
+ * and the name it is read out by.
+ */
+const ICON_SIZED_DISPLAY = "sized";
+const ICON_DECORATIVE_DISPLAY = "icon-decorative";
+const ICON_NAME_DISPLAY = "icon-name";
+
+/** The Icon block's props these rows read beside their own. */
+const ICON_DECORATIVE_PROP = "decorative";
+const ICON_LABEL_PROP = "label";
+
+/**
+ * Under an Icon's field: its size is set in Style › Size, the one place the
+ * Icon is sized, so an author looking for it in Content is taken there.
+ */
+function IconSizeWay(): React.JSX.Element {
+  const ask = React.useContext(AskSettingContext);
+  return (
+    <p className="nx-inspector__note" data-content-control="icon-size-way">
+      {"Set its size in "}
+      {ask === undefined ? (
+        "Style › Size"
+      ) : (
+        <button
+          type="button"
+          className="nx-settings-note__link"
+          onClick={() => ask({ tab: "style", id: SHORTCUT_IDS.size })}
+        >
+          Style › Size
+        </button>
+      )}
+      .
+    </p>
+  );
+}
+
+/**
+ * Whether an Icon's stored props link it somewhere: an address, or an entry
+ * named by its collection and id, as the block's link props hold them.
+ */
+function iconLinks(
+  values: Readonly<Record<string, unknown>> | undefined
+): boolean {
+  const has = (name: string) => storedText(values?.[name]).trim() !== "";
+  return has("href") || (has("entryCollection") && has("entryId"));
+}
+
+/**
+ * Whether an Icon is decorative, as the page reads it: its choice, or, for
+ * one stored before the choice existed, whether its label is empty. The
+ * block's upgrade writes the choice into every icon it reads, so the second
+ * reading is for an icon handed to the panel un-upgraded.
+ */
+function iconDecorative(
+  values: Readonly<Record<string, unknown>> | undefined
+): boolean {
+  const chosen = values?.[ICON_DECORATIVE_PROP];
+  return typeof chosen === "boolean"
+    ? chosen
+    : storedText(values?.[ICON_LABEL_PROP]).trim() === "";
+}
+
+/**
+ * "Decorative": on, screen readers skip the icon; off, they read its name,
+ * given in the row under it. Not offered for a linked icon, which is always
+ * named: a link a screen reader cannot hear cannot be followed.
+ */
+function IconDecorativeControl(props: ContentControlProps): React.JSX.Element {
+  const { id, prop, disabled, onCommit, values } = props;
+  if (iconLinks(values)) return <></>;
+  return (
+    <FieldRow
+      label={props.label ?? propLabel(prop.name, prop.schema)}
+      htmlFor={id}
+      hint="Hidden from screen readers. Turn off to name it for what it means."
+      hintId={`${id}-hint`}
+      data-content-control="icon-decorative"
+    >
+      <Switch
+        id={id}
+        disabled={disabled}
+        checked={iconDecorative(values)}
+        onCheckedChange={checked => onCommit(prop.name, checked)}
+        aria-describedby={`${id}-hint`}
+      />
+    </FieldRow>
+  );
+}
+
+/**
+ * The name an Icon is read out by: for a named icon, what it means; for a
+ * linked one, where the link goes. Not drawn while the icon is decorative.
+ */
+function IconNameControl(props: ContentControlProps): React.JSX.Element {
+  const linked = iconLinks(props.values);
+  if (!linked && iconDecorative(props.values)) return <></>;
+  const hint = linked
+    ? "Say where the link goes, for screen readers."
+    : "Say what the icon means here, for screen readers.";
+  return (
+    <TextishControl
+      {...props}
+      prop={{ ...props.prop, schema: { ...props.prop.schema, hint } }}
+    />
   );
 }
 

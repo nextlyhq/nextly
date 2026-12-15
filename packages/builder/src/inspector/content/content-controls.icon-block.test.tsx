@@ -1,0 +1,169 @@
+// @vitest-environment jsdom
+
+/**
+ * The Icon block's Content tab, as an author meets it:
+ *
+ * - under the icon, the way to its size, which is in Style › Size;
+ * - "Decorative", which hides the icon from screen readers, or, off, the
+ *   name it is read out by;
+ * - a linked icon offers no Decorative (a link is always named), and its
+ *   name says where it goes;
+ * - an icon stored before the choice existed shows the choice it reads as:
+ *   decorative with an empty label, named with one.
+ *
+ * @module content-controls.icon-block.test
+ */
+import {
+  clearBlocks,
+  registerBlocks,
+  type BlockDocument,
+  type BlockNode,
+} from "@nextlyhq/blocks-engine";
+import { icon } from "@nextlyhq/blocks-react/blocks";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+
+import type { EditorState } from "../../store/editor-state";
+import { InspectorPanel } from "../inspector-panel";
+
+/* One icon, drawn as one line: the control's behaviour, not the set's. */
+vi.mock("./lucide-icon-source", () => {
+  const star = {
+    id: "lucide:star",
+    name: "star",
+    body: '<path d="M0 0h24"/>',
+    viewBox: "0 0 24 24",
+    stroked: true,
+  };
+  const source = {
+    prefix: "lucide",
+    label: "Lucide",
+    search: () => Promise.resolve([star]),
+    resolve: (id: string) => Promise.resolve(id === star.id ? star : null),
+  };
+  return { loadLucideIcons: () => Promise.resolve(source) };
+});
+
+beforeAll(() => {
+  const element = window.Element.prototype as unknown as Record<
+    string,
+    unknown
+  >;
+  element.scrollIntoView = function scrollIntoView(): void {};
+  (window as unknown as Record<string, unknown>).ResizeObserver =
+    class ResizeObserver {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    };
+});
+
+afterEach(() => {
+  cleanup();
+  clearBlocks();
+});
+
+/** A page holding one Icon with `props`, and an editor recording its writes. */
+function mount(props: Record<string, unknown>) {
+  registerBlocks([icon] as never, { source: "icon-block-test" });
+  const document = {
+    formatVersion: 1,
+    kind: "page",
+    nodes: [
+      { id: "i", type: icon.name, version: icon.version, props } as BlockNode,
+    ],
+  } as BlockDocument;
+  const editor = {
+    document,
+    selectedId: "i",
+    selection: { ids: ["i"], primary: "i" },
+    applyAll: vi.fn(() => document),
+    select: vi.fn(),
+    apply: vi.fn(() => document),
+    askSetting: vi.fn(),
+    undo: vi.fn(),
+    redo: vi.fn(),
+    canUndo: false,
+    canRedo: false,
+    undoDepth: 0,
+    lockRefusalFor: () => undefined,
+    composed: () => undefined,
+  } as unknown as EditorState & {
+    apply: ReturnType<typeof vi.fn>;
+    askSetting: ReturnType<typeof vi.fn>;
+  };
+  render(<InspectorPanel editor={editor} />);
+  return editor;
+}
+
+/** The props the editor was last asked to write. */
+function written(editor: {
+  apply: ReturnType<typeof vi.fn>;
+}): Record<string, unknown> {
+  const op = editor.apply.mock.calls.at(-1)?.[0] as {
+    patch: { props: Record<string, unknown> };
+  };
+  return op.patch.props;
+}
+
+const decorativeSwitch = () =>
+  screen.queryByRole("switch", { name: "Decorative" });
+const nameField = () =>
+  screen.queryByRole("textbox", { name: "Screen reader label" });
+
+describe("the Icon's Content tab", () => {
+  it("leads to the icon's size, in Style › Size", () => {
+    const editor = mount({ icon: "lucide:star", decorative: true });
+    fireEvent.click(screen.getByRole("button", { name: "Style › Size" }));
+    expect(editor.askSetting).toHaveBeenCalledWith("i", {
+      tab: "style",
+      id: "shortcut:size",
+    });
+  });
+
+  it("marks an icon decorative, with no name to give, and named once turned off", () => {
+    const editor = mount({ icon: "lucide:star", label: "", decorative: true });
+    const decorative = decorativeSwitch();
+    expect(decorative?.getAttribute("aria-checked")).toBe("true");
+    expect(nameField()).toBeNull();
+    fireEvent.click(decorative!);
+    expect(written(editor).decorative).toBe(false);
+  });
+
+  it("gives a named icon its name", () => {
+    const editor = mount({
+      icon: "lucide:star",
+      label: "Rated",
+      decorative: false,
+    });
+    expect(decorativeSwitch()?.getAttribute("aria-checked")).toBe("false");
+    const name = nameField() as HTMLInputElement;
+    expect(name.value).toBe("Rated");
+    fireEvent.change(name, { target: { value: "Top rated" } });
+    expect(written(editor).label).toBe("Top rated");
+  });
+
+  it("never offers a linked icon as decorative, and names it for where it goes", () => {
+    mount({
+      icon: "lucide:star",
+      label: "",
+      decorative: true,
+      href: "https://example.com/reviews",
+    });
+    expect(decorativeSwitch()).toBeNull();
+    const name = nameField();
+    expect(name).not.toBeNull();
+    expect(screen.getByText(/Say where the link goes/)).toBeDefined();
+  });
+
+  it("shows an icon stored before the choice as it reads: decorative with no label, named with one", () => {
+    mount({ icon: "lucide:star", label: "" });
+    expect(decorativeSwitch()?.getAttribute("aria-checked")).toBe("true");
+    expect(nameField()).toBeNull();
+    cleanup();
+    clearBlocks();
+    mount({ icon: "lucide:star", label: "Rated" });
+    expect(decorativeSwitch()?.getAttribute("aria-checked")).toBe("false");
+    expect((nameField() as HTMLInputElement).value).toBe("Rated");
+  });
+});

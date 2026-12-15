@@ -496,6 +496,11 @@ describe("the canvas frame on a page the site serves", () => {
     );
     expect(root.getAttribute("lang")).toBe("de");
     expect(root.getAttribute("dir")).toBe("rtl");
+    // The site states its direction, so the page's content takes it, as
+    // the published page does: the content's own words do not decide.
+    expect(
+      frameDocument(frame).querySelector(`[${MOUNT}]`)?.hasAttribute("dir")
+    ).toBe(false);
     document.documentElement.removeAttribute("lang");
     document.documentElement.removeAttribute("dir");
   });
