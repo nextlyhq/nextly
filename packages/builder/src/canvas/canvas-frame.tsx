@@ -51,7 +51,11 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 
 import { frameContentOrigin, pointToHost } from "../geometry";
-import { BUILDER_CHROME_CLASS, CANVAS_ROOT_CLASS } from "../shell-state";
+import {
+  BUILDER_CHROME_CLASS,
+  CANVAS_ROOT_CLASS,
+  CANVAS_WELL,
+} from "../shell-state";
 
 import {
   CanvasFrameProvider,
@@ -68,6 +72,7 @@ import {
   PreviewWidthEdges,
   type PreviewWidthControl,
 } from "./canvas-preview-width-edges";
+import { useRegionSize } from "./canvas-region-size";
 import { EMPTY_REGION_ATTRIBUTE } from "./canvas-regions";
 import {
   frameFillingRegion,
@@ -83,7 +88,6 @@ import {
   frameInsetOf,
   framePaintedScale,
   frameViewportOf,
-  layoutParentOf,
   rootInFrameViewport,
 } from "./geometry-dom";
 import { JUST_ADDED_ATTRIBUTE } from "./reveal-node";
@@ -398,7 +402,14 @@ function FramedCanvas({
   useLayerPlacement(frame, page, mountPoint, layer, layerContent, scale);
 
   return (
-    <div ref={stage} className={cn("nx-canvas-stage", className)}>
+    <div
+      ref={stage}
+      className={cn("nx-canvas-stage", className)}
+      // The well round the page, which the region's size is fitted inside
+      // (`useRegionSize`): a ring outside a block at the page's edge is drawn
+      // in it.
+      style={{ padding: CANVAS_WELL }}
+    >
       <div
         className="nx-canvas-frame"
         {...{ [CANVAS_FRAME_BOX_ATTRIBUTE]: "" }}
@@ -929,41 +940,6 @@ function readinessDeadline(
     }, SITE_PAGE_READY_WITHIN_MS);
   };
   return { arm, disarm };
-}
-
-/**
- * The room the region gives the frame: its CONTENT box, padding excluded, or
- * `undefined` until it has been measured.
- *
- * The region rather than the stage, because the stage grows with a frame
- * zoomed past the region and the fit would then be measured against a box the
- * frame itself made larger.
- */
-function useRegionSize(
-  stage: React.RefObject<HTMLElement | null>
-): FrameSize | undefined {
-  const [size, setSize] = React.useState<FrameSize | undefined>(undefined);
-  React.useEffect(() => {
-    // The nearest ancestor that lays the stage out, past boxless wrappers:
-    // the block menu's trigger wraps the canvas in a `display: contents`
-    // one, and an observer on it reports a size of zero.
-    const region = layoutParentOf(stage.current);
-    // From the region's own window, the realm of what it observes.
-    const Sizes = region?.ownerDocument.defaultView?.ResizeObserver;
-    if (region === null || typeof Sizes !== "function") return;
-    const observer = new Sizes(entries => {
-      const box = entries[0]?.contentRect;
-      if (box === undefined) return;
-      setSize(current =>
-        current?.width === box.width && current.height === box.height
-          ? current
-          : { width: box.width, height: box.height }
-      );
-    });
-    observer.observe(region);
-    return () => observer.disconnect();
-  }, [stage]);
-  return size;
 }
 
 /**
