@@ -801,11 +801,6 @@ export interface AddHooks {
   readonly update?: boolean;
   /** The command that applies the plan without a question, from the pinned name. */
   readonly applyCommand?: (pinned: string) => string;
-  /** Steps run in place of add's own. */
-  readonly install?: (ran: { install: boolean }) => Promise<StepDone>;
-  readonly config?: (registered: Registered) => Promise<StepDone>;
-  /** The env vars and files to apply, where they are not all the package declares. */
-  readonly declared?: Partial<PluginPackageDeclaration>;
 }
 
 /** The plan, and what the run needs of it to go on. */
@@ -904,7 +899,7 @@ export async function planAdd(
 // ── Applying it: one step, and the way back ──────────────────────────────────
 
 /** What the run learned from the installed package: how it is registered, with what, and the plugin that makes. */
-export interface Registered {
+interface Registered {
   registration: Registration;
   values: Record<string, string>;
   plugin: PluginShape;
@@ -1164,7 +1159,7 @@ export async function installStep(
  * Puts `node_modules` back as the restored lockfile records it, after a run
  * that installed and then failed or was stopped.
  */
-async function reinstall(
+export async function reinstall(
   cwd: string,
   context: CommandContext
 ): Promise<"ran" | "failed"> {
@@ -1198,7 +1193,7 @@ async function typesStep(
  * beside package.json, the lockfile and the config: each file the plan adds
  * or wraps, and the record of added files, so a failure removes them again.
  */
-async function touchedPaths(
+export async function touchedPaths(
   cwd: string,
   options: ResolvedAddOptions,
   plan: PluginAddPlan
@@ -1268,7 +1263,7 @@ const LOCKFILE_NAMES = [
 const ENV_FILES = [".env", ".env.local", ".env.example"] as const;
 
 /** Each planned package as `node_modules` has it now. */
-async function installedPackages(
+export async function installedPackages(
   plan: PluginAddPlan,
   cwd: string
 ): Promise<PluginAddApplied["packages"]> {
@@ -1371,12 +1366,11 @@ async function approved(
  * and answers what was done, its differences from the plan, what to do next
  * and how to remove it again.
  */
-export async function apply(
+async function apply(
   planned: Planned,
   cwd: string,
   options: ResolvedAddOptions,
-  context: CommandContext,
-  hooks: AddHooks = {}
+  context: CommandContext
 ): Promise<{ applied: PluginAddApplied; exitCode: number; error?: unknown }> {
   const name = planned.read.name;
   const ran = { install: false };
@@ -1386,16 +1380,14 @@ export async function apply(
   // The env vars and files the plan was made from, applied as they stand then.
   const reading = readPluginPackageDeclaration(planned.read.manifest);
   const declared: Partial<PluginPackageDeclaration> =
-    hooks.declared ?? (reading.kind === "declared" ? reading.declaration : {});
+    reading.kind === "declared" ? reading.declaration : {};
   const outcome = await applyPlan({
     cwd,
     touches: await touchedPaths(cwd, options, planned.plan),
     steps: [
       {
         step: "install",
-        run: () =>
-          hooks.install?.(ran) ??
-          installStep(planned, cwd, options, context, ran, hooks.update),
+        run: () => installStep(planned, cwd, options, context, ran),
       },
       {
         step: "declaration",
@@ -1411,9 +1403,7 @@ export async function apply(
       },
       {
         step: "config",
-        run: () =>
-          hooks.config?.(registered as Registered) ??
-          register(name, registered as Registered, cwd, options),
+        run: () => register(name, registered as Registered, cwd, options),
       },
       { step: "env", run: () => runEnvStep(cwd, name, declared.env) },
       {

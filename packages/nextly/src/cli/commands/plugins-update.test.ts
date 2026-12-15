@@ -21,6 +21,8 @@ import { createContext } from "../context";
 import { CliError } from "../errors/cli-error";
 
 import { fixtureRegistry } from "./__tests__/fixtures/plugins/registry";
+import type { DeclaredAccess } from "./plugins-add/access";
+import { accessRecordOf, writeAccessRecord } from "./plugins-add/access-record";
 import {
   PLUGIN_UPDATE_PLAN_SCHEMA,
   pluginUpdateChanges,
@@ -29,6 +31,7 @@ import {
 } from "./plugins-add/plan";
 import {
   movedImport,
+  accessBeyond,
   runUpdate,
   runUpdateAll,
   type PluginUpdateEntry,
@@ -118,7 +121,20 @@ const OFFICIAL = version(
   declared({ plugin: { export: "officialNotes" }, tables: ["items"] })
 );
 
+/** A plugin whose newer version asks for nothing more. */
+const SAME_V1 = version(
+  "@acme/same",
+  "1.0.0",
+  declared({ access: { outbound: ["a.example"] } })
+);
+const SAME_V2 = version(
+  "@acme/same",
+  "1.1.0",
+  declared({ access: { outbound: ["a.example"] } })
+);
+
 const PACKAGES = {
+  "@acme/same": entry("@acme/same", [SAME_V1, SAME_V2]),
   "@acme/notes": entry("@acme/notes", [V1, V2, V3]),
   "@acme/fixed": entry("@acme/fixed", [
     version("@acme/fixed", "1.0.0", declared()),
@@ -176,7 +192,24 @@ async function project(
   const dir = join(cwd, "node_modules", ...name.split("/"));
   await mkdir(dir, { recursive: true });
   await writeFile(join(dir, "package.json"), JSON.stringify(manifest));
+  // The access approved when it was added, as the add records it.
+  await writeAccessRecord(
+    join(cwd, "nextly.plugins.json"),
+    name,
+    accessRecordOf(
+      String(manifest.version),
+      manifest.nextly as DeclaredAccess,
+      APPROVER
+    )
+  );
 }
+
+/** Who approved the access a fixture project records. */
+const APPROVER = {
+  person: "Ada <ada@example.com>",
+  from: "git",
+  agent: null,
+} as const;
 
 /** Every file the project holds, by path, with its content. */
 async function files(): Promise<Record<string, string>> {
@@ -187,6 +220,7 @@ async function files(): Promise<Record<string, string>> {
     "nextly.config.ts": await read("nextly.config.ts"),
     ".env": await read(".env"),
     "app/notes/page.tsx": await read("app/notes/page.tsx"),
+    "nextly.plugins.json": await read("nextly.plugins.json"),
   };
 }
 
@@ -332,18 +366,41 @@ describe("the plan of what changes", () => {
   });
 
   it("without --yes and with no terminal, refuses with the command that applies it, changing nothing", async () => {
-    await project(V1);
+    await project(SAME_V1);
     const before = await files();
-    const { run } = update("@acme/notes", {});
+    const { run } = update("@acme/same", {}, { "@acme/same": "1.0.0" });
     const outcome = await run;
     expect(outcome.exitCode).toBe(2);
     expect(outcome.result.plugins[0]?.outcome).toBe("refused");
     expect(outcome.error).toBeInstanceOf(CliError);
     expect(outcome.error).toMatchObject({
       code: "PLUGIN_UPDATE_NEEDS_APPROVAL",
-      next: `Read the plan, then run \`nextly plugins update @acme/notes@2.0.0 --cwd ${cwd} --yes\` to apply it.`,
+      next: `Read the plan, then run \`nextly plugins update @acme/same@1.1.0 --cwd ${cwd} --yes\` to apply it.`,
     });
     expect(await files()).toEqual(before);
+  });
+
+  it("refuses access the record does not hold with --yes and no terminal, naming it, changing nothing", async () => {
+    await project(V1);
+    const before = await files();
+    const { run } = update("@acme/notes", { yes: true });
+    const outcome = await run;
+    expect(outcome.exitCode).toBe(2);
+    expect(outcome.result.plugins[0]?.outcome).toBe("refused");
+    expect(outcome.error).toMatchObject({
+      code: "PLUGIN_UPDATE_NEW_ACCESS",
+      what: "@acme/notes 2.0.0 asks for access that was not approved before: it calls api.notes.example.",
+    });
+    expect(await files()).toEqual(before);
+  });
+
+  it("refuses it under --json too, where nothing is asked", async () => {
+    await project(V1);
+    prompt.terminal = true;
+    const { run } = update("@acme/notes", { yes: true, json: true });
+    const outcome = await run;
+    expect(outcome.exitCode).toBe(2);
+    expect(outcome.error?.code).toBe("PLUGIN_UPDATE_NEW_ACCESS");
   });
 });
 
@@ -436,6 +493,7 @@ describe("what changes between two declarations", () => {
       to: { package: "@acme/notes", version: "2.0.0" },
       before: undefined,
       after: undefined,
+      newAccess: [],
     });
     expect(changes.access).toEqual({ added: [], removed: [] });
   });
@@ -447,12 +505,65 @@ describe("what changes between two declarations", () => {
       to: { package: "@acme/notes", version: "2.0.0" },
       before: V2.nextly as never,
       after: V1.nextly as never,
+      newAccess: [],
     });
     expect(changes.tables).toEqual({ added: [], removed: ["tags"] });
     expect(changes.access).toEqual({
       added: [],
       removed: ["calls api.notes.example"],
     });
+  });
+});
+
+describe("what access is new since the approved record", () => {
+  const record = (nextly: Record<string, unknown>) =>
+    accessRecordOf("1.0.0", nextly as DeclaredAccess, APPROVER).declared;
+
+  it("names only the values the record does not hold, kind by kind", () => {
+    expect(
+      accessBeyond(
+        record({
+          access: { outbound: ["a.example"], content: { reads: ["posts"] } },
+        }),
+        declared({
+          access: {
+            outbound: ["a.example", "b.example"],
+            content: { reads: ["posts", "pages"] },
+            rawSql: true,
+          },
+          admin: { pages: [{ path: "/notes", title: "Notes" }] },
+        }) as never
+      )
+    ).toEqual([
+      "reads pages",
+      "adds the admin screen /notes",
+      "calls b.example",
+      "reaches the database directly",
+    ]);
+  });
+
+  it("finds nothing new when the newer version asks for the same or less", () => {
+    expect(
+      accessBeyond(
+        record({ access: { outbound: ["a.example", "b.example"] } }),
+        declared({ access: { outbound: ["b.example"] } }) as never
+      )
+    ).toEqual([]);
+  });
+
+  it("counts everything as new where no access was recorded", () => {
+    expect(
+      accessBeyond(
+        undefined,
+        declared({ access: { outbound: ["a.example"] } }) as never
+      )
+    ).toEqual(["calls a.example"]);
+  });
+
+  it("counts a newer version that stops declaring its access as new access", () => {
+    expect(
+      accessBeyond(record({ access: { outbound: ["a.example"] } }), undefined)
+    ).toEqual(["does not declare what it may access"]);
   });
 });
 

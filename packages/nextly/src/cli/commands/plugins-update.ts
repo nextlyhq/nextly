@@ -70,6 +70,7 @@ import { projectPath } from "../dry-run";
 import { exitWithError } from "../errors";
 import type { CliErrorCode } from "../errors";
 import {
+  pluginAddNeedsConsent,
   pluginAddOnSite,
   pluginConfigNotEditable,
   pluginNameUnreadable,
@@ -79,6 +80,7 @@ import {
   pluginShortNameUnknown,
   pluginUpdateFailed,
   pluginUpdateNeedsApproval,
+  pluginUpdateNewAccess,
   updateTargetUnclear,
 } from "../errors/areas/plugins";
 import { CliError } from "../errors/cli-error";
@@ -86,26 +88,42 @@ import type { OutputMode } from "../render/output-mode";
 import { runRendered } from "../render/run-rendered";
 import { exitRun } from "../usage-data/exit";
 import { environmentDialect } from "../utils/adapter";
-import { clearConfigCache, findNextlyConfig } from "../utils/config-loader";
+import { findNextlyConfig } from "../utils/config-loader";
 import { answered } from "../utils/prompt-cancelled";
 
 import {
   actionOptions,
-  apply,
   exitCodeOf,
+  installedPackages,
   installStep,
   planAdd,
   projectSite,
+  reinstall,
   repeatedFlags,
   shellWord,
+  touchedPaths,
   type AddSources,
   type Planned,
-  type Registered,
   type ResolvedAddOptions,
 } from "./add";
 import { nameOf } from "./generate-widget/bindings";
 import { readProgram } from "./generate-widget/config-edit";
-import { ApplyStopped, type StepDone } from "./plugins-add/apply";
+import {
+  accessWords,
+  NO_DECLARATION_WORDS,
+  targetText,
+  type DeclaredAccess,
+} from "./plugins-add/access";
+import {
+  readAccessRecords,
+  type PluginAccessRecord,
+} from "./plugins-add/access-record";
+import {
+  ApplyStopped,
+  applyPlan,
+  type ApplyOutcome,
+  type StepDone,
+} from "./plugins-add/apply";
 import {
   isNextlyPluginManifest,
   newerFittingVersion,
@@ -116,12 +134,16 @@ import {
 } from "./plugins-add/installed-package";
 import {
   lineDiff,
+  PLUGIN_ADD_APPLY_STEPS,
   pluginAddResultText,
+  type PluginAddApplied,
+  type PluginAddPlan,
   pluginUpdateChanges,
   pluginUpdatePlan,
   pluginUpdatePlanText,
   type PluginUpdatePlan,
 } from "./plugins-add/plan";
+import { pluginRecordFile } from "./plugins-add/project-files";
 import { readDeclaration } from "./plugins-add/registration";
 import {
   pluginRegistry,
@@ -211,6 +233,7 @@ const UPDATE_REFUSALS: ReadonlySet<string> = new Set([
   "PLUGIN_NOT_ADDED",
   "PLUGIN_UPDATE_TARGET_UNCLEAR",
   "PLUGIN_UPDATE_NEEDS_APPROVAL",
+  "PLUGIN_UPDATE_NEW_ACCESS",
 ]);
 
 /** The exit code a run that ended with `error` ends with: 2 for a refusal, else 1. */
@@ -512,70 +535,130 @@ function removeArgs(pm: PackageManager, name: string): string[] {
   return [pm === "npm" ? "uninstall" : "remove", name];
 }
 
-/**
- * The steps a graduation runs in place of the add's: the install takes the
- * Labs package out once the Official one is in; the config moves the import,
- * after checking that the Official plugin is the one the site has under the
- * same name, so its data stays its own.
- */
-function graduationSteps(
-  graduation: Graduation,
-  planned: Planned,
-  known: PluginSiteFacts,
+/** Takes the Labs package out of the project, once the Official one is in. */
+async function takeOut(
+  name: string,
   cwd: string,
-  options: ResolvedUpdateOptions,
-  context: CommandContext
-) {
+  ran: { install: boolean }
+): Promise<void> {
+  const pm = detectPackageManager(cwd).manager;
+  ran.install = true;
+  const run = await runInstall(pm, removeArgs(pm, name), cwd);
+  if (run.stopped) throw new ApplyStopped();
+  if (run.code !== 0) {
+    throw NextlyError.conflict({
+      reason: "state",
+      message: `${pm} could not take ${name} out (exit code ${run.code}).`,
+    });
+  }
+}
+
+/** A graduation's config step: the plugin's import moved to the Official package. */
+async function moveImport(
+  graduation: Graduation,
+  cwd: string,
+  options: ResolvedUpdateOptions
+): Promise<StepDone> {
+  const { file, after } = await movedConfig(graduation, cwd, options);
+  if (file === undefined || after === undefined) {
+    throw pluginConfigNotEditable(
+      `No import from ${graduation.from} could be read`,
+      movedImportLines(graduation.to, graduation.toExport),
+      graduation.to
+    );
+  }
+  await writeFile(file, after);
   return {
-    install: async (ran: { install: boolean }): Promise<StepDone> => {
-      const installed = await installStep(
-        planned,
-        cwd,
-        options,
-        context,
-        ran,
-        true
-      );
-      const pm = detectPackageManager(cwd).manager;
-      ran.install = true;
-      const run = await runInstall(pm, removeArgs(pm, graduation.from), cwd);
-      if (run.stopped) throw new ApplyStopped();
-      if (run.code !== 0) {
-        throw NextlyError.conflict({
-          reason: "state",
-          message: `${pm} could not take ${graduation.from} out (exit code ${run.code}).`,
-        });
-      }
-      return {
-        outcome: "done",
-        detail: `${installed.detail ?? planned.read.name}; took ${graduation.from} out`,
-      };
-    },
-    config: async (registered: Registered): Promise<StepDone> => {
-      const name = registered.plugin.name;
-      if (known.plugins[name] === undefined) {
-        throw NextlyError.conflict({
-          reason: "state",
-          message: `${graduation.to} registers the plugin ${name}, which this site does not have, so the data ${graduation.from} keeps would not be its own. Stay on ${graduation.from} and tell the plugin's team.`,
-        });
-      }
-      const { file, after } = await movedConfig(graduation, cwd, options);
-      if (file === undefined || after === undefined) {
-        throw pluginConfigNotEditable(
-          `No import from ${graduation.from} could be read`,
-          movedImportLines(graduation.to, graduation.toExport),
-          name
-        );
-      }
-      await writeFile(file, after);
-      // The loader keeps the config it read last; the next step must read this one.
-      clearConfigCache();
-      return {
-        outcome: "done",
-        detail: `${projectPath(cwd, file)} imports ${name} from ${graduation.to}`,
-      };
-    },
+    outcome: "done",
+    detail: `${projectPath(cwd, file)} imports the plugin from ${graduation.to}`,
   };
+}
+
+// ── What access is new ─────────────────────────────────────────────────────
+
+/** The values of `after` that `before` does not have, by their words. */
+function beyond<T>(
+  after: readonly T[] | undefined,
+  before: readonly T[] | undefined,
+  words: (value: T) => string = String
+): T[] {
+  const had = new Set((before ?? []).map(words));
+  return (after ?? []).filter(value => !had.has(words(value)));
+}
+
+type DeclaredAccessOf = NonNullable<PluginPackageDeclaration["access"]>;
+
+/**
+ * The access `after` declares that the approved record does not hold, in
+ * the plan's words: each value of each kind of access, and each admin
+ * screen, beyond what was approved. With no record, or a record of a package
+ * that declared nothing, everything `after` may access is new; a newer
+ * version that stops declaring its access is new access too, as what it may
+ * reach is no longer said.
+ */
+export function accessBeyond(
+  approved: PluginAccessRecord["declared"] | undefined,
+  after: PluginPackageDeclaration | undefined
+): string[] {
+  if (after === undefined) {
+    return approved === null ? [] : [NO_DECLARATION_WORDS];
+  }
+  if (approved === undefined || approved === null) {
+    return newWords(after);
+  }
+  const was = (approved.access ?? {}) as DeclaredAccessOf;
+  const now = after.access ?? {};
+  const access: DeclaredAccessOf = {
+    content: {
+      reads: beyond(now.content?.reads, was.content?.reads, targetText),
+      writes: beyond(now.content?.writes, was.content?.writes, targetText),
+    },
+    publicAddresses: beyond(now.publicAddresses, was.publicAddresses),
+    outbound: beyond(now.outbound, was.outbound),
+    secrets: beyond(now.secrets, was.secrets),
+    ...(now.rawSql === true && was.rawSql !== true ? { rawSql: true } : {}),
+    ...(now.login === true && was.login !== true ? { login: true } : {}),
+  };
+  const pages = (after.admin?.pages ?? []).filter(
+    page => !approved.adminPages.includes(page.path)
+  );
+  return newWords({ access, admin: { pages } });
+}
+
+/** The access words of `declaration`, none where it reaches nothing. */
+function newWords(declaration: DeclaredAccess): string[] {
+  const nothing = accessWords({});
+  const words = accessWords(declaration);
+  return words.length === nothing.length &&
+    words.every((word, at) => word === nothing[at])
+    ? []
+    : words;
+}
+
+/**
+ * Checks the installed package against the access approved, before anything
+ * it declares is applied: what it may access beyond the record must be what
+ * the plan showed as new, so a package that differs from the registry's
+ * reading of it is refused, and the files put back.
+ */
+async function checkInstalledAccess(
+  update: UpdatePlanned,
+  cwd: string
+): Promise<void> {
+  const name = update.planned.read.name;
+  const installed = await findInstalledPackage(cwd, name);
+  const declaration =
+    installed === undefined ? undefined : declarationOf(installed.manifest);
+  const shown = new Set(update.plan.update.access.added);
+  const unshown = accessBeyond(update.approved, declaration).filter(
+    word => !shown.has(word)
+  );
+  if (unshown.length > 0) {
+    throw NextlyError.conflict({
+      reason: "state",
+      message: `The installed ${name} asks for access the plan did not show: it ${unshown.join("; ")}. Nothing it declares was applied.`,
+    });
+  }
 }
 
 // ── Planning, approving and applying one plugin ────────────────────────────
@@ -596,8 +679,8 @@ interface UpdatePlanned {
   planned: Planned;
   plan: PluginUpdatePlan;
   graduation: Graduation | undefined;
-  declared: Partial<PluginPackageDeclaration>;
-  site: PluginSiteFacts;
+  /** The access the record approved, null for a package that declared none, or undefined where none was recorded. */
+  approved: PluginAccessRecord["declared"] | undefined;
 }
 
 /** What one plugin comes to before a plan: nothing to do, or the plan. */
@@ -664,17 +747,21 @@ async function updatePlanned(
   added: { version: string; manifest: PackageManifest },
   from: string,
   graduation: Graduation | undefined,
-  site: PluginSiteFacts,
   cwd: string,
   options: ResolvedUpdateOptions
 ): Promise<UpdatePlanned> {
   const after = declarationOf(planned.read.manifest);
+  // What was approved for the plugin the site has, recorded beside the config.
+  const approved = (
+    await readAccessRecords(pluginRecordFile(cwd, configFileOf(cwd, options)))
+  )[from]?.declared;
   const changes = pluginUpdateChanges({
     kind: graduation === undefined ? "version" : "graduation",
     from: { package: from, version: added.version },
     to: { package: planned.read.name, version: planned.read.version ?? null },
     before: declarationOf(added.manifest),
     after,
+    newAccess: accessBeyond(approved, after),
   });
   const moved =
     graduation === undefined
@@ -689,18 +776,7 @@ async function updatePlanned(
         },
     changes
   );
-  const declared: Partial<PluginPackageDeclaration> = {
-    ...after,
-    env: (after?.env ?? []).filter(each => changes.env.includes(each.name)),
-    files: (after?.files ?? []).filter(each => changes.files.includes(each.to)),
-  };
-  return {
-    planned: { ...planned, plan },
-    plan,
-    graduation: moved,
-    declared,
-    site,
-  };
+  return { planned: { ...planned, plan }, plan, graduation: moved, approved };
 }
 
 /**
@@ -761,7 +837,6 @@ async function planUpdate(
       added,
       target.package,
       to.graduation,
-      site,
       cwd,
       options
     ),
@@ -777,11 +852,32 @@ async function approvedUpdate(
   plan: PluginUpdatePlan,
   options: ResolvedUpdateOptions
 ): Promise<boolean> {
+  const { update } = plan;
+  const ask = options.json !== true && canPrompt();
+  // Access the record does not hold is asked about again, `--yes` or not:
+  // only a person at a terminal approves it.
+  if (update.access.added.length > 0) {
+    if (!ask) {
+      throw pluginUpdateNewAccess(
+        update.from.package,
+        update.to.version ?? "",
+        update.access.added,
+        options.json === true ? "json" : "no-terminal"
+      );
+    }
+    const answer = await answered(
+      await clack.confirm({
+        message: `Approve the new access and apply this update? ${update.to.package} ${update.to.version ?? ""} would now ${update.access.added.join("; ")}.`,
+        initialValue: false,
+      })
+    );
+    return answer === true;
+  }
   if (options.yes === true) return true;
-  if (options.json === true || !canPrompt()) {
+  if (!ask) {
     throw pluginUpdateNeedsApproval(
-      plan.update.from.package,
-      plan.applyCommand ?? updateCommand(plan.update.from.package, options),
+      update.from.package,
+      plan.applyCommand ?? updateCommand(update.from.package, options),
       options.json === true ? "json" : "no-terminal"
     );
   }
@@ -794,27 +890,180 @@ async function approvedUpdate(
   return answer === true;
 }
 
-/** Applies an approved update through the add's apply, and answers the entry and any failure. */
+/** What a run of `nextly plugins add` in its own process answered: its exit code, and what it applied. */
+interface AddRun {
+  exitCode: number;
+  applied: PluginAddApplied | undefined;
+  problem: DocumentProblem | undefined;
+}
+
+/**
+ * Runs `nextly plugins add <name> --skip-install --yes --json` in a process
+ * of its own, on the package now installed: the add's own apply, from the
+ * declaration checked against the plugin's definition to the health check.
+ * In this process the plugin's older code was loaded with the config, and a
+ * process keeps a module it has loaded, so only a new process runs the newer
+ * version's code and migrations. Its progress goes to standard error; its
+ * document is read back.
+ */
+function addInItsOwnProcess(
+  name: string,
+  cwd: string,
+  options: ResolvedUpdateOptions
+): Promise<AddRun> {
+  const args = [
+    ...process.execArgv,
+    process.argv[1] ?? "",
+    "plugins",
+    "add",
+    name,
+    "--skip-install",
+    "--yes",
+    "--json",
+    "--cwd",
+    cwd,
+    ...(options.config === undefined
+      ? []
+      : ["--config", resolve(cwd, options.config)]),
+    ...(options.option ?? []).flatMap(value => ["--option", value]),
+  ];
+  return new Promise((done, failed) => {
+    const child = spawn(process.execPath, args, {
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    let output = "";
+    child.stdout.on("data", chunk => (output += String(chunk)));
+    child.on("error", failed);
+    child.on("close", code => {
+      let document:
+        | { result: PluginAddPlan | null; errors: DocumentProblem[] }
+        | undefined;
+      try {
+        document = JSON.parse(output) as typeof document;
+      } catch {
+        document = undefined;
+      }
+      done({
+        exitCode: code ?? 1,
+        applied: document?.result?.applied,
+        problem: document?.errors[0],
+      });
+    });
+  });
+}
+
+/**
+ * What the update did, in the add's steps: the install and a graduation's
+ * config move as this process made them, every other step as the add in its
+ * own process ran it, and how that run ended.
+ */
+function mergedApplied(
+  outcome: ApplyOutcome["applied"],
+  run: AddRun | undefined,
+  graduation: Graduation | undefined
+): PluginAddApplied {
+  const ours = new Set<string>(
+    graduation === undefined ? ["install"] : ["install", "config"]
+  );
+  const theirs = run?.applied;
+  const steps = outcome.steps.map(each =>
+    ours.has(each.step) || theirs === undefined
+      ? each
+      : (theirs.steps.find(step => step.step === each.step) ?? each)
+  );
+  if (theirs === undefined || outcome.failedStep === "install") {
+    return { ...outcome, steps, differences: [], next: [], remove: null };
+  }
+  const done = outcome.status === "done";
+  return {
+    ...outcome,
+    steps: PLUGIN_ADD_APPLY_STEPS.flatMap(step =>
+      steps
+        .filter(each => each.step === step)
+        .concat(
+          steps.some(each => each.step === step)
+            ? []
+            : theirs.steps.filter(each => each.step === step)
+        )
+    ),
+    failedStep: done ? null : (theirs.failedStep ?? outcome.failedStep),
+    reason: done ? null : (theirs.reason ?? outcome.reason),
+    health: theirs.health,
+    differences: theirs.differences,
+    next: theirs.next,
+    remove: theirs.remove,
+  };
+}
+
+/**
+ * Applies an approved update as one step, with the add's way back: the copy
+ * of every file it may touch, the newer version installed (a graduation's
+ * Labs package taken out) and its access checked against what was approved,
+ * a graduation's import moved, then the add's own apply in a process of its
+ * own. A failure or a stop anywhere puts every file back and installs again
+ * from the restored lockfile.
+ */
 async function applyUpdate(
   update: UpdatePlanned,
   cwd: string,
   options: ResolvedUpdateOptions,
   context: CommandContext
 ): Promise<{ entry: PluginUpdateEntry; exitCode: number; error?: CliError }> {
-  const { planned, plan, graduation, declared, site } = update;
-  const { applied, exitCode, error } = await apply(
-    planned,
+  const { planned, plan, graduation } = update;
+  const ran = { install: false };
+  let run: AddRun | undefined;
+  const outcome = await applyPlan({
     cwd,
-    options,
-    context,
-    {
-      update: true,
-      declared,
+    touches: await touchedPaths(cwd, options, plan),
+    steps: [
+      {
+        step: "install",
+        run: async () => {
+          const done = await installStep(
+            planned,
+            cwd,
+            options,
+            context,
+            ran,
+            true
+          );
+          if (graduation !== undefined)
+            await takeOut(graduation.from, cwd, ran);
+          await checkInstalledAccess(update, cwd);
+          return done;
+        },
+      },
       ...(graduation === undefined
-        ? {}
-        : graduationSteps(graduation, planned, site, cwd, options, context)),
-    }
-  );
+        ? []
+        : [
+            {
+              step: "config" as const,
+              run: () => moveImport(graduation, cwd, options),
+            },
+          ]),
+      {
+        step: "declaration",
+        run: async () => {
+          run = await addInItsOwnProcess(planned.read.name, cwd, options);
+          if (run.exitCode === 130) throw new ApplyStopped();
+          if (run.exitCode !== 0) {
+            throw NextlyError.conflict({
+              reason: "state",
+              message:
+                run.applied?.reason ??
+                run.problem?.message ??
+                `It ended with exit code ${run.exitCode}.`,
+            });
+          }
+          return { outcome: "done" };
+        },
+      },
+    ],
+    reinstall: async () =>
+      ran.install ? reinstall(cwd, context) : "not-needed",
+    installedPackages: () => installedPackages(plan, cwd),
+  });
+  const applied = mergedApplied(outcome.applied, run, graduation);
   const done = { ...plan, applied };
   if (applied.status === "done") {
     return {
@@ -823,14 +1072,14 @@ async function applyUpdate(
         outcome: "applied",
         plan: done,
       },
-      exitCode,
+      exitCode: 0,
     };
   }
-  // An error in the CLI's shape keeps its own code, after the result said
+  // A refusal in the CLI's shape keeps its own code, after the result said
   // what was put back; any other failure is the update's.
   const failed =
-    error instanceof CliError
-      ? error
+    outcome.error instanceof CliError
+      ? outcome.error
       : pluginUpdateFailed({
           name: plan.update.from.package,
           from: plan.update.from.version,
@@ -841,7 +1090,7 @@ async function applyUpdate(
         });
   return {
     entry: { package: plan.update.from.package, outcome: "failed", plan: done },
-    exitCode: exitCode === 130 ? 130 : updateExitCodeOf(failed),
+    exitCode: outcome.exitCode === 130 ? 130 : updateExitCodeOf(failed),
     error: failed,
   };
 }
@@ -898,6 +1147,11 @@ async function updateOne(
   }
   let approval: boolean;
   try {
+    // Access only the app's own config grants is never granted here: refused
+    // before any question, with the line for the person to add.
+    if (plan.consent.length > 0) {
+      throw pluginAddNeedsConsent(plan.plugin.package, plan.consent);
+    }
     approval = await approvedUpdate(plan, options);
   } catch (error) {
     if (!(error instanceof CliError)) throw error;

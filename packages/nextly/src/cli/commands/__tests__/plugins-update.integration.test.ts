@@ -21,7 +21,7 @@
  * `remove`, and on `install` links what package.json lists. The plugins'
  * migrations are made by the real generator for each dialect.
  */
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -245,6 +245,7 @@ let VERSIONS: FixtureVersion[] = [];
 /** The package names the tests use. */
 const NOTES = "@acme/upd-notes";
 const BROKEN = "@acme/upd-broken";
+const REACH = "@acme/upd-reach";
 const LABS = "@nextly-labs/upd-labs";
 const OFFICIAL = "@nextlyhq/plugin-upd-labs";
 /** The plugin the Labs package and its Official one both register, so its data is the same plugin's. */
@@ -254,6 +255,7 @@ async function makeVersions(): Promise<FixtureVersion[]> {
   const notes = await modulesFor(NOTES, "un");
   const broken = await modulesFor(BROKEN, "ub");
   const labs = await modulesFor(LABS_PLUGIN, "ul");
+  const reach = await modulesFor(REACH, "ur");
   const notesAt = (
     version: string,
     tables: string[],
@@ -288,6 +290,26 @@ async function makeVersions(): Promise<FixtureVersion[]> {
       prefix: "ub",
       tables: ["items", "tags"],
       modules: [broken.first, failing(broken.second)],
+    }),
+    pluginVersion({
+      packageName: REACH,
+      version: "1.0.0",
+      pluginName: REACH,
+      exportName: "reachPlugin",
+      prefix: "ur",
+      tables: ["items"],
+      modules: [reach.first],
+    }),
+    // The newer version calls a host the older one did not.
+    pluginVersion({
+      packageName: REACH,
+      version: "2.0.0",
+      pluginName: REACH,
+      exportName: "reachPlugin",
+      prefix: "ur",
+      tables: ["items"],
+      modules: [reach.first],
+      more: { access: { outbound: ["api.reach.example"] } },
     }),
     pluginVersion({
       packageName: LABS,
@@ -644,6 +666,26 @@ function childEnv(
   );
 }
 
+/** Runs node with `args` in the site, with no terminal, and answers how it ended. */
+function runEntry(
+  args: string[],
+  at: Site
+): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  return new Promise((done, failed) => {
+    const child = spawn(process.execPath, args, {
+      cwd: at.cwd,
+      env: childEnv(at.env),
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", chunk => (stdout += String(chunk)));
+    child.stderr.on("data", chunk => (stderr += String(chunk)));
+    child.on("error", failed);
+    child.on("close", status => done({ status, stdout, stderr }));
+  });
+}
+
 /** `nextly <args>` in the site, with no terminal to ask at. */
 const nextly = (at: Site, args: string[]) =>
   runNextly(args, at.cwd, at.env, NEXTLY_RUN_TIMEOUT, "closed");
@@ -748,6 +790,39 @@ describe.each(DIALECTS)("nextly plugins update (%s)", dialect => {
   );
 
   it(
+    "refuses access the approved record does not hold with --yes and no terminal, naming it, changing nothing",
+    async () => {
+      const at = await site(dialect);
+      try {
+        await added(at, `${REACH}@1.0.0`);
+        const before = everyFile(at.cwd);
+        const tablesBefore = await at.tables();
+        for (const json of [[], ["--json"]]) {
+          const run = await nextly(at, [
+            "plugins",
+            "update",
+            REACH,
+            "--yes",
+            ...json,
+          ]);
+          const said = run.stdout + run.stderr;
+          expect(run.status, said).toBe(2);
+          expect(said).toContain("PLUGIN_UPDATE_NEW_ACCESS");
+          expect(said).toContain(
+            `${REACH} 2.0.0 asks for access that was not approved before: it calls api.reach.example.`
+          );
+        }
+        expect(everyFile(at.cwd)).toEqual(before);
+        expect(await at.tables()).toEqual(tablesBefore);
+        expect(at.runs()).toEqual([`add ${REACH}@1.0.0`]);
+      } finally {
+        await at.drop();
+      }
+    },
+    NEXTLY_RUN_TIMEOUT * 4
+  );
+
+  it(
     "moves a graduated Labs plugin to its Official package in one plan, keeping its rows",
     async () => {
       const at = await site(dialect);
@@ -772,16 +847,10 @@ describe.each(DIALECTS)("nextly plugins update (%s)", dialect => {
             ],
           })
         );
-        const run = spawnSync(
-          process.execPath,
+        // Run apart from this process, whose event loop serves the registry.
+        const run = await runEntry(
           [...entryArgs(UPDATE_WITH_CATALOGUE), LABS, catalogue],
-          {
-            cwd: at.cwd,
-            env: childEnv(at.env),
-            encoding: "utf8",
-            stdio: ["ignore", "pipe", "pipe"],
-            timeout: NEXTLY_RUN_TIMEOUT,
-          }
+          at
         );
         const said = run.stdout + run.stderr;
         expect(run.status, said).toBe(0);

@@ -413,6 +413,10 @@ export const PLUGIN_CODES = defineCodes({
     cause:
       "`nextly plugins update` was run with no one at a terminal to approve the plan, or with `--json`, and without `--yes`, so it changed nothing.",
   },
+  PLUGIN_UPDATE_NEW_ACCESS: {
+    cause:
+      "`nextly plugins update` found that the newer version asks for access the approved record does not hold, and no one at a terminal approved it, so it changed nothing.",
+  },
   PLUGIN_UPDATE_FAILED: {
     cause:
       "A step of `nextly plugins update` failed after the plan was approved, so every project file it changed was put back and the packages were installed again from the restored lockfile, back at the version the site had.",
@@ -1238,6 +1242,28 @@ export function pluginUpdateNeedsApproval(
         : "There is no terminal to ask at."
     } Updating a plugin installs new code and changes the project, so it needs \`--yes\` to go on without a question. Nothing was changed.`,
     next: `Read the plan, then run \`${command}\` to apply it.`,
+  });
+}
+
+/**
+ * The newer version asks for access the approved record does not hold, and
+ * nobody at a terminal approved it: `--yes` does not, since access is never a
+ * routine question.
+ */
+export function pluginUpdateNewAccess(
+  name: string,
+  version: string,
+  access: readonly string[],
+  reason: "no-terminal" | "json"
+): CliError {
+  return new CliError("PLUGIN_UPDATE_NEW_ACCESS", {
+    what: `${name} ${version} asks for access that was not approved before: it ${access.join("; ")}.`,
+    why: `${
+      reason === "json"
+        ? "With `--json` the command asks nothing."
+        : "There is no terminal to ask at."
+    } An update never widens what a plugin may do without the person approving it again, and \`--yes\` does not approve access. Nothing was changed.`,
+    next: `Run \`nextly plugins update ${name}\` at a terminal and answer the question, or stay on the version you have.`,
   });
 }
 

@@ -51,6 +51,7 @@ import {
   pluginNotAdded,
   pluginUpdateFailed,
   pluginUpdateNeedsApproval,
+  pluginUpdateNewAccess,
   updateTargetUnclear,
 } from "../../errors/areas/plugins";
 import { CliError } from "../../errors/cli-error";
@@ -233,6 +234,13 @@ export const PLUGIN_CASES = {
     pluginUpdateNeedsApproval(
       "@acme/notes",
       "nextly plugins update @acme/notes@2.0.0 --yes",
+      "no-terminal"
+    ),
+  PLUGIN_UPDATE_NEW_ACCESS: () =>
+    pluginUpdateNewAccess(
+      "@acme/notes",
+      "2.0.0",
+      ["calls api.notes.example"],
       "no-terminal"
     ),
   PLUGIN_UPDATE_FAILED: () =>

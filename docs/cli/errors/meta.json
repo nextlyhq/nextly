@@ -251,6 +251,7 @@
     "plugin-not-added",
     "plugin-update-target-unclear",
     "plugin-update-needs-approval",
+    "plugin-update-new-access",
     "plugin-update-failed",
     "plugin-short-name-unknown",
     "plugin-tables-not-migrated",

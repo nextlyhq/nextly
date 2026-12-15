@@ -1023,7 +1023,11 @@ const UPDATE = z.object({
   extends: NAMES_CHANGE,
   commands: NAMES_CHANGE,
   agentTools: NAMES_CHANGE,
-  /** What it may access, one plain phrase each, as the plan words it. */
+  /**
+   * What it may access, one plain phrase each, as the plan words it: `added`
+   * is what the approved record does not hold, which the update asks for
+   * again; `removed` what the older version declared and the newer does not.
+   */
   access: NAMES_CHANGE,
   /** The env vars the newer version reads that the older one did not. */
   env: z.array(z.string()),
@@ -1060,7 +1064,8 @@ function namesChange(
 
 /**
  * @experimental What changes from the declaration a site has (`before`) to
- * the newer one (`after`); a package that declares nothing counts as
+ * the newer one (`after`), with `newAccess`, the newer one's access the
+ * approved record does not hold; a package that declares nothing counts as
  * declaring nothing.
  */
 export function pluginUpdateChanges(input: {
@@ -1069,6 +1074,7 @@ export function pluginUpdateChanges(input: {
   to: PluginUpdateChanges["to"];
   before: PluginPackageDeclaration | undefined;
   after: PluginPackageDeclaration | undefined;
+  newAccess: readonly string[];
 }): PluginUpdateChanges {
   const was = declaredOf(input.before);
   const now = declaredOf(input.after);
@@ -1086,12 +1092,13 @@ export function pluginUpdateChanges(input: {
     extends: namesChange(was.schema.extends, now.schema.extends),
     commands: namesChange(was.commands, now.commands),
     agentTools: namesChange(was.agentTools, now.agentTools),
-    // A package with no declaration says nothing of its access, so nothing
-    // it reaches is counted as new against it, and nothing as gone.
-    access:
-      input.before === undefined || input.after === undefined
-        ? { added: [], removed: [] }
-        : namesChange(was.access, now.access),
+    access: {
+      added: [...input.newAccess],
+      removed:
+        input.before === undefined || input.after === undefined
+          ? []
+          : namesChange(was.access, now.access).removed,
+    },
     env: namesChange(envOf(input.before), envOf(input.after)).added,
     files: namesChange(filesOf(input.before), filesOf(input.after)).added,
   };
