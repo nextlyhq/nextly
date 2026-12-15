@@ -73,12 +73,28 @@ export interface StoredSiteStyleRead {
   readonly readFresh: () => Promise<EditorSiteStyle>;
 }
 
+/** How a surface reads the stored site style. */
+export interface StoredSiteStyleOptions {
+  /**
+   * Whether the surface asks for the site style as it mounts (the default).
+   * False for one that needs it only when the author acts (the page's
+   * Publish): it reads nothing until `refetch` or `readFresh` is asked, and
+   * shows whatever another surface already read meanwhile.
+   */
+  readonly readOnMount?: boolean;
+}
+
 /** Read the stored site style through the plugin's route. */
-export function useStoredSiteStyle(): StoredSiteStyleRead {
+export function useStoredSiteStyle({
+  readOnMount = true,
+}: StoredSiteStyleOptions = {}): StoredSiteStyleRead {
   const userId = useCurrentUserId();
   const client = useQueryClient();
   const query = useQuery<EditorSiteStyle>({
     queryKey: STORED_SITE_STYLE_KEY,
+    // Asked for only on demand where the surface says so: a refetch reads
+    // whether or not the query is enabled.
+    enabled: readOnMount,
     queryFn: async ({ signal }) => {
       const route = (): Promise<EditorSiteStyle | undefined> =>
         readPluginRoute<EditorSiteStyle>({
