@@ -287,7 +287,9 @@ describe("the allowlist", () => {
   // 205 -> 190: the bell's files, the schema journal's admin hook and client,
   // and the notifications barrel were removed or rewritten without their one
   // recorded offence each, and their entries went with them.
-  const EXPECTED_ENTRIES = 190;
+  // 190 -> 189: the one recorded offence in `shared/lib/entry-validation.ts` no
+  // longer exists, and its entry went with it.
+  const EXPECTED_ENTRIES = 189;
   // 503 -> 498: recorded offences in `services/users.ts`, the Direct API auth
   // namespace and its test, and `auth-service.ts` no longer exist, so the list
   // shrank by five digests. Each entry itself remains, which is why the count
@@ -343,7 +345,9 @@ describe("the allowlist", () => {
   // each recorded one offence.
   // 409 -> 408: one of the five recorded offences in `cli/commands/migrate-create.ts`
   // no longer exists, and the record shrank with it.
-  const EXPECTED_TOTAL = 408;
+  // 408 -> 407: the one recorded offence in `shared/lib/entry-validation.ts` no
+  // longer exists, and the record shrank with it.
+  const EXPECTED_TOTAL = 407;
 
   it("matches its pinned size exactly", () => {
     expect(readAllowlist().size).toBe(EXPECTED_ENTRIES);
