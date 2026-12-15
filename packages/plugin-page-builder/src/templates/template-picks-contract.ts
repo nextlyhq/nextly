@@ -35,3 +35,11 @@ export const PICK_ENTRY_ID_FIELD = "entryId";
 
 /** The field naming the alternate template picked, by id, indexed. */
 export const PICK_TEMPLATE_FIELD = "template";
+
+/**
+ * The hook context key a pick's delete carries when a cascade deletes it
+ * (with its entry, or with the alternate it names): whoever made the cascade
+ * settles what the entries hold, all together, so the delete of each pick
+ * does not settle its entry again by itself.
+ */
+export const PICK_CASCADE_CONTEXT = "pageBuilder.pickCascade";

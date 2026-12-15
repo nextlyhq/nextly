@@ -217,6 +217,8 @@ export interface HostWrite {
   readonly transaction: Tx;
   /** The same for every call on one transaction. */
   readonly transactionKey?: object;
+  /** A frozen copy of the write's shared hook context, where it has one. */
+  readonly context?: Readonly<Record<string, unknown>>;
 }
 
 /** Where the hooks are registered: core's in-transaction phase. */

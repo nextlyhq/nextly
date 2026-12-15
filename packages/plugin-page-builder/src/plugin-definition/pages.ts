@@ -26,6 +26,7 @@ import { ENTRY_SLUG_FIELD } from "../address-claims/entry-claims";
 import {
   collectionClaimInputs,
   registerEntryAddressClaims,
+  settlePickedEntries,
   releaseUndeclared,
   settleEntryClaimsAtStart,
   type EntryClaimsDeps,
@@ -537,6 +538,9 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
   // Whatever is declared in code: a collection created at runtime is
   // given its address on its template, at any time after start.
   registerEntryAddressClaims(ctx.hooks, claimsDeps);
+  // The entries a deleted alternate's picks went with, settled together.
+  state.settleRepicked = (tx, collection, ids) =>
+    settlePickedEntries(claimsDeps, tx, collection, ids);
   const passDeps = {
     ...claimsDeps,
     withTransaction: <T>(work: (tx: Tx) => Promise<T>) =>

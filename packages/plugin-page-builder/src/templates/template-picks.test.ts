@@ -29,6 +29,8 @@ function standIn(seed: {
   };
   const entries = new Set(seed.entries ?? ["posts/p1"]);
   const held: string[] = [];
+  /** Each pick deleted, and whether as a cascade. */
+  const deletes: [string, boolean][] = [];
   let next = 1;
   const matches = (
     where: Record<string, unknown>,
@@ -58,7 +60,8 @@ function standIn(seed: {
       const row = rows["template-picks"]?.find(each => each.id === id);
       if (row !== undefined) Object.assign(row, data);
     },
-    delete: async (_tx, id) => {
+    delete: async (_tx, id, cascade) => {
+      deletes.push([id, cascade === true]);
       rows["template-picks"] = (rows["template-picks"] ?? []).filter(
         row => row.id !== id
       );
@@ -70,7 +73,7 @@ function standIn(seed: {
         : entries.has(`${collection}/${id}`);
     },
   };
-  return { services, rows, held };
+  return { services, rows, held, deletes };
 }
 
 const DEFAULT = { id: "t1", collection: "posts" };
@@ -170,6 +173,7 @@ describe("an entry's pick", () => {
 });
 
 describe("the picks a delete takes", () => {
+  const noSettle = async () => {};
   const own = () => new Set(["pages", "templates", "template-picks"]);
   const deleting = (collection: string, id: string, data: unknown) => ({
     collection,
@@ -189,23 +193,33 @@ describe("the picks a delete takes", () => {
     await keepPicksInStep(deleting("posts", "p1", { id: "p1" }), {
       services,
       ownCollections: own,
+      settleEntries: noSettle,
     });
     expect(rows["template-picks"]?.map(row => row.id)).toEqual(["k2"]);
   });
 
-  it("deletes every pick naming a deleted alternate, so those entries fall back to the default", async () => {
-    const { services, rows } = standIn({
+  it("deletes every pick naming a deleted alternate as a cascade, and settles their entries together", async () => {
+    const { services, rows, deletes } = standIn({
       picks: [
-        { id: "k1", entry: "posts/p1", template: "a1" },
-        { id: "k2", entry: "posts/p2", template: "a1" },
-        { id: "k3", entry: "posts/p3", template: "a2" },
+        { id: "k1", entry: "posts/p1", entryId: "p1", template: "a1" },
+        { id: "k2", entry: "posts/p2", entryId: "p2", template: "a1" },
+        { id: "k3", entry: "posts/p3", entryId: "p3", template: "a2" },
       ],
     });
+    const settled: [string, readonly string[]][] = [];
     await keepPicksInStep(deleting("templates", "a1", FEATURED), {
       services,
       ownCollections: own,
+      settleEntries: async (_tx, collection, ids) => {
+        settled.push([collection, ids]);
+      },
     });
     expect(rows["template-picks"]?.map(row => row.id)).toEqual(["k3"]);
+    expect(deletes).toEqual([
+      ["k1", true],
+      ["k2", true],
+    ]);
+    expect(settled).toEqual([["posts", ["p1", "p2"]]]);
   });
 
   it("refuses a default's delete while its collection has an alternate, and lets it go once it has none", async () => {
@@ -214,6 +228,7 @@ describe("the picks a delete takes", () => {
       keepPicksInStep(deleting("templates", "t1", DEFAULT), {
         services,
         ownCollections: own,
+        settleEntries: noSettle,
       })
     );
     expect(refused.code).toBe("CONFLICT");
@@ -222,6 +237,7 @@ describe("the picks a delete takes", () => {
     await keepPicksInStep(deleting("templates", "t1", DEFAULT), {
       services: alone.services,
       ownCollections: own,
+      settleEntries: noSettle,
     });
   });
 
@@ -232,10 +248,11 @@ describe("the picks a delete takes", () => {
     await keepPicksInStep(deleting("pages", "p1", { id: "p1" }), {
       services,
       ownCollections: own,
+      settleEntries: noSettle,
     });
     await keepPicksInStep(
       { ...deleting("posts", "p1", {}), operation: "update" },
-      { services, ownCollections: own }
+      { services, ownCollections: own, settleEntries: noSettle }
     );
     expect(rows["template-picks"]?.map(row => row.id)).toEqual(["k1"]);
   });

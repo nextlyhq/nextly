@@ -13,6 +13,7 @@ import { NextlyError } from "@nextlyhq/plugin-sdk";
 
 import { TEMPLATE_ALTERNATE_OF_FIELD } from "../collections/templates";
 import {
+  PICK_CASCADE_CONTEXT,
   PICK_ENTRY_COLLECTION_FIELD,
   PICK_ENTRY_ID_FIELD,
 } from "../templates/template-picks-contract";
@@ -165,6 +166,9 @@ async function settleAlternateClaims(
   collection: string,
   rows: { readonly data: Row; readonly before: Row | null }
 ): Promise<void> {
+  // A deleted alternate's pickers are settled by the picks' cascade, which
+  // takes their picks with it and knows who they were.
+  if (write.operation === "delete") return;
   if (typeof write.id !== "string" && typeof write.id !== "number") return;
   const tx = write.transaction;
   const fallback = once(() => deps.templatePaginates(collection, tx));
@@ -175,7 +179,7 @@ async function settleAlternateClaims(
       ? splitsList(row.content)
       : await fallback();
   const was = await paged(rows.before, write.operation !== "create");
-  const now = await paged(rows.data, write.operation !== "delete");
+  const now = await paged(rows.data, true);
   if (was === now) return;
   await settlePickedEntries(
     deps,
@@ -194,6 +198,8 @@ export async function settlePickClaims(
   write: HostWrite,
   deps: EntryClaimsDeps
 ): Promise<void> {
+  // A cascade's delete: whoever made it settles the entries together.
+  if (write.context?.[PICK_CASCADE_CONTEXT] === true) return;
   const row =
     recordOf(write.data) ??
     (write.operation === "delete" ? null : recordOf(write.originalData));
@@ -211,7 +217,7 @@ export async function settlePickClaims(
  * published: otherwise an entry is served only through its own published
  * design, which draws it whatever it picked.
  */
-async function settlePickedEntries(
+export async function settlePickedEntries(
   deps: EntryClaimsDeps,
   tx: Tx,
   collection: string,

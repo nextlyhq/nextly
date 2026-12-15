@@ -69,7 +69,11 @@ export interface PickServices<Tx> {
   ): Promise<{ data: readonly unknown[] }>;
   create(tx: Tx, data: Record<string, unknown>): Promise<unknown>;
   update(tx: Tx, id: string, data: Record<string, unknown>): Promise<unknown>;
-  delete(tx: Tx, id: string): Promise<unknown>;
+  /**
+   * Delete pick `id`; `cascade` marks a delete a cascade makes (see
+   * `PICK_CASCADE_CONTEXT`).
+   */
+  delete(tx: Tx, id: string, cascade?: boolean): Promise<unknown>;
   /**
    * Hold the row `id` of `collection` for share until `tx` ends, answering
    * whether it exists: a delete locks it for update before removing it.
@@ -225,6 +229,16 @@ export interface PickCascadeSetup<Tx> {
   readonly services: PickServices<Tx>;
   /** The page builder's own collections, whose entries pick no template. */
   readonly ownCollections: () => ReadonlySet<string>;
+  /**
+   * Bring the entries `ids` of `collection`, whose picks a deleted
+   * alternate took with it, to what they hold now that the default draws
+   * them, all together on `tx`.
+   */
+  readonly settleEntries: (
+    tx: Tx,
+    collection: string,
+    ids: readonly string[]
+  ) => Promise<void>;
 }
 
 /** Register the picks' cascade on every collection's deletes. */
@@ -246,11 +260,15 @@ export async function keepPicksInStep<Tx>(
   if (write.collection === services.templates) {
     const removed = recordOf(write.data) ?? {};
     if (isAlternate(removed)) {
-      await deleteEvery(
+      const repicked = await deleteEvery(
         services,
         write.transaction,
         picksOfTemplateWhere(write.id)
       );
+      const collection = removed[TEMPLATE_ALTERNATE_OF_FIELD];
+      if (typeof collection === "string" && repicked.length > 0) {
+        await setup.settleEntries(write.transaction, collection, repicked);
+      }
       return;
     }
     const collection = removed[TEMPLATE_COLLECTION_FIELD];
@@ -298,14 +316,17 @@ export function defaultWithAlternates(): NextlyError {
 }
 
 /**
- * Delete every pick matching `where` on `tx`, the first page again after each
- * is deleted, as what was deleted is gone from the transaction's own reads.
+ * Delete every pick matching `where` on `tx`, as a cascade (see
+ * `PICK_CASCADE_CONTEXT`), the first page again after each is deleted, as
+ * what was deleted is gone from the transaction's own reads. Answers the
+ * ids of the entries whose picks went.
  */
 async function deleteEvery<Tx>(
   services: PickServices<Tx>,
   tx: Tx,
   where: Record<string, unknown>
-): Promise<void> {
+): Promise<string[]> {
+  const entries: string[] = [];
   for (;;) {
     const found = await services.listForUpdate(tx, services.picks, {
       where,
@@ -316,9 +337,11 @@ async function deleteEvery<Tx>(
     for (const row of found.data) {
       const id = idOf(row);
       if (id === undefined) continue;
-      await services.delete(tx, id);
+      await services.delete(tx, id, true);
       deleted += 1;
+      const entry = recordOf(row)?.[PICK_ENTRY_ID_FIELD];
+      if (typeof entry === "string") entries.push(entry);
     }
-    if (found.data.length < PAGE || deleted === 0) return;
+    if (found.data.length < PAGE || deleted === 0) return entries;
   }
 }

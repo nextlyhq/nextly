@@ -852,7 +852,11 @@ function designHarness(options: {
     });
   };
   /** Entry `id` picks alternate `template`, or the default with null. */
-  const pick = async (id: string, template: string | null) => {
+  const pick = async (
+    id: string,
+    template: string | null,
+    context?: Readonly<Record<string, unknown>>
+  ) => {
     const was = state.picks.get(id);
     const row = (picked: string) => ({
       id: `k-${id}`,
@@ -869,6 +873,7 @@ function designHarness(options: {
       id: `k-${id}`,
       data: row(template ?? was ?? ""),
       originalData: was === undefined ? undefined : row(was),
+      ...(context === undefined ? {} : { context }),
     });
   };
   /** Republish the collection's template with its list paged or not. */
@@ -1039,6 +1044,21 @@ describe("an entry drawn with the alternate template it picked", () => {
       ])
     );
     expect(h.pickReads).toEqual([]);
+  });
+
+  it("leaves a pick a cascade deletes to the cascade, which settles its entries together", async () => {
+    const h = designHarness({ declared: true, templatePaged: false });
+    await h.save("hello");
+    await h.alternate("a1", true, true);
+    await h.pick("hello", "a1");
+    expect(h.held()).toContain("space /blog/hello posts:hello");
+    h.pickReads.length = 0;
+
+    await h.pick("hello", null, { "pageBuilder.pickCascade": true });
+
+    // Nothing settled by the pick's own delete.
+    expect(h.pickReads).toEqual([]);
+    expect(h.held()).toContain("space /blog/hello posts:hello");
   });
 
   it("keeps an entry's own published design over its pick", async () => {

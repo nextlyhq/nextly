@@ -47,6 +47,7 @@ import {
   registerTemplatePickCascade,
   type PickServices,
 } from "../templates/template-picks";
+import { PICK_CASCADE_CONTEXT } from "../templates/template-picks-contract";
 import {
   templatePreviewEntriesRoute,
   templatePreviewEntryRoute,
@@ -127,6 +128,11 @@ export function installTemplates(ctx: InitContext, def: Definition): string {
   registerTemplatePickCascade(ctx.hooks, {
     services: state.templateGuard.picks,
     ownCollections: () => new Set(Object.values(ctx.self.collections)),
+    // Through the address claims, installed after this: read per call.
+    settleEntries: (tx, collection, ids) =>
+      state.settleRepicked === null
+        ? Promise.resolve()
+        : state.settleRepicked(tx, collection, ids),
   });
   // An entry's own design is deleted with its entry, in the delete's
   // transaction, and a deleted template's copies lose their link to it.
@@ -323,9 +329,12 @@ function templatePickServices(
       ctx.services.collections.updateEntryInTransaction(tx, picks, id, data, {
         as: "system",
       }),
-    delete: (tx, id) =>
+    delete: (tx, id, cascade) =>
       ctx.services.collections.deleteEntryInTransaction(tx, picks, id, {
         as: "system",
+        ...(cascade === true
+          ? { context: { [PICK_CASCADE_CONTEXT]: true } }
+          : {}),
       }),
     hold: (tx, collection, id) =>
       ctx.services.collections.holdEntryInTransaction(tx, collection, id),
