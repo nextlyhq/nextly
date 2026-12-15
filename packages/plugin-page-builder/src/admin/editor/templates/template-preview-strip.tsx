@@ -592,8 +592,9 @@ function countWords(count: number, labels: PreviewCollectionLabels): string {
 }
 
 /**
- * The bar's count, exact. Where some entries have a design of their own, a
- * hover or focus says so: "40 of 42 posts. 2 have their own design."
+ * The bar's count, exact. Where some entries have a design of their own, or
+ * picked another of the collection's templates, a hover or focus says so:
+ * "38 of 42 posts. 2 have their own design. 2 use another template."
  */
 function ReachCount({
   reach,
@@ -603,8 +604,18 @@ function ReachCount({
   readonly labels: PreviewCollectionLabels;
 }): JSX.Element {
   const shown = countWords(reach.entries, labels);
-  if (reach.own === 0) return <span>{shown}</span>;
-  const own = `${String(reach.own)} ${reach.own === 1 ? "has its" : "have their"} own design.`;
+  const picked = reach.picked ?? 0;
+  if (reach.own === 0 && picked === 0) return <span>{shown}</span>;
+  const own = [
+    reach.own === 0
+      ? null
+      : `${String(reach.own)} ${reach.own === 1 ? "has its" : "have their"} own design.`,
+    picked === 0
+      ? null
+      : `${String(picked)} ${picked === 1 ? "uses" : "use"} another template.`,
+  ]
+    .filter(part => part !== null)
+    .join(" ");
   return (
     <Tooltip>
       <TooltipTrigger asChild>

@@ -52,7 +52,6 @@ import {
   variablesFor,
   contrastAtLeaf,
   contrastPartnerOf,
-  contrastRoleOf,
   offersNoColour,
   type SiteVariable,
 } from "../../styles/style-colour";
@@ -530,15 +529,13 @@ export function ColourField({
         connected={reference !== null}
       />
       {/*
-       * The notes a change can bring, in room kept for them, so a note that
-       * appears moves nothing below: a line for the dark-mode note on every
-       * colour, and one more for the contrast readout on a colour with a
-       * partner to be read against.
+       * The notes a change can bring: the contrast readout and the dark-mode
+       * note, under the row, taking no room while they say nothing. One
+       * appearing moves only what is below this row; the field keeps its
+       * focus and caret, since the notes are always mounted and only their
+       * words change.
        */}
-      <div
-        className="nx-style-inspector__colour-notes"
-        data-reserve={contrastRoleOf(control.leaf) === undefined ? "1" : "2"}
-      >
+      <div className="nx-style-inspector__colour-notes">
         <ContrastNote id={noteId} contrast={contrast} />
         {/* Advice about the stored colour, not about text that was refused. */}
         {invalid ? null : <RawColourNote stored={stored} />}

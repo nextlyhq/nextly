@@ -37,6 +37,7 @@ import { COMPONENTS_SLUG } from "./collections/components";
 import { LAYOUTS_SLUG } from "./collections/layouts";
 import { PAGES_SLUG } from "./collections/pages";
 import { TEMPLATES_SLUG } from "./collections/templates";
+import { SETS_READ_CONTEXT } from "./default-layout/sets-retirement";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "./default-layout/settings-single";
 import {
   starterRecordStore,
@@ -198,6 +199,9 @@ export async function readLayoutChoices(
   const listing = await nextly.find({
     collection: layouts,
     ...asUser,
+    // The plugin's own read: once the sets are retired it answers none
+    // rather than "not found".
+    context: { ...SETS_READ_CONTEXT },
     ...inLocale,
     ...(request.search === undefined
       ? {}
@@ -577,6 +581,7 @@ async function rowsPastTheBound(
       collection: layouts,
       where: { id: { in: missing } },
       ...reading,
+      context: { ...SETS_READ_CONTEXT },
       status: "all",
       limit: missing.length,
       depth: 0,

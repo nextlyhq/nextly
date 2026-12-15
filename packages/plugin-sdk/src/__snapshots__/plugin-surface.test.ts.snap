@@ -135,6 +135,7 @@ exports[`plugin-sdk public export surface > \`./admin\` surface is unchanged 1`]
   "EntryFieldsLayout (type)",
   "EntryFieldsOptions (type)",
   "EntryFieldsPresentation (type)",
+  "EnvironmentBarMark (value)",
   "FieldAddress (type)",
   "FieldDefaultOption (type)",
   "FieldDefaultValueInput (value)",

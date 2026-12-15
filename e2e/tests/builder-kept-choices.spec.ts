@@ -120,18 +120,11 @@ test("moves a choice kept under the old spelling, and signing out leaves nothing
   const page = await signedIn(browser, baseURL, 2);
   try {
     await openOwnPage(page, "sign-out");
-    // The shell's record names the author: their id, for the old spelling.
-    await expect
-      .poll(async () =>
-        (await storedKeys(page)).find(key =>
-          key.startsWith("nextly.builder.shell:")
-        )
-      )
-      .toBeDefined();
-    const shell = (await storedKeys(page)).find(key =>
-      key.startsWith("nextly.builder.shell:")
-    );
-    const userId = shell?.slice("nextly.builder.shell:".length) ?? "";
+    // The author's id, which every one of their kept choices is keyed by.
+    const session = await page.request.get("/admin/api/auth/session");
+    expect(session.ok(), await session.text()).toBe(true);
+    const userId =
+      ((await session.json()) as { user?: { id?: string } }).user?.id ?? "";
     expect(userId).not.toBe("");
 
     // A Pages panel fold kept under the old spelling, before this change.

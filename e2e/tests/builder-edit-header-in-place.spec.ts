@@ -8,10 +8,10 @@
  * guard, a keyboard-only round, and the published page unchanged by an
  * unpublished edit.
  *
- * Seeded through the admin API: a header and a footer component, a published
- * set made the site's default, and a page of its own per test, so no test's
- * open editor holds another's lock. The site's previous default is put back
- * afterwards.
+ * Seeded through the admin API: a header and a footer component, made the
+ * site's default header and footer, and a page of its own per test, so no
+ * test's open editor holds another's lock. The site's previous default header
+ * and footer are put back afterwards.
  *
  * @module tests/builder-edit-header-in-place.spec
  */
@@ -32,6 +32,13 @@ import {
 import { gotoAdmin, type Theme } from "./support/admin";
 import { signInAsLimitedUser, type LimitedUser } from "./support/limited-user";
 import { LOCK } from "./support/locks";
+import {
+  component as sitePart,
+  partComponent,
+  readSiteParts,
+  setSiteParts,
+  type SiteParts,
+} from "./support/site-parts";
 import { fileAccount, test } from "./support/test";
 
 test.describe.configure({
@@ -41,9 +48,7 @@ test.describe.configure({
 });
 
 const API = "/admin/api";
-const PLUGIN = `${API}/plugins/@nextlyhq/plugin-page-builder`;
 const STAMP = `${Date.now().toString(36)}${Math.round(Math.random() * 1e4)}`;
-const SET = `In place ${STAMP}`;
 const HEADER_TEXT = `Harbour ${STAMP}`;
 const FOOTER_TEXT = `Quay Ltd ${STAMP}`;
 const BAR = /^Editing the site header · changes show on (at least )?\d+ pages?/;
@@ -51,7 +56,7 @@ const BAR = /^Editing the site header · changes show on (at least )?\d+ pages?/
 interface Seeded {
   header: string;
   footer: string;
-  previousDefault: string | null;
+  previousDefault: SiteParts;
 }
 
 let seeded: Seeded | undefined;
@@ -79,46 +84,25 @@ const heading = (id: string, text: string) => ({
   props: { text, level: "h2" },
 });
 
-async function component(
+function component(
   api: APIRequestContext,
   slug: string,
   area: "header" | "footer",
   nodes: readonly object[]
 ): Promise<string> {
-  return idOf(
-    await api.post(`${API}/collections/components/entries`, {
-      data: {
-        title: slug,
-        slug: `${slug}-${STAMP}`,
-        area,
-        content: { formatVersion: 1, kind: "component", nodes },
-        status: "published",
-      },
-    }),
-    `creating ${slug}`
-  );
-}
-
-async function makeDefault(page: Page, id: string): Promise<void> {
-  const csrf = (await (await page.request.get(`${API}/auth/csrf`)).json()) as {
-    token: string;
-  };
-  const made = await page.request.post(`${PLUGIN}/layouts/${id}/make-default`, {
-    headers: { "x-csrf-token": csrf.token, origin: new URL(page.url()).origin },
-    data: {},
+  return partComponent(api, {
+    title: slug,
+    slug: `${slug}-${STAMP}`,
+    area,
+    nodes,
   });
-  expect(made.ok(), `make-default: ${made.status()} ${await made.text()}`).toBe(
-    true
-  );
 }
 
 async function seed(page: Page): Promise<Seeded> {
   if (seeded !== undefined) return seeded;
   await gotoAdmin(page, "/");
   const api = page.request;
-  const choices = (await (
-    await api.get(`${PLUGIN}/layouts/choices`)
-  ).json()) as { meta: { defaultLayout: string | null } };
+  const previousDefault = await readSiteParts(api);
   const header = await component(api, "in-place-header", "header", [
     heading("brand", HEADER_TEXT),
     {
@@ -131,22 +115,11 @@ async function seed(page: Page): Promise<Seeded> {
   const footer = await component(api, "in-place-footer", "footer", [
     heading("legal", FOOTER_TEXT),
   ]);
-  const set = await idOf(
-    await api.post(`${API}/collections/layouts/entries`, {
-      data: {
-        title: SET,
-        slug: `in-place-${STAMP}`,
-        areas: [
-          { area: "header", component: header },
-          { area: "footer", component: footer },
-        ],
-        status: "published",
-      },
-    }),
-    "creating the set"
-  );
-  await makeDefault(page, set);
-  seeded = { header, footer, previousDefault: choices.meta.defaultLayout };
+  await setSiteParts(page, {
+    header: sitePart(header),
+    footer: sitePart(footer),
+  });
+  seeded = { header, footer, previousDefault };
   return seeded;
 }
 
@@ -171,11 +144,11 @@ async function pageFor(page: Page, slug: string): Promise<string> {
 }
 
 test.afterAll(async ({ browser }) => {
-  if (seeded?.previousDefault == null) return;
+  if (seeded === undefined) return;
   const page = await browser.newPage();
   try {
     await gotoAdmin(page, "/");
-    await makeDefault(page, seeded.previousDefault);
+    await setSiteParts(page, seeded.previousDefault);
   } finally {
     await page.close();
   }

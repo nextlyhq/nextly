@@ -101,11 +101,12 @@ describe("a jump to another tier's value", () => {
     // "From H2 defaults" sat under the label and "From Desktop" under the
     // control, on a row of its own. Under the label, beside a control that
     // spans both lines, it costs no row.
+    // A beside row's: labelled above, the label has no line under it.
     expect(FLAT).toContain(
-      '.nx-style-inspector .nx-inspector__field > [data-action="jump"] { grid-column: 1; grid-row: 2; justify-self: start; padding-inline: 0; }'
+      '.nx-style-inspector .nx-inspector__field[data-row="beside"] > [data-action="jump"] { grid-column: 1; grid-row: 2; justify-self: start; padding-inline: 0; }'
     );
     expect(FLAT).toContain(
-      '.nx-style-inspector .nx-inspector__field:has(> [data-action="jump"]) > :not(label, [data-action="jump"], .nx-inspector__error) { grid-row: 1 / span 2; }'
+      '.nx-style-inspector .nx-inspector__field[data-row="beside"]:has(> [data-action="jump"]) > :not( label, .nx-inspector__field-name, [data-action="jump"], .nx-inspector__error ) { grid-row: 1 / span 2; }'
     );
   });
 
@@ -243,29 +244,52 @@ describe("a field's Clear", () => {
 });
 
 describe("a style field's row", () => {
-  it("keeps its label beside its control at the default panel width", () => {
+  it("is the panel's shared row: its label column, its wrapping, its end slot", () => {
     /*
-     * One line per row, as the design draws it: stacking every label over its
-     * control at the default 1440 panel (about 18.5rem of fields) doubled the
-     * inspector's height. The label column is at most 7.5rem, so the widest icon
-     * strip (five icons and More) beside it still starts where the other
-     * controls do at 1440, and it gives way to
-     * a control that needs the room, since an icon strip never shrinks; the
-     * reset has a fixed slot at the end, whether or not the row has one, so
-     * every control ends at one edge.
+     * One line per row, as the design draws it, in the panel's one label
+     * column, so a Style row's control starts where a Content row's does.
+     * The Style tab sets no column of its own (it had a 7.5rem one), and a
+     * label takes a second line rather than being cut with an ellipsis.
      */
-    expect(FLAT).toContain(
-      ".nx-style-inspector .nx-inspector__field { grid-template-columns: minmax(0, 7.5rem) minmax(min-content, 1fr) 1.5rem; }"
+    expect(ruleBody(".nx-inspector__field")).toContain(
+      "grid-template-columns: var(--nx-field-label-column) minmax(0, 1fr) var(--nx-field-end-slot)"
     );
-    // Placed by name, so the shared rule below 18rem, which sends every child
-    // to column 1, does not stack a style row the panel still has room for.
-    expect(FLAT).toContain(
+    expect(FLAT).not.toMatch(
+      /\.nx-style-inspector \.nx-inspector__field \{[^}]*grid-template-columns/
+    );
+    // A beside row's label column is the shared one, giving way only to a
+    // control that cannot shrink (an icon strip), never wider.
+    expect(
+      ruleBody('.nx-style-inspector .nx-inspector__field[data-row="beside"]')
+    ).toContain(
+      "grid-template-columns: minmax(0, var(--nx-field-label-column)) minmax(min-content, 1fr) var(--nx-field-end-slot)"
+    );
+    expect(FLAT).not.toContain(
       ".nx-style-inspector .nx-inspector__field > * { grid-column: 2; }"
     );
-    expect(FLAT).toContain(
-      ".nx-style-inspector .nx-inspector__field > label, .nx-style-inspector .nx-inspector__field > .nx-inspector__field-name { grid-column: 1; grid-row: 1; }"
+    expect(FLAT).not.toContain(
+      ".nx-style-inspector .nx-style-inspector__field-label-text {"
     );
-    expect(FLAT).not.toContain(':not(:has(> [data-action="reset"]))');
+    expect(FLAT).not.toContain("7.5rem) minmax(min-content, 1fr)");
+    // A number with no unit keeps room for its longest reading, "16 → 20
+    // px": the in-field tag and then the label give way, never the value.
+    expect(
+      ruleBody(
+        ".nx-style-inspector .nx-inspector__field:not([data-side]) > .nx-style-inspector__numeric:not(:has(> .nx-style-inspector__unit)) > input:first-child"
+      )
+    ).toContain("min-width: calc(10ch + 1.5rem)");
+    // A CSS name is code: it may break anywhere rather than run under the
+    // control when its label gives way.
+    expect(
+      ruleBody(".nx-css-property .nx-style-inspector__field-label-text")
+    ).toContain("overflow-wrap: anywhere");
+    // Wrapped between words, never through one: the words keep their
+    // longest word's width while the source tag beside them gives way.
+    expect(
+      ruleBody(
+        ".nx-style-inspector .nx-inspector__field > label > .nx-style-inspector__field-label-text"
+      )
+    ).toContain("min-width: min-content");
   });
 
   it("keeps a list's chosen value on one line, cut rather than wrapped", () => {
@@ -340,15 +364,18 @@ describe("a list field's Clear", () => {
 
 describe("a style row's reset", () => {
   it("sits at the row's end, an icon in the control's row, not a line under it", () => {
+    // In the shared end slot, on the control's line at the row's end.
+    const slot = ruleBody(".nx-inspector__field > .nx-inspector__field-end");
+    expect(slot).toContain("grid-column: 3");
+    expect(slot).toContain("grid-row: 1");
     const reset = ruleBody(
-      '.nx-style-inspector .nx-inspector__field > [data-action="reset"]'
+      '.nx-style-inspector .nx-inspector__field-end > [data-action="reset"]'
     );
-    expect(reset).toContain("grid-column: 3");
-    expect(reset).toContain("grid-row: 1");
     expect(reset).toContain("inline-size: 1.5rem");
-    // A jump or a refusal still reads under the control, across the row.
+    expect(reset).toContain("block-size: 1.5rem");
+    // A refusal still reads under the control, across the row.
     expect(FLAT).toContain(
-      '.nx-style-inspector .nx-inspector__field > [data-action="jump"], .nx-style-inspector .nx-inspector__field > .nx-inspector__error { grid-column: 2 / -1; }'
+      '.nx-style-inspector .nx-inspector__field[data-row="beside"] > .nx-inspector__error { grid-column: 2 / -1; }'
     );
   });
 

@@ -34,7 +34,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
-import { readOperation } from "../../operations/__tests__/fixtures";
+import {
+  readOperation,
+  writeOperation,
+} from "../../operations/__tests__/fixtures";
 import { queuedStubRun } from "../../operations/__tests__/long-run-fixtures";
 import { jobOf } from "../../operations/long/job";
 import { runProgram } from "../../operations/core/__tests__/run-program";
@@ -87,6 +90,13 @@ const POSTS_EXPORT = readOperation({
   dryRun: true,
 });
 const OPERATIONS = [POSTS_LIST, LOCAL_ONLY, POSTS_EXPORT];
+/** A critical run on this machine's door and the site's: it takes `--production-database`. */
+const POSTS_PURGE = writeOperation({
+  id: "posts.purge",
+  command: ["posts", "purge"],
+  summary: "Purge posts",
+  level: "critical",
+});
 
 /** A run ID as a site's run record makes one. */
 const RUN_ID = "0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39";
@@ -429,6 +439,35 @@ describe("a command run on a saved site", () => {
     expect(sent()).toEqual(["GET /admin/api/command/discovery"]);
   });
 
+  it("refuses --production-database with a saved site, exit 2, sending nothing", async () => {
+    // The flag is leave for a production-stamped database this machine reaches: a site's own
+    // rules decide through its door, so the flag is refused rather than silently ignored.
+    const given = await runProgram(
+      [
+        "posts",
+        "purge",
+        "--id",
+        "128",
+        "--site",
+        "live",
+        "--production-database",
+      ],
+      [...OPERATIONS, POSTS_PURGE]
+    );
+    expect(given.code).toBe(2);
+    expect(given.stderr).toContain("INPUT_REFUSED");
+    expect(given.stderr).toContain(
+      "--production-database and sent to the saved site"
+    );
+    expect(site.requests).toEqual([]);
+    // The control: the same run without the flag goes to the site.
+    await runProgram(
+      ["posts", "purge", "--id", "128", "--site", "live"],
+      [...OPERATIONS, POSTS_PURGE]
+    );
+    expect(site.requests.length).toBeGreaterThan(0);
+  });
+
   it("refuses a name the project does not save, sending nothing", async () => {
     const run = await nextly("posts", "list", "--site", "staging");
     expect(run.code).toBe(2);
@@ -453,6 +492,25 @@ describe("a command run on a saved site", () => {
     expect(run.code).toBe(2);
     expect(run.stderr).toContain("AI_ACCESS_LEVEL_EXCEEDED");
     expect(run.stderr).toContain("This site's AI access is Read only");
+  });
+
+  it("reads the approval policy's refusal as the command line's own code, with exit 2", async () => {
+    await signIn();
+    answersCaller("Sara Malik");
+    site.routes.set("POST /command", () => ({
+      status: 409,
+      body: {
+        error: {
+          code: "SAFETY_COPY_NOT_AVAILABLE",
+          message:
+            "This run changes more than 25 items at once or removes data for good, which needs a safety copy first, and this version of Nextly can't take one yet, so nothing was changed.",
+        },
+      },
+    }));
+    const run = await nextly("posts", "list", "--site", "live");
+    expect(run.code).toBe(2);
+    expect(run.stderr).toContain("SAFETY_COPY_NOT_AVAILABLE");
+    expect(run.stderr).toContain("needs a safety copy first");
   });
 
   it("hands back a long operation's run started on the site, with how to follow it there", async () => {

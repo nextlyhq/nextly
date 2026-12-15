@@ -383,7 +383,8 @@ fieldset.nx-inspector__fields {
 
 /*
  * A label's words and its tag on one line: the words shrink only once the
- * tag has given way.
+ * tag has given way, and then take a second line between words, never
+ * narrower than their longest word, so a word is never broken ("Colo r").
  */
 .nx-style-inspector .nx-inspector__field > label {
   flex-wrap: nowrap;
@@ -395,7 +396,7 @@ fieldset.nx-inspector__fields {
   > label
   > .nx-style-inspector__field-label-text {
   flex: 0 1 auto;
-  min-width: 0;
+  min-width: min-content;
 }
 
 /*
@@ -442,60 +443,66 @@ fieldset.nx-inspector__fields {
 }
 
 /*
- * A style field's row: its label, its control, then a fixed slot for the
- * reset, on one line at the panel's default width as the design draws it.
- *
- * The label column is at most 7.5rem: wide enough for the longest common
- * label beside its value dot ("Background color", which 7rem cut short at
- * every width), and narrow enough that the widest icon strip (five
- * icons and More) beside it starts where every other control does at the
- * default width. It gives way to a control that needs more room:
- * an icon strip never shrinks, so its column is at least its own width, and a
- * text field, which can shrink, takes what is left. A longer label is cut with
- * an ellipsis, its whole name still the field's accessible name.
- *
- * The reset's slot is kept whether or not the row has one, so every control
- * ends at one edge and none changes width when a value is set or reset.
+ * A style field's row is one of the panel's shared rows (`field-row.tsx`,
+ * laid out in `inspector-fields.css`): the one label column, the label taking
+ * a second line rather than being cut, and the end slot for its reset, kept
+ * whether or not the row has one, so every control ends at one edge and none
+ * changes width when a value is set or reset. What follows is only what a
+ * style row adds: room for a control that cannot shrink, the reset's button
+ * in that slot, and the jump to the tier a value comes from.
  */
-.nx-style-inspector .nx-inspector__field {
-  grid-template-columns: minmax(0, 7.5rem) minmax(min-content, 1fr) 1.5rem;
+
+/*
+ * A control that cannot shrink keeps its whole width: an icon strip's
+ * targets are 24px each (WCAG 2.2's minimum), and five icons and More, or
+ * More showing a value's own spelling, are wider than the control column at
+ * the panel's narrowest. There the label column gives up what the control
+ * needs, rather than the strip running over the reset; at every width where
+ * the control fits, which is every row at the panel's default width, the
+ * label column is the shared one.
+ */
+.nx-style-inspector .nx-inspector__field[data-row="beside"] {
+  grid-template-columns:
+    minmax(0, var(--nx-field-label-column)) minmax(min-content, 1fr)
+    var(--nx-field-end-slot);
 }
 
 /*
- * Placed by name rather than left to the shared rules, which below 18rem send
- * every child to column 1 and would stack a style row the panel still has room
- * to draw on one line.
+ * A number with no unit suffix (a gap, an opacity, a line height) keeps room
+ * for the longest reading its box shows, a size that grows with the screen
+ * ("16 → 20 px"): the tag naming where a value comes from, beside it in the
+ * box, gives way first, and the row's label after it, never the value.
  */
-.nx-style-inspector .nx-inspector__field > * {
-  grid-column: 2;
+.nx-style-inspector
+  .nx-inspector__field:not([data-side])
+  > .nx-style-inspector__numeric:not(:has(> .nx-style-inspector__unit))
+  > input:first-child {
+  min-width: calc(10ch + 1.5rem);
 }
 
-.nx-style-inspector .nx-inspector__field > label,
-.nx-style-inspector .nx-inspector__field > .nx-inspector__field-name {
-  grid-column: 1;
-  grid-row: 1;
-}
-
-/*
- * A set value's reset, in its slot at the end of its control's row: an icon,
- * where a "Reset to unset" line under every set control made each one two
- * rows. A jump to another tier, or a refusal, still reads under the control.
- */
-.nx-style-inspector .nx-inspector__field > [data-action="reset"] {
+.nx-style-inspector .nx-inspector__field-end > [data-action="reset"] {
   display: inline-grid;
   place-items: center;
-  grid-column: 3;
-  grid-row: 1;
-  align-self: center;
   inline-size: 1.5rem;
   block-size: 1.5rem;
   margin: 0;
   padding: 0;
 }
 
-.nx-style-inspector .nx-inspector__field > [data-action="jump"],
-.nx-style-inspector .nx-inspector__field > .nx-inspector__error {
+/*
+ * A refusal, and a jump to another tier, read under the control and its end
+ * slot; labelled above, they take the row's width as the control does.
+ */
+.nx-style-inspector
+  .nx-inspector__field[data-row="beside"]
+  > .nx-inspector__error {
   grid-column: 2 / -1;
+}
+
+.nx-style-inspector
+  .nx-inspector__field[data-row="above"]
+  > :is([data-action="jump"], .nx-inspector__error) {
+  grid-column: 1 / -1;
 }
 
 /*
@@ -513,13 +520,19 @@ fieldset.nx-inspector__fields {
   color: var(--nx-muted-foreground);
 }
 
+.nx-inspector__field[data-row="above"] > .nx-style-inspector__shared-line {
+  grid-column: 1 / -1;
+}
+
 /*
  * A jump to the tier a value comes from names that source ("From Desktop"),
- * so it sits where every other source is named: under the label, its words
- * starting where the label's do. The control and its reset span both lines
- * beside it, so it costs no row.
+ * so, beside its control, it sits where every other source is named: under
+ * the label, its words starting where the label's do. The control and its
+ * end slot span both lines beside it, so it costs no row.
  */
-.nx-style-inspector .nx-inspector__field > [data-action="jump"] {
+.nx-style-inspector
+  .nx-inspector__field[data-row="beside"]
+  > [data-action="jump"] {
   grid-column: 1;
   grid-row: 2;
   justify-self: start;
@@ -527,8 +540,13 @@ fieldset.nx-inspector__fields {
 }
 
 .nx-style-inspector
-  .nx-inspector__field:has(> [data-action="jump"])
-  > :not(label, [data-action="jump"], .nx-inspector__error) {
+  .nx-inspector__field[data-row="beside"]:has(> [data-action="jump"])
+  > :not(
+    label,
+    .nx-inspector__field-name,
+    [data-action="jump"],
+    .nx-inspector__error
+  ) {
   grid-row: 1 / span 2;
 }
 
@@ -548,46 +566,14 @@ label[data-named-above] .nx-style-inspector__field-label-text {
   border: 0;
 }
 
-.nx-style-inspector .nx-style-inspector__field-label-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /*
- * A style field keeps its label beside its control at every width the panel
- * takes: a wide control narrows the label column instead (see above), and
- * the label never moves above its control because the panel is narrow.
+ * A shortcut's choices (a Button's Size, an Icon's Size), a row labelled
+ * above at every width: the label on its own line, the choices across the
+ * row under it, ending where the end slot begins. Four whole words
+ * ("Custom" among them) are too wide beside a label in a narrow panel. Each
+ * choice keeps its word whole on a narrower pad than other choices', so all
+ * four fit the narrowest panel's row, a classic scrollbar's width taken.
  */
-
-/*
- * A shortcut's choices (a Button's Size, an Icon's Size), labelled above at
- * every width: the label on its own line, the choices across the row under
- * it, ending where a reset's slot (1.5rem and its 0.5rem gap) begins. Four
- * whole words ("Custom" among them) are too wide beside a label in a narrow
- * panel, and a row that moved them under the label only where they did not
- * fit read two ways as the panel's width changed. Each choice keeps its
- * word whole on a narrower pad than other choices', so all four fit the
- * narrowest panel's row, a classic scrollbar's width taken.
- */
-.nx-style-inspector .nx-inspector__field.nx-inspector__field--choices {
-  grid-template-columns: minmax(0, 1fr) 1.5rem;
-}
-
-.nx-style-inspector
-  .nx-inspector__field.nx-inspector__field--choices
-  > .nx-inspector__field-name {
-  grid-column: 1 / -1;
-  grid-row: 1;
-}
-
-.nx-style-inspector
-  .nx-inspector__field.nx-inspector__field--choices
-  > .nx-segment {
-  grid-column: 1;
-  grid-row: 2;
-}
-
 .nx-style-inspector
   .nx-inspector__field.nx-inspector__field--choices
   .nx-segment__option {
@@ -640,25 +626,19 @@ label[data-named-above] .nx-style-inspector__field-label-text {
 }
 
 /*
- * A colour's notes, the contrast readout and the dark-mode note, in room kept
- * for them across the whole row: a line for each note the colour can show
- * (`data-reserve`), held while it says nothing, so a note that appears after
- * a change moves nothing below it. Each note is one line, its detail in its
- * tooltip.
+ * A colour's notes, the contrast readout and the dark-mode note, under the
+ * row across its whole width, taking no room while they say nothing: an
+ * empty band kept for a note that may come read as a gap on every open. A
+ * note appearing moves only what is below its own row, and the field keeps
+ * its focus and caret. Each note is one line, its detail in its tooltip.
  */
 .nx-style-inspector .nx-inspector__field > .nx-style-inspector__colour-notes {
   grid-column: 1 / -1;
 }
 
 .nx-style-inspector__colour-notes {
-  --nx-colour-note-line: calc(var(--text-xs) * 1.5);
   display: grid;
   align-content: start;
-  min-block-size: var(--nx-colour-note-line);
-}
-
-.nx-style-inspector__colour-notes[data-reserve="2"] {
-  min-block-size: calc(2 * var(--nx-colour-note-line));
 }
 
 .nx-style-inspector__colour-notes > * {
@@ -727,49 +707,4 @@ label[data-named-above] .nx-style-inspector__field-label-text {
     [data-property="maxHeight"]
   ) {
   flex-basis: calc(50% - var(--nx-builder-row-gap) / 2);
-}
-
-.nx-style-inspector__property:is(
-    [data-property="minWidth"],
-    [data-property="maxWidth"],
-    [data-property="minHeight"],
-    [data-property="maxHeight"]
-  )
-  > .nx-inspector__field {
-  grid-template-columns: minmax(0, 1fr) 1.5rem;
-}
-
-.nx-style-inspector__property:is(
-    [data-property="minWidth"],
-    [data-property="maxWidth"],
-    [data-property="minHeight"],
-    [data-property="maxHeight"]
-  )
-  > .nx-inspector__field
-  > * {
-  grid-column: 1;
-}
-
-.nx-style-inspector__property:is(
-    [data-property="minWidth"],
-    [data-property="maxWidth"],
-    [data-property="minHeight"],
-    [data-property="maxHeight"]
-  )
-  > .nx-inspector__field
-  > label {
-  grid-column: 1 / -1;
-  grid-row: 1;
-}
-
-.nx-style-inspector__property:is(
-    [data-property="minWidth"],
-    [data-property="maxWidth"],
-    [data-property="minHeight"],
-    [data-property="maxHeight"]
-  )
-  > .nx-inspector__field
-  > [data-action="reset"] {
-  grid-column: 2;
-  grid-row: 2;
 }

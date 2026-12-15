@@ -379,6 +379,7 @@ export {
   SITE_FORMS_SERVICE,
   SITE_NAMED_QUERIES_SERVICE,
   SITE_PAGE_DATA_LIMIT_SERVICE,
+  SITE_RENDER_OPTIONS_SERVICE,
   siteCopyOf,
 } from "./resolver";
 export type {
@@ -386,6 +387,7 @@ export type {
   FormPostTaken,
   SiteCopyMark,
   SiteFormsService,
+  SiteRenderOptions,
 } from "./resolver";
 // What `offeredSiteBlocks` answers, a site's blocks read-only, and the views
 // it hands out.

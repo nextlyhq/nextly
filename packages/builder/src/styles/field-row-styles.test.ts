@@ -114,9 +114,15 @@ describe("a background image", () => {
     expect(rule(".nx-background-image__actions")).toMatch(/flex-wrap:\s*wrap;/);
   });
 
-  it("takes the Style row's whole width, its label above it", () => {
-    expect(
+  it("is laid out by the shared row labelled above, its reset at the control's top", () => {
+    // The row says it is labelled above (`data-row`); no grid of its own.
+    expect(() =>
       rule(".nx-style-inspector .nx-inspector__field:has(.nx-background-image)")
-    ).toMatch(/grid-template-columns:\s*minmax\(0, 1fr\) 1\.5rem;/);
+    ).toThrow();
+    expect(
+      rule(
+        ".nx-style-inspector\n  .nx-inspector__field:has(.nx-background-image)\n  > .nx-inspector__field-end"
+      )
+    ).toMatch(/align-self:\s*start;/);
   });
 });

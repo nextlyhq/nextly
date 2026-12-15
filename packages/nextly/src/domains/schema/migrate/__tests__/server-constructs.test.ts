@@ -144,3 +144,87 @@ describe("refuseStatementsTheServerCannotHold", () => {
     ).not.toThrow();
   });
 });
+
+describe("a file naming an exact collation the server does not have as its own", () => {
+  const SLUG =
+    "ALTER TABLE `dc_posts` MODIFY COLUMN `slug` varchar(255) COLLATE utf8mb4_0900_bin NOT NULL";
+  const on = (
+    exactCollation: { name: string; padsTrailingSpaces: boolean },
+    serverVersion: string
+  ) => ({
+    enforcesCheckConstraints: true,
+    functionalIndexes: true,
+    serverVersion,
+    exactCollation,
+  });
+  const run = (statement: string, server: ReturnType<typeof on>) => () =>
+    refuseStatementsTheServerCannotHold(
+      [statement],
+      "mysql",
+      server,
+      "0002_slugs.sql"
+    );
+
+  it("refuses MySQL's name on MariaDB before anything runs, naming the server's own", () => {
+    const text = refusalText(
+      run(
+        SLUG,
+        on(
+          { name: "utf8mb4_nopad_bin", padsTrailingSpaces: false },
+          "10.11.6-MariaDB"
+        )
+      )
+    );
+    expect(text).toContain("0002_slugs.sql");
+    expect(text).toContain("utf8mb4_0900_bin");
+    expect(text).toContain("replace utf8mb4_0900_bin with utf8mb4_nopad_bin");
+    expect(text).toContain("Nothing has been changed");
+  });
+
+  it("refuses it on MySQL 8.0.16, whose exact collation pads, and says so", () => {
+    const text = refusalText(
+      run(SLUG, on({ name: "utf8mb4_bin", padsTrailingSpaces: true }, "8.0.16"))
+    );
+    expect(text).toContain("replace utf8mb4_0900_bin with utf8mb4_bin");
+    expect(text).toContain("trailing spaces");
+  });
+
+  it("refuses MariaDB's name on MySQL, quoted or in a CREATE TABLE", () => {
+    const mysql = on(
+      { name: "utf8mb4_0900_bin", padsTrailingSpaces: false },
+      "8.0.40"
+    );
+    for (const statement of [
+      "CREATE TABLE `dc_a` (`slug` varchar(255) COLLATE utf8mb4_nopad_bin NOT NULL)",
+      "ALTER TABLE `dc_a` MODIFY COLUMN `slug` varchar(255) COLLATE `utf8mb4_nopad_bin`",
+      "ALTER TABLE `dc_a` MODIFY COLUMN `slug` varchar(255) COLLATE 'utf8mb4_nopad_bin'",
+    ]) {
+      expect(refusalText(run(statement, mysql)), statement).toContain(
+        "replace utf8mb4_nopad_bin with utf8mb4_0900_bin"
+      );
+    }
+  });
+
+  it("leaves the server's own name, other collations, a string and an unknown server alone", () => {
+    const mysql = on(
+      { name: "utf8mb4_0900_bin", padsTrailingSpaces: false },
+      "8.0.40"
+    );
+    for (const statement of [
+      SLUG,
+      "ALTER TABLE `dc_a` MODIFY COLUMN `title` varchar(255) COLLATE utf8mb4_bin",
+      "ALTER TABLE `dc_a` MODIFY COLUMN `title` varchar(255) COLLATE utf8mb4_0900_ai_ci",
+      "INSERT INTO `t` (`note`) VALUES ('COLLATE utf8mb4_nopad_bin')",
+    ]) {
+      expect(run(statement, mysql), statement).not.toThrow();
+    }
+    expect(() =>
+      refuseStatementsTheServerCannotHold(
+        [SLUG],
+        "mysql",
+        { enforcesCheckConstraints: true, functionalIndexes: true },
+        "0002_slugs.sql"
+      )
+    ).not.toThrow();
+  });
+});

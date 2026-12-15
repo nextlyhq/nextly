@@ -838,10 +838,13 @@ export class NoticesService {
     const page = query.page ?? 1;
     const limit = query.limit ?? DEFAULT_NOTICE_PAGE_SIZE;
     assertPaging(page, limit);
-    const reads = await this.queryFor(query.userId, query, query.kind);
+    assertGroupWithKind(query, query.kind);
     // Before the answer that shows nothing, which also stands for every
-    // kind turned off, so the person's read still closes fixed alerts.
+    // kind turned off, so the person's read still closes fixed alerts. And
+    // before the kinds are read: a check may record the person's first alert
+    // of a kind, which only then counts among the kinds they hold.
     await this.settleIfAlertsShown(query);
+    const reads = await this.queryFor(query.userId, query, query.kind);
     if (reads === null) return { rows: [], total: 0, page, limit };
     if (
       query.group !== undefined &&
@@ -880,8 +883,10 @@ export class NoticesService {
   async count(
     query: { userId: string } & NoticeFilter & NoticeKindScope
   ): Promise<number> {
-    const reads = await this.queryFor(query.userId, query, query.kind);
+    assertGroupWithKind(query, query.kind);
+    // Settled before the kinds are read, as `find` does.
     await this.settleIfAlertsShown(query);
+    const reads = await this.queryFor(query.userId, query, query.kind);
     if (reads === null) return 0;
     return reads.query.count();
   }
@@ -1441,13 +1446,7 @@ export class NoticesService {
     filter: NoticeFilter,
     kind?: string
   ): Promise<{ kinds: string[]; query: NoticeQuery } | null> {
-    // A group is one kind's: its key alone could name another kind's group.
-    if (filter.group !== undefined && kind === undefined) {
-      throw NextlyError.invalidInput({
-        message: "A group is read with its kind.",
-        logContext: { reason: "notice-group-without-kind" },
-      });
-    }
+    assertGroupWithKind(filter, kind);
     const visible = await this.kindsFor(userId);
     if (visible === null) return null;
     const kinds =
@@ -1467,10 +1466,14 @@ export class NoticesService {
     if (!(await this.tablePresent())) return null;
     // Those they receive, less those they turned off in the app: hidden from
     // their Inbox, counts and marks, though still recorded (and emailed,
-    // where their Email is on).
-    const kinds = (
-      await this.settings.shownInApp(userId, await visibleKinds(userId))
-    ).map(kind => kind.key);
+    // where their Email is on). A kind they hold nothing of adds nothing
+    // here, so its own check is not asked (see visibleKinds).
+    const seen = await visibleKinds(userId, keys =>
+      NoticeQuery.kindsHeld(this.deps.db, userId, keys)
+    );
+    const kinds = (await this.settings.shownInApp(userId, seen)).map(
+      kind => kind.key
+    );
     return kinds.length === 0 ? null : kinds;
   }
 
@@ -1957,13 +1960,47 @@ function idIn(ids: string[]): VersionsWhereCondition {
 const UNSHOWN_NOTICE_TITLE = "This notice can no longer be shown.";
 
 /**
+ * Refuse a group read without its kind: a group is one kind's, and its key
+ * alone could name another kind's group. Asked before a read settles any
+ * alert, so a request refused writes nothing.
+ */
+function assertGroupWithKind(filter: NoticeFilter, kind?: string): void {
+  if (filter.group !== undefined && kind === undefined) {
+    throw NextlyError.invalidInput({
+      message: "A group is read with its kind.",
+      logContext: { reason: "notice-group-without-kind" },
+    });
+  }
+}
+
+/**
  * The registered kinds a person may see now ({@link kindVisibleTo}), in the
  * order they were registered: what every read and mark covers, and what the
  * kind filter offers.
+ *
+ * `heldOf`, when given, answers which kinds the person holds a notice of, and
+ * a kind with a `visible` of its own that they hold none of is left out
+ * without asking it. A read, a count or a mark finds nothing of such a kind
+ * whatever `visible` would say, and the kind's check can cost several reads
+ * of its own (a plugin's, read as the person), on every Inbox read. The kind
+ * filter and the notification settings pass none: they offer a kind before
+ * any item of it exists.
  */
-async function visibleKinds(userId: string): Promise<NoticeKind<unknown>[]> {
+async function visibleKinds(
+  userId: string,
+  heldOf?: (kinds: string[]) => Promise<ReadonlySet<string>>
+): Promise<NoticeKind<unknown>[]> {
+  const registered = registeredNoticeKinds();
+  const checked = registered
+    .filter(kind => kind.visible !== undefined)
+    .map(kind => kind.key);
+  const held =
+    heldOf === undefined || checked.length === 0 ? null : await heldOf(checked);
   const kinds: NoticeKind<unknown>[] = [];
-  for (const kind of registeredNoticeKinds()) {
+  for (const kind of registered) {
+    if (held !== null && kind.visible !== undefined && !held.has(kind.key)) {
+      continue;
+    }
     if (await kindVisibleTo(kind, userId)) kinds.push(kind);
   }
   return kinds;

@@ -1,7 +1,8 @@
 /**
  * Codes for the refusals of the one path every operation runs through, whichever door asked: the
- * wrong door, no person to act as, approval rules this version does not have, a plan whose
- * target changed before its run, and a run stopped at a write whose target changed under it.
+ * wrong door, no person to act as, approval rules this version does not have (the approval page
+ * included), the approval rules' own refusals, a plan whose target changed before its run, and a
+ * run stopped at a write whose target changed under it.
  *
  * Each ends the run with exit 2: something named has to be fixed or allowed first, and asking
  * again unchanged gives the same answer. Each comes before anything is changed, except the run
@@ -44,6 +45,90 @@ export const OPERATION_CODES = defineCodes({
           what: error.publicMessage,
           why: "The site's AI access level caps what agents may run through its command door, whatever the person they act for may do; the run's level counts what its input and target raise it to.",
           next: "Ask someone who manages AI access to raise the level in Settings › AI › Access, or run it with your own sign-in rather than an agent pass.",
+        }),
+      },
+    ],
+  },
+  RUN_REFUSED_AI_ACCESS_OFF: {
+    cause:
+      "The approval rules refused a run through the site's command door or the AI apps' door while the site's AI access is Off, or held there by the AI lock, so nothing was changed.",
+    from: [
+      {
+        code: "RUN_REFUSED_AI_ACCESS_OFF",
+        describe: error => ({
+          what: error.publicMessage,
+          why: "With AI access Off, the site's command door and the AI apps' door are shut to every caller, a person's own command-line sign-in and API keys included.",
+          next: 'Ask someone who manages AI access to turn it on in Settings › AI › Access. If `NEXTLY_AI=off` or the config\'s `ai: "off"` holds it there, only the deployment can lift that.',
+        }),
+      },
+    ],
+  },
+  SAFETY_COPY_NOT_AVAILABLE: {
+    cause:
+      "The run would change more than 25 items at once, or remove data for good, on a site not on this machine, and needs a safety copy first that this version can't take, so nothing was changed.",
+    from: [
+      {
+        code: "SAFETY_COPY_NOT_AVAILABLE",
+        describe: error => ({
+          what: error.publicMessage,
+          why: "A bulk change, or one that removes data for good, on a staging or live site takes a copy of the data at risk first, so it can be put back; this version can't take that copy, so it refuses the run rather than make it without one.",
+          next: "Change fewer items at a time, run it on the machine the database is on, or wait for a version of Nextly that takes safety copies.",
+        }),
+      },
+    ],
+  },
+  CALLER_NOT_ON_DOOR: {
+    cause:
+      "The approval rules were asked about a caller through a door it never comes through, so the run was refused before anything was changed.",
+    from: [
+      {
+        code: "CALLER_NOT_ON_DOOR",
+        describe: error => ({
+          what: error.publicMessage,
+          why: "Each door has its own callers: the command line on this machine comes only through its own door, and a site's doors take sign-ins, agent passes, AI apps and API keys. A run asked about otherwise is refused rather than judged by another door's rules.",
+          next: "Run it through the door it belongs to. If you see this from a Nextly command, report it: no command should ask this way.",
+        }),
+      },
+    ],
+  },
+  NOT_A_LOCAL_DATABASE: {
+    cause:
+      "The command line was asked to run without asking against a database that is not on this machine, so the run was refused before anything was changed.",
+    from: [
+      {
+        code: "NOT_A_LOCAL_DATABASE",
+        describe: error => ({
+          what: error.publicMessage,
+          why: "Only a database on this machine runs every operation without asking; a staging or live site is reached through its command door, where its own rules apply.",
+          next: "Run it with `--site <name>` to reach the site through its command door.",
+        }),
+      },
+    ],
+  },
+  PRODUCTION_DATABASE_REFUSED: {
+    cause:
+      "This machine's command line was asked for a critical or data-losing run on a database stamped production, or whose stamp couldn't be read, without that run's leave, so nothing was changed.",
+    from: [
+      {
+        code: "PRODUCTION_DATABASE_REFUSED",
+        describe: error => ({
+          what: error.publicMessage,
+          why: "A database's address can look local and still be production's, reached through an SSH tunnel, a cloud SQL proxy or a forwarded port. The stamp the database carries says what it is, wherever it is reached from, so a run that can't be undone there asks for this run's leave first.",
+          next: "Or point DATABASE_URL at a development copy of the database, where every run goes ahead without asking.",
+        }),
+      },
+    ],
+  },
+  UNKNOWN_CALLER: {
+    cause:
+      "The approval rules were asked about a caller of a kind they don't know, so the run was refused before anything was changed.",
+    from: [
+      {
+        code: "UNKNOWN_CALLER",
+        describe: error => ({
+          what: error.publicMessage,
+          why: "A caller the rules can't place can't be judged, so it is refused rather than let through.",
+          next: "Report it: no Nextly command should ask about a caller of an unknown kind.",
         }),
       },
     ],
@@ -177,6 +262,25 @@ export function approvalsNotAvailable(
 }
 
 /**
+ * A run of `command` on the live site that waits for a person's approval on the approval page,
+ * which this version can't hold a run for yet, so it is refused under the same code. `group` is
+ * the approval page's group the run belongs to, as a person reads it, or null where the page's
+ * list places no such run.
+ */
+export function approvalPageNotAvailable(
+  command: readonly string[],
+  group: string | null
+): CliError {
+  const where = group === null ? "" : ` (${group})`;
+  return new CliError("APPROVALS_NOT_AVAILABLE", {
+    what: `\`${commandLine(command)}\` waits for a person's approval on the site's approval page${where}, which this version of Nextly can't hold a run for yet. Nothing was changed.`,
+    why: "On the live site, a critical run started by an agent, an AI app or any command-line sign-in goes ahead only once a person approves it on the approval page, whoever is typing.",
+    next: "Run it on a staging site or on the machine the database is on, where it needs no approval page, or wait for a version of Nextly that holds it for the page.",
+    context: { level: "critical", door: "site" },
+  });
+}
+
+/**
  * A run of `command`, an act kept for a person, asked for with a credential that is not a
  * person's own sign-in: an agent pass, or an API key.
  */
@@ -233,6 +337,25 @@ export function operationStoppedAtChangedTarget(
     what: `\`${commandLine(command)}\` stopped at a write whose target had changed since its plan was made. Writes it made before that one, and any it had under way beside it, were kept.`,
     why: "The service that owns the data checks, inside its own transaction, that what a write changes is still as the plan read it; someone changed it after the plan.",
     next: `Read the fresh plan where one is returned, or ask for one with \`${commandLine(command)} --dry-run\`, then check what the run already changed before asking for it again.`,
+  });
+}
+
+/**
+ * `command` was given `--production-database` and sent to the saved site `site`'s command door.
+ * The flag is leave to run on a database stamped production reached on this machine; through a
+ * site's door the site's own rules decide, so it would do nothing there. A safety override that
+ * silently did nothing would mislead whoever typed it, so it is refused, under `INPUT_REFUSED`
+ * like any other input a command refuses, before anything is sent.
+ */
+export function productionDatabaseOnSite(
+  command: readonly string[],
+  site: string
+): CliError {
+  return new CliError("INPUT_REFUSED", {
+    what: `\`${commandLine(command)}\` was given --production-database and sent to the saved site "${site}", and that flag acts only on a database reached on this machine. Nothing was sent.`,
+    why: "--production-database is leave to run a critical or data-losing command on a database stamped production that this machine reaches directly. Through a site's command door, the site's own rules decide what runs, so the flag would change nothing there.",
+    next: `Run it on the site without --production-database, or run it on this machine, without --site, against the database it names.`,
+    context: { site },
   });
 }
 

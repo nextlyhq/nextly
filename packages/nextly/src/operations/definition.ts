@@ -265,6 +265,36 @@ export interface OperationPlanDraft {
    * delete takes no version.
    */
   readonly version?: OperationPlanVersion;
+  /**
+   * Whether the run would remove data for good, so that only a copy taken
+   * first could bring it back: live content overwritten, a plugin removed
+   * with its data. A delete into the trash says `false`, since the trash
+   * brings it back. Left out, it is unknown, and the approval rules count a
+   * run whose effects remove or overwrite data as removing it for good.
+   */
+  readonly removesForGood?: boolean;
+  /**
+   * The run in one line, as a person deciding on it reads it: what it does,
+   * to how many of what (`count` is what the approval rules weigh against
+   * the bulk number), and a detail line.
+   */
+  readonly summary?: OperationPlanSummary;
+}
+
+/**
+ * A plan's one-line summary: "Delete 40 form submissions", with a detail
+ * such as "From 'Contact', older than 2025-01-01".
+ *
+ * @experimental
+ */
+export interface OperationPlanSummary {
+  /** The verb phrase: "Delete". */
+  readonly action: string;
+  /** How many items the run would change. */
+  readonly count: number;
+  /** What they are, as counted: "form submissions". */
+  readonly unit: string;
+  readonly detail?: string;
 }
 
 /**
