@@ -558,6 +558,40 @@
   @apply hover:bg-primary/5 hover:text-foreground transition-colors;
 }
 
+/*
+ * A list's row actions stay in view at the table's right edge: the table
+ * scrolls across under them, so every row's ⋯ is reachable without scrolling
+ * sideways first. The cell is painted as the surface under it, tinted as its
+ * row is (hovered, selected), so the cells passing under it never show
+ * through; an edge marks it while the table scrolls.
+ */
+.nextly-admin [data-pinned="end"] {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  background-color: var(--color-card);
+  background-image: linear-gradient(
+    var(--nx-row-tint, transparent),
+    var(--nx-row-tint, transparent)
+  );
+}
+
+.nextly-admin thead [data-pinned="end"] {
+  background-color: var(--nx-table-header-bg);
+}
+
+.nextly-admin [data-scrolls-across] [data-pinned="end"] {
+  box-shadow: inset 1px 0 0 var(--color-border);
+}
+
+.nextly-admin tr[data-state="selected"] {
+  --nx-row-tint: color-mix(in oklab, var(--color-muted) 50%, transparent);
+}
+
+.hover-unified-table-row:hover {
+  --nx-row-tint: color-mix(in oklab, var(--color-primary) 5%, transparent);
+}
+
 .hover-unified-table-row:hover * {
   color: inherit;
 }

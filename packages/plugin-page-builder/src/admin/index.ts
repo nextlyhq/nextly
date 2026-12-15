@@ -33,14 +33,14 @@ import {
   COMPONENT_STORE_DELETE_HOST_COMPONENT,
   COMPONENT_LIST_TOOLS_COMPONENT,
   COMPONENT_USE_AS_TABS_COMPONENT,
-  COPY_MARK_CELL_COMPONENT,
+  COMPONENT_USED_ON_CELL_COMPONENT,
   DELETE_COMPONENT_REPLACEMENT_COMPONENT,
   ENTRY_DESIGN_SECTION_COMPONENT,
   FONTS_PAGE_COMPONENT,
   SETTINGS_PAGE_COMPONENT,
   HOMEPAGE_BADGE_CELL_COMPONENT,
   LAYOUT_LIST_TOOLS_COMPONENT,
-  LINKED_MARK_CELL_COMPONENT,
+  NEW_COMPONENT_MENU_COMPONENT,
   NEW_PAGE_DIALOG_COMPONENT,
   SINGLE_SHOWN_ON_SECTION_COMPONENT,
   OVERVIEW_PAGE_COMPONENT,
@@ -51,6 +51,7 @@ import {
   TEMPLATE_DELETE_COMPONENT,
   TEMPLATE_DESIGN_DETAILS_COMPONENT,
   TEMPLATE_OWN_DESIGNS_COMPONENT,
+  TEMPLATE_USED_ON_CELL_COMPONENT,
 } from "../builder-view";
 import { BLOCKS_TYPE } from "../fields/blocks-type";
 import { TRANSFER_IMPORT_COMPONENT } from "../transfer/transfer-contract";
@@ -60,6 +61,7 @@ import type { BindingsToFixPage as BindingsToFixPagePart } from "./bindings-repo
 import type { BlocksField as BlocksFieldPart } from "./BlocksField";
 import { startBuilderOpen } from "./builder-open-start";
 import type { ComponentUseAsTabs as ComponentUseAsTabsPart } from "./components-list/ComponentUseAsTabs";
+import type { NewComponentMenu as NewComponentMenuPart } from "./components-list/NewComponentMenu";
 import type { SiteDefaultMark as SiteDefaultMarkPart } from "./components-list/SiteDefaultMark";
 import type { UseAsField as UseAsFieldPart } from "./components-list/UseAsField";
 import type {
@@ -69,6 +71,7 @@ import type {
 } from "./DeleteComponentAction";
 import type { SetBuilderView as SetBuilderViewPart } from "./editor/header-footer/set-builder-view";
 import type { PageBuilderView as PageBuilderViewPart } from "./editor/PageBuilderView";
+import type { DesignChangesOffer as DesignChangesOfferPart } from "./editor/top-bar/design-changes-offer";
 import { registerEntryDesignColumn } from "./entry-design-column";
 import type { EntryDesignSection as EntryDesignSectionPart } from "./EntryDesignSection";
 import type { FontsPage as FontsPagePart } from "./fonts/FontsPage";
@@ -78,13 +81,17 @@ import type {
 } from "./home-page-list";
 import type { LayoutAreasField as LayoutAreasFieldPart } from "./layout-areas-field";
 import { lazyPart, preloadPart, withEditorStylesheet } from "./lazy-part";
+import { registerUsedOnColumnPlace } from "./library-lists/used-on-column-place";
+import type {
+  ComponentUsedOnCell as ComponentUsedOnCellPart,
+  TemplateUsedOnCell as TemplateUsedOnCellPart,
+} from "./library-lists/UsedOnCell";
 import type { LayoutListTools as LayoutListToolsPart } from "./make-default-action";
 import type { NewPageCreateDialog as NewPageCreateDialogPart } from "./new-page/new-page-dialog";
 import type { PageBuilderOverview as PageBuilderOverviewPart } from "./overview/PageBuilderOverview";
 import { PublishOfferCompanion } from "./publish-offer-companion";
 import { PUBLISHING_ACTIONS } from "./publishing-actions";
 import type { RemoveLayoutToolbarSlot as RemoveLayoutToolbarSlotPart } from "./RemoveLayoutAction";
-import { registerReuseColumnPlace } from "./reuse-column-place";
 import type {
   CopyMarkCell as CopyMarkCellPart,
   LinkedMarkCell as LinkedMarkCellPart,
@@ -120,6 +127,15 @@ const BindingsToFixPage: typeof BindingsToFixPagePart = lazyPart(() =>
 // so a publish waits for its code, and is refused if that never arrives.
 const BlocksField: typeof BlocksFieldPart = lazyPart(
   () => withEditorStylesheet(import("./BlocksField")).then(m => m.BlocksField),
+  { holdsActions: PUBLISHING_ACTIONS }
+);
+// Offers the design changes waiting before a page's Publish, from the form
+// and from the page editor alike, so a publish waits for its code too.
+const DesignChangesOffer: typeof DesignChangesOfferPart = lazyPart(
+  () =>
+    withEditorStylesheet(import("./editor/top-bar/design-changes-offer")).then(
+      m => m.DesignChangesOffer
+    ),
   { holdsActions: PUBLISHING_ACTIONS }
 );
 const ComponentListTools: typeof ComponentListToolsPart = lazyPart(() =>
@@ -207,12 +223,26 @@ const TemplateOwnDesigns: typeof TemplateOwnDesignsPart = lazyPart(() =>
 const TransferImport: typeof TransferImportPart = lazyPart(() =>
   withEditorStylesheet(import("./transfer-import")).then(m => m.TransferImport)
 );
-// The admin lists' "Reuse" column: the builder's mark, with its stylesheet.
+/**
+ * The old "Reuse" column's marks, which no list draws any longer.
+ *
+ * @deprecated Kept so an app's component map generated before still builds;
+ * regenerate it with `nextly generate:types`.
+ */
 const LinkedMarkCell: typeof LinkedMarkCellPart = lazyPart(() =>
   withEditorStylesheet(import("./reuse-mark-cell")).then(m => m.LinkedMarkCell)
 );
+/** @deprecated See {@link LinkedMarkCell}. */
 const CopyMarkCell: typeof CopyMarkCellPart = lazyPart(() =>
   withEditorStylesheet(import("./reuse-mark-cell")).then(m => m.CopyMarkCell)
+);
+// The libraries' "Used on" column: the pages using a component, the entries
+// a template draws.
+const ComponentUsedOnCell: typeof ComponentUsedOnCellPart = lazyPart(() =>
+  import("./library-lists/UsedOnCell").then(m => m.ComponentUsedOnCell)
+);
+const TemplateUsedOnCell: typeof TemplateUsedOnCellPart = lazyPart(() =>
+  import("./library-lists/UsedOnCell").then(m => m.TemplateUsedOnCell)
 );
 // The Pages list's homepage: its badge, and "Set as homepage…".
 const HomepageBadgeCell: typeof HomepageBadgeCellPart = lazyPart(() =>
@@ -231,6 +261,9 @@ const SiteDefaultMark: typeof SiteDefaultMarkPart = lazyPart(() =>
 );
 const UseAsField: typeof UseAsFieldPart = lazyPart(() =>
   import("./components-list/UseAsField").then(m => m.UseAsField)
+);
+const NewComponentMenu: typeof NewComponentMenuPart = lazyPart(() =>
+  import("./components-list/NewComponentMenu").then(m => m.NewComponentMenu)
 );
 
 /**
@@ -330,12 +363,13 @@ const COMPONENTS = {
   [SAVED_SECTION_SIZE_FIELD_PATH]: SavedSectionSizeField,
   // The template's collection, by its name.
   [TEMPLATE_COLLECTION_FIELD_PATH]: TemplateCollectionField,
-  // Each row's family on the libraries' lists: Linked, or Copy.
-  [LINKED_MARK_CELL_COMPONENT]: LinkedMarkCell,
-  [COPY_MARK_CELL_COMPONENT]: CopyMarkCell,
-  // The Components list's tabs, its "Site default" mark, and a component's
-  // "Use as".
+  // Each row's "Used on" on the Components and Collection templates lists.
+  [COMPONENT_USED_ON_CELL_COMPONENT]: ComponentUsedOnCell,
+  [TEMPLATE_USED_ON_CELL_COMPONENT]: TemplateUsedOnCell,
+  // The Components list's tabs, its "New ▾", its "Site default" mark, and a
+  // component's "Use as".
   [COMPONENT_USE_AS_TABS_COMPONENT]: ComponentUseAsTabs,
+  [NEW_COMPONENT_MENU_COMPONENT]: NewComponentMenu,
   [SITE_DEFAULT_MARK_CELL_COMPONENT]: SiteDefaultMark,
   [USE_AS_FIELD_PATH]: UseAsField,
   // The Pages list's homepage badge and "Set as homepage…".
@@ -350,6 +384,9 @@ registerComponents(COMPONENTS);
 // document with a blocks field, drawn or not. Light: its section is fetched
 // when first drawn.
 registerFieldTypeCompanion(BLOCKS_TYPE, PublishOfferCompanion);
+// The design changes waiting, offered before a publish of any document with a
+// blocks field, once, whichever view of it is open.
+registerFieldTypeCompanion(BLOCKS_TYPE, DesignChangesOffer);
 // "Export" on the Components, Patterns and Layouts lists.
 registerExportActions();
 // "Delete component…" on the component store's list is registered by the
@@ -358,8 +395,8 @@ registerExportActions();
 // The Design column on the lists of collections that have a template.
 registerEntryDesignColumn();
 
-// The libraries' Reuse column, right after each row's name.
-registerReuseColumnPlace();
+// The libraries' Used on column, right after each row's name.
+registerUsedOnColumnPlace();
 
 // Opened straight at the builder's address: its code and its start-up read
 // are asked for now, as the admin loads, rather than once it is drawn.
@@ -379,6 +416,7 @@ export {
   BlocksField,
   ComponentListTools,
   ComponentStoreDeleteHost,
+  ComponentUsedOnCell,
   ComponentUseAsTabs,
   CopyMarkCell,
   DeleteComponentReplacement,
@@ -388,6 +426,7 @@ export {
   LayoutAreasField,
   LayoutListTools,
   LinkedMarkCell,
+  NewComponentMenu,
   NewPageCreateDialog,
   PageBuilderOverview,
   PageBuilderSettingsPage,
@@ -403,6 +442,7 @@ export {
   TemplateDeleteAction,
   TemplateDesignDetails,
   TemplateOwnDesigns,
+  TemplateUsedOnCell,
   TransferImport,
   UseAsField,
 };
@@ -421,8 +461,11 @@ export type { BlocksFieldProps } from "./BlocksField";
 // so an app's generated component map, which holds them, can name them when
 // the app emits declarations.
 export type { ComponentUseAsTabsProps } from "./components-list/ComponentUseAsTabs";
+export type { NewComponentMenuProps } from "./components-list/NewComponentMenu";
 export type { SiteDefaultMarkProps } from "./components-list/SiteDefaultMark";
 export type { UseAsFieldProps } from "./components-list/UseAsField";
+// The libraries' "Used on" cells' props, named the same way.
+export type { UsedOnCellProps } from "./library-lists/UsedOnCell";
 // The Pages list's homepage cell and row action props, named so an app's
 // generated component map, which holds both registered parts, can name them
 // when the app emits declarations.

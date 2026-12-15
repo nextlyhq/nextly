@@ -495,53 +495,29 @@ test.describe("selecting a block", () => {
 
     // The halo is measured onto the selected block: its box is the block's
     // grown by the ring's distance on every edge, and the band is drawn just
-    // inside that, as the ring is. The page fills the canvas edge to edge,
-    // which cuts off anything past it, so on an edge where the block meets
-    // the page's the ring stays on the page, over the block's edge.
+    // inside that, as the ring is. The page sits in a well as wide as the
+    // ring's distance, so on an edge where the block meets the page's the
+    // ring is drawn in the well, still outside the block.
     const halo = rings(page);
     await expect(halo).toHaveCount(1);
     const block = await card.boundingBox();
     const band = await halo.boundingBox();
-    // The canvas's root, whose box the editor keeps its marks inside.
-    const sheet = await canvasFrame(page)
-      .locator(".nx-canvas")
-      .first()
-      .boundingBox();
-    expect(block && band && sheet, "the boxes are measurable").toBeTruthy();
-    if (block && band && sheet) {
-      const edges = {
-        left: {
-          gap: block.x - band.x,
-          room: block.x - sheet.x,
-        },
-        top: {
-          gap: block.y - band.y,
-          room: block.y - sheet.y,
-        },
-        right: {
-          gap: band.x + band.width - (block.x + block.width),
-          room: sheet.x + sheet.width - (block.x + block.width),
-        },
-        bottom: {
-          gap: band.y + band.height - (block.y + block.height),
-          room: sheet.y + sheet.height - (block.y + block.height),
-        },
+    expect(block && band, "the boxes are measurable").toBeTruthy();
+    if (block && band) {
+      const gaps = {
+        left: block.x - band.x,
+        top: block.y - band.y,
+        right: band.x + band.width - (block.x + block.width),
+        bottom: band.y + band.height - (block.y + block.height),
       };
-      // The fixture has room on at least one side, so the halo is measured
-      // standing outside the block and not only kept on the page.
-      expect(
-        Object.values(edges).some(({ room }) => room >= RING_OUTSIDE),
-        "the card has room for the halo beside it on some edge"
-      ).toBe(true);
-      for (const [edge, { gap, room }] of Object.entries(edges)) {
-        // As far out as the page leaves room for, and never further.
-        const expected = Math.min(RING_OUTSIDE, Math.max(0, room));
+      for (const [edge, gap] of Object.entries(gaps)) {
+        // As far out as the ring stands, at the page's edge too.
         expect(
           gap,
-          `the halo's ${edge} stands ${String(expected)}px outside the block`
-        ).toBeGreaterThan(expected - 1);
+          `the halo's ${edge} stands ${String(RING_OUTSIDE)}px outside the block`
+        ).toBeGreaterThan(RING_OUTSIDE - 1);
         expect(gap, `the halo's ${edge} is beside it`).toBeLessThan(
-          expected + 1
+          RING_OUTSIDE + 1
         );
       }
     }

@@ -38,23 +38,30 @@ export function canvasLayer(page: Page): Locator {
 /**
  * The canvas frame's painted height beside the height of the room it is laid
  * into: the content box of the nearest ancestor that lays the stage out, as
- * the editor measures it (padding and a scrollbar excluded). Without a stated
- * height the frame fills that room, so the two match at any zoom.
+ * the editor measures it (padding and a scrollbar excluded), less the well the
+ * stage keeps round the page (its own padding). Without a stated height the
+ * frame fills that room, so the two match at any zoom.
  */
 export function frameAndRoom(
   page: Page
 ): Promise<{ painted: number; room: number }> {
   return page.locator("[data-nx-canvas-frame-box]").evaluate(box => {
-    let region = box.parentElement?.parentElement ?? null;
+    const stage = box.parentElement;
+    let region = stage?.parentElement ?? null;
     while (region !== null && getComputedStyle(region).display === "contents") {
       region = region.parentElement;
     }
-    if (region === null) throw new Error("[e2e] the frame has no region");
+    if (stage === null || region === null) {
+      throw new Error("[e2e] the frame has no region");
+    }
     const style = getComputedStyle(region);
+    const well = getComputedStyle(stage);
     const room =
       region.clientHeight -
       parseFloat(style.paddingTop) -
-      parseFloat(style.paddingBottom);
+      parseFloat(style.paddingBottom) -
+      parseFloat(well.paddingTop) -
+      parseFloat(well.paddingBottom);
     return { painted: box.getBoundingClientRect().height, room };
   });
 }

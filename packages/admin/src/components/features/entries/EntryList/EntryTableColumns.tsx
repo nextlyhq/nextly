@@ -320,8 +320,9 @@ export function getDefaultVisibleColumns(
     orderedDataColumns.push("title");
   }
 
-  // 3. Slug
-  orderedDataColumns.push("slug");
+  // 3. Slug, where the default columns name it: a collection whose own
+  // default columns leave it out has it in Columns only.
+  if (dataColumns.includes("slug")) orderedDataColumns.push("slug");
 
   // 4. Description (if it's in the data columns and not used as title)
   if (dataColumns.includes("description") && useAsTitle !== "description") {

@@ -1,0 +1,25 @@
+---
+title: DATABASE_FILE_BUSY
+description: "The SQLite file `DATABASE_URL` names was held by another connection for as long as the command waited to open it."
+---
+
+## Cause
+
+The SQLite file `DATABASE_URL` names was held by another connection for as long as the command waited to open it.
+
+Another connection had the whole file to itself: a write being committed, or a transaction that took the file exclusively. While it holds that lock, no other connection can read the file, so the command could not open it. The command waits a few seconds for the lock before it stops. Nothing is wrong with where `DATABASE_URL` points: the database answered, and was busy. The Why line is SQLite's own reason.
+
+## Fix
+
+- Find what else has the file open: usually a running app, or another `nextly` command such as `nextly migrate`.
+- Let it finish its write, or stop it.
+- Then run the command again.
+
+## Example
+
+```text
+✗ The SQLite database is busy: another connection holds the file, so the command could not open it.
+  Why:  database is locked
+  Next: Let the other process using the file finish (a running app's write, or another `nextly` command), then run this command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/database-file-busy  (DATABASE_FILE_BUSY)
+```
