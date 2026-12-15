@@ -349,10 +349,17 @@ function OfferChip({
           <button
             type="button"
             aria-label={`${label}: ${purpose}`}
+            // The words as a tooltip too, for where a bar draws the icon alone.
+            title={label}
             className="-mx-1.5 flex items-center gap-1.5 rounded-md px-1.5 py-1 text-foreground hover:bg-muted data-[state=open]:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span className={cn("whitespace-nowrap", WORDS_IN_NARROW_BAR)}>
+            {/* Steps aside where the page editor's top bar is crowded
+                (`data-topbar-word`), leaving the icon and the name. */}
+            <span
+              data-topbar-word=""
+              className={cn("whitespace-nowrap", WORDS_IN_NARROW_BAR)}
+            >
               {label}
             </span>
             <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />

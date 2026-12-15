@@ -32,6 +32,9 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   DocumentSaveAndPublish: mark("save-and-publish"),
   EnvironmentBarMark: mark("environment"),
   useDocumentDetails: () => details.current,
+  // No history offered here: the bar draws no History.
+  useDocumentViewHistory: () => null,
+  DocumentHistoryPanel: () => null,
 }));
 vi.mock("@nextlyhq/builder/shell", async importOriginal => ({
   ...(await importOriginal<typeof import("@nextlyhq/builder/shell")>()),

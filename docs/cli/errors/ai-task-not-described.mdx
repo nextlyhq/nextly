@@ -1,0 +1,24 @@
+---
+title: AI_TASK_NOT_DESCRIBED
+description: "The AI package was handed a run without its task's description (instructions, shapes and fields), which a Nextly older than the package doesn't give, so nothing was sent to a model."
+---
+
+## Cause
+
+The AI package was handed a run without its task's description (instructions, shapes and fields), which a Nextly older than the package doesn't give, so nothing was sent to a model.
+
+Each run of an AI task comes from Nextly with a description of the task: its instructions, the shapes of its input and its answer, and the fields it reads. `@nextlyhq/plugin-ai` builds the model's request from that description alone. A Nextly older than the package hands it none, so the run is refused before anything is read or sent.
+
+## Fix
+
+- Upgrade `nextly` and `@nextlyhq/plugin-ai` together, to the same version: they are released together.
+- Run the task again.
+
+## Example
+
+```text
+✗ The AI task "@acme/seo/meta-description" can't run: this version of Nextly doesn't describe its AI tasks to @nextlyhq/plugin-ai. Upgrade Nextly and @nextlyhq/plugin-ai together. Nothing was sent to a model.
+  Why:  Nextly describes each AI task to the AI package with every run, and the package builds the model's request from that description. A Nextly older than the package sends none, and a request can't be built without it.
+  Next: Upgrade Nextly and @nextlyhq/plugin-ai together to the same version, then run the task again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-task-not-described  (AI_TASK_NOT_DESCRIBED)
+```
