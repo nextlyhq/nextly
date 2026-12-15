@@ -55,6 +55,13 @@ exports[`each cause a documented code covers, as a command ends with it > MIGRAT
   Docs: https://nextlyhq.com/docs/cli/errors/nextly-migration-partially-applied  (NEXTLY_MIGRATION_PARTIALLY_APPLIED)"
 `;
 
+exports[`each cause a documented code covers, as a command ends with it > PLUGIN_ADMIN_PERMISSION_LIST_EMPTY 1`] = `
+"✗ Plugin "reviews" has a menu item ("Reviews") whose requiredPermission is an empty list, which nobody holds.
+  Why:  \`requiredPermission\` on a menu item or an admin page takes one permission or a list, any one of which is enough. An empty list would hide it from everyone, and anything that is not a permission slug can't be checked.
+  Next: Name at least one permission, each by its slug, or remove \`requiredPermission\` if every signed-in user may see it.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-resolution-error  (PLUGIN_RESOLUTION_ERROR)"
+`;
+
 exports[`each cause a documented code covers, as a command ends with it > PLUGIN_ADMIN_SLUG_COLLISION 1`] = `
 "✗ Plugins "@acme/reviews" and "acme-reviews" both resolve to the admin slug "acme-reviews", so they would share one admin address.
   Why:  A plugin's admin slug is made from its name, and these two names make the same one.

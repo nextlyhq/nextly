@@ -1,11 +1,12 @@
 /**
  * The one Fonts screen, every way in: Design → Type "Manage fonts…" and a
  * font picker's "Manage fonts…" open the site's Settings on Fonts with the
- * canvas kept, and the admin's Page Builder → Fonts opens the same Settings
- * on Fonts. A font added on either surface is in the other: the admin's page
- * lists it, and the builder's font picker offers it. A role that may only
- * read the site's design keeps the read-only screen over the Design panel in
- * the builder, is not offered the admin page, and is refused by the routes.
+ * canvas kept, and the admin's Page Builder → Settings, or a saved Fonts link,
+ * opens the same Settings on Fonts. A font added on either surface is in the
+ * other: the admin's page lists it, and the builder's font picker offers it. A
+ * role that may only read the site's design keeps the read-only screen over
+ * the Design panel in the builder, is not offered the admin page, and is
+ * refused by the routes.
  *
  * Fonts are added by upload here, which needs no catalogue and so runs on a
  * production server too; the catalogue's add is `builder-fonts.spec.ts`'s.
@@ -51,6 +52,8 @@ const PAGES = "/admin/api/collections/pages/entries";
 const ADD_FONT = "/admin/api/plugins/@nextlyhq/plugin-page-builder/site/fonts";
 /** The admin's Fonts page, under the admin's root. */
 const FONTS_PAGE = "/plugins/nextlyhq-plugin-page-builder/fonts";
+/** The admin's Settings page, which the Fonts address moves to. */
+const SETTINGS_PAGE = "/plugins/nextlyhq-plugin-page-builder/settings";
 const STAMP = `${Date.now().toString(36)}${Math.round(Math.random() * 1e4)}`;
 
 const HEADING = "screen-heading";
@@ -216,14 +219,20 @@ test("a font added on the admin's Fonts page is in the builder's picker, and one
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
 
-    // Page Builder → Fonts, from the admin's own panel: Settings, on Fonts.
+    // Page Builder → Settings, from the admin's own panel, then its Fonts tab.
     await gotoAdmin(page, "/plugins/nextlyhq-plugin-page-builder/overview");
     await page
       .getByTestId("sub-sidebar")
       .getByRole("group", { name: "Site" })
-      .getByRole("link", { name: "Fonts", exact: true })
+      .getByRole("link", { name: "Settings", exact: true })
       .click();
-    await expect(page).toHaveURL(new RegExp(`${FONTS_PAGE}$`));
+    await page.getByRole("tab", { name: "Fonts" }).click();
+    await expect(settingsFonts(page)).toBeVisible();
+
+    // A saved Fonts link lands there too, on Fonts, under Settings' own name.
+    await gotoAdmin(page, FONTS_PAGE);
+    await expect(page).toHaveURL(new RegExp(`${SETTINGS_PAGE}\\?tab=fonts$`));
+    await expect(page).toHaveTitle(/^Settings · /);
     await expect(
       page.getByRole("heading", { name: "Settings", level: 1 })
     ).toBeVisible();
@@ -311,7 +320,7 @@ test("a role that may not change the design sees the screen read-only, is not of
       0
     );
 
-    // In the admin: no Fonts item, and the page itself says no. The control:
+    // In the admin: no Settings item, and no way to it opens. The control:
     // the panel draws the items this role may open (Components, which it may
     // read; Missing fields is left out while nothing is missing).
     await gotoAdmin(view, "/plugins/nextlyhq-plugin-page-builder/overview");
@@ -322,14 +331,22 @@ test("a role that may not change the design sees the screen read-only, is not of
     ).toBeVisible();
     await expect(
       view.getByTestId("sub-sidebar").getByRole("link", {
-        name: "Fonts",
+        name: "Settings",
         exact: true,
       })
     ).toHaveCount(0);
-    await gotoAdmin(view, FONTS_PAGE);
-    await expect(
-      view.getByRole("heading", { name: "You don't have access to this page" })
-    ).toBeVisible();
+    for (const address of [
+      SETTINGS_PAGE,
+      `${SETTINGS_PAGE}?tab=fonts`,
+      FONTS_PAGE,
+    ]) {
+      await gotoAdmin(view, address);
+      await expect(
+        view.getByRole("heading", {
+          name: "You don't have access to this page",
+        })
+      ).toBeVisible();
+    }
     await expect(view.getByRole("region", { name: "Fonts" })).toHaveCount(0);
 
     // And the routes refuse a font change, whichever surface asks.

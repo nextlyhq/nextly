@@ -22,6 +22,7 @@ import { useEffect, type JSX } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { SiteSettingsRead } from "../../../library-contract";
+import { askedSettingsTab } from "../../settings/settings-address";
 
 const SET = {
   viewport: [{ id: "tablet", label: "Tablet", maxWidth: 1024 }],
@@ -135,17 +136,20 @@ const breakpoints = {
   refresh: vi.fn(),
 };
 
-function Tabs(): JSX.Element {
+/** The tabs as the Settings page draws them at an address with this query. */
+function Tabs({ search = "" }: { search?: string }): JSX.Element {
   const site = usePluginRoute<SiteSettingsRead>({
     plugin: "@nextlyhq/plugin-page-builder",
     path: "/site/settings",
   });
+  const asked = askedSettingsTab(search);
   return (
     <SiteSettingsTabs
       site={site}
       breakpoints={breakpoints}
       onShown={() => {}}
       guard={NO_GUARD}
+      {...(asked === undefined ? {} : { initialTab: asked })}
       onClose={() => {}}
     />
   );
@@ -208,7 +212,7 @@ describe("the Settings screen's tabs", () => {
     ).toBeTruthy();
   });
 
-  it("shows someone who may change only the design just Fonts, open on it", () => {
+  it("shows someone who may change only the design just Fonts, open on it", async () => {
     read = { ...READ, mayManageSite: false, breakpoints: null };
     render(<Tabs />);
     const tabs = within(screen.getByRole("tablist")).getAllByRole("tab");
@@ -217,7 +221,10 @@ describe("the Settings screen's tabs", () => {
       "ariaSelected",
       "true"
     );
-    expect(screen.getByRole("region", { name: "Site fonts" })).toBeTruthy();
+    // Waited for: Fonts is loaded when first opened.
+    expect(
+      await screen.findByRole("region", { name: "Site fonts" })
+    ).toBeTruthy();
     expect(screen.queryByText("General's choices")).toBeNull();
     expect(screen.queryByRole("region", { name: "Site code" })).toBeNull();
   });
@@ -232,6 +239,52 @@ describe("the Settings screen's tabs", () => {
       "Code",
     ]);
     expect(screen.queryByRole("region", { name: "Site fonts" })).toBeNull();
+  });
+
+  it("never shows a tab its address names to someone it isn't for, and opens on the first they see", async () => {
+    const shownAt = (search: string) => {
+      const { unmount } = render(<Tabs search={search} />);
+      const tabs = within(screen.getByRole("tablist")).getAllByRole("tab");
+      const answer = {
+        tabs: tabs.map(tab => tab.textContent),
+        open: tabs
+          .filter(tab => tab.getAttribute("aria-selected") === "true")
+          .map(tab => tab.textContent),
+        fonts: screen.queryByRole("region", { name: "Site fonts" }) !== null,
+        code: screen.queryByRole("region", { name: "Site code" }) !== null,
+      };
+      unmount();
+      return answer;
+    };
+    // The control: someone they are for lands on each.
+    // Waited for, as Code and Fonts are loaded when first opened; loaded, they
+    // would draw at once below if they were shown.
+    for (const [tab, name] of [
+      ["code", "Site code"],
+      ["fonts", "Site fonts"],
+    ]) {
+      render(<Tabs search={`?tab=${tab}`} />);
+      expect(await screen.findByRole("region", { name })).toBeTruthy();
+      cleanup();
+    }
+    expect(shownAt("?tab=code")).toMatchObject({ open: ["Code"], code: true });
+
+    read = { ...READ, mayManageSite: false, breakpoints: null };
+    expect(shownAt("?tab=code")).toEqual({
+      tabs: ["Fonts"],
+      open: ["Fonts"],
+      fonts: true,
+      code: false,
+    });
+
+    mayChangeDesign = false;
+    read = READ;
+    expect(shownAt("?tab=fonts")).toEqual({
+      tabs: ["General", "Screen sizes", "Code"],
+      open: ["General"],
+      fonts: false,
+      code: false,
+    });
   });
 
   it("tells someone who may change neither that the settings aren't theirs", () => {
