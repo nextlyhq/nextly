@@ -54,6 +54,7 @@ import * as React from "react";
 
 import { LIST_ITEM_WORDS, NO_ICON_WORDS } from "../../glossary/editor-words";
 import { radioGroupStep } from "../../shared/roving-radios";
+import type { AskedSetting } from "../../store/editor-asks";
 import { typedNumber, useLiveDraft } from "../../store/live-draft";
 import {
   fitsSideBySide,
@@ -64,6 +65,7 @@ import { commitOnEnter } from "../commit-on-enter";
 import { CssHint } from "../css-hint";
 import { FieldRow, type FieldRowType } from "../field-row";
 import { propLabel, type EditableProp } from "../inspector";
+import { SHORTCUT_IDS } from "../style-inspector/block-shortcuts-field";
 
 import { BlockStyleIconContext } from "./block-style-icon";
 import { CollectionControl, SortControl } from "./collection-loop-controls";
@@ -115,6 +117,18 @@ export {
 export { RichTextField } from "./rich-text-control";
 
 export { CONTENT_CONTROL_TYPES };
+
+/**
+ * Takes the author to one of the shown block's settings on another tab, as a
+ * page check's item does: the panel shows the tab, opens the setting's
+ * section and puts the cursor in it. Provided by the Content tab where the
+ * editor can; without it a control says where the setting is in words.
+ */
+export const AskSettingContext: React.Context<
+  ((setting: AskedSetting) => void) | undefined
+> = React.createContext<((setting: AskedSetting) => void) | undefined>(
+  undefined
+);
 
 /**
  * The words a block gives a prop to explain it (`hint`), shown under its
@@ -1079,6 +1093,7 @@ function IconControl({
             onCommit(prop.name, next ?? undefined);
           }}
         />
+        {prop.schema.display === ICON_SIZED_DISPLAY ? <IconSizeWay /> : null}
       </FieldRow>
       {!offersNoIcon(prop.name, styleIcon, none) ? null : (
         <NoIconSwitch
@@ -1089,6 +1104,37 @@ function IconControl({
         />
       )}
     </>
+  );
+}
+
+/**
+ * The `display` an icon prop declares when its block is sized in Style ›
+ * Size (the Icon block's own icon), so its field points there.
+ */
+const ICON_SIZED_DISPLAY = "sized";
+
+/**
+ * Under an Icon's field: its size is set in Style › Size, the one place the
+ * Icon is sized, so an author looking for it in Content is taken there.
+ */
+function IconSizeWay(): React.JSX.Element {
+  const ask = React.useContext(AskSettingContext);
+  return (
+    <p className="nx-inspector__note" data-content-control="icon-size-way">
+      {"Set its size in "}
+      {ask === undefined ? (
+        "Style › Size"
+      ) : (
+        <button
+          type="button"
+          className="nx-settings-note__link"
+          onClick={() => ask({ tab: "style", id: SHORTCUT_IDS.size })}
+        >
+          Style › Size
+        </button>
+      )}
+      .
+    </p>
   );
 }
 

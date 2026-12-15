@@ -264,12 +264,16 @@ describe("the features ticked at install", () => {
     });
 
     expect(adds()).toEqual([]);
-    expect(nextSteps()).toContain(
-      "Add the features you chose once the dependencies are installed:"
-    );
-    expect(nextSteps()).toContain(
-      "pnpm exec nextly plugins add @nextlyhq/plugin-seo"
-    );
+    // Named with the install before them and the steps after them, in order.
+    const steps = nextSteps();
+    const order = [
+      "Install the dependencies, then finish the project, in order:",
+      "pnpm install",
+      "pnpm exec nextly plugins add @nextlyhq/plugin-seo",
+      "pnpm exec nextly generate:types",
+    ].map(line => steps.indexOf(line));
+    expect(order.every(at => at >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 
   it("add no plugin to a plugin project", async () => {

@@ -36,6 +36,7 @@ import {
   DELETE_COMPONENT_REPLACEMENT_COMPONENT,
   ENTRY_DESIGN_SECTION_COMPONENT,
   FONTS_PAGE_COMPONENT,
+  SETTINGS_PAGE_COMPONENT,
   HOMEPAGE_BADGE_CELL_COMPONENT,
   LAYOUT_LIST_TOOLS_COMPONENT,
   LINKED_MARK_CELL_COMPONENT,
@@ -84,6 +85,7 @@ import type {
   LinkedMarkCell as LinkedMarkCellPart,
 } from "./reuse-mark-cell";
 import type { SavedSectionSizeField as SavedSectionSizeFieldPart } from "./saved-section-size-field";
+import type { PageBuilderSettingsPage as PageBuilderSettingsPagePart } from "./settings/SettingsPage";
 import type { ShownOnSection as ShownOnSectionPart } from "./shown-on/ShownOnSection";
 import type { TemplateAddressField as TemplateAddressFieldPart } from "./TemplateAddressField";
 import type { TemplateCollectionField as TemplateCollectionFieldPart } from "./TemplateCollectionField";
@@ -138,6 +140,14 @@ const ShownOnSection: typeof ShownOnSectionPart = lazyPart(() =>
 // editor's stylesheet.
 const FontsPage: typeof FontsPagePart = lazyPart(() =>
   withEditorStylesheet(import("./fonts/FontsPage")).then(m => m.FontsPage)
+);
+// The site's Settings draws the builder's own screen sizes and code parts,
+// so it comes with the editor's stylesheet, as Fonts does.
+const PageBuilderSettingsPage: typeof PageBuilderSettingsPagePart = lazyPart(
+  () =>
+    withEditorStylesheet(import("./settings/SettingsPage")).then(
+      m => m.PageBuilderSettingsPage
+    )
 );
 // With the editor's stylesheet, which sizes the Header & footer menu's
 // pictures: the dialog opens over a list, where the editor's isn't loaded.
@@ -270,6 +280,8 @@ const COMPONENTS = {
   [BINDINGS_TO_FIX_CARD_COMPONENT]: BindingsToFixCard,
   // The site's fonts, on a page of their own.
   [FONTS_PAGE_COMPONENT]: FontsPage,
+  // The site's Settings, the same tabs the builder's gear opens.
+  [SETTINGS_PAGE_COMPONENT]: PageBuilderSettingsPage,
   // Above the Components list: Import from file, and the row action's
   // Delete component dialog; for a host's component store, the same tools
   // drawn through the header slot.
@@ -350,6 +362,7 @@ export {
   LinkedMarkCell,
   NewPageCreateDialog,
   PageBuilderOverview,
+  PageBuilderSettingsPage,
   PageBuilderView,
   RemoveLayoutToolbarSlot,
   SavedSectionSizeField,

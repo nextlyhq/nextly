@@ -11,7 +11,7 @@ import { lazyAction } from "../lazy-action";
 
 /** What `nextly add` and `nextly plugins add` do, in their help. */
 const ADD_DESCRIPTION =
-  "Install a plugin, register it in nextly.config.ts, add it to the build and apply its schema";
+  "Check that a plugin fits, show the plan, then install it, register it in nextly.config.ts, add it to the build and apply its schema";
 
 /** Collects a repeated option into a list, in the order given. */
 const collect = (value: string, previous: string[]): string[] => [
@@ -30,6 +30,18 @@ export function defineAddCommand(command: Command): Command {
         collect,
         []
       )
+      .option("--plan", "Show the plan; change nothing", false)
+      .option(
+        "--json",
+        "Give the plan as one JSON document (with --plan or --dry-run)",
+        false
+      )
+      // Declared so a run aimed at a site is refused in the command's own
+      // words: plugins are added in code, then committed and deployed.
+      .option(
+        "--site <name>",
+        "Refused: plugins are added on your machine, then deployed"
+      )
       .option("-D, --dev", "Install as a dev dependency", false)
       .option(
         "--skip-install",
@@ -37,10 +49,11 @@ export function defineAddCommand(command: Command): Command {
         false
       )
       .action(lazyAction(async () => (await import("./add")).addAction)),
-    // A run installs the package first, unless it is told to skip that.
+    // A run reads the registry and installs a package before it connects,
+    // unless it is told to skip that; a plan or a dry run connects to nothing.
     startLine("Reading the plugin to add...", {
       untimed:
-        "installs a package before it connects, unless told to skip it, and a dry run does neither",
+        "reads the package registry and installs a package before it connects, unless told to skip it, and a plan or a dry run does neither",
     })
   );
 }

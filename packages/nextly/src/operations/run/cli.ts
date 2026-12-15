@@ -53,7 +53,9 @@ import {
   reachSite,
   realSiteDoorDeps,
   runOnSite,
+  savedEnvironmentNotice,
   siteRefusalExitCode,
+  type SiteReport,
 } from "../../cli/door-client/site-run";
 import { runTargetOf } from "../../cli/door-client/target";
 import { DRY_RUN_DONE } from "../../cli/dry-run";
@@ -61,6 +63,7 @@ import {
   announceStart,
   readFurtherEnvironment,
   runDatabaseTarget,
+  runLineInColor,
 } from "../../cli/environment";
 import { connectionFailure } from "../../cli/errors/areas/database";
 import {
@@ -79,6 +82,7 @@ import {
   throwGateRefusals,
 } from "../../cli/local-owner/setup-only";
 import { projectOutsideRun } from "../../cli/project-folder";
+import { targetLine } from "../../cli/render/environment-mark";
 import { commandInput } from "../../cli/render/input-flags";
 import type {
   DocumentActor,
@@ -106,6 +110,10 @@ import { loadConfig } from "../../cli/utils/config-loader";
 import { container } from "../../di/container";
 import { getService } from "../../di/service-access";
 import { RunsRepository } from "../../domains/data/runs/runs-repository";
+import {
+  readThisDatabaseEnvironment,
+  type ThisDatabaseEnvironment,
+} from "../../domains/environments/this-database";
 import type { JobRegistry } from "../../domains/jobs/job-registry";
 import { getEventBus } from "../../events/event-bus";
 import { JOBS_OPERATION_IDS } from "../core/jobs";
@@ -337,12 +345,16 @@ function followedEnding(
   }
 }
 
-/** The run path's outcome as the command line writes it, ended as its followed run did where it waited. */
+/**
+ * The run path's outcome as the command line writes it, ended as its followed run did where it
+ * waited, with what the run knows of the site's environment.
+ */
 function renderedOutcome(
   asked: Asked,
   target: DocumentTarget,
   actor: DocumentActor,
-  operation: Pick<OperationDefinition, "id">
+  operation: Pick<OperationDefinition, "id">,
+  site?: ThisDatabaseEnvironment
 ): RunOutcome<unknown> {
   const { outcome, followed } = asked;
   const job = followed?.job ?? outcome.job;
@@ -358,6 +370,9 @@ function renderedOutcome(
     ...ending,
     target,
     actor,
+    ...(site === undefined
+      ? {}
+      : { environment: site.environment, held: site.held }),
     ...(outcome.plan === undefined
       ? {}
       : { plan: documentPlanOf(outcome.plan) }),
@@ -523,6 +538,13 @@ async function siteOutcome(
   // Set once the person stopped waiting for a run (Ctrl+C), whose step may still be under way.
   let detached = false;
   try {
+    // Once connected, the environment the database is stamped with, on the run's line too.
+    const here = await readThisDatabaseEnvironment(
+      adapter,
+      createContext(globals).logger
+    );
+    const line = databaseEnvironmentLine(here, runLineInColor());
+    if (line !== undefined) announceStart(line);
     const gate = runGateAnswer();
     const caller = localCaller(adapter, gate, loaded.config);
     const actor: DocumentActor = {
@@ -577,7 +599,7 @@ async function siteOutcome(
     );
     detached = asked.followed?.kind === "detached";
     if (asked.outcome.plan !== undefined) keepPlan(asked.outcome.plan);
-    return renderedOutcome(asked, runTarget(door), actor, operation);
+    return renderedOutcome(asked, runTarget(door), actor, operation, here);
   } finally {
     const closed = adapter.disconnect().catch(() => {});
     // A run left to the jobs runner on Ctrl+C may still be mid-step, its write holding a
@@ -586,6 +608,24 @@ async function siteOutcome(
     // back, and the run's saved step is where a runner, or `nextly jobs resume`, takes it up.
     if (!detached) await closed;
   }
+}
+
+/**
+ * The line naming the environment of the database a run on this machine connected to, after the
+ * line naming the database itself: `● STAGING · this database's environment stamp`, `HELD` after
+ * the environment where a site started from this run's settings would be held. Nothing where
+ * neither is known: the run names no environment it can't read.
+ */
+function databaseEnvironmentLine(
+  here: ThisDatabaseEnvironment,
+  color: boolean
+): string | undefined {
+  if (here.environment === null && here.held !== true) return undefined;
+  const rest =
+    here.environment === null
+      ? "· this database carries no environment stamp"
+      : "· this database's environment stamp";
+  return targetLine(rest, here, { color, unknown: "" });
 }
 
 /**
@@ -686,6 +726,11 @@ async function savedSiteOutcome(
     site: { name, role: "live" },
   };
   let actor: DocumentActor = { person: null };
+  // What the site says of itself, once it has said it: the run's own document carries it.
+  let report: Pick<SiteReport, "environment" | "held"> = {
+    environment: null,
+    held: null,
+  };
   try {
     const input = commandInput(command);
     const deps = realSiteDoorDeps(projectFolder);
@@ -694,8 +739,11 @@ async function savedSiteOutcome(
       person: site.caller.person,
       ...(site.caller.agent === null ? {} : { agent: site.caller.agent }),
     };
+    report = site.report;
     // Before anything is sent for the run, on standard error, so `--json` stays one document.
-    announceStart(liveLine(site));
+    announceStart(liveLine(site, runLineInColor()));
+    // The site's own environment wins over the one the project saved it with: both are named.
+    for (const line of savedEnvironmentNotice(site)) announceStart(line);
     const answer = await runOnSite(
       site,
       {
@@ -712,6 +760,8 @@ async function savedSiteOutcome(
       errors: [],
       target,
       actor,
+      environment: report.environment,
+      held: report.held,
       ...(answer.plan === undefined
         ? {}
         : { plan: documentPlanOf(answer.plan) }),
@@ -730,6 +780,8 @@ async function savedSiteOutcome(
       errors: [error],
       target,
       actor,
+      environment: report.environment,
+      held: report.held,
     };
   }
 }

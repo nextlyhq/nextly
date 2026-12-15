@@ -17,6 +17,7 @@
  * @module direct-api/namespaces/ai
  */
 import type { AuthenticatedScope } from "../../auth/authenticated-scope";
+import type { AuthContext } from "../../auth/middleware";
 import type {
   AIAgent,
   AIRunTarget,
@@ -36,7 +37,35 @@ import { aiService } from "../../domains/ai/ai-wiring";
 import type { DirectAPIConfig, UserContext } from "../types/shared";
 
 import type { NextlyContext } from "./context";
-import { checkedCaller } from "./helpers";
+import { checkedCaller, mergeConfig, suppliedByCall } from "./helpers";
+
+/**
+ * The fields of a Direct API person that are its identity and roles, which
+ * travel in an AI caller's own fields: everything else it carries is a claim,
+ * as a REST caller's token claims are everything beside its identity.
+ */
+const IDENTITY_FIELDS = new Set(["id", "email", "name", "role", "roles"]);
+
+/**
+ * `caller` with the email, the name and the claims of the person a Direct API
+ * call names, so an AI run's reads are judged as that call's own reads are:
+ * a Direct API read hands its hooks and rules the person as the call named
+ * them, claims and all. The caller decided by `checkedCaller` is otherwise
+ * left as it is.
+ */
+function withPersonOf(caller: AuthContext, person: UserContext | undefined) {
+  if (person === undefined) return caller;
+  const claims = Object.fromEntries(
+    Object.entries(person).filter(([field]) => !IDENTITY_FIELDS.has(field))
+  );
+  const { email, name } = person;
+  return {
+    ...caller,
+    ...(typeof email === "string" ? { userEmail: email } : {}),
+    ...(typeof name === "string" ? { userName: name } : {}),
+    ...(Object.keys(claims).length > 0 ? { claims } : {}),
+  };
+}
 
 /** @experimental Who an AI call acts as. */
 export interface AICallerArgs {
@@ -109,7 +138,12 @@ export function createAINamespace(ctx: NextlyContext): AINamespace {
     };
     if ("user" in args) access.user = args.user;
     if ("actor" in args) access.actor = args.actor;
-    return checkedCaller(ctx.defaultConfig, access);
+    const caller = checkedCaller(ctx.defaultConfig, access);
+    if (caller === null) return null;
+    // The person the call is checked as, merged from the instance's and the
+    // call's as `checkedCaller` merges them.
+    const { user } = mergeConfig(ctx.defaultConfig, suppliedByCall(access));
+    return withPersonOf(caller, user);
   }
 
   return {

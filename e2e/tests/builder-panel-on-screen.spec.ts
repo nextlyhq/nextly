@@ -217,6 +217,12 @@ test("at the panel's narrowest, ten long spacing values stay in the window, the 
     // None, the Section's three steps, the ten, any built in, and Custom….
     expect(await list.getByRole("option").count()).toBeGreaterThanOrEqual(15);
     await expect(list.getByRole("option").last()).toContainText("Custom…");
+    // Custom… is in view at the list's foot while the steps scroll above
+    // it, not under a scroll arrow at the end of a list to be scrolled.
+    await expect(list.getByRole("option").last()).toBeInViewport({
+      ratio: 1,
+    });
+    await list.getByRole("option").last().click({ trial: true });
     // Nothing runs past the window sideways.
     const sideways = await list.evaluate(
       element => element.scrollWidth > element.clientWidth + 1

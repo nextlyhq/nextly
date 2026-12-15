@@ -67,6 +67,10 @@ export const OVERVIEW_PAGE_COMPONENT =
 export const FONTS_PAGE_COMPONENT =
   "@nextlyhq/plugin-page-builder/admin#FontsPage";
 
+/** The Settings page: the site's homepage, header, footer, sizes and code. */
+export const SETTINGS_PAGE_COMPONENT =
+  "@nextlyhq/plugin-page-builder/admin#PageBuilderSettingsPage";
+
 /** The "Bindings to fix" dashboard card. */
 export const BINDINGS_TO_FIX_CARD_COMPONENT =
   "@nextlyhq/plugin-page-builder/admin#BindingsToFixCard";

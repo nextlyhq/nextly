@@ -12,6 +12,11 @@
  *   target line on standard error, `● LIVE <host> · as <person>` (or `· <agent>, for <person>`),
  *   so `--json` stays one document. Every call names the protocol version, and no token is ever
  *   printed.
+ * - The target line names the environment the site says it is in (`● STAGING <host> · …`), with
+ *   `HELD` after it while the site is held, and the JSON document carries both. A site that says
+ *   neither (an older Nextly) still runs, its line `● LIVE …` and both null in the document. A
+ *   site that says something other than the environment the project saved it with is named by its
+ *   own, with both printed and how to update the saved entry.
  * - AI access Off on the site ends the run with "AI access is off on <site>: …", even with a live
  *   `DATABASE_URL` set, which is never named or reached instead.
  * - `NEXTLY_SITE` set only in `.env` is never read: `site-flag-env-file.test.ts` runs the real
@@ -132,16 +137,34 @@ async function signIn(expired = false): Promise<void> {
   await store.replace(kept);
 }
 
-/** The door's answer naming who the token acts for. */
-function answersCaller(name: string, agent: string | null = null): void {
+/**
+ * The door's answer naming who the token acts for, and, where `about` is given, what the site
+ * says of itself; without it, the answer an older site gives.
+ */
+function answersCaller(
+  name: string,
+  agent: string | null = null,
+  about?: Record<string, unknown>
+): void {
   site.routes.set("GET /command/caller", () => ({
     status: 200,
     body: {
       person: { id: "u1", name },
       credential: agent === null ? "cli-sign-in" : "agent-pass",
       agent,
+      ...about,
     },
   }));
+}
+
+/** The project's saved-sites file, saving the fixture site as `live` with `entry`'s other keys. */
+function savesLive(entry: Record<string, unknown> = {}): void {
+  writeFileSync(
+    join(project, "nextly.sites.json"),
+    JSON.stringify({
+      sites: { live: { url: site.url, issuer: site.url, ...entry } },
+    })
+  );
 }
 
 /**
@@ -226,10 +249,7 @@ beforeEach(async () => {
   }
   site = await startFixtureSite();
   site.answer = { kind: "document", document: documentOffering(true) };
-  writeFileSync(
-    join(project, "nextly.sites.json"),
-    JSON.stringify({ sites: { live: { url: site.url, issuer: site.url } } })
-  );
+  savesLive();
   startedIn = process.cwd();
   process.chdir(project);
 });
@@ -273,6 +293,9 @@ describe("a command run on a saved site", () => {
       ok: true,
       target: { door: "site", site: { name: "live", role: "live" } },
       actor: { person: "Sara Malik" },
+      // This site says neither, as an older Nextly does: neither is made up.
+      environment: null,
+      held: null,
       result: { items: [{ id: "p1" }] },
     });
     expect(sent()).toEqual([
@@ -506,6 +529,114 @@ describe("a command run on a saved site", () => {
   });
 });
 
+describe("the environment a saved site says it is in", () => {
+  it("names it on the target line and in the document", async () => {
+    await signIn();
+    answersCaller("Sara Malik", null, {
+      environment: "staging",
+      held: false,
+      schemaVersion: "20261201_120000_add_menus",
+    });
+    runsPostsList();
+    stderrWhenSent = undefined;
+    const run = await nextly("posts", "list", "--site", "live", "--json");
+    expect(run.code).toBe(0);
+    const line = `● STAGING ${new URL(site.url).host} · as Sara Malik`;
+    expect(run.stderr.split("\n")).toContain(line);
+    expect(stderrAtSending()?.split("\n")).toContain(line);
+    expect(run.stderr).not.toContain("HELD");
+    expect(documentOf(run.stdout)).toMatchObject({
+      ok: true,
+      environment: "staging",
+      held: false,
+    });
+  });
+
+  it("shows HELD after the environment, on the line and in the document, while the site is held", async () => {
+    await signIn();
+    answersCaller("Sara Malik", "an agent", {
+      environment: "production",
+      held: true,
+      schemaVersion: null,
+    });
+    runsPostsList();
+    const json = await nextly("posts", "list", "--site", "live", "--json");
+    expect(json.code).toBe(0);
+    const line = `● PRODUCTION HELD ${new URL(site.url).host} · an agent, for Sara Malik`;
+    expect(json.stderr.split("\n")).toContain(line);
+    expect(documentOf(json.stdout)).toMatchObject({
+      environment: "production",
+      held: true,
+    });
+    // As text, the same words: the run is not a terminal, so there is no colour to carry them.
+    const text = await nextly("posts", "list", "--site", "live");
+    expect(text.code).toBe(0);
+    expect(text.stderr.split("\n")).toContain(line);
+    expect(text.stderr).not.toMatch(/\u001b/);
+  });
+
+  it("takes an environment this command line does not know as not said, and still runs", async () => {
+    await signIn();
+    answersCaller("Sara Malik", null, { environment: "preview", held: false });
+    runsPostsList();
+    const run = await nextly("posts", "list", "--site", "live", "--json");
+    expect(run.code).toBe(0);
+    expect(run.stderr.split("\n")).toContain(
+      `● LIVE ${new URL(site.url).host} · as Sara Malik`
+    );
+    expect(documentOf(run.stdout)).toMatchObject({
+      environment: null,
+      held: false,
+    });
+  });
+
+  it("is the site's own where the project saved another, with both printed and how to update the saved entry", async () => {
+    savesLive({ env: "staging" });
+    await signIn();
+    answersCaller("Sara Malik", null, {
+      environment: "production",
+      held: false,
+    });
+    runsPostsList();
+    const run = await nextly("posts", "list", "--site", "live", "--json");
+    expect(run.code).toBe(0);
+    const lines = run.stderr.split("\n");
+    expect(lines).toContain(
+      `● PRODUCTION ${new URL(site.url).host} · as Sara Malik`
+    );
+    expect(lines).toContain(
+      `  The site says it is production; nextly.sites.json saves "live" as staging. The site's own environment is the one used.`
+    );
+    expect(lines).toContain(
+      `  To save what the site says: nextly sites remove live && nextly sites add live ${site.url} --env production`
+    );
+    expect(documentOf(run.stdout)).toMatchObject({ environment: "production" });
+  });
+
+  it("never stands the saved environment in for the site's own", async () => {
+    savesLive({ env: "staging" });
+    await signIn();
+    answersCaller("Sara Malik");
+    runsPostsList();
+    const run = await nextly("posts", "list", "--site", "live", "--json");
+    expect(run.code).toBe(0);
+    expect(run.stderr).not.toContain("STAGING");
+    expect(run.stderr).not.toContain("The site says");
+    expect(documentOf(run.stdout)).toMatchObject({ environment: null });
+  });
+
+  it("says nothing more where the site agrees with what the project saved", async () => {
+    savesLive({ env: "staging" });
+    await signIn();
+    answersCaller("Sara Malik", null, { environment: "staging", held: false });
+    runsPostsList();
+    const run = await nextly("posts", "list", "--site", "live");
+    expect(run.code).toBe(0);
+    expect(run.stderr).toContain("● STAGING");
+    expect(run.stderr).not.toContain("The site says");
+  });
+});
+
 describe("a run on a saved site by an agent", () => {
   /** The pass the site makes, and how many it has made. */
   const PASS = "ncc_pass.agent-pass-token-5f1c";
@@ -717,6 +848,16 @@ describe("a site's own not-found", () => {
 });
 
 describe("nextly whoami --site", () => {
+  it("names the site's environment before its host, HELD while it is held", async () => {
+    await signIn();
+    answersCaller("Sara Malik", null, { environment: "staging", held: true });
+    const run = await runProgram(["whoami", "--site", "live"]);
+    expect(run.code).toBe(0);
+    expect(run.stdout).toBe(
+      `STAGING HELD ${new URL(site.url).host} · as Sara Malik\n`
+    );
+  });
+
   it("names the person signed in to the saved site", async () => {
     await signIn();
     answersCaller("Sara Malik");
