@@ -108,7 +108,7 @@ const OWN: Record<string, string[]> = {
             ? ["2 an applied migration file was edited since it ran"]
             : name === "migrate:status"
               ? [
-                  "with --check: 2 the database and the migrations folder are out of step, 1 it could not tell (a migration in progress, a lock it cannot read)",
+                  "with --check: 2 the database and the migrations folder are out of step, 1 it could not tell (a migration in progress, a lock it cannot read, settings that name two databases)",
                 ]
               : []),
         "2 refused on a database on this machine with an administrator: the person chosen can no longer act",

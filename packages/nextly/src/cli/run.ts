@@ -12,7 +12,7 @@
 import { CommanderError, type Command } from "commander";
 
 import { loadProgramEnvironment } from "./environment";
-import { runRefusal } from "./errors/run-refusal";
+import { refusalStatus, runRefusal } from "./errors/run-refusal";
 import { createProgram } from "./program";
 import { isBareRun } from "./render/overview";
 import { CommandRunUsage } from "./usage-data/run";
@@ -79,8 +79,8 @@ export async function runCli(
     reportCliError(error, { verbose: globals.verbose === true });
 
     // A refusal of the run itself (database settings that name two databases, refused as the
-    // first line names the database) ends it with 2, as it does from inside a command.
-    const exitCode = runRefusal() === undefined ? 1 : 2;
+    // first line names the database) ends it with its own status, as it does from inside a command.
+    const exitCode = runRefusal() === undefined ? 1 : refusalStatus();
     await usage.end(exitCode, error);
     process.exit(exitCode);
   }

@@ -4,8 +4,10 @@
  * lock and writes part of its record while the check reads is either seen holding the lock or not
  * seen at all, never half-seen.
  *
- * Each dialect's own read-only snapshot, which blocks no writer (as `pg_dump` and
- * `mysqldump --single-transaction` read):
+ * Each dialect's own read-only snapshot, as `pg_dump` and `mysqldump --single-transaction` read. No
+ * writer of rows waits for it. On PostgreSQL and MySQL it holds the light lock any read takes on
+ * each table it has read, so a statement that changes one of those tables' own definition waits
+ * until the snapshot ends:
  *
  * - PostgreSQL: `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY`, the adapter's transaction with
  *   those options. Every statement in it sees the database as of its first.

@@ -17,7 +17,7 @@ import type { Logger } from "../utils/logger";
 import type { CliError } from "./cli-error";
 import { toCliError } from "./from-thrown";
 import { formatCliError } from "./render";
-import { runRefusal } from "./run-refusal";
+import { refusalStatus, runRefusal } from "./run-refusal";
 
 /**
  * Whether the error, which goes to standard error, is coloured. picocolors judges standard output,
@@ -103,17 +103,20 @@ export function exitWithError(
 /**
  * What a run that failed with `error` ends with: the refusal of a consent to delete data where
  * the run met one (`runConsentRefusal`), or the run's own refusal (`runRefusal`, database settings
- * that name two databases), exit 2, whatever wrapped it on the way out (a pipeline that reports a
- * failure as a result, a command that words it as its own); `error` otherwise.
+ * that name two databases), whatever wrapped it on the way out (a pipeline that reports a failure
+ * as a result, a command that words it as its own); `error` otherwise. A refused consent ends with
+ * 2, the run's refusal with `refusalStatus`.
  */
 function endingOf(
   error: unknown,
   status: 1 | 2 | 3
 ): { error: unknown; status: 1 | 2 | 3 } {
-  const refused = runConsentRefusal() ?? runRefusal();
+  const consent = runConsentRefusal();
+  if (consent !== undefined) return { error: consent, status: 2 };
+  const refused = runRefusal();
   return refused === undefined
     ? { error, status }
-    : { error: refused, status: 2 };
+    : { error: refused, status: refusalStatus() };
 }
 
 /**
@@ -133,8 +136,8 @@ export function failWithError(
 
 /**
  * Ends a `--json` command that failed with `error`: prints its one document, which carries the
- * error, and exits 1, or 2 where the run met its own refusal (`runRefusal`), as every other
- * ending does. The
+ * error, and exits 1, or with `refusalStatus` where the run met its own refusal (`runRefusal`), as
+ * every other ending does. The
  * shape is not printed as well, so a caller reading standard output and error together still gets
  * exactly one JSON document.
  */
@@ -147,5 +150,5 @@ export function exitWithJsonError(document: unknown, error?: unknown): never {
   // Before the write, so the document arrives whole even on a pipe.
   finishWritesBeforeExit(process.stdout);
   console.log(JSON.stringify(document, null, 2));
-  return process.exit(refused === undefined ? 1 : 2);
+  return process.exit(refused === undefined ? 1 : refusalStatus());
 }

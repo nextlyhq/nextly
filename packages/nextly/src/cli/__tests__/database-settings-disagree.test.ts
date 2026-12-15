@@ -98,6 +98,43 @@ describe("settings whose DB_DIALECT and DATABASE_URL name different databases", 
     NEXTLY_RUN_TIMEOUT
   );
 
+  // A deploy reads `migrate:status --check` by its exit code: 2 says the database is out of step,
+  // and settings that name two databases leave it nothing to compare, so it could not tell.
+  it.each([
+    [["migrate:status", "--check"]],
+    [["migrate:status", "--check", "--json"]],
+  ])(
+    "%j could not tell: exit 1, with the same refusal, creating no file",
+    async args => {
+      const before = folderSnapshot(project);
+      const run = await nextly(args, {
+        DB_DIALECT: "sqlite",
+        DATABASE_URL: SERVER_URL,
+      });
+      const output = `${run.stdout}\n${run.stderr}`;
+      expect(run.status, output).toBe(1);
+      expect(output).toContain(
+        "`DB_DIALECT` is `sqlite`, and `DATABASE_URL` is a PostgreSQL address."
+      );
+      expect(output).not.toContain("u:p@");
+      expect(folderSnapshot(project)).toEqual(before);
+    },
+    NEXTLY_RUN_TIMEOUT
+  );
+
+  it(
+    "migrate:check reads no database: such settings never end it with a finding's 2",
+    async () => {
+      const run = await nextly(["migrate:check"], {
+        DB_DIALECT: "sqlite",
+        DATABASE_URL: SERVER_URL,
+      });
+      const output = `${run.stdout}\n${run.stderr}`;
+      expect(run.status, output).not.toBe(2);
+    },
+    NEXTLY_RUN_TIMEOUT
+  );
+
   it(
     "refuses a SQLite file under a server's dialect with 2, naming both settings",
     async () => {

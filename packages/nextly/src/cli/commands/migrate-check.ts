@@ -148,6 +148,7 @@ import {
   settingsChangeWithoutMigration,
   snapshotWithoutMigration,
 } from "../errors/areas/migrations";
+import type { CliErrorCode } from "../errors/registry";
 import type { SupportedDialect } from "../utils/adapter";
 import { loadDeclaredConfigOrExit } from "../utils/command-prerequisites";
 import type { LoadConfigResult } from "../utils/config-loader";
@@ -390,15 +391,47 @@ async function folderEntries(
 }
 
 /**
- * A refusal a check met, as a finding, or the check ended as could-not-run where the error is not
- * one any CLI code names: an unexpected failure says nothing about the project, so it is never
- * reported as the project being out of step.
+ * The codes of an error thrown while the check reads the project that are findings: each names a
+ * mistake in the configuration, the Builder's definitions or the migration history, which a change
+ * to the project's files puts right. A code not listed here ends the check as could-not-run, so an
+ * error of another kind, or a code added later, is never read as the project being out of step.
+ */
+const FINDING_CODES: ReadonlySet<CliErrorCode> = new Set<CliErrorCode>([
+  // The configuration and the plugins it names.
+  "CONFIG_INVALID",
+  "INPUT_REFUSED",
+  "WORKFLOW_CANNOT_ATTACH",
+  "PLUGIN_RESOLUTION_ERROR",
+  "NEXTLY_SCHEMA_SLUG_COLLISION",
+  "NEXTLY_SCHEMA_EXTEND_TARGET_UNKNOWN",
+  "NEXTLY_SCHEMA_EXTEND_FIELD_DUPLICATE",
+  "NEXTLY_SCHEMA_RELATION_TARGET_MISSING",
+  "NEXTLY_SCHEMA_RENAME_UNKNOWN_TARGET",
+  "NEXTLY_SCHEMA_CROSS_PLUGIN_RELATION",
+  // The Schema Builder's definitions.
+  "UI_SCHEMA_NOT_JSON",
+  "UI_SCHEMA_INVALID",
+  "BUILDER_SLUG_COLLISION",
+  "BUILDER_RELATION_TARGET_UNKNOWN",
+  "BUILDER_DEFINITION_MISSING",
+  // The migrations and their snapshots.
+  "INVALID_SNAPSHOT",
+  "MIGRATION_HISTORY_FORKED",
+  "MIGRATION_PLACE_STATED_TWICE",
+  "TRANSLATIONS_UNRECORDED",
+  "FIELD_GROUP_NAMES_DIFFER_FROM_HISTORY",
+  "FIELD_GROUP_HISTORY_NAMES_UNRECORDED",
+]);
+
+/**
+ * An error a check met, as a finding where its code is one (`FINDING_CODES`), or the check ended
+ * as could-not-run.
  */
 function findingOrExit(
   error: unknown,
   logger: CommandContext["logger"]
 ): CheckFinding {
-  if (toCliError(error).code === "UNEXPECTED_ERROR") {
+  if (!FINDING_CODES.has(toCliError(error).code)) {
     return exitWithError(logger, error);
   }
   return { error };

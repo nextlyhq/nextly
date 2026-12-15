@@ -304,6 +304,33 @@ describe.each(LOCK_DIALECTS)("migrate:status --check on %s", dialect => {
     expect(checked.said).toContain("not applied here");
   });
 
+  it("a database with none of Nextly's tables, as before a first deploy: exit 2, naming the migration, and no table made", async () => {
+    const empty = await lockWorld(dialect, { fresh: true });
+    const emptyAdapter = await empty.connect();
+    try {
+      // A SQLite file holds nothing until something is written to it; this makes the file.
+      await emptyAdapter.executeQuery(`CREATE TABLE ${P}_app (id INTEGER)`);
+      vi.stubEnv(
+        "DATABASE_URL",
+        dialect === "sqlite" ? `file:${empty.url}` : empty.url
+      );
+      _resetEnvCache();
+      writeMigration("20261127_000001_first.sql", `${P}_first`);
+
+      const checked = await check();
+      const listed = await check("listing");
+
+      expect(checked.code, checked.said).toBe(2);
+      expect(checked.said).toContain("20261127_000001_first");
+      expect(checked.said).toContain("not applied here");
+      expect(listed.code, listed.said).toBe(0);
+      expect(await emptyAdapter.listTables()).toEqual([`${P}_app`]);
+    } finally {
+      await emptyAdapter.disconnect();
+      await empty.dispose();
+    }
+  });
+
   // A lock table is made by the first run that takes its lock, so one may not exist yet. Its failed
   // read must leave the ledger readable: PostgreSQL refuses every statement after a failed one in
   // the same transaction (25P02), unless the failed one is undone on its own.

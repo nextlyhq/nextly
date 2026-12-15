@@ -22,6 +22,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { defineCollection, defineConfig, text } from "../../../config";
+import { NextlyError } from "../../../errors/nextly-error";
 import { _resetEnvCache } from "../../../shared/lib/env";
 
 import { modeBitsDenyReads } from "../../../__tests__/helpers/unreadable-files";
@@ -53,6 +54,28 @@ vi.mock("../../utils/config-loader", async importOriginal => {
   };
 });
 
+/** What the plan of the pending changes ends with, where a test sets it; the real plan otherwise. */
+const planned = vi.hoisted(() => ({ failure: undefined as unknown }));
+
+vi.mock(
+  "../../../domains/schema/migrate/unwritten-changes",
+  async importOriginal => {
+    const actual =
+      await importOriginal<
+        typeof import("../../../domains/schema/migrate/unwritten-changes")
+      >();
+    return {
+      ...actual,
+      unwrittenChangesOf: (
+        ...args: Parameters<typeof actual.unwrittenChangesOf>
+      ) =>
+        planned.failure === undefined
+          ? actual.unwrittenChangesOf(...args)
+          : Promise.reject(planned.failure as Error),
+    };
+  }
+);
+
 let dir: string;
 const { create, check } = pendingProject(loaded, () => dir);
 
@@ -66,6 +89,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  planned.failure = undefined;
   vi.unstubAllEnvs();
   _resetEnvCache();
   // A folder made unreadable by a test is made readable again before it is removed.
@@ -187,6 +211,33 @@ describe("every check runs", () => {
 });
 
 describe("could not run", () => {
+  // An error with a code of its own is a finding only where the code is one of the project's
+  // mistakes: any other says the check could not do its work, whatever its code.
+  it("a failure with a code that is no finding's: exit 1, named as itself", async () => {
+    expect((await create(project("title"))).code).toBeUndefined();
+    planned.failure = new NextlyError({
+      code: "NEXTLY_MIGRATE_LOCK_BUSY",
+      publicMessage: "Another run holds the schema lock.",
+    });
+
+    const ran = await check(project("title"));
+    const said = ran.said.join("\n");
+
+    expect(ran.code).toBe(1);
+    expect(said).toContain("(NEXTLY_MIGRATE_LOCK_BUSY)");
+    expect(said).not.toContain("migrate:check OK");
+  });
+
+  it("a declaration the plan refuses is a finding: exit 2", async () => {
+    expect((await create(project("title"))).code).toBeUndefined();
+    planned.failure = NextlyError.invalidInput({
+      message: "A field is declared twice.",
+      logContext: { reason: "a declaration the plan refuses" },
+    });
+
+    expect((await check(project("title"))).code).toBe(2);
+  });
+
   it("no configuration file: exit 1", async () => {
     loaded.config = undefined;
 

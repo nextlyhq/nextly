@@ -100,6 +100,7 @@ import {
   migrationLockUnreadable,
 } from "../errors/areas/migrations";
 import { pluginNotListedForCheck } from "../errors/areas/plugins";
+import { setRefusalStatus } from "../errors/run-refusal";
 import {
   cameAfterConnecting,
   openDryRunAdapter,
@@ -413,6 +414,9 @@ export async function runMigrateStatus(
   context: CommandContext
 ): Promise<void> {
   const { logger } = context;
+  // With --check, 2 is the verdict "out of step"; settings that name two databases leave nothing
+  // to judge, so their refusal ends 1, could not tell.
+  setRefusalStatus(options.check === true ? 1 : 2);
 
   if (!options.json) {
     logger.header("Migrate Status");
