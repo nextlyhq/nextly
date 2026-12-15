@@ -224,6 +224,8 @@ function EditorSiteSettings({
       site={site}
       breakpoints={breakpoints}
       initialTab={initialTab}
+      // The editor's own preferences, beside the site's settings.
+      preferences={dialog.editorPreferences}
     />
   );
 }
@@ -253,7 +255,8 @@ export function openBuilderSets(
  *
  * One function while what Settings shows is the same. Nothing in it shows the
  * selected block, and the shell draws it again only for a new function (or as
- * it opens or closes), so a selection draws none of it. It is built from the
+ * it opens or closes, or its editor preferences change), so a selection draws
+ * none of it. It is built from the
  * values it shows, the page's document among them (the share preview is
  * prepared from it while Settings is open), so an edit, an undo or a rename
  * hands the shell a new one; its handlers are read when pressed.

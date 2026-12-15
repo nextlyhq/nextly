@@ -56,6 +56,7 @@ import type { SiteSettingsRead } from "../../../library-contract";
 import { lazyPart } from "../../lazy-part";
 import { GeneralTab } from "../../settings/general-tab";
 import {
+  EDITOR_PREFERENCES_TITLE,
   FOR_DEVELOPERS,
   SETTINGS_INTRO,
   SETTINGS_NOT_YOURS,
@@ -114,6 +115,24 @@ export function keepEnterFromThePage(event: KeyboardEvent<HTMLElement>): void {
   if (event.target instanceof HTMLInputElement) event.preventDefault();
 }
 
+/**
+ * The builder's own preferences, apart from the site's settings and titled
+ * as the person's: they apply at once and are not saved for the site.
+ */
+function EditorPreferences({ children }: { children: ReactNode }): JSX.Element {
+  return (
+    <section
+      aria-labelledby="settings-preferences-title"
+      className="nx-pb-page-settings__section mt-6 border-t border-border pt-4"
+    >
+      <h3 id="settings-preferences-title" className="nx-pb-setting__title">
+        {EDITOR_PREFERENCES_TITLE}
+      </h3>
+      {children}
+    </section>
+  );
+}
+
 export interface SiteSettingsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -124,6 +143,12 @@ export interface SiteSettingsDialogProps {
   initialTab?: SettingsTab;
   /** The control focus returns to when it closes, where one is named. */
   returnFocus?: () => HTMLElement | null;
+  /**
+   * The editor's own preferences for the person using it, which the builder
+   * draws (its single-letter shortcuts switch): shown under the site's tabs,
+   * on every tab and whatever the person may change of the site.
+   */
+  preferences?: ReactNode;
 }
 
 /**
@@ -137,6 +162,7 @@ export function SiteSettingsDialog({
   breakpoints,
   initialTab = "general",
   returnFocus,
+  preferences,
 }: SiteSettingsDialogProps): JSX.Element {
   const leave = useLeaveGuard(onOpenChange, open);
   return (
@@ -177,6 +203,9 @@ export function SiteSettingsDialog({
               guard={leave}
               onClose={() => leave.request({ kind: "close" })}
             />
+            {preferences === undefined ? null : (
+              <EditorPreferences>{preferences}</EditorPreferences>
+            )}
           </div>
         </DialogContent>
       </Dialog>
@@ -515,10 +544,7 @@ function ScreenSizesTab({
         <h3 id="settings-breakpoints-title" className="nx-pb-setting__title">
           {SCREEN_SIZE_WORDS.screenSizes}
         </h3>
-        <p className="nx-pb-setting__note">
-          Widths your styles can change at. Each applies at that width and
-          below.
-        </p>
+        <p className="nx-pb-setting__note">{SCREEN_SIZE_WORDS.intro}</p>
         <BreakpointSteps
           removal={steps}
           undo={undo}
