@@ -135,7 +135,8 @@ async function putBackOneIncoming(
   tx: TransactionContext,
   db: ReferencesDb,
   incoming: KeptIncoming,
-  entryId: string
+  entryId: string,
+  removedWith: ReadonlySet<string>
 ): Promise<number> {
   if (incoming.kind === "column") {
     return putBackColumn(tx, incoming, entryId);
@@ -148,7 +149,13 @@ async function putBackOneIncoming(
     incoming.sourceTable,
     incoming.sourceIds
   );
-  const unchanged = await linksUnchangedSince(tx, incoming, present, entryId);
+  const unchanged = await linksUnchangedSince(
+    tx,
+    incoming,
+    present,
+    entryId,
+    removedWith
+  );
   for (const sourceId of incoming.sourceIds) {
     if (!unchanged.has(sourceId)) continue;
     await insertLink(tx, db, {
@@ -167,22 +174,28 @@ async function putBackOneIncoming(
  * them: what else each linked then (`othersBySource`), exactly. One an
  * editor gave other links since keeps them as set, and its link to the
  * entry is not put back. A record kept before that was recorded puts back
- * every one still there.
+ * every one still there. Links to `removedWith` (the other entries the same
+ * delete removed, which the restore brings back together) are left out of
+ * both sides: the delete removed them, not an editor, and whether they are
+ * back yet depends only on the order the restore puts them back in.
  */
 async function linksUnchangedSince(
   tx: TransactionContext,
   incoming: Extract<KeptIncoming, { kind: "links" }>,
   present: ReadonlySet<string>,
-  entryId: string
+  entryId: string,
+  removedWith: ReadonlySet<string>
 ): Promise<Set<string>> {
   const kept = incoming.othersBySource;
   if (kept === undefined) return new Set(present);
   const now = await otherLinksOf(tx, incoming, [...present], entryId);
+  const outside = (ids: readonly string[]) =>
+    ids.filter(id => !removedWith.has(id)).sort();
   const same = (a: readonly string[], b: readonly string[]) =>
     a.length === b.length && a.every((id, at) => id === b[at]);
   return new Set(
     [...present].filter(id =>
-      same(now.get(id) ?? [], [...(kept[id] ?? [])].sort())
+      same(outside(now.get(id) ?? []), outside(kept[id] ?? []))
     )
   );
 }
@@ -273,13 +286,16 @@ function referencesIn(incoming: KeptIncoming): number {
  * {@link putBackOneIncoming} for each one `stillHolds` (the field that held
  * it still exists and still points at this collection, checked against the
  * current definitions before the transaction); answers how many it could not.
+ * `removedWith` holds the ids of the entries of the same collection deleted
+ * with this one, which the restore brings back with it.
  */
 export async function putBackIncoming(
   tx: TransactionContext,
   db: ReferencesDb,
   incoming: readonly KeptIncoming[],
   entryId: string,
-  stillHolds: (kept: KeptIncoming) => boolean
+  stillHolds: (kept: KeptIncoming) => boolean,
+  removedWith: ReadonlySet<string> = new Set()
 ): Promise<number> {
   let leftOut = 0;
   for (const each of incoming) {
@@ -288,7 +304,7 @@ export async function putBackIncoming(
       continue;
     }
     try {
-      leftOut += await putBackOneIncoming(tx, db, each, entryId);
+      leftOut += await putBackOneIncoming(tx, db, each, entryId, removedWith);
     } catch (error) {
       // A table this process has not registered: refused before any
       // statement, so the transaction is still usable, and nothing of it

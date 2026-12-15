@@ -87,20 +87,20 @@ export function targetSlugsOf(columns: RelationColumns): string[] {
 }
 
 /** One id a column holds, as text; undefined for nothing or not one id. */
-function idHeld(value: unknown): string | undefined {
+export function idHeld(value: unknown): string | undefined {
   if (typeof value === "string" && value !== "") return value;
   if (typeof value === "number") return `${value}`;
   return undefined;
 }
 
 /** The key of a target id, by its collection. */
-function targetKey(slug: string, id: string): string {
+export function targetKey(slug: string, id: string): string {
   return `${slug}\u0000${id}`;
 }
 
 /** The ids the kept rows hold in relation columns, by target collection. */
 function targetIdsHeld(
-  stored: TrashedEntry,
+  stored: Pick<TrashedEntry, "tables">,
   columns: RelationColumns
 ): Map<string, Set<string>> {
   const asked = new Map<string, Set<string>>();
@@ -125,19 +125,20 @@ function targetIdsHeld(
 /**
  * The targets the kept rows name that are gone now, each by
  * {@link targetKey}: asked of each target's table in bounded statements,
- * a table this process does not hold reading as holding nothing. The entry
- * being restored (`restoring`) is never gone: it is asked before its own row
- * is back, and a relation of it to itself is put back with it.
+ * a table this process does not hold reading as holding nothing. An entry
+ * being restored (`restoring`: the trashed entry, and every entry deleted
+ * with it) is never gone: it is asked before all of them are back, and a
+ * relation to one of them is put back with them.
  */
 export async function goneTargets(
   tx: TransactionContext,
-  stored: TrashedEntry,
+  stored: Pick<TrashedEntry, "tables">,
   columns: RelationColumns,
   targetTables: ReadonlyMap<string, string | undefined>,
-  restoring: { slug: string; id: string }
+  restoring: readonly { slug: string; id: string }[]
 ): Promise<Set<string>> {
   const asked = targetIdsHeld(stored, columns);
-  asked.get(restoring.slug)?.delete(restoring.id);
+  for (const entry of restoring) asked.get(entry.slug)?.delete(entry.id);
   const gone = new Set<string>();
   for (const [slug, ids] of asked) {
     const table = targetTables.get(slug);

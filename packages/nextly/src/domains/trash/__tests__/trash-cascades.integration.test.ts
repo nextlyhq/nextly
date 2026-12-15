@@ -308,21 +308,42 @@ describe.each(getConfiguredTestDialects())(
       expect(String(back.aboutBook)).toBe(book);
     });
 
-    it("takes a chain exactly as deep as the trash keeps whole, and brings it all back", async () => {
-      const t = await boot(dialect);
+    /** A part with `levels` parts below it, each belonging to the one above. */
+    async function chain(t: TestNextly, levels: number): Promise<string[]> {
       const ids = [await make(t, PARTS, { name: "level 0" })];
-      // Fifteen levels below the one deleted: the most the trash keeps whole.
-      for (let level = 1; level <= 15; level += 1) {
+      for (let level = 1; level <= levels; level += 1) {
         ids.push(
           await make(t, PARTS, { name: `level ${level}`, partOf: ids.at(-1) })
         );
       }
+      return ids;
+    }
+
+    it("takes a chain exactly as deep as the trash keeps whole, and brings it all back", async () => {
+      const t = await boot(dialect);
+      // Thirteen levels below the one deleted: the most every database
+      // deletes through, and so the most the trash keeps whole.
+      const ids = await chain(t, 13);
       await t.nextly.delete({ collection: PARTS, id: ids[0] });
-      expect(await stillThere(t, PARTS, ids[15])).toBe(false);
+      expect(await stillThere(t, PARTS, ids[13])).toBe(false);
 
       expect((await t.nextly.trash.restore({ id: ids[0] })).item).toMatchObject(
         { restored: true }
       );
+      for (const id of ids) expect(await stillThere(t, PARTS, id)).toBe(true);
+    });
+
+    it("refuses, deleting nothing, a chain one level deeper than the trash keeps whole", async () => {
+      const t = await boot(dialect);
+      const ids = await chain(t, 14);
+
+      await expect(
+        t.nextly.delete({ collection: PARTS, id: ids[0] })
+      ).rejects.toMatchObject({
+        code: "CONFLICT",
+        message:
+          "Deleting this entry would also delete more than 500 other entries, or entries more than 13 relations away, which the trash does not keep whole. Delete some of them first.",
+      });
       for (const id of ids) expect(await stillThere(t, PARTS, id)).toBe(true);
     });
 

@@ -17,10 +17,6 @@ import type { RequestActor } from "../../auth/request-actor";
 import { lockingReads } from "../../database/locking-reads";
 import { getService } from "../../di/service-access";
 import { TRASH_TABLE } from "../../schemas/trash";
-import {
-  entriesDeletedWith,
-  entryDeletesOthers,
-} from "../collections/services/entry-still-referenced";
 import type { FieldGroupRegistryService } from "../field-groups/services/field-group-registry-service";
 import type { SupportedDialect } from "../schema/services/runtime-schema-generator";
 import { sanitizedChange } from "../webhooks/envelope";
@@ -117,8 +113,8 @@ function trashLabelOf(
  * Copy every row of `input.entryId` into a trash record on `tx`, before the
  * delete removes them. Answers `trashed: false`, with nothing written, where
  * the database has no trash table yet, and where the entry's row is not there.
- * Throws a conflict, with nothing written, where the delete would also delete
- * other entries linked to this one (`entryDeletesOthers`).
+ * The entries the delete takes with it, through relations the database deletes
+ * with their target, are kept in the same record (`captureDeletedWith`).
  */
 export async function moveEntryToTrash(
   tx: TransactionContext,
@@ -137,23 +133,6 @@ export async function moveEntryToTrash(
       );
     }
     return { trashed: false };
-  }
-  // A delete that would take other entries with it, through a relationship
-  // that deletes its entries with the one they point at, is refused before
-  // anything is copied: the trash keeps this entry alone, so the others could
-  // not come back with it. The delete's transaction has locked the entry's
-  // row, so an entry linked to it meanwhile waits and is counted.
-  const taken = await entriesDeletedWith(
-    tx.getDrizzle(),
-    db.getCapabilities().dialect,
-    input.tableName,
-    input.entryId
-  );
-  if (taken.length > 0) {
-    throw entryDeletesOthers(taken, {
-      collection: input.collection,
-      entryId: input.entryId,
-    });
   }
   // Every field group's table and definition, read on the delete's
   // transaction as the delete's own walk reads the tables.

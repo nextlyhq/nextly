@@ -373,16 +373,25 @@ export async function listTrashFor(
   };
 }
 
-/** The collection `slug` as a restore reads it now; undefined where gone. */
+/**
+ * The collection as a restore reads it now, with its slug now: by its
+ * registry `id` where one is given, so a rename since the delete still finds
+ * it, and by `slug` otherwise; undefined where gone.
+ */
 async function collectionOf(
-  slug: string
-): Promise<RestoreCollection | undefined> {
-  const record = await getService(
-    "collectionRegistryService"
-  ).getCollectionBySlug(slug);
+  slug: string,
+  id?: string
+): Promise<(RestoreCollection & { slug: string }) | undefined> {
+  const registry = getService("collectionRegistryService");
+  const record =
+    id === undefined
+      ? await registry.getCollectionBySlug(slug)
+      : ((await registry.getAllCollections()).find(found => found.id === id) ??
+        null);
   if (record === null) return undefined;
   return {
-    tableName: collectionTableName(record, slug),
+    slug: record.slug,
+    tableName: collectionTableName(record, record.slug),
     fields: record.fields ?? [],
     lifecycle: record.status === true,
     id: record.id,
@@ -1051,7 +1060,7 @@ export async function restoreFor(
   const readDocument = await entryService().eventDocumentReader(
     record.scopeSlug
   );
-  const { result, document } = await restoreTrashedEntry(
+  const { result, document, members } = await restoreTrashedEntry(
     {
       adapter: adapter(),
       collectionOf,
@@ -1091,7 +1100,18 @@ export async function restoreFor(
     if (document !== undefined) {
       announceRestored(result.collection, result.id, document, caller.user);
     }
-    await invalidateTouchedSources(kept?.stored.incoming ?? [], sources);
+    // And each entry the deletion took with it, back with it: its own pages,
+    // and the entries whose references to it were put back.
+    for (const member of members ?? []) {
+      await afterRestore(member.collection, member.id);
+    }
+    await invalidateTouchedSources(
+      [
+        ...(kept?.stored.incoming ?? []),
+        ...(members ?? []).flatMap(member => member.incoming),
+      ],
+      sources
+    );
   }
   return result;
 }

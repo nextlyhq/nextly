@@ -100,7 +100,13 @@ export interface DeletedWithMember {
   stored: Pick<
     TrashedEntry,
     "tables" | "links" | "languageRevisions" | "incoming"
-  >;
+  > & {
+    /**
+     * Set where it held unpublished edits (a working draft) at the delete:
+     * its version rows are not kept, since the cascade leaves them in place.
+     */
+    pendingEdits?: true;
+  };
 }
 
 /** The kinds of entity whose rows can point at an entry. */

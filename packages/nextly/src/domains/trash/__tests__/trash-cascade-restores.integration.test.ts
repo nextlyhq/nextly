@@ -1,0 +1,428 @@
+/**
+ * What a cascade took with a trashed entry comes back whole, however its entries relate to each
+ * other and whatever happened to them while it was being deleted.
+ *
+ * What would separate a sound restore from a broken one:
+ * - a save of a taken entry that commits between its copy and the database's delete (lost: the
+ *   restore brings back the copy), and an entry linked to the target after the delete's
+ *   transaction began (missed: the delete takes it, the trash never had it);
+ * - an entry put back as a draft over unpublished edits that survived it;
+ * - a required relation to an entry of the group put back later, emptied as if deleted since;
+ * - the trashed entry's own relation to an entry deleted with it, emptied the same way;
+ * - an entry of a collection renamed since, refused as if its collection were gone;
+ * - a link from a surviving entry to two entries of the group, judged changed because the other
+ *   was not back yet;
+ * - cached reads of the restored entries, and of what points at them, left as they were.
+ *
+ * @module domains/trash/__tests__/trash-cascade-restores.integration.test
+ */
+process.env.NEXTLY_SECRET =
+  process.env.NEXTLY_SECRET ??
+  "test-secret-must-be-at-least-32-characters-long!!";
+
+import { randomUUID } from "node:crypto";
+
+import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
+import { lockingReads } from "../../../database/locking-reads";
+import { container } from "../../../di/container";
+import { dispatchCollections } from "../../../dispatcher/handlers/collection-dispatcher";
+import { NextlyError } from "../../../errors/nextly-error";
+import type { CacheRevalidator } from "../../../revalidation/types";
+import { VERSIONS_TABLE } from "../../../schemas/versions/types";
+import type { ServiceContainer } from "../../../services";
+import type { Logger } from "../../../shared/types";
+import {
+  createTestNextly,
+  getConfiguredTestDialects,
+  type TestDialect,
+  type TestNextly,
+} from "../../../plugins/test-nextly";
+import { DynamicCollectionRegistryService } from "../../dynamic-collections/services/dynamic-collection-registry-service";
+import { captureDeletedWith } from "../capture-deleted-with";
+
+perLanguageStorageSuite();
+
+// Integration files share fixed system-table names, so this file keeps its own slugs.
+const AUTHORS = "trashgrp_authors";
+const BOOKS = "trashgrp_books";
+const CHAPTERS = "trashgrp_chapters";
+const REVIEWS = "trashgrp_reviews";
+const NOTES = "trashgrp_notes";
+const RENAMED = "trashgrp_volumes";
+
+const SILENT = {
+  debug: () => {},
+  info: () => {},
+  warn: () => {},
+  error: () => {},
+} as unknown as Logger;
+
+let current: TestNextly | undefined;
+afterEach(async () => {
+  await current?.destroy();
+  current = undefined;
+  vi.unstubAllEnvs();
+});
+
+/** A relationship to `target` with what deleting the target does, maybe required. */
+function pointsAt(
+  name: string,
+  target: string,
+  onDelete: "cascade" | "set null",
+  more: Record<string, unknown> = {}
+): Record<string, unknown> {
+  return {
+    name,
+    type: "relationship",
+    ...more,
+    options: { target, relationType: "manyToOne", onDelete },
+  };
+}
+
+/**
+ * A collection made in the Schema Builder, through the Builder's own route: in development the
+ * save applies its table, with its relations' foreign keys, at once.
+ */
+async function builderCollection(
+  name: string,
+  fields: Record<string, unknown>[],
+  more: Record<string, unknown> = {}
+): Promise<void> {
+  await dispatchCollections(
+    {} as ServiceContainer,
+    "createCollection",
+    {},
+    { name, label: name, fields, ...more }
+  );
+}
+
+/**
+ * Authors, each with an optional favourite book; books (with Draft/Published) deleted with
+ * their author; chapters deleted with their book; reviews deleted with their author and with
+ * the chapter each must name; notes that link to any books, and lose their book with it.
+ */
+async function boot(dialect: TestDialect): Promise<TestNextly> {
+  vi.stubEnv("NODE_ENV", "development");
+  current = await createTestNextly({ dialect });
+  await builderCollection(AUTHORS, [{ name: "name", type: "text" }]);
+  await builderCollection(
+    BOOKS,
+    [
+      { name: "title", type: "text" },
+      pointsAt("writtenBy", AUTHORS, "cascade"),
+    ],
+    { status: true }
+  );
+  await builderCollection(CHAPTERS, [
+    { name: "heading", type: "text" },
+    pointsAt("ofBook", BOOKS, "cascade"),
+  ]);
+  await builderCollection(REVIEWS, [
+    { name: "body", type: "text" },
+    pointsAt("of", AUTHORS, "cascade"),
+    pointsAt("aboutChapter", CHAPTERS, "cascade", { required: true }),
+  ]);
+  await builderCollection(NOTES, [
+    { name: "body", type: "text" },
+    pointsAt("aboutBook", BOOKS, "set null"),
+    {
+      name: "books",
+      type: "relationship",
+      options: { target: BOOKS, relationType: "manyToMany" },
+    },
+  ]);
+  // The author's favourite book, added once books exist: a relation of the
+  // deleted entry to an entry the same delete takes.
+  await dispatchCollections(
+    {} as ServiceContainer,
+    "updateCollection",
+    { collectionName: AUTHORS },
+    {
+      fields: [
+        { name: "name", type: "text" },
+        pointsAt("favouriteBook", BOOKS, "set null"),
+      ],
+    }
+  );
+  return current;
+}
+
+async function make(
+  t: TestNextly,
+  collection: string,
+  data: Record<string, unknown>
+): Promise<string> {
+  return String((await t.nextly.create({ collection, data })).item.id);
+}
+
+async function read(
+  t: TestNextly,
+  collection: string,
+  id: string
+): Promise<Record<string, unknown> | undefined> {
+  try {
+    return (await t.nextly.findByID({ collection, id, depth: 0 })) as Record<
+      string,
+      unknown
+    >;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The id a relation holds, read at depth 0 or expanded. */
+function idOf(value: unknown): unknown {
+  return typeof value === "object" && value !== null && "id" in value
+    ? String((value as { id: unknown }).id)
+    : value;
+}
+
+/** A point one side of a test waits for until the other reaches it. */
+function signal(): { reached: Promise<void>; done: () => void } {
+  let done = () => {};
+  const reached = new Promise<void>(resolve => {
+    done = resolve;
+  });
+  return { reached, done };
+}
+
+/** What the capture reads besides `tx`, for a site with no field groups. */
+function captureContext(t: TestNextly, tx: TransactionContext) {
+  return {
+    fieldGroupTables: [],
+    fieldGroups: [],
+    tableExists: (table: string) => t.adapter.tableExistsThrough(tx, table),
+    dialect: t.adapter.dialect,
+  };
+}
+
+/** An author with one book: the smallest group a delete takes. */
+async function authorWithBook(
+  t: TestNextly
+): Promise<{ author: string; book: string }> {
+  const author = await make(t, AUTHORS, { name: "Ada" });
+  const book = await make(t, BOOKS, { title: "Notes", writtenBy: author });
+  return { author, book };
+}
+
+describe.each(getConfiguredTestDialects())(
+  "a group a cascade took, restored together (%s)",
+  dialect => {
+    // SQLite runs one writing transaction at a time on its one connection,
+    // so no save or insert can come between a delete's reads and its write.
+    const concurrent = dialect !== "sqlite";
+
+    it.runIf(concurrent)(
+      "holds a save of an entry the delete takes until the delete ends",
+      async () => {
+        const t = await boot(dialect);
+        const { author, book } = await authorWithBook(t);
+        const captured = signal();
+        const release = signal();
+        // The delete's reads, in a transaction held open until released.
+        const deleting = t.adapter.transaction(async tx => {
+          await captureDeletedWith(
+            tx,
+            lockingReads(tx, t.adapter.dialect),
+            { tableName: `dc_${AUTHORS}`, entryId: author },
+            captureContext(t, tx)
+          );
+          captured.done();
+          await release.reached;
+        });
+        await captured.reached;
+        // A save from another request, on a connection of its own.
+        let saved = false;
+        const saving = t.nextly
+          .update({
+            collection: BOOKS,
+            id: book,
+            data: { title: "Saved", _overwrite: true },
+          })
+          .then(() => {
+            saved = true;
+          });
+        await new Promise(resolve => setTimeout(resolve, 750));
+        const savedWhileHeld = saved;
+        release.done();
+        await deleting;
+        await saving;
+
+        expect(savedWhileHeld).toBe(false);
+        expect(await read(t, BOOKS, book)).toMatchObject({ title: "Saved" });
+      }
+    );
+
+    it.runIf(concurrent)(
+      "keeps an entry linked to the target after the delete's transaction began",
+      async () => {
+        const t = await boot(dialect);
+        const author = await make(t, AUTHORS, { name: "Late" });
+        const firstRead = signal();
+        const linked = signal();
+        const deleting = t.adapter.transaction(async tx => {
+          // The transaction's first read: on MySQL its snapshot.
+          await tx.select(`dc_${AUTHORS}`, {
+            where: { and: [{ column: "id", op: "=", value: author }] },
+          });
+          firstRead.done();
+          await linked.reached;
+          return captureDeletedWith(
+            tx,
+            lockingReads(tx, t.adapter.dialect),
+            { tableName: `dc_${AUTHORS}`, entryId: author },
+            captureContext(t, tx)
+          );
+        });
+        await firstRead.reached;
+        // Linked from another request, committed after that snapshot.
+        const late = await make(t, BOOKS, { title: "Late", writtenBy: author });
+        linked.done();
+
+        const members = await deleting;
+        expect(members.map(member => member.entryId)).toEqual([late]);
+      }
+    );
+
+    it("refuses, writing nothing, where an entry it took was published with unpublished edits", async () => {
+      const t = await boot(dialect);
+      const { author, book } = await authorWithBook(t);
+      await t.nextly.update({
+        collection: BOOKS,
+        id: book,
+        data: { status: "published", _overwrite: true },
+      });
+      // Its pending edits: a working draft beside the published row, which
+      // the cascade leaves in place.
+      await t.adapter.insert(VERSIONS_TABLE, {
+        id: randomUUID(),
+        scopeKind: "collection",
+        scopeSlug: BOOKS,
+        entryId: book,
+        versionNo: null,
+        status: "draft",
+        isAutosave: false,
+        snapshot: JSON.stringify({ title: "Pending" }),
+        label: null,
+        locale: "en",
+        sourceVersionNo: null,
+        createdBy: null,
+        createdAt: new Date("2026-01-01T00:00:00Z"),
+        updatedAt: new Date("2026-01-01T00:00:00Z"),
+      });
+      await t.nextly.delete({ collection: AUTHORS, id: author });
+
+      const refused = await t.nextly.trash.restore({ id: author }).then(
+        () => undefined,
+        (error: unknown) => error
+      );
+      expect(NextlyError.is(refused) && refused.statusCode).toBe(409);
+      expect(NextlyError.is(refused) && refused.publicMessage).toBe(
+        `An entry of "${BOOKS}" deleted together with this one was published and has unpublished edits. Restoring them is not available yet; they stay in the trash.`
+      );
+      expect(await read(t, AUTHORS, author)).toBeUndefined();
+      expect(await read(t, BOOKS, book)).toBeUndefined();
+    });
+
+    it("puts back a required relation to an entry of the group found after it", async () => {
+      const t = await boot(dialect);
+      const { author, book } = await authorWithBook(t);
+      const chapter = await make(t, CHAPTERS, {
+        heading: "One",
+        ofBook: book,
+      });
+      // Found one level up from the chapter it must name.
+      const review = await make(t, REVIEWS, {
+        body: "Fine",
+        of: author,
+        aboutChapter: chapter,
+      });
+      await t.nextly.delete({ collection: AUTHORS, id: author });
+      expect(await read(t, REVIEWS, review)).toBeUndefined();
+
+      const restored = (await t.nextly.trash.restore({ id: author })).item;
+      expect(restored).toMatchObject({ restored: true });
+      expect(restored).not.toHaveProperty("notPutBack");
+      expect(idOf((await read(t, REVIEWS, review))?.aboutChapter)).toBe(
+        chapter
+      );
+    });
+
+    it("puts back the entry's own relation to an entry deleted with it", async () => {
+      const t = await boot(dialect);
+      const { author, book } = await authorWithBook(t);
+      await t.nextly.update({
+        collection: AUTHORS,
+        id: author,
+        data: { favouriteBook: book, _overwrite: true },
+      });
+      await t.nextly.delete({ collection: AUTHORS, id: author });
+
+      const restored = (await t.nextly.trash.restore({ id: author })).item;
+      expect(restored).not.toHaveProperty("notPutBack");
+      expect(idOf((await read(t, AUTHORS, author))?.favouriteBook)).toBe(book);
+    });
+
+    it("restores an entry of a collection renamed since the delete", async () => {
+      const t = await boot(dialect);
+      const { author, book } = await authorWithBook(t);
+      const chapter = await make(t, CHAPTERS, {
+        heading: "One",
+        ofBook: book,
+      });
+      await t.nextly.delete({ collection: AUTHORS, id: author });
+      // Renamed as the Schema Builder renames it: the registry row keeps its
+      // id and its table, and takes the new slug.
+      await new DynamicCollectionRegistryService(
+        t.adapter,
+        SILENT
+      ).updateCollectionMetadata(CHAPTERS, { slug: RENAMED });
+
+      expect((await t.nextly.trash.restore({ id: author })).item).toMatchObject(
+        { restored: true }
+      );
+      expect(await read(t, RENAMED, chapter)).toMatchObject({
+        heading: "One",
+      });
+    });
+
+    it("puts back a surviving entry's links to two entries of the group", async () => {
+      const t = await boot(dialect);
+      const author = await make(t, AUTHORS, { name: "Two" });
+      const books = [
+        await make(t, BOOKS, { title: "One", writtenBy: author }),
+        await make(t, BOOKS, { title: "Two", writtenBy: author }),
+      ];
+      const note = await make(t, NOTES, { body: "Both", books });
+      await t.nextly.delete({ collection: AUTHORS, id: author });
+
+      const restored = (await t.nextly.trash.restore({ id: author })).item;
+      expect(restored).not.toHaveProperty("notPutBack");
+      const linked = ((await read(t, NOTES, note))?.books ?? []) as unknown[];
+      expect(linked.map(idOf).sort()).toEqual([...books].sort());
+    });
+
+    it("invalidates the cached reads of the entries it took, and of what points at them", async () => {
+      const t = await boot(dialect);
+      const { author, book } = await authorWithBook(t);
+      const note = await make(t, NOTES, { body: "About", aboutBook: book });
+      await t.nextly.delete({ collection: AUTHORS, id: author });
+      const revalidator = container.get<CacheRevalidator>("cacheRevalidator");
+      const flush = vi.spyOn(revalidator, "flush");
+
+      try {
+        await t.nextly.trash.restore({ id: author });
+        const tags = flush.mock.calls.flatMap(call =>
+          (call[0] as { tags: string[] }[]).flatMap(intent => intent.tags)
+        );
+        expect(tags).toContain(`nextly:${BOOKS}:id:${book}`);
+        expect(tags).toContain(`nextly:${NOTES}:id:${note}`);
+      } finally {
+        flush.mockRestore();
+      }
+    });
+  }
+);
