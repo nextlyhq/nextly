@@ -64,6 +64,7 @@ import {
   publishedSections,
   readDesignChanges,
   type StoredDesignChanges,
+  touchedChanges,
   withoutSettledChanges,
 } from "./site-style-drafts";
 import { fluidClassesFollowRange } from "./site-style-fluid-classes";
@@ -1131,7 +1132,12 @@ function recordDesignChanges(
           at: now().toISOString(),
         })
       : withLiveBreakpoints(
-          withoutSettledChanges(stored, after),
+          touchedChanges(withoutSettledChanges(stored, after), {
+            before: designSectionsOf(hook.originalData),
+            after,
+            ...(hook.user === undefined ? {} : { by: hook.user.id }),
+            at: now().toISOString(),
+          }),
           breakpointMoves(hook.originalData?.breakpoints, data),
           after
         );

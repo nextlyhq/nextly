@@ -583,6 +583,34 @@ export function withoutSettledChanges(
     : { ...changes, pending };
 }
 
+/**
+ * The waiting changes after a write that does not itself wait (the server's
+ * own, Settings'): each waiting value it changes keeps waiting, with the
+ * value the live site uses, but its mark moves to this write, so a publish or
+ * a discard of a list that showed the earlier value is refused rather than
+ * putting live a value its author never saw. Named by who wrote, where a
+ * person did, else by nobody.
+ */
+export function touchedChanges(
+  changes: StoredDesignChanges,
+  write: DesignWrite
+): StoredDesignChanges {
+  const touched = changedDesignKeys(write.before, write.after).filter(
+    key => key in changes.pending
+  );
+  if (touched.length === 0) return changes;
+  const pending = { ...changes.pending };
+  for (const key of touched) {
+    const { by: _was, ...change } = pending[key];
+    pending[key] = {
+      ...change,
+      ...(write.by === undefined ? {} : { by: write.by }),
+      at: write.at,
+    };
+  }
+  return { ...changes, pending };
+}
+
 /** What publishing or discarding names: the design values, by key. */
 export type DesignChangeKeys = readonly string[];
 

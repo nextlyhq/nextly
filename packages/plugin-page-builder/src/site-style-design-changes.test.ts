@@ -298,3 +298,32 @@ describe("a screen size removed in Settings while a style's change waits", () =>
     );
   });
 });
+
+describe("a write that does not wait, of a value that does", () => {
+  it("moves the value's mark, so a publish of the list showing the old value is refused", async () => {
+    const waiting = {
+      ...stored,
+      tokens: { tokens: [brand("#BBBBBB")], prefix: "--nx-" },
+      designChanges: {
+        pending: {
+          "token:brand": {
+            had: true,
+            before: brand("#2563EB"),
+            by: "user-1",
+            at: "2026-12-15T05:00:00.000Z",
+          },
+        },
+        settled: {},
+      },
+    };
+    // The server's own write replaces the waiting value.
+    const data = await written({
+      data: { tokens: { tokens: [brand("#CCCCCC")], prefix: "--nx-" } },
+      originalData: waiting,
+    });
+    const after = readDesignChanges(data.designChanges).pending["token:brand"];
+    expect(after?.before).toEqual(brand("#2563EB"));
+    expect(after?.at).not.toBe("2026-12-15T05:00:00.000Z");
+    expect(after?.by).toBeUndefined();
+  });
+});
