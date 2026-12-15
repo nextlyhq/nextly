@@ -1456,8 +1456,12 @@ export async function createNextly(
     lines.push(
       `  Before you deploy, capture them with ${pc.bold(`${binaryRunner(pm)} nextly migrate:create <name>`)}, and commit the ${pc.dim("src/db/migrations")} folder with your config.`
     );
+    // A new project's build script runs the migrations; an existing app keeps
+    // its own build script, which this run does not change.
     lines.push(
-      `  To deploy, ${pc.bold(`${scriptRunner(pm)} build`)} runs nextly migrate against the production database first, then next build.`
+      isFreshProject
+        ? `  To deploy, ${pc.bold(`${scriptRunner(pm)} build`)} runs nextly migrate against the production database first, then next build.`
+        : `  To deploy, run ${pc.bold(`${binaryRunner(pm)} nextly migrate`)} against the production database before next build, in your build script or deploy step.`
     );
     lines.push("");
 

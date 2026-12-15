@@ -1,5 +1,20 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`the next steps > an existing app: the deploy step names nextly migrate before its build 1`] = `
+"  pnpm dev
+
+  Your database (SQLite) is stored at ./data/nextly.db
+  pnpm dev will create system tables on first run.
+  Visit http://localhost:3000/admin/setup to create your admin account.
+
+  While you develop, pnpm dev applies schema changes to your database at once; pnpm exec nextly migrate:check lists the changes not yet in a migration.
+  Before you deploy, capture them with pnpm exec nextly migrate:create <name>, and commit the src/db/migrations folder with your config.
+  To deploy, run pnpm exec nextly migrate against the production database before next build, in your build script or deploy step.
+
+  Storage: Using local disk (./.nextly/uploads) by default.
+  See docs to configure S3, Vercel Blob, or other providers."
+`;
+
 exports[`the next steps > blank on PostgreSQL to set up later: cover the development loop and the deploy 1`] = `
 "  cd my-app
   pnpm dev

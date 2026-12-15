@@ -5,7 +5,7 @@
  * deploying, committing the migrations folder, and `nextly migrate` in the
  * deploy step. A snapshot per template and database.
  */
-import { mkdir } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -59,10 +59,13 @@ afterEach(async () => {
 });
 
 /** The "Next steps" note the run printed, as shown. */
-async function nextSteps(flags: string[]): Promise<string> {
+async function nextSteps(
+  flags: string[],
+  { folder = "my-app", cwd = work } = {}
+): Promise<string> {
   const code = await runCli(
-    ["my-app", "--yes", "--package-manager", "pnpm", ...flags, ...HERMETIC],
-    { cwd: work }
+    [folder, "--yes", "--package-manager", "pnpm", ...flags, ...HERMETIC],
+    { cwd }
   );
   const note = ui.out.find(line => line.endsWith(" Next steps"));
   expect(code, ui.out.join("\n")).toBe(0);
@@ -131,6 +134,38 @@ describe("the next steps", () => {
       expect(steps).toMatchSnapshot();
     }
   );
+
+  // An existing app keeps its own build script, which runs no migration, so
+  // the deploy step names the command rather than promising the build runs it.
+  it("an existing app: the deploy step names nextly migrate before its build", async () => {
+    const app = path.join(work, "app");
+    await mkdir(path.join(app, "src", "app"), { recursive: true });
+    await writeFile(
+      path.join(app, "package.json"),
+      JSON.stringify({
+        name: "app",
+        scripts: { build: "next build" },
+        dependencies: {
+          next: "^16.5.1",
+          react: "^19.3.0",
+          "react-dom": "^19.3.0",
+        },
+      })
+    );
+    await writeFile(path.join(app, "next.config.ts"), "export default {};\n");
+
+    const steps = await nextSteps(["--db", "sqlite"], {
+      folder: ".",
+      cwd: app,
+    });
+
+    expect(steps).toContain("pnpm exec nextly migrate:create <name>");
+    expect(steps).not.toMatch(/build runs nextly migrate/);
+    expect(steps).toContain(
+      "pnpm exec nextly migrate against the production database before next build"
+    );
+    expect(steps).toMatchSnapshot();
+  });
 
   it("plugin: the playground, the tests and the publish", async () => {
     const steps = await nextSteps(["--start", "plugin"]);
