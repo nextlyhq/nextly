@@ -10,13 +10,35 @@ import type { AuthContext } from "../../../auth/middleware";
 import { NextlyError } from "../../../errors/nextly-error";
 import type { NextlyContext } from "../context";
 
-const seen = vi.hoisted(() => ({ callers: [] as unknown[] }));
+const seen = vi.hoisted(() => ({
+  callers: [] as unknown[],
+  /** What each run or stream was handed, and each check of a key caller. */
+  asked: [] as Array<[string, unknown]>,
+  /** Whether the key caller a run names still stands. */
+  stands: true,
+}));
 
 vi.mock("../../../domains/ai/ai-wiring", () => ({
   aiService: () => ({
     status: async (caller: unknown) => {
       seen.callers.push(caller);
       return { configured: false };
+    },
+    confirmCaller: async (caller: unknown) => {
+      seen.asked.push(["confirmCaller", caller]);
+      if (!seen.stands) throw NextlyError.authRequired();
+    },
+    run: async (caller: unknown) => {
+      seen.asked.push(["run", caller]);
+      return { output: null, usage: null };
+    },
+    stream: async (caller: unknown) => {
+      seen.asked.push(["stream", caller]);
+      return [];
+    },
+    embed: async (caller: unknown) => {
+      seen.asked.push(["embed", caller]);
+      return { vectors: [], usage: null };
     },
   }),
 }));
@@ -35,6 +57,8 @@ const KEY_SCOPE = {
 
 beforeEach(() => {
   seen.callers.length = 0;
+  seen.asked.length = 0;
+  seen.stands = true;
 });
 
 describe("who a nextly.ai call is judged as", () => {
@@ -124,5 +148,160 @@ describe("who a nextly.ai call is judged as", () => {
     await ai.status({ user: { id: "u1" } });
     const [caller] = seen.callers as AuthContext[];
     expect(caller).not.toHaveProperty("claims");
+  });
+});
+
+describe("a nextly.ai run made for an API key", () => {
+  const run = { task: { owner: "plugin-seo", name: "summary" }, input: {} };
+  /** Each call that sends to a model, with what it is asked besides the caller. */
+  const CALLS = [
+    ["run", run],
+    ["stream", run],
+    ["embed", { texts: ["hello"] }],
+  ] as const;
+
+  /** The refusal `call` ends in, which must be a NextlyError. */
+  async function refused(call: Promise<unknown>): Promise<NextlyError> {
+    const error = await call.then(
+      () => undefined,
+      (thrown: unknown) => thrown
+    );
+    if (!NextlyError.is(error)) throw new Error("expected a refusal");
+    return error;
+  }
+
+  it.each(CALLS)(
+    "%s: refuses a key scope that names no key, and confirms one that does",
+    async (method, extra) => {
+      const ai = namespaceOn({});
+      const call = (more: object) =>
+        (ai[method] as (args: object) => Promise<unknown>)({
+          ...extra,
+          user: { id: "owner" },
+          actor: KEY_SCOPE,
+          ...more,
+        });
+      const error = await refused(call({}));
+      expect(error.publicData).toMatchObject({
+        errors: [{ path: "apiKeyId", code: "API_KEY_ID_REQUIRED" }],
+      });
+      expect(seen.asked).toEqual([]);
+      await call({ apiKeyId: "key-9" });
+      expect(seen.asked.map(([name]) => name)).toEqual([
+        "confirmCaller",
+        method,
+      ]);
+    }
+  );
+
+  it.each(CALLS)(
+    "refuses a %s naming a key with no key scope to go with it, in plain words, before anything is asked",
+    async (method, extra) => {
+      const ai = namespaceOn({});
+      const call = (more: object) =>
+        (ai[method] as (args: object) => Promise<unknown>)({
+          ...extra,
+          ...more,
+          apiKeyId: "key-9",
+        });
+      for (const caller of [{ user: { id: "u1" } }, { overrideAccess: true }]) {
+        const error = await refused(call(caller));
+        expect(error.code).toBe("VALIDATION_ERROR");
+        expect(error.publicData).toMatchObject({
+          errors: [{ path: "apiKeyId", code: "API_KEY_ID_WITHOUT_KEY" }],
+        });
+      }
+      expect(seen.asked).toEqual([]);
+    }
+  );
+
+  it("refuses a key id that isn't a key's id, and reads none from a prototype", async () => {
+    const ai = namespaceOn({});
+    for (const apiKeyId of [42, "", null]) {
+      const error = await refused(
+        ai.run({
+          ...run,
+          user: { id: "owner" },
+          actor: KEY_SCOPE,
+          apiKeyId: apiKeyId as never,
+        })
+      );
+      expect(error.code).toBe("VALIDATION_ERROR");
+    }
+    // Inherited, so not the call's own: the key scope names no key.
+    const inherited = Object.assign(
+      Object.create({ apiKeyId: "key-9" }) as object,
+      { ...run, user: { id: "owner" }, actor: KEY_SCOPE }
+    );
+    const error = await refused(ai.run(inherited as never));
+    expect(error.publicData).toMatchObject({
+      errors: [{ path: "apiKeyId", code: "API_KEY_ID_REQUIRED" }],
+    });
+    expect(seen.asked).toEqual([]);
+  });
+
+  it.each(["run", "stream"] as const)(
+    "refuses a %s whose key scope names no key, in plain words naming apiKeyId, before anything is asked",
+    async method => {
+      const ai = namespaceOn({});
+      const error = await ai[method]({
+        ...run,
+        user: { id: "owner" },
+        actor: KEY_SCOPE,
+      }).then(
+        () => undefined,
+        (thrown: unknown) => thrown
+      );
+      if (!NextlyError.is(error)) throw error;
+      expect(error.code).toBe("VALIDATION_ERROR");
+      expect(error.publicData).toMatchObject({
+        errors: [{ path: "apiKeyId", code: "API_KEY_ID_REQUIRED" }],
+      });
+      expect(seen.asked).toEqual([]);
+    }
+  );
+
+  it.each(["run", "stream"] as const)(
+    "confirms the named key stands and matches the scope before the %s, then runs as a caller carrying the key's id",
+    async method => {
+      const ai = namespaceOn({});
+      await ai[method]({
+        ...run,
+        user: { id: "owner" },
+        actor: KEY_SCOPE,
+        apiKeyId: "key-9",
+      });
+      const keyed = expect.objectContaining({
+        userId: "owner",
+        authMethod: "api-key",
+        apiKeyId: "key-9",
+        permissions: ["read-posts"],
+      });
+      expect(seen.asked).toEqual([
+        ["confirmCaller", keyed],
+        [method, keyed],
+      ]);
+    }
+  );
+
+  it("runs nothing when the named key doesn't stand or doesn't match", async () => {
+    seen.stands = false;
+    const ai = namespaceOn({});
+    const error = await ai
+      .run({ ...run, user: { id: "owner" }, actor: KEY_SCOPE, apiKeyId: "k" })
+      .then(
+        () => undefined,
+        (thrown: unknown) => thrown
+      );
+    expect(NextlyError.is(error) && error.code).toBe("AUTH_REQUIRED");
+    expect(seen.asked.map(([name]) => name)).toEqual(["confirmCaller"]);
+  });
+
+  it("asks nothing of a session's run, and needs no key id", async () => {
+    const ai = namespaceOn({});
+    await ai.run({ ...run, user: { id: "u1" } });
+    expect(seen.asked).toEqual([
+      ["run", expect.objectContaining({ authMethod: "session" })],
+    ]);
   });
 });

@@ -18,6 +18,7 @@ import {
 } from "./editor-rail";
 import { HelpDialog, type PanelKeysSetting } from "./help-dialog";
 import { useLatestCallback } from "./latest-callback";
+import { PanelKeysSwitch } from "./panel-keys-switch";
 import type { BuilderShellProps, SettingsDialogState } from "./shell-props";
 
 /**
@@ -130,7 +131,9 @@ const KeptEditorRail = React.memo(EditorRail);
 
 /**
  * The rail and its dialogs, memoised, so they draw again only for a prop that
- * changed: a panel opened, the panel keys turned off, a new Settings.
+ * changed: a panel opened, the panel keys turned off, a new Settings. The
+ * panel keys' switch is handed to Settings, among the editor's preferences;
+ * Help lists the keys while they are on.
  */
 const KeptRailAndDialogs = React.memo(function RailAndDialogsKept({
   active,
@@ -203,6 +206,12 @@ const KeptRailAndDialogs = React.memo(function RailAndDialogsKept({
     }),
     [keysOn, onKeysChange, isAvailable, keysLayer]
   );
+  // A new switch only when the keys it shows change, so Settings is not
+  // drawn again for the rail alone.
+  const preferences = React.useMemo(
+    () => <PanelKeysSwitch setting={panelKeys} />,
+    [panelKeys]
+  );
   return (
     <>
       <KeptEditorRail
@@ -226,6 +235,10 @@ const KeptRailAndDialogs = React.memo(function RailAndDialogsKept({
         onOpenChange={help.setOpen}
         returnFocus={returnHelpFocus}
         panelKeys={panelKeys}
+        // Help holds the switch only where there is no Settings to hold it.
+        {...(renderSettings === undefined
+          ? { panelKeysSwitch: preferences }
+          : {})}
       />
       <HostSettings
         render={renderSettings}
@@ -234,6 +247,7 @@ const KeptRailAndDialogs = React.memo(function RailAndDialogsKept({
         onOpenChange={settings.setOpen}
         opener={settings.opener}
         rail={railElement}
+        preferences={preferences}
       />
     </>
   );
@@ -242,8 +256,10 @@ const KeptRailAndDialogs = React.memo(function RailAndDialogsKept({
 /**
  * The host's Settings dialog, handed whether it is open, when it draws one.
  * Memoised, so the host's `renderSettings` is called again only when it is a
- * new function or the dialog opens or closes: a host that keeps it as one
- * function while what Settings shows is unchanged has none of it drawn again.
+ * new function, the dialog opens or closes, or the editor's preferences it
+ * is handed change (the panel keys turned on or off): a host that keeps it as
+ * one function while what Settings shows is unchanged has none of it drawn
+ * again.
  *
  * Focus goes back to the button that opened it; or, where a request opened
  * it (the command search, a page's row, a page check's fix) and no button
@@ -257,6 +273,7 @@ const HostSettings = React.memo(function HostSettings({
   onOpenChange,
   opener,
   rail,
+  preferences,
 }: {
   render: BuilderShellProps["renderSettings"];
   open: boolean;
@@ -264,12 +281,15 @@ const HostSettings = React.memo(function HostSettings({
   onOpenChange: (open: boolean) => void;
   opener: React.RefObject<HTMLElement | null>;
   rail: React.RefObject<HTMLElement | null>;
+  /** The editor's own preferences, which the host draws in its Settings. */
+  preferences: React.ReactNode;
 }): React.ReactNode {
   if (render === undefined) return null;
   return render({
     open,
     openedBy,
     onOpenChange,
+    editorPreferences: preferences,
     returnFocus: () =>
       opener.current?.isConnected === true
         ? opener.current

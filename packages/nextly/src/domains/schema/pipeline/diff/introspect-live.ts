@@ -109,7 +109,7 @@ const MYSQL_FK_ACTION: Record<string, ForeignKeySpec["onDelete"]> = {
  * The rows of a MySQL `execute` result. The mysql2 driver answers
  * `[rows, fields]`; a double may answer the rows alone. Null reads as none.
  */
-function mysqlResultRows<Row>(raw: unknown): Row[] {
+export function mysqlResultRows<Row>(raw: unknown): Row[] {
   const rows = (
     Array.isArray(raw) && Array.isArray((raw as unknown[])[0])
       ? (raw as [Row[], unknown])[0]
