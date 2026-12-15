@@ -465,9 +465,9 @@ describe("a text style the site's code makes fluid, across the site's range", ()
     expect(configuredClassesAt(defaults, storedRange(NEW).tokens)).toBe(
       defaults.classes
     );
-    expect(
-      resolveSiteStyle(defaults, storedRange(NEW)).classes?.[0]
-    ).toBe(defaults.classes[0]);
+    expect(resolveSiteStyle(defaults, storedRange(NEW)).classes?.[0]).toBe(
+      defaults.classes[0]
+    );
   });
 
   it("is the code tier configuredClassesAt answers for the merged tokens", () => {
