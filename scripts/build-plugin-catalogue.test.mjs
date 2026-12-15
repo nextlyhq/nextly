@@ -4,9 +4,12 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { PACKAGE_NAME as NEXTLY_PACKAGE_NAME } from "../packages/nextly/src/plugins/declaration/format.ts";
+
 import {
   buildPluginCatalogue,
   CATALOGUE_PATH,
+  PACKAGE_NAME,
   checkCommand,
   pluginCatalogueDifferences,
   writePluginCatalogue,
@@ -211,6 +214,10 @@ describe("a Labs plugin archived or graduated, marked in the source list", () =>
     ["an archived mark with no reason", { archived: {} }, "its archived mark gives no reason"],
     ["an archived mark that is not an object", { archived: true }, "its archived mark gives no reason"],
     ["a graduation to a package that is not Official", { graduatedTo: "@nextly-labs/other" }, 'graduatedTo is "@nextly-labs/other", which is not an Official plugin'],
+    // Each starts with the Official prefix but is no package name `nextly plugins add` reads.
+    ["a graduation to a path below an Official package", { graduatedTo: "@nextlyhq/plugin-charts/subpath" }, 'graduatedTo is "@nextlyhq/plugin-charts/subpath", which is not an Official plugin'],
+    ["a graduation to an Official package with a version", { graduatedTo: "@nextlyhq/plugin-charts@1.0.0" }, 'graduatedTo is "@nextlyhq/plugin-charts@1.0.0", which is not an Official plugin'],
+    ["a graduation to an upper-case name", { graduatedTo: "@nextlyhq/plugin-Charts" }, 'graduatedTo is "@nextlyhq/plugin-Charts", which is not an Official plugin'],
     [
       "a plugin both archived and graduated",
       { archived: { reason: "Gone." }, graduatedTo: "@nextlyhq/plugin-charts" },
@@ -231,6 +238,15 @@ describe("a Labs plugin archived or graduated, marked in the source list", () =>
     const { problems } = buildPluginCatalogue(base);
     expect(problems).toHaveLength(1);
     expect(problems[0]).toContain("@nextlyhq/plugin-seo: is an Official plugin, and only a Labs plugin is archived or graduated");
+  });
+});
+
+describe("the package names the catalogue build reads", () => {
+  it("are read as nextly reads them: the script, run with plain node, holds the same pattern", () => {
+    // nextly's pattern lives in TypeScript beside imports plain node cannot load,
+    // so the script keeps the same one, and this keeps the two the same.
+    expect(PACKAGE_NAME.source).toBe(NEXTLY_PACKAGE_NAME.source);
+    expect(PACKAGE_NAME.flags).toBe(NEXTLY_PACKAGE_NAME.flags);
   });
 });
 

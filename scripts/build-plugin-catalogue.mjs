@@ -43,6 +43,14 @@ const LABS_SCOPE = "@nextly-labs";
 /** The prefix every Official plugin's name starts with, the only kind a Labs plugin graduates to. */
 const OFFICIAL_PREFIX = "@nextlyhq/plugin-";
 
+/**
+ * An npm package name, scoped or not, with no version or path after it: the
+ * pattern `nextly` reads every plugin name with (`PACKAGE_NAME` in its
+ * declaration format). It is kept here because that module cannot be loaded
+ * by plain node, and this script's test holds the two the same.
+ */
+export const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/;
+
 /** The one owner a Labs plugin is shown with: the named people stay in the team's own tracker. */
 const LABS_OWNER = "Nextly Labs";
 
@@ -123,10 +131,17 @@ function archivedMark(name, archived) {
   return { fields: { archived: { reason } } };
 }
 
-/** A graduation as the source list gives it: the name of an Official plugin. */
+/**
+ * A graduation as the source list gives it: the name of an Official plugin,
+ * read as `nextly plugins add` reads a name, so the command the plan gives
+ * for it is one that adds it: no path below the package, and no version.
+ */
 function graduatedMark(name, graduatedTo) {
   const official =
-    typeof graduatedTo === "string" && graduatedTo.startsWith(OFFICIAL_PREFIX) && graduatedTo.length > OFFICIAL_PREFIX.length;
+    typeof graduatedTo === "string" &&
+    PACKAGE_NAME.test(graduatedTo) &&
+    graduatedTo.startsWith(OFFICIAL_PREFIX) &&
+    graduatedTo.length > OFFICIAL_PREFIX.length;
   if (!official) {
     return { problem: `${name}: graduatedTo is ${shown(graduatedTo)}, which is not an Official plugin (${OFFICIAL_PREFIX}<name>)` };
   }
