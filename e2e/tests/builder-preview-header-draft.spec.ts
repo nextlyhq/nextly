@@ -24,6 +24,7 @@ import {
 import { block, canvasRoot, clickBlock } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
+import { storedWords } from "./support/stored-page";
 import { test } from "./support/test";
 
 test.describe.configure({
@@ -271,10 +272,10 @@ async function headerTexts(
     const response = await api.get(`${COMPONENTS}/${id}${query}`);
     expect(response.ok(), await response.text()).toBe(true);
     const body = (await response.json()) as {
-      content?: { nodes?: { id?: string; props?: { text?: string } }[] };
+      content?: { nodes?: { id?: string; props?: { text?: unknown } }[] };
     };
-    return (
-      body.content?.nodes?.find(node => node.id === "brand")?.props?.text ?? ""
+    return storedWords(
+      body.content?.nodes?.find(node => node.id === "brand")?.props?.text
     );
   };
   return {

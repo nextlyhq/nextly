@@ -115,7 +115,9 @@ test("a Heading's text follows typing before blur, and one Undo takes the edit b
   await field.press("Tab");
   await page.keyboard.press(UNDO);
   await expect(heading).toHaveText("Old words");
-  await expect(field).toHaveValue("Old words");
+  // The Heading's text field is a rich field, as a Text's is: its words are
+  // its text, not a value.
+  await expect(field).toHaveText("Old words");
 });
 
 test("a padding typed as 24 moves the canvas, 24p keeps the last valid look", async ({
