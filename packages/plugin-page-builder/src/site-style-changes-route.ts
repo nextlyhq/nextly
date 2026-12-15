@@ -23,7 +23,8 @@
  * left waiting: it was not shown.
  *
  * A discard names each change with the waiting value it was shown, and is
- * refused the same way where someone has changed that value since.
+ * refused the same way where someone has changed that value since. Both
+ * record who settled each value, which a later refusal names.
  *
  * @module site-style-changes-route
  */
@@ -271,7 +272,11 @@ export async function discardDesignChanges(
       const { sections, changes } = discardedChanges(
         read.sections,
         read.changes,
-        keys
+        keys,
+        {
+          ...(setup.by === undefined ? {} : { by: setup.by }),
+          at: (setup.now ?? (() => new Date()))().toISOString(),
+        }
       );
       // Only the sections a discard puts a value back in, so the Single's
       // guards judge exactly what it changes.

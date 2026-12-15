@@ -114,7 +114,7 @@ describe("publishing design changes", () => {
     );
     expect(response.status).toBe(200);
     expect(site.current().changes.pending).toEqual({});
-    expect(site.current().changes.published["token:brand"]).toEqual({
+    expect(site.current().changes.settled["token:brand"]).toEqual({
       by: "ana",
       at: "2026-12-15T06:00:00.000Z",
     });

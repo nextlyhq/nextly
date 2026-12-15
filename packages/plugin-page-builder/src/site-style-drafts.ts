@@ -53,8 +53,12 @@ export const DESIGN_CHANGES_PUBLISH_ROUTE_PATH = "/site/style/changes/publish";
 /** Where "Publish design changes" discards one change, or all of them. */
 export const DESIGN_CHANGES_DISCARD_ROUTE_PATH = "/site/style/changes/discard";
 
-/** The most changes one publish or discard names. */
-export const DESIGN_CHANGES_MAX = 500;
+/**
+ * The most changes one publish or discard names: well above what a whole
+ * import of variables and styles leaves waiting, since the list publishes
+ * every change in one request, all or nothing.
+ */
+export const DESIGN_CHANGES_MAX = 5000;
 
 /** The three sections a design change is made in, as stored or as written. */
 export interface DesignSections {
@@ -75,16 +79,19 @@ export interface PendingDesignChange {
   readonly at: string;
 }
 
-/** Who last published a design value, and when. */
-export interface PublishedDesignValue {
+/** Who last settled a design value (published or discarded it), and when. */
+export interface SettledDesignValue {
   readonly by?: string;
   readonly at: string;
 }
 
-/** The stored field: what waits, and who last published each value. */
+/**
+ * The stored field: what waits, and who last settled each value, publishing
+ * or discarding it, which a refused publish names.
+ */
 export interface StoredDesignChanges {
   readonly pending: Readonly<Record<string, PendingDesignChange>>;
-  readonly published: Readonly<Record<string, PublishedDesignValue>>;
+  readonly settled: Readonly<Record<string, SettledDesignValue>>;
 }
 
 /**
@@ -105,7 +112,7 @@ export interface EditorSiteStyle {
 /** Nothing waiting and nothing recorded: a site that has published nothing since. */
 export const NO_DESIGN_CHANGES: StoredDesignChanges = {
   pending: {},
-  published: {},
+  settled: {},
 };
 
 /**
@@ -119,6 +126,10 @@ const NOT_DESIGN_TOKEN_KEYS: ReadonlySet<string> = new Set([
   "prefix",
   "darkMode",
   "fluidRange",
+  // Display-only: they order and filter what the Design panel and the
+  // pickers list, and change nothing a page draws.
+  "order",
+  "builtInColoursShown",
 ]);
 
 /**
@@ -361,7 +372,7 @@ export function readDesignChanges(raw: unknown): StoredDesignChanges {
   if (!isPlainRecord(held)) return NO_DESIGN_CHANGES;
   return {
     pending: readEntries(held.pending, pendingChangeOf),
-    published: readEntries(held.published, publishedValueOf),
+    settled: readEntries(held.settled, settledValueOf),
   };
 }
 
@@ -397,10 +408,10 @@ function pendingChangeOf(
   };
 }
 
-/** Who last published one value, or `undefined` where it is not readable. */
-function publishedValueOf(
+/** Who last settled one value, or `undefined` where it is not readable. */
+function settledValueOf(
   entry: Record<string, unknown>
-): PublishedDesignValue | undefined {
+): SettledDesignValue | undefined {
   if (typeof entry.at !== "string") return undefined;
   return {
     ...(typeof entry.by === "string" ? { by: entry.by } : {}),
@@ -417,18 +428,18 @@ export function designChangesIssues(raw: unknown): string[] {
   const held = readStoredJson(raw);
   if (held === null || held === undefined) return [];
   if (!isPlainRecord(held)) return ["Design changes must be an object."];
-  return (["pending", "published"] as const).flatMap(part =>
+  return (["pending", "settled"] as const).flatMap(part =>
     partIssues(part, held[part])
   );
 }
 
 /** Why one part of the stored field is not one this module writes. */
-function partIssues(part: "pending" | "published", entries: unknown): string[] {
+function partIssues(part: "pending" | "settled", entries: unknown): string[] {
   if (entries === undefined) return [];
   if (!isPlainRecord(entries)) {
     return [`Design changes' ${part} must be an object.`];
   }
-  const read = part === "pending" ? pendingChangeOf : publishedValueOf;
+  const read = part === "pending" ? pendingChangeOf : settledValueOf;
   return Object.entries(entries).flatMap(([key, entry]) => {
     if (!isDesignValueKey(key)) return [`"${key}" is not a design value.`];
     return isPlainRecord(entry) && read(entry) !== undefined
@@ -502,60 +513,115 @@ export function draftedChanges(
   return { ...changes, pending };
 }
 
+/**
+ * The waiting changes with every value that is back to its live value no
+ * longer waiting: after a write that does not itself wait (Settings', the
+ * server's own) changed a waiting value to the one the site publishes, as an
+ * import's take-back does. The record as it is where none is.
+ */
+export function withoutSettledChanges(
+  changes: StoredDesignChanges,
+  sections: DesignSections
+): StoredDesignChanges {
+  const now = designValues(sections);
+  const pending = Object.fromEntries(
+    Object.entries(changes.pending).filter(
+      ([key, change]) =>
+        !sameValue(valueAt(now, key), {
+          has: change.had,
+          value: change.before,
+        })
+    )
+  );
+  return Object.keys(pending).length === Object.keys(changes.pending).length
+    ? changes
+    : { ...changes, pending };
+}
+
 /** What publishing or discarding names: the design values, by key. */
 export type DesignChangeKeys = readonly string[];
 
+/** Who settles values, and when. */
+export interface SettleStamp {
+  readonly by?: string;
+  readonly at: string;
+}
+
 /**
- * The waiting changes once `keys` are published: they wait no longer, and
- * each is recorded as published by `by` at `at`. What the published record
- * keeps is bounded by the values the site holds: a value no longer held by
- * either reading is dropped from it.
+ * The settled record with `keys` stamped, and bounded by the values the site
+ * holds: a value no longer held, waiting or just settled is dropped from it.
  */
-export function publishedChanges(
+function stampedSettled(
   changes: StoredDesignChanges,
+  pending: Readonly<Record<string, PendingDesignChange>>,
   keys: DesignChangeKeys,
   sections: DesignSections,
-  stamp: { readonly by?: string; readonly at: string }
-): StoredDesignChanges {
-  const pending = { ...changes.pending };
-  const published: Record<string, PublishedDesignValue> = {
-    ...changes.published,
-  };
+  stamp: SettleStamp
+): Record<string, SettledDesignValue> {
+  const settled: Record<string, SettledDesignValue> = { ...changes.settled };
   for (const key of keys) {
-    delete pending[key];
-    published[key] = {
+    settled[key] = {
       ...(stamp.by === undefined ? {} : { by: stamp.by }),
       at: stamp.at,
     };
   }
   const held = designValues(sections);
-  for (const key of Object.keys(published)) {
+  for (const key of Object.keys(settled)) {
     if (!held.has(key) && !(key in pending) && !keys.includes(key)) {
-      delete published[key];
+      delete settled[key];
     }
   }
-  return { pending, published };
+  return settled;
 }
 
 /**
- * The sections and the waiting changes once `keys` are discarded: each value
+ * The waiting changes once `keys` are published: they wait no longer, and
+ * each is recorded as settled by `stamp`.
+ */
+export function publishedChanges(
+  changes: StoredDesignChanges,
+  keys: DesignChangeKeys,
+  sections: DesignSections,
+  stamp: SettleStamp
+): StoredDesignChanges {
+  const pending = { ...changes.pending };
+  for (const key of keys) delete pending[key];
+  return {
+    pending,
+    settled: stampedSettled(changes, pending, keys, sections, stamp),
+  };
+}
+
+/**
+ * The sections and the waiting changes once `keys` are discarded by `stamp`: each value
  * is put back to the one the live site uses, and waits no longer. A key that
  * is not waiting is left alone.
  */
 export function discardedChanges(
   sections: DesignSections,
   changes: StoredDesignChanges,
-  keys: DesignChangeKeys
+  keys: DesignChangeKeys,
+  stamp: SettleStamp
 ): { sections: DesignSections; changes: StoredDesignChanges } {
   const pending = { ...changes.pending };
   let next = sections;
+  const discarded: string[] = [];
   for (const key of keys) {
     const change = pending[key];
     if (change === undefined) continue;
     next = withValue(next, key, liveValueOf(change));
     delete pending[key];
+    discarded.push(key);
   }
-  return { sections: next, changes: { ...changes, pending } };
+  return {
+    sections: next,
+    changes: {
+      pending,
+      // Recorded as settled, so a publish of a list showing the discarded
+      // change names who discarded it.
+      settled: stampedSettled(changes, pending, discarded, next, stamp),
+    },
+  };
 }
 
 /** One side of a listed change: the value stored, where one is. */
@@ -634,7 +700,7 @@ export function designChangeConflicts(
       if (!sameValue(current, shown)) {
         conflicts.push({
           key: change.key,
-          ...by(changes.published[change.key]?.by),
+          ...by(changes.settled[change.key]?.by),
         });
       }
       continue;
@@ -650,7 +716,7 @@ export function designChangeConflicts(
     if (!sameValue(live, shownLive)) {
       conflicts.push({
         key: change.key,
-        ...by(changes.published[change.key]?.by ?? waiting.by),
+        ...by(changes.settled[change.key]?.by ?? waiting.by),
       });
     }
   }
@@ -693,12 +759,6 @@ export function designSectionsAfter(
 }
 
 // --- How a design value is named and shown ---------------------------------
-
-/** The plain names of the variables section's own design settings. */
-const SETTING_NAMES: Readonly<Record<string, string>> = {
-  order: "Order in Design",
-  builtInColoursShown: "Built-in colors shown",
-};
 
 /**
  * The site's two font roles, named as the Design panel's Type tab names them
@@ -749,7 +809,7 @@ const VALUE_NAMERS: Readonly<
       : id),
   text: id =>
     `${(SITE_TEXT_LABELS as Readonly<Record<string, string>>)[id] ?? id} text`,
-  tokens: id => SETTING_NAMES[id] ?? id,
+  tokens: id => id,
   font: (id, entry) => {
     const face = entry ?? {};
     const family = typeof face.family === "string" ? face.family : id;

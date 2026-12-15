@@ -302,7 +302,7 @@ describe("what the editor's route answers", () => {
       fonts: null,
       classes: [],
       breakpoints: null,
-      designChanges: { pending: {}, published: {} },
+      designChanges: { pending: {}, settled: {} },
     });
     expect(reads).toEqual([{ slug: SITE_STYLE_SLUG, overrideAccess: true }]);
   });
@@ -329,7 +329,7 @@ describe("what the editor's route answers", () => {
               },
             ],
           },
-          designChanges: JSON.stringify({ pending: waiting, published: {} }),
+          designChanges: JSON.stringify({ pending: waiting, settled: {} }),
         }),
       },
       {}
@@ -339,7 +339,7 @@ describe("what the editor's route answers", () => {
         { name: "color.brand", kind: "color", values: { light: "#1D4ED8" } },
       ],
     });
-    expect(answer.designChanges).toEqual({ pending: waiting, published: {} });
+    expect(answer.designChanges).toEqual({ pending: waiting, settled: {} });
   });
 
   it("answers the Single's version as the same read gave it", async () => {

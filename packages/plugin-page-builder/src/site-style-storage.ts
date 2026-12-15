@@ -61,6 +61,7 @@ import {
   publishedSections,
   readDesignChanges,
   type StoredDesignChanges,
+  withoutSettledChanges,
 } from "./site-style-drafts";
 import { fluidClassesFollowRange } from "./site-style-fluid-classes";
 import {
@@ -915,10 +916,6 @@ export const DESIGN_CHANGES_WRITE_CONTEXT: Readonly<Record<string, unknown>> = {
   [DESIGN_CHANGES_WRITE]: true,
 };
 
-/** What a write setting the waiting design changes outside their routes is told. */
-const DESIGN_CHANGES_OUTSIDE_THEIR_ROUTES =
-  "Design changes are published or discarded with Publish design changes.";
-
 /** A write's hook call, as the design changes judge it. */
 interface DesignWriteHook {
   data?: Record<string, unknown>;
@@ -934,22 +931,25 @@ function madeByCaller(hook: DesignWriteHook): boolean {
 }
 
 /**
- * Refuse a caller's write that sets the waiting design changes itself: what
+ * Leave out of a caller's write the waiting design changes it sends: what
  * waits is recorded by the Single from the values a write changes, and moved
  * only by the publish and discard routes, which judge who may and what the
- * author was shown. Server code acting as nobody is trusted, as everywhere on
- * this Single.
+ * author was shown. Left out rather than refused, so a write that carries the
+ * field through unread (a restored version's snapshot, a form sending every
+ * field) still stores its sections, which then wait as any change does.
+ * Server code acting as nobody is trusted, as everywhere on this Single.
  */
-function refuseDesignChangesOutsideTheirRoutes(hook: DesignWriteHook): void {
+function ignoreDesignChangesOutsideTheirRoutes(
+  hook: DesignWriteHook
+): Record<string, unknown> | undefined {
   const data = hook.data;
-  if (data === undefined || !Object.hasOwn(data, DESIGN_CHANGES_FIELD)) return;
-  if (hook.context?.[DESIGN_CHANGES_WRITE] === true) return;
-  if (!madeByCaller(hook)) return;
-  throw new NextlyError({
-    code: "FORBIDDEN",
-    publicMessage: DESIGN_CHANGES_OUTSIDE_THEIR_ROUTES,
-    logContext: { reason: "design-changes-outside-their-routes" },
-  });
+  if (data === undefined || !Object.hasOwn(data, DESIGN_CHANGES_FIELD)) {
+    return undefined;
+  }
+  if (hook.context?.[DESIGN_CHANGES_WRITE] === true) return undefined;
+  if (!madeByCaller(hook)) return undefined;
+  const { [DESIGN_CHANGES_FIELD]: _ignored, ...rest } = data;
+  return rest;
 }
 
 /**
@@ -982,18 +982,25 @@ function recordDesignChanges(
 ): (hook: DesignWriteHook) => Record<string, unknown> | undefined {
   return hook => {
     const data = hook.data;
-    if (data === undefined || !designWriteWaits(hook)) return undefined;
+    if (data === undefined || hook.context?.[DESIGN_CHANGES_WRITE] === true) {
+      return undefined;
+    }
     const touches = ["tokens", "fonts", "classes"].some(section =>
       Object.hasOwn(data, section)
     );
     if (!touches) return undefined;
     const stored = readDesignChanges(hook.originalData?.[DESIGN_CHANGES_FIELD]);
-    const next = draftedChanges(stored, {
-      before: designSectionsOf(hook.originalData),
-      after: designSectionsAfter(hook.originalData, data),
-      ...(hook.user === undefined ? {} : { by: hook.user.id }),
-      at: now().toISOString(),
-    });
+    const after = designSectionsAfter(hook.originalData, data);
+    // A write that does not wait changes nothing that waits, except that a
+    // waiting value it puts back to its live value waits no longer.
+    const next = designWriteWaits(hook)
+      ? draftedChanges(stored, {
+          before: designSectionsOf(hook.originalData),
+          after,
+          ...(hook.user === undefined ? {} : { by: hook.user.id }),
+          at: now().toISOString(),
+        })
+      : withoutSettledChanges(stored, after);
     if (sameStoredValue(next, stored)) return undefined;
     return { ...data, [DESIGN_CHANGES_FIELD]: next };
   };
@@ -1055,7 +1062,7 @@ export function siteStyleSingle(
         variableRemovalGuard(variablesInUse, policy.defaults),
         sharedStyleVariableGuard(policy.defaults),
         // What waits for Publish moves only through its routes.
-        refuseDesignChangesOutsideTheirRoutes,
+        ignoreDesignChangesOutsideTheirRoutes,
       ],
       // Last, on the sections every guard above has judged: an author's
       // change of a design value waits for Publish.

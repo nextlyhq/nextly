@@ -13,8 +13,8 @@
  * "Publish without them" leads: design changes reach every page, so they go
  * live only when asked for, never on Enter. "Publish design changes too"
  * publishes them first, as listed; where someone changed one since, nothing
- * is published, the page included, and the refusal says who. Cancel, Esc or
- * a click outside calls the publish off.
+ * is published, the page included, and the refusal says who. Cancel or Esc
+ * calls the publish off.
  *
  * @module admin/editor/top-bar/design-changes-offer
  */

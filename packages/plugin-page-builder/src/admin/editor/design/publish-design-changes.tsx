@@ -93,6 +93,7 @@ export function PublishDesignChangesView({
   const [busy, setBusy] = React.useState<Busy>(null);
   const [problem, setProblem] = React.useState<string | null>(null);
   const [asking, setAsking] = React.useState(false);
+  const trigger = React.useRef<HTMLButtonElement>(null);
 
   const run = React.useCallback(
     async (what: Exclude<Busy, null>, act: () => Promise<void>) => {
@@ -130,6 +131,7 @@ export function PublishDesignChangesView({
       <Popover open={open} onOpenChange={onOpenChange}>
         <PopoverTrigger asChild>
           <button
+            ref={trigger}
             type="button"
             className="nx-pb-design-changes__button"
             disabled={items.length === 0}
@@ -219,7 +221,15 @@ export function PublishDesignChangesView({
                 onClick={() =>
                   void run("publish", async () => {
                     await publish(items);
+                    // With nothing left waiting the button goes, so focus
+                    // goes to the panel's open tab rather than the page.
+                    const tab = trigger.current
+                      ?.closest("section")
+                      ?.querySelector<HTMLElement>(
+                        '[role="tab"][aria-selected="true"]'
+                      );
                     setOpen(false);
+                    requestAnimationFrame(() => tab?.focus());
                   })
                 }
               >
@@ -288,6 +298,7 @@ export function DesignChangeText({
             <>
               <span className="nx-pb-design-changes__from">{line.from}</span>
               <ArrowRight
+                role="img"
                 aria-label="to"
                 size={12}
                 className="nx-pb-design-changes__arrow"

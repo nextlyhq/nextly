@@ -194,6 +194,13 @@ describe.each(getConfiguredTestDialects())(
       expect(designChangeList(stored, changes)).toEqual([]);
       expect(await pageCss(t)).toContain(`${BRAND}:#2563eb`);
       expect(await pageCss(t)).toBe(await pageCss(t, true));
+      // And the record keeps working from there: the first Design edit after
+      // the upgrade waits, and the site still serves what it published.
+      await editBrand(t, "#1d4ed8", "ana");
+      expect((await listNow(t)).map(change => change.key)).toEqual([
+        "token:brand",
+      ]);
+      expect(await pageCss(t)).toContain(`${BRAND}:#2563eb`);
     });
   }
 );

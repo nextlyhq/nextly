@@ -14,6 +14,7 @@ import {
   publishedSections,
   readDesignChanges,
   type DesignSections,
+  withoutSettledChanges,
 } from "./site-style-drafts";
 
 const brand = (light: string) => ({
@@ -147,7 +148,7 @@ describe("a Design edit waits for Publish", () => {
     expect(live.get("style:card")).toMatchObject({ label: "Card" });
   });
 
-  it("never drafts the site's settings, nor a shared style's lock", () => {
+  it("never drafts the site's settings, a shared style's lock, or what only the panel lists", () => {
     const before = sections();
     const after = sections({
       tokens: {
@@ -155,6 +156,9 @@ describe("a Design edit waits for Publish", () => {
         prefix: "--brand-",
         fluidRange: { min: 320, max: 1440 },
         darkMode: "media",
+        // Display-only: the order the panel lists in, and its built-in colors.
+        order: ["brand"],
+        builtInColoursShown: false,
       },
       classes: [
         { ...(before.classes as Record<string, unknown>[])[0], locked: true },
@@ -247,14 +251,17 @@ describe("publishing and discarding", () => {
       "text:h1",
       "token:font.heading",
     ]);
-    expect(next.published["token:brand"]).toEqual({ by: "u2", at: later });
+    expect(next.settled["token:brand"]).toEqual({ by: "u2", at: later });
     expect(brandOf(publishedSections(after, next))).toEqual(brand("#1D4ED8"));
   });
 
   it("discards one value back to the live one and leaves the rest waiting", () => {
-    const { sections: kept, changes: left } = discardedChanges(after, changes, [
-      "token:font.heading",
-    ]);
+    const { sections: kept, changes: left } = discardedChanges(
+      after,
+      changes,
+      ["token:font.heading"],
+      { by: "u3", at: later }
+    );
     expect(designValues(kept).get("token:font.heading")).toMatchObject({
       values: { light: "Inter" },
     });
@@ -269,7 +276,8 @@ describe("publishing and discarding", () => {
     const { sections: kept, changes: left } = discardedChanges(
       after,
       changes,
-      Object.keys(changes.pending)
+      Object.keys(changes.pending),
+      { by: "u3", at: later }
     );
     expect(designValues(kept)).toEqual(designValues(before));
     expect(left.pending).toEqual({});
@@ -345,7 +353,7 @@ describe("two people publishing the same value", () => {
           before: brand("#CCCCCC"),
         },
       },
-      published: { "token:brand": { by: "them", at: later } },
+      settled: { "token:brand": { by: "them", at: later } },
     };
     expect(designChangeConflicts(mine, moved, listed)).toEqual([
       { key: "token:brand", by: "them" },
@@ -389,7 +397,7 @@ describe("the stored field and how a change reads", () => {
   it("reads SQLite's text as the stored field", () => {
     const raw = JSON.stringify({
       pending: { "token:brand": { had: false, at } },
-      published: {},
+      settled: {},
     });
     expect(readDesignChanges(raw).pending).toEqual({
       "token:brand": { had: false, at },
@@ -447,5 +455,63 @@ describe("the stored field and how a change reads", () => {
         { has: false }
       )
     ).toEqual([{ part: "", from: "#000", to: "Removed" }]);
+  });
+});
+
+describe("who a refusal names, and values put back by a write that does not wait", () => {
+  const before = sections();
+  const drafted = sections({
+    tokens: { tokens: [brand("#BBBBBB")], prefix: "--nx-" },
+  });
+
+  it("names who discarded a listed change since the list was opened", () => {
+    const shown = draftedChanges(NO_DESIGN_CHANGES, {
+      before,
+      after: drafted,
+      by: "ben",
+      at,
+    });
+    const listed = designChangeList(drafted, shown);
+    const { sections: kept, changes: left } = discardedChanges(
+      drafted,
+      shown,
+      ["token:brand"],
+      {
+        by: "ben",
+        at: later,
+      }
+    );
+    expect(left.settled["token:brand"]).toEqual({ by: "ben", at: later });
+    expect(designChangeConflicts(kept, left, listed)).toEqual([
+      { key: "token:brand", by: "ben" },
+    ]);
+  });
+
+  it("stops waiting for a value a write puts back to its live value, and keeps the rest", () => {
+    const held = (before.tokens as { tokens: unknown[] }).tokens;
+    const withTokens = (tokens: unknown[]) =>
+      sections({ tokens: { ...(before.tokens as object), tokens } });
+    const accent = {
+      id: "accent",
+      name: "color.accent",
+      kind: "color",
+      values: { light: "#f00" },
+    };
+    const both = withTokens([brand("#BBBBBB"), held[1], accent]);
+    const waiting = draftedChanges(NO_DESIGN_CHANGES, {
+      before,
+      after: both,
+      at,
+    });
+    expect(Object.keys(waiting.pending).sort()).toEqual([
+      "token:accent",
+      "token:brand",
+    ]);
+    // The added accent taken out again, as an import's take-back does.
+    const takenBack = withTokens([brand("#BBBBBB"), held[1]]);
+    expect(
+      Object.keys(withoutSettledChanges(waiting, takenBack).pending)
+    ).toEqual(["token:brand"]);
+    expect(withoutSettledChanges(waiting, both)).toBe(waiting);
   });
 });

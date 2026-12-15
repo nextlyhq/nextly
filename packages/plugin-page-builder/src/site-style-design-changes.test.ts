@@ -103,29 +103,79 @@ describe("an author's change of a design value", () => {
   });
 });
 
-describe("what waits is moved only by its routes", () => {
-  it("refuses an author's write that sets it", async () => {
-    await expect(
-      written({
-        data: { designChanges: { pending: {}, published: {} } },
-        originalData: stored,
-        user: author,
-      })
-    ).rejects.toMatchObject({
-      code: "FORBIDDEN",
-      publicMessage:
-        "Design changes are published or discarded with Publish design changes.",
+describe("a write that does not wait", () => {
+  it("stops a waiting value waiting where it puts that value back to the live one", async () => {
+    const waiting = {
+      ...stored,
+      tokens: {
+        tokens: [
+          brand("#2563EB"),
+          {
+            id: "accent",
+            name: "color.accent",
+            kind: "color",
+            values: { light: "#f00" },
+          },
+        ],
+        prefix: "--nx-",
+      },
+      designChanges: {
+        pending: {
+          "token:accent": { had: false, at: "2026-12-15T05:00:00.000Z" },
+        },
+        settled: {},
+      },
+    };
+    // The server's own write (an import's take-back) removing the accent.
+    const data = await written({
+      data: { tokens: { tokens: [brand("#2563EB")], prefix: "--nx-" } },
+      originalData: waiting,
     });
+    expect(readDesignChanges(data.designChanges).pending).toEqual({});
+  });
+});
+
+describe("what waits is moved only by its routes", () => {
+  it("leaves it out of an author's write, which still waits as any change does", async () => {
+    const data = await written({
+      data: {
+        tokens: { tokens: [brand("#1D4ED8")], prefix: "--nx-" },
+        // A restored version's snapshot carries the field through.
+        designChanges: { pending: {}, settled: {} },
+      },
+      originalData: stored,
+      user: author,
+    });
+    expect(Object.keys(readDesignChanges(data.designChanges).pending)).toEqual([
+      "token:brand",
+    ]);
+  });
+
+  it("leaves it out of an author's write of nothing else", async () => {
+    const data = await written({
+      data: { designChanges: { pending: {}, settled: {} } },
+      originalData: {
+        ...stored,
+        designChanges: {
+          pending: {
+            "token:brand": { had: false, at: "2026-12-15T05:00:00.000Z" },
+          },
+          settled: {},
+        },
+      },
+      user: author,
+    });
+    expect(data).not.toHaveProperty("designChanges");
   });
 
   it("lets the routes' own write set it", async () => {
     const data = await written({
-      data: { designChanges: { pending: {}, published: {} } },
+      data: { designChanges: { pending: {}, settled: {} } },
       originalData: stored,
       user: author,
       context: { ...DESIGN_CHANGES_WRITE_CONTEXT },
     });
-    expect(data.designChanges).toEqual({ pending: {}, published: {} });
+    expect(data.designChanges).toEqual({ pending: {}, settled: {} });
   });
 });
 
@@ -154,7 +204,7 @@ describe("the published read", () => {
                 at: "2026-12-15T05:00:00.000Z",
               },
             },
-            published: {},
+            settled: {},
           }),
         }),
       },
