@@ -16,6 +16,7 @@ import { ErrorBoundary } from "@admin/components/shared/error-boundary";
 import { ThemeAwareLogo } from "@admin/components/shared/ThemeAwareLogo";
 import { useBranding } from "@admin/context/providers/BrandingProvider";
 import { useRouter } from "@admin/hooks/useRouter";
+import { useT } from "@admin/lib/i18n/I18nProvider";
 
 import {
   ChromeSuppressionProvider,
@@ -341,20 +342,12 @@ function DashboardChrome({
                 {/* Named container so content responds to the panel width
                   (viewport minus sidebar), not the viewport. */}
                 <MainRegion>
+                  {/* Cleared by moving to another screen, so the screen
+                      moved to is drawn rather than the last one's error,
+                      or by Try again; never by this layout drawing again. */}
                   <ErrorBoundary
-                    fallback={
-                      <div className="flex h-full items-center justify-center bg-background p-6 text-center">
-                        <div className="max-w-md rounded-lg bg-card p-6 shadow-xl  border border-border">
-                          <h2 className="text-xl font-bold text-foreground mb-2">
-                            Something went wrong
-                          </h2>
-                          <p className="text-sm text-muted-foreground">
-                            Failed to load the dashboard content. Please try
-                            refreshing the page.
-                          </p>
-                        </div>
-                      </div>
-                    }
+                    resetKeys={[pathname]}
+                    fallback={({ reset }) => <ScreenFailed reset={reset} />}
                   >
                     {children}
                   </ErrorBoundary>
@@ -365,6 +358,35 @@ function DashboardChrome({
         </RailFootPluginItemsProvider>
       </SidebarProvider>
     </MediaProvider>
+  );
+}
+
+/** What the content column shows when its screen fails, with Try again. */
+function ScreenFailed({ reset }: { reset: () => void }): React.JSX.Element {
+  const t = useT();
+  return (
+    <div className="flex h-full items-center justify-center bg-background p-6 text-center">
+      <div
+        role="alert"
+        className="max-w-md rounded-lg bg-card p-6 shadow-xl  border border-border"
+      >
+        <h2 className="text-xl font-bold text-foreground mb-2">
+          Something went wrong
+        </h2>
+        <p className="text-sm text-muted-foreground">
+          Failed to load the dashboard content.
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="mt-4"
+          onClick={reset}
+        >
+          {t("nextly.errors.section.retry")}
+        </Button>
+      </div>
+    </div>
   );
 }
 

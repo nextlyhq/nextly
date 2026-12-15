@@ -5,8 +5,8 @@
  * sides hold, and Reset beside it while they hold a value of their own.
  *
  * The picker lists the site's named spacing steps, smallest first, each with
- * its size, then "Custom…", which turns the picker into a number with its
- * unit. Shown in it: the step's name and a dot for a value set here
+ * its size, then "Custom…", kept in view at the list's foot, which turns the
+ * picker into a number with its unit. Shown in it: the step's name and a dot for a value set here
  * ("Roomy"), "Custom · 24 px" for a number set here, and, greyed, the value
  * in force with where it comes from ("Normal · site default"). Units show
  * only for a custom value; the CSS names only while "Show CSS names" is on.
@@ -213,17 +213,23 @@ function StepPicker(
           />
         ) : null}
       </SelectTrigger>
-      <SelectContent className="nx-builder-tokens nx-spacing-row__list">
+      <SelectContent
+        className="nx-builder-tokens nx-spacing-row__list"
+        // "Custom…" kept at the list's foot, in view however many steps the
+        // site has: a person reaches it without scrolling the list, and the
+        // keyboard still reaches it after the last step.
+        footer={
+          <SelectItem value={CUSTOM}>
+            {SPACING_ROW_WORDS.custom}
+            <span className="nx-spacing-row__size">
+              {SPACING_ROW_WORDS.typeANumber}
+            </span>
+          </SelectItem>
+        }
+      >
         <StepItems steps={steps.lead} />
         {steps.rest.length === 0 ? null : <SelectSeparator />}
         <StepItems steps={steps.rest} />
-        <SelectSeparator />
-        <SelectItem value={CUSTOM}>
-          {SPACING_ROW_WORDS.custom}
-          <span className="nx-spacing-row__size">
-            {SPACING_ROW_WORDS.typeANumber}
-          </span>
-        </SelectItem>
       </SelectContent>
     </Select>
   );

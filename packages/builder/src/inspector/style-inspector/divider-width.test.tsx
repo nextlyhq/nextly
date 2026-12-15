@@ -184,18 +184,19 @@ function width(): HTMLElement {
   return within(fields).getByRole("radiogroup", { name: "Width" });
 }
 
-/** Width's choices, by their words. */
+/** Width's choices, by their words: each is an icon, named by them. */
 function choices(): string[] {
   return within(width())
     .getAllByRole("radio")
-    .map(radio => radio.textContent?.trim() ?? "");
+    .map(radio => radio.getAttribute("aria-label")?.trim() ?? "");
 }
 
 function chosen(): string | undefined {
   return within(width())
     .getAllByRole("radio")
     .find(radio => radio.getAttribute("aria-checked") === "true")
-    ?.textContent?.trim();
+    ?.getAttribute("aria-label")
+    ?.trim();
 }
 
 function choose(choice: string): void {
