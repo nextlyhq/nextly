@@ -227,8 +227,10 @@ const route = createPublicBlocksPage({
   // screen sizes, tokens and styles. The route reads the page builder's
   // remotePatterns, limits and maxQueries itself, so it states none of them.
   siteStyles: {
-    // `drafts` is true only in a preview the editor opened, which then shows
-    // the design changes still waiting to be published.
+    // `drafts` is true in a preview opened from the editor, and on a route
+    // set to serve every draft (`draft: true`); there it shows the design
+    // changes still waiting to be published. Visitors of a public route
+    // never get them.
     read: ({ drafts }) => loadSiteStyle({ nextly: reader, draft: drafts }),
     // Named so that saving the site style refreshes cached pages.
     singles: [SITE_STYLE_SLUG],
@@ -532,8 +534,10 @@ const { ContentPage, generateMetadata } = createBlocksPage({
   field: "content",
   nextly: reader,
   siteStyles: {
-    // `drafts` is true only in a preview the editor opened: it shows the
-    // design changes still waiting to be published, and visitors never do.
+    // `drafts` is true in a preview opened from the editor, and on a route
+    // set to serve every draft (`draft: true`); there it shows the design
+    // changes still waiting to be published. Visitors of a public route
+    // never get them.
     read: ({ drafts }) => loadSiteStyle({ nextly: reader, draft: drafts }),
     // Named so that saving the site style refreshes cached pages.
     singles: [SITE_STYLE_SLUG],

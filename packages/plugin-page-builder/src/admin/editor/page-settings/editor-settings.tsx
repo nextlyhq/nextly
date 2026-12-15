@@ -278,14 +278,15 @@ export function useEditorSettings(
     (): RenderSettings =>
       // Remounted when a style change is undone or redone, as every surface
       // showing the site's style is, so its breakpoints show the set
-      // replayed. Drawn afresh for each request to open it (the right
+      // replayed; kept through a discard of design changes, which touches
+      // no screen size, so its drafts survive one made from inside it. Drawn afresh for each request to open it (the right
       // panel's "All page settings…", a Pages row's "Settings"), so it opens
       // on the page's own first tab, whichever tab it was left on.
       dialog => (
         <SettingsDoor
           dialog={dialog}
           site={initialTab => (
-            <RemountOnStyleReplay>
+            <RemountOnStyleReplay keepOnRewrite>
               <EditorSiteSettings
                 dialog={dialog}
                 initialTab={initialTab}
@@ -299,7 +300,7 @@ export function useEditorSettings(
             </RemountOnStyleReplay>
           )}
           page={open => (
-            <RemountOnStyleReplay>
+            <RemountOnStyleReplay keepOnRewrite>
               <SettingsDialog
                 key={settingsKey}
                 {...dialog}

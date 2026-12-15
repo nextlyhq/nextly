@@ -39,6 +39,7 @@ import {
 import { cardAnchor, NOWHERE, type Measurable } from "./insert-panel-summon";
 import type { InsertPanelProps } from "./insert-panel-types";
 import {
+  EndOfPageLink,
   PlaceSwitch,
   placementSentence,
   placementWords,
@@ -454,6 +455,10 @@ function howToAdd(entry: InsertEntry): string {
  * switch instead ({@link PlaceSwitch}), pressed where the highlighted tile
  * (or at rest, a content block) goes, or where the author flipped it. The
  * canvas line follows the same half, and the other one while Alt is held.
+ *
+ * Given `onEndOfPage`, the line offers "End of page" beside it while it names
+ * any other place ({@link EndOfPageLink}); where it already says the end of
+ * the page, it offers nothing.
  */
 export function PlacementLine({
   document,
@@ -467,6 +472,8 @@ export function PlacementLine({
   choice,
   altHeld,
   onChoose,
+  onEndOfPage,
+  endOfPageChosen = false,
 }: {
   document: BlockDocument;
   /** The canvas press the panel answered, while its line is highlighted. */
@@ -483,6 +490,10 @@ export function PlacementLine({
   /** Whether Alt (Option on a Mac) is held: the next click adds to the other half. */
   altHeld: boolean;
   onChoose: (choice: PlaceChoice) => void;
+  /** Sends the next block to the end of the page; no link without it. */
+  onEndOfPage?: (() => void) | undefined;
+  /** Whether "End of page" was chosen and holds for the next add. */
+  endOfPageChosen?: boolean;
 }): React.JSX.Element {
   const highlighted = useCommandHighlight();
   const entry = shown
@@ -496,8 +507,9 @@ export function PlacementLine({
     clickedOffer(raw, choice, switchable, altHeld)
   );
   usePublishInsertionPreview(preview);
-  if (switchable !== undefined && pressed !== undefined) {
-    return (
+  const named = own ?? first;
+  const line =
+    switchable !== undefined && pressed !== undefined ? (
       <PlaceSwitch
         document={document}
         selectedId={switchable.selectedId}
@@ -507,14 +519,63 @@ export function PlacementLine({
         flash={flash}
         onChoose={onChoose}
       />
+    ) : (
+      <PlaceWords
+        flash={flash}
+        // Quiet while "End of page" holds: the row's own region says it, as
+        // the line itself is drawn anew when it replaces the switch.
+        following={entry !== undefined || endOfPageChosen}
+        words={placementWords(lead, document, named)}
+      />
     );
-  }
+  // Read from the resting place, so the link does not come and go as the
+  // highlight moves; with a selection that place is never the page's end.
   return (
-    <PlaceWords
-      flash={flash}
-      following={entry !== undefined}
-      words={placementWords(lead, document, own ?? first)}
+    <WithEndOfPage
+      line={line}
+      atEnd={first.kind === "document-end"}
+      onEndOfPage={onEndOfPage}
+      chosenStatus={
+        endOfPageChosen ? `Adding ${placeWords(document, first)}` : ""
+      }
     />
+  );
+}
+
+/**
+ * The place line, with "End of page" beside it while it names another place,
+ * given the panel's `onEndOfPage`; the line alone without it.
+ */
+function WithEndOfPage({
+  line,
+  atEnd,
+  onEndOfPage,
+  chosenStatus,
+}: {
+  line: React.JSX.Element;
+  atEnd: boolean;
+  onEndOfPage: (() => void) | undefined;
+  /**
+   * What the row's polite region says once "End of page" is chosen. The
+   * region is there before the choice, so a screen reader hears it even
+   * where the choice replaces the Inside / After switch, whose own region
+   * goes with it.
+   */
+  chosenStatus: string;
+}): React.JSX.Element {
+  if (onEndOfPage === undefined) return line;
+  return (
+    <div className="nx-insert-panel__place-row">
+      {line}
+      {atEnd ? null : <EndOfPageLink onChoose={onEndOfPage} />}
+      <span
+        className="nx-sr-only"
+        aria-live="polite"
+        data-end-of-page-status=""
+      >
+        {chosenStatus}
+      </span>
+    </div>
   );
 }
 

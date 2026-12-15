@@ -1042,3 +1042,14 @@
 .nx-pb-design-changes__offer .nx-pb-design-changes__footer {
   flex-wrap: nowrap;
 }
+/* The design changes a refused screen-size change waits on, in its step. */
+.nx-pb-waiting-changes {
+  display: grid;
+  gap: 8px;
+}
+.nx-pb-waiting-changes > p {
+  margin: 0;
+}
+.nx-pb-waiting-changes__rows.nx-pb-waiting-changes__rows {
+  max-height: 240px;
+}

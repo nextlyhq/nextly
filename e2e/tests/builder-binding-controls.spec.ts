@@ -116,9 +116,7 @@ test.describe("binding a prop from the inspector", () => {
     ).toBeVisible({
       timeout: 30_000,
     });
-    await expect(page.getByRole("textbox", { name: "Text" })).toHaveValue(
-      title
-    );
+    await expect(page.getByRole("textbox", { name: "Text" })).toHaveText(title);
 
     // The save's own write, answered, before the page is opened again.
     const saved = page.waitForResponse(
@@ -130,9 +128,7 @@ test.describe("binding a prop from the inspector", () => {
     await pressSave(page);
     await saved;
     await openHeading(page, id);
-    await expect(page.getByRole("textbox", { name: "Text" })).toHaveValue(
-      title
-    );
+    await expect(page.getByRole("textbox", { name: "Text" })).toHaveText(title);
     await expect(
       page.getByRole("button", { name: /^Text: connected to/ })
     ).toHaveCount(0);

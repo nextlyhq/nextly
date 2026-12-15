@@ -12,7 +12,14 @@
  */
 import { apiErrorMessage, writePluginRoute } from "@nextlyhq/plugin-sdk/admin";
 import { useCan } from "@nextlyhq/plugin-sdk/client";
-import { useCallback, useContext, useMemo } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { PAGE_BUILDER_PLUGIN_NAME } from "../../../library-contract";
 import type { SiteStyleData } from "../../../site-style";
@@ -111,12 +118,24 @@ function shownError(error: unknown, fallback: string): Error {
   return new Error(apiErrorMessage(error, fallback));
 }
 
+/** How a screen showing the waiting changes takes a discard. */
+export interface DesignChangesOptions {
+  /**
+   * Whether a screen with no editor holding the values (no history) is read
+   * afresh after a discard, as the Fonts page is, where everything shown is
+   * the discarded value. False where nothing on the screen draws them (the
+   * Settings screen), so a draft held on another of its tabs is kept.
+   */
+  readonly reloadWhereNoEditor?: boolean;
+}
+
 /**
  * The waiting design changes, and publishing and discarding them, shown
  * against `defaults`, the site's code tier as the editor reads it.
  */
 export function useDesignChanges(
-  defaults: SiteStyleData | undefined
+  defaults: SiteStyleData | undefined,
+  { reloadWhereNoEditor = true }: DesignChangesOptions = {}
 ): DesignChanges {
   const { data, refetch, readFresh } = useStoredSiteStyle();
   const held = useHeldSiteStyle();
@@ -163,15 +182,86 @@ export function useDesignChanges(
         await refetch();
         throw shownError(error, "The design changes couldn't be discarded.");
       }
-      await refetch();
+      // Remounted only on a read that holds the values put back: a failed one
+      // keeps the earlier answer, which still shows the discarded change.
+      const read = await refetch();
+      if (read.isError) {
+        throw new Error(
+          "The change was discarded, but the site style couldn't be read again. Reload to see it."
+        );
+      }
       // The studios hold their own copy of what they edit: once the read
       // holds the values put back, they remount on it, as after an undo.
       // Where no editor holds them (the Fonts page), the screen is read
-      // afresh instead; everything on it is saved.
-      if (history?.rewritten === undefined) window.location.reload();
-      else history.rewritten();
+      // afresh instead; everything on it is saved. A screen that draws none
+      // of them keeps what it shows.
+      if (history?.rewritten !== undefined) history.rewritten();
+      else if (reloadWhereNoEditor) window.location.reload();
     },
-    [refetch, history]
+    [refetch, history, reloadWhereNoEditor]
   );
   return { items, mayChange, settle, publish, discard };
+}
+
+/**
+ * Where a screen's opening read of the waiting changes stands: not asked,
+ * being made, made, or failed. Only a made read lets the changes be
+ * published or discarded, since a failed one leaves the earlier answer,
+ * which may lack the edit just saved.
+ */
+export type SettlePhase = "idle" | "settling" | "ready" | "failed";
+
+/** A screen's opening read of the waiting changes, and asking it again. */
+export interface SettleState {
+  readonly phase: SettlePhase;
+  /** Why the read failed, while it has. */
+  readonly problem: string | null;
+  /** Makes the read (again): held saves written, the site style read afresh. */
+  readonly start: () => void;
+  /** Forgets the read, as a list closing does. */
+  readonly reset: () => void;
+}
+
+/** What a failed opening read says. */
+export const SETTLE_FAILED =
+  "The design changes couldn't be read. Try again to see what waits.";
+
+/**
+ * The opening read the list and Settings' refused step both make before
+ * they act: the one place that decides whether their buttons may act. An
+ * answer for a read since replaced, or for a screen gone, changes nothing.
+ */
+export function useSettle(settle: DesignChanges["settle"]): SettleState {
+  const [phase, setPhase] = useState<SettlePhase>("idle");
+  const [problem, setProblem] = useState<string | null>(null);
+  const turn = useRef(0);
+  useEffect(
+    () => () => {
+      turn.current += 1;
+    },
+    []
+  );
+  const start = useCallback(() => {
+    const asked = ++turn.current;
+    setPhase("settling");
+    setProblem(null);
+    settle().then(
+      () => {
+        if (turn.current === asked) setPhase("ready");
+      },
+      () => {
+        if (turn.current !== asked) return;
+        // The read's own words name a transport fault; what the author
+        // needs is that nothing can act yet, and how to go on.
+        setProblem(SETTLE_FAILED);
+        setPhase("failed");
+      }
+    );
+  }, [settle]);
+  const reset = useCallback(() => {
+    turn.current += 1;
+    setPhase("idle");
+    setProblem(null);
+  }, []);
+  return { phase, problem, start, reset };
 }

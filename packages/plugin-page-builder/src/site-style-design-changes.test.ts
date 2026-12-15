@@ -271,7 +271,7 @@ describe("a screen size removed or put back in Settings while a style's change w
     ).rejects.toMatchObject({
       code: "CONFLICT",
       publicMessage: expect.stringContaining(
-        "Publish or discard them in the builder's Design panel first"
+        "Publish or discard them first, then change the screen sizes"
       ),
     });
   });

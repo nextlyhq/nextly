@@ -212,3 +212,35 @@ describe("the page's Publish with design changes waiting", () => {
     }
   });
 });
+
+describe("a page write that fails while the question is open", () => {
+  it("publishes no design change", async () => {
+    const changes = changesOf();
+    render(<DesignChangesOfferFor changes={changes} />);
+    let settledCalls = 0;
+    const steps: ((live: unknown) => Promise<void>)[] = [];
+    const store = {
+      writesSettled: async () => true,
+      checkBeforeWrite: () => undefined,
+      beforeGoingLive: (step: (live: unknown) => Promise<void>) =>
+        steps.push(step),
+    };
+    for (const handler of handlers) await handler("publish", store);
+    // Settled when asked first, failed by the time the author answers.
+    const live = {
+      writesSettled: async () => (settledCalls += 1) === 1,
+      checkBeforeWrite: () => undefined,
+    };
+    let going!: Promise<unknown>;
+    await act(async () => {
+      going = Promise.all(steps.map(step => step(live)));
+    });
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: DESIGN_CHANGES_OFFER_WORDS.with,
+      })
+    );
+    await going;
+    expect(changes.publish).not.toHaveBeenCalled();
+  });
+});

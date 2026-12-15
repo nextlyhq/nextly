@@ -385,8 +385,17 @@ describe("the stored field and how a change reads", () => {
   it("refuses a field the module would not write", () => {
     expect(designChangesIssues(null)).toEqual([]);
     expect(
-      designChangesIssues({ pending: { "token:x": { had: true, at } } })
+      designChangesIssues({
+        pending: { "token:x": { had: true, before: brand("#000"), at } },
+      })
     ).toEqual([]);
+    expect(
+      designChangesIssues({ pending: { "token:x": { had: false, at } } })
+    ).toEqual([]);
+    // A value the live site had, with no live value to put back.
+    expect(
+      designChangesIssues({ pending: { "token:x": { had: true, at } } })
+    ).toEqual(['The design change of "token:x" is not readable.']);
     expect(
       designChangesIssues({ pending: { prefix: { had: true, at } } })
     ).toEqual(['"prefix" is not a design value.']);
