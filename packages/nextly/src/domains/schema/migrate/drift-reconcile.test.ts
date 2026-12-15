@@ -489,9 +489,51 @@ describe("reconcileFile (Phase 2 three-state)", () => {
     });
     expect(repo.bound).toEqual([TX_HANDLE]);
     expect(repo.applied).toEqual([
-      { statementsExecuted: 2, uniqueFilename: "0006_x.sql" },
+      {
+        statementsExecuted: 2,
+        uniqueFilename: "0006_x.sql",
+        durationMs: expect.any(Number),
+      },
     ]);
     expect(order).toEqual(["statements", "recordApplied:1", "commit"]);
+  });
+
+  // `migrate:status` shows an applied file's duration when the ledger holds it: the time its
+  // statements took, from just before the first to the row recording them.
+  it("IN_SYNC: records how long the file's statements took", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date(Date.UTC(2026, 11, 4, 12, 0, 0, 0)));
+      const repo = fakeRepo();
+      const executeSql = vi.fn(
+        async (
+          _sql: string,
+          _unit: unknown,
+          after: (db: unknown, statementsExecuted: number) => Promise<void>
+        ) => {
+          vi.setSystemTime(new Date(Date.UTC(2026, 11, 4, 12, 0, 1, 234)));
+          await after(TX_HANDLE, 2);
+          return 2;
+        }
+      );
+      await reconcileFile({
+        file,
+        before: snap("a"),
+        target: snap("a", "b"),
+        live: snap("a"),
+        repo,
+        executeSql,
+      });
+      expect(repo.applied).toEqual([
+        {
+          statementsExecuted: 2,
+          uniqueFilename: "0006_x.sql",
+          durationMs: 1234,
+        },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // What is written with a file (a type change's registry row) lands after
@@ -722,6 +764,8 @@ describe("reconcileFile (Phase 2 three-state)", () => {
     expect(r.state).toBe("already_applied");
     expectNoStatements(executeSql);
     expect(repo.applied[0].statementsExecuted).toBe(0);
+    // Nothing ran, so the ledger holds no duration for it.
+    expect(repo.applied[0]).not.toHaveProperty("durationMs");
     expect(repo.superseded[0].supersededEventIds).toEqual(["dev-1", "dev-2"]);
   });
 

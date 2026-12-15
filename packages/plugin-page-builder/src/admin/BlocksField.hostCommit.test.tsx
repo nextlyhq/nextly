@@ -293,6 +293,8 @@ vi.mock("./site-style-read", () => ({
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
+  // No second view of the page: the editor draws no Details.
+  useDocumentDetails: () => null,
   // The site's environment in the editor's bar: the admin's own, tested
   // beside it, and nothing here.
   EnvironmentBarMark: () => null,

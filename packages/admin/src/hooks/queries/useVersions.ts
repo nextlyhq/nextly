@@ -385,6 +385,28 @@ function nextVisit(): number {
 }
 
 /**
+ * A visit to a baseline comparison that begins again each time `active`
+ * turns on, for a reader whose comparison hooks stay mounted while the
+ * comparison itself is closed and opened again (an editor's past version):
+ * each opening is a visit of its own, as each mount of the comparison page
+ * is (see `useBaselineDiff`).
+ */
+export function useBaselineVisit(active: boolean): number {
+  const [session, setSession] = useState(() => ({
+    active,
+    visit: nextVisit(),
+  }));
+  if (session.active !== active) {
+    // Adjusted while rendering, so the first render of a new opening already
+    // asks under its own visit, never the previous one's cached answer.
+    const next = { active, visit: active ? nextVisit() : session.visit };
+    setSession(next);
+    return next.visit;
+  }
+  return session.visit;
+}
+
+/**
  * A baseline's answer as the comparison of the pair it resolved: the same
  * fields, without the note about the baseline, which an explicit pair's own
  * answer never carries.
@@ -419,10 +441,12 @@ function pairComparisonOf(answer: VersionDiff): VersionDiff {
  * either.
  *
  * A visit is one mount of the hook, which the comparison page holds for as
- * long as it is open, across changes of address. Its key carries the visit,
- * so a reader who leaves and comes back is answered afresh: the version seen
- * on the last visit is the baseline of this one, and an answer cached from
- * then would compare the previous visit's pair instead.
+ * long as it is open, across changes of address; a reader whose hooks stay
+ * mounted while the comparison is closed names its visit instead (`visit`,
+ * from `useBaselineVisit`). Its key carries the visit, so a reader who
+ * leaves and comes back is answered afresh: the version seen on the last
+ * visit is the baseline of this one, and an answer cached from then would
+ * compare the previous visit's pair instead.
  *
  * `locale` is the language the server pairs in when `to` is absent, and is
  * part of the key, so one language's answer never stands for another's.
@@ -436,6 +460,7 @@ export function useBaselineDiff({
   locale,
   part,
   enabled = true,
+  visit: namedVisit,
 }: {
   scope: VersionScope;
   baseline: string | null;
@@ -443,10 +468,13 @@ export function useBaselineDiff({
   locale?: string;
   part?: VersionComparisonPart;
   enabled?: boolean;
+  /** The visit the caller names, where one mount is not one visit. */
+  visit?: number;
 }): UseQueryResult<VersionDiff, Error> {
   const queryClient = useQueryClient();
-  // Taken once, as the visit begins (see above).
-  const [visit] = useState(nextVisit);
+  // Taken once, as the visit begins, unless the caller names it (see above).
+  const [mountVisit] = useState(nextVisit);
+  const visit = namedVisit ?? mountVisit;
   // The start every baseline key of this document shares, so a previous
   // answer can be told apart from another document's.
   const documentKey = versionKeys.documentDiffs(scope);

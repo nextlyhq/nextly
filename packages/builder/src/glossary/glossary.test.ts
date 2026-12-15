@@ -39,6 +39,7 @@ import {
   connectionNoLongerFits,
   connectToAField,
   contentThisPageLoads,
+  describeDevicePreview,
   describeScreenSize,
   pageLoadsParts,
   disconnectKeeping,
@@ -136,6 +137,10 @@ function glossaryTexts(): string[] {
     menuLinkCount(1),
     describeScreenSize("Desktop", screenSizeFrom(1025)),
     describeScreenSize("Tablet", screenSizeUpTo(1024)),
+    describeDevicePreview(
+      describeScreenSize("Tablet", screenSizeUpTo(1024)),
+      820
+    ),
     screenSizeLimits(7, 7),
     ownMarginOverridesGap(["Heading"]),
     ownMarginOverridesGap(["Heading", "Image"]),
@@ -189,6 +194,7 @@ describe("the glossary", () => {
       needsLargestWidth: "Give this screen size a largest width.",
       everyWidth: "every width",
       upTo: "up to",
+      previewedAt: "previewed at",
       desktop: "Desktop",
       tablet: "Tablet",
       mobile: "Mobile",
@@ -202,6 +208,15 @@ describe("the glossary", () => {
     expect(describeScreenSize("Tablet", screenSizeUpTo(1024))).toBe(
       "Tablet · up to 1024px"
     );
+  });
+
+  it("names a device's preview width after its screen size, as a sample inside it", () => {
+    expect(
+      describeDevicePreview(
+        describeScreenSize("Tablet", screenSizeUpTo(1024)),
+        820
+      )
+    ).toBe("Tablet · up to 1024px · previewed at 820px");
   });
 
   it("says container width where the container's editor would say screen size, and states one limit", () => {
@@ -302,8 +317,7 @@ describe("the glossary", () => {
         "Copy: added to a page as a copy. Changing it changes only that page.",
       linkedLine: "Edit it once and every page updates.",
       copyLine: "Added as a copy. Change it freely; nothing else changes.",
-      componentsLine:
-        "Linked: change one, and every page that uses it changes.",
+      componentsLine: "Change one, every page follows.",
       linkedGroup: "Change it once, and every page that uses it changes.",
       copiesGroup:
         "Added to a page as a copy. Change it there freely; nothing else changes. Starter pages work the same way.",

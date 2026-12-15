@@ -136,6 +136,8 @@ export const SCREEN_SIZE_WORDS = {
   everyWidth: "every width",
   // The width field's label, read with its row: "Tablet · up to [1024] px".
   upTo: "up to",
+  // A device's width on the canvas, after its screen size: "previewed at 820px".
+  previewedAt: "previewed at",
   // The device buttons keep their names.
   desktop: "Desktop",
   tablet: "Tablet",
@@ -169,6 +171,18 @@ export function screenSizeUpTo(width: number): string {
  */
 export function describeScreenSize(label: string, range: string): string {
   return `${label} · ${range}`;
+}
+
+/**
+ * A device button's name and tooltip: its screen size, then the width the
+ * canvas previews it at, a sample inside that range rather than its edge:
+ * "Tablet · up to 1024px · previewed at 820px".
+ */
+export function describeDevicePreview(
+  screenSize: string,
+  width: number
+): string {
+  return `${screenSize} · ${SCREEN_SIZE_WORDS.previewedAt} ${String(width)}px`;
 }
 
 /**
@@ -574,8 +588,8 @@ export const REUSE_FAMILY_WORDS = {
   // The hover card's line beside the mark.
   linkedLine: "Edit it once and every page updates.",
   copyLine: "Added as a copy. Change it freely; nothing else changes.",
-  // The Components panel's line under its heading, and the list's.
-  componentsLine: "Linked: change one, and every page that uses it changes.",
+  // The Components panel's one line under its heading; its ⓘ says more.
+  componentsLine: "Change one, every page follows.",
   // The overview's two groups.
   linkedGroup: "Change it once, and every page that uses it changes.",
   copiesGroup:
@@ -660,6 +674,8 @@ export const COMPONENT_MENU_WORDS = {
   rename: "Rename",
   duplicate: "Duplicate",
   whereUsed: "Where it's used",
+  /** Where it's used, for a component every page was counted for and none uses. */
+  notUsed: "Not used",
   delete: "Delete",
   /** The ⋯ button's name, for one component. */
   more: (name: string) => `More actions for ${name}`,

@@ -47,7 +47,15 @@ describe("a row's pair", () => {
     expect(pairWords("2.25rem", "1.15")).toBe("36 / 1.15");
     expect(pairWords("18px", undefined)).toBe("18");
     expect(pairWords("clamp(1rem, 0.8rem + 1vw, 1.5rem)", "1.3")).toBe(
-      "Fluid 16–24 / 1.3"
+      "16 → 24 px / 1.3"
+    );
+  });
+
+  it("reads a fluid size where it comes to, not by a bound it never reaches", () => {
+    // Its smallest bound is 10px, but at no screen width does it come below
+    // 20px: the variables' own chip says "20 → 100 px", and so does the row.
+    expect(pairWords("clamp(10px, 20px + 1vw, 100px)", "1.2")).toBe(
+      "20 → 100 px / 1.2"
     );
   });
 });
