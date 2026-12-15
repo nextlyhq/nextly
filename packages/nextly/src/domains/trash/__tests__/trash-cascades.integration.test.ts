@@ -35,6 +35,7 @@ const AUTHORS = "trashcas_authors";
 const BOOKS = "trashcas_books";
 const NOTES = "trashcas_notes";
 const PUBLISHERS = "trashcas_publishers";
+const PARTS = "trashcas_parts";
 
 let current: TestNextly | undefined;
 afterEach(async () => {
@@ -65,6 +66,19 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
   current = await createTestNextly({ dialect });
   await builderCollection(AUTHORS, [{ name: "name", type: "text" }]);
   await builderCollection(PUBLISHERS, [{ name: "name", type: "text" }]);
+  // Parts each deleted with the part they belong to: a chain of any depth.
+  await builderCollection(PARTS, [
+    { name: "name", type: "text" },
+    {
+      name: "partOf",
+      type: "relationship",
+      options: {
+        target: PARTS,
+        relationType: "manyToOne",
+        onDelete: "cascade",
+      },
+    },
+  ]);
   await builderCollection(BOOKS, [
     { name: "title", type: "text" },
     { name: "isbn", type: "text", unique: true },
@@ -270,6 +284,24 @@ describe.each(getConfiguredTestDialects())(
         depth: 0,
       })) as Record<string, unknown>;
       expect(String(back.aboutBook)).toBe(book);
+    });
+
+    it("takes a chain exactly as deep as the trash keeps whole, and brings it all back", async () => {
+      const t = await boot(dialect);
+      const ids = [await make(t, PARTS, { name: "level 0" })];
+      // Fifteen levels below the one deleted: the most the trash keeps whole.
+      for (let level = 1; level <= 15; level += 1) {
+        ids.push(
+          await make(t, PARTS, { name: `level ${level}`, partOf: ids.at(-1) })
+        );
+      }
+      await t.nextly.delete({ collection: PARTS, id: ids[0] });
+      expect(await stillThere(t, PARTS, ids[15])).toBe(false);
+
+      expect((await t.nextly.trash.restore({ id: ids[0] })).item).toMatchObject(
+        { restored: true }
+      );
+      for (const id of ids) expect(await stillThere(t, PARTS, id)).toBe(true);
     });
   }
 );
