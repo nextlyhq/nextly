@@ -47,18 +47,26 @@ import {
   MY_PREFERENCES_PATH,
   type MyPreferences,
   preferencesAnsweredOnDevice,
+  preferencesFromStartup,
   useChangeMyPreferences,
   useDrawnPreferences,
   useKeepLastListOf,
   useMyPreferences,
 } from "../useMyPreferences";
 import { lastListOfHref } from "../my-preferences-sending";
+import { authSessionKey } from "../useAuthSession";
+import {
+  beginStartupRequest,
+  resetStartupRequestForTests,
+  startupResponseHeaders,
+} from "@admin/lib/api/startup-request";
 
 /** What the server answers the read with. */
 const SERVER: MyPreferences = {
   contentFolds: ["singles"],
   contentLastList: null,
   editorPanel: "open",
+  mediaView: "grid",
 };
 
 /** The person each test is signed in as, unless it says otherwise. */
@@ -158,6 +166,7 @@ describe("applyPreferencesChange", () => {
       contentFolds: ["collections", "singles", "group:shop"],
       contentLastList: null,
       editorPanel: "open",
+      mediaView: "grid",
     };
 
     const next = applyPreferencesChange(current, {
@@ -194,7 +203,28 @@ describe("applyPreferencesChange", () => {
       contentFolds: ["singles"],
       contentLastList: "single:home",
       editorPanel: "folded",
+      mediaView: "grid",
     });
+  });
+
+  it("sets Media's view and leaves the other preferences as they are", () => {
+    const current: MyPreferences = {
+      contentFolds: ["singles"],
+      contentLastList: "single:home",
+      editorPanel: "folded",
+      mediaView: "grid",
+    };
+    expect(applyPreferencesChange(current, { mediaView: "list" })).toEqual({
+      ...current,
+      mediaView: "list",
+    });
+    // A change naming other preferences leaves the view alone.
+    expect(
+      applyPreferencesChange(
+        { ...current, mediaView: "list" },
+        { editorPanel: "open" }
+      ).mediaView
+    ).toBe("list");
   });
 
   it("keeps a fold named like an inherited property when the change does not name it", () => {
@@ -206,6 +236,31 @@ describe("applyPreferencesChange", () => {
     // Fails against a lookup with `in`, which finds `constructor` on every
     // object's prototype and so drops a fold the change never named.
     expect(next.contentFolds).toEqual(["constructor", "group:a", "group:b"]);
+  });
+});
+
+describe("the answer kept on the device", () => {
+  it("reads Media's view the server answered", () => {
+    keepOnDevice({ ...SERVER, mediaView: "list" });
+    expect(preferencesAnsweredOnDevice()?.mediaView).toBe("list");
+  });
+
+  it.each([
+    // Kept before Media's view was one of the preferences.
+    [
+      "no view",
+      { contentFolds: [], contentLastList: null, editorPanel: "folded" },
+    ],
+    [
+      "a value that is no view",
+      { ...SERVER, editorPanel: "folded", mediaView: "tiles" },
+    ],
+  ])("reads %s as the grid, keeping the rest", (_label, kept) => {
+    window.localStorage.setItem(answeredKey(), JSON.stringify(kept));
+    expect(preferencesAnsweredOnDevice()).toMatchObject({
+      editorPanel: "folded",
+      mediaView: "grid",
+    });
   });
 });
 
@@ -348,6 +403,7 @@ describe("a change", () => {
       contentFolds: ["group:kept-elsewhere"],
       contentLastList: "collection:posts",
       editorPanel: "open",
+      mediaView: "grid",
     };
     api.get.mockReturnValueOnce(firstRead.promise).mockResolvedValueOnce(fresh);
     api.patch
@@ -526,6 +582,7 @@ describe("a change", () => {
       contentFolds: ["singles", "collections"],
       contentLastList: null,
       editorPanel: "folded",
+      mediaView: "grid",
     };
     await act(async () => {
       second.resolve({ item: secondAnswer });
@@ -542,6 +599,7 @@ describe("another person confirmed with no sign-out between", () => {
     contentFolds: ["group:shop"],
     contentLastList: "collection:posts",
     editorPanel: "folded",
+    mediaView: "list",
   };
 
   it("draws the next person's first change on the defaults, not the last person's copy", async () => {
@@ -703,6 +761,7 @@ describe("a change made while the first read is on its way", () => {
       contentFolds: ["singles"],
       contentLastList: "collection:posts",
       editorPanel: "folded",
+      mediaView: "grid",
     };
     keepOnDevice({ ...DEFAULT_PREFERENCES, contentFolds: ["group:shop"] });
     api.get.mockReturnValueOnce(read.promise).mockResolvedValueOnce(fresh);
@@ -749,6 +808,7 @@ describe("a change made while the first read is on its way", () => {
       contentFolds: ["group:shop"],
       contentLastList: "collection:posts",
       editorPanel: "folded",
+      mediaView: "list",
     };
     keepOnDevice(device);
     api.get.mockReturnValueOnce(new Promise(() => {}));
@@ -769,5 +829,100 @@ describe("a change made while the first read is on its way", () => {
     ]);
     // The drawn change is not kept; the device keeps the server's answer.
     expect(keptOnDevice()).toEqual(device);
+  });
+});
+
+describe("the preferences the startup request answered", () => {
+  const startupFetch = vi.fn();
+
+  /**
+   * A startup request whose session names `email`, carrying `preferences`, or
+   * no preferences part for `null`.
+   */
+  async function startupAnswered(
+    email: string,
+    preferences: unknown = { ...SERVER, mediaView: "list" }
+  ) {
+    startupFetch.mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          parts: [
+            {
+              path: "/auth/session",
+              status: 200,
+              body: { data: { user: { id: "u1", email } } },
+            },
+            ...(preferences === null
+              ? []
+              : [
+                  { path: MY_PREFERENCES_PATH, status: 200, body: preferences },
+                ]),
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+    );
+    beginStartupRequest("http://localhost/admin/api", [
+      "/auth/session",
+      MY_PREFERENCES_PATH,
+    ]);
+    await startupResponseHeaders();
+  }
+
+  /** A page whose confirmed session is `email`'s, or signed out. */
+  function pageConfirmedAs(email: string | null) {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(authSessionKey, {
+      isSetup: true,
+      isAuthenticated: email !== null,
+      hasRole: email !== null,
+      email,
+    });
+    return queryClient;
+  }
+
+  beforeEach(() => {
+    resetStartupRequestForTests();
+    startupFetch.mockReset();
+    vi.stubGlobal("fetch", startupFetch);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    resetStartupRequestForTests();
+  });
+
+  it("are read for the person the page confirmed, without a request of their own", async () => {
+    await startupAnswered("a@example.com");
+
+    expect(preferencesFromStartup(pageConfirmedAs("a@example.com"))).toEqual({
+      ...SERVER,
+      mediaView: "list",
+    });
+    // The startup request alone; the read sent nothing.
+    expect(startupFetch).toHaveBeenCalledTimes(1);
+    expect(api.get).not.toHaveBeenCalled();
+  });
+
+  it("are never read for another person the page confirmed since", async () => {
+    await startupAnswered("a@example.com");
+
+    expect(
+      preferencesFromStartup(pageConfirmedAs("b@example.com"))
+    ).toBeUndefined();
+  });
+
+  it("are not read once the page is signed out", async () => {
+    await startupAnswered("a@example.com");
+
+    expect(preferencesFromStartup(pageConfirmedAs(null))).toBeUndefined();
+  });
+
+  it("are none where the startup request did not carry them", async () => {
+    await startupAnswered("a@example.com", null);
+
+    expect(
+      preferencesFromStartup(pageConfirmedAs("a@example.com"))
+    ).toBeUndefined();
   });
 });

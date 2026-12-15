@@ -128,6 +128,7 @@ describe("RememberedContentBody", () => {
       contentFolds: ["group:shop"],
       contentLastList: null,
       editorPanel: "open",
+      mediaView: "grid",
     };
     api.patch.mockResolvedValue({ item: answer });
     const user = userEvent.setup();

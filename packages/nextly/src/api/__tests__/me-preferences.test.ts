@@ -26,6 +26,7 @@ const DEFAULTS = {
   contentFolds: [],
   contentLastList: null,
   editorPanel: "open",
+  mediaView: "grid",
 };
 
 /**
@@ -91,12 +92,14 @@ describe("reading the preferences", () => {
           ["content-folds", '["group:blog","collections"]'],
           ["content-last-list", '"collection:posts"'],
           ["editor-panel", '"folded"'],
+          ["media-view", '"list"'],
         ])
       )
     ).toEqual({
       contentFolds: ["group:blog", "collections"],
       contentLastList: "collection:posts",
       editorPanel: "folded",
+      mediaView: "list",
     });
   });
 
@@ -107,9 +110,39 @@ describe("reading the preferences", () => {
           ["content-folds", '["group:blog","bad\\nkey",3,"group:blog"]'],
           ["content-last-list", '"posts"'],
           ["editor-panel", "not json"],
+          ["media-view", '"tiles"'],
         ])
       )
     ).toEqual({ ...DEFAULTS, contentFolds: ["group:blog"] });
+  });
+
+  it("reads Media's view as the grid where what is stored is no view, leaving the others as stored", () => {
+    // Each beside a valid editor panel and last list, so a read that dropped
+    // every preference on one bad value would be seen.
+    for (const stored of ['"tiles"', '"GRID"', "null", '""', "not json", "1"]) {
+      expect(
+        readPreferences(
+          new Map<DashboardPreferenceKey, string>([
+            ["content-last-list", '"collection:posts"'],
+            ["editor-panel", '"folded"'],
+            ["media-view", stored],
+          ])
+        )
+      ).toEqual({
+        ...DEFAULTS,
+        contentLastList: "collection:posts",
+        editorPanel: "folded",
+        mediaView: "grid",
+      });
+    }
+  });
+
+  it("reads Media's grid the same whether it was chosen or never was", () => {
+    expect(
+      readPreferences(
+        new Map<DashboardPreferenceKey, string>([["media-view", '"grid"']])
+      ).mediaView
+    ).toBe(readPreferences(new Map()).mediaView);
   });
 
   it("asks the repository once, for the keys it reads", async () => {
@@ -122,7 +155,7 @@ describe("reading the preferences", () => {
     };
     expect((await readMePreferences(store, "u1")).editorPanel).toBe("folded");
     expect(asked).toEqual([
-      ["content-folds", "content-last-list", "editor-panel"],
+      ["content-folds", "content-last-list", "editor-panel", "media-view"],
     ]);
   });
 });
@@ -142,12 +175,23 @@ describe("a change's body", () => {
     });
   });
 
+  it("takes Media's view, the grid or the list", () => {
+    expect(parsePreferencesChange({ mediaView: "list" })).toEqual({
+      mediaView: "list",
+    });
+    expect(parsePreferencesChange({ mediaView: "grid" })).toEqual({
+      mediaView: "grid",
+    });
+  });
+
   it.each([
     ["nothing", {}],
     // Beside a valid one, so a body that dropped unknown names rather than
     // refusing them would still have something to keep, and pass.
     ["a name it does not know", { editorPanel: "folded", theme: "dark" }],
     ["a value a preference cannot take", { editorPanel: "wide" }],
+    ["a view Media does not draw", { mediaView: "tiles" }],
+    ["no view for Media", { mediaView: null }],
     ["a last list of no kind", { contentLastList: "posts" }],
     ["a last list naming a path", { contentLastList: "collection:../x" }],
     ["a fold key with a newline", { contentFolds: { "group:a\nb": true } }],
@@ -322,16 +366,19 @@ describe("changing the preferences", () => {
       contentFolds: { "group:blog": true },
       contentLastList: "collection:posts",
       editorPanel: "folded",
+      mediaView: "list",
     });
     expect(store.writes).toEqual([
       "update:content-folds",
       "update:content-last-list",
       "update:editor-panel",
+      "update:media-view",
     ]);
     expect(await readMePreferences(store, "u1")).toEqual({
       contentFolds: ["group:blog"],
       contentLastList: "collection:posts",
       editorPanel: "folded",
+      mediaView: "list",
     });
   });
 

@@ -82,7 +82,12 @@ function keepOnDevice(answer: MyPreferences): void {
 }
 
 function preferences(editorPanel: "open" | "folded"): MyPreferences {
-  return { contentFolds: [], contentLastList: null, editorPanel };
+  return {
+    contentFolds: [],
+    contentLastList: null,
+    editorPanel,
+    mediaView: "grid",
+  };
 }
 
 /** A promise settled by the test, for an answer still on its way. */

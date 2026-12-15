@@ -16,6 +16,7 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { buildClaims } from "../../auth/jwt/claims";
@@ -29,6 +30,8 @@ import {
 } from "../../plugins/test-nextly";
 import { createDynamicHandlers } from "../../routeHandler";
 import { sanitizeConfig } from "../../shared/types/config";
+import { container } from "../../di/container";
+import { DashboardPreferences } from "../../domains/dashboard/dashboard-preferences";
 import type { MePreferences } from "../me-preferences";
 
 const posts = defineCollection({
@@ -54,6 +57,7 @@ const DEFAULTS: MePreferences = {
   contentFolds: [],
   contentLastList: null,
   editorPanel: "open",
+  mediaView: "grid",
 };
 
 function handlers() {
@@ -215,6 +219,7 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       contentFolds: ["collections", "group:blog"],
       contentLastList: "collection:posts",
       editorPanel: "open",
+      mediaView: "grid",
     });
 
     const afterPanel = await change(owner, { editorPanel: "folded" });
@@ -222,6 +227,7 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       contentFolds: ["collections", "group:blog"],
       contentLastList: "collection:posts",
       editorPanel: "folded",
+      mediaView: "grid",
     };
     expect(afterPanel).toEqual(expected);
     expect(await read(owner)).toEqual(afterPanel);
@@ -240,6 +246,7 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       contentFolds: ["group:blog"],
       contentLastList: "single:home",
       editorPanel: "folded",
+      mediaView: "grid",
     };
     await change(owner, {
       contentFolds: { "group:blog": true },
@@ -258,11 +265,68 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       contentFolds: ["singles"],
       contentLastList: "collection:posts",
       editorPanel: "open",
+      mediaView: "grid",
     });
     expect(await read(writer)).toEqual(writerValues);
 
     // The writer's change left the owner's values as they were.
     expect(await read(owner)).toEqual(ownerValues);
+  });
+
+  it("keeps Media's view for the person, read by another session of theirs and by no one else", async () => {
+    const owner = await sessionOf(ownerId);
+    expect((await change(owner, { mediaView: "list" })).mediaView).toBe("list");
+
+    // Another session of the same person, with nothing of the first one:
+    // on another device, the browser keeps nothing, so the server's read is
+    // all it has.
+    const ownerElsewhere = await sessionOf(ownerId);
+    expect(await read(ownerElsewhere)).toEqual({
+      ...DEFAULTS,
+      mediaView: "list",
+    });
+
+    // Another person reads their own: the grid, never the owner's list.
+    const writer = await sessionOf(writerId);
+    expect((await read(writer)).mediaView).toBe("grid");
+    await change(writer, { mediaView: "grid" });
+    expect((await read(ownerElsewhere)).mediaView).toBe("list");
+
+    // Chosen back, the grid reads as it does for a person who never chose.
+    await change(ownerElsewhere, { mediaView: "grid" });
+    expect(await read(owner)).toEqual(DEFAULTS);
+  });
+
+  it("reads a stored view that is no view as the grid, keeping the other preferences", async () => {
+    const owner = await sessionOf(ownerId);
+    await change(owner, {
+      editorPanel: "folded",
+      contentLastList: "single:home",
+    });
+    // A value the admin never writes, stored by something else.
+    await new DashboardPreferences(
+      container.get<DrizzleAdapter>("adapter")
+    ).set(ownerId, "media-view", '"tiles"');
+
+    expect(await read(owner)).toEqual({
+      ...DEFAULTS,
+      contentLastList: "single:home",
+      editorPanel: "folded",
+      mediaView: "grid",
+    });
+    // And a change replaces it.
+    expect((await change(owner, { mediaView: "list" })).mediaView).toBe("list");
+  });
+
+  it("refuses a view Media does not draw, keeping nothing of the change", async () => {
+    const owner = await sessionOf(ownerId);
+    const response = await patch(
+      { cookie: owner, origin: ORIGIN },
+      { mediaView: "tiles", editorPanel: "folded" }
+    );
+    expect(response.status).toBe(400);
+    expect(await errorCode(response)).toBe("INVALID_INPUT");
+    expect(await read(owner)).toEqual(DEFAULTS);
   });
 
   it("merges a fold change into the folds kept, letting go of one set back", async () => {
@@ -376,6 +440,7 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       contentFolds: ["collections"],
       contentLastList: null,
       editorPanel: "open",
+      mediaView: "grid",
     });
   });
 
@@ -451,6 +516,7 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       contentFolds: ["group:blog"],
       contentLastList: "collection:posts",
       editorPanel: "folded",
+      mediaView: "grid",
     });
   });
 

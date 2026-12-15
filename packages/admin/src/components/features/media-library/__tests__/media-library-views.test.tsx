@@ -27,6 +27,8 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { openMediaIn } from "./media-view-for-tests";
+
 import {
   createTestQueryClient,
   renderWithProviders,
@@ -200,7 +202,7 @@ function pressUndo(call = 0) {
 beforeEach(() => {
   vi.clearAllMocks();
   held.slugs = new Set(EDITOR);
-  window.localStorage.setItem("nextly:admin:media:view-mode", "grid");
+  openMediaIn("grid");
   // Every use, or only the address uses, as the request asks; by default
   // nothing names the item by address.
   library.fetchMediaUsage.mockImplementation(

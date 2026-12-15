@@ -5,12 +5,16 @@
  * picked in either clears it, since a view spans every folder.
  */
 
-import { useCallback, useState, useSyncExternalStore } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 
 import {
-  recallPreference,
-  rememberPreference,
-} from "@admin/lib/device-memory/device-memory";
+  preferencesAnsweredOnDevice,
+  preferencesFromStartup,
+  useChangeMyPreferences,
+  useMyPreferences,
+} from "@admin/hooks/queries/useMyPreferences";
+import { forgetHeldPreference } from "@admin/lib/device-memory/device-memory";
 import type { MediaLibraryView } from "@admin/types/media";
 
 let current: MediaLibraryView | null = null;
@@ -52,54 +56,79 @@ export const MEDIA_LIBRARY_VIEW_LABELS: Record<MediaLibraryView, string> = {
 };
 
 /**
- * Where the person's choice of grid or list is kept on this device, read by
- * Media itself and by the outline drawn while its screen loads, so both
- * draw the same view.
+ * Where a device alone kept the person's choice of grid or list, before the
+ * server kept it with their other preferences. Never read again: forgotten
+ * whenever Media opens, so the person's choice is the server's.
  */
 export const MEDIA_VIEW_MODE_KEY = "nextly:admin:media:view-mode";
 
 /** The views Media draws its items in; the grid is the default. */
 export type MediaViewMode = "grid" | "list";
 
-/** Whether a kept value is one of the views. */
-const isMediaViewMode = (value: string): value is MediaViewMode =>
-  value === "grid" || value === "list";
-
 /**
- * The view kept on this device, or the grid where none (or no valid one) is.
- * The one answer Media and its loading outline both draw from, so they never
- * draw different views.
+ * Whether Media's loading outline takes the shape of the view the server last
+ * answered on this device for the person. On, the outline keeps the shape of
+ * their view while their session is confirmed, and a device that kept nothing
+ * (a new browser, or after signing out) draws the neutral outline, so nobody
+ * sees the grid before their list. A view changed on another device since
+ * shows its old shape until then; off, the outline is always neutral, at the
+ * cost of the shape on a person's usual device. Media's own view is the
+ * server's either way.
  */
-export function keptMediaViewMode(): MediaViewMode {
-  try {
-    // Through the device memory, which reads storage that throws as nothing.
-    const kept = recallPreference(MEDIA_VIEW_MODE_KEY);
-    return kept !== null && isMediaViewMode(kept) ? kept : "grid";
-  } catch {
-    return "grid";
-  }
+const MEDIA_OUTLINE_FROM_DEVICE_COPY = true;
+
+/** The view the server last answered on this device for the person, if any. */
+function viewKeptOnDevice(): MediaViewMode | undefined {
+  return preferencesAnsweredOnDevice()?.mediaView;
 }
 
 /**
- * Media's view, read in its first render from {@link keptMediaViewMode}, so
- * the kept view is drawn first and never swapped in after the other, and
- * kept on this device when the person chooses one. Media is drawn only in the
- * browser, after the admin has hydrated, so reading storage here is safe.
+ * The view Media's loading outline draws while the session is confirmed, or
+ * `undefined` for the neutral outline, which draws neither view
+ * (`MEDIA_OUTLINE_FROM_DEVICE_COPY`). Media's own wait draws the same, so
+ * nothing changes shape between the two.
+ */
+export function outlinedMediaView(): MediaViewMode | undefined {
+  return MEDIA_OUTLINE_FROM_DEVICE_COPY ? viewKeptOnDevice() : undefined;
+}
+
+/**
+ * Media's view, kept for the person on the server with their other
+ * preferences (`useMyPreferences`), so it follows them to any device.
+ *
+ * It is the view this page draws of their preferences: the server's answer,
+ * or a choice made here, drawn at once and sent behind it. In the render made
+ * as the session is confirmed, that answer is read from the startup request,
+ * which carried it with the session (`preferencesFromStartup`), so Media
+ * draws the person's view from its first render. Where the startup request did
+ * not carry it, the view is `undefined` until the page's own read answers, and
+ * Media draws neither view meanwhile; a read that fails ends in the view the
+ * server last answered on this device for the person, as the Content panel's
+ * folds do, or else the grid. So Media never draws one view and then swaps to
+ * the other.
+ *
+ * Once drawn, the view changes only when the person chooses: a change made on
+ * another device is drawn on the next visit.
  */
 export function useMediaViewMode(): [
-  MediaViewMode,
+  MediaViewMode | undefined,
   (next: MediaViewMode) => void,
 ] {
-  const [view, setView] = useState<MediaViewMode>(keptMediaViewMode);
-  const choose = useCallback((next: MediaViewMode) => {
-    setView(next);
-    try {
-      // Kept through the device memory, which keeps nothing where the site
-      // turned remembering off.
-      rememberPreference(MEDIA_VIEW_MODE_KEY, next);
-    } catch {
-      // Not kept: the view still changes on screen.
-    }
+  const queryClient = useQueryClient();
+  const preferences = useMyPreferences();
+  const change = useChangeMyPreferences();
+
+  useEffect(() => {
+    forgetHeldPreference(MEDIA_VIEW_MODE_KEY);
   }, []);
+
+  const view: MediaViewMode | undefined =
+    preferences.data?.mediaView ??
+    preferencesFromStartup(queryClient)?.mediaView ??
+    (preferences.isError ? (viewKeptOnDevice() ?? "grid") : undefined);
+  const choose = useCallback(
+    (next: MediaViewMode) => change({ mediaView: next }),
+    [change]
+  );
   return [view, choose];
 }

@@ -56,6 +56,7 @@ const DEFAULTS: MyPreferences = {
   contentFolds: [],
   contentLastList: null,
   editorPanel: "open",
+  mediaView: "grid",
 };
 
 beforeEach(() => {

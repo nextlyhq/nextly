@@ -302,6 +302,8 @@ interface PageState {
    * new session's answer gives new labels.
    */
   forgotten: boolean;
+  /** How many sessions this tab has seen end ({@link forgetPerson}). */
+  sessionsEnded: number;
   /**
    * Whether this tab has seen the server confirm a session since it last
    * forgot the person. Kept in memory, not storage, so a tab knows it was
@@ -345,6 +347,7 @@ const state: PageState = {
   pending: new Map(),
   forgotten: false,
   confirmedHere: false,
+  sessionsEnded: 0,
   person: null,
   tabMemory: new Map(),
   personalPending: new Map(),
@@ -976,6 +979,7 @@ export function applyRememberingSwitch(on: boolean): void {
  */
 export function forgetPerson(): boolean {
   const knewSomeone = hasSignedInHere() || state.confirmedHere;
+  state.sessionsEnded += 1;
   // Only forgetting the person ends what this tab knew of their session, and
   // its choices held in memory: the off switch removes what is stored, and
   // the session goes on. The record of whom the server confirmed goes too (it
@@ -994,6 +998,15 @@ export function forgetPerson(): boolean {
   // among them) returns to the defaults now, not on the next visit.
   announceChange();
   return knewSomeone;
+}
+
+/**
+ * How many sessions this tab has seen end: each sign-out, or the server
+ * saying the session ended ({@link forgetPerson}). What the page learnt in a
+ * session before it ended is about that session, not a later one.
+ */
+export function sessionsEnded(): number {
+  return state.sessionsEnded;
 }
 
 /** Remove everything the admin kept on this device. */
@@ -1075,6 +1088,7 @@ export function resetDeviceMemoryForTests(): void {
   state.labels = null;
   state.pending.clear();
   state.forgotten = false;
+  state.sessionsEnded = 0;
   state.confirmedHere = false;
   state.person = null;
   state.tabMemory.clear();

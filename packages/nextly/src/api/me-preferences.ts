@@ -113,6 +113,15 @@ const ME_PREFERENCES = {
     schema: z.enum(["open", "folded"]),
     fallback: "open",
   },
+  // Media's grid or list. The grid is the default, so a person who chose the
+  // grid and one who never chose read the same, and a stored value that is no
+  // view reads as the grid without touching the other preferences.
+  mediaView: {
+    kind: "value",
+    key: "media-view",
+    schema: z.enum(["grid", "list"]),
+    fallback: "grid",
+  },
 } satisfies Record<string, ValuePreference<unknown> | FoldsPreference>;
 
 type Registry = typeof ME_PREFERENCES;
@@ -234,6 +243,7 @@ const changeBody = z
     contentFolds: foldChanges.optional(),
     contentLastList: ME_PREFERENCES.contentLastList.schema.optional(),
     editorPanel: ME_PREFERENCES.editorPanel.schema.optional(),
+    mediaView: ME_PREFERENCES.mediaView.schema.optional(),
   })
   .strict()
   .refine(each => Object.keys(each).length > 0);
@@ -295,7 +305,7 @@ export async function changeMePreferences(
       JSON.stringify(changedFolds(storedFolds(stored), folds))
     );
   }
-  for (const name of ["contentLastList", "editorPanel"] as const) {
+  for (const name of ["contentLastList", "editorPanel", "mediaView"] as const) {
     const value = change[name];
     if (value === undefined) continue;
     // A value replaces whatever was stored, so the change ignores it.

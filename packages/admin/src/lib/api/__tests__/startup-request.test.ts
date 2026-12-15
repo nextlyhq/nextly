@@ -12,10 +12,15 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { forgetPerson } from "@admin/lib/device-memory/device-memory";
+
 import { fetcher } from "../fetcher";
 import {
+  abandonStartupRequest,
   beginStartupRequest,
+  peekStartupAnswer,
   resetStartupRequestForTests,
+  startupResponseHeaders,
 } from "../startup-request";
 
 const BASE = "http://localhost/admin/api";
@@ -123,5 +128,76 @@ describe("a screen's request after the startup request", () => {
     await expect(fetcher("/me", {}, false)).resolves.toEqual({
       id: "from-the-server",
     });
+  });
+});
+
+describe("peeking at the startup answer", () => {
+  /** A startup request answering `/me` and refusing `/general-settings`. */
+  function answering() {
+    fetchSpy.mockImplementation(async (url: string) =>
+      String(url).includes("/startup?")
+        ? json({
+            parts: [
+              { path: "/me", status: 200, body: { id: "u1" } },
+              { path: "/general-settings", status: 403, body: null },
+            ],
+          })
+        : json({ id: "from-the-server" })
+    );
+    beginStartupRequest(BASE, ["/me", "/general-settings"]);
+  }
+
+  it("reads an answered part without taking it, and sends nothing", async () => {
+    answering();
+    await startupResponseHeaders();
+
+    expect(peekStartupAnswer("/me")).toEqual({ id: "u1" });
+    expect(peekStartupAnswer("/me")).toEqual({ id: "u1" });
+    expect(asked()).toEqual(["/startup?path=%2Fme&path=%2Fgeneral-settings"]);
+    // Still there for the request that takes it, which the peek did not.
+    await expect(fetcher("/me", {}, false)).resolves.toEqual({ id: "u1" });
+    expect(asked()).toEqual(["/startup?path=%2Fme&path=%2Fgeneral-settings"]);
+  });
+
+  it("answers nothing before the startup request has answered", () => {
+    fetchSpy.mockImplementation(() => new Promise(() => {}));
+    beginStartupRequest(BASE, ["/me"]);
+
+    expect(peekStartupAnswer("/me")).toBeUndefined();
+  });
+
+  it("answers nothing for a path it did not name, or a part refused", async () => {
+    answering();
+    await startupResponseHeaders();
+
+    expect(peekStartupAnswer("/me/permissions")).toBeUndefined();
+    expect(peekStartupAnswer("/general-settings")).toBeUndefined();
+    // Control: an answered part is read, so the two above are the rule.
+    expect(peekStartupAnswer("/me")).toEqual({ id: "u1" });
+  });
+
+  it("answers nothing once the startup request is abandoned", async () => {
+    answering();
+    await startupResponseHeaders();
+    abandonStartupRequest();
+
+    expect(peekStartupAnswer("/me")).toBeUndefined();
+  });
+
+  it("answers nothing once the session it answered for has ended", async () => {
+    answering();
+    await startupResponseHeaders();
+    // Control: answered, before the session ends.
+    expect(peekStartupAnswer("/me")).toEqual({ id: "u1" });
+
+    // Signed out; even signed straight back in on this page, the answer is
+    // the ended session's.
+    forgetPerson();
+
+    expect(peekStartupAnswer("/me")).toBeUndefined();
+  });
+
+  it("answers nothing where no startup request was sent", () => {
+    expect(peekStartupAnswer("/me")).toBeUndefined();
   });
 });

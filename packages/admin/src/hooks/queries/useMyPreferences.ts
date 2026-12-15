@@ -1,8 +1,9 @@
 /**
  * What the admin remembers for the signed-in person wherever they sign in:
- * the Content panel's folds, the list they last opened from it, and whether
- * editors show the panel. Read from and written to the server
- * (`/me/preferences`), so a second device draws the admin as they left it.
+ * the Content panel's folds, the list they last opened from it, whether
+ * editors show the panel, and whether Media draws its grid or its list. Read
+ * from and written to the server (`/me/preferences`), so a second device
+ * draws the admin as they left it.
  *
  * The read is one of the startup request's paths, so a fresh tab has it with
  * the person and the menu, before the panel draws. A change is drawn at once
@@ -35,7 +36,12 @@ import {
 } from "@tanstack/react-query";
 import { useCallback } from "react";
 
+import {
+  type AuthSession,
+  authSessionKey,
+} from "@admin/hooks/queries/useAuthSession";
 import { protectedApi } from "@admin/lib/api/protectedApi";
+import { peekStartupAnswer } from "@admin/lib/api/startup-request";
 import {
   deviceMemorySession,
   keepPersonalPreference,
@@ -64,6 +70,8 @@ export interface MyPreferences {
   contentLastList: string | null;
   /** Whether entry and Single editors show the Content panel. */
   editorPanel: "open" | "folded";
+  /** Whether Media draws its items as a grid or as a list. */
+  mediaView: "grid" | "list";
 }
 
 /** A change to some of them; each fold names whether it now differs. */
@@ -71,6 +79,7 @@ export interface MyPreferencesChange {
   contentFolds?: Record<string, boolean>;
   contentLastList?: string;
   editorPanel?: "open" | "folded";
+  mediaView?: "grid" | "list";
 }
 
 /** The preferences after `change`, as the server applies it. */
@@ -95,6 +104,7 @@ export function applyPreferencesChange(
     next.contentLastList = change.contentLastList;
   }
   if (change.editorPanel !== undefined) next.editorPanel = change.editorPanel;
+  if (change.mediaView !== undefined) next.mediaView = change.mediaView;
   return next;
 }
 
@@ -103,6 +113,7 @@ export const DEFAULT_PREFERENCES: MyPreferences = {
   contentFolds: [],
   contentLastList: null,
   editorPanel: "open",
+  mediaView: "grid",
 };
 
 /**
@@ -119,6 +130,14 @@ export function preferencesAnsweredOnDevice(): MyPreferences | undefined {
     // A value written by something else, or corrupted: none kept.
     return undefined;
   }
+  return preferencesFrom(parsed);
+}
+
+/**
+ * The preferences an answer of the server's holds, read field by field: each
+ * that reads right, the rest at their defaults; none where it is no object.
+ */
+function preferencesFrom(parsed: unknown): MyPreferences | undefined {
   if (typeof parsed !== "object" || parsed === null) return undefined;
   const kept = parsed as Record<string, unknown>;
   return {
@@ -130,7 +149,49 @@ export function preferencesAnsweredOnDevice(): MyPreferences | undefined {
     contentLastList:
       typeof kept.contentLastList === "string" ? kept.contentLastList : null,
     editorPanel: kept.editorPanel === "folded" ? "folded" : "open",
+    mediaView: kept.mediaView === "list" ? "list" : "grid",
   };
+}
+
+/** The email a session's answer names, in either shape the route gives it. */
+function emailOfSession(body: unknown): string | undefined {
+  if (typeof body !== "object" || body === null) return undefined;
+  const session = body as { data?: unknown; user?: unknown };
+  const holder = (
+    typeof session.data === "object" && session.data !== null
+      ? session.data
+      : session
+  ) as { user?: { email?: unknown } };
+  const email = holder.user?.email;
+  return typeof email === "string" && email !== "" ? email : undefined;
+}
+
+/**
+ * The person's preferences as the startup request answered them, read where
+ * it already has, without waiting or taking them (`peekStartupAnswer`): for a
+ * screen's first render, made as the session is confirmed from that same
+ * answer, which can then draw them rather than wait a turn for its own read
+ * (which still takes them, as before).
+ *
+ * Only while the startup request's session is the person this page has
+ * confirmed: its session names the same signed-in email. After a sign-out, or
+ * another person signing in on the same page, it answers none, so nobody is
+ * drawn another person's preferences; nor where the startup request did not
+ * carry them.
+ */
+export function preferencesFromStartup(
+  queryClient: QueryClient
+): MyPreferences | undefined {
+  const confirmed = queryClient.getQueryData<AuthSession>(authSessionKey);
+  const email = emailOfSession(peekStartupAnswer("/auth/session"));
+  if (
+    confirmed?.isAuthenticated !== true ||
+    email === undefined ||
+    email !== confirmed.email
+  ) {
+    return undefined;
+  }
+  return preferencesFrom(peekStartupAnswer(MY_PREFERENCES_PATH));
 }
 
 /** Keep the server's answer on this device, for the person's next frame. */

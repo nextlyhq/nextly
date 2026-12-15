@@ -37,6 +37,7 @@ import { MEDIA_DELETE_LIMIT } from "nextly/config";
 import * as React from "react";
 
 import { Breadcrumbs, Pagination } from "@admin/components/shared";
+import { MediaItemsOutline } from "@admin/components/shared/loading-frame/outlines";
 import { ROUTES } from "@admin/constants/routes";
 import { useMediaContext } from "@admin/context/providers/MediaProvider";
 import {
@@ -71,6 +72,7 @@ import {
   useUndoMediaDelete,
 } from "./media-library-queries";
 import {
+  outlinedMediaView,
   setMediaLibraryView,
   useMediaLibraryView,
   useMediaViewMode,
@@ -872,7 +874,9 @@ export function MediaLibrary({
         }}
         sort={{ value: `${sortBy}-${sortOrder}`, onChange: handleSortChange }}
         view={{
-          mode: viewMode,
+          // Until the person's view is known (only where the startup request
+          // did not carry it), the toggle shows the one the outline drew.
+          mode: viewMode ?? outlinedMediaView() ?? "grid",
           onChange: setViewMode,
           hiddenColumns,
           onToggleColumn: toggleColumn,
@@ -943,7 +947,20 @@ export function MediaLibrary({
 
           {/* Media Content - Grid or List view */}
           <div className="rounded-lg border border-border bg-card overflow-hidden">
-            {viewMode === "grid" ? (
+            {viewMode === undefined ? (
+              // Neither view until the person's is known, so Media never
+              // draws one and then swaps to the other: the loading outline's
+              // own items, so nothing changes shape when the view comes.
+              <div
+                aria-busy="true"
+                data-media-view-pending=""
+                className={
+                  outlinedMediaView() === "grid" ? "p-4 sm:p-6" : undefined
+                }
+              >
+                <MediaItemsOutline view={outlinedMediaView()} />
+              </div>
+            ) : viewMode === "grid" ? (
               <>
                 <div className="p-4 sm:p-6">
                   <MediaGrid
