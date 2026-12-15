@@ -22,9 +22,7 @@ opens it in the editor, with nothing to fill in or save first.
 A collection with two Page Builder fields names the one its entries open on:
 
 ```ts
-admin: {
-  mainField: "body";
-}
+admin: { mainField: "body" }
 ```
 
 Startup is refused, naming the collection and both fields, when it names none,
@@ -685,16 +683,22 @@ are added from the Add panel's **Sections** tab.
 The rail shows only the panels that work in this editor. A panel that is not built yet
 has no item at all, so nothing on the rail opens an empty panel.
 
-| Item         | What it holds                                                                                                                                                                                                                                            |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Add**      | The blocks, components and saved sections you can place. Drag one onto the canvas, or choose it to place it by the selected block (see [Where a clicked block lands](#where-a-clicked-block-lands)), or at the end of the page when nothing is selected. |
-| **Layers**   | The page as a tree. Select, expand, move, hide, lock and rename blocks here. See [Working with a block's row in Layers](#working-with-a-blocks-row-in-layers).                                                                                           |
-| **Pages**    | The site's pages, with search. Open, add, duplicate, rename or delete one without leaving the editor. See [Pages](#pages).                                                                                                                               |
-| **Design**   | The site's look, in four tabs: **Colors**, **Type**, **Spacing** and **Styles**. See [The Design panel](/docs/page-builder/design-panel).                                                                                                                |
-| **Settings** | **Page settings**, with **Site settings** beside its tabs. See [Settings](#settings).                                                                                                                                                                    |
-| **Help**     | The keyboard shortcuts in effect, and links to these pages.                                                                                                                                                                                              |
+| Item           | What it holds                                                                                                                                                                                                                                                                                                   |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Add**        | Two tabs: **Blocks**, the blocks you can place, and **Sections**, your saved sections, with how many there are. Drag one onto the canvas, or choose it to place it by the selected block (see [Where a clicked block lands](#where-a-clicked-block-lands)), or at the end of the page when nothing is selected. |
+| **Layers**     | The page as a tree. Select, expand, move, hide, lock and rename blocks here. See [Working with a block's row in Layers](#working-with-a-blocks-row-in-layers).                                                                                                                                                  |
+| **Pages**      | The site's pages, its posts and its collection templates, with search. Open, add, duplicate, rename or delete a page without leaving the editor. See [Pages](#pages).                                                                                                                                           |
+| **Components** | The site's components, in four tabs: **All**, **Headers**, **Footers** and **Other**, each with its count. Place one as you place a block, or open it to edit it.                                                                                                                                               |
+| **Design**     | The site's look, in four tabs: **Colors**, **Type**, **Spacing** and **Styles**. See [The Design panel](/docs/page-builder/design-panel).                                                                                                                                                                       |
+| **Settings**   | The site's **Settings**, the same screen as Page Builder → Settings in the admin menu. The page's own settings are in the right panel. See [Settings](#settings).                                                                                                                                               |
+| **Help**       | The keyboard shortcuts in effect, and links to these pages.                                                                                                                                                                                                                                                     |
 
-Add, Layers and Design sit at the top. Settings and Help sit at the bottom.
+Add, Layers, Pages, Components and Design sit at the top. Settings and Help sit at the
+bottom. Each item is an icon: point at it to see its name and the key that opens it.
+
+Add lists no components, since the Components panel does. A search in Add that matches
+components says how many, as in "2 components match · Open Components", and **Open
+Components** opens the Components panel on the same search.
 
 The editor remembers the panel you left open, and on Design the tab you left on, the
 next time you open it. It remembers them for you, not for the browser, so two people
@@ -1464,7 +1468,9 @@ to the block holding it, and <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>⌘</kbd>+
 
 ## Settings
 
-**Settings** at the bottom of the rail opens **Page settings**, titled with the page's name, with one
+**Settings** at the bottom of the rail opens the site's **Settings**, the same screen as Page
+Builder → Settings in the admin menu. **All page settings…** in the right panel, with nothing
+selected, opens **Page settings**, titled with the page's name, with one
 row of tabs that stays in view while a tab scrolls. Everything in it saves with the page, from
 **Save** or **Publish** in the top bar, as the line at the bottom of every tab says, beside
 **Open as form**, which opens the page's form with your unsaved changes. Pressing Enter in a
