@@ -152,7 +152,7 @@ describe("what a migration deletes", () => {
       ...more,
     });
 
-  it("is listed under the entity that owns the table, and under other tables where none does", () => {
+  it("is listed under the entity that owns the table, under other tables where none does, and apart where no table is named", () => {
     expect(
       capturesOf([
         { kind: "table", table: "dc_old_locales" },
@@ -178,10 +178,11 @@ describe("what a migration deletes", () => {
       },
       {
         heading: "other tables",
-        lines: [
-          "- drop_table dc_old_notes",
-          "- what a called function deletes",
-        ],
+        lines: ["- drop_table dc_old_notes"],
+      },
+      {
+        heading: "other statements",
+        lines: ["- what a called function deletes"],
       },
     ]);
   });

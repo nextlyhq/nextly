@@ -12,8 +12,9 @@
  * A change is an entity's when it changes a table the entity owns: its own, its translations table
  * or one of its many-to-many tables, by name as its fields give them (`entityOwners`). A prefix
  * match names unrelated entities, `dc_posts` for a change to `dc_posts_archive`. A change to a
- * table no entity owns is listed under `other tables`, and the permissions, which are an app's or
- * a plugin's, under `permissions`.
+ * table no entity owns is listed under `other tables`, a statement that may delete data in a table
+ * the judge cannot name under `other statements`, and the permissions, which are an app's or a
+ * plugin's, under `permissions`.
  *
  * @module domains/schema/migrate-create/written-files
  */
@@ -41,7 +42,10 @@ import { offlineEntityOwners } from "./planned-deletions";
 
 /** A migration's changes of one entity, or of no one entity. */
 export interface CapturedGroup {
-  /** `posts (collection)`, `home (single)`, `seo (field group)`, `other tables` or `permissions`. */
+  /**
+   * `posts (collection)`, `home (single)`, `seo (field group)`, `other tables`, `other statements`
+   * or `permissions`.
+   */
   heading: string;
   /** Each change, as `pendingChangeLines` says it. */
   lines: string[];
@@ -71,6 +75,7 @@ const BESIDE_KIND: Record<LocalizationMigrationKind, BesideFile["kind"]> = {
 };
 
 const OTHER_TABLES = "other tables";
+const OTHER_STATEMENTS = "other statements";
 const PERMISSIONS = "permissions";
 
 /** `posts (collection)`: an entity by its slug and kind. */
@@ -118,7 +123,7 @@ function keyOfDeletion(deletion: Deletion): string | undefined {
  * What the main migration captures: under each entity, in the order given, its table changes, the
  * values moved to a new place, what else the file deletes and its settings changes, then an
  * entity's settings named by no entity given, then the changes to tables no entity owns, then
- * permissions. A group with no change is left out.
+ * the statements that may delete data they do not name, then permissions. A group with no change is left out.
  */
 export function mainMigrationCaptures(input: {
   /** Every table change the file's statements make, those on a translations table included. */
@@ -164,11 +169,9 @@ export function mainMigrationCaptures(input: {
   input.entities.forEach(groupOf);
   const owners = offlineEntityOwners(input.entities, input.dialect);
   const others: string[] = [];
-  const list = (table: string | undefined, line: string): void => {
-    const entity =
-      table === undefined
-        ? undefined
-        : (owners.mainOf(table) ?? owners.ownerOf(table));
+  const unread: string[] = [];
+  const list = (table: string, line: string): void => {
+    const entity = owners.mainOf(table) ?? owners.ownerOf(table);
     (entity === undefined ? others : groupOf(entity).lines).push(line);
   };
   for (const op of input.operations) {
@@ -177,18 +180,21 @@ export function mainMigrationCaptures(input: {
   for (const move of input.valueMoves) list(move.table, valueMoveLine(move));
   const named = deletionsNamedBy(input.operations);
   for (const deletion of input.deletions) {
+    if (deletion.kind === "unnamed") {
+      unread.push(deletionLine(deletion));
+      continue;
+    }
     const key = keyOfDeletion(deletion);
     if (key !== undefined && named.has(key)) continue;
-    list(
-      deletion.kind === "unnamed" ? undefined : deletion.table,
-      deletionLine(deletion)
-    );
+    list(deletion.table, deletionLine(deletion));
   }
   for (const change of input.settings) {
     groupOf(change).lines.push(settingsLine(change));
   }
   if (others.length > 0)
     groupAt(OTHER_TABLES, OTHER_TABLES).lines.push(...others);
+  if (unread.length > 0)
+    groupAt(OTHER_STATEMENTS, OTHER_STATEMENTS).lines.push(...unread);
   for (const change of input.permissions) {
     groupAt(PERMISSIONS, PERMISSIONS).lines.push(permissionsLine(change));
   }

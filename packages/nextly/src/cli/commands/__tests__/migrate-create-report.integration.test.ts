@@ -563,7 +563,7 @@ describe.each(getConfiguredTestDialects())(
           `      ~ fields leaving translation ${DOCS_TABLE}`,
           "  migrations/20261112_120000_002_share.sql",
           `    ${DOCS} (collection)`,
-          `      + add_column ${DOCS_TABLE}.price (${dialect === "sqlite" ? "integer" : "numeric"})`,
+          `      + add_column ${DOCS_TABLE}.price (${{ sqlite: "integer", postgresql: "int4", mysql: "int" }[dialect]})`,
           `      ~ settings ${DOCS}: fields.price.localized`,
           "  migrations/meta/20261112_120000_002_share.snapshot.json",
           "  migrations/20261112_120000_003_shared_localization_mcr_docs.sql",
