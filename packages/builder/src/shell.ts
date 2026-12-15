@@ -383,6 +383,7 @@ export type { BreakpointManagerProps } from "./shell/breakpoint-manager";
  * @experimental
  */
 export {
+  CONTAINER_WIDTH_WORDS,
   describeScreenSize,
   screenSizeFrom,
   screenSizeUpTo,

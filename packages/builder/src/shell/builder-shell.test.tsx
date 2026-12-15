@@ -392,6 +392,17 @@ describe("the rail's panel keys", () => {
     }
   });
 
+  it("keeps the switch in Help where the host draws no Settings to hold it", async () => {
+    const store = memoryStore();
+    renderShell({ store, renderPanel: panel => <p>{panel} panel</p> });
+    fireEvent.click(railItem("Help"));
+    const keys = await screen.findByRole("switch", {
+      name: "Single-letter shortcuts",
+    });
+    fireEvent.click(keys);
+    await waitFor(() => expect(readPreferences(store).panelKeys).toBe(false));
+  });
+
   it("can be turned off in Settings, not in Help, and then none answers or is offered", async () => {
     // A key with no modifier can be set off by speech input; WCAG 2.1.4 asks
     // for a way to turn it off. It is a setting, so it is in Settings: the
@@ -413,6 +424,10 @@ describe("the rail's panel keys", () => {
     expect(
       screen.queryByRole("switch", { name: "Single-letter shortcuts" })
     ).toBeNull();
+    // It says where the switch is.
+    expect(
+      screen.getByText("Turn single-letter shortcuts on or off in Settings.")
+    ).toBeTruthy();
     fireEvent.keyDown(document.activeElement ?? document, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 

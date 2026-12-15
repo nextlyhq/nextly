@@ -639,6 +639,29 @@ describe("container widths", () => {
     expect(onSave).toHaveBeenCalledWith(stored());
   });
 
+  it("puts a problem on the row it is about, past a row nothing was typed into", () => {
+    open(stored());
+    // Two new rows: the first left empty, the second given only a width.
+    fireEvent.click(screen.getByRole("button", { name: "Add screen size" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add screen size" }));
+    const names = screen.getAllByLabelText("Name");
+    const widths = screen.getAllByLabelText("up to");
+    fireEvent.change(widths[2] as HTMLElement, { target: { value: "600" } });
+    expect(names[1]?.getAttribute("aria-invalid")).toBe("false");
+    expect(names[2]?.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getAllByText("Give this screen size a name.")).toHaveLength(
+      1
+    );
+    // Desktop's range counts the width typed, before the row is named.
+    expect(document.querySelector("[data-base-row]")?.textContent).toBe(
+      "Desktop · 992px and wider"
+    );
+    fireEvent.change(widths[2] as HTMLElement, { target: { value: "1100" } });
+    expect(document.querySelector("[data-base-row]")?.textContent).toBe(
+      "Desktop · 1101px and wider"
+    );
+  });
+
   it("states one limit for both lists, and says it on an add button at the limit", () => {
     const limit =
       "A site can have up to 7 screen sizes and 7 container widths.";

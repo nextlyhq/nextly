@@ -117,6 +117,20 @@ function listedShortcuts(
   return [...before, ...own, ...others.slice(before.length)];
 }
 
+/** Where the panel keys are turned off: here, or one line saying where. */
+function PanelKeysPlace({
+  switchHere,
+}: {
+  switchHere: React.ReactNode;
+}): React.ReactNode {
+  if (switchHere !== undefined) return switchHere;
+  return (
+    <p className="text-xs text-muted-foreground">
+      Turn single-letter shortcuts on or off in Settings.
+    </p>
+  );
+}
+
 export interface HelpDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -130,9 +144,15 @@ export interface HelpDialogProps {
   returnFocus?: () => HTMLElement | null;
   /**
    * The panel keys, where the editor has them: Help lists them while they
-   * are on. Their switch is in Settings, where the editor's preferences are.
+   * are on. Their switch is in Settings, where the editor's preferences are,
+   * and Help says so.
    */
   panelKeys?: PanelKeysSetting;
+  /**
+   * The panel keys' switch, drawn here only where the host draws no
+   * Settings to hold it, so they can always be turned off (WCAG 2.1.4).
+   */
+  panelKeysSwitch?: React.ReactNode;
 }
 
 export function HelpDialog({
@@ -140,6 +160,7 @@ export function HelpDialog({
   onOpenChange,
   returnFocus,
   panelKeys,
+  panelKeysSwitch,
 }: HelpDialogProps): React.JSX.Element {
   useModalKeyboardHold("builder-help-modal", open);
   // Every binding in effect, the editor's and the page's around it: a
@@ -176,6 +197,9 @@ export function HelpDialog({
               ...PLATFORM_KEYS,
             ]}
           />
+          {panelKeys === undefined ? null : (
+            <PanelKeysPlace switchHere={panelKeysSwitch} />
+          )}
           <section aria-label="Documentation" className="space-y-2">
             <h2 className="text-sm font-semibold">Documentation</h2>
             <ul className="space-y-1 text-sm">

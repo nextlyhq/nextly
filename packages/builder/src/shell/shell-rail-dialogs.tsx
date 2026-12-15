@@ -235,6 +235,10 @@ const KeptRailAndDialogs = React.memo(function RailAndDialogsKept({
         onOpenChange={help.setOpen}
         returnFocus={returnHelpFocus}
         panelKeys={panelKeys}
+        // Help holds the switch only where there is no Settings to hold it.
+        {...(renderSettings === undefined
+          ? { panelKeysSwitch: preferences }
+          : {})}
       />
       <HostSettings
         render={renderSettings}
@@ -252,8 +256,10 @@ const KeptRailAndDialogs = React.memo(function RailAndDialogsKept({
 /**
  * The host's Settings dialog, handed whether it is open, when it draws one.
  * Memoised, so the host's `renderSettings` is called again only when it is a
- * new function or the dialog opens or closes: a host that keeps it as one
- * function while what Settings shows is unchanged has none of it drawn again.
+ * new function, the dialog opens or closes, or the editor's preferences it
+ * is handed change (the panel keys turned on or off): a host that keeps it as
+ * one function while what Settings shows is unchanged has none of it drawn
+ * again.
  *
  * Focus goes back to the button that opened it; or, where a request opened
  * it (the command search, a page's row, a page check's fix) and no button

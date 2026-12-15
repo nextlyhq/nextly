@@ -295,8 +295,17 @@ export function BreakpointEditor({
   const kept = React.useMemo(() => keptRows(draft), [draft]);
   const issues = React.useMemo(() => validateBreakpoints(toSet(kept)), [kept]);
   // Desktop's range as the set being edited would give it, in the device
-  // buttons' own words.
-  const base = deviceOptions(toSet(kept))[0];
+  // buttons' own words: from every width typed, a row not named yet included
+  // (each row stands in under its own key, as id and name, which no two rows
+  // share).
+  const base = deviceOptions({
+    viewport: kept.viewport.map(row => ({
+      ...toDef(row),
+      id: row.key,
+      label: row.key,
+    })),
+    container: [],
+  })[0];
 
   /*
    * Every edit is refused while a save is in flight, and the fields say so.
@@ -425,7 +434,7 @@ export function BreakpointEditor({
         setRefusal(
           reason instanceof Error
             ? reason.message
-            : "These screen sizes could not be saved."
+            : "These changes could not be saved."
         );
       })
       .finally(() => {

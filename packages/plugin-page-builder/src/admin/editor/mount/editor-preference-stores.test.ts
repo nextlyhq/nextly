@@ -179,6 +179,17 @@ describe("the builder's choices kept under the admin's prefix", () => {
     }
   );
 
+  it("moves every old choice as the editor mounts, before the screen that reads it is drawn", () => {
+    for (const [name] of MOVED) port.held.set(`nx-pb-${name}:u1`, name);
+    shellPreferenceStore("u1");
+    expect(
+      [...port.held.keys()].filter(key => key.startsWith("nx-pb-"))
+    ).toEqual([]);
+    for (const [name] of MOVED) {
+      expect(port.held.get(`nextly:page-builder:${name}:u1`)).toBe(name);
+    }
+  });
+
   it.each(MOVED)(
     "keeps the %s value already under the new key over an old one",
     (name, storeFor) => {

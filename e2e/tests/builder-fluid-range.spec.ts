@@ -1,8 +1,8 @@
 /**
- * The site's screen sizes for fluid text in the browser: "Change range" in a
- * spacing's editor opens them beside it, and changing them makes every size
- * made fluid again across the new range, on the canvas too, and leaves a
- * fluid value written by hand, the built-in spacing's, as it is.
+ * The site's fluid text range in the browser: "Change range" in a
+ * spacing's editor opens it beside the editor, and changing its widths makes
+ * every size made fluid again across the new range, on the canvas too, and
+ * leaves a fluid value written by hand, the built-in spacing's, as it is.
  */
 import { expect, type Locator, type Page } from "@playwright/test";
 
@@ -101,7 +101,7 @@ async function onCanvas(page: Page, property: string): Promise<string> {
 const valueOf = (set: StoredSet | null, name: string) =>
   set?.tokens?.find(token => token.name === name)?.values.light;
 
-test("Change range in a spacing's editor opens the screen sizes beside it, and remakes the sizes made fluid", async ({
+test("Change range in a spacing's editor opens the fluid text range beside it, and remakes the sizes made fluid", async ({
   page,
 }) => {
   test.setTimeout(180_000);

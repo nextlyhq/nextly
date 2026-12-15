@@ -74,7 +74,7 @@ describe("the screen size wording", () => {
     expect(files.filter(file => NOT_SHIPPED.test(file))).toEqual([]);
   });
 
-  it("describes each screen size one way, and nowhere another", () => {
+  it("says none of the ways a screen size's range was said before", () => {
     const found = SEARCHED.flatMap(sourceFiles).flatMap(file =>
       codeLines(file).flatMap(({ line, text }) =>
         RETIRED.filter(([, pattern]) => pattern.test(text)).map(
