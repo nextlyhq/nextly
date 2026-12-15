@@ -21,6 +21,7 @@ import {
   navigateTo,
   readPluginRoute,
   useDocumentIdentity,
+  useDocumentDetails,
 } from "@nextlyhq/plugin-sdk/admin";
 import { Button, detectApplePlatform } from "@nextlyhq/ui";
 import { FileText, Search } from "lucide-react";
@@ -59,10 +60,14 @@ export function EditorSearch({
   ...palette
 }: EditorSearchProps): React.JSX.Element {
   const pages = usePageSearch();
+  // A block found from the page's Details is shown on the canvas: the canvas
+  // comes back first, even for the block already selected.
+  const details = useDocumentDetails();
   return (
     <EditorCommandPalette
       {...palette}
       revealBlock={id => {
+        if (details?.shown === true) details.show(false);
         if (canvas !== null) revealNode(canvas, id);
       }}
       results={pages.results}

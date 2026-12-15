@@ -11,9 +11,19 @@
  *
  * @module admin/editor/page-settings/settings-tab-request
  */
-import { createContext, useMemo, useRef, useState } from "react";
+import type { DocumentDetails } from "@nextlyhq/plugin-sdk/admin";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import type { SettingsTab } from "../../settings/settings-words";
+
+import { FIELDS_TAB, GENERAL_TAB } from "./settings-tabs";
 
 /** Asking Page settings for a tab, and hearing it close. */
 export interface SettingsTabRequest {
@@ -108,4 +118,42 @@ export function useSettingsTabRequestState(
     }),
     [openSettings, closed]
   );
+}
+
+/**
+ * The tab Details opens at for a tab Page settings was asked for: the
+ * page's own fields for General and More details, which Details draws first;
+ * any other (a plugin's, Code) by its id, as Details has them too.
+ */
+function detailsTabOf(tab: string | undefined): string | null | undefined {
+  if (tab === undefined) return undefined;
+  return tab === GENERAL_TAB || tab === FIELDS_TAB ? null : tab;
+}
+
+/**
+ * Page settings opened on a page that shows its fields in Details: the
+ * dialog stays closed, and Details is shown instead, at the tab that was
+ * asked for (a check's fix, say). Each door the dialog had (the right
+ * panel's, a Pages row's, a check's, "Show me") leads here.
+ */
+export function OpenInDetails({
+  open,
+  close,
+  details,
+}: {
+  open: boolean;
+  close: () => void;
+  details: DocumentDetails;
+}): null {
+  const request = useContext(SettingsTabRequestContext);
+  const latest = useRef({ close, details, request });
+  latest.current = { close, details, request };
+  useEffect(() => {
+    if (!open) return;
+    const { close: done, details: shown, request: asked } = latest.current;
+    const tab = detailsTabOf(asked?.take());
+    done();
+    shown.show(true, tab === undefined ? undefined : { tab });
+  }, [open]);
+  return null;
 }

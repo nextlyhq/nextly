@@ -1,0 +1,25 @@
+---
+title: AI_PROVIDER_UNREACHABLE
+description: "The AI provider couldn't be reached for an AI task's request: no connection, or an address the site won't send requests to, so nothing was written."
+---
+
+## Cause
+
+The AI provider couldn't be reached for an AI task's request: no connection, or an address the site won't send requests to, so nothing was written.
+
+No answer came back from the provider. Either the connection failed (tried again, at most twice) or Nextly's plugin transport refused the address: a host the AI package doesn't declare, or an address inside your network the site isn't allowed to reach. A refused address isn't tried again. A role with a fallback on another provider asks the fallback first.
+
+## Fix
+
+- Check the provider's `baseURL` in `ai({ providers })`, and that the server can reach it.
+- A model you run yourself on a private address is reached in production only once its host is named under `security.pluginPrivateHosts` for `@nextlyhq/plugin-ai`.
+- Run the task again.
+
+## Example
+
+```text
+✗ The AI provider "openai" couldn't be reached for the "writer" role, after 3 tries. Nothing was written.
+  Why:  No answer came back at all. The provider may be down, the address in the AI settings or config may be wrong, or it is an address inside your network that the site isn't allowed to reach.
+  Next: Check the provider's address, and that the site can reach it, then run the task again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-provider-unreachable  (AI_PROVIDER_UNREACHABLE)
+```

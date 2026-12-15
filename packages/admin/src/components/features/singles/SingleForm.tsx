@@ -40,6 +40,7 @@ import {
   useDocumentPlace,
 } from "@admin/components/features/entries/EntryForm/document-place";
 import { DocumentFormSource } from "@admin/components/features/entries/EntryForm/document-values";
+import { withoutViewField } from "@admin/components/features/entries/EntryForm/document-view-mount";
 import type { ContributedAction } from "@admin/components/features/entries/EntryForm/DocumentActionBar";
 import {
   DocumentActionsHost,
@@ -1910,6 +1911,123 @@ export function SingleForm({
         }
       : undefined;
 
+  // The field column; a document view's copy leaves out the view's field.
+  const fieldColumn = (omitted?: string): React.JSX.Element => {
+    const columnFields = withoutViewField(contentFields, omitted);
+    // The measure lives on the FIELD column, as the entry editor's does: the
+    // panel is a fixed-width sibling, and the page, an Editor page, has no
+    // cap of its own.
+    return (
+      <div
+        className="flex-1 min-w-0 flex flex-col mx-auto w-full"
+        style={{ maxWidth: CONTENT_MEASURE_LENGTH }}
+      >
+        <DocumentPlaceTabs
+          place={documentPlace}
+          // A plugin's tab writes through the same
+          // form, so the bar's Save stores it, and
+          // is told what holds the Single as the
+          // entry editor tells its tabs.
+          form={form}
+          documentLock={pluginDocumentLock({
+            contentHeld,
+            writesHeld,
+            recovering,
+            removedFromCode,
+          })}
+          fieldNames={fieldNames}
+          // A past version's tabs find its fields
+          // among the same declarations the live
+          // form's source holds.
+          documentFields={allFields}
+          localized={schema.localized === true}
+          viewingPastVersion={viewingVersion !== null}
+          // A tab shown on a past version reads the
+          // version's values, not the live form's,
+          // and counts against its comparison.
+          {...pastVersionTabInputs(historicalValues, compared)}
+        >
+          <SingleIdentityFields
+            titleField={titleField}
+            slugField={slugField}
+            fixed={fixedIdentity}
+            documentLocked={lock.readOnly}
+            viewingPastVersion={viewingVersion !== null}
+            isSubmitting={writePending}
+          />
+          <ReviewStatusLine
+            status={editedStatus.status}
+            hasWorkingDraft={editedStatus.hasWorkingDraft}
+            part={review.part}
+            parts={review.parts}
+            className={DOCUMENT_COLUMN_INSET}
+          />
+          <StepRefusalNote
+            refusal={review.refusal}
+            onDismiss={review.clearRefusal}
+            className={DOCUMENT_COLUMN_INSET}
+          />
+          {/* A part left in a stage the workflow
+          no longer has: said above the form, with
+          its leading step. */}
+          <RemovedStageNote
+            part={review.part}
+            status={editedStatus.status}
+            singular={schema.label}
+            workflowSlug={review.workflow?.slug ?? null}
+            className={DOCUMENT_COLUMN_INSET}
+          />
+          <ReviewChanges
+            scope={{
+              kind: "single",
+              slug: schema.slug,
+              documentId: String(document.id),
+            }}
+            parts={review.onScreen}
+            allParts={review.parts}
+            hold={review.hold}
+            className={DOCUMENT_COLUMN_INSET}
+          />
+          <EntryMetaStrip
+            panelCarriesId={panel.docked}
+            documentId={document.id}
+          />
+          {/* A plugin's section that asks to be met
+          first, above the fields on a phone rather
+          than in the sheet. */}
+          <PanelSectionsAboveForm
+            sections={sectionsAboveForm}
+            className={DOCUMENT_COLUMN_INSET}
+            {...(placedSectionProps === undefined
+              ? {}
+              : { placedSectionProps })}
+          />
+
+          {/* Reading a past version replaces the document rather
+    than opening beside it — see the fields panel. */}
+          <SingleFormFieldsPanel
+            compared={compared}
+            document={document}
+            singleSlug={schema.slug}
+            hasStatus={hasStatus}
+            historicalFields={withoutViewField(shownHistoricalFields, omitted)}
+            historicalValues={historicalValues}
+            isSubmitting={isSubmitting}
+            mainFields={columnFields}
+            readOnly={lock.readOnly}
+            // A submit in flight withholds restore too: a
+            // restore racing the ordinary save would let
+            // completion order decide which contents
+            // survive.
+            // A reader's page holds restoring as well.
+            versionActionsHeld={versionWritesHeld || busy}
+            versionBannerSlot={versionBannerSlot}
+          />
+        </DocumentPlaceTabs>
+      </div>
+    );
+  };
+
   return (
     // A single is only ever edited standalone, so unlike the entry editor there
     // is no embedded case to exclude.
@@ -2024,7 +2142,8 @@ export function SingleForm({
                         // bar to place.
                         <DocumentLanguagesScope button={languagesButton}>
                           <DocumentViewBody
-                            view={documentView}
+                            // With the form's own body, for the view to show.
+                            view={{ ...documentView, details: fieldColumn }}
                             target={{ singleSlug: schema.slug }}
                             form={form}
                             lock={lock}
@@ -2161,128 +2280,7 @@ export function SingleForm({
                                 }
                               >
                                 {/* Main column */}
-                                {/* The measure lives on the FIELD column, as
-                                    the entry editor's does: the panel is a
-                                    fixed-width sibling, and the page, an
-                                    Editor page, has no cap of its own. */}
-                                <div
-                                  className="flex-1 min-w-0 flex flex-col mx-auto w-full"
-                                  style={{ maxWidth: CONTENT_MEASURE_LENGTH }}
-                                >
-                                  <DocumentPlaceTabs
-                                    place={documentPlace}
-                                    // A plugin's tab writes through the same
-                                    // form, so the bar's Save stores it, and
-                                    // is told what holds the Single as the
-                                    // entry editor tells its tabs.
-                                    form={form}
-                                    documentLock={pluginDocumentLock({
-                                      contentHeld,
-                                      writesHeld,
-                                      recovering,
-                                      removedFromCode,
-                                    })}
-                                    fieldNames={fieldNames}
-                                    // A past version's tabs find its fields
-                                    // among the same declarations the live
-                                    // form's source holds.
-                                    documentFields={allFields}
-                                    localized={schema.localized === true}
-                                    viewingPastVersion={viewingVersion !== null}
-                                    // A tab shown on a past version reads the
-                                    // version's values, not the live form's,
-                                    // and counts against its comparison.
-                                    {...pastVersionTabInputs(
-                                      historicalValues,
-                                      compared
-                                    )}
-                                  >
-                                    <SingleIdentityFields
-                                      titleField={titleField}
-                                      slugField={slugField}
-                                      fixed={fixedIdentity}
-                                      documentLocked={lock.readOnly}
-                                      viewingPastVersion={
-                                        viewingVersion !== null
-                                      }
-                                      isSubmitting={writePending}
-                                    />
-                                    <ReviewStatusLine
-                                      status={editedStatus.status}
-                                      hasWorkingDraft={
-                                        editedStatus.hasWorkingDraft
-                                      }
-                                      part={review.part}
-                                      parts={review.parts}
-                                      className={DOCUMENT_COLUMN_INSET}
-                                    />
-                                    <StepRefusalNote
-                                      refusal={review.refusal}
-                                      onDismiss={review.clearRefusal}
-                                      className={DOCUMENT_COLUMN_INSET}
-                                    />
-                                    {/* A part left in a stage the workflow
-                                    no longer has: said above the form, with
-                                    its leading step. */}
-                                    <RemovedStageNote
-                                      part={review.part}
-                                      status={editedStatus.status}
-                                      singular={schema.label}
-                                      workflowSlug={
-                                        review.workflow?.slug ?? null
-                                      }
-                                      className={DOCUMENT_COLUMN_INSET}
-                                    />
-                                    <ReviewChanges
-                                      scope={{
-                                        kind: "single",
-                                        slug: schema.slug,
-                                        documentId: String(document.id),
-                                      }}
-                                      parts={review.onScreen}
-                                      allParts={review.parts}
-                                      hold={review.hold}
-                                      className={DOCUMENT_COLUMN_INSET}
-                                    />
-                                    <EntryMetaStrip
-                                      panelCarriesId={panel.docked}
-                                      documentId={document.id}
-                                    />
-                                    {/* A plugin's section that asks to be met
-                                    first, above the fields on a phone rather
-                                    than in the sheet. */}
-                                    <PanelSectionsAboveForm
-                                      sections={sectionsAboveForm}
-                                      className={DOCUMENT_COLUMN_INSET}
-                                      {...(placedSectionProps === undefined
-                                        ? {}
-                                        : { placedSectionProps })}
-                                    />
-
-                                    {/* Reading a past version replaces the document rather
-                              than opening beside it — see the fields panel. */}
-                                    <SingleFormFieldsPanel
-                                      compared={compared}
-                                      document={document}
-                                      singleSlug={schema.slug}
-                                      hasStatus={hasStatus}
-                                      historicalFields={shownHistoricalFields}
-                                      historicalValues={historicalValues}
-                                      isSubmitting={isSubmitting}
-                                      mainFields={contentFields}
-                                      readOnly={lock.readOnly}
-                                      // A submit in flight withholds restore too: a
-                                      // restore racing the ordinary save would let
-                                      // completion order decide which contents
-                                      // survive.
-                                      // A reader's page holds restoring as well.
-                                      versionActionsHeld={
-                                        versionWritesHeld || busy
-                                      }
-                                      versionBannerSlot={versionBannerSlot}
-                                    />
-                                  </DocumentPlaceTabs>
-                                </div>
+                                {fieldColumn()}
 
                                 {/* The document panel, framed for the editor's
                                 width, as the entry editor's is. */}

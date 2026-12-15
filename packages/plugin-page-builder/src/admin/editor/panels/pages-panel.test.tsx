@@ -724,6 +724,7 @@ describe("each group's own count", () => {
           hasNext: false,
         },
       ]);
+    newPage.opened.length = 0;
     render(<Harness />);
     await screen.findByText("No pages yet.");
     // Only groups with something in them, as the agreed design draws them;
@@ -731,7 +732,14 @@ describe("each group's own count", () => {
     expect(groupHeadings()).toEqual(["Pages, 0", "Collection templates, 1"]);
     expect(screen.queryByRole("region", { name: "Posts" })).toBeNull();
     expect(screen.queryByRole("link")).toBeNull();
-    expect(screen.getByRole("button", { name: "New page" })).toBeTruthy();
+    // The empty group teaches its first step with the same New page.
+    const empty = document.querySelector<HTMLElement>('[data-empty="pages"]');
+    expect(empty).not.toBeNull();
+    await userEvent.click(
+      within(empty as HTMLElement).getByRole("button", { name: "New page" })
+    );
+    expect(newPage.opened).toEqual(["pages"]);
+    expect(screen.getAllByRole("button", { name: "New page" })).toHaveLength(2);
   });
 
   it("leaves out a collection whose entries this author may not open", async () => {

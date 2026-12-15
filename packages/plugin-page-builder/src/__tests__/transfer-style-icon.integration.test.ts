@@ -133,6 +133,14 @@ describe.each(getConfiguredTestDialects())(
         expect: (seen.body.item as ImportResult).preview.fingerprint,
       });
       expect(applied.status).toBeLessThan(300);
+      // The imported style waits for Publish, as every design change does;
+      // published, the live site draws it.
+      const published = await post(
+        writer.cookie,
+        ["site", "style", "changes", "publish"],
+        { all: true }
+      );
+      expect(published.status).toBe(200);
       const style = await loadSiteStyle({ nextly: target.nextly as never });
       expect(
         style?.classes?.find(entry => entry.slug === ARROW.slug)

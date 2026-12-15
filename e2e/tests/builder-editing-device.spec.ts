@@ -167,15 +167,17 @@ test.describe("the device being edited", () => {
     await openLayers(page);
     await expect(
       devices(page).getByRole("radio", { checked: true })
-    ).toHaveAccessibleName("Desktop · 1025px and wider");
+    ).toHaveAccessibleName("Desktop · 1025px and wider · previewed at 1280px");
     await expect(page.locator("[data-nx-active-width]")).toHaveText("1280px");
 
     await devices(page)
       .getByRole("radio", { name: /^Tablet/ })
       .click();
     const chosen = devices(page).getByRole("radio", { checked: true });
-    await expect(chosen).toHaveAccessibleName("Tablet · up to 1024px");
-    await expect(page.locator("[data-nx-active-width]")).toHaveText("1024px");
+    await expect(chosen).toHaveAccessibleName(
+      "Tablet · up to 1024px · previewed at 820px"
+    );
+    await expect(page.locator("[data-nx-active-width]")).toHaveText("820px");
 
     await openLayers(page);
     await expect(chosen).toHaveAccessibleName(/^Tablet/);
@@ -256,7 +258,7 @@ test.describe("the zoom", () => {
     const trigger = zoomTrigger(page);
 
     // Fitting goes on fitting, at the new width's own percentage: Tablet's
-    // 1024px fits the same room at a larger scale than Desktop's 1280px.
+    // 820px fits the same room at a larger scale than Desktop's 1280px.
     const fitPercent = async (): Promise<number> =>
       Number((await trigger.textContent())?.match(/^Fit · (\d+)%$/)?.[1]);
     await expect.poll(fitPercent).toBeGreaterThan(0);
@@ -383,11 +385,11 @@ test.describe("the device buttons", () => {
       await page.getByRole("menuitemradio", { name: /^Phone/ }).click();
 
       // The menu's button names the device being styled; no button is checked,
-      // and the canvas lays the page out at the phone's width.
+      // and the canvas lays the page out at a typical phone's width.
       await expect(more).toHaveAccessibleName(
-        "More devices, styling Phone · up to 480px"
+        "More devices, styling Phone · up to 480px · previewed at 390px"
       );
-      await expect(page.locator("[data-nx-active-width]")).toHaveText("480px");
+      await expect(page.locator("[data-nx-active-width]")).toHaveText("390px");
       await expect(
         devices(page).getByRole("radio", { checked: true })
       ).toHaveCount(0);

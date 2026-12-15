@@ -108,6 +108,7 @@ import {
   useDocumentPlace,
 } from "./document-place";
 import { DocumentFormSource } from "./document-values";
+import { withoutViewField } from "./document-view-mount";
 import type { ContributedAction } from "./DocumentActionBar";
 import {
   DocumentActionsHost,
@@ -137,6 +138,7 @@ import {
 } from "./entry-address";
 import type { EntryDetailsTarget } from "./entry-details-read";
 import { entryFieldsLayout } from "./entry-fields-layout";
+import { useEntryViewHistory } from "./entry-view-history";
 import { fieldsBesidePanel, type EntryFieldsOptions } from "./EntryFieldsPanel";
 import { EntryFormActions } from "./EntryFormActions";
 import { EntryFormContent } from "./EntryFormContent";
@@ -837,6 +839,18 @@ export function EntryForm({
   // offered and a submit is held, though the page is not read-only.
   const mayEdit = accessAllowsEdits && !removedFromCode;
   const previewHeld = !accessAllowsEdits;
+  // The entry's history as a document view places it, with its restore.
+  const viewHistory = useEntryViewHistory({
+    mode,
+    collection,
+    fields: getCollectionFields(collection),
+    entryId: savedEntryId,
+    editingLocale: editingLocale ?? null,
+    mayEdit,
+    writesRefused: removedFromCode,
+    expectOwnChange,
+    entry,
+  });
   // What changing the entry needs is held with it: a recovery point and a
   // version's restore, for a reader, for a removed collection and while a
   // language switch's answer is on its way.
@@ -1548,6 +1562,168 @@ export function EntryForm({
   // the banners under it, the title and slug, the fields, and the (optional)
   // right rail. No DocumentTabs and no separate page title h1: the title
   // input is the editor's first element.
+  // The field column; a document view's copy leaves out the view's field.
+  const fieldColumn = (omitted?: string): JSX.Element => {
+    const { columnFields, shownFields } = columnFieldsOf(
+      contentFields,
+      shownHistoricalFields,
+      omitted
+    );
+    return (
+      <div
+        className="flex-1 min-w-0 flex flex-col mx-auto w-full"
+        // The measure lives on the FIELD column, not on
+        // the page: the rail is a fixed-width sibling,
+        // so a page-level cap would bound the two
+        // together and spend the rail's width out of
+        // the author's. `mx-auto` centres what is left
+        // once the rail has taken its share.
+        style={{ maxWidth: CONTENT_MEASURE_LENGTH }}
+      >
+        <DocumentPlaceTabs
+          place={documentPlace}
+          // A plugin's tab writes through the same
+          // form, so the bar's Save stores it, and is
+          // held as a panel section is.
+          form={form}
+          documentLock={pluginLock}
+          fieldNames={fieldNames}
+          // A past version's tabs find its fields
+          // among the same declarations the live
+          // form's source holds.
+          documentFields={allFields}
+          localized={collection.localized === true}
+          viewingPastVersion={viewingVersion !== null}
+          // A tab shown on a past version reads
+          // the version's values, not the live
+          // form's.
+          versionValues={historicalValues ?? undefined}
+          // Its count reads the same comparison
+          // the version's own bar does.
+          versionChanges={compared?.changes ?? undefined}
+        >
+          {/* The title first and largest, then the slug
+      on the line under it. The slug is a write,
+      and the same claim withholds it. */}
+          <DocumentTitleBlock
+            mode={mode}
+            titleField={titleField}
+            documentLocked={lock.readOnly}
+            // A save alone: the title's own `disabled`
+            // follows it, and a recovery holds the title
+            // read-only through the lock instead.
+            isSubmitting={savePending}
+            slug={
+              slugField
+                ? {
+                    field: slugField,
+                    locked: lock.readOnly,
+                    hasPublicAddress,
+                  }
+                : undefined
+            }
+            detailsOf={detailsOf}
+            status={hasStatus ? editedStatus : undefined}
+          />
+          <ReviewStatusLine
+            status={editedStatus.status}
+            hasWorkingDraft={editedStatus.hasWorkingDraft}
+            part={review.part}
+            parts={review.parts}
+            className={DOCUMENT_COLUMN_INSET}
+          />
+          <StepRefusalNote
+            refusal={review.refusal}
+            onDismiss={review.clearRefusal}
+            className={DOCUMENT_COLUMN_INSET}
+          />
+          {/* A part left in a stage the workflow
+        no longer has: said above the form, with
+        its leading step. */}
+          <RemovedStageNote
+            part={review.part}
+            status={editedStatus.status}
+            singular={collectionSingularLabel(collection)}
+            workflowSlug={review.workflow?.slug ?? null}
+            className={DOCUMENT_COLUMN_INSET}
+          />
+          {savedEntryId === "" ? null : (
+            <ReviewChanges
+              scope={{
+                kind: "collection",
+                slug: collection.name,
+                entryId: savedEntryId,
+              }}
+              parts={review.onScreen}
+              allParts={review.parts}
+              hold={review.hold}
+              className={DOCUMENT_COLUMN_INSET}
+            />
+          )}
+          <EntryMetaStrip panelCarriesId={panelDocked} documentId={entry?.id} />
+          {/* A plugin's section that asks to be met
+        first, above the fields on a phone rather
+        than in the sheet. */}
+          {mode === "edit" ? (
+            <PanelSectionsAboveForm
+              sections={sectionsAboveForm}
+              className={DOCUMENT_COLUMN_INSET}
+              {...(placedSectionProps === undefined
+                ? {}
+                : { placedSectionProps })}
+            />
+          ) : null}
+
+          {/* Reading a past version replaces the document rather than
+opening beside it: the question an editor is asking is how
+this page read then, and that is answered by the page. The
+live form stays mounted underneath — the historical values
+are rendered against a form of their own, so nothing typed
+here is disturbed and nothing historical can reach a save.
+The swap itself is the shared host's, so the Single editor
+answers a published version through the same surface. Its
+comparison bar is drawn among the banners under the bar. */}
+          <ViewedVersionBody
+            compared={compared ?? undefined}
+            fields={shownFields}
+            values={historicalValues ?? undefined}
+            // A submit in flight withholds restore too: a
+            // restore racing the ordinary save would let
+            // completion order decide which contents
+            // survive.
+            // A reader's page holds restoring as well.
+            actionsDisabled={versionWritesHeld || isSubmitting}
+            bannerSlot={versionBannerSlot}
+            lifecycle={hasStatus}
+          >
+            <EntryFormPlace
+              kind="collection"
+              slug={collectionSlug}
+              entryId={entry?.id ?? null}
+              {...(entry ? { entry } : {})}
+            >
+              {columnFields.length > 0 && (
+                <div className="@4xl/content:p-8 pt-6">
+                  {/* Forward the form mode: in edit mode a blank password
+field means "keep the current password" rather than a
+required-field violation (see note on the layout form
+above). */}
+                  <EntryFormContent
+                    fields={columnFields}
+                    disabled={savePending}
+                    readOnly={lock.readOnly}
+                    withCard
+                    mode={mode}
+                  />
+                </div>
+              )}
+            </EntryFormPlace>
+          </ViewedVersionBody>
+        </DocumentPlaceTabs>
+      </div>
+    );
+  };
+
   return (
     // Standalone only. An embedded editor lives in a modal, where leaving is
     // closing the dialog rather than a history move — and a modal opened FROM
@@ -1704,7 +1880,18 @@ export function EntryForm({
                         // bar to place.
                         <DocumentLanguagesScope button={languagesButton}>
                           <DocumentViewBody
-                            view={documentView}
+                            // With the form's own body, for the view to show.
+                            view={{
+                              ...documentView,
+                              details: omitted => (
+                                <TitlePillProvider>
+                                  {fieldColumn(omitted)}
+                                </TitlePillProvider>
+                              ),
+                              // And no bar of the editor's, so the view
+                              // places History in its own.
+                              history: viewHistory,
+                            }}
                             target={{ collectionSlug, entryId: savedEntryId }}
                             form={form}
                             lock={lock}
@@ -1854,178 +2041,7 @@ export function EntryForm({
                                   }
                                 >
                                   {/* Main column */}
-                                  <div
-                                    className="flex-1 min-w-0 flex flex-col mx-auto w-full"
-                                    // The measure lives on the FIELD column, not on
-                                    // the page: the rail is a fixed-width sibling,
-                                    // so a page-level cap would bound the two
-                                    // together and spend the rail's width out of
-                                    // the author's. `mx-auto` centres what is left
-                                    // once the rail has taken its share.
-                                    style={{ maxWidth: CONTENT_MEASURE_LENGTH }}
-                                  >
-                                    <DocumentPlaceTabs
-                                      place={documentPlace}
-                                      // A plugin's tab writes through the same
-                                      // form, so the bar's Save stores it, and is
-                                      // held as a panel section is.
-                                      form={form}
-                                      documentLock={pluginLock}
-                                      fieldNames={fieldNames}
-                                      // A past version's tabs find its fields
-                                      // among the same declarations the live
-                                      // form's source holds.
-                                      documentFields={allFields}
-                                      localized={collection.localized === true}
-                                      viewingPastVersion={
-                                        viewingVersion !== null
-                                      }
-                                      // A tab shown on a past version reads
-                                      // the version's values, not the live
-                                      // form's.
-                                      versionValues={
-                                        historicalValues ?? undefined
-                                      }
-                                      // Its count reads the same comparison
-                                      // the version's own bar does.
-                                      versionChanges={
-                                        compared?.changes ?? undefined
-                                      }
-                                    >
-                                      {/* The title first and largest, then the slug
-                                  on the line under it. The slug is a write,
-                                  and the same claim withholds it. */}
-                                      <DocumentTitleBlock
-                                        mode={mode}
-                                        titleField={titleField}
-                                        documentLocked={lock.readOnly}
-                                        // A save alone: the title's own `disabled`
-                                        // follows it, and a recovery holds the title
-                                        // read-only through the lock instead.
-                                        isSubmitting={savePending}
-                                        slug={
-                                          slugField
-                                            ? {
-                                                field: slugField,
-                                                locked: lock.readOnly,
-                                                hasPublicAddress,
-                                              }
-                                            : undefined
-                                        }
-                                        detailsOf={detailsOf}
-                                        status={
-                                          hasStatus ? editedStatus : undefined
-                                        }
-                                      />
-                                      <ReviewStatusLine
-                                        status={editedStatus.status}
-                                        hasWorkingDraft={
-                                          editedStatus.hasWorkingDraft
-                                        }
-                                        part={review.part}
-                                        parts={review.parts}
-                                        className={DOCUMENT_COLUMN_INSET}
-                                      />
-                                      <StepRefusalNote
-                                        refusal={review.refusal}
-                                        onDismiss={review.clearRefusal}
-                                        className={DOCUMENT_COLUMN_INSET}
-                                      />
-                                      {/* A part left in a stage the workflow
-                                    no longer has: said above the form, with
-                                    its leading step. */}
-                                      <RemovedStageNote
-                                        part={review.part}
-                                        status={editedStatus.status}
-                                        singular={collectionSingularLabel(
-                                          collection
-                                        )}
-                                        workflowSlug={
-                                          review.workflow?.slug ?? null
-                                        }
-                                        className={DOCUMENT_COLUMN_INSET}
-                                      />
-                                      {savedEntryId === "" ? null : (
-                                        <ReviewChanges
-                                          scope={{
-                                            kind: "collection",
-                                            slug: collection.name,
-                                            entryId: savedEntryId,
-                                          }}
-                                          parts={review.onScreen}
-                                          allParts={review.parts}
-                                          hold={review.hold}
-                                          className={DOCUMENT_COLUMN_INSET}
-                                        />
-                                      )}
-                                      <EntryMetaStrip
-                                        panelCarriesId={panelDocked}
-                                        documentId={entry?.id}
-                                      />
-                                      {/* A plugin's section that asks to be met
-                                    first, above the fields on a phone rather
-                                    than in the sheet. */}
-                                      {mode === "edit" ? (
-                                        <PanelSectionsAboveForm
-                                          sections={sectionsAboveForm}
-                                          className={DOCUMENT_COLUMN_INSET}
-                                          {...(placedSectionProps === undefined
-                                            ? {}
-                                            : { placedSectionProps })}
-                                        />
-                                      ) : null}
-
-                                      {/* Reading a past version replaces the document rather than
-                      opening beside it: the question an editor is asking is how
-                      this page read then, and that is answered by the page. The
-                      live form stays mounted underneath — the historical values
-                      are rendered against a form of their own, so nothing typed
-                      here is disturbed and nothing historical can reach a save.
-                      The swap itself is the shared host's, so the Single editor
-                      answers a published version through the same surface. Its
-                      comparison bar is drawn among the banners under the bar. */}
-                                      <ViewedVersionBody
-                                        compared={compared ?? undefined}
-                                        fields={
-                                          shownHistoricalFields ?? contentFields
-                                        }
-                                        values={historicalValues ?? undefined}
-                                        // A submit in flight withholds restore too: a
-                                        // restore racing the ordinary save would let
-                                        // completion order decide which contents
-                                        // survive.
-                                        // A reader's page holds restoring as well.
-                                        actionsDisabled={
-                                          versionWritesHeld || isSubmitting
-                                        }
-                                        bannerSlot={versionBannerSlot}
-                                        lifecycle={hasStatus}
-                                      >
-                                        <EntryFormPlace
-                                          kind="collection"
-                                          slug={collectionSlug}
-                                          entryId={entry?.id ?? null}
-                                          {...(entry ? { entry } : {})}
-                                        >
-                                          {contentFields.length > 0 && (
-                                            <div className="@4xl/content:p-8 pt-6">
-                                              {/* Forward the form mode: in edit mode a blank password
-                        field means "keep the current password" rather than a
-                        required-field violation (see note on the layout form
-                        above). */}
-                                              <EntryFormContent
-                                                fields={contentFields}
-                                                disabled={savePending}
-                                                readOnly={lock.readOnly}
-                                                withCard
-                                                mode={mode}
-                                              />
-                                            </div>
-                                          )}
-                                        </EntryFormPlace>
-                                      </ViewedVersionBody>
-                                    </DocumentPlaceTabs>
-                                  </div>
+                                  {fieldColumn()}
 
                                   {/* The document panel, framed for the editor's
                                 width: docked beside the fields, floating
@@ -2106,4 +2122,21 @@ export function EntryForm({
       </UnsavedWorkProvider>
     </UnsavedChangesGuard>
   );
+}
+
+/**
+ * The fields the field column draws: the live document's, and those of the
+ * past version on screen where there is one, each without a document view's
+ * own field (`omitted`), which the view draws itself.
+ */
+function columnFieldsOf<F extends object>(
+  contentFields: readonly F[],
+  historicalFields: readonly F[] | null,
+  omitted: string | undefined
+): { columnFields: F[]; shownFields: F[] } {
+  const columnFields = withoutViewField(contentFields, omitted);
+  return {
+    columnFields,
+    shownFields: withoutViewField(historicalFields, omitted) ?? columnFields,
+  };
 }

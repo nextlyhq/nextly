@@ -53,6 +53,26 @@ describe("the folders' contributions", () => {
     ).toEqual({ reason: "ai-contribution-given-twice", key: "services.first" });
   });
 
+  it("joins a list two folders give under one name, such as the activity log's kinds", () => {
+    const kind = (name: string) => ({
+      kind: `nextlyhq-plugin-ai.${name}`,
+      type: "settings" as const,
+      label: name,
+    });
+    const { contributions } = gatherContributions(
+      [
+        builder => builder.contribute({ audit: { kinds: [kind("first")] } }),
+        builder => builder.contribute({ audit: { kinds: [kind("second")] } }),
+      ],
+      runtime,
+      {}
+    );
+    expect(contributions.audit?.kinds?.map(each => each.label)).toEqual([
+      "first",
+      "second",
+    ]);
+  });
+
   it("refuses a single value two folders give, rather than keeping either", () => {
     expect(
       reasonOf(() =>

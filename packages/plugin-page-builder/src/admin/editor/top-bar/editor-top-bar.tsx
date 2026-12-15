@@ -39,8 +39,10 @@ import {
 import { EditorMoreMenu } from "./editor-more-menu";
 import { SearchButton } from "./editor-search";
 import { HistoryButtons } from "./history-buttons";
+import { HistoryToggle } from "./history-toggle";
 import { PageTitleSwitcher } from "./page-title-switcher";
 import { PreviewButton, type VisitorPreview } from "./preview-button";
+import { ViewSwitch } from "./view-switch";
 
 /**
  * Which field of the page the editor is open on, beside the page's title, for
@@ -193,6 +195,13 @@ export function useEditorTopBar(
             history={edited}
             inline={inline}
             pageData={pageData}
+            // A page's own fields are its second view; a component's or a
+            // design's stay in their Settings. Read from the page, not from
+            // what is edited, so a header edited in place keeps the switch.
+            views={pageEditor.document.kind === "page"}
+            // Details waits while a header or footer is edited in place:
+            // its Save, Publish and Done are the canvas's.
+            detailsHeld={regionBar !== undefined}
           />
         )}
       </>
@@ -212,6 +221,7 @@ export function useEditorTopBar(
       canvas,
       requestPanel,
       pageData,
+      regionBar,
     ]
   );
   const topBarCenter = React.useMemo(
@@ -305,7 +315,7 @@ type SwitcherProps = React.ComponentProps<typeof BreakpointSwitcher>;
 
 /**
  * The start of a page's bar, as the agreed bar has it: the title as a
- * switcher, the status, then undo and redo.
+ * switcher, the status, then undo and redo, and "Page | Details" last.
  */
 const PageBarStart = React.memo(function PageBarStart({
   title,
@@ -321,6 +331,8 @@ const PageBarStart = React.memo(function PageBarStart({
   history,
   inline,
   pageData,
+  views,
+  detailsHeld,
 }: {
   title: string;
   current: React.ComponentProps<typeof PageTitleSwitcher>["current"];
@@ -335,6 +347,10 @@ const PageBarStart = React.memo(function PageBarStart({
   history: HistoryProps["editor"];
   inline: HistoryProps["inline"];
   pageData: PageDataCount | null;
+  /** Whether the bar offers "Page | Details", on a page. */
+  views: boolean;
+  /** Whether Details waits for a header or footer edited in place. */
+  detailsHeld: boolean;
 }): React.JSX.Element {
   return (
     <>
@@ -369,6 +385,9 @@ const PageBarStart = React.memo(function PageBarStart({
           limit, and only on a page, since a component is read as part of
           each page placing it. */}
       <PageReadMeter count={pageData} />
+      {/* Last in the start, as the agreed bar has it: "Page | Details",
+          which swaps only what is under the bar. */}
+      {views ? <ViewSwitch detailsHeld={detailsHeld} /> : null}
     </>
   );
 });
@@ -489,6 +508,8 @@ const PageBarEnd = React.memo(function PageBarEnd({
           {...drawnWith}
         />
       ) : null}
+      {/* The page's saved versions, in both views, before Save. */}
+      {editor.document.kind === "page" ? <HistoryToggle /> : null}
       {/* Last, at the bar's far end where the header kept them. Publish's
           arrow keeps the other ways to publish, which the builder's taking
           the window would otherwise leave reachable only from the

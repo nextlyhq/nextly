@@ -100,6 +100,30 @@ export {
 } from "../components/features/entries/EntryForm/field-reveal";
 
 /**
+ * A document view's second view: the document's own form body, shown in
+ * place of the view's surface while the address says so (`?view=details`).
+ */
+export {
+  DocumentDetailsBody,
+  useDocumentDetails,
+  useDocumentViewUnsaved,
+  type DocumentDetails,
+  type DocumentViewUnsaved,
+} from "../components/features/entries/EntryForm/DocumentViewBody";
+
+/**
+ * A document view's History: the document's version history for the view to
+ * place in its own layout, the version chosen in it, and that version's
+ * Compare, Restore as draft and Back to the current draft.
+ */
+export {
+  DocumentHistoryPanel,
+  useDocumentViewHistory,
+  type DocumentViewHistory,
+  type DocumentViewPastVersion,
+} from "../components/features/versions/document-view-history";
+
+/**
  * A field telling the form it holds work the form's values do not contain.
  *
  * Exported for the plugin surface: a contributed field with its own editing
