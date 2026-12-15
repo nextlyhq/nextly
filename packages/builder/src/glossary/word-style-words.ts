@@ -88,7 +88,7 @@ export const WORD_STYLE_DESIGN_WORDS = {
   sizeRange: (min: number, max: number): string =>
     `Type a size from ${String(min)} to ${String(max)}.`,
   removeAsk: (name: string): string =>
-    `Remove ${name}? Words with this style go back to the look of the text around them.`,
+    `Remove ${name}? Words with this style look like the text around them again.`,
   removeGo: (name: string): string => `Remove ${name}`,
   removed: (name: string): string => `${name} removed`,
   edit: (name: string): string => `Edit ${name}`,

@@ -209,7 +209,7 @@ describe("the word styles in Design › Text", () => {
     });
     const ask = within(editor).getByRole("group", { name: "Remove Accent" });
     expect(ask.textContent).toContain(
-      "Words with this style go back to the look of the text around them."
+      "Words with this style look like the text around them again."
     );
     act(() => {
       fireEvent.click(within(ask).getByRole("button", { name: "Keep" }));
