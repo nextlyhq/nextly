@@ -14,7 +14,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import type React from "react";
 import { useCallback, useMemo, useState } from "react";
-import { z } from "zod";
 
 import {
   BuilderErrorScreen,
@@ -62,6 +61,7 @@ import { useUnsavedDiscard } from "@admin/hooks/useUnsavedDiscard";
 import { createPreview } from "@admin/lib/builder/create-preview";
 import { singleCreatePayload } from "@admin/lib/builder/create-request";
 import { draftMovesOf } from "@admin/lib/builder/draft-moves";
+import { singularNameFormSchema } from "@admin/lib/builder/name-form-schemas";
 import { draftRenamesOf } from "@admin/lib/builder/rename-answers";
 import { singleEntityFromSettings } from "@admin/lib/builder/settings-to-manifest";
 import { hasPageBuilderField } from "@admin/lib/builder/starting-field";
@@ -71,6 +71,7 @@ import {
   useUnsavedEntity,
 } from "@admin/lib/builder/unsaved-entities";
 import { singleSettingsUpdate } from "@admin/lib/builder/update-request";
+import type { z } from "@admin/lib/forms/form-zod";
 import { useDocumentAddress } from "@admin/lib/navigation/useDocumentAddress";
 import { schemaFileApi } from "@admin/services/schemaFileApi";
 import { singleApi } from "@admin/services/singleApi";
@@ -79,14 +80,7 @@ import type { ApiSingle } from "@admin/types/entities";
 
 import { SINGLE_BUILDER_CONFIG } from "./builder-config";
 
-const singleFormSchema = z.object({
-  singularName: z
-    .string()
-    .min(1, "Name is required")
-    .max(255, "Name is too long"),
-});
-
-type FormData = z.infer<typeof singleFormSchema>;
+type FormData = z.infer<typeof singularNameFormSchema>;
 
 /** The name a Single displays under, falling back to its slug. */
 function singleName(single: ApiSingle): string {
@@ -175,7 +169,7 @@ export default function SingleBuilderEditPage({
   const addressOf = useDocumentAddress();
 
   const builder = useFieldBuilder<FormData>({
-    resolver: zodResolver(singleFormSchema),
+    resolver: zodResolver(singularNameFormSchema),
     defaultValues: { singularName: "" },
   });
   const { handleDuplicateField, getValidatedFields } = useBuilderFieldActions(

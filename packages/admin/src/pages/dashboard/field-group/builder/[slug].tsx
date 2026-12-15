@@ -17,7 +17,6 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Alert, AlertDescription, AlertTitle, Button } from "@nextlyhq/ui";
 import type React from "react";
 import { useCallback, useMemo, useState } from "react";
-import { z } from "zod";
 
 import { ReconcileFieldGroupDialog } from "@admin/components/features/field-groups/ReconcileFieldGroupDialog";
 import {
@@ -62,6 +61,7 @@ import { useUnsavedDiscard } from "@admin/hooks/useUnsavedDiscard";
 import { createPreview } from "@admin/lib/builder/create-preview";
 import { fieldGroupCreatePayload } from "@admin/lib/builder/create-request";
 import { draftMovesOf } from "@admin/lib/builder/draft-moves";
+import { singularNameFormSchema } from "@admin/lib/builder/name-form-schemas";
 import { draftRenamesOf } from "@admin/lib/builder/rename-answers";
 import { fieldGroupEntityFromSettings } from "@admin/lib/builder/settings-to-manifest";
 import {
@@ -69,6 +69,7 @@ import {
   type UnsavedEntity,
   useUnsavedEntity,
 } from "@admin/lib/builder/unsaved-entities";
+import type { z } from "@admin/lib/forms/form-zod";
 import { fieldGroupApi } from "@admin/services/fieldGroupApi";
 import { schemaFileApi } from "@admin/services/schemaFileApi";
 import type { FieldDefinition } from "@admin/types/collection";
@@ -76,14 +77,7 @@ import type { ApiFieldGroup } from "@admin/types/entities";
 
 import { FIELD_GROUP_BUILDER_CONFIG } from "./builder-config";
 
-const componentFormSchema = z.object({
-  singularName: z
-    .string()
-    .min(1, "Name is required")
-    .max(255, "Name is too long"),
-});
-
-type FormData = z.infer<typeof componentFormSchema>;
+type FormData = z.infer<typeof singularNameFormSchema>;
 
 /** The name a field group displays under, falling back to its slug. */
 function fieldGroupName(fieldGroup: ApiFieldGroup): string {
@@ -156,7 +150,7 @@ export default function FieldGroupBuilderEditPage({
   useDocumentTitle(fieldGroup ? fieldGroupName(fieldGroup) : undefined);
 
   const builder = useFieldBuilder<FormData>({
-    resolver: zodResolver(componentFormSchema),
+    resolver: zodResolver(singularNameFormSchema),
     defaultValues: { singularName: "" },
   });
   const { handleDuplicateField, getValidatedFields } = useBuilderFieldActions(
