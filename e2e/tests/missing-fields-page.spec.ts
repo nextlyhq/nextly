@@ -1,18 +1,21 @@
 /**
  * The "Missing fields" page in a real admin: a field removed in the Schema
  * Builder leaves the blocks that showed it listed there, the Page Builder's
- * panel gains the item with their number, "Pick another field" opens the
- * editor with that setting's field picker open, and Disconnect takes a row
- * off the list and the connection off the stored page, keeping what visitors
- * saw.
+ * panel gains the item with their number, Disconnect takes a row off the list
+ * and the connection off the stored page, keeping what visitors saw, and
+ * "Pick another field" opens the editor with that setting's field picker
+ * open, where picking one of the entry's other fields and saving takes the
+ * last row off too.
  *
  * The collection is made at runtime, because a field can be removed only from
- * one the Schema Builder owns.
+ * one the Schema Builder owns. Visitors may not read it, as any collection is
+ * until it is opened to them, so its fields are offered as not public.
  *
  * @module tests/missing-fields-page.spec
  */
 import { expect, type APIRequestContext } from "@playwright/test";
 
+import { pressSave } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
 import {
@@ -57,7 +60,7 @@ async function listedOn(
   return items.find(item => item.documentId === documentId)?.rows.length ?? 0;
 }
 
-test("lists a removed field's blocks, opens the picker for one and disconnects another", async ({
+test("lists a removed field's blocks, disconnects one and connects another to a field that is there", async ({
   page,
 }) => {
   test.setTimeout(300_000);
@@ -160,18 +163,49 @@ test("lists a removed field's blocks, opens the picker for one and disconnects a
     await expect(page).toHaveURL(
       new RegExp(`/admin/collections/${slug}/${id}/builder\\?`)
     );
-    await expect(
-      page.getByRole("listbox", { name: "Fields for Text" })
-    ).toBeVisible({ timeout: 90_000 });
+    const picker = page.getByRole("listbox", { name: "Fields for Text" });
+    await expect(picker).toBeVisible({ timeout: 90_000 });
     await expect(
       page.getByRole("combobox", { name: "Find a field" })
     ).toBeFocused();
 
-    // Disconnecting the last one takes the item out of the panel.
-    await gotoAdmin(page, `${PLUGIN}/bindings-to-fix`);
-    await second
-      .getByRole("button", { name: `Disconnect Heading · Text on ${title}` })
+    // The entry's own fields are there to choose, though visitors can't read
+    // them: picking its title and saving connects the heading to it.
+    await picker
+      .getByRole("group", { name: "This runtime page" })
+      .getByRole("option", { name: /^Title\b.*Not public$/ })
       .click();
+    await expect(
+      page.getByRole("button", { name: /^Text: connected to Title of this / })
+    ).toBeVisible();
+    await pressSave(page);
+    await expect
+      .poll(
+        async () => {
+          const nodes = (await storedPageNodes(
+            api,
+            `/admin/api/collections/${slug}/entries`,
+            id,
+            "layout"
+          )) as { bindings?: { text?: { $bind?: unknown } } }[];
+          return nodes[1]?.bindings?.text?.$bind;
+        },
+        { timeout: 30_000 }
+      )
+      .toBe("title");
+
+    // Nothing on the page is missing now, so its last row is gone, and the
+    // panel's item with it.
+    await expect
+      .poll(() => listedOn(api, id), {
+        timeout: 60_000,
+        intervals: [1_000, 2_000, 5_000],
+      })
+      .toBe(0);
+    await gotoAdmin(page, `${PLUGIN}/bindings-to-fix`);
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Missing fields" })
+    ).toBeVisible();
     await expect(rows).toHaveCount(0);
     if (counted === 2) {
       await expect(item).toHaveCount(0, { timeout: 60_000 });
