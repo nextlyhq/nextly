@@ -44,6 +44,8 @@ const ENTRY = z.object({
   fits: z.boolean(),
   whyNot: z.array(z.string()).optional(),
   add: z.string(),
+  /** Only on an archived Labs plugin, which `nextly plugins add` refuses. */
+  archived: z.object({ reason: z.string() }).optional(),
 });
 
 /** What a search answers: its `--json` result, `nextly.plugins.search/1`. */
@@ -53,16 +55,24 @@ const OUTPUT = z.object({
 });
 
 /**
- * A plugin's first line: its short name, package, tier and fit, joined by dots. A mark such as
- * Archived would join it beside the tier, so the fit stays last on the line.
+ * A plugin's first line: its short name, package, tier, the Archived mark on an archived Labs
+ * plugin, and its fit, joined by dots; the fit stays last on the line.
  */
 function headLine(entry: PluginSearchEntry): string {
   return [
     entry.shortName,
     entry.package,
     PLUGIN_TIER_LABELS[entry.tier],
+    ...(entry.archived === undefined ? [] : ["Archived"]),
     entry.fits ? "fits this site" : "doesn't fit this site",
   ].join(" · ");
+}
+
+/** Why an archived plugin was archived, and that it can't be added; nothing for any other. */
+function archivedLines(entry: PluginSearchEntry): string[] {
+  return entry.archived === undefined
+    ? []
+    : [`  Archived: ${entry.archived.reason} It can't be added.`];
 }
 
 /** The sentence about the plugins left out, or none when nothing was. */
@@ -80,6 +90,7 @@ function searchLines(result: PluginSearchResult): string[] {
   const plugins = result.plugins.flatMap(entry => [
     headLine(entry),
     `  ${entry.description}`,
+    ...archivedLines(entry),
     ...(entry.whyNot ?? []).map(reason => `  ${reason}`),
   ]);
   // A search that matched nothing says so; one whose matches were all left out says only that.

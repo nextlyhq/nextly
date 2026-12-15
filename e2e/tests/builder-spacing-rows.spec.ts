@@ -284,7 +284,13 @@ test("Set each side, Link sides, Custom… and Reset, each one step that one und
 }) => {
   test.setTimeout(240_000);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await openEditorWith(page, [section("sp-own", "An own band")], "sp-own-text");
+  // Full width, not contained: a contained Section's sides are at least the
+  // containment's inset, which a 24 px padding does not narrow.
+  await openEditorWith(
+    page,
+    [section("sp-own", "An own band", {}, { contained: false })],
+    "sp-own-text"
+  );
   const group = await openSpacing(page, "sp-own");
   const band = await block(page, "sp-own");
 

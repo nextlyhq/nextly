@@ -38,6 +38,7 @@ import {
   pluginNameUnreadable,
   pluginShortNameUnknown,
   pluginNotANextlyPlugin,
+  pluginArchived,
   pluginDoesNotFit,
   pluginNotOnRegistry,
   pluginRegistryUnreachable,
@@ -164,6 +165,11 @@ export const PLUGIN_CASES = {
   PLUGIN_NAME_UNREADABLE: () => pluginNameUnreadable("seo@npm:other"),
   // A package with neither the keyword nor a `nextly` peer dependency.
   PLUGIN_NOT_A_NEXTLY_PLUGIN: () => pluginNotANextlyPlugin(PLUGIN, "1.2.0"),
+  PLUGIN_ARCHIVED: () =>
+    pluginArchived(
+      "@nextly-labs/charts",
+      "Nextly's own charts now do what it did."
+    ),
   // The newest version needs a later Nextly, and an earlier one fits.
   PLUGIN_DOES_NOT_FIT: () =>
     pluginDoesNotFit({
