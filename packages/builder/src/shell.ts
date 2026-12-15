@@ -375,6 +375,18 @@ export {
 } from "./styles/breakpoints";
 export { BreakpointManager } from "./shell/breakpoint-manager";
 export type { BreakpointManagerProps } from "./shell/breakpoint-manager";
+/**
+ * A screen size described the one way every surface says it, "Desktop ·
+ * 1025px and wider", "Tablet · up to 1024px", for a host that lists the
+ * site's screen sizes beside the manager (a removal's before and after).
+ *
+ * @experimental
+ */
+export {
+  describeScreenSize,
+  screenSizeFrom,
+  screenSizeUpTo,
+} from "./glossary/words";
 
 /**
  * The control that sizes the canvas, and the derivations behind it.

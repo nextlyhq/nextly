@@ -527,9 +527,9 @@ describe("the panel's groups", () => {
     await mount([item("a", "Home")]);
     await userEvent.click(screen.getByRole("button", { name: "Pages, 1" }));
     expect(screen.queryByRole("button", { name: "Home" })).toBeNull();
-    expect(JSON.parse(kept.get("nx-pb-pages-folds:ada") ?? "[]")).toEqual([
-      "pages",
-    ]);
+    expect(
+      JSON.parse(kept.get("nextly:page-builder:pages-folds:ada") ?? "[]")
+    ).toEqual(["pages"]);
     cleanup();
     // Opened again by the same author: still folded.
     await mount([]);
@@ -552,12 +552,17 @@ describe("the panel's groups", () => {
 
 describe("showing the sets", () => {
   it("unfolds the Header & footer group when asked to show the sets", async () => {
-    kept.set("nx-pb-pages-folds:ada", JSON.stringify(["header-footer"]));
+    kept.set(
+      "nextly:page-builder:pages-folds:ada",
+      JSON.stringify(["header-footer"])
+    );
     Element.prototype.scrollIntoView = vi.fn();
     await mount([item("a", "Home")]);
     await userEvent.click(screen.getByRole("button", { name: "Reveal sets" }));
     await vi.waitFor(() =>
-      expect(JSON.parse(kept.get("nx-pb-pages-folds:ada") ?? "[]")).toEqual([])
+      expect(
+        JSON.parse(kept.get("nextly:page-builder:pages-folds:ada") ?? "[]")
+      ).toEqual([])
     );
     await vi.waitFor(() =>
       expect(Element.prototype.scrollIntoView).toHaveBeenCalled()
@@ -567,7 +572,10 @@ describe("showing the sets", () => {
 
 describe("showing Collection templates", () => {
   it("unfolds the group, brings it into view and focuses its heading", async () => {
-    kept.set("nx-pb-pages-folds:ada", JSON.stringify(["collection-templates"]));
+    kept.set(
+      "nextly:page-builder:pages-folds:ada",
+      JSON.stringify(["collection-templates"])
+    );
     const scrolled: Element[] = [];
     Element.prototype.scrollIntoView = function (this: Element) {
       scrolled.push(this);
@@ -577,7 +585,9 @@ describe("showing Collection templates", () => {
       screen.getByRole("button", { name: "Reveal templates" })
     );
     await vi.waitFor(() =>
-      expect(JSON.parse(kept.get("nx-pb-pages-folds:ada") ?? "[]")).toEqual([])
+      expect(
+        JSON.parse(kept.get("nextly:page-builder:pages-folds:ada") ?? "[]")
+      ).toEqual([])
     );
     const group = screen.getByRole("region", { name: "Collection templates" });
     await vi.waitFor(() => expect(scrolled).toContain(group));

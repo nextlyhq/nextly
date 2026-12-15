@@ -88,15 +88,61 @@ export function changeForThis(blockName: string): string {
 export const SCREEN_SIZE_WORDS = {
   screenSizes: "Screen sizes",
   screenSize: "Screen size",
+  // Under the Screen sizes heading in Settings, in one sentence.
+  intro: "The widths at which your styles can change.",
   edit: "Edit screen sizes",
   add: "Add screen size",
   save: "Save screen sizes",
   needsLargestWidth: "Give this screen size a largest width.",
+  // Desktop's range on a site with no other screen size.
+  everyWidth: "every width",
+  // The width field's label, read with its row: "Tablet · up to [1024] px".
+  upTo: "up to",
   // The device buttons keep their names.
   desktop: "Desktop",
   tablet: "Tablet",
   mobile: "Mobile",
 } as const;
+
+/**
+ * The widths a block's own box answers to, apart from the screen's: their
+ * editor says "container width" wherever it would say "screen size".
+ */
+export const CONTAINER_WIDTH_WORDS = {
+  containerWidths: "Container widths",
+  containerWidth: "Container width",
+  add: "Add container width",
+  namePlaceholder: "Container width name",
+} as const;
+
+/** Desktop's range, from just above the widest other screen size: "1025px and wider". */
+export function screenSizeFrom(from: number): string {
+  return `${String(from)}px and wider`;
+}
+
+/** Every other screen size's range, from its own width down: "up to 1024px". */
+export function screenSizeUpTo(width: number): string {
+  return `${SCREEN_SIZE_WORDS.upTo} ${String(width)}px`;
+}
+
+/**
+ * A screen size described the one way every surface says it: "Desktop ·
+ * 1025px and wider", "Tablet · up to 1024px".
+ */
+export function describeScreenSize(label: string, range: string): string {
+  return `${label} · ${range}`;
+}
+
+/**
+ * The one limit the screen size editor states, for both lists: "A site can
+ * have up to 7 screen sizes and 7 container widths."
+ */
+export function screenSizeLimits(
+  screenSizes: number,
+  containerWidths: number
+): string {
+  return `A site can have up to ${String(screenSizes)} ${SCREEN_SIZE_WORDS.screenSizes.toLowerCase()} and ${String(containerWidths)} ${CONTAINER_WIDTH_WORDS.containerWidths.toLowerCase()}.`;
+}
 
 /**
  * What each copy of a component may change. "Field" means a content field

@@ -6,6 +6,9 @@
  * never the browser's storage directly: that store holds the site's switch
  * that keeps nothing on the device, and forgets the author on sign-out.
  *
+ * Every key is spelled under the admin's own prefix, so sign-out clears it
+ * even on a page that never opened the editor.
+ *
  * @module editor-preference-stores
  */
 import type { PreferenceStore } from "@nextlyhq/builder";
@@ -14,6 +17,33 @@ import {
   userPreferenceStore,
 } from "@nextlyhq/builder/shell";
 import { devicePreferenceStore } from "@nextlyhq/plugin-sdk/admin";
+
+/**
+ * Where the builder keeps one of an author's choices, `name`, for author
+ * `userId`: `nextly:page-builder:<name>:<id>`, the spelling the builder's
+ * other stores use, which the admin's sign-out clears with every `nextly:`
+ * key. With no author known there is none.
+ *
+ * The choice was kept under `nx-pb-<name>:<id>` before, a key sign-out
+ * reaches only where the editor registered it on the same page. A value
+ * still there is moved to the new key the first time the store is opened,
+ * unless the new key already holds one, and the old key is removed, so
+ * nobody loses a choice and nothing is left behind.
+ */
+function builderStoreFor(
+  name: string,
+  userId: string | null
+): PreferenceStore | undefined {
+  if (userId === null) return undefined;
+  const store = devicePreferenceStore(`nextly:page-builder:${name}:${userId}`);
+  const before = devicePreferenceStore(`nx-pb-${name}:${userId}`);
+  const kept = before.read();
+  if (kept !== null) {
+    if (store.read() === null) store.write(kept);
+    before.remove();
+  }
+  return store;
+}
 
 /**
  * Where the shell keeps this author's panel, device and zoom: their record,
@@ -51,9 +81,7 @@ export function checklistStoreFor(
 export function designFoldsStoreFor(
   userId: string | null
 ): PreferenceStore | undefined {
-  return userId === null
-    ? undefined
-    : devicePreferenceStore(`nx-pb-design-folds:${userId}`);
+  return builderStoreFor("design-folds", userId);
 }
 
 /**
@@ -65,9 +93,7 @@ export function designFoldsStoreFor(
 export function fontPreviewsStoreFor(
   userId: string | null
 ): PreferenceStore | undefined {
-  return userId === null
-    ? undefined
-    : devicePreferenceStore(`nx-pb-font-previews:${userId}`);
+  return builderStoreFor("font-previews", userId);
 }
 
 /**
@@ -78,9 +104,7 @@ export function fontPreviewsStoreFor(
 export function pagesFoldsStoreFor(
   userId: string | null
 ): PreferenceStore | undefined {
-  return userId === null
-    ? undefined
-    : devicePreferenceStore(`nx-pb-pages-folds:${userId}`);
+  return builderStoreFor("pages-folds", userId);
 }
 
 /**
@@ -91,9 +115,7 @@ export function pagesFoldsStoreFor(
 export function twoRegionsStoreFor(
   userId: string | null
 ): PreferenceStore | undefined {
-  return userId === null
-    ? undefined
-    : devicePreferenceStore(`nx-pb-two-regions:${userId}`);
+  return builderStoreFor("two-regions", userId);
 }
 
 /**
@@ -105,9 +127,7 @@ export function twoRegionsStoreFor(
 export function insertCountsStoreFor(
   userId: string | null
 ): PreferenceStore | undefined {
-  return userId === null
-    ? undefined
-    : devicePreferenceStore(`nx-pb-insert-counts:${userId}`);
+  return builderStoreFor("insert-counts", userId);
 }
 
 /**
@@ -119,7 +139,5 @@ export function insertCountsStoreFor(
 export function repeatedTextHintStoreFor(
   userId: string | null
 ): PreferenceStore | undefined {
-  return userId === null
-    ? undefined
-    : devicePreferenceStore(`nx-pb-repeated-text-hint:${userId}`);
+  return builderStoreFor("repeated-text-hint", userId);
 }

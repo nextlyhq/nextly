@@ -224,6 +224,8 @@ function EditorSiteSettings({
       site={site}
       breakpoints={breakpoints}
       initialTab={initialTab}
+      // The editor's own preferences, beside the site's settings.
+      preferences={dialog.editorPreferences}
     />
   );
 }
