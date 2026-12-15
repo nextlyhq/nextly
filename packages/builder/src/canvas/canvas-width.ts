@@ -204,7 +204,10 @@ export function offeredTiers(
 }
 
 /**
- * The canvas width that puts a tier on screen, or `undefined` for the widest.
+ * The canvas width that puts a tier on screen, or `undefined` for the widest:
+ * its bound, the widest width it applies at. Not the width a device is
+ * previewed at, which is a typical screen inside that range
+ * ({@link previewWidth}).
  *
  * The switcher's whole job in one function: choosing a tier SETS a width, and
  * everything else follows from the width. `undefined` means "as wide as the
