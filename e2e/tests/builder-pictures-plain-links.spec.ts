@@ -1,18 +1,14 @@
 /**
- * Pictures of a header and of a saved section, in the real editor, hold no
- * link inside a link.
+ * Pictures of a saved section, in the real editor, hold no link inside a
+ * link.
  *
- * The Pages panel's header & footer rows are links, and the Add panel's saved
- * section tiles are options an author picks; each holds a small picture drawn
- * by the canvas's renderer, whose buttons are links. Drawn as they are, those
- * links nest inside the row: invalid HTML, and React's nesting error. So the
- * pictures draw them as plain text.
+ * The Add panel's saved section tiles are options an author picks; each holds
+ * a small picture drawn by the canvas's renderer, whose buttons are links.
+ * Drawn as they are, those links nest inside the tile: invalid HTML, and
+ * React's nesting error. So the pictures draw them as plain text.
  *
  * What each step asserts, and the broken version it rules out:
  *
- * - The Pages panel's sets are drawn, and the admin's document holds no link
- *   or control inside a link. A picture drawing the header's real links
- *   fails here.
  * - A saved section holding a linked button is drawn in its tile with the
  *   button's words, and the tile holds no link or button. A picture that
  *   dropped the button instead of drawing it as text fails on the words.
@@ -185,39 +181,6 @@ test.describe("pictures drawn inside a link or an option", () => {
       await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
         timeout: 60_000,
       });
-
-      // The Pages panel: its header & footer rows are links around pictures.
-      await openPanel(page, "Pages");
-      const sets = page.getByRole("list", { name: "Headers & footers" });
-      // The site default's row, the starter header with its links and
-      // buttons: other specs' sets sort before it, some holding a heading
-      // alone.
-      const picture = sets
-        .getByRole("listitem")
-        .filter({ has: page.getByRole("link", { name: /^Site default/ }) })
-        .locator('.nx-picture[data-drawn="true"]');
-      await expect(picture).toBeVisible({ timeout: 30_000 });
-      // The header's drawing holds a link or a button once its blocks have
-      // settled (a button's link to an entry is read after it is drawn): so
-      // "no control in the row" below is the copy's doing, not a header with
-      // nothing to draw. Then the row holds none, and the copy looks as the
-      // settled drawing does.
-      await expect
-        .poll(
-          () =>
-            picture.evaluate(frame => {
-              const id = frame.getAttribute("data-nx-picture");
-              return frame.ownerDocument.querySelectorAll(
-                `[data-nx-picture-source="${id}"] :is(a, button)`
-              ).length;
-            }),
-          { timeout: 15_000 }
-        )
-        .toBeGreaterThan(0);
-      await expect(nestedControls(page)).toHaveCount(0);
-      await expect
-        .poll(() => differencesFromDrawing(picture), { timeout: 5_000 })
-        .toEqual([]);
 
       // The Add panel's saved sections: options around pictures.
       await openPanel(page, "Add");

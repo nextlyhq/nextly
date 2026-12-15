@@ -23,13 +23,22 @@ const OVERVIEW_ADMIN_PATH: string = `plugins/nextlyhq-plugin-page-builder${OVERV
 /** The overview's address from the admin's root, which the rail item opens. */
 export const OVERVIEW_PAGE_HREF: string = `/admin/${OVERVIEW_ADMIN_PATH}`;
 
-/** The four libraries, in the order the panel and the overview list them. */
-export const LIBRARY_KINDS = [
-  "patterns",
-  "components",
-  "layouts",
-  "templates",
-] as const;
+/** The Settings page's address segment, after the plugin's own. */
+export const SETTINGS_PAGE_PATH = "/settings";
+
+/**
+ * The Settings page's address from the admin's root: its menu item, where
+ * the plugins screen's "Settings" goes, and where a screen sends an author to
+ * change the site's default header or footer.
+ */
+export const SETTINGS_PAGE_HREF: string = `/admin/plugins/nextlyhq-plugin-page-builder${SETTINGS_PAGE_PATH}`;
+
+/**
+ * The three libraries, in the order the panel and the overview list them.
+ * Headers and footers are components, so they are counted in Components and
+ * have no library of their own.
+ */
+export const LIBRARY_KINDS = ["patterns", "components", "templates"] as const;
 
 /** One of the libraries. */
 export type LibraryKind = (typeof LIBRARY_KINDS)[number];
