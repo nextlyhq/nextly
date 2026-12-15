@@ -117,20 +117,28 @@ describe("validatePluginMenus", () => {
     });
   }
 
-  it.each(["item", "child", "page"] as const)(
-    "refuses an empty permission list (%s)",
-    where => {
+  it.each(
+    (["item", "child", "page"] as const).flatMap(where =>
+      // What a config written in JavaScript can hold: a misspelled constant is
+      // `undefined`, and no type stops it.
+      [[], [undefined], ["read-x", null], [7], [""], [" "], [["read-x"]]].map(
+        list => ({ where, list, shown: JSON.stringify(list) })
+      )
+    )
+  )(
+    "refuses a permission list that names no permission or something else ($where, $shown)",
+    ({ where, list }) => {
       // The controls: one slug, a list of them and none at all all start.
       for (const fine of ["read-x", ["read-x", "read-y"], undefined]) {
         expect(() => validatePluginMenus([asking(where, fine)])).not.toThrow();
       }
       let caught: unknown;
       try {
-        validatePluginMenus([asking(where, [])]);
+        validatePluginMenus([asking(where, list as string[])]);
       } catch (error) {
         caught = error;
       }
-      expect(reasonOf(caught)).toBe("admin-permission-list-empty");
+      expect(reasonOf(caught)).toBe("admin-permission-list-invalid");
       const logMessage = (caught as { logMessage?: string })?.logMessage ?? "";
       expect(logMessage).toContain(where === "page" ? "reports" : "Reports");
     }

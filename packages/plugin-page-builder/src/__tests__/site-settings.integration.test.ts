@@ -456,11 +456,13 @@ describe.each(getConfiguredTestDialects())(
       expect(await storedTokens(t)).not.toHaveProperty("prefix");
     });
 
-    it("refuses each route Settings uses to whoever lacks that route's own permission, whatever else they hold", async () => {
+    it("refuses each of Settings' own routes to whoever lacks that route's own permission, whatever else they hold", async () => {
       const t = await boot();
-      // What Settings reads and writes, by the permission each asks. The
+      // Every write Settings makes of the site and its design, and the reads
+      // that are for the same people alone, by the permission each asks. The
       // page opens for a holder of either, so each route still has to refuse
-      // the other's holder itself, as it does someone holding neither.
+      // the other's holder itself, as it does someone holding neither. The
+      // reads it shares with the editor have wider rules and their own tests.
       const forTheSite = [
         ["POST", plugin("site", "breakpoints")],
         ["GET", plugin("site", "breakpoints", "removal")],
@@ -477,36 +479,57 @@ describe.each(getConfiguredTestDialects())(
       ] as const;
       const forTheDesign = [
         ["POST", plugin("site", "fonts")],
+        ["POST", plugin("variables", "remove")],
+        ["POST", plugin("variables", "clean-up")],
+        ["POST", plugin("site", "style", "changes", "publish")],
+        ["POST", plugin("site", "style", "changes", "discard")],
         ["PATCH", ["singles", SITE_STYLE_SLUG]],
       ] as const;
-      // Edits pages, so the refusals below aren't of someone with no role.
-      const PAGES = ["read-pages", "update-pages", "publish-pages"];
-      const editor = await holding(t, ...PAGES);
-      const manager = await holding(t, ...PAGES, "manage-page-builder-site");
+      // For the design too, and only ever asked by those it refuses here: let
+      // through, it would ask the font catalogue over the network.
+      const catalogue = [
+        ["GET", plugin("site", "fonts", "catalogue")],
+      ] as const;
+      // Edits and publishes pages and components. So the refusals below aren't
+      // of someone with no role, nor of the second permission the homepage and
+      // the site's header and footer ask for.
+      const CONTENT = [
+        "read-pages",
+        "update-pages",
+        "publish-pages",
+        "read-components",
+        "update-components",
+        "publish-components",
+      ];
+      const editor = await holding(t, ...CONTENT);
+      const manager = await holding(t, ...CONTENT, "manage-page-builder-site");
       const designer = await holding(
         t,
-        ...PAGES,
+        ...CONTENT,
         "read-site-style",
         "update-site-style"
       );
+      type Routes = typeof forTheSite | typeof forTheDesign | typeof catalogue;
+      // A change the Single takes, as its own write asks for a version first.
+      const bodyOf = (method: string): unknown => {
+        if (method === "GET") return undefined;
+        return method === "PATCH"
+          ? { tokens: { tokens: [] }, _overwrite: true }
+          : {};
+      };
       /** What each of `routes` answers `cookie`, by its method and path. */
       const answers = async (
-        routes: typeof forTheSite | typeof forTheDesign,
+        routes: Routes,
         cookie: string
       ): Promise<Record<string, number>> => {
         const found: Record<string, number> = {};
         for (const [method, path] of routes) {
-          const answer = await call(
-            method,
-            [...path],
-            cookie,
-            method === "GET" ? undefined : {}
-          );
+          const answer = await call(method, [...path], cookie, bodyOf(method));
           found[`${method} ${path.join("/")}`] = answer.status;
         }
         return found;
       };
-      const refusedAll = (routes: typeof forTheSite | typeof forTheDesign) =>
+      const refusedAll = (routes: Routes) =>
         Object.fromEntries(
           routes.map(([method, path]) => [`${method} ${path.join("/")}`, 403])
         );
@@ -521,6 +544,10 @@ describe.each(getConfiguredTestDialects())(
       expect(await answers(forTheDesign, manager)).toEqual(
         refusedAll(forTheDesign)
       );
+
+      for (const cookie of [editor, manager]) {
+        expect(await answers(catalogue, cookie)).toEqual(refusedAll(catalogue));
+      }
 
       // CONTROL: the same calls by someone holding the route's permission are
       // let through to the route, which answers them or finds their body

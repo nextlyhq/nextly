@@ -1,9 +1,9 @@
 /**
  * The site's Fonts screen, as the specs reach it: Settings › Fonts for those
- * who may change the site's design, from the builder's "Manage fonts…" and the
- * admin's Page Builder → Fonts alike, and the read-only screen over the Design
- * panel for those who may only read it. The installed fonts are rows of the
- * admin's table, each with its details and its row menu's Remove.
+ * who may change the site's design, from the builder's "Manage fonts…" and a
+ * saved link to the admin's Fonts page alike, and the read-only screen over
+ * the Design panel for those who may only read it. The installed fonts are
+ * rows of the admin's table, each with its details and its row menu's Remove.
  */
 import { expect, type Locator, type Page } from "@playwright/test";
 

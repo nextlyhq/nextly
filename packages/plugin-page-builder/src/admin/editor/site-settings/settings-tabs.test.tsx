@@ -238,7 +238,7 @@ describe("the Settings screen's tabs", () => {
     expect(screen.queryByRole("region", { name: "Site fonts" })).toBeNull();
   });
 
-  it("never shows a tab its address names to someone it isn't for, and opens on the first they see", () => {
+  it("never shows a tab its address names to someone it isn't for, and opens on the first they see", async () => {
     const shownAt = (search: string) => {
       const { unmount } = render(<Tabs search={search} />);
       const tabs = within(screen.getByRole("tablist")).getAllByRole("tab");
@@ -254,6 +254,13 @@ describe("the Settings screen's tabs", () => {
       return answer;
     };
     // The control: someone it is for lands on it.
+    // Waited for, as Code is loaded when first opened; loaded, it would draw
+    // at once below if it were shown.
+    render(<Tabs search="?tab=code" />);
+    expect(
+      await screen.findByRole("region", { name: "Site code" })
+    ).toBeTruthy();
+    cleanup();
     expect(shownAt("?tab=code")).toMatchObject({ open: ["Code"], code: true });
 
     read = { ...READ, mayManageSite: false, breakpoints: null };

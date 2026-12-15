@@ -361,10 +361,10 @@ export const PLUGIN_CONFIG_CODES = defineCodes({
         ),
         why: "A plugin's menu items link only to the collections the plugin itself contributes.",
       })),
-      ...resolved("admin-permission-list-empty", error => ({
+      ...resolved("admin-permission-list-invalid", error => ({
         what: detail(error),
-        why: "`requiredPermission` on a menu item or an admin page takes one permission or a list, any one of which is enough. An empty list would hide it from everyone.",
-        next: "Name at least one permission in the list, or remove `requiredPermission` if every signed-in user may see it.",
+        why: "`requiredPermission` on a menu item or an admin page takes one permission or a list, any one of which is enough. An empty list would hide it from everyone, and an entry that is not a permission slug can't be checked.",
+        next: "Name at least one permission in the list, each by its slug, or remove `requiredPermission` if every signed-in user may see it.",
       })),
       ...resolved("settings-permission-without-settings", error => ({
         what: detail(error),
