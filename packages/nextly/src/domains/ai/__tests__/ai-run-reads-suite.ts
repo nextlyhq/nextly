@@ -1140,7 +1140,7 @@ export function describeAIRunReads(dialect: TestDialect): void {
             expect(providerAsked).toBe(false);
           });
 
-          it("refuses a key id that is another person's key, or a key whose grants differ from the scope given", async () => {
+          it("refuses a key id that is another person's key, and the scope's own key once its grants changed since the scope was made", async () => {
             const own = await freshKey("direct, own");
             const scope = apiKeyScopeFrom(await authenticated(own.headers));
             const other = await personIn(t, "otherkey", ids.ownerRole ?? "");
@@ -1157,19 +1157,77 @@ export function describeAIRunReads(dialect: TestDialect): void {
               String(theirs.meta.id)
             );
             expect(anotherPersons.providerAsked).toBe(false);
-            expectRefused(anotherPersons.run, "key-changed", [
+            expectRefused(anotherPersons.run, "key-mismatch", [
               String(theirs.meta.id),
               other,
             ]);
 
-            // The owner's own key, named with a scope narrower than its grants.
+            // The scope's own key, its role changed after the scope was made.
+            await pointKeyAt(own.id, ids.ownerRole ?? "");
+            const changed = await directRun(scope, own.id);
+            expect(changed.providerAsked).toBe(false);
+            expectRefused(changed.run, "key-changed", [own.id]);
+          });
+
+          it("refuses one key's scope naming another key of the same person, role and grants, before the provider is asked, so revoking the first can't be outlived", async () => {
+            const first = await freshKey("direct, the scope's own key");
+            const alike = await freshKey("direct, a key alike");
+            const scope = apiKeyScopeFrom(await authenticated(first.headers));
+            const { run, reads, providerAsked } = await directRun(
+              scope,
+              alike.id,
+              () => revoke(first.id)
+            );
+            expect(providerAsked).toBe(false);
+            expect(reads).toEqual([]);
+            expectRefused(run, "key-mismatch", [
+              first.id,
+              alike.id,
+              first.prefix,
+            ]);
+          });
+
+          it("refuses a key scope built by hand, even a copy of a real one naming its own key, before the provider is asked", async () => {
+            const key = await freshKey("direct, copied scope");
+            const scope = apiKeyScopeFrom(await authenticated(key.headers));
+            // The same grants and roles, field for field, in an object no key
+            // authentication made.
+            const copied = await directRun({ ...scope }, key.id);
+            expect(copied.providerAsked).toBe(false);
+            expectRefused(copied.run, "key-mismatch", [key.id]);
+
             const narrower = apiKeyScope([
               { slug: "use-ai", action: "use", resource: "ai" },
               { slug: "read-aiw_notes", action: "read", resource: "aiw_notes" },
             ]);
-            const mismatched = await directRun(narrower, own.id);
-            expect(mismatched.providerAsked).toBe(false);
-            expectRefused(mismatched.run, "key-changed", [own.id]);
+            const handBuilt = await directRun(narrower, key.id);
+            expect(handBuilt.providerAsked).toBe(false);
+            expectRefused(handBuilt.run, "key-mismatch", [key.id]);
+          });
+
+          it("runs a key's own scope named by its own id while a key alike stands, and refuses the next read once that key is revoked mid-run", async () => {
+            const first = await freshKey(
+              "direct, revoked while one alike stands"
+            );
+            const alike = await freshKey("direct, still standing");
+            const scope = apiKeyScopeFrom(await authenticated(first.headers));
+            const { run, reads } = await directRun(scope, first.id, () =>
+              revoke(first.id)
+            );
+            expect(run.ok).toBe(true);
+            expect(reads[0]?.ok).toBe(true);
+            expectRefused(
+              reads[1] ?? { ok: true, value: null },
+              "key-revoked",
+              [first.id, alike.id]
+            );
+            // CONTROL: the key alike still stands, and runs on its own scope.
+            const its = await directRun(
+              apiKeyScopeFrom(await authenticated(alike.headers)),
+              alike.id
+            );
+            expect(its.run.ok).toBe(true);
+            expect(its.reads.map(read => read.ok)).toEqual([true, true]);
           });
 
           it("runs a key that matches its scope, then asks again by its id: revoked mid-run, the next read refuses", async () => {

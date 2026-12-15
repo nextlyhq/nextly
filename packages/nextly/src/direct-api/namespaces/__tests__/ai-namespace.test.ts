@@ -6,6 +6,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { apiKeyScopeFrom } from "../../../auth/authenticated-scope";
 import type { AuthContext } from "../../../auth/middleware";
 import { NextlyError } from "../../../errors/nextly-error";
 import type { NextlyContext } from "../context";
@@ -49,11 +50,24 @@ function namespaceOn(defaultConfig: Record<string, unknown>) {
   return createAINamespace({ defaultConfig } as unknown as NextlyContext);
 }
 
+/** A key scope built by hand: it came from no key authentication made. */
 const KEY_SCOPE = {
   actorType: "apiKey" as const,
   permissions: ["read-posts"],
   roles: [],
 };
+
+/**
+ * The scope authentication makes for the key `key-9`, built through the one
+ * constructor every authenticated door uses, so it records the key it came
+ * from.
+ */
+const KEY_9_SCOPE = apiKeyScopeFrom({
+  permissions: ["read-posts"],
+  roles: [],
+  keyHoldsSuperAdmin: false,
+  apiKeyId: "key-9",
+});
 
 beforeEach(() => {
   seen.callers.length = 0;
@@ -178,7 +192,7 @@ describe("a nextly.ai run made for an API key", () => {
         (ai[method] as (args: object) => Promise<unknown>)({
           ...extra,
           user: { id: "owner" },
-          actor: KEY_SCOPE,
+          actor: KEY_9_SCOPE,
           ...more,
         });
       const error = await refused(call({}));
@@ -268,7 +282,7 @@ describe("a nextly.ai run made for an API key", () => {
       await ai[method]({
         ...run,
         user: { id: "owner" },
-        actor: KEY_SCOPE,
+        actor: KEY_9_SCOPE,
         apiKeyId: "key-9",
       });
       const keyed = expect.objectContaining({
@@ -288,13 +302,57 @@ describe("a nextly.ai run made for an API key", () => {
     seen.stands = false;
     const ai = namespaceOn({});
     const error = await ai
-      .run({ ...run, user: { id: "owner" }, actor: KEY_SCOPE, apiKeyId: "k" })
+      .run({
+        ...run,
+        user: { id: "owner" },
+        actor: KEY_9_SCOPE,
+        apiKeyId: "key-9",
+      })
       .then(
         () => undefined,
         (thrown: unknown) => thrown
       );
     expect(NextlyError.is(error) && error.code).toBe("AUTH_REQUIRED");
     expect(seen.asked.map(([name]) => name)).toEqual(["confirmCaller"]);
+  });
+
+  it.each(CALLS)(
+    "%s: refuses a key scope naming a key other than the one it came from, or a hand-built scope naming any key, before anything is asked",
+    async (method, extra) => {
+      const ai = namespaceOn({});
+      const call = (actor: object, apiKeyId: string) =>
+        (ai[method] as (args: object) => Promise<unknown>)({
+          ...extra,
+          user: { id: "owner" },
+          actor,
+          apiKeyId,
+        });
+      // Another key's id, though the mock below would confirm any key: the
+      // scope is held to the key authentication made it from, not to a key
+      // alike.
+      for (const [actor, apiKeyId] of [
+        [KEY_9_SCOPE, "key-8"],
+        [KEY_SCOPE, "key-9"],
+        [{ ...KEY_9_SCOPE }, "key-9"],
+      ] as const) {
+        const error = await refused(call(actor, apiKeyId));
+        expect(error.code).toBe("AUTH_REQUIRED");
+        expect(error.logContext?.cause).toBe("key-mismatch");
+        // The caller is told nothing of which key or why.
+        expect(JSON.stringify(error.publicData ?? null)).not.toContain("key-");
+        expect(error.publicMessage).not.toContain("key-");
+      }
+      expect(seen.asked).toEqual([]);
+    }
+  );
+
+  it("holds an instance's key scope to the key it came from too", async () => {
+    const ai = namespaceOn({ user: { id: "owner" }, actor: KEY_9_SCOPE });
+    const error = await refused(ai.run({ ...run, apiKeyId: "key-8" }));
+    expect(error.logContext?.cause).toBe("key-mismatch");
+    expect(seen.asked).toEqual([]);
+    await ai.run({ ...run, apiKeyId: "key-9" });
+    expect(seen.asked.map(([name]) => name)).toEqual(["confirmCaller", "run"]);
   });
 
   it("asks nothing of a session's run, and needs no key id", async () => {
