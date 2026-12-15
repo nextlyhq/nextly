@@ -28,9 +28,8 @@
   font-weight: 600;
 }
 
-/* A family's styles, and where it is used, one to a line. */
-.nx-fonts__styles,
-.nx-fonts__uses {
+/* A family's styles, one to a line. */
+.nx-fonts__styles {
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -620,23 +619,90 @@ button.nx-font-roles__row:focus-visible {
   color: var(--nx-foreground);
 }
 
-/* The admin's page: a panel-wide column, as the builder opens the screen. */
+/* The admin's Fonts: a page's width, as the admin's other lists are. */
 .nx-fonts-page {
-  max-width: 28rem;
+  max-width: 56rem;
+}
+
+/* A link is at least 24px tall, as WCAG 2.2 asks of a target. */
+.nx-fonts-use .nx-vars__link,
+.nx-font-jobs__change,
+.nx-font-table__used .nx-vars__link {
+  min-height: 24px;
+}
+
+/* "Add font", at the end of the screen's top bar. */
+.nx-fonts__bar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 0.75rem;
+}
+
+.nx-fonts__add {
+  gap: 4px;
 }
 
 /*
- * Where a font is used, in its details: "Body font", "Headings font" and
- * "Used in N places", one to a line, each a link where it opens something.
- * A link is at least 24px tall, as WCAG 2.2 asks of a target.
+ * The jobs on top: "Headings · Bebas Neue  Change", one to a line, each
+ * font drawn in itself, in one bordered box.
  */
-.nx-fonts__uses {
-  font-size: var(--text-xs);
+.nx-font-jobs {
+  display: flex;
+  flex-direction: column;
+  margin: 0 0 1rem;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--nx-border);
+  border-radius: var(--radius-md);
+  background: var(--nx-background);
 }
 
-.nx-fonts__uses .nx-vars__link,
-.nx-fonts-use .nx-vars__link {
-  min-height: 24px;
+.nx-font-jobs__row {
+  display: grid;
+  grid-template-columns: minmax(6rem, auto) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 48px;
+  padding: 0.5rem 0.75rem;
+}
+
+.nx-font-jobs__row + .nx-font-jobs__row {
+  border-top: 1px solid var(--nx-border);
+}
+
+.nx-font-jobs__name {
+  color: var(--nx-muted-foreground);
+  font-size: var(--text-sm);
+}
+
+.nx-font-jobs__font {
+  overflow: hidden;
+  font-size: var(--text-lg);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The installed fonts' table: each name drawn in itself. */
+.nx-font-table__name {
+  font-size: var(--text-base);
+}
+
+/* Remove's question, above the table it asks about. */
+.nx-font-table__ask {
+  margin-bottom: 0.75rem;
+}
+
+.nx-font-table__ask:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 2px;
+}
+
+/* A row's details: its sample, its styles and where it came from. */
+.nx-font-table__details {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.25rem 0;
 }
 
 /* The variables a removal leaves without the font, and what each falls to. */

@@ -427,7 +427,7 @@ describe("the Fonts tab", () => {
         "You can view the site\u2019s fonts but not change them."
       )
     ).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Add a font" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add font" })).toBeNull();
     expect(
       screen.queryByRole("button", { name: "Add from Google Fonts" })
     ).toBeNull();
@@ -436,7 +436,7 @@ describe("the Fonts tab", () => {
   it("offers both ways to add a font to a role that may", () => {
     can.update = true;
     renderFonts();
-    expect(screen.getByRole("button", { name: "Add a font" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add font" })).toBeTruthy();
     expect(
       screen.getByRole("button", { name: "Add from Google Fonts" })
     ).toBeTruthy();

@@ -6,13 +6,8 @@
  * for a role that may not change the site's design.
  */
 import type { FontFaceDef } from "@nextlyhq/blocks-engine";
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const can = vi.hoisted(() => ({ update: true }));
@@ -127,17 +122,14 @@ describe("the Fonts page", () => {
   it("lists the stored fonts and the site's code fonts, as the builder reads them", () => {
     render(<FontsPage />);
     const region = screen.getByRole("region", { name: "Fonts" });
-    expect(
-      within(region).getByRole("button", { name: /^Stored Sans,/ })
-    ).toBeTruthy();
-    expect(
-      within(region).getByRole("button", { name: /^Code Serif,/ })
-    ).toBeTruthy();
+    const table = within(region).getByRole("table");
+    expect(within(table).getByText("Stored Sans")).toBeTruthy();
+    expect(within(table).getByText("Code Serif")).toBeTruthy();
     // The site's code tier is what the read was handed to merge under.
     expect(read.defaults).toMatchObject({ fonts: [FROM_CODE] });
   });
 
-  it("refuses a font a heading takes from the text style it follows", () => {
+  it("asks before removing a font a heading takes from the text style it follows, naming Headings", async () => {
     // Heading 1 follows Display, whose font is Stored Sans: removing it would
     // change every heading 1.
     read.more = {
@@ -153,19 +145,24 @@ describe("the Fonts page", () => {
       ],
     };
     render(<FontsPage />);
-    fireEvent.click(screen.getByRole("button", { name: /^Stored Sans,/ }));
-    const open = screen.getByRole("dialog", { name: "Stored Sans" });
-    fireEvent.click(within(open).getByRole("button", { name: "Remove" }));
+    await userEvent.click(
+      within(screen.getByRole("table")).getByRole("button", {
+        name: "Actions for Stored Sans",
+      })
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "Remove" })
+    );
     expect(
-      within(open).getByRole("group", { name: "Stored Sans can’t be removed" })
-    ).toBeTruthy();
+      screen.getByRole("group", { name: "Remove Stored Sans" }).textContent
+    ).toContain("It’s used for Headings.");
   });
 
   it("offers both ways to add a font to a role that may change the design", () => {
     render(<FontsPage />);
     const region = screen.getByRole("region", { name: "Fonts" });
     expect(
-      within(region).getByRole("button", { name: "Add a font" })
+      within(region).getByRole("button", { name: "Add font" })
     ).toBeTruthy();
   });
 
@@ -174,7 +171,7 @@ describe("the Fonts page", () => {
     render(<FontsPage />);
     const region = screen.getByRole("region", { name: "Fonts" });
     expect(
-      within(region).queryByRole("button", { name: "Add a font" })
+      within(region).queryByRole("button", { name: "Add font" })
     ).toBeNull();
     expect(
       within(region).getByText(

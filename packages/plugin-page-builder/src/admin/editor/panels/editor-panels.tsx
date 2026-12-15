@@ -1424,14 +1424,6 @@ export function editorPanelRenderer({
                   )}
                   absence={siteStyleError !== null ? "failed" : "pending"}
                   onClose={() => close()}
-                  // A font's "Body font" or "Headings font": back to Type,
-                  // onto that role's picker.
-                  onOpenRole={role => {
-                    // Opened first, as a folded Fonts section draws no
-                    // rows to land on.
-                    reveal("font-roles");
-                    close(`[data-font-role="${role}"]`);
-                  }}
                   // A font variable is changed in the Type tab's variables:
                   // the screen closes onto it, its group opened and in view.
                   onOpenTokens={() => {

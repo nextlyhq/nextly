@@ -657,7 +657,9 @@ describe("the previews in real fonts and true sizes", () => {
 
   it("names a fluid type size by its two ends, and previews it larger than H3", () => {
     render(<WithFonts />);
-    expect(siteRow(/^Heading 1/).textContent).toContain("H1 · 32 → 48 / 1.17");
+    expect(siteRow(/^Heading 1/).textContent).toContain(
+      "H1 · 32 → 48 px / 1.17"
+    );
     const px = (name: RegExp): number =>
       Number.parseFloat(preview(name).style.fontSize);
     expect(px(/^Heading 1/)).toBeGreaterThan(px(/^Heading 3/));

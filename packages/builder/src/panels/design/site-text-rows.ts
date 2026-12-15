@@ -34,7 +34,7 @@ import {
 
 import { EDITOR_WORDS, TEXT_PREVIEW_WORDS } from "../../glossary/editor-words";
 import { declarationsText } from "../../inspector/code-hints";
-import { fluidRange, lengthInPx } from "../../styles/fluid-size";
+import { fluidReading, lengthInPx } from "../../styles/fluid-size";
 import { sharedStyleName } from "../../styles/shared-style-library";
 
 import { variableGroups } from "./tokens-studio";
@@ -91,18 +91,19 @@ function number(value: number): string {
 /**
  * A size and a line height in the words a designer writes a type scale: the
  * size in px at a 16px root, then the line height ("28 / 1.2"). A size made
- * with Fluid… reads by its two ends ("Fluid 16–24 / 1.3"); one that reads as
- * neither is shown as written.
+ * with Fluid… reads where it comes to on small and large screens, in the
+ * words the variables' own chip uses ("16 → 24 px / 1.3"), never by a bound
+ * it never reaches; one that reads as neither is shown as written.
  */
 export function pairWords(
   size: string | undefined,
   line: string | undefined
 ): string {
-  const range = size === undefined ? undefined : fluidRange(size);
+  const fluid = size === undefined ? undefined : fluidReading(size);
   const px = size === undefined ? undefined : lengthInPx(size);
   const sized =
-    range !== undefined
-      ? `Fluid ${number(range.minPx)}–${number(range.maxPx)}`
+    fluid !== undefined
+      ? fluid.short
       : px !== undefined
         ? number(px)
         : (size ?? "");
@@ -134,26 +135,16 @@ export function typeSizeChoices(
 }
 
 /**
- * A type size as a row pointing at it says it: its name, its size in px (a
- * fluid size by its smallest and largest), then the line height the row
- * writes: "H1 · 36 / 1.15", "H1 · 32 → 48 / 1.17".
+ * A type size as a row pointing at it says it: its name, then its pair, the
+ * size and the line height the row writes: "H1 · 36 / 1.15",
+ * "H1 · 32 → 48 px / 1.17".
  */
 function typeSizeWords(
   name: string,
   size: string,
   line: string | undefined
 ): string {
-  const range = fluidRange(size);
-  const px = lengthInPx(size);
-  const sized =
-    range !== undefined
-      ? `${number(range.minPx)} → ${number(range.maxPx)}`
-      : px !== undefined
-        ? number(px)
-        : size;
-  return line === undefined || line === ""
-    ? `${name} · ${sized}`
-    : `${name} · ${sized} / ${line}`;
+  return `${name} · ${pairWords(size, line)}`;
 }
 
 /** What the canvas measures a row's text at: its size, line height and font. */
