@@ -26,7 +26,6 @@ import type { FieldConfig } from "nextly/config";
 import type React from "react";
 import { useEffect, useMemo, useCallback, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
-import { z } from "zod";
 
 import { copiedValuesFor } from "@admin/components/features/entries/copied-values";
 import { CopyFromLanguageScope } from "@admin/components/features/entries/CopyFromLanguageScope";
@@ -179,7 +178,10 @@ import {
   type ShownCopy,
   type ShownCopyHandle,
 } from "@admin/lib/document-version";
-import { generateClientSchema } from "@admin/lib/field-validation";
+import {
+  generateClientSchema,
+  permissiveDocumentSchema,
+} from "@admin/lib/field-validation";
 import { getDefaultValues } from "@admin/lib/form/default-values";
 import {
   holdsPlaceholders,
@@ -790,7 +792,7 @@ export function SingleForm({
       );
     } catch (error) {
       console.error("Failed to generate schema:", error);
-      return z.record(z.string(), z.unknown());
+      return permissiveDocumentSchema();
     }
   }, [schema.fields, fixedIdentity]);
 

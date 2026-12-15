@@ -14,7 +14,7 @@
  * @module components/features/widgets/preview/accessibility
  */
 
-import { z } from "zod";
+import { z } from "@admin/lib/forms/form-zod";
 
 /** One rule a drawn state breaks, as the page shows it. */
 export interface AccessibilityFinding {
@@ -32,15 +32,18 @@ export type AccessibilityCheck = (
   element: Element
 ) => Promise<AccessibilityFinding[]>;
 
-/** The part of an axe run's answer the page reads. */
-const axeAnswer = z.object({
+/**
+ * The part of an axe run's answer the page reads. Written with `zod/mini`, as
+ * every admin schema is, so no route ships zod's chained API; exported for the
+ * test that holds it to the chained schema it replaced.
+ */
+export const axeAnswer = z.object({
   violations: z.array(
     z.object({
       id: z.string(),
-      impact: z
-        .enum(["minor", "moderate", "serious", "critical"])
-        .nullable()
-        .optional(),
+      impact: z.optional(
+        z.nullable(z.enum(["minor", "moderate", "serious", "critical"]))
+      ),
       help: z.string(),
       nodes: z.array(z.unknown()),
     })
