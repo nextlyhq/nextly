@@ -624,8 +624,11 @@ export function labelFocusOnly(
  */
 export function styleRowType(
   leaf: StyleControl["leaf"],
-  stored: StyleValue | undefined
+  stored: StyleValue | undefined,
+  readOnly: boolean
 ): "above" | undefined {
+  // A value shown only to be cleared is one line, beside its label.
+  if (readOnly) return undefined;
   const own = ownFieldFor(leaf);
   return own?.wide === true && own.draws(stored) ? "above" : undefined;
 }

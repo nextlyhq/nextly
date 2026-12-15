@@ -556,7 +556,7 @@ export function StyleControlField({
               namedInField={namedInField}
               // A wide field (a shadow, an image) under its label; any other
               // beside it, or above in a cell of values side by side.
-              type={styleRowType(control.leaf, stored)}
+              type={styleRowType(control.leaf, stored, readOnly)}
               data-control={control.kind}
               // Absent when this is not a side: React omits an `undefined`
               // attribute, so the value says whether the field is in a box

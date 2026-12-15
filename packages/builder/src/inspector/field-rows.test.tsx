@@ -221,6 +221,48 @@ describe("a row from each Style group", () => {
     }
   });
 
+  it("draws a shadow shown only to be cleared beside its label, as one line", () => {
+    // A block that doesn't offer effects, holding a shadow from elsewhere:
+    // its value is shown to be cleared, not built, so it needs no width.
+    registerBlocks(
+      [
+        {
+          name: "acme/flat",
+          version: 1,
+          description: "acme/flat",
+          example: { props: {} },
+          editor: { label: "Flat" },
+          props: {},
+          supports: { dimensions: true },
+          render: () => null,
+        },
+      ] as never,
+      { source: "field-rows-test" }
+    );
+    const document = {
+      formatVersion: DOCUMENT_FORMAT_VERSION,
+      kind: "page",
+      nodes: [
+        {
+          id: "one",
+          type: "acme/flat",
+          version: 1,
+          props: {},
+          styles: { base: { base: { boxShadow: "0 1px 2px black" } } },
+        },
+      ],
+    } as BlockDocument;
+    const editor = {
+      ...editorFor("core/section"),
+      document,
+    } as EditorState;
+    const shadow = [...styleRows(editor)].find(([key]) =>
+      key.endsWith("› Box shadow")
+    );
+    expect(shadow, "a Box shadow row").toBeDefined();
+    expect(shadow?.[1].dataset.row).toBe("beside");
+  });
+
   it("names a Style row by a label with its words, wrapping rather than cut", () => {
     const rows = styleRows(editorFor("core/section", SECTION_STYLES));
     const label = rows.get("Text › Font size")?.querySelector(":scope > label");
