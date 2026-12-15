@@ -112,6 +112,20 @@ type UiPreset = {
           text: string;
           solid: string;
         };
+        environment: {
+          local: string;
+          "local-surface": string;
+          "local-border": string;
+          "local-rule": string;
+          staging: string;
+          "staging-surface": string;
+          "staging-border": string;
+          "staging-rule": string;
+        };
+        held: {
+          solid: string;
+          foreground: string;
+        };
         muted: {
           DEFAULT: string;
           foreground: string;
@@ -271,6 +285,23 @@ const uiPreset: UiPreset = {
           border: "var(--nx-info-border)",
           text: "var(--nx-info-text)",
           solid: "var(--nx-info-solid)",
+        },
+        // The environment mark the admin shows on a site that is not
+        // production, and the held banner's solid and its text, so the v3
+        // preset generates the same utilities the v4 theme block declares.
+        environment: {
+          local: "var(--nx-environment-local)",
+          "local-surface": "var(--nx-environment-local-surface)",
+          "local-border": "var(--nx-environment-local-border)",
+          "local-rule": "var(--nx-environment-local-rule)",
+          staging: "var(--nx-environment-staging)",
+          "staging-surface": "var(--nx-environment-staging-surface)",
+          "staging-border": "var(--nx-environment-staging-border)",
+          "staging-rule": "var(--nx-environment-staging-rule)",
+        },
+        held: {
+          solid: "var(--nx-held-solid)",
+          foreground: "var(--nx-held-foreground)",
         },
         muted: {
           DEFAULT: "var(--nx-muted)",
