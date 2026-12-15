@@ -809,6 +809,26 @@ export async function startAddressClaims(
   }
 }
 
+/**
+ * Stop the start-up passes over the address store and wait for them to end,
+ * as the plugin is torn down: at a shutdown, a reload, and a command that
+ * booted the site to run a hook (`nextly migrate`'s `onMigrate`), which
+ * closes the database as soon as the teardown returns. The passes run in the
+ * background, and a pass left running would read through the closed
+ * connection and say it could not.
+ *
+ * Moving the initialization on stops the pages' pass at its next page, as a
+ * reload's own start does (the pass asks whether it still belongs to the
+ * running site before each one), and no mark is written for a start that
+ * stopped part way, so the next start runs the passes again. The passes
+ * never reject.
+ */
+export async function stopAddressClaims(state: DefinitionState): Promise<void> {
+  state.pageClaimsInit += 1;
+  const running = state.addressStartup;
+  if (running !== null) await running;
+}
+
 /** The routes pages and documents contribute, by name. */
 export function routesForPages(
   def: Definition,
