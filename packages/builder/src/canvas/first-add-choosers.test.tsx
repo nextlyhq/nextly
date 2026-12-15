@@ -153,40 +153,80 @@ describe("one picker per list", () => {
   });
 });
 
+/** The real measure, put back after a test answers it itself. */
+async function realMeasure(): Promise<void> {
+  const actual =
+    await vi.importActual<typeof import("./block-shown-rect")>(
+      "./block-shown-rect"
+    );
+  vi.mocked(shownRectOf).mockImplementation(actual.shownRectOf);
+}
+
+/** The list's block on the canvas, at `width`, `height` tall. */
+function measuredAt(
+  layer: HTMLElement,
+  width: number,
+  height: number
+): ReturnType<typeof shownRectOf> {
+  const element = layer.ownerDocument.querySelector('[data-nx-node="list"]');
+  return element === null
+    ? null
+    : { rect: { x: 0, y: 0, width, height }, element, scale: 1 };
+}
+
 describe("a block whose place never settles", () => {
-  // A page whose layout answers each measure with a slightly different
-  // place (a scrollbar coming and going, a fraction of a pixel rounded
-  // another way each time) must not make the chooser measure again and
-  // again in one go: React stops that with "Maximum update depth exceeded",
-  // the admin's error boundary takes the editor down, and the author sees
-  // the page start over.
-  it("measures once per change, not until the place stops moving", async () => {
+  afterEach(realMeasure);
+
+  // A page whose layout answers each measure with a different place (a
+  // scrollbar coming and going, a fraction of a pixel rounded another way
+  // each time) must not make the chooser measure again and again in one go:
+  // React stops that with "Maximum update depth exceeded", the admin's error
+  // boundary takes the editor down, and the author sees the page start over.
+  it("measures once for the step, however the place moves", async () => {
     const reads = vi.mocked(shownRectOf);
     reads.mockClear();
-    reads.mockImplementation(layer => {
-      const element = layer.ownerDocument.querySelector("[data-nx-node]");
-      const height = 120 + reads.mock.calls.length / 4;
-      return element === null
-        ? null
-        : { rect: { x: 0, y: 0, width: 600, height }, element, scale: 1 };
+    // A pixel more on every read: never the same place twice.
+    reads.mockImplementation(layer =>
+      measuredAt(layer, 600, 120 + reads.mock.calls.length)
+    );
+    expect(() =>
+      render(<Host editor={editorOf(documentWith({}))} />)
+    ).not.toThrow();
+    await act(async () => {
+      await Promise.resolve();
     });
+    expect(question()).not.toBeNull();
+    // One measure: where the block is, and where it is once room is made
+    // for the chooser. None for the place that measure set.
+    expect(reads.mock.calls.length).toBe(2);
+  });
+
+  // The chooser wraps to its width, so the room it needs is read with its
+  // plate already at the block's width: read at any other width, the block
+  // would keep a room the chooser does not fill, since nothing measures
+  // again on the place alone.
+  it("makes room for the chooser as tall as it is at the block's width", async () => {
+    vi.mocked(shownRectOf).mockImplementation(layer =>
+      measuredAt(layer, 600, 80)
+    );
+    const heights = vi
+      .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        if (!this.classList.contains("nx-first-add__room")) return 0;
+        // Narrower than the block, the chooser wraps to three times as tall.
+        return this.parentElement?.style.width === "600px" ? 120 : 360;
+      });
     try {
-      expect(() =>
-        render(<Host editor={editorOf(documentWith({}))} />)
-      ).not.toThrow();
+      render(<Host editor={editorOf(documentWith({}))} />);
       await act(async () => {
         await Promise.resolve();
       });
-      expect(question()).not.toBeNull();
-      // One measure for the step's first render: read where the block is,
-      // and read it again once room is made for the chooser.
-      expect(reads.mock.calls.length).toBeLessThanOrEqual(4);
+      const block = document.querySelector<HTMLElement>(
+        '[data-nx-node="list"]'
+      );
+      expect(block?.style.getPropertyValue("min-block-size")).toBe("120px");
     } finally {
-      const actual =
-        await vi.importActual<typeof import("./block-shown-rect")>(
-          "./block-shown-rect"
-        );
-      reads.mockImplementation(actual.shownRectOf);
+      heights.mockRestore();
     }
   });
 });

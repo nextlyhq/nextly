@@ -129,7 +129,11 @@ test.describe("a Collection list keeps the editor mounted", () => {
     const failures: string[] = [];
     page.on("pageerror", error => failures.push(error.message));
     page.on("console", message => {
-      if (message.type() === "error" && /update depth/i.test(message.text())) {
+      // React's words in development, its error number in production.
+      if (
+        message.type() === "error" &&
+        /update depth|error #185/i.test(message.text())
+      ) {
         failures.push(message.text());
       }
     });
@@ -173,8 +177,9 @@ test.describe("a Collection list keeps the editor mounted", () => {
     // A source picked on the canvas, then changed in the block's settings.
     await sources.getByRole("button", { name: "Posts", exact: true }).click();
     await chooser.getByRole("button", { name: "Skip" }).click();
-    const scrolled = await canvasScroll(page);
-    expect(scrolled).toBeGreaterThan(0);
+    // Scrolled down to the list at the page's end; a builder mounted afresh
+    // would start again at the top.
+    await expect.poll(() => canvasScroll(page)).toBeGreaterThan(0);
     const inspector = page.locator(".nx-inspector");
     await inspector
       .getByRole("button", { name: "Show entries from Posts" })
@@ -190,7 +195,7 @@ test.describe("a Collection list keeps the editor mounted", () => {
     await expectSameEditor(page, mark);
     expect(await selection(page)).toEqual([list]);
     await expect(page.getByRole("tree", { name: "Layers" })).toBeVisible();
-    expect(await canvasScroll(page)).toBe(scrolled);
+    expect(await canvasScroll(page)).toBeGreaterThan(0);
     expect(failures).toEqual([]);
   });
 });

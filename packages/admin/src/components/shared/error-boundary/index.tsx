@@ -17,6 +17,9 @@ export interface ErrorBoundaryProps {
   /**
    * What is drawn in the children's place once one throws: a node, or a
    * function handed the error and `reset`, for a fallback with a way back.
+   * The function is called, not rendered as a component, so a fallback
+   * component that uses hooks is returned as an element from it:
+   * `fallback={props => <PageErrorFallback {...props} />}`.
    */
   fallback?: ReactNode | ((props: ErrorBoundaryFallbackProps) => ReactNode);
   onError?: (error: Error, errorInfo: ErrorInfo) => void;

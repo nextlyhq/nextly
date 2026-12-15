@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PluginComponentBoundary } from "./index";
@@ -69,5 +69,30 @@ describe("PluginComponentBoundary", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
     expect(screen.getByText("healthy again")).toBeInTheDocument();
+  });
+
+  it("clears its failure when the admin moves to another address", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    window.history.replaceState(null, "", "/admin/collections/pages/1/builder");
+    let broken = true;
+    const Flaky = (): React.JSX.Element => {
+      if (broken) throw new Error("plugin blew up");
+      return <div>the next entry's view</div>;
+    };
+    render(
+      <PluginComponentBoundary componentPath="@p/x#Flaky">
+        <Flaky />
+      </PluginComponentBoundary>
+    );
+    expect(screen.getByText(/failed to load/i)).toBeInTheDocument();
+    broken = false;
+
+    act(() => {
+      window.history.pushState(null, "", "/admin/collections/pages/2/builder");
+      window.dispatchEvent(new CustomEvent("locationchange"));
+    });
+
+    expect(screen.getByText("the next entry's view")).toBeInTheDocument();
+    window.history.replaceState(null, "", "/");
   });
 });

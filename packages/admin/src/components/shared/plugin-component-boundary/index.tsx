@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { useT } from "@admin/lib/i18n/I18nProvider";
 
 import { ErrorBoundary } from "../error-boundary";
+import { useAddressPath } from "../error-boundary/address";
 
 interface PluginComponentBoundaryProps {
   /** The component path being rendered (shown in the fallback for diagnosis). */
@@ -61,7 +62,9 @@ function PluginComponentFailed({
  * A throwing plugin component is contained to a small, identifiable fallback
  * instead of white-screening the surrounding admin page. Use via `PluginSlot`,
  * which resolves the component and wraps it here. Another component in the
- * same place clears the failure; nothing else does but Try again.
+ * same place, or another address (one entry's view, then the next entry's,
+ * drawn by the same screen), clears the failure; nothing else does but
+ * Try again.
  */
 export function PluginComponentBoundary({
   componentPath,
@@ -69,10 +72,11 @@ export function PluginComponentBoundary({
   fallback,
   onError,
 }: PluginComponentBoundaryProps): ReactNode {
+  const address = useAddressPath();
   return (
     <ErrorBoundary
       {...(onError === undefined ? {} : { onError: () => onError() })}
-      resetKeys={[componentPath]}
+      resetKeys={[componentPath, address]}
       fallback={({ reset }) =>
         fallback ?? (
           <PluginComponentFailed componentPath={componentPath} reset={reset} />

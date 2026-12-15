@@ -2,12 +2,13 @@
 
 import { QueryErrorResetBoundary } from "@tanstack/react-query";
 import type React from "react";
-import { useSyncExternalStore, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import {
   ErrorBoundary,
   type ErrorBoundaryProps,
 } from "@admin/components/shared/error-boundary";
+import { useAddressPath } from "@admin/components/shared/error-boundary/address";
 
 /**
  * QueryErrorBoundary Component Props
@@ -43,30 +44,6 @@ export interface QueryErrorBoundaryProps {
    * @param errorInfo - React error info with component stack
    */
   onError?: (error: Error, errorInfo: React.ErrorInfo) => void;
-}
-
-/**
- * Hears every move of the address: Back and Forward (`popstate`), and the
- * admin's own moves, which the router announces as `locationchange`. Read
- * here rather than through the router, which imports every screen and so
- * every screen's boundary.
- */
-function subscribeToAddress(onChange: () => void): () => void {
-  window.addEventListener("popstate", onChange);
-  window.addEventListener("locationchange", onChange);
-  return () => {
-    window.removeEventListener("popstate", onChange);
-    window.removeEventListener("locationchange", onChange);
-  };
-}
-
-/** The path the browser is at, or nothing on the server. */
-function usePathname(): string {
-  return useSyncExternalStore(
-    subscribeToAddress,
-    () => window.location.pathname,
-    () => ""
-  );
 }
 
 /**
@@ -188,7 +165,7 @@ export function QueryErrorBoundary({
   // drawn rather than the last one's error. A screen with a parameter (one
   // workflow, then another) is the same component, so its boundary is not
   // remounted on its own.
-  const pathname = usePathname();
+  const pathname = useAddressPath();
   return (
     <QueryErrorResetBoundary>
       {({ reset }) => (
