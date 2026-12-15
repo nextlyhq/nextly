@@ -822,9 +822,9 @@ function RowTail({
     <span
       className="nx-vars__chip"
       aria-hidden="true"
-      // The whole value on hover when the chip says it in other words, as
-      // "Fluid · 16–20px" does; the row's name says it to a screen reader.
-      title={words === chipText(entry, own, "raw") ? undefined : own}
+      // The whole value on hover when the chip says it in other words; the
+      // row's name says it to a screen reader.
+      title={tailTitle(entry, own)}
     >
       {words}
     </span>
@@ -895,6 +895,21 @@ export function tailWords(entry: VariableEntry, own: string): string {
     if (px !== undefined) return `${String(Math.round(px))}px`;
   }
   return chipText(entry, own);
+}
+
+/**
+ * The value as written, for a hover, wherever `tailWords` says it in other
+ * words ("Fluid · 16–20px", "18 / 1.5" for 1.125rem); nothing where the words
+ * already are the value as written. The panel's chip and the style guide's
+ * rows both take it from here, so neither loses the written value.
+ */
+export function tailTitle(
+  entry: VariableEntry,
+  own: string
+): string | undefined {
+  return tailWords(entry, own) === chipText(entry, own, "raw")
+    ? undefined
+    : own;
 }
 
 /**
