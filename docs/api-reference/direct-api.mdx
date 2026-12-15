@@ -973,7 +973,7 @@ A trusted call, one that passes `overrideAccess: true`, is not refused for acces
 The writes of `nextly.roles` (`create`, `update`, `delete`, `setPermissions`), `nextly.permissions` (`create`, `delete`) and `nextly.fieldGroups` (`create`, `update`, `delete`) honour `overrideAccess: false` the same way. Each asks of its `user` the permission the matching REST route asks:
 
 - roles: `create-roles`, `update-roles` (for `setPermissions` too) or `delete-roles`;
-- permissions: `create-permissions` or `delete-permissions`, or `manage-permissions` for either;
+- permissions: `create-permissions` or `delete-permissions`, or `manage-permissions` for either. None of these is seeded, so in practice only a super admin passes until one creates them;
 - field groups: `create-settings`, `update-settings` or `delete-settings`.
 
 A super-admin passes. An API key (`actor`) is judged by its own grants. A checked call that names no `user` is refused with `AUTH_REQUIRED`, and every refusal comes before anything is written.
