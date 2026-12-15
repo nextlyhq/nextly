@@ -19,6 +19,7 @@ import type { PluginDefinition } from "../plugin-context";
 import { manifestSummary } from "../plugin-introspection";
 import { resolvedPagePlace } from "../plugin-landing";
 import { pluginAdminSlug } from "../plugin-slug";
+import { hostMatches, outboundEntry } from "../runtime/address-rules";
 import { DEFAULT_TIMEOUT_SECONDS } from "../runtime/outbound-timeout";
 
 import type {
@@ -250,6 +251,65 @@ function compareTimeout(
   ];
 }
 
+/**
+ * Whether the outbound entry `wide` allows everything `narrow` does: the same
+ * port, and a host `wide`'s pattern matches as the runtime matches a request's
+ * host (`hostMatches`), so a wildcard covers a host or a narrower wildcard
+ * under it, and an exact host covers only itself.
+ */
+function outboundCovers(wide: string, narrow: string): boolean {
+  const outer = outboundEntry(wide);
+  const inner = outboundEntry(narrow);
+  return outer.port === inner.port && hostMatches(inner.pattern, outer.pattern);
+}
+
+/**
+ * The differences in the hosts the plugin may call, judged by what each entry
+ * allows: a host the definition calls that no declared entry allows is more;
+ * one a declared entry allows without naming it (a host under a declared
+ * wildcard) is less; a declared entry that allows nothing the definition
+ * calls is less.
+ */
+function compareOutbound(
+  declared: readonly string[],
+  defined: readonly string[]
+): PluginDeclarationDifference[] {
+  const listed = new Set(declared);
+  const unlisted = defined.filter(entry => !listed.has(entry));
+  const allowed = unlisted.filter(entry =>
+    declared.some(pattern => outboundCovers(pattern, entry))
+  );
+  const beyond = unlisted.filter(entry => !allowed.includes(entry));
+  const unused = declared.filter(
+    pattern =>
+      !defined.includes(pattern) &&
+      !defined.some(entry => outboundCovers(pattern, entry))
+  );
+  const differences: PluginDeclarationDifference[] = [];
+  if (beyond.length > 0) {
+    differences.push({
+      kind: "access",
+      direction: "more",
+      message: `The plugin's definition has the outbound host ${quotedList(beyond)}, which the declaration does not list.`,
+    });
+  }
+  if (allowed.length > 0) {
+    differences.push({
+      kind: "access",
+      direction: "less",
+      message: `The plugin's definition has the outbound host ${quotedList(allowed)}, which the declaration allows without naming it.`,
+    });
+  }
+  if (unused.length > 0) {
+    differences.push({
+      kind: "access",
+      direction: "less",
+      message: `The declaration lists the outbound host ${quotedList(unused)}, which the plugin's definition does not have.`,
+    });
+  }
+  return differences;
+}
+
 /** The differences in what the plugin may access, in the words of `capabilities`. */
 function compareAccess(
   declaration: PluginPackageDeclaration,
@@ -260,12 +320,7 @@ function compareAccess(
   const reach = manifestSummary(definition);
   const access = declaration.access ?? {};
   return [
-    ...compareNames(
-      "access",
-      "outbound host",
-      access.outbound ?? [],
-      reach.outbound
-    ),
+    ...compareOutbound(access.outbound ?? [], reach.outbound),
     ...compareTimeout(
       access.timeoutSeconds,
       reach.timeoutSeconds,

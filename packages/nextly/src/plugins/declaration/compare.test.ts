@@ -336,6 +336,60 @@ describe("comparing a declaration with the plugin's definition", () => {
     ).toEqual(["access:less"]);
   });
 
+  describe("outbound hosts, judged as the runtime matches them", () => {
+    /** The access differences between declared hosts and the hosts the definition calls. */
+    const hostsDiffer = (declared: string[], defined: string[]) =>
+      comparePluginPackageDeclaration(
+        declaration({ access: { outbound: declared } }),
+        definition({ capabilities: { net: { outbound: defined } } })
+      ).map(each => ({ direction: each.direction, message: each.message }));
+
+    it("a host under a declared wildcard is less", () => {
+      expect(hostsDiffer(["*.example.com"], ["api.example.com"])).toEqual([
+        {
+          direction: "less",
+          message:
+            'The plugin\'s definition has the outbound host "api.example.com", which the declaration allows without naming it.',
+        },
+      ]);
+    });
+
+    it("a host no declared entry allows is more, a declared wildcard's port included", () => {
+      expect(
+        hostsDiffer(
+          ["*.example.com"],
+          ["api.example.com", "evil.example", "api.example.com:8443"]
+        )
+      ).toEqual([
+        {
+          direction: "more",
+          message:
+            'The plugin\'s definition has the outbound host "evil.example" and "api.example.com:8443", which the declaration does not list.',
+        },
+        {
+          direction: "less",
+          message:
+            'The plugin\'s definition has the outbound host "api.example.com", which the declaration allows without naming it.',
+        },
+      ]);
+    });
+
+    it("a wider pattern than the declared exact host is more", () => {
+      expect(hostsDiffer(["api.example.com"], ["*.example.com"])).toEqual([
+        {
+          direction: "more",
+          message:
+            'The plugin\'s definition has the outbound host "*.example.com", which the declaration does not list.',
+        },
+        {
+          direction: "less",
+          message:
+            'The declaration lists the outbound host "api.example.com", which the plugin\'s definition does not have.',
+        },
+      ]);
+    });
+  });
+
   it("finds nothing when both sides give the same raised time limit, or one spells out the default", () => {
     const raised = definition({
       capabilities: {

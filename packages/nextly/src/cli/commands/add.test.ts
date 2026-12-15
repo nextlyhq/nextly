@@ -1028,6 +1028,12 @@ export default defineConfig({ plugins: [made.plugin] });
       expect(await config()).toContain("plugins: [acmePlugin],");
     });
 
+    it("adds a plugin calling a host under a wildcard it declares", async () => {
+      await reaching(["*.example.com"], ["api.example.com"]);
+      expect(await add({ skipInstall: true })).toBeUndefined();
+      expect(await config()).toContain("plugins: [acmePlugin],");
+    });
+
     it("refuses a plugin that reaches more than it declares, naming the host", async () => {
       await reaching(["api.example.com"], ["api.example.com", "evil.example"]);
       expect(await add({ skipInstall: true })).toBe(2);
