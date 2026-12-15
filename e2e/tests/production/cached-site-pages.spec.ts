@@ -4,6 +4,7 @@ import {
   type APIResponse,
 } from "@playwright/test";
 
+import { publishDesignChanges } from "../support/design-changes";
 import { answeredNotFound } from "../support/not-found";
 import { signIn } from "../support/production-sign-in";
 import { LOCK } from "../support/locks";
@@ -277,6 +278,8 @@ test.describe("the site's pages, served from the cache", () => {
         }),
         "saving the site style"
       );
+      // A Design write waits for Publish; published, it reaches the pages.
+      await publishDesignChanges(api);
       await shows(visitor, `/${SLUG}`, VARIABLE_PROPERTY);
       await shows(visitor, `/site/${SLUG}`, VARIABLE_PROPERTY);
 
@@ -369,6 +372,7 @@ test.describe("the site's pages, served from the cache", () => {
       await api.patch(SITE_STYLE, {
         data: { tokens: tokensBefore ?? null, _overwrite: true },
       });
+      await publishDesignChanges(api);
       await visitor.dispose();
     }
   });

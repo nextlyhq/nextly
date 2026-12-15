@@ -185,7 +185,7 @@ describe.each(getConfiguredTestDialects())(
       expect(answer.body.classes).toEqual(CLASSES);
     });
 
-    it("answers the four stored sections and the version, and nothing else", async () => {
+    it("answers the four stored sections, the design changes waiting and the version, and nothing else", async () => {
       const t = await boot();
       const author = await holding(t, "read-pages", "update-pages");
       const answer = await read(author);
@@ -194,9 +194,12 @@ describe.each(getConfiguredTestDialects())(
         "_rev",
         "breakpoints",
         "classes",
+        "designChanges",
         "fonts",
         "tokens",
       ]);
+      // Nothing waits on a site that has changed nothing in Design.
+      expect(answer.body.designChanges).toEqual({ pending: {}, settled: {} });
       // A section the Single does not hold reads as empty, not as missing.
       expect(answer.body.fonts).toBeNull();
       expect(answer.body.breakpoints).toBeNull();
