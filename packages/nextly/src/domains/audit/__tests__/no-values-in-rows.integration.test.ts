@@ -108,6 +108,9 @@ import {
   sessionCookie,
 } from "./security-rows-fixture";
 
+/** An origin to read a path-only invite link against: the site has no address set. */
+const SITE = "http://site.invalid";
+
 /** What no stored column may hold, in any spelling the inputs use. */
 const MARKER = /marker-?7f3c/i;
 /** A value marked so a row holding any part of it is found. */
@@ -522,7 +525,9 @@ const SECURITY_DRIVERS: Record<SecurityKind, Driver> = {
     const { item } = (await res.json()) as {
       item: { invite: { link: string } };
     };
-    inviteToken = String(new URL(item.invite.link).searchParams.get("token"));
+    inviteToken = String(
+      new URL(item.invite.link, SITE).searchParams.get("token")
+    );
   },
   // The invitation just made, taken up with a marked password.
   "user-invite-accepted": async i => {
