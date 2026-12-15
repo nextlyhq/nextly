@@ -22,7 +22,6 @@ import {
 } from "../../../schemas/translation-provenance";
 import { isBlank } from "../blank-value";
 
-import { settleAfterCommit } from "./record-provenance";
 import {
   keepSources,
   keptSource,
@@ -292,13 +291,6 @@ export async function reviewField(
     if (record.valueFingerprint !== review.valueFingerprint) continue;
     await moveSource(db, review, record, { sourceLocale, source });
   }
-  // A translation marked right may be the last of its language out of date: its item is then read.
-  // It changed no value, so nobody is told of it.
-  await settleAfterCommit({
-    document: review.document,
-    locale: review.locale,
-    reviewOnly: true,
-  });
   if (!sources.kept) return;
   await keepSources(
     sources,
