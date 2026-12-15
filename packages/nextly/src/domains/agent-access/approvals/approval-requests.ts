@@ -1,0 +1,501 @@
+/**
+ * Approval requests: a run held for a person's approval on the approval
+ * page, recorded on the site, decided once, and run by the server.
+ *
+ * - **Holding.** A run the approval policy sends to the page is recorded as
+ *   a request holding exactly what would run (each operation, the input its
+ *   caller sent, the plan's fingerprint), who asked and for whom, and a
+ *   one-line summary. Nothing else changes. Asking again for the same plan
+ *   (the same fingerprints, by the same credential) finds the request that
+ *   waits, through a unique dedupe key cleared when it ends.
+ * - **Ending.** A request waits one hour. It is approved or refused by its
+ *   person (`decide`, one compare-and-set, so one decision wins), withdrawn
+ *   by its caller within the same sign-in family, or expires. Expiry is
+ *   read, not swept: a waiting request past its hour reads as expired and is
+ *   written so on the next touch. When it ends, its Inbox item is taken
+ *   away, and its inputs and steps, which may hold personal data, are
+ *   cleared, leaving the summary.
+ * - **Running.** An approved request is run by the server, once, as its
+ *   caller (`./run-approved`).
+ *
+ * @module domains/agent-access/approvals/approval-requests
+ */
+import { createHash, randomUUID } from "node:crypto";
+
+import { NextlyError } from "../../../errors/nextly-error";
+import type { ApprovalRequestRef } from "../../../operations/run/approval";
+import type { ApprovalRequestState } from "../../../schemas/approval-requests/types";
+import type { NoticesService } from "../../notices/notices-service";
+
+import { APPROVAL_WAITING_NOTICE, approvalPagePath } from "./approval-notice";
+import { callerStanding, type CallerStandingStore } from "./caller-standing";
+import {
+  APPROVAL_REQUEST_LIFETIME_MS,
+  statesBefore,
+  waitIsOver,
+} from "./request-states";
+import {
+  ApprovalRequestsRepository,
+  type ApprovalRequestsDatabase,
+} from "./requests-repository";
+import { summaryOf } from "./summary";
+import type {
+  ApprovalCaller,
+  ApprovalItem,
+  ApprovalItemResult,
+  ApprovalRequestRow,
+} from "./types";
+
+/**
+ * A plan holds more operations than this, and it runs as a background data
+ * run once approved rather than while the approval is answered.
+ *
+ * @experimental
+ */
+export const INLINE_PLAN_ITEMS = 5;
+
+/**
+ * Where a long plan's data run is kept: recorded waiting for approval with
+ * the request, let go once it is approved, and cancelled when it ends
+ * otherwise.
+ *
+ * @experimental
+ */
+export interface ApprovalLongRuns {
+  startWaiting(requestId: string): Promise<string>;
+  release(runId: string): Promise<void>;
+  cancel(runId: string): Promise<void>;
+}
+
+/**
+ * What the requests are kept and told through.
+ *
+ * @experimental
+ */
+export interface ApprovalRequestsDeps {
+  db: ApprovalRequestsDatabase;
+  /** The Inbox: the person's "Approval waiting" item. */
+  notices: () => Pick<NoticesService, "record" | "remove">;
+  /** The credentials the callers hold, read for their standing. */
+  credentials: CallerStandingStore;
+  /** Long plans' data runs. Absent, a long plan can't be held. */
+  longRuns?: () => ApprovalLongRuns;
+  logger?: { warn(message: string, context?: Record<string, unknown>): void };
+  now?: () => number;
+}
+
+/**
+ * What holding a run takes: who asked, through which door, on which site,
+ * and what would run.
+ *
+ * @experimental
+ */
+export interface HoldRequest {
+  readonly caller: ApprovalCaller;
+  readonly door: ApprovalRequestRow["door"];
+  readonly environment: ApprovalRequestRow["environment"];
+  readonly items: readonly ApprovalItem[];
+}
+
+/**
+ * A person's decision on the page.
+ *
+ * @experimental
+ */
+export interface ApprovalDecision {
+  readonly approve: boolean;
+  /** The person deciding: only the person the request is for may. */
+  readonly by: string;
+  /** Where they decided: `phone` or `browser`. */
+  readonly via: string;
+  readonly device?: string | null;
+  readonly place?: string | null;
+}
+
+/**
+ * How a request ended, as the runner records it.
+ *
+ * @experimental
+ */
+export interface ApprovalRunEnd {
+  readonly state: Extract<
+    ApprovalRequestState,
+    "ran" | "failed" | "out_of_date"
+  >;
+  readonly result: readonly ApprovalItemResult[];
+  readonly errorCode: string | null;
+}
+
+/** The dedupe key of a plan held for a caller: the person, the credential and the fingerprints. */
+function dedupeKeyOf(caller: ApprovalCaller, items: readonly ApprovalItem[]) {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        caller.personId,
+        caller.credentialId,
+        items.map(item => item.fingerprint).sort(),
+      ])
+    )
+    .digest("hex");
+}
+
+/** Items with what may hold personal data cleared: the input and the steps. */
+function clearedItems(items: readonly ApprovalItem[]): readonly ApprovalItem[] {
+  return items.map(item => ({ ...item, input: null, steps: null }));
+}
+
+/** The columns an ending writes: no dedupe key, and the inputs cleared. */
+function endingColumns(
+  row: ApprovalRequestRow,
+  now: number
+): Record<string, unknown> {
+  return {
+    dedupe_key: null,
+    items: clearedItems(row.items),
+    inputs_cleared_at: now,
+  };
+}
+
+/**
+ * The approval page's reference to a request, as a held run hands it back:
+ * the page's link on the site at `origin`.
+ *
+ * @experimental
+ */
+export function approvalRequestRef(
+  request: Pick<ApprovalRequestRow, "id" | "endsAt">,
+  origin: string
+): ApprovalRequestRef {
+  return {
+    id: request.id,
+    link: `${origin}${approvalPagePath(request.id)}`,
+    expiresAt: new Date(request.endsAt).toISOString(),
+    state: "waiting",
+  };
+}
+
+/** The approval requests of one site. */
+export class ApprovalRequests {
+  private readonly repo: ApprovalRequestsRepository;
+  private readonly now: () => number;
+
+  constructor(private readonly deps: ApprovalRequestsDeps) {
+    this.repo = new ApprovalRequestsRepository(deps.db);
+    this.now = deps.now ?? (() => Date.now());
+  }
+
+  /**
+   * Record a run held for its person's approval, and changes nothing else;
+   * or, when the same caller holds the same plan already, that request.
+   *
+   * @throws NextlyError (`INVALID_INPUT`) for a request holding nothing.
+   */
+  async hold(input: HoldRequest): Promise<ApprovalRequestRow> {
+    if (input.items.length === 0) {
+      throw NextlyError.invalidInput({
+        message: "An approval request holds at least one operation.",
+      });
+    }
+    const dedupeKey = dedupeKeyOf(input.caller, input.items);
+    // Twice at most: a request found waiting past its hour is expired first,
+    // which frees its key for this one.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const standing = await this.waitingFor(dedupeKey);
+      if (standing !== null) return standing;
+      const now = this.now();
+      const id = randomUUID();
+      const made = await this.repo.insert({
+        id,
+        personId: input.caller.personId,
+        callerKind: input.caller.kind,
+        credentialId: input.caller.credentialId,
+        credentialFamilyId: input.caller.familyId,
+        agentName: input.caller.agentName,
+        door: input.door,
+        machine: input.caller.machine,
+        environment: input.environment,
+        items: input.items,
+        summary: summaryOf(input.items),
+        dedupeKey,
+        createdAt: now,
+        endsAt: now + APPROVAL_REQUEST_LIFETIME_MS,
+      });
+      if (made) return this.afterHold(await this.mustGet(id));
+    }
+    // Another caller's request took the key twice in a row: read it.
+    const raced = await this.waitingFor(dedupeKey);
+    if (raced !== null) return raced;
+    throw NextlyError.conflict({
+      reason: "state",
+      message: "The approval request changed while it was made. Ask again.",
+    });
+  }
+
+  /** The request, as it reads now (a waiting one past its hour as expired), or null. */
+  async get(id: string): Promise<ApprovalRequestRow | null> {
+    const row = await this.repo.get(id);
+    return row === null ? null : this.settled(row);
+  }
+
+  /**
+   * The requests made through one sign-in and the passes made from it,
+   * newest first.
+   */
+  async listForFamily(
+    familyId: string,
+    limit = 50
+  ): Promise<ApprovalRequestRow[]> {
+    const rows = await this.repo.listForFamily(familyId, limit);
+    return Promise.all(rows.map(row => this.settled(row)));
+  }
+
+  /**
+   * Withdraw a waiting request, for its caller: only within the sign-in
+   * family it was made through, so another person, or another of the same
+   * person's sign-ins, can't take it back.
+   *
+   * @throws NextlyError (`NOT_FOUND`) for a request of another family, as
+   *   for one that does not exist; (`CONFLICT`) for one that has ended.
+   */
+  async withdraw(
+    id: string,
+    caller: { readonly familyId: string }
+  ): Promise<ApprovalRequestRow> {
+    const row = await this.get(id);
+    if (row === null || row.credentialFamilyId !== caller.familyId) {
+      throw NextlyError.notFound({
+        logContext: { reason: "approval-request-not-the-callers", id },
+      });
+    }
+    const now = this.now();
+    const moved = await this.repo.move({
+      id,
+      from: ["waiting"],
+      to: "withdrawn",
+      set: endingColumns(row, now),
+      where: [
+        { column: "credentialFamilyId", op: "=", value: caller.familyId },
+        { column: "endsAt", op: ">", value: now },
+      ],
+      now,
+    });
+    if (!moved) throw this.alreadyEnded(await this.mustGet(id));
+    return this.afterEnd(await this.mustGet(id));
+  }
+
+  /**
+   * Record its person's decision on a waiting request: the one compare-and-
+   * set that moves it, so of two decisions one wins and the other changes
+   * nothing. An approval records whether the caller's credential stood.
+   * Running it is the runner's (`./run-approved`).
+   *
+   * @returns the request, and whether this call decided it.
+   * @throws NextlyError (`NOT_FOUND`) when there is no such request, or it
+   *   is not for the person deciding.
+   */
+  async decide(
+    id: string,
+    decision: ApprovalDecision
+  ): Promise<{ decided: boolean; request: ApprovalRequestRow }> {
+    const row = await this.get(id);
+    if (row === null || row.personId !== decision.by) {
+      throw NextlyError.notFound({
+        logContext: { reason: "approval-request-not-the-deciders", id },
+      });
+    }
+    const now = this.now();
+    const standing = decision.approve
+      ? await callerStanding(this.deps.credentials, row.credentialId, now)
+      : null;
+    const moved = await this.repo.move({
+      id,
+      from: ["waiting"],
+      to: decision.approve ? "approved" : "refused",
+      set: {
+        dedupe_key: null,
+        decided_at: now,
+        decided_by: decision.by,
+        decided_via: decision.via,
+        decided_device: decision.device ?? null,
+        decided_place: decision.place ?? null,
+        pass_at_approval: standing,
+        // A refusal ends it; an approved request keeps its inputs to run.
+        ...(decision.approve ? {} : endingColumns(row, now)),
+      },
+      where: [
+        { column: "personId", op: "=", value: decision.by },
+        { column: "endsAt", op: ">", value: now },
+      ],
+      now,
+    });
+    const request = await this.mustGet(id);
+    if (!moved) return { decided: false, request };
+    return { decided: true, request: await this.afterEnd(request) };
+  }
+
+  /**
+   * Take an approved request up to run it: true for the one caller that
+   * moved it to running.
+   *
+   * @experimental
+   */
+  async claim(id: string, runId?: string): Promise<boolean> {
+    return this.repo.move({
+      id,
+      from: ["approved"],
+      to: "running",
+      ...(runId === undefined ? {} : { set: { run_id: runId } }),
+      now: this.now(),
+    });
+  }
+
+  /**
+   * Record how a request ended once it was approved: from approved when it
+   * never ran (its caller no longer stood), from running otherwise. Its
+   * inputs are cleared and its result kept.
+   *
+   * @experimental
+   */
+  async finish(id: string, end: ApprovalRunEnd): Promise<ApprovalRequestRow> {
+    const row = await this.mustGet(id);
+    const now = this.now();
+    await this.repo.move({
+      id,
+      from: statesBefore(end.state),
+      to: end.state,
+      set: {
+        ...endingColumns(row, now),
+        result: end.result,
+        error_code: end.errorCode,
+        ran_at: now,
+      },
+      now,
+    });
+    const ended = await this.mustGet(id);
+    // A long plan stopped before its run started: its run waits no more.
+    if (ended.state === "failed" && row.state === "approved") {
+      await this.endRun(ended);
+    }
+    return ended;
+  }
+
+  /**
+   * Save the results so far of a request a data run is running, fenced on
+   * the request as read.
+   *
+   * @experimental
+   */
+  saveResults(
+    row: ApprovalRequestRow,
+    results: readonly ApprovalItemResult[]
+  ): Promise<boolean> {
+    return this.repo.saveResults(row.id, row, results, this.now());
+  }
+
+  /** The request that waits on `dedupeKey`, once its expiry is settled. */
+  private async waitingFor(
+    dedupeKey: string
+  ): Promise<ApprovalRequestRow | null> {
+    const found = await this.repo.byDedupeKey(dedupeKey);
+    if (found === null) return null;
+    const settled = await this.settled(found);
+    return settled.state === "waiting" ? settled : null;
+  }
+
+  /** `row`, its expiry written first when its hour is over. */
+  private async settled(row: ApprovalRequestRow): Promise<ApprovalRequestRow> {
+    const now = this.now();
+    if (!waitIsOver(row, now)) return row;
+    const moved = await this.repo.move({
+      id: row.id,
+      from: ["waiting"],
+      to: "expired",
+      set: endingColumns(row, now),
+      where: [{ column: "endsAt", op: "<=", value: now }],
+      now,
+    });
+    const read = await this.mustGet(row.id);
+    return moved ? this.afterEnd(read) : read;
+  }
+
+  /** After a request is made: its long plan's run, and its Inbox item. */
+  private async afterHold(
+    row: ApprovalRequestRow
+  ): Promise<ApprovalRequestRow> {
+    let held = row;
+    if (row.items.length > INLINE_PLAN_ITEMS) {
+      const longRuns = this.deps.longRuns?.();
+      if (longRuns === undefined) {
+        throw NextlyError.internal({
+          logContext: { reason: "approval-long-plan-without-runs", id: row.id },
+        });
+      }
+      const runId = await longRuns.startWaiting(row.id);
+      await this.repo.setRun(row.id, runId, this.now());
+      held = await this.mustGet(row.id);
+    }
+    await this.tell(() =>
+      this.deps.notices().record({
+        kind: APPROVAL_WAITING_NOTICE,
+        userId: row.personId,
+        subjectId: row.id,
+        occurrence: row.id,
+        data: { title: row.summary.title, agent: row.agentName },
+        // Nobody acted on the person's behalf here as far as the Inbox is
+        // concerned: the asker is often the person's own sign-in.
+        actor: null,
+      })
+    );
+    return held;
+  }
+
+  /** After a request's waiting ended: its Inbox item goes, and a run that waits for it ends. */
+  private async afterEnd(row: ApprovalRequestRow): Promise<ApprovalRequestRow> {
+    await this.tell(() =>
+      this.deps
+        .notices()
+        .remove({ kind: APPROVAL_WAITING_NOTICE, subjectId: row.id })
+    );
+    if (row.state === "approved") return row;
+    await this.endRun(row);
+    return row;
+  }
+
+  /** Cancel the data run a long plan's request held, which will not run. */
+  private async endRun(row: ApprovalRequestRow): Promise<void> {
+    const runs = this.deps.longRuns?.();
+    if (row.runId === null || runs === undefined) return;
+    await this.tell(() => runs.cancel(row.runId as string));
+  }
+
+  /**
+   * Tell the Inbox or the run record, without failing the change it follows:
+   * a request stands whether or not its item could be written.
+   */
+  private async tell(work: () => Promise<unknown>): Promise<void> {
+    try {
+      await work();
+    } catch (error) {
+      this.deps.logger?.warn("An approval request's follow-up failed.", {
+        reason: "approval-request-follow-up",
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  private alreadyEnded(row: ApprovalRequestRow): NextlyError {
+    return NextlyError.conflict({
+      reason: "state",
+      message: `The approval request is ${row.state.replaceAll("_", " ")}, so it can't be withdrawn.`,
+      logContext: { id: row.id, state: row.state },
+    });
+  }
+
+  private async mustGet(id: string): Promise<ApprovalRequestRow> {
+    const row = await this.repo.get(id);
+    if (row === null) {
+      throw NextlyError.notFound({ logContext: { id } });
+    }
+    return row;
+  }
+}

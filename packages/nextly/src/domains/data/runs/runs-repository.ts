@@ -103,6 +103,11 @@ export interface NewDataRun {
   backupId: string | null;
   /** The pass queued with it, which it is handed to; `null` for the CLI. */
   handedTo: string | null;
+  /**
+   * `waiting_for_approval` for a run recorded before a person approved what
+   * it will do, which no pass is queued for until they do; else `queued`.
+   */
+  state?: Extract<DataRunState, "queued" | "waiting_for_approval">;
   now: Date;
 }
 
@@ -179,7 +184,8 @@ export class RunsRepository {
 
   /**
    * Record a new run, queued, handed to the pass queued with it (with a
-   * hold, as every hand-over has, so a pass that never comes lets it lapse).
+   * hold, as every hand-over has, so a pass that never comes lets it lapse),
+   * or waiting for approval, handed to nobody.
    * Takes the writer so a caller can record the run and enqueue its first
    * pass in one transaction: neither exists without the other.
    */
@@ -192,7 +198,7 @@ export class RunsRepository {
       {
         id: run.id,
         kind: run.kind,
-        state: "queued" satisfies DataRunState,
+        state: run.state ?? ("queued" satisfies DataRunState),
         stage: run.stage,
         counts: run.counts,
         position: run.position,

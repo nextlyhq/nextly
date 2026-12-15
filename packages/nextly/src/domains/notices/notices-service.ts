@@ -653,6 +653,41 @@ export class NoticesService {
   }
 
   /**
+   * Take away every For-you item of `kind` about `subjectId`, read or not, for
+   * an area whose item asks something of its reader that is over now (an
+   * approval request decided, withdrawn or expired): a record of something
+   * that happened stays, and an item that only asked for an answer goes.
+   * Nothing while the table does not exist yet.
+   *
+   * @returns how many items this call took away
+   * @experimental
+   */
+  async remove<TData>(input: {
+    kind: NoticeKind<TData>;
+    subjectId: string;
+  }): Promise<number> {
+    // An alert is fixed, never taken away: it is a record of the problem.
+    const intent: string = input.kind.intent;
+    if (intent !== "activity") {
+      throw NextlyError.internal({
+        logContext: {
+          detail: `Notice kind "${input.kind.key}" is an alert, so it is fixed rather than taken away.`,
+          reason: "notice-remove-alert",
+          kind: input.kind.key,
+        },
+      });
+    }
+    if (!(await this.tablePresent())) return 0;
+    return this.deps.db.delete(NOTICES_TABLE, {
+      and: [
+        { column: "kind", op: "=", value: input.kind.key },
+        { column: "subjectType", op: "=", value: input.kind.subjectType },
+        { column: "subjectId", op: "=", value: input.subjectId },
+      ],
+    });
+  }
+
+  /**
    * Everyone's open alerts of `kind` about these subjects, with their last
    * write times: read before asking whether their problem is over, so that
    * {@link resolveIfUnchanged} closes only what the answer was about. None

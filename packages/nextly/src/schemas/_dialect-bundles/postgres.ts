@@ -55,6 +55,7 @@ export { nextlyCacheTagExpiries } from "../cache-tag-expiries/postgres";
 export { nextlyCliCredentialsPg as nextlyCliCredentials } from "../cli-credentials/postgres";
 export { nextlyCliSignInRequestsPg as nextlyCliSignInRequests } from "../cli-sign-in-requests/postgres";
 export { nextlyDataRunsPg as nextlyDataRuns } from "../data-runs/postgres";
+export { nextlyApprovalRequestsPg as nextlyApprovalRequests } from "../approval-requests/postgres";
 export { nextlyHeldWritesPg as nextlyHeldWrites } from "../held-writes/postgres";
 export { nextlySpentChallenges } from "../spent-challenges/postgres";
 export { nextlySchemaOwners } from "../schema-owners/postgres";

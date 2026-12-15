@@ -4,8 +4,9 @@
  * the approval page ends as a refusal in the command line's own terms,
  * before anything is changed.
  *
- * The approval page can't hold a run yet, so a run that needs it is refused
- * under `APPROVALS_NOT_AVAILABLE`, naming the page and the run's group.
+ * A door that keeps approval requests holds a run that needs the page
+ * itself (`api/command-door/run`); anywhere else such a run is refused under
+ * `APPROVALS_NOT_AVAILABLE`, naming the page and the run's group.
  *
  * @module domains/agent-access/policy/approval-answer
  * @experimental

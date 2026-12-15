@@ -26,7 +26,9 @@
  * 6. The credential's and the person's calls: 429 with `Retry-After`.
  * 7. Only then the door's own paths: `POST /command`, and
  *    `GET /command/caller`, which names who the token acts for and the
- *    site's environment, held state and schema version (`./caller`);
+ *    site's environment, held state and schema version (`./caller`),
+ *    and the caller's own approval requests under `/command/approvals`
+ *    (`../approvals/requester-routes`);
  *    any other path under it is 404 and any other verb 405, so an
  *    unauthenticated caller learns nothing of the door's shape. A body
  *    declared larger than the door's limit is 413 before it is read.
@@ -64,6 +66,11 @@ import { env } from "../../lib/env";
 import { getCoreVersion } from "../../plugins/core-version";
 import { siteLimiterDeps } from "../../plugins/limits/plugin-limits";
 import { ensureServicesInitialized } from "../../route-handler";
+import { approvalRequestsOn } from "../approvals/live";
+import {
+  answerApprovals,
+  isApprovalsPath,
+} from "../approvals/requester-routes";
 import { respondData } from "../response-shapes";
 import { withErrorHandler } from "../with-error-handler";
 
@@ -270,6 +277,10 @@ function answerAdmitted(
   if (isCallerPath(params) && req.method === "GET") {
     return callerAnswer(caller, deps);
   }
+  // The caller's own approval requests: list, read and withdraw.
+  if (isApprovalsPath(params) && deps.approvals !== undefined) {
+    return answerApprovals(req, params, caller, deps.approvals);
+  }
   if (params.length !== 1) {
     throw NextlyError.notFound({
       logContext: { reason: "command-door-unknown-path" },
@@ -406,6 +417,8 @@ async function liveDeps(): Promise<CommandDoorDeps> {
     // The run record the jobs runner and the command line share, so a run started here is the
     // one `nextly jobs` follows.
     runs: () => getService("dataRuns"),
+    // Where a run that needs the approval page is held, on the site's own database.
+    approvals: () => approvalRequestsOn(adapter, () => getService("dataRuns")),
   };
 }
 

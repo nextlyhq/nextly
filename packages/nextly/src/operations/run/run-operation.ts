@@ -460,6 +460,14 @@ function approvalQuestion(
               ? {}
               : { removesForGood: plan.removesForGood }),
           },
+    heldPlan:
+      plan === null
+        ? null
+        : {
+            fingerprint: plan.fingerprint,
+            steps: plan.steps,
+            summary: plan.summary ?? null,
+          },
     dryRun,
   };
 }

@@ -1,3 +1,4 @@
+import { APPROVAL_REQUESTS_TABLE } from "../schemas/approval-requests/table-name";
 import { CACHE_TAG_EXPIRIES_TABLE } from "../schemas/cache-tag-expiries/table-name";
 import { CLI_CREDENTIALS_TABLE } from "../schemas/cli-credentials/table-name";
 import { CLI_SIGN_IN_REQUESTS_TABLE } from "../schemas/cli-sign-in-requests/table-name";
@@ -1041,6 +1042,44 @@ export function generateSqliteCoreTableStatements(): string[] {
       "created_at" INTEGER NOT NULL,
       PRIMARY KEY ("run_id", "scope_kind", "scope_slug", "entry_id")
     )`,
+    // The runs held for a person's approval. Columns match
+    // schemas/approval-requests/sqlite.ts; JSON is text and times are
+    // integer milliseconds.
+    `CREATE TABLE IF NOT EXISTS "${APPROVAL_REQUESTS_TABLE}" (
+      "id" TEXT PRIMARY KEY NOT NULL,
+      "state" TEXT NOT NULL,
+      "person_id" TEXT NOT NULL,
+      "caller_kind" TEXT NOT NULL,
+      "credential_id" TEXT NOT NULL,
+      "credential_family_id" TEXT NOT NULL,
+      "agent_name" TEXT,
+      "door" TEXT NOT NULL,
+      "machine" TEXT,
+      "environment" TEXT NOT NULL,
+      "items" TEXT NOT NULL,
+      "summary" TEXT NOT NULL,
+      "dedupe_key" TEXT,
+      "run_id" TEXT,
+      "created_at" INTEGER NOT NULL,
+      "ends_at" INTEGER NOT NULL,
+      "decided_at" INTEGER,
+      "decided_by" TEXT,
+      "decided_via" TEXT,
+      "decided_device" TEXT,
+      "decided_place" TEXT,
+      "pass_at_approval" TEXT,
+      "result" TEXT,
+      "error_code" TEXT,
+      "ran_at" INTEGER,
+      "inputs_cleared_at" INTEGER,
+      "updated_at" INTEGER NOT NULL
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "nar_dedupe_key_unique"
+      ON "${APPROVAL_REQUESTS_TABLE}" ("dedupe_key")`,
+    `CREATE INDEX IF NOT EXISTS "nar_person_state_created_idx"
+      ON "${APPROVAL_REQUESTS_TABLE}" ("person_id", "state", "created_at")`,
+    `CREATE INDEX IF NOT EXISTS "nar_family_created_idx"
+      ON "${APPROVAL_REQUESTS_TABLE}" ("credential_family_id", "created_at")`,
     // The two-factor challenges already answered, so an answer is accepted
     // once on every instance. An integer of milliseconds for the expiry, as
     // the Drizzle bundle declares.

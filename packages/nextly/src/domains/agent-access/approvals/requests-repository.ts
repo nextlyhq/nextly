@@ -1,0 +1,324 @@
+/**
+ * Repository for `nextly_approval_requests`.
+ *
+ * The only place in the approvals domain that reads or writes the table.
+ * Reads name the Drizzle property names (camelCase), which the adapter maps;
+ * writes name the snake_case columns.
+ *
+ * ## Every move is a compare-and-set
+ *
+ * A write that moves a request names, in its WHERE clause, the states it
+ * moves from (and, where it matters, whose request it is and whether its
+ * hour is over), so of two writers only one moves a request: two approvals,
+ * an approval racing a withdrawal or the expiry, two runners. The loser's
+ * write matches no row and it is told so. Each such write changes `state`,
+ * so MySQL, which counts changed rows rather than matched ones, counts a
+ * matched row.
+ *
+ * @module domains/agent-access/approvals/requests-repository
+ */
+import type { WhereClause } from "@nextlyhq/adapter-drizzle/types";
+
+import { APPROVAL_REQUESTS_TABLE } from "../../../schemas/approval-requests/table-name";
+import {
+  APPROVAL_REQUEST_STATES,
+  type ApprovalRequestState,
+} from "../../../schemas/approval-requests/types";
+import { isUniqueViolation } from "../../../shared/lib/unique-violation";
+
+import type {
+  ApprovalItem,
+  ApprovalItemResult,
+  ApprovalRequestRow,
+  ApprovalSummary,
+  CallerStanding,
+} from "./types";
+
+/** The database surface the repository needs; the adapter satisfies it. */
+export interface ApprovalRequestsDatabase {
+  insert<T = unknown>(
+    table: string,
+    data: Record<string, unknown>,
+    options?: { returning?: string[] }
+  ): Promise<T>;
+  select<T = unknown>(
+    table: string,
+    options?: {
+      where?: WhereClause;
+      columns?: string[];
+      orderBy?: { column: string; direction?: "asc" | "desc" }[];
+      limit?: number;
+    }
+  ): Promise<T[]>;
+  updateCount(
+    table: string,
+    data: Record<string, unknown>,
+    where: WhereClause
+  ): Promise<number>;
+}
+
+/** A request as it is first recorded. */
+export type NewApprovalRequest = Omit<
+  ApprovalRequestRow,
+  | "state"
+  | "runId"
+  | "decidedAt"
+  | "decidedBy"
+  | "decidedVia"
+  | "decidedDevice"
+  | "decidedPlace"
+  | "passAtApproval"
+  | "result"
+  | "errorCode"
+  | "ranAt"
+  | "inputsClearedAt"
+  | "updatedAt"
+>;
+
+/** A move: the states it starts from, what it writes, and any further condition. */
+export interface RequestMove {
+  readonly id: string;
+  readonly from: readonly ApprovalRequestState[];
+  readonly to: ApprovalRequestState;
+  /** The other columns the move writes, snake_case. */
+  readonly set?: Readonly<Record<string, unknown>>;
+  /** Further conditions the row must meet, camelCase. */
+  readonly where?: WhereClause["and"];
+  readonly now: number;
+}
+
+const byId = (id: string) => ({ column: "id", op: "=", value: id }) as const;
+
+/**
+ * A stored whole number (a time in milliseconds) as a number. Drivers hand
+ * an integer back as a number, a bigint or a numeric string depending on the
+ * dialect and its settings.
+ */
+function storedNumber(value: unknown): number | null {
+  if (typeof value === "number") return value;
+  if (typeof value !== "bigint" && typeof value !== "string") return null;
+  const read = Number(value);
+  return Number.isFinite(read) ? read : null;
+}
+
+/** A stored JSON value: parsed where a driver hands text back. */
+function storedJson(value: unknown): unknown {
+  if (typeof value !== "string") return value ?? null;
+  try {
+    return JSON.parse(value) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+function text(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
+}
+
+function isState(value: unknown): value is ApprovalRequestState {
+  return (
+    typeof value === "string" &&
+    (APPROVAL_REQUEST_STATES as readonly string[]).includes(value)
+  );
+}
+
+/**
+ * A row as the service reads it, or null for one it cannot trust (an
+ * unknown state, a required value missing), which is then never acted on.
+ */
+function rowFrom(raw: Record<string, unknown>): ApprovalRequestRow | null {
+  const createdAt = storedNumber(raw.createdAt);
+  const endsAt = storedNumber(raw.endsAt);
+  const updatedAt = storedNumber(raw.updatedAt);
+  const items = storedJson(raw.items);
+  const summary = storedJson(raw.summary);
+  if (
+    typeof raw.id !== "string" ||
+    !isState(raw.state) ||
+    typeof raw.personId !== "string" ||
+    typeof raw.credentialId !== "string" ||
+    typeof raw.credentialFamilyId !== "string" ||
+    createdAt === null ||
+    endsAt === null ||
+    !Array.isArray(items) ||
+    typeof summary !== "object" ||
+    summary === null
+  ) {
+    return null;
+  }
+  const result = storedJson(raw.result);
+  return {
+    id: raw.id,
+    state: raw.state,
+    personId: raw.personId,
+    callerKind: raw.callerKind as ApprovalRequestRow["callerKind"],
+    credentialId: raw.credentialId,
+    credentialFamilyId: raw.credentialFamilyId,
+    agentName: text(raw.agentName),
+    door: raw.door as ApprovalRequestRow["door"],
+    machine: text(raw.machine),
+    environment: raw.environment as ApprovalRequestRow["environment"],
+    items: items as ApprovalItem[],
+    summary: summary as ApprovalSummary,
+    dedupeKey: text(raw.dedupeKey),
+    runId: text(raw.runId),
+    createdAt,
+    endsAt,
+    decidedAt: storedNumber(raw.decidedAt),
+    decidedBy: text(raw.decidedBy),
+    decidedVia: text(raw.decidedVia),
+    decidedDevice: text(raw.decidedDevice),
+    decidedPlace: text(raw.decidedPlace),
+    passAtApproval: text(raw.passAtApproval) as CallerStanding | null,
+    result: Array.isArray(result) ? (result as ApprovalItemResult[]) : null,
+    errorCode: text(raw.errorCode),
+    ranAt: storedNumber(raw.ranAt),
+    inputsClearedAt: storedNumber(raw.inputsClearedAt),
+    updatedAt: updatedAt ?? createdAt,
+  };
+}
+
+/** The requests table, through the adapter. */
+export class ApprovalRequestsRepository {
+  constructor(private readonly db: ApprovalRequestsDatabase) {}
+
+  /**
+   * Record a new waiting request. False when another waiting request holds
+   * the same dedupe key: the caller reads that one instead.
+   */
+  async insert(request: NewApprovalRequest): Promise<boolean> {
+    try {
+      await this.db.insert(
+        APPROVAL_REQUESTS_TABLE,
+        {
+          id: request.id,
+          state: "waiting" satisfies ApprovalRequestState,
+          person_id: request.personId,
+          caller_kind: request.callerKind,
+          credential_id: request.credentialId,
+          credential_family_id: request.credentialFamilyId,
+          agent_name: request.agentName,
+          door: request.door,
+          machine: request.machine,
+          environment: request.environment,
+          items: request.items,
+          summary: request.summary,
+          dedupe_key: request.dedupeKey,
+          run_id: null,
+          created_at: request.createdAt,
+          ends_at: request.endsAt,
+          updated_at: request.createdAt,
+        },
+        { returning: [] }
+      );
+      return true;
+    } catch (error) {
+      // Only the dedupe key is unique besides the id, which is random: a
+      // collision here is another waiting request for the same plan.
+      if (isUniqueViolation(error)) return false;
+      throw error;
+    }
+  }
+
+  async get(id: string): Promise<ApprovalRequestRow | null> {
+    const [row] = await this.db.select<Record<string, unknown>>(
+      APPROVAL_REQUESTS_TABLE,
+      { where: { and: [byId(id)] }, limit: 1 }
+    );
+    return row === undefined ? null : rowFrom(row);
+  }
+
+  /** The request that holds `dedupeKey`: one that waits, or none. */
+  async byDedupeKey(dedupeKey: string): Promise<ApprovalRequestRow | null> {
+    const [row] = await this.db.select<Record<string, unknown>>(
+      APPROVAL_REQUESTS_TABLE,
+      {
+        where: { and: [{ column: "dedupeKey", op: "=", value: dedupeKey }] },
+        limit: 1,
+      }
+    );
+    return row === undefined ? null : rowFrom(row);
+  }
+
+  /** A credential family's requests, newest first. */
+  async listForFamily(
+    familyId: string,
+    limit: number
+  ): Promise<ApprovalRequestRow[]> {
+    const rows = await this.db.select<Record<string, unknown>>(
+      APPROVAL_REQUESTS_TABLE,
+      {
+        where: {
+          and: [{ column: "credentialFamilyId", op: "=", value: familyId }],
+        },
+        orderBy: [
+          { column: "createdAt", direction: "desc" },
+          { column: "id", direction: "desc" },
+        ],
+        limit,
+      }
+    );
+    return rows.flatMap(row => {
+      const read = rowFrom(row);
+      return read === null ? [] : [read];
+    });
+  }
+
+  /** Move a request if it is still in one of `move.from`; true when this call moved it. */
+  async move(move: RequestMove): Promise<boolean> {
+    const moved = await this.db.updateCount(
+      APPROVAL_REQUESTS_TABLE,
+      { ...move.set, state: move.to, updated_at: move.now },
+      {
+        and: [
+          byId(move.id),
+          { column: "state", op: "IN", value: [...move.from] },
+          ...(move.where ?? []),
+        ],
+      }
+    );
+    return moved === 1;
+  }
+
+  /** Write the data run a long plan runs in, while the request still waits. */
+  async setRun(id: string, runId: string, now: number): Promise<boolean> {
+    const moved = await this.db.updateCount(
+      APPROVAL_REQUESTS_TABLE,
+      { run_id: runId, updated_at: now },
+      {
+        and: [
+          byId(id),
+          { column: "runId", op: "IS NULL" },
+          { column: "state", op: "=", value: "waiting" },
+        ],
+      }
+    );
+    return moved === 1;
+  }
+
+  /**
+   * Write the results so far of a request that is running in a data run,
+   * fenced on the results read: of two passes that took the same step, one
+   * writes.
+   */
+  async saveResults(
+    id: string,
+    read: { readonly updatedAt: number },
+    results: readonly ApprovalItemResult[],
+    now: number
+  ): Promise<boolean> {
+    const moved = await this.db.updateCount(
+      APPROVAL_REQUESTS_TABLE,
+      // Always a later time than the one read, so MySQL counts the row.
+      { result: results, updated_at: Math.max(now, read.updatedAt + 1) },
+      {
+        and: [
+          byId(id),
+          { column: "state", op: "=", value: "running" },
+          { column: "updatedAt", op: "=", value: read.updatedAt },
+        ],
+      }
+    );
+    return moved === 1;
+  }
+}
