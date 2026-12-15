@@ -78,6 +78,14 @@ export interface PendingDesignChange {
   readonly by?: string;
   /** When it was last changed, as an ISO time. */
   readonly at: string;
+  /**
+   * For a shared style: the values a screen size's removal took out of
+   * `before`, per state and size, kept so an undo of the removal puts them
+   * back live as it puts them back in the style as edited.
+   */
+  readonly removed?: Readonly<
+    Record<string, Readonly<Record<string, unknown>>>
+  >;
 }
 
 /** Who last settled a design value (published or discarded it), and when. */
@@ -420,6 +428,13 @@ function pendingChangeOf(
     ...(entry.had ? { before: entry.before } : {}),
     ...(typeof entry.by === "string" ? { by: entry.by } : {}),
     at: entry.at,
+    ...(isPlainRecord(entry.removed) && entry.had
+      ? {
+          removed: entry.removed as Readonly<
+            Record<string, Readonly<Record<string, unknown>>>
+          >,
+        }
+      : {}),
   };
 }
 

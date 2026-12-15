@@ -261,5 +261,40 @@ describe("a screen size removed in Settings while a style's change waits", () =>
     });
     const pending = readDesignChanges(data.designChanges).pending["style:card"];
     expect(pending?.before).toEqual(card("#111", false));
+
+    // The removal undone: the size comes back and the style as edited gets
+    // its values back; so does the live copy, so visitors get them again.
+    const undone = await written({
+      data: { breakpoints: breakpoints(true), classes: [card("#222", true)] },
+      originalData: {
+        ...original,
+        classes: [card("#222", false)],
+        breakpoints: breakpoints(false),
+        designChanges: data.designChanges,
+      },
+      user: author,
+      context: { ...SITE_SETTINGS_WRITE_CONTEXT },
+    });
+    expect(
+      readDesignChanges(undone.designChanges).pending["style:card"]?.before
+    ).toEqual(card("#111", true));
+
+    // A size of that id added afresh, its values not put back in the style
+    // as edited, brings none back into the live copy either.
+    const fresh = await written({
+      data: { breakpoints: breakpoints(true) },
+      originalData: {
+        ...original,
+        classes: [card("#222", false)],
+        breakpoints: breakpoints(false),
+        designChanges: data.designChanges,
+      },
+      user: author,
+      context: { ...SITE_SETTINGS_WRITE_CONTEXT },
+    });
+    const kept = fresh.designChanges ?? data.designChanges;
+    expect(readDesignChanges(kept).pending["style:card"]?.before).toEqual(
+      card("#111", false)
+    );
   });
 });

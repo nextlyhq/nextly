@@ -35,7 +35,7 @@ import {
   type OpenWork,
 } from "./breakpoint-removal/lock-acceptance";
 import { restoreClasses } from "./breakpoint-removal/restore";
-import { stripClass } from "./breakpoint-removal/strip";
+import { splitClass, stripClass } from "./breakpoint-removal/strip";
 import { documentVersionOf } from "./document-version";
 import {
   SHARED_STYLE_IN_USE_CODE,
@@ -55,6 +55,9 @@ import {
 import {
   DESIGN_CHANGES_FIELD,
   designChangesIssues,
+  designValues,
+  type DesignSections,
+  type PendingDesignChange,
   designSectionsAfter,
   designSectionsOf,
   draftedChanges,
@@ -970,46 +973,131 @@ function designWriteWaits(hook: DesignWriteHook): boolean {
   );
 }
 
-/**
- * The screen sizes a write takes out of the site: held before, absent from
- * the set it writes. None where it writes no set.
- */
-function removedBreakpointIds(
+/** A stored set's screen size ids, both axes; none where it holds none. */
+function breakpointIdsOf(raw: unknown): Set<string> {
+  const set = checkStoredBreakpoints(readStoredJson(raw)).value;
+  return new Set(
+    [...(set?.viewport ?? []), ...(set?.container ?? [])].map(
+      breakpoint => breakpoint.id
+    )
+  );
+}
+
+/** The screen sizes a write takes out of the site, and those it adds. */
+function breakpointMoves(
   before: unknown,
   data: Readonly<Record<string, unknown>>
-): ReadonlySet<string> {
-  if (!Object.hasOwn(data, "breakpoints")) return new Set();
-  const idsOf = (raw: unknown) => {
-    const set = checkStoredBreakpoints(readStoredJson(raw)).value;
-    return new Set(
-      [...(set?.viewport ?? []), ...(set?.container ?? [])].map(
-        breakpoint => breakpoint.id
-      )
-    );
+): { removed: ReadonlySet<string>; added: ReadonlySet<string> } {
+  if (!Object.hasOwn(data, "breakpoints")) {
+    return { removed: new Set(), added: new Set() };
+  }
+  const was = breakpointIdsOf(before);
+  const now = breakpointIdsOf(data.breakpoints);
+  return {
+    removed: new Set([...was].filter(id => !now.has(id))),
+    added: new Set([...now].filter(id => !was.has(id))),
   };
-  const after = idsOf(data.breakpoints);
-  return new Set([...idsOf(before)].filter(id => !after.has(id)));
+}
+
+/** Two removals' takings as one: the later one's values over the earlier's. */
+function mergedRemoved(
+  held: PendingDesignChange["removed"],
+  taken: Readonly<Record<string, Readonly<Record<string, unknown>>>>
+): Record<string, Record<string, unknown>> {
+  const merged: Record<string, Record<string, unknown>> = {};
+  for (const source of [held ?? {}, taken]) {
+    for (const [state, values] of Object.entries(source)) {
+      merged[state] = { ...(merged[state] ?? {}), ...values };
+    }
+  }
+  return merged;
 }
 
 /**
- * The waiting changes with the removed screen sizes' values taken out of the
- * live copy of each shared style that waits, as the write takes them out of
- * the style as edited: a removed size's values must not stay live, to come
- * back if a size of that id is added again.
+ * The waiting changes as a write that moves the site's screen sizes leaves
+ * them, for each shared style that waits:
+ *
+ * - a size the write removes has its values taken out of the style's live
+ *   copy too (`before`), as the write takes them out of the style as edited,
+ *   and kept beside it (`removed`), so they cannot come back live just
+ *   because a size of that id is added again;
+ * - a size the write adds back while putting the style's own values back
+ *   under it (a removal's undo) gets the kept values back in the live copy
+ *   too. A size added afresh, its values not put back, brings none back.
  */
 function withLiveBreakpoints(
   changes: StoredDesignChanges,
-  removed: ReadonlySet<string>
+  moves: { removed: ReadonlySet<string>; added: ReadonlySet<string> },
+  edited: DesignSections
 ): StoredDesignChanges {
-  if (removed.size === 0) return changes;
+  if (moves.removed.size === 0 && moves.added.size === 0) return changes;
+  const now = designValues(edited);
   const pending = Object.fromEntries(
-    Object.entries(changes.pending).map(([key, change]) =>
-      key.startsWith("style:") && change.had
-        ? [key, { ...change, before: stripClass(change.before, removed) }]
-        : [key, change]
-    )
+    Object.entries(changes.pending).map(([key, change]) => {
+      if (!key.startsWith("style:") || !change.had) return [key, change];
+      let next: PendingDesignChange = change;
+      if (moves.removed.size > 0) {
+        const split = splitClass(next.before, moves.removed);
+        if (split.removed !== undefined) {
+          next = {
+            ...next,
+            before: split.entry,
+            removed: mergedRemoved(next.removed, split.removed),
+          };
+        }
+      }
+      const restoring = [...moves.added].filter(id =>
+        heldUnder(next.removed, id)
+      );
+      if (restoring.length > 0) {
+        const backIn = new Set(
+          restoring.filter(
+            id => splitClass(now.get(key), new Set([id])).removed !== undefined
+          )
+        );
+        if (backIn.size > 0) next = restoredLive(key.slice(6), next, backIn);
+      }
+      return [key, next];
+    })
   );
   return { ...changes, pending };
+}
+
+/** Whether the kept takings hold values under screen size `id`. */
+function heldUnder(
+  removed: PendingDesignChange["removed"],
+  id: string
+): boolean {
+  return Object.values(removed ?? {}).some(values => Object.hasOwn(values, id));
+}
+
+/** A waiting style's live copy with the kept values under `ids` put back. */
+function restoredLive(
+  id: string,
+  change: PendingDesignChange,
+  ids: ReadonlySet<string>
+): PendingDesignChange {
+  const kept = change.removed ?? {};
+  const back: Record<string, Record<string, unknown>> = {};
+  const rest: Record<string, Record<string, unknown>> = {};
+  for (const [state, values] of Object.entries(kept)) {
+    for (const [size, value] of Object.entries(values)) {
+      const into = ids.has(size) ? back : rest;
+      into[state] = { ...(into[state] ?? {}), [size]: value };
+    }
+  }
+  const [before] = restoreClasses(
+    [change.before],
+    [],
+    { classes: { [id]: back }, overridden: [] },
+    ids
+  ).value;
+  const { removed: _kept, ...without } = change;
+  return {
+    ...without,
+    before,
+    ...(Object.keys(rest).length === 0 ? {} : { removed: rest }),
+  };
 }
 
 /**
@@ -1044,7 +1132,8 @@ function recordDesignChanges(
         })
       : withLiveBreakpoints(
           withoutSettledChanges(stored, after),
-          removedBreakpointIds(hook.originalData?.breakpoints, data)
+          breakpointMoves(hook.originalData?.breakpoints, data),
+          after
         );
     if (sameStoredValue(next, stored)) return undefined;
     return { ...data, [DESIGN_CHANGES_FIELD]: next };
