@@ -84,7 +84,7 @@ test("lists a removed field's blocks, opens the picker for one and disconnects a
     // The control: while the field is there, nothing on the page is missing.
     expect(await listedOn(api, id)).toBe(0);
 
-    await applyFields(api, slug, [LAYOUT]);
+    await applyFields(api, slug, [LAYOUT], [HEADLINE.name]);
     // A read starts the check of every page at most once a minute.
     await expect
       .poll(() => listedOn(api, id), {
