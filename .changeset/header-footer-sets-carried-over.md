@@ -38,7 +38,7 @@ Existing header & footer sets are carried over to each page's own header and foo
 
 It needs no migration and no command. If the carry-over stops part way, the sets and the site's default set stay, every page draws as before, and the start logs a warning; the next start or jobs run finishes it. A part a set names with a component that was never published couldn't be drawn; the page names that component and shows the site's default for the part until it is published. A backup or archive made before the upgrade is carried over the same way. A file exported from a set now imports its header and footer as components, and no set.
 
-From its first pass the set routes (`/layouts/:id/make-default`, `/layouts/:id/remove`, and the routes behind the builder's set view) answer "not found". Once it has finished, the sets are no longer offered:
+From its first pass the set routes (`/layouts/:id/make-default`, `/layouts/:id/remove`, and the routes behind the builder's set view) answer "not found", and every other write to a set is refused, so no set changes while pages are carried over. Once it has finished, the sets are no longer offered:
 
 - The `layouts` collection's entries are removed. Its admin screens, its REST entries routes and a Direct API call made for a person or an API key answer "not found", and every write to it is refused; `/transfer/layouts/:id/export` finds no set.
 - A page's `layout` field and `noHeaderFooter` switch are no longer written, and a person's or API key's read leaves them out. A write that still sends them keeps its meaning for each part neither it nor the page chose itself: the switch gives None, and a set that still exists gives the part it draws. This holds from the carry-over's first pass.

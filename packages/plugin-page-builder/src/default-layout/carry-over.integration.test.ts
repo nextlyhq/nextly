@@ -625,6 +625,15 @@ describe.each(getConfiguredTestDialects())(
       expect(sets.items.length).toBe(4);
       // Still offered: the carry-over did not finish.
       expect(await collectionStatus(t, reader)).toBe(200);
+      // But no set is changed while it runs: the pass has read them.
+      await expect(
+        t.nextly.update({
+          collection: LAYOUTS_SLUG,
+          id: before.sets.promo,
+          data: { title: "Promo, renamed", _overwrite: true },
+          overrideAccess: true,
+        })
+      ).rejects.toSatisfy(error => NextlyError.isNotFound(error));
       // A page put on a set while the carry-over runs keeps the parts the
       // set draws, so the walk it may have passed loses nothing.
       const late = idOf(

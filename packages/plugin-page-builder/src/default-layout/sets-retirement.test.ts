@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { LAYOUT_REMOVAL_CONTEXT_KEY } from "../layout-removal/layout-removal-guard";
+
 import { SETS_CARRY_OVER_CONTEXT_KEY } from "./carry-over";
 import {
   refusesSetsOperation,
@@ -7,8 +9,12 @@ import {
   withoutRetiredPageFields,
 } from "./sets-retirement";
 
-const CARRIED = { carried: true };
-const NOT_YET = { carried: false };
+const CARRIED = { carried: true, started: true };
+const RUNNING = { carried: false, started: true };
+const NOT_YET = { carried: false, started: false };
+
+/** The retired fields as a normalised write clears them. */
+const CLEARED = { layout: null, noHeaderFooter: false };
 
 describe("refusesSetsOperation", () => {
   it("refuses a person's read and every write once the sets are carried over", () => {
@@ -78,21 +84,61 @@ describe("refusesSetsOperation", () => {
   });
 });
 
+describe("refusesSetsOperation while the carry-over runs", () => {
+  it("refuses every write to a set once the carry-over has started, but not a read", () => {
+    expect(
+      refusesSetsOperation(RUNNING, {
+        operation: "update",
+        hasUser: true,
+        context: undefined,
+      })
+    ).toBe(true);
+    expect(
+      refusesSetsOperation(RUNNING, {
+        operation: "read",
+        hasUser: true,
+        context: undefined,
+      })
+    ).toBe(false);
+  });
+
+  it("admits a set's fenced removal", () => {
+    expect(
+      refusesSetsOperation(RUNNING, {
+        operation: "delete",
+        hasUser: false,
+        context: { [LAYOUT_REMOVAL_CONTEXT_KEY]: "token" },
+      })
+    ).toBe(false);
+  });
+});
+
 describe("withoutRetiredPageFields", () => {
-  it("drops the page's set", () => {
+  it("clears the page's set", () => {
     expect(
       withoutRetiredPageFields({ title: "Home", layout: "set-promo" })
-    ).toStrictEqual({ title: "Home" });
+    ).toStrictEqual({
+      ...CLEARED,
+      title: "Home",
+    });
   });
 
   it("turns the switch into None for each part the write does not choose", () => {
     expect(
       withoutRetiredPageFields({ noHeaderFooter: true, header: "h-own" })
-    ).toStrictEqual({ header: "h-own", noFooter: true });
+    ).toStrictEqual({
+      ...CLEARED,
+      header: "h-own",
+      noFooter: true,
+    });
     // None left off, as a create's defaults send it, chooses nothing.
     expect(
       withoutRetiredPageFields({ noHeaderFooter: true, noHeader: false })
-    ).toStrictEqual({ noHeader: true, noFooter: true });
+    ).toStrictEqual({
+      ...CLEARED,
+      noHeader: true,
+      noFooter: true,
+    });
   });
 
   it("keeps a part the page already chose itself over the switch a write sends", () => {
@@ -101,7 +147,10 @@ describe("withoutRetiredPageFields", () => {
         { noHeaderFooter: true },
         { header: "h-own", noHeader: false, footer: null, noFooter: false }
       )
-    ).toStrictEqual({ noFooter: true });
+    ).toStrictEqual({
+      ...CLEARED,
+      noFooter: true,
+    });
   });
 
   it("stores the parts a named set draws, for each part the write and the page leave", () => {
@@ -114,6 +163,7 @@ describe("withoutRetiredPageFields", () => {
     expect(
       withoutRetiredPageFields({ layout: "set-promo" }, {}, promo)
     ).toStrictEqual({
+      ...CLEARED,
       header: "h-promo",
       noHeader: false,
       footer: null,
@@ -126,7 +176,11 @@ describe("withoutRetiredPageFields", () => {
         { noFooter: true },
         promo
       )
-    ).toStrictEqual({ header: "h-promo", noHeader: false });
+    ).toStrictEqual({
+      ...CLEARED,
+      header: "h-promo",
+      noHeader: false,
+    });
   });
 
   it("keeps a part the copy written to names over a switch sent with None left off", () => {
@@ -135,13 +189,17 @@ describe("withoutRetiredPageFields", () => {
         { noHeaderFooter: true, noHeader: false },
         { header: "h-own", noHeader: false }
       )
-    ).toStrictEqual({ noHeader: false, noFooter: true });
+    ).toStrictEqual({
+      ...CLEARED,
+      noHeader: false,
+      noFooter: true,
+    });
   });
 
-  it("drops a switch that is off without choosing anything", () => {
+  it("clears a switch that is off without choosing anything", () => {
     expect(
       withoutRetiredPageFields({ noHeaderFooter: false, layout: null })
-    ).toStrictEqual({});
+    ).toStrictEqual(CLEARED);
   });
 
   it("leaves a write that sends neither field alone", () => {

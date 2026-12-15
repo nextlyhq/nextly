@@ -126,7 +126,8 @@ published, and a draft stays a draft. The same rule is what the editor applies w
 one row of a page that still uses a set.
 
 From the first pass on, the set routes (`/layouts/:id/make-default`, `/layouts/:id/remove` and
-the routes behind the builder's set view) answer "not found", so no set is chosen or changed
+the routes behind the builder's set view) answer "not found", and every write to a set through
+the admin, REST or the Direct API is refused the same way, so no set is chosen or changed
 while pages are being carried over. Once every page is carried over, the sets are retired:
 
 - the `layouts` collection's entries are removed;

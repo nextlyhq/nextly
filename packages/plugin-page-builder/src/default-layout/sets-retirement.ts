@@ -22,7 +22,7 @@
  *   no set rather than failing, and so does a plugin read made as a person
  *   that says it is the plugin's own (`SETS_READ_CONTEXT`). The carry-over's
  *   own reads and writes pass.
- * - **A page's write.** `layout` is dropped, and the switch turns into None for
+ * - **A page's write.** `layout` is cleared, and the switch turns into None for
  *   each part the write does not choose itself, by the rule the carry-over
  *   used (a version restored from before the carry-over, or an old client,
  *   keeps meaning what it meant).
@@ -41,6 +41,7 @@
 import { layoutRelationId } from "@nextlyhq/blocks-engine";
 import { NextlyError, type BeforeOperationHandler } from "@nextlyhq/plugin-sdk";
 
+import { LAYOUT_REMOVAL_CONTEXT_KEY } from "../layout-removal/layout-removal-guard";
 import { workingCopyOf } from "../layout-removal/page-reference-guard";
 
 import {
@@ -110,26 +111,31 @@ function setsGone(collection: string): NextlyError {
 }
 
 /**
- * Whether a refusal applies to a `layouts` operation: the sets are carried
- * over, the call is not the carry-over's own, and it writes or reads for
- * someone.
+ * Whether a refusal applies to a `layouts` operation. The carry-over's own
+ * calls, and a set's fenced removal, always pass. From the carry-over's first
+ * pass every other write is refused: the pass has read the sets, and an edit
+ * made after that read would be carried over as it was, then removed. Once
+ * the sets are carried over, a read made for someone is refused too.
  */
 export function refusesSetsOperation(
-  retirement: SetsRetirementState,
+  state: { readonly carried: boolean; readonly started: boolean },
   call: {
     readonly operation: string;
     readonly hasUser: boolean;
     readonly context: Record<string, unknown> | undefined;
   }
 ): boolean {
-  if (!retirement.carried || isCarryOver(call.context)) return false;
-  if (call.operation !== "read") return true;
+  if (isCarryOver(call.context)) return false;
+  if (call.context?.[LAYOUT_REMOVAL_CONTEXT_KEY] !== undefined) return false;
+  if (call.operation !== "read") return state.carried || state.started;
+  if (!state.carried) return false;
   return call.hasUser && call.context?.[SETS_READ_CONTEXT_KEY] !== true;
 }
 
 /**
- * A page write's data with the retired fields taken out: the switch becomes
- * None for each part the write does not choose. `undefined` when the write
+ * A page write's data with the retired fields cleared (no set, the switch
+ * off): the switch becomes None, and a named set the parts it draws, for each
+ * part the write and the copy written to leave. `undefined` when the write
  * sends neither field.
  */
 export function withoutRetiredPageFields(
@@ -140,8 +146,13 @@ export function withoutRetiredPageFields(
   if (!RETIRED_PAGE_FIELDS.some(field => Object.hasOwn(data, field))) {
     return undefined;
   }
-  const next: Record<string, unknown> = { ...data };
-  for (const field of RETIRED_PAGE_FIELDS) delete next[field];
+  // Cleared rather than left out: the copy written to may still hold a set
+  // or the switch, which a partial update would otherwise keep.
+  const next: Record<string, unknown> = {
+    ...data,
+    layout: null,
+    noHeaderFooter: false,
+  };
   for (const part of ["header", "footer"] as const) {
     if (choosesPart(part, data, stored)) continue;
     const none = PAGE_PART_NONE_FIELDS[part];
@@ -206,13 +217,22 @@ export function registerSetsRetirement(args: {
   readonly partsForSet: (setId: string) => Promise<CarriedParts>;
 }): void {
   const { ctx, layouts, pages, retirement } = args;
-  ctx.hooks.onBeforeOperation(layouts, call => {
+  ctx.hooks.onBeforeOperation(layouts, async call => {
+    // The record is read only for a write the carry-over may refuse.
+    const started =
+      call.operation !== "read" &&
+      !retirement.carried &&
+      !isCarryOver(call.context) &&
+      (await args.started());
     if (
-      refusesSetsOperation(retirement, {
-        operation: call.operation,
-        hasUser: call.user !== undefined,
-        context: call.context,
-      })
+      refusesSetsOperation(
+        { carried: retirement.carried, started },
+        {
+          operation: call.operation,
+          hasUser: call.user !== undefined,
+          context: call.context,
+        }
+      )
     ) {
       throw setsGone(layouts);
     }
