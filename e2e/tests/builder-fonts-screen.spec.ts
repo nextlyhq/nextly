@@ -20,6 +20,7 @@ import { gotoAdmin } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
 import {
   designPanel,
+  fontJobs,
   fontRow,
   manageFonts,
   settingsFonts,
@@ -171,27 +172,35 @@ test("opens Settings on Fonts from Type and from a font picker, with the canvas 
 test("fits Settings at the editor's narrowest window, with no row scrolling sideways", async ({
   page,
 }) => {
-  test.setTimeout(120_000);
-  await page.setViewportSize({ width: 1280, height: 720 });
-  await openEditorWith(page, NODES, HEADING);
-  const fonts = await manageFonts(page);
-  const sideways = await fonts.evaluate(element => {
-    const scrolled = [element, ...element.querySelectorAll("*")].find(
-      each =>
-        each.scrollWidth > each.clientWidth + 1 &&
-        getComputedStyle(each).overflowX !== "visible" &&
-        getComputedStyle(each).textOverflow !== "ellipsis" &&
-        // Text only a screen reader reads sits in a 1px box that is never
-        // drawn, so nobody can scroll it; anything drawn is still checked.
-        !(each.clientWidth <= 1 && each.clientHeight <= 1)
-    );
-    return scrolled === undefined ? null : scrolled.className;
-  });
-  expect(sideways, "nothing on the screen scrolls sideways").toBeNull();
-  await expect(fonts.getByRole("table")).toBeVisible();
-  await expect(
-    fonts.getByRole("heading", { name: "Fonts", level: 2 })
-  ).toBeInViewport();
+  test.setTimeout(180_000);
+  const before = await storedFonts(page);
+  try {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await openEditorWith(page, NODES, HEADING);
+    const fonts = await manageFonts(page);
+    // A font with a long name, so the table has a row whose text could push it
+    // sideways.
+    await addFont(page, fonts, `A font with a long family name ${STAMP}`);
+    const sideways = await fonts.evaluate(element => {
+      const scrolled = [element, ...element.querySelectorAll("*")].find(
+        each =>
+          each.scrollWidth > each.clientWidth + 1 &&
+          getComputedStyle(each).overflowX !== "visible" &&
+          getComputedStyle(each).textOverflow !== "ellipsis" &&
+          // Text only a screen reader reads sits in a 1px box that is never
+          // drawn, so nobody can scroll it; anything drawn is still checked.
+          !(each.clientWidth <= 1 && each.clientHeight <= 1)
+      );
+      return scrolled === undefined ? null : scrolled.className;
+    });
+    expect(sideways, "nothing on the screen scrolls sideways").toBeNull();
+    await expect(fonts.getByRole("table")).toBeVisible();
+    await expect(
+      fonts.getByRole("heading", { name: "Fonts", level: 2 })
+    ).toBeInViewport();
+  } finally {
+    await restoreFonts(page, before);
+  }
 });
 
 test("a font added on the admin's Fonts page is in the builder's picker, and one added in the builder is on the page", async ({
@@ -222,7 +231,8 @@ test("a font added on the admin's Fonts page is in the builder's picker, and one
     const adminScreen = settingsFonts(page);
     for (const theme of ["light", "dark"] as const) {
       await gotoAdmin(page, FONTS_PAGE, theme);
-      await expect(adminScreen.getByRole("table")).toBeVisible();
+      // The jobs are always shown; the table only once the site has a font.
+      await expect(fontJobs(adminScreen)).toBeVisible();
       await expectNoAxeViolations(page, { include: "[data-fonts-screen]" });
     }
     await gotoAdmin(page, FONTS_PAGE);
