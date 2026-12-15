@@ -337,6 +337,12 @@ function VersionPicker({
           data-value={value}
           disabled={disabled}
           className={triggerClass}
+          // The arrows open it, as they open the shorter list's select.
+          onKeyDown={event => {
+            if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+            event.preventDefault();
+            setOpen(true);
+          }}
         >
           <span className="min-w-0 truncate">{chosen?.label ?? "Choose…"}</span>
           <ChevronDown

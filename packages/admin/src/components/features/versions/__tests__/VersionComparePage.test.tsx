@@ -1025,4 +1025,26 @@ describe("VersionComparePage — its two version choices", () => {
       expect(screen.queryByRole("listbox")).toBeNull();
     }
   });
+
+  it("opens past ten versions with the arrows too, as the shorter list does", async () => {
+    useVersionsMock.mockReturnValue(listing(twelve()));
+    render(
+      <VersionComparePage
+        scope={collection("e1")}
+        documentHref="/admin/collections/posts/e1"
+        readOnlyHref="/admin/collections/posts"
+        from={11}
+        to={12}
+      />
+    );
+
+    for (const key of ["{ArrowDown}", "{ArrowUp}"]) {
+      picker("with").focus();
+      await userEvent.keyboard(key);
+      expect(await screen.findByRole("listbox")).toBeInTheDocument();
+      expect(picker("with")).toHaveAttribute("aria-expanded", "true");
+      await userEvent.keyboard("{Escape}");
+      expect(screen.queryByRole("listbox")).toBeNull();
+    }
+  });
 });
