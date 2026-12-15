@@ -302,8 +302,44 @@ describe("what the editor's route answers", () => {
       fonts: null,
       classes: [],
       breakpoints: null,
+      designChanges: { pending: {}, settled: {} },
     });
     expect(reads).toEqual([{ slug: SITE_STYLE_SLUG, overrideAccess: true }]);
+  });
+
+  it("answers the design changes waiting beside the sections the builder draws", async () => {
+    const waiting = {
+      "token:brand": {
+        had: true,
+        before: { name: "color.brand" },
+        by: "u1",
+        at: "2026-12-15T05:00:00.000Z",
+      },
+    };
+    const answer = await readSiteStyleForEditor(
+      context([`update-${PAGES_SLUG}`]),
+      {
+        findSingle: async () => ({
+          tokens: {
+            tokens: [
+              {
+                name: "color.brand",
+                kind: "color",
+                values: { light: "#1D4ED8" },
+              },
+            ],
+          },
+          designChanges: JSON.stringify({ pending: waiting, settled: {} }),
+        }),
+      },
+      {}
+    );
+    expect(answer.tokens).toEqual({
+      tokens: [
+        { name: "color.brand", kind: "color", values: { light: "#1D4ED8" } },
+      ],
+    });
+    expect(answer.designChanges).toEqual({ pending: waiting, settled: {} });
   });
 
   it("answers the Single's version as the same read gave it", async () => {
@@ -337,6 +373,7 @@ describe("what the editor's route answers", () => {
     expect(Object.keys(answer).sort()).toEqual([
       "breakpoints",
       "classes",
+      "designChanges",
       "fonts",
       "tokens",
     ]);

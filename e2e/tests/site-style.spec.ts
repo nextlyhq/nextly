@@ -26,6 +26,7 @@
  */
 import { expect, type APIResponse } from "@playwright/test";
 
+import { publishDesignChanges } from "./support/design-changes";
 import { LOCK } from "./support/locks";
 import { fileAccount, test } from "./support/test";
 
@@ -223,6 +224,9 @@ test.beforeAll(async ({ playwright }, testInfo) => {
       }),
       "storing the site style"
     );
+    // A write of the site's design waits for Publish, as a Design edit
+    // does: published, it is what every page draws.
+    await publishDesignChanges(api);
 
     const created = await api.post(ENTRIES, {
       data: {
