@@ -43,11 +43,11 @@ import {
 
 /** The tab's one line about what it is. */
 const PAGE_CODE_INTRO =
-  "Code added to this page only. Site-wide code lives in Site settings.";
+  "Code added to this page only. Site-wide code is in Settings › Code.";
 
 /** The CSS box's one line about what it is. */
 const PAGE_CSS_INTRO =
-  "CSS for this page only. Site-wide CSS lives in Site settings.";
+  "CSS for this page only. Site-wide CSS is in Settings › Code.";
 
 /** What a kept edit says, for the code and the CSS alike. */
 const KEPT = "Kept with the page. Save or Publish to store it.";

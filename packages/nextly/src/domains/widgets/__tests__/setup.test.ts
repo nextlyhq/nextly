@@ -67,6 +67,12 @@ const { superAdmin } = vi.hoisted(() => ({
 }));
 vi.mock("../../../services/lib/permissions", () => ({
   isSuperAdminOrRefuse: (userId: string) => superAdmin(userId),
+  // Read when the module loads, not called: the setup reader reaches the
+  // Direct API, whose AI namespace loads the plugin service options, and those
+  // keep this resolver as their default. No setup step reads roles through
+  // it, so a call here is a path these cases do not expect.
+  listRoleSlugsForUserOrRefuse: () =>
+    Promise.reject(new Error("the setup reader reads no role slugs")),
 }));
 // The storage images go to: the project's folder unless a case says.
 const { storage } = vi.hoisted(() => ({

@@ -46,6 +46,7 @@ import {
 import { withRenewalLock } from "../keychain/renewal-lock";
 import { settingsFolder } from "../local-settings";
 import { addressToOpen, openInBrowser, signInOrigin } from "../open-address";
+import { siteAddressOf } from "../saved-sites";
 import type { Logger } from "../utils/logger";
 
 import { listenForRedirect } from "./login-loopback";
@@ -532,5 +533,7 @@ export async function loginAction(
   command: Command
 ): Promise<void> {
   const context = createContext(command.optsWithGlobals<GlobalOptions>());
-  await runLogin(site, options, realDeps(context.cwd, context.logger));
+  // A site the project saves may be named by its saved name.
+  const address = await siteAddressOf(site, context.cwd);
+  await runLogin(address, options, realDeps(context.cwd, context.logger));
 }

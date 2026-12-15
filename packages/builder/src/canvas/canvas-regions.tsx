@@ -35,6 +35,7 @@ import type {
 import {
   createStandaloneContext,
   PageRenderer,
+  registeredBlocks,
   type PageRendererProps,
   type PartSheet,
 } from "@nextlyhq/blocks-react";
@@ -68,6 +69,7 @@ import {
   REGION_WAITING_ATTRIBUTE,
   useReservedHeight,
 } from "./canvas-region-reserve";
+import { useDrawnDocument } from "./drawn-document";
 import {
   boxInFrameViewport,
   canvasContentRect,
@@ -206,6 +208,11 @@ export function CanvasRegionFrame({
       ref={frame}
       className={CANVAS_REGION_CLASS}
       {...{ [CHROME_ATTRIBUTE]: "", [REGION_ATTRIBUTE]: region.area }}
+      // Its own words decide its direction, and the page's direction is
+      // read past it: `dir="auto"` around the content skips an element that
+      // states one, so a site header in English never sets an Urdu page
+      // left to right.
+      dir="auto"
       {...(selected ? { [REGION_SELECTED_ATTRIBUTE]: "" } : {})}
       role="button"
       aria-pressed={selected}
@@ -271,6 +278,9 @@ export function EditedRegionFrame({
     <div
       className={CANVAS_REGION_CLASS}
       {...{ [REGION_ATTRIBUTE]: area, [REGION_EDITED_ATTRIBUTE]: "" }}
+      // As a region not being edited: its own words decide its direction,
+      // never the page's.
+      dir="auto"
     >
       <RegionContent
         document={document}
@@ -328,12 +338,15 @@ const RegionContent = memo(function RegionContent({
   // One context for as long as the region is drawn, where the canvas hands
   // none: what its async blocks drew is kept per context.
   const ownContext = useMemo(() => createStandaloneContext(), []);
+  // Kept on screen while a block's new output is on its way, as the page is,
+  // rather than giving way to the waiting mark for a few frames.
+  const drawn = useDrawnDocument(document, shared.blocks ?? registeredBlocks());
   return (
     <PageRenderer
       {...shared}
       context={shared.context ?? ownContext}
       {...sheet}
-      document={document}
+      document={drawn}
       {...(definitions === undefined || definitions.size === 0
         ? {}
         : { definitions })}
@@ -599,6 +612,8 @@ export function EmptyRegionBand({
     <div
       className="nx-canvas-region-empty"
       {...{ [CHROME_ATTRIBUTE]: "", [EMPTY_REGION_ATTRIBUTE]: area }}
+      // The editor's words, which never decide the page's direction.
+      dir="auto"
       role="group"
       aria-label={area === "header" ? "Site header" : "Site footer"}
       // A press here is the band's, never a selection on the canvas.

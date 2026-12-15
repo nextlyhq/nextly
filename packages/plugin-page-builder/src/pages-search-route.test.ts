@@ -223,6 +223,7 @@ function record(
     labels?: { singular: string; plural: string };
     status?: boolean;
     useAsTitle?: string;
+    mainField?: string;
   } = {}
 ): Record<string, unknown> {
   return {
@@ -234,9 +235,18 @@ function record(
       { name: "content", type: "blocks" },
     ],
     ...(options.status === undefined ? {} : { status: options.status }),
-    ...(options.useAsTitle === undefined
+    ...(options.useAsTitle === undefined && options.mainField === undefined
       ? {}
-      : { admin: { useAsTitle: options.useAsTitle } }),
+      : {
+          admin: {
+            ...(options.useAsTitle === undefined
+              ? {}
+              : { useAsTitle: options.useAsTitle }),
+            ...(options.mainField === undefined
+              ? {}
+              : { mainField: options.mainField }),
+          },
+        }),
   };
 }
 
@@ -455,6 +465,26 @@ describe("which collections are searched", () => {
 
     expect(readCollections(find)).toEqual(["landing"]);
     expect(answer.items.map(item => item.field)).toEqual(["body"]);
+  });
+
+  it("names the field the collection names as its main field, of two that hold pages", async () => {
+    const { reads, find } = readsOver(
+      [
+        record("articles", {
+          fields: [
+            { name: "title", type: "text" },
+            { name: "body", type: "blocks" },
+            { name: "membersOnly", type: "blocks" },
+          ],
+          mainField: "membersOnly",
+        }),
+      ],
+      async () => rows([{ id: "a1", title: "Launch", membersOnly: null }])
+    );
+
+    const answer = await readPagesSearch(request(), reads);
+
+    expect(answer.items.map(item => item.field)).toEqual(["membersOnly"]);
   });
 
   it("answers an empty list, reading nothing, where no collection has the field", async () => {

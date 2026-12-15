@@ -12,10 +12,16 @@
  */
 import type { OperationDefinition } from "../definition";
 
+import { DISCOVER_OPERATIONS } from "./discover";
+import { JOBS_OPERATIONS } from "./jobs";
+import { PLUGINS_OPERATIONS } from "./plugins";
 import { SITES_OPERATIONS } from "./sites";
 import { TELEMETRY_OPERATIONS } from "./telemetry";
 
 export const CORE_OPERATIONS: readonly OperationDefinition[] = [
+  ...DISCOVER_OPERATIONS,
+  ...JOBS_OPERATIONS,
   ...SITES_OPERATIONS,
   ...TELEMETRY_OPERATIONS,
+  ...PLUGINS_OPERATIONS,
 ];

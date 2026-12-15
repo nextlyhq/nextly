@@ -4,9 +4,9 @@
  * shows no entry as a page, and the card says so rather than "every entry
  * uses it", with "Set the address" to an author who may manage template
  * routing. Setting the address in the template's form and publishing it,
- * answering the question a template's publish asks, brings the card's one
- * line back, with a link to the entry's page, and the entry is served at the
- * address.
+ * answering the question a template's publish asks, leaves the card its
+ * "Shown with" line and a link to the entry's page, and the entry is served
+ * at the address.
  *
  * The collection is made through the two calls the Schema Builder makes, and
  * its template through the REST API the editor writes with, so this runs on
@@ -151,8 +151,8 @@ test("says a collection with no address shows no entry as a page, until its addr
       })
       .toEqual([address, "published"]);
 
-    // Back on the entry, the card's one line, with a link to the entry's
-    // page at the address; the entry is served there.
+    // Back on the entry, the card's "Shown with" line, with a link to the
+    // entry's page at the address; the entry is served there.
     await gotoAdmin(page, `/collections/${slug}/${entry}`);
     const after = await designCard(page);
     await expect(

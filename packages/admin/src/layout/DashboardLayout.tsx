@@ -10,12 +10,13 @@ import {
 import type React from "react";
 import { useState, useEffect, useLayoutEffect } from "react";
 
-import { HeldBanner } from "@admin/components/features/environments/HeldBanner";
+import { EnvironmentMark } from "@admin/components/features/environments/EnvironmentMark";
 import { Menu } from "@admin/components/icons";
 import { ErrorBoundary } from "@admin/components/shared/error-boundary";
 import { ThemeAwareLogo } from "@admin/components/shared/ThemeAwareLogo";
 import { useBranding } from "@admin/context/providers/BrandingProvider";
 import { useRouter } from "@admin/hooks/useRouter";
+import { useT } from "@admin/lib/i18n/I18nProvider";
 
 import {
   ChromeSuppressionProvider,
@@ -263,11 +264,13 @@ function DashboardChrome({
             {/* First in the tab order, ahead of the menu, rail and header, on
               every page this layout draws, the editor included. */}
             <SkipToContent />
-            {/* The held banner, across the whole window above the rail and the
-              top bar, on every page this layout draws, the editor included.
-              Asked only once the session is confirmed: it is the signed-in
-              person's. */}
-            <HeldBanner asked={sessionConfirmed} />
+            {/* The environment's strip, at the very top of the window on
+              local and staging and on any held site, and the held banner
+              under it, page-wide above the rail and the top bar, on every
+              page this layout draws, the editor included. One mount for both,
+              which read one answer; asked only once the session is confirmed,
+              as the answer is the signed-in person's. */}
+            <EnvironmentMark place="strip" asked={sessionConfirmed} />
             {/* The phone header: the logo and the menu button, drawn only while
               a surface has taken the top bar away (a document view such as
               the builder). Otherwise the menu button is in the top bar, so a
@@ -339,20 +342,12 @@ function DashboardChrome({
                 {/* Named container so content responds to the panel width
                   (viewport minus sidebar), not the viewport. */}
                 <MainRegion>
+                  {/* Cleared by moving to another screen, so the screen
+                      moved to is drawn rather than the last one's error,
+                      or by Try again; never by this layout drawing again. */}
                   <ErrorBoundary
-                    fallback={
-                      <div className="flex h-full items-center justify-center bg-background p-6 text-center">
-                        <div className="max-w-md rounded-lg bg-card p-6 shadow-xl  border border-border">
-                          <h2 className="text-xl font-bold text-foreground mb-2">
-                            Something went wrong
-                          </h2>
-                          <p className="text-sm text-muted-foreground">
-                            Failed to load the dashboard content. Please try
-                            refreshing the page.
-                          </p>
-                        </div>
-                      </div>
-                    }
+                    resetKeys={[pathname]}
+                    fallback={({ reset }) => <ScreenFailed reset={reset} />}
                   >
                     {children}
                   </ErrorBoundary>
@@ -363,6 +358,35 @@ function DashboardChrome({
         </RailFootPluginItemsProvider>
       </SidebarProvider>
     </MediaProvider>
+  );
+}
+
+/** What the content column shows when its screen fails, with Try again. */
+function ScreenFailed({ reset }: { reset: () => void }): React.JSX.Element {
+  const t = useT();
+  return (
+    <div className="flex h-full items-center justify-center bg-background p-6 text-center">
+      <div
+        role="alert"
+        className="max-w-md rounded-lg bg-card p-6 shadow-xl  border border-border"
+      >
+        <h2 className="text-xl font-bold text-foreground mb-2">
+          Something went wrong
+        </h2>
+        <p className="text-sm text-muted-foreground">
+          Failed to load the dashboard content.
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="mt-4"
+          onClick={reset}
+        >
+          {t("nextly.errors.section.retry")}
+        </Button>
+      </div>
+    </div>
   );
 }
 

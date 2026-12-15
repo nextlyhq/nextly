@@ -678,8 +678,10 @@ export interface AdminBrandingColors {
 }
 
 /**
- * The site's own name for its environment, shown beside it, and the changes
- * its config makes to the environments' safety defaults.
+ * The site's own name for its environment, shown beside the environment's
+ * name in the admin's environment mark and in System health, and the changes
+ * its config makes to the environments' safety defaults. The mark's colour
+ * always comes from the environment itself.
  *
  * @example
  * // One config for every deployment: each sets its own label.
@@ -697,7 +699,11 @@ export interface AdminEnvironmentConfig {
    * characters. Optional: a site may change its defaults without naming it.
    */
   label?: string;
-  /** How loudly the badge reads. Defaults to `"neutral"`. */
+  /**
+   * No longer read: the environment mark takes its colour from the
+   * environment, so a config can't make production look calm or staging look
+   * live. Still accepted, so a config that sets it starts as before.
+   */
   tone?: AdminEnvironmentTone;
   /**
    * Safety defaults this site sends normally instead, by environment: `local`
@@ -709,7 +715,7 @@ export interface AdminEnvironmentConfig {
   defaults?: SafetyDefaultOverrides;
 }
 
-/** The tones an environment badge may take. */
+/** The tones the config accepts for `tone`, which is no longer read. */
 export type AdminEnvironmentTone = "neutral" | "warning" | "critical";
 
 /** Every tone a badge may take, which the startup check holds a config to. */

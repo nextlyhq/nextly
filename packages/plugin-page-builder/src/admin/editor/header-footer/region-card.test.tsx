@@ -28,6 +28,12 @@ vi.mock("./use-a-component", () => ({
   ),
 }));
 
+// Outside a page's form: the page's own choice is the page-layout tests'.
+vi.mock("../../page-layout", async importOriginal => ({
+  ...(await importOriginal<typeof import("../../page-layout")>()),
+  useMayOfferAnotherPart: () => false,
+}));
+
 import { RegionCard, regionRefusal, SelectedRegionCard } from "./region-card";
 
 afterEach(cleanup);
@@ -130,6 +136,50 @@ describe("the selected header's card", () => {
     expect(screen.getByRole("region").textContent).toContain(
       "Draft changes not live: header component"
     );
+  });
+});
+
+describe("a header the page or the site chose on its own", () => {
+  it("says the page chose it, by its own name", () => {
+    const shown = card({
+      facts: { ...header, setId: "promo", setTitle: "Promo", from: "page" },
+    });
+    expect(shown.textContent).toContain(
+      "Promo, chosen for this page. It shows on 11 pages"
+    );
+  });
+
+  it("says it is the site's default header", () => {
+    const shown = card({
+      facts: {
+        ...header,
+        setTitle: "Main header",
+        from: "site",
+        isDefault: true,
+      },
+    });
+    expect(shown.textContent).toContain("The site's default header.");
+  });
+
+  it("puts the page's own choice beside Edit, in place of the Page settings line", () => {
+    const shown = card({
+      another: <button type="button">Use another header on this page</button>,
+    });
+    const actions = shown.querySelector(".nx-pb-region-card__actions");
+    expect(actions?.textContent).toContain("Edit header");
+    expect(actions?.textContent).toContain("Use another header on this page");
+    expect(shown.textContent).not.toContain("change it in Page settings");
+  });
+
+  it("offers no starter replacement where the part comes from no set", () => {
+    render(
+      <SelectedRegionCard
+        facts={{ ...header, starter: true, from: "site", setId: "h" }}
+        onEdit={vi.fn()}
+        onOpenSettings={vi.fn()}
+      />
+    );
+    expect(screen.queryByTestId("use-a-component")).toBeNull();
   });
 });
 

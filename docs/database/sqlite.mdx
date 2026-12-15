@@ -103,7 +103,6 @@ In-memory databases are extremely fast but disappear when the process exits. Eac
 | `foreignKeys` | `boolean` | `true` | Enable `PRAGMA foreign_keys = ON`. SQLite ships with this off by default; the adapter turns it on. |
 | `memory` | `boolean` | `false` | Open an in-memory database. Overrides `url`. |
 | `readonly` | `boolean` | `false` | Open in read-only mode. Disables WAL because changing journal mode requires write access. |
-| `queryTimeoutMs` | `number` (ms) | `15000` | Default for the adapter's internal timeout helpers. |
 
 ```typescript
 const adapter = createSqliteAdapter({

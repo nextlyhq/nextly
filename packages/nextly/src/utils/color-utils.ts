@@ -102,13 +102,73 @@ const AA_NORMAL_TEXT = 4.5;
  * 4.00.
  */
 export function getForegroundForBackground(hex: string): string {
+  return foregroundFor(hex).css;
+}
+
+/** The candidate {@link getForegroundForBackground} emits, with its hex. */
+function foregroundFor(hex: string): { hex: string; css: string } {
   const white = ratioAgainst(hex, WHITE.hex);
   const preferred =
     white >= ratioAgainst(hex, SLATE_900.hex) ? WHITE : SLATE_900;
 
-  if (ratioAgainst(hex, preferred.hex) >= AA_NORMAL_TEXT) return preferred.css;
+  if (ratioAgainst(hex, preferred.hex) >= AA_NORMAL_TEXT) return preferred;
 
-  return white >= ratioAgainst(hex, BLACK.hex) ? WHITE.css : BLACK.css;
+  return white >= ratioAgainst(hex, BLACK.hex) ? WHITE : BLACK;
+}
+
+/** How far a hover moves a fill: 15% of the way to black or white. */
+const HOVER_STEP = 0.15;
+
+/**
+ * The least change a hover must make to the fill to be seen, as the contrast
+ * between the fill at rest and hovered.
+ */
+const VISIBLE_STEP = 1.1;
+
+/**
+ * The contrast a label must keep for its fill to move TOWARD it on hover:
+ * WCAG's enhanced 7:1, so that move is taken only where contrast is
+ * plentiful, never where the label is near 4.5:1.
+ */
+const ROOMY_CONTRAST = 7;
+
+/** `hex` mixed `share` of the way to `toward`, per channel, as `color-mix(in srgb)` mixes. */
+function mixHex(hex: string, toward: string, share: number): string {
+  const channel = (from: string, at: number): number =>
+    parseInt(from.slice(at, at + 2), 16);
+  return `#${[1, 3, 5]
+    .map(at =>
+      Math.round(channel(hex, at) * (1 - share) + channel(toward, at) * share)
+        .toString(16)
+        .padStart(2, "0")
+    )
+    .join("")}`;
+}
+
+/**
+ * The fill a primary button takes on hover, for a brand fill of `hex` under
+ * the label {@link getForegroundForBackground} gives it.
+ *
+ * The fill moves 15% AWAY from its label: darker under a white label, lighter
+ * under a dark one, as Bootstrap's buttons shade or tint by the colour of
+ * their text. Moving away from the label can only raise the contrast, so the
+ * label never reads worse hovered than at rest, which already clears 4.5:1.
+ * Fading the fill instead (an opacity) shows the surface through it, and on a
+ * dark page that pulls a light fill toward its dark label.
+ *
+ * A fill at the end of the range it would move into, black under a white
+ * label or white under a dark one, has nowhere to go, and the step would not
+ * be seen. There the fill moves 15% TOWARD its label instead, which only a
+ * fill with 7:1 to spare is given.
+ */
+export function getHoverForBackground(hex: string): string {
+  const label = foregroundFor(hex);
+  const away = mixHex(hex, label === WHITE ? BLACK.hex : WHITE.hex, HOVER_STEP);
+  if (ratioAgainst(hex, away) >= VISIBLE_STEP) return hexToCssColor(away);
+  const toward = mixHex(hex, label.hex, HOVER_STEP);
+  return ratioAgainst(toward, label.hex) >= ROOMY_CONTRAST
+    ? hexToCssColor(toward)
+    : hexToCssColor(away);
 }
 
 /**
@@ -155,6 +215,9 @@ export function getBrandingCss(
     const fg = getForegroundForBackground(colors.primary);
     rules.push(`--nx-primary: ${hsl};`);
     rules.push(`--nx-primary-foreground: ${fg};`);
+    // Written as a value, not mixed in the theme: which way the fill moves
+    // depends on the label chosen for it here.
+    rules.push(`--nx-primary-hover: ${getHoverForBackground(colors.primary)};`);
     rules.push(`--nx-ring: ${hsl};`);
     rules.push(`--nx-focus-ring: ${hsl};`);
     rules.push(`--nx-sidebar-ring: ${hsl};`);

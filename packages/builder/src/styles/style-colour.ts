@@ -242,6 +242,18 @@ export function variablesFor(
 }
 
 /**
+ * Every variable the canvas declares, of every kind, in the mode it shows:
+ * what a value that reads one is named by where no field's list offers it,
+ * such as a Button's padding, which reads the button's own variables.
+ */
+export function siteVariables(
+  tokens: SiteTokenSet | undefined,
+  mode: TokenMode = "light"
+): readonly SiteVariable[] {
+  return offeredTokens(tokens, mode);
+}
+
+/**
  * The variables a picker lists, without the colours the site hides (its
  * unused built-in colours, while it hides them), keeping the one the field
  * holds, so a field never stops naming its own value.

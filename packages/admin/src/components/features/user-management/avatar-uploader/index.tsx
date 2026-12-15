@@ -78,7 +78,7 @@ export function AvatarUploader({
         className={cn(
           "absolute -bottom-1 -right-1 inline-flex h-7 w-7 items-center justify-center rounded-md",
           "bg-primary text-primary-foreground shadow-sm  border border-border border-background",
-          "hover:bg-primary/90 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2",
+          "hover:bg-primary-hover focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2",
           "disabled:opacity-50 disabled:cursor-not-allowed"
         )}
       >

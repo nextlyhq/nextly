@@ -53,6 +53,7 @@ import { registerPluginsCommand } from "./commands/plugins.command";
 import { registerPruneCommand } from "./commands/prune.command";
 import { registerRepairColumnsCommand } from "./commands/repair-columns.command";
 import { registerSetupTokenCommand } from "./commands/setup-token.command";
+import { registerTrashCommand } from "./commands/trash.command";
 import { registerUpgradeCommand } from "./commands/upgrade.command";
 import { createUsersCommand } from "./commands/users-create.command";
 import { registerWebhooksPruneCommand } from "./commands/webhooks-prune.command";
@@ -61,7 +62,8 @@ import { registerWorkflowStrandedCommands } from "./commands/workflow-stranded.c
 import { createContext, type CommandContext } from "./context";
 import { CLI_MODES, setModeLineWriter } from "./environment";
 import { addExitCodesHelp } from "./exit-codes";
-import { declareFirstLine, ownLine, printFirstLine } from "./first-line";
+import { declareFirstLine, ownLine } from "./first-line";
+import { printFirstLine } from "./first-line-print";
 import { beginLocalOwnerRun } from "./local-owner/setup-only";
 import { addOperationCommands } from "./render/build";
 import { outputModeOf } from "./render/output-mode";
@@ -297,6 +299,7 @@ function registerCommands(program: Command): void {
   registerRepairColumnsCommand(program, createContext); // report columns whose type or nullability differs from their field
   registerWebhooksPruneCommand(program); // manual webhook-queue retention pass
   registerEventsCommand(program); // report and abandon plugins' durable event deliveries
+  registerTrashCommand(program); // list, restore and empty deleted entries (experimental)
   // Lists and moves documents in a workflow stage that no longer exists.
   registerWorkflowStrandedCommands(program);
   registerSetupTokenCommand(program, createContext); // replace or generate the production setup token

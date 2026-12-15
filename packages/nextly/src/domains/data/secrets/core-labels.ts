@@ -20,9 +20,9 @@
  * Text that something outside core wrote verbatim (a plugin's error, a webhook
  * receiver's reply, a mail provider's message, a job's input) may quote a
  * credential back, so every table that keeps such text is `runtime`: it stays
- * with the site. The activity and security logs are `runtime` too, and are
- * the only runtime tables a backup carries, because a restore adds their
- * rows back.
+ * with the site. The activity and security logs, each entry's history and
+ * the trash are `runtime` too, and are the only runtime tables a backup
+ * carries (`keptInBackups`), because a restore adds their rows back.
  *
  * Names are the tables' and columns' names in the database (`token_hash`,
  * not `tokenHash`), because those are what a portable archive carries.
@@ -398,6 +398,11 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
   nextly_cli_credentials: CREDENTIALS(
     "each row is a command-line or agent sign-in"
   ),
+  // Its secrets are hashes, but a row is a sign-in in progress: labelled as the
+  // sign-ins it becomes, so it never leaves the site with an export or copy.
+  nextly_cli_sign_in_requests: CREDENTIALS(
+    "each row is a command-line sign-in waiting to be approved, for ten minutes"
+  ),
   nextly_cache_tag_expiries: RUNTIME("cache invalidation marks"),
   nextly_spent_challenges: RUNTIME("sign-in challenges already used"),
   nextly_schema_owners: RUNTIME(
@@ -732,6 +737,11 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
     why: "which parts each history event touched",
   },
   nextly_preview_links: RUNTIME("live preview links and who opened them"),
+  nextly_trash: {
+    rest: "runtime",
+    keptInBackups: true,
+    why: "deleted entries waiting to be restored or removed for good, each kept whole in one JSON column, hidden values included, that no column label can filter: an export, copy or pull never carries one; the site's own encrypted backup, which already holds password hashes and secrets, does, so a restore does not lose entries that could still be brought back (a restore only adds, and each record is still removed 30 days after its own trash date)",
+  },
   nextly_languages: {
     why: "the site's languages",
     columns: each("settings", [

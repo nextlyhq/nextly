@@ -52,6 +52,7 @@ import {
   EMPTY_TEXT_SELECTOR,
 } from "./empty-slot";
 import { PAGE_PLACEHOLDER_ATTRIBUTE } from "./page-placeholder";
+import { JUST_ADDED_ATTRIBUTE, JUST_ADDED_MS } from "./reveal-node";
 
 const ROOT = `.${CANVAS_ROOT_CLASS}`;
 
@@ -358,8 +359,43 @@ ${ROOT}[data-nx-dragging] [data-nx-node] { cursor: grabbing; }
 ${ROOT}[data-nx-dragging="refused"],
 ${ROOT}[data-nx-dragging="refused"] [data-nx-node] { cursor: no-drop; }
 
+/* A passage being edited is drawn by the shared rich-text editor, which puts
+   a word format on an element whose tag may say another: words bold and
+   italic are one <strong>, words underlined a <span>. Each carries a class
+   naming its format (the editor's inline theme), drawn here as the page
+   draws its <em>, <u> and <s>, so the words look the same while edited as
+   published. A site's own rule for <em>, <u> or <s> reaches only the page,
+   which has those tags. The item holding a nested list draws no marker, as
+   the page draws it. */
+${ROOT} .nx-rich-text-italic { font-style: italic; }
+${ROOT} .nx-rich-text-underline { text-decoration-line: underline; }
+${ROOT} .nx-rich-text-strikethrough { text-decoration-line: line-through; }
+${ROOT} .nx-rich-text-underline.nx-rich-text-strikethrough { text-decoration-line: underline line-through; }
+${ROOT} .nx-rich-text-nested-item { list-style-type: none; }
+
 /* What is being held, dimmed where it sits. */
 ${ROOT} [data-nx-drag-source] { opacity: 0.4; }
+
+/* A block just added from Add, outlined for a moment where the canvas
+   scrolled it into view. Inside its own edge, so a box around it that clips
+   what overflows cannot cut the ring off, and outweighing the page's own
+   outline. The ring holds, then fades; for a reader who asked for less
+   motion it holds still until it is taken off (\`reveal-node.ts\`). In
+   the editor's selection colour, which the frame hands the marked block.
+   Scrolled to with room around it, the admin's 4rem at any zoom, so the
+   block toolbar above it and the canvas's edge below leave it in sight. */
+${ROOT} [${JUST_ADDED_ATTRIBUTE}]${OUTWEIGHS_PAGE} {
+  outline: 2px solid var(--nx-builder-select, Highlight);
+  outline-offset: -2px;
+  scroll-margin-block: calc(4rem / var(--nx-canvas-zoom, 1));
+}
+${ROOT} [${JUST_ADDED_ATTRIBUTE}="fade"]${OUTWEIGHS_PAGE} {
+  animation: nx-just-added ${String(JUST_ADDED_MS / 2)}ms ease-out
+    ${String(JUST_ADDED_MS / 2)}ms forwards;
+}
+@keyframes nx-just-added {
+  to { outline-color: transparent; }
+}
 
 /* Text being edited keeps the platform's long-press callout. */
 ${ROOT} [contenteditable] { -webkit-touch-callout: default; }

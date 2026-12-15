@@ -328,6 +328,20 @@ exports[`each cause a documented code covers, as a command ends with it > PLUGIN
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-resolution-error  (PLUGIN_RESOLUTION_ERROR)"
 `;
 
+exports[`each cause a documented code covers, as a command ends with it > PLUGIN_OUTBOUND_TIMEOUT_INVALID 1`] = `
+"✗ Plugin "reports" declares capabilities.net.timeoutSeconds 600.
+  Why:  It must be a whole number of seconds from 1 to 300.
+  Next: Set \`capabilities.net.timeoutSeconds\` to a whole number from 1 to 300, or remove it for the 30-second default.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-resolution-error  (PLUGIN_RESOLUTION_ERROR)"
+`;
+
+exports[`each cause a documented code covers, as a command ends with it > PLUGIN_OUTBOUND_TIMEOUT_WITHOUT_HOSTS 1`] = `
+"✗ Plugin "reports" declares capabilities.net.timeoutSeconds without capabilities.net.outbound.
+  Why:  The time limit is how long \`ctx.fetch\` may wait on the hosts in \`capabilities.net.outbound\`, so without hosts it limits nothing.
+  Next: Declare the hosts the plugin calls under \`capabilities.net.outbound\`, or remove \`capabilities.net.timeoutSeconds\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-resolution-error  (PLUGIN_RESOLUTION_ERROR)"
+`;
+
 exports[`each cause a documented code covers, as a command ends with it > PLUGIN_PERMISSION_CRUD_RESERVED 1`] = `
 "✗ The custom permission "delete-posts", declared by "reports", repeats one Nextly creates.
   Why:  Nextly creates "delete" on "posts" itself, for the collection or single with that slug.
@@ -538,6 +552,34 @@ exports[`each code, as a command ends with it > APPROVALS_NOT_AVAILABLE 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/approvals-not-available  (APPROVALS_NOT_AVAILABLE)"
 `;
 
+exports[`each code, as a command ends with it > BACKGROUND_RUN_CANCELLED 1`] = `
+"✗ Background run 0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10 was cancelled before it ended. What it had done is kept.
+  Why:  Someone cancelled the run while this command was waiting for it; a cancelled run stops at the end of its current step and never goes on.
+  Next: Run \`nextly jobs get 0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10\` to see how far it got, and start the operation again if it is still wanted.
+  Docs: https://nextlyhq.com/docs/cli/errors/background-run-cancelled  (BACKGROUND_RUN_CANCELLED)"
+`;
+
+exports[`each code, as a command ends with it > BACKGROUND_RUN_FAILED 1`] = `
+"✗ Background run 0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10 failed: The storage bucket refused the upload.
+  Why:  A step of the run failed. What its earlier steps did is kept, and the run is kept at the step that failed.
+  Next: Fix what the failure names, then run \`nextly jobs resume 0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10\` to go on from where it stopped.
+  Docs: https://nextlyhq.com/docs/cli/errors/background-run-failed  (BACKGROUND_RUN_FAILED)"
+`;
+
+exports[`each code, as a command ends with it > BACKGROUND_RUN_NOT_FOUND 1`] = `
+"✗ \`nextly jobs get\` found no background run 0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10 that you may follow. Nothing was read or changed.
+  Why:  A person follows a run started by an operation whose permission they hold, or any run with manage-background-jobs; a run with no such ID reads the same.
+  Next: Run \`nextly jobs list\` for the runs you may follow, and check the ID.
+  Docs: https://nextlyhq.com/docs/cli/errors/background-run-not-found  (BACKGROUND_RUN_NOT_FOUND)"
+`;
+
+exports[`each code, as a command ends with it > BACKGROUND_RUN_STOPPED 1`] = `
+"✗ Background run 0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10 was paused, so this command stopped waiting. The run keeps what it did.
+  Why:  The run was paused, which keeps it where it is until it is resumed.
+  Next: Run \`nextly jobs resume 0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10\` to go on from where it stopped.
+  Docs: https://nextlyhq.com/docs/cli/errors/background-run-stopped  (BACKGROUND_RUN_STOPPED)"
+`;
+
 exports[`each code, as a command ends with it > BASELINE_LOCK_RELEASED 1`] = `
 "✗ The migrate lock was released without adopting the database.
   Why:  Nothing was written.
@@ -641,6 +683,13 @@ exports[`each code, as a command ends with it > BUILDER_SLUG_COLLISION 1`] = `
   Why:  slug 'posts' is defined in both nextly.config.ts and ui-schema.json
   Next: Remove each slug listed from one of the two files, or rename it in one of them, then run the command again.
   Docs: https://nextlyhq.com/docs/cli/errors/builder-slug-collision  (BUILDER_SLUG_COLLISION)"
+`;
+
+exports[`each code, as a command ends with it > CALLER_NOT_ON_DOOR 1`] = `
+"✗ An agent doesn't run operations through the command line on this machine, so nothing was changed.
+  Why:  Each door has its own callers: the command line on this machine comes only through its own door, and a site's doors take sign-ins, agent passes, AI apps and API keys. A run asked about otherwise is refused rather than judged by another door's rules.
+  Next: Run it through the door it belongs to. If you see this from a Nextly command, report it: no command should ask this way.
+  Docs: https://nextlyhq.com/docs/cli/errors/caller-not-on-door  (CALLER_NOT_ON_DOOR)"
 `;
 
 exports[`each code, as a command ends with it > CHECKSUM_MISMATCH 1`] = `
@@ -898,7 +947,7 @@ exports[`each code, as a command ends with it > DATABASE_UNREACHABLE 1`] = `
 
 exports[`each code, as a command ends with it > DATABASE_URL_MISSING 1`] = `
 "✗ \`DATABASE_URL\` is not set, so there is no database to use.
-  Why:  The command reads the database from \`DATABASE_URL\`, in the environment or the project's \`.env\` file.
+  Why:  The command reads the database from \`DATABASE_URL\` (on PostgreSQL, \`POSTGRES_URL\` where that is unset), in the environment or the project's \`.env\` file.
   Next: Set \`DATABASE_URL\` in \`.env\`, for example \`DATABASE_URL=postgres://user:password@localhost:5432/app\`.
   Docs: https://nextlyhq.com/docs/cli/errors/database-url-missing  (DATABASE_URL_MISSING)"
 `;
@@ -1555,6 +1604,13 @@ exports[`each code, as a command ends with it > NO_TRANSACTION_NEEDS_BLANK 1`] =
   Docs: https://nextlyhq.com/docs/cli/errors/no-transaction-needs-blank  (NO_TRANSACTION_NEEDS_BLANK)"
 `;
 
+exports[`each code, as a command ends with it > NOT_A_LOCAL_DATABASE 1`] = `
+"✗ The command line runs without asking only against a database on this machine; this target isn't one, so nothing was changed.
+  Why:  Only a database on this machine runs every operation without asking; a staging or live site is reached through its command door, where its own rules apply.
+  Next: Run it with \`--site <name>\` to reach the site through its command door.
+  Docs: https://nextlyhq.com/docs/cli/errors/not-a-local-database  (NOT_A_LOCAL_DATABASE)"
+`;
+
 exports[`each code, as a command ends with it > OLD_BUILDER_FILE_SNAPSHOT_ADDED 1`] = `
 "✗ \`1761732000000_create_posts.sql\` has a snapshot beside it (\`meta/1761732000000_create_posts.snapshot.json\`) since it was recognised as a file an earlier Schema Builder wrote, so \`nextly migrate\` ran nothing.
   Why:  A ledger row marks the file as an old Schema Builder file, which every command ignores, and it no longer carries the whole signature that recognised it, so it would be read as a migration.
@@ -1570,9 +1626,9 @@ exports[`each code, as a command ends with it > OLD_BUILDER_FILE_VARIANT_ADDED 1
 `;
 
 exports[`each code, as a command ends with it > OPERATION_DOOR_NOT_AVAILABLE 1`] = `
-"✗ \`nextly media orphans\` can't run through a saved site's command door from this version of Nextly's command line yet. Nothing was read or changed.
-  Why:  Reaching a saved site through its command door needs the site door, which this version does not have.
-  Next: Where \`nextly media orphans\` also runs on this machine, run it there without --site; otherwise wait for a version of Nextly that reaches saved sites.
+"✗ \`nextly media orphans\` can't run in a deploy pipeline from this version of Nextly's command line yet. Nothing was read or changed.
+  Why:  Running as the deployment in a deploy pipeline needs the deployment's own identity, which this version does not have.
+  Next: Where \`nextly media orphans\` also runs on this machine, run it against a database there; otherwise wait for a version of Nextly that runs it in a deploy pipeline.
   Docs: https://nextlyhq.com/docs/cli/errors/operation-door-not-available  (OPERATION_DOOR_NOT_AVAILABLE)"
 `;
 
@@ -1583,10 +1639,17 @@ exports[`each code, as a command ends with it > OPERATION_DOOR_REFUSED 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/operation-door-refused  (OPERATION_DOOR_REFUSED)"
 `;
 
+exports[`each code, as a command ends with it > OPERATION_KEPT_FOR_PERSON 1`] = `
+"✗ Only a person signed in with their own sign-in can run \`nextly media orphans\`, never an agent or an API key, whatever the person behind it may do. Nothing was changed.
+  Why:  Some acts are kept for a person: approving or requesting changes in a workflow, publishing without review, making preview links, accepting a translation suggestion and marks in a document's history.
+  Next: Ask the person to do it themselves, in the admin or from their own terminal with no agent running.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-kept-for-person  (OPERATION_KEPT_FOR_PERSON)"
+`;
+
 exports[`each code, as a command ends with it > OPERATION_LIVE_DATABASE_REFUSED 1`] = `
 "✗ \`nextly media orphans\` would work on db.example.com:5432/shop · PostgreSQL, which is not on this machine. Nothing was read or changed.
   Why:  On this machine a command acts as its local owner, on a database on this machine; a live site is reached only through its command door, as the person signed in there, or from its deploy pipeline.
-  Next: Point DATABASE_URL at a database on this machine, then run \`nextly media orphans\` again. Reaching the live site with \`--site <name>\` needs its command door, which this version of Nextly does not have yet.
+  Next: Point DATABASE_URL at a database on this machine, then run \`nextly media orphans\` again; or run it on the live site through its command door: save it with \`nextly sites add <name> <url>\`, then add \`--site <name>\`.
   Docs: https://nextlyhq.com/docs/cli/errors/operation-live-database-refused  (OPERATION_LIVE_DATABASE_REFUSED)"
 `;
 
@@ -1675,6 +1738,34 @@ exports[`each code, as a command ends with it > PLUGIN_ACTION_ROW_NOT_FOUND 1`] 
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-action-row-not-found  (PLUGIN_ACTION_ROW_NOT_FOUND)"
 `;
 
+exports[`each code, as a command ends with it > PLUGIN_ADD_FAILED 1`] = `
+"✗ Adding @acme/seo failed at its types step.
+  Why:  It ended with exit code 1, after the error printed above. Put back as they were: nextly.config.ts, package.json, pnpm-lock.yaml. node_modules was installed again from the restored lockfile.
+  Next: Fix what the reason names, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-add-failed  (PLUGIN_ADD_FAILED)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_ADD_JSON_NEEDS_PLAN 1`] = `
+"✗ \`nextly plugins add --json\` gives the plan and changes nothing, so it needs \`--plan\`.
+  Why:  With \`--json\` the command writes one document, and adding the plugin starts a package manager whose output would mix with it. Nothing was changed.
+  Next: Run \`nextly plugins add seo --plan --json\` to read the plan, then \`nextly plugins add seo\` without \`--json\` to add it.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-add-json-needs-plan  (PLUGIN_ADD_JSON_NEEDS_PLAN)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_ADD_NEEDS_APPROVAL 1`] = `
+"✗ The plan to add @nextlyhq/plugin-seo was not applied: nobody approved it.
+  Why:  There is no terminal to ask at. Adding a plugin installs code and changes the project, so it needs \`--yes\` to go on without a question. Nothing was changed.
+  Next: Read the plan, then run \`nextly plugins add seo --yes\` to apply it.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-add-needs-approval  (PLUGIN_ADD_NEEDS_APPROVAL)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_ADD_ON_SITE 1`] = `
+"✗ A plugin can't be added on the site "production".
+  Why:  Plugins are added in code: the package, the configuration and the build change together, and a site gets them when it is deployed. Nothing was changed.
+  Next: Run \`nextly plugins add\` without \`--site\` on your machine, commit the change, and deploy it.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-add-on-site  (PLUGIN_ADD_ON_SITE)"
+`;
+
 exports[`each code, as a command ends with it > PLUGIN_ADMIN_WIDGET_NOT_JSON 1`] = `
 "✗ Plugin "reviews" contributes an admin widget "stats" that is not JSON (keys: query).
   Why:  It is serialized into /api/admin-meta/workspace, so it may hold only strings, numbers, booleans, null, arrays and plain objects — no functions, class instances, Dates, Maps or bigints. A bigint in query.where throws while the whole workspace payload is serialized, which fails that request for every admin rather than just this card.
@@ -1694,6 +1785,13 @@ exports[`each code, as a command ends with it > PLUGIN_APPLIED_MIGRATION_REMOVED
   Why:  A plugin's applied migrations are never removed or renamed: the database holds what they did, and the migrations after them were written for that. Nothing was applied.
   Next: Restore "20261020_120000_add_redirects" under its name. To take it out, roll it back first with \`nextly migrate:down --plugin @acme/seo\` while it is still listed.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-applied-migration-removed  (PLUGIN_APPLIED_MIGRATION_REMOVED)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_ARCHIVED 1`] = `
+"✗ @nextly-labs/charts is archived, so it can't be added.
+  Why:  Nextly's own charts now do what it did. Nothing was installed or changed.
+  Next: Run \`nextly plugins search\` for a plugin that does what you need. A site that has it already keeps running; remove it before you upgrade Nextly past the versions it works with.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-archived  (PLUGIN_ARCHIVED)"
 `;
 
 exports[`each code, as a command ends with it > PLUGIN_CLIENT_CONFIG_NOT_JSON 1`] = `
@@ -1722,6 +1820,13 @@ exports[`each code, as a command ends with it > PLUGIN_CONFIG_NOT_EDITABLE 1`] =
   Why:  nextly.config.ts sets \`plugins\` to something other than a list written in place. The file was left as it was.
   Next: Add \`import { seoPlugin } from "@acme/seo";\` and \`plugins: [seoPlugin({ siteUrl: "https://example.com" })]\` to it, then run \`nextly plugins install @acme/seo\`.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-config-not-editable  (PLUGIN_CONFIG_NOT_EDITABLE)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_DECLARATION_DISAGREES 1`] = `
+"✗ The declaration of @acme/seo does not match the plugin's own definition.
+  Why:  The declaration says the plugin works with Nextly ">=0.0.2", and its definition says ">=0.1.0". The plan was made from the declaration, so the plugin was not added. Every project file was put back.
+  Next: Tell the plugin's author: its own test suite can run \`checkPluginPackageDeclaration\` from \`@nextlyhq/plugin-sdk\` to find the same differences. If it is your own plugin, make the two agree, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-declaration-disagrees  (PLUGIN_DECLARATION_DISAGREES)"
 `;
 
 exports[`each code, as a command ends with it > PLUGIN_DECLARATION_FORMAT_NEWER 1`] = `
@@ -1796,6 +1901,13 @@ exports[`each code, as a command ends with it > PLUGIN_DOCUMENT_VIEW_INVALID 1`]
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-document-view-invalid  (PLUGIN_DOCUMENT_VIEW_INVALID)"
 `;
 
+exports[`each code, as a command ends with it > PLUGIN_DOES_NOT_FIT 1`] = `
+"✗ @acme/seo 2.0.0 doesn't fit this site.
+  Why:  It needs Nextly >=0.1.0, and this site has 0.0.2-alpha.88. Nothing was installed or changed.
+  Next: Version 1.4.0 fits this site. Run \`nextly plugins add @acme/seo@1.4.0\` to add it.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-does-not-fit  (PLUGIN_DOES_NOT_FIT)"
+`;
+
 exports[`each code, as a command ends with it > PLUGIN_DOWN_KEEPS_TABLES 1`] = `
 "✗ @acme/seo's DOWN migrations do not drop seo_redirects, which it owns.
   Why:  A full uninstall drops every table the plugin owns, and its DOWN statements are read for that before any of them runs. Nothing was changed.
@@ -1843,6 +1955,13 @@ exports[`each code, as a command ends with it > PLUGIN_HAS_DEPENDENTS 1`] = `
   Why:  Removing it would leave the plugin that depends on it reading tables that are no longer there. Nothing was changed.
   Next: Uninstall it first, or remove it from the config.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-has-dependents  (PLUGIN_HAS_DEPENDENTS)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_HAS_INSTALL_SCRIPT 1`] = `
+"✗ @acme/seo 1.0.0 declares an install script (\`postinstall\`).
+  Why:  Nextly never runs a plugin's own install scripts: what a plugin needs is declared in its package.json and applied by \`nextly plugins add\`, with a plan first and a way back. Nothing was installed or changed.
+  Next: Ask the plugin's author to remove the script and declare what it sets up instead; if it is your own plugin, remove it, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-has-install-script  (PLUGIN_HAS_INSTALL_SCRIPT)"
 `;
 
 exports[`each code, as a command ends with it > PLUGIN_HOOK_CHANGED_SCHEMA 1`] = `
@@ -1978,6 +2097,13 @@ exports[`each code, as a command ends with it > PLUGIN_NEEDS_MIGRATED_DATABASE 1
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-needs-migrated-database  (PLUGIN_NEEDS_MIGRATED_DATABASE)"
 `;
 
+exports[`each code, as a command ends with it > PLUGIN_NOT_A_NEXTLY_PLUGIN 1`] = `
+"✗ @acme/seo 1.2.0 is not a Nextly plugin.
+  Why:  A Nextly plugin says so in its package.json, with the \`nextly-plugin\` keyword or \`nextly\` among its peer dependencies, and this package has neither. Nothing was installed or changed.
+  Next: Check the package name. If it is your own plugin, add the \`nextly-plugin\` keyword to its package.json, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-not-a-nextly-plugin  (PLUGIN_NOT_A_NEXTLY_PLUGIN)"
+`;
+
 exports[`each code, as a command ends with it > PLUGIN_NOT_FOUND 1`] = `
 "✗ Plugin "@acme/sitemap" not found.
   Why:  No plugin the configuration lists has that name or admin slug.
@@ -1990,6 +2116,13 @@ exports[`each code, as a command ends with it > PLUGIN_NOT_INSTALLED 1`] = `
   Why:  In production a configured plugin starts only once \`nextly plugins install\` has run its \`onInstall\` and recorded it.
   Next: Run "nextly plugins install @acme/seo".
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-not-installed  (PLUGIN_NOT_INSTALLED)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_NOT_ON_REGISTRY 1`] = `
+"✗ The package registry has no package named "@acme/seo".
+  Why:  The plugin is read from the registry before anything is installed, so it can be checked first. Nothing was installed or changed.
+  Next: Check the package name; a Nextly plugin is named by its short name, such as \`seo\`, or its full package name.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-not-on-registry  (PLUGIN_NOT_ON_REGISTRY)"
 `;
 
 exports[`each code, as a command ends with it > PLUGIN_OPTION_INVALID 1`] = `
@@ -2018,6 +2151,13 @@ exports[`each code, as a command ends with it > PLUGIN_REGISTRATION_UNKNOWN 1`] 
   Why:  It has no \`nextly.plugin\` declaration, and its entry exports no plugin definition as it is; a function that makes one is not called to find out. A package that declares nothing is registered by the one plugin its entry exports.
   Next: Add it to \`plugins\` in nextly.config.ts as the package's README shows, then run \`nextly plugins install\` with the plugin's name.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-registration-unknown  (PLUGIN_REGISTRATION_UNKNOWN)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_REGISTRY_UNREACHABLE 1`] = `
+"✗ "@acme/seo" could not be read from the package registry.
+  Why:  The registry at https://registry.npmjs.org/ could not be reached: fetch failed. A plugin is checked before it is installed, and nothing was installed or changed.
+  Next: Run the command again once the registry can be reached. To add a package you have installed yourself, run \`nextly plugins add @acme/seo --skip-install\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-registry-unreachable  (PLUGIN_REGISTRY_UNREACHABLE)"
 `;
 
 exports[`each code, as a command ends with it > PLUGIN_RESOLUTION_ERROR 1`] = `
@@ -2209,6 +2349,13 @@ exports[`each code, as a command ends with it > POSTGRES_SCHEMA_UNSUPPORTED 1`] 
   Docs: https://nextlyhq.com/docs/cli/errors/postgres-schema-unsupported  (POSTGRES_SCHEMA_UNSUPPORTED)"
 `;
 
+exports[`each code, as a command ends with it > PRODUCTION_DATABASE_REFUSED 1`] = `
+"✗ This database is stamped production, though its address is on this machine, and this run removes data for good, so nothing was changed. If you mean to run it on production's database, run the same command again with --production-database.
+  Why:  A database's address can look local and still be production's, reached through an SSH tunnel, a cloud SQL proxy or a forwarded port. The stamp the database carries says what it is, wherever it is reached from, so a run that can't be undone there asks for this run's leave first.
+  Next: Or point DATABASE_URL at a development copy of the database, where every run goes ahead without asking.
+  Docs: https://nextlyhq.com/docs/cli/errors/production-database-refused  (PRODUCTION_DATABASE_REFUSED)"
+`;
+
 exports[`each code, as a command ends with it > PRODUCTION_ROLLBACK_UNCONFIRMED 1`] = `
 "✗ Refusing to roll back in production without --yes.
   Why:  \`NODE_ENV\` is \`production\`. Prefer rolling forward with a corrective migration, or restore from backup.
@@ -2333,6 +2480,20 @@ exports[`each code, as a command ends with it > RESOLVE_SCHEMA_MISMATCH 1`] = `
   Why:  \`--applied\` records a file only once the database stands where the file leaves it, and some table or column differs from its snapshot.
   Next: Resolve the drift or re-run with --skip-verify.
   Docs: https://nextlyhq.com/docs/cli/errors/resolve-schema-mismatch  (RESOLVE_SCHEMA_MISMATCH)"
+`;
+
+exports[`each code, as a command ends with it > RUN_REFUSED_AI_ACCESS_OFF 1`] = `
+"✗ An agent can't reach this site while AI access is Off, so nothing was changed.
+  Why:  With AI access Off, the site's command door and the AI apps' door are shut to every caller, a person's own command-line sign-in and API keys included.
+  Next: Ask someone who manages AI access to turn it on in Settings › AI › Access. If \`NEXTLY_AI=off\` or the config's \`ai: "off"\` holds it there, only the deployment can lift that.
+  Docs: https://nextlyhq.com/docs/cli/errors/run-refused-ai-access-off  (RUN_REFUSED_AI_ACCESS_OFF)"
+`;
+
+exports[`each code, as a command ends with it > SAFETY_COPY_NOT_AVAILABLE 1`] = `
+"✗ This run changes more than 25 items at once or removes data for good, which needs a safety copy first, and this version of Nextly can't take one yet, so nothing was changed.
+  Why:  A bulk change, or one that removes data for good, on a staging or live site takes a copy of the data at risk first, so it can be put back; this version can't take that copy, so it refuses the run rather than make it without one.
+  Next: Change fewer items at a time, run it on the machine the database is on, or wait for a version of Nextly that takes safety copies.
+  Docs: https://nextlyhq.com/docs/cli/errors/safety-copy-not-available  (SAFETY_COPY_NOT_AVAILABLE)"
 `;
 
 exports[`each code, as a command ends with it > SCHEMA_DRIFT 1`] = `
@@ -2476,8 +2637,15 @@ exports[`each code, as a command ends with it > SIGN_OUT_SITE_UNREACHABLE 1`] = 
   Docs: https://nextlyhq.com/docs/cli/errors/sign-out-site-unreachable  (SIGN_OUT_SITE_UNREACHABLE)"
 `;
 
+exports[`each code, as a command ends with it > SITE_CALL_FAILED 1`] = `
+"✗ example.com answered 500 (INTERNAL_ERROR): An unexpected error occurred.
+  Why:  The site refused the call or failed on it, with an error this command line has no code of its own for.
+  Next: Do what the site's message says, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-call-failed  (SITE_CALL_FAILED)"
+`;
+
 exports[`each code, as a command ends with it > SITE_DISCOVERY_UNREADABLE 1`] = `
-"✗ https://example.com answered 200 for its discovery document, with nothing the command line can read. Nothing was saved.
+"✗ https://example.com answered 200 for its discovery document, with nothing the command line can read. Nothing else was sent to it, and nothing was saved.
   Why:  A Nextly site whose AI access is on answers with a JSON document naming its version, protocol versions, sign-in, operations and limits. Something else answered: a proxy, another app, or a Nextly version too old to have a command door.
   Next: Check the address is the site's own, and that the site runs a Nextly version with a command door.
   Docs: https://nextlyhq.com/docs/cli/errors/site-discovery-unreadable  (SITE_DISCOVERY_UNREADABLE)"
@@ -2497,8 +2665,36 @@ exports[`each code, as a command ends with it > SITE_NOT_SAVED 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/site-not-saved  (SITE_NOT_SAVED)"
 `;
 
+exports[`each code, as a command ends with it > SITE_NOT_SIGNED_IN 1`] = `
+"✗ This command line is not signed in to example.com. Nothing was sent to it.
+  Why:  A command runs on a live site as the person signed in to it from this machine, and nobody is.
+  Next: Run \`nextly login live\`, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-not-signed-in  (SITE_NOT_SIGNED_IN)"
+`;
+
+exports[`each code, as a command ends with it > SITE_OPERATION_NOT_OFFERED 1`] = `
+"✗ \`nextly sites list\` needs Nextly 0.0.2-alpha.95 or later on example.com. Nothing was sent to it.
+  Why:  The site's discovery document lists the operations its command door offers, and this one is not among them: the site runs an earlier Nextly, or a plugin that adds it is not installed there.
+  Next: Upgrade Nextly on example.com, or install the plugin there, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-operation-not-offered  (SITE_OPERATION_NOT_OFFERED)"
+`;
+
+exports[`each code, as a command ends with it > SITE_PRODUCTION_TAKEN 1`] = `
+"✗ This project already saves "live" (https://example.com) as its production site. "shop" was not saved.
+  Why:  A project has one production, and nextly.sites.json is the one place that sees every site it saves.
+  Next: Save "shop" as staging or local, or run \`nextly sites remove live\` first if "shop" replaces it.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-production-taken  (SITE_PRODUCTION_TAKEN)"
+`;
+
+exports[`each code, as a command ends with it > SITE_SIGN_IN_ELSEWHERE 1`] = `
+"✗ The saved site "live" is at https://example.net, and the sign-in kept for it was made at https://example.com. Nothing was sent to either.
+  Why:  A sign-in is sent only to the address it was made at. The saved site's address and its issuer name different places: the saved-sites file may have been edited to send your sign-in elsewhere.
+  Next: Check nextly.sites.json. If https://example.net is the site you mean, sign in to it with \`nextly login https://example.net\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-sign-in-elsewhere  (SITE_SIGN_IN_ELSEWHERE)"
+`;
+
 exports[`each code, as a command ends with it > SITE_UNREACHABLE 1`] = `
-"✗ Could not reach https://example.com. Nothing was saved.
+"✗ Could not reach https://example.com. Nothing was sent to it, and nothing was saved.
   Why:  The site did not answer: it may be down, or the address may be wrong.
   Next: Check the address opens in a browser on this machine, then run the command again.
   Docs: https://nextlyhq.com/docs/cli/errors/site-unreachable  (SITE_UNREACHABLE)"
@@ -2538,6 +2734,13 @@ exports[`each code, as a command ends with it > TRANSLATIONS_UNRECORDED 1`] = `
   Why:  The latest snapshot was written before snapshots recorded which fields are translated, and the project has translations: planning a change on a guess could lose their values.
   Next: To record them, put the config back as it was at the last migration and run \`nextly migrate:create --record-snapshot\` against a database that has applied every migration, then make your changes again and run \`nextly migrate:create --name add_excerpt\`.
   Docs: https://nextlyhq.com/docs/cli/errors/translations-unrecorded  (TRANSLATIONS_UNRECORDED)"
+`;
+
+exports[`each code, as a command ends with it > TRASH_PERMISSION_HELD_BY_ANOTHER 1`] = `
+"✗ The permission \`restore-posts\` was not made by the trash, so deleted entries of "posts" cannot be restored or removed for good. Nothing was changed.
+  Why:  The trash asks for \`restore-<collection>\` and \`empty-<collection>\`, and uses only the ones it made. A permission of the same name was made another way (by hand through the permissions API, or by a review workflow's step before the trash existed), and its grants stay its own.
+  Next: As a super admin, rename it with \`PATCH /admin/api/permissions/{id}\` (its grants go with it), or delete it with \`DELETE /admin/api/permissions/{id}\` once no role holds it. The next start makes the trash's own, which no role holds until it is granted.
+  Docs: https://nextlyhq.com/docs/cli/errors/trash-permission-held-by-another  (TRASH_PERMISSION_HELD_BY_ANOTHER)"
 `;
 
 exports[`each code, as a command ends with it > UI_SCHEMA_INVALID 1`] = `
@@ -2580,6 +2783,13 @@ exports[`each code, as a command ends with it > UNIQUE_INDEX_NAME_TAKEN 1`] = `
   Why:  profiles.person (its index uq_dc_profiles_person is the name of the index on dc_people).
   Next: Rename or drop what holds the name, then run \`nextly migrate\` again.
   Docs: https://nextlyhq.com/docs/cli/errors/unique-index-name-taken  (UNIQUE_INDEX_NAME_TAKEN)"
+`;
+
+exports[`each code, as a command ends with it > UNKNOWN_CALLER 1`] = `
+"✗ The run's caller is none Nextly knows, so nothing was changed.
+  Why:  A caller the rules can't place can't be judged, so it is refused rather than let through.
+  Next: Report it: no Nextly command should ask about a caller of an unknown kind.
+  Docs: https://nextlyhq.com/docs/cli/errors/unknown-caller  (UNKNOWN_CALLER)"
 `;
 
 exports[`each code, as a command ends with it > UPGRADE_BACKUP_NOT_CONFIRMED 1`] = `

@@ -61,6 +61,13 @@ export type BlockInspectorResolver = (
 
 export interface InspectorPanelProps {
   /**
+   * How many blocks the author has added from Add, counted by the host. Each
+   * new count shows the Content tab for the block just added (its first tab
+   * where it has no Content), once; the author's next choice of tab stands.
+   * Absent, a block added keeps the tab chosen before.
+   */
+  added?: number;
+  /**
    * The component placement's exposed passage the canvas is editing in place,
    * whose field the inspector holds meanwhile; `null` or omitted while the
    * canvas edits none.

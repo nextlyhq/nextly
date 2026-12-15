@@ -135,6 +135,7 @@ exports[`plugin-sdk public export surface > \`./admin\` surface is unchanged 1`]
   "EntryFieldsLayout (type)",
   "EntryFieldsOptions (type)",
   "EntryFieldsPresentation (type)",
+  "EnvironmentBarMark (value)",
   "FieldAddress (type)",
   "FieldDefaultOption (type)",
   "FieldDefaultValueInput (value)",
@@ -559,8 +560,16 @@ exports[`plugin-sdk public export surface > \`./db\` surface is unchanged 1`] = 
 exports[`plugin-sdk public export surface > \`./routing\` surface is unchanged 1`] = `
 [
   "LIST_PAGE_SEGMENT (value)",
+  "SLUG_SEGMENT_MAX_BYTES (value)",
+  "SlugLetters (type)",
+  "SlugLimits (type)",
+  "SlugifyOptions (type)",
+  "addressSegment (value)",
+  "addressSegments (value)",
   "listPageNumber (value)",
   "slugToStaticParam (value)",
+  "slugWithin (value)",
+  "slugify (value)",
 ]
 `;
 
@@ -845,6 +854,7 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "PluginAdminPage (type)",
   "PluginAdminPanel (type)",
   "PluginAdminPlaceDeclaration (type)",
+  "PluginAdminSetup (type)",
   "PluginArchiveBatch (type)",
   "PluginArchiveDeclaration (type)",
   "PluginArchiveEntity (type)",
@@ -962,6 +972,8 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "PluginSealedValues (type)",
   "PluginSecurityApi (type)",
   "PluginSettingsApi (type)",
+  "PluginSetupProgress (type)",
+  "PluginSetupStep (type)",
   "PluginSingleRecord (type)",
   "PluginSinglesResult (type)",
   "PluginSinglesService (type)",
@@ -1167,6 +1179,7 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "pluginCacheTag (value)",
   "pluginField (value)",
   "pluginPackageDeclarationJsonSchema (value)",
+  "pluginSetupProgress (value)",
   "previewUrlFromTemplate (value)",
   "publicAddressOf (value)",
   "publicAddressProblem (value)",
@@ -1187,6 +1200,7 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "sanitizeAdminPath (value)",
   "secret (value)",
   "setting (value)",
+  "slugLettersOf (value)",
   "standardWebhooks (value)",
   "storedValueHash (value)",
   "text (value)",

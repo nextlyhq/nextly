@@ -35,6 +35,53 @@ describe("what an app's build reaches", () => {
     }
   );
 
+  // A command's registration (`*.command.ts`) brings `commander` and the
+  // terminal's own run, and printing a run's first line is the program's
+  // alone. A development server bundles every module the app reaches, so
+  // neither may be in an app's graph: the boot path takes the work a command
+  // does, never the command, and a site's catalogue of commands declares
+  // first lines without printing them.
+  it.each(["init.ts", "routeHandler.ts", "api/media-handlers.ts"])(
+    "reaches no command registration and no first-line printing from %s",
+    async entry => {
+      const { modules } = await bundledFrom(entry);
+      expect(
+        modules.filter(
+          file =>
+            /^cli\/commands\/.*\.command\.ts$/.test(file) ||
+            file === "cli/first-line-print.ts"
+        )
+      ).toEqual([]);
+    }
+  );
+
+  // Stopping a command ends the process (`stop-with-command`), and a command's
+  // usage data is sent as the process exits (`usage-data/`). Both belong to a
+  // terminal run: in a running site's graph, a helper that ends the process is
+  // one call away from taking the site down with it. The one usage-data module
+  // a site may reach is `run-error`: the error reporting the boot path's
+  // migrate shares records a code there, and it imports nothing and ends
+  // nothing, a variable holding the last code printed.
+  it.each(["init.ts", "routeHandler.ts", "api/media-handlers.ts"])(
+    "reaches no process-ending helper and no command usage data from %s",
+    async entry => {
+      const { modules } = await bundledFrom(entry);
+      expect(
+        modules.filter(
+          file =>
+            file === "cli/utils/stop-with-command.ts" ||
+            (file.startsWith("cli/usage-data/") &&
+              file !== "cli/usage-data/run-error.ts")
+        )
+      ).toEqual([]);
+    }
+  );
+
+  it("does reach the process-ending helper from the CLI program, so the walk can see it", async () => {
+    const { modules } = await bundledFrom("cli/program.ts");
+    expect(modules).toContain("cli/utils/stop-with-command.ts");
+  });
+
   it("does reach the keychain from the CLI program, so the walk can see it", async () => {
     const { packages } = await bundledFrom("cli/program.ts");
     expect(packages.has(KEYCHAIN)).toBe(true);
