@@ -44,6 +44,7 @@ vi.mock("@admin/components/features/environments/HeldBanner", () => ({
 // The environment mark reads the same answer, which these tests don't give.
 vi.mock("@admin/components/features/environments/EnvironmentMark", () => ({
   EnvironmentMark: () => null,
+  EnvironmentBarMark: () => null,
 }));
 
 import { useSuppressAdminChrome } from "@admin/components/layout/ChromeSuppression";

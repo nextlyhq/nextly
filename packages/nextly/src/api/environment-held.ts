@@ -23,6 +23,7 @@
 import { isErrorResponse, requireAuthentication } from "../auth/middleware";
 import { toNextlyAuthError } from "../auth/middleware/to-nextly-error";
 import { getService } from "../di/service-access";
+import { siteEmailRule } from "../domains/environments/catch-all/email-rule";
 import { currentSiteEnvironment } from "../domains/environments/current";
 import { readHeldAnswer } from "../domains/environments/held/answer";
 import { siteHeldGate } from "../domains/environments/held/gate";
@@ -49,11 +50,13 @@ export const getHeldSite = withErrorHandler(async (req: Request) => {
     // A key adopts nothing here: only a person is told they may.
     userId: auth.authMethod === "session" ? auth.userId : null,
   });
-  // Read from the decision already in memory: nothing here asks the
-  // database, so every page may ask it each minute.
+  // From the decision already in memory, and the email rule senders follow,
+  // which reads the test inbox only on a site whose email goes to one: so
+  // what the details say the site does is what it does.
   const site = siteEnvironmentFacts(state, {
     label: siteEnvironmentLabel(),
     productionStart: isProductionStart(),
+    emailRule: await siteEmailRule.now(),
   });
   // What waits changes with every send, and who may adopt with every role
   // change, so the answer is never cached.

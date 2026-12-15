@@ -61,6 +61,7 @@ import {
 // client these tests don't give; what it draws is the mark's own tests'.
 vi.mock("@admin/components/features/environments/EnvironmentMark", () => ({
   EnvironmentMark: () => null,
+  EnvironmentBarMark: () => null,
 }));
 
 vi.mock("@admin/context/providers/BrandingProvider", () => ({

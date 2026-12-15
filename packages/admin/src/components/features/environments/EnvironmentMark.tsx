@@ -59,3 +59,17 @@ export function EnvironmentMark({
     </LoadedWithAnswer>
   );
 }
+
+/**
+ * The environment's calm "Live" label, and its details, for a top bar: the
+ * admin's own, and the bar a full-window view draws in its place while it
+ * hides the admin's (a document view, the page builder's editor). The same
+ * mark as the admin's top bar shows, from the same answer, which it never
+ * asks for itself: the strip asks on every page. Draws nothing on local and
+ * staging, where the strip above the window carries the environment.
+ *
+ * @experimental
+ */
+export function EnvironmentBarMark(): React.JSX.Element | null {
+  return <EnvironmentMark place="bar" asked={false} />;
+}

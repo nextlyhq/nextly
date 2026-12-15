@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * The editor's top bar: the page's title and state with its history at the
- * start, the devices and the light and dark preview in the centre, and
+ * The editor's top bar: the site's environment, then the page's title and
+ * state with its history at the start, the devices and the light and dark preview in the centre, and
  * search, Preview, the document's actions and its ⋯ menu at the end.
  *
  * @module @nextlyhq/plugin-page-builder/admin/editor/top-bar/editor-top-bar
@@ -19,6 +19,7 @@ import {
 import {
   DocumentLanguages,
   DocumentSaveAndPublish,
+  EnvironmentBarMark,
 } from "@nextlyhq/plugin-sdk/admin";
 import * as React from "react";
 
@@ -163,27 +164,35 @@ export function useEditorTopBar(
   );
 
   const topBar = React.useMemo(
-    () =>
-      isSet ? (
-        <SetBarStart title={title} history={edited} inline={inline} />
-      ) : (
-        <PageBarStart
-          title={title ?? ""}
-          current={current}
-          userId={userId}
-          unsavedWork={documentDirty}
-          onAllPages={onAllPages}
-          location={location}
-          pageEditor={pageEditor}
-          field={field}
-          canvas={canvas}
-          // Kept by the panels as one function.
-          requestPanel={requestPanel}
-          history={edited}
-          inline={inline}
-          pageData={pageData}
-        />
-      ),
+    () => (
+      <>
+        {/* The site's environment first, where the admin's top bar shows it:
+            the editor hides that bar, and a person editing the live site
+            still sees "Live" here. The admin's own mark; on local and
+            staging its strip above the window says it, and this is empty. */}
+        <EnvironmentBarMark />
+        {isSet ? (
+          <SetBarStart title={title} history={edited} inline={inline} />
+        ) : (
+          <PageBarStart
+            title={title ?? ""}
+            current={current}
+            userId={userId}
+            unsavedWork={documentDirty}
+            onAllPages={onAllPages}
+            location={location}
+            pageEditor={pageEditor}
+            field={field}
+            canvas={canvas}
+            // Kept by the panels as one function.
+            requestPanel={requestPanel}
+            history={edited}
+            inline={inline}
+            pageData={pageData}
+          />
+        )}
+      </>
+    ),
     [
       isSet,
       title,

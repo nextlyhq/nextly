@@ -23,8 +23,13 @@
  */
 
 import { databasePlace } from "../../../shared/lib/database-place";
+import {
+  webhookRuleOf,
+  type WebhookRule,
+} from "../../webhooks/delivery-policy";
 import { heldSendWords, type HeldWords } from "../bulk-sends/registry";
 import { listHeldSends, type HeldSendMeta } from "../bulk-sends/store";
+import { emailRuleOf, type EmailRule } from "../catch-all/email-rule";
 import { readCatchAllAddress } from "../catch-all/store";
 import {
   changedSafetyDefaults,
@@ -87,6 +92,20 @@ export interface SiteEnvironmentFacts {
   defaults: SafetyDefaults;
   /** The defaults the site's config changed. */
   changedDefaults: ChangeableDefault[];
+  /**
+   * What the site does now, by the rules its senders follow (`emailRuleOf`,
+   * `webhookRuleOf`), not by the defaults alone: a staging site with no test
+   * inbox writes its email to the log.
+   */
+  sends: SiteSends;
+}
+
+/** What the site does with email and webhooks now. @experimental */
+export interface SiteSends {
+  email: EmailRule["route"];
+  /** Email goes to the log only because no test inbox is set. */
+  emailNeedsTestInbox: boolean;
+  webhooks: WebhookRule["route"];
 }
 
 /** What Settings › Environments shows: the site's facts, and what only settings readers see. @experimental */
@@ -150,7 +169,12 @@ function databaseOnThisMachine(source: EnvironmentSource): boolean | null {
  */
 export function siteEnvironmentFacts(
   state: SiteEnvironmentState,
-  site: { label: string | null; productionStart: boolean }
+  site: {
+    label: string | null;
+    productionStart: boolean;
+    /** The email rule in effect (`emailRuleOf`), the test inbox read. */
+    emailRule: EmailRule;
+  }
 ): SiteEnvironmentFacts {
   return {
     environment: state.environment,
@@ -168,6 +192,12 @@ export function siteEnvironmentFacts(
           },
     defaults: { ...state.defaults },
     changedDefaults: changedSafetyDefaults(state.environment, state.defaults),
+    sends: {
+      email: site.emailRule.route,
+      emailNeedsTestInbox:
+        state.defaults.email === "catch-all" && site.emailRule.route === "log",
+      webhooks: webhookRuleOf(state).route,
+    },
   };
 }
 
@@ -180,10 +210,6 @@ export async function readEnvironmentSettings(
   deps: EnvironmentSettingsDeps
 ): Promise<EnvironmentSettingsView> {
   const { state } = deps;
-  const facts = siteEnvironmentFacts(state, {
-    label: deps.label,
-    productionStart: deps.productionStart,
-  });
   const ownDefaults = safetyDefaultsFor(state.environment);
   const [address, sends] = await Promise.all([
     ownDefaults.email === "catch-all"
@@ -191,6 +217,13 @@ export async function readEnvironmentSettings(
       : Promise.resolve(null),
     listHeldSends(deps.meta),
   ]);
+  const facts = siteEnvironmentFacts(state, {
+    label: deps.label,
+    productionStart: deps.productionStart,
+    // The rule email follows: a config that sends email normally changes
+    // the default, so the address is read wherever the rule could use it.
+    emailRule: emailRuleOf(state, address),
+  });
   const adopted = state.stamp?.adoptedFrom ?? null;
   return {
     ...facts,

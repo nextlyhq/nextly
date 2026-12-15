@@ -7,7 +7,9 @@
  *   service's one decision;
  * - the colour is the environment's alone: the config's `tone` is never read
  *   into the answer, whatever it says;
- * - the stamp names no project, which the route never tells.
+ * - the stamp names no project, which the route never tells;
+ * - what the site sends is the rule its senders follow: a staging site with
+ *   no test inbox writes its email to the log, not to a test inbox.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -17,6 +19,8 @@ const site = vi.hoisted(() => ({
   state: null as unknown,
   held: false,
   config: null as unknown,
+  // The test inbox: the catch-all address a staging site sends to.
+  address: null as string | null,
 }));
 
 vi.mock("../../../auth/middleware", () => ({
@@ -31,6 +35,9 @@ vi.mock("../../../di/service-access", () => ({
 }));
 vi.mock("../current", () => ({
   currentSiteEnvironment: async () => site.state,
+}));
+vi.mock("../catch-all/store", () => ({
+  readCatchAllAddress: async () => site.address,
 }));
 vi.mock("../held/gate", () => ({
   siteHeldGate: {
@@ -96,6 +103,7 @@ async function answer(): Promise<Record<string, unknown>> {
 beforeEach(() => {
   site.state = stagingState();
   site.held = false;
+  site.address = "qa@harborcafe.com";
   site.config = {
     admin: { environment: { label: "QA box", tone: "critical" } },
   };
@@ -119,6 +127,25 @@ describe("the held route's environment facts", () => {
         search: "noindex",
       },
       changedDefaults: [],
+      sends: {
+        email: "catch-all",
+        emailNeedsTestInbox: false,
+        webhooks: "one-by-one",
+      },
+    });
+  });
+
+  it("says a staging site with no test inbox writes its email to the log, by the rule email follows", async () => {
+    site.address = null;
+    expect((await answer()).site).toMatchObject({
+      defaults: { email: "catch-all" },
+      sends: { email: "log", emailNeedsTestInbox: true },
+    });
+  });
+
+  it("says a staging site with a test inbox sends its email there", async () => {
+    expect((await answer()).site).toMatchObject({
+      sends: { email: "catch-all", emailNeedsTestInbox: false },
     });
   });
 

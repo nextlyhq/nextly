@@ -432,6 +432,24 @@ export {
 export { DocumentLanguages } from "@nextlyhq/admin/kit/document";
 
 /**
+ * The site's environment for a full-window view's bar (@experimental), as
+ * the admin's top bar shows it: a view that hides the top bar draws
+ * `<EnvironmentBarMark />` at the start of its own bar, so a person editing
+ * the live site still sees "Live" there.
+ *
+ * On production it is the calm "Live" label, the site's own label for its
+ * environment beside it, and "HELD" while the site is held; it opens the
+ * environment's details. On local and staging the admin's strip above the
+ * window carries the environment, and this draws nothing, as the top bar's
+ * does. Drawn by the admin from the answer its strip asks for, so it asks
+ * for nothing itself.
+ *
+ * Experimental while the views that place it settle: it may come to take
+ * the bar's room into account.
+ */
+export { EnvironmentBarMark } from "@nextlyhq/admin/kit/document";
+
+/**
  * The rules `<DocumentSaveAndPublish />` reads its Save and Publish by
  * (@experimental), for a Save and Publish that store something other than
  * the document, so their states can't drift from the document's:

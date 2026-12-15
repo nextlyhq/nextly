@@ -75,6 +75,7 @@ const SITE = (environment: string) => ({
   stamp: null,
   defaults: { email: "log", webhooks: "off", search: "noindex" },
   changedDefaults: [],
+  sends: { email: "log", emailNeedsTestInbox: false, webhooks: "off" },
 });
 const STATES = {
   local: { held: false, site: SITE("local") },

@@ -63,6 +63,7 @@ function site(
     stamp: { environment, stampedAt: "2026-11-14T10:02:00.000Z" },
     defaults: { email: "log", webhooks: "off", search: "noindex" },
     changedDefaults: [],
+    sends: { email: "log", emailNeedsTestInbox: false, webhooks: "off" },
     ...extra,
   };
 }
@@ -281,6 +282,50 @@ describe("the environment mark", () => {
       within(details).getByRole("link", { name: "Settings › Environments" })
     ).toBeVisible();
   });
+
+  it.each([
+    [
+      "with a test inbox",
+      {
+        email: "catch-all",
+        emailNeedsTestInbox: false,
+        webhooks: "one-by-one",
+      },
+      "All email, staff email included, goes to the test inbox.",
+    ],
+    [
+      "with no test inbox",
+      { email: "log", emailNeedsTestInbox: true, webhooks: "one-by-one" },
+      "Email is written to the log until a test inbox is set in Settings › Environments.",
+    ],
+  ])(
+    "says where a staging site %s sends its email, by the rule it follows",
+    async (_, sends, said) => {
+      drawMark({
+        held: false,
+        site: site("staging", null, {
+          defaults: {
+            email: "catch-all",
+            webhooks: "one-by-one",
+            search: "noindex",
+          },
+          sends,
+        }),
+      });
+      await waitFor(() => expect(strip()).not.toBeNull());
+      await userEvent.click(within(strip() as HTMLElement).getByRole("button"));
+      const details = await screen.findByRole("dialog", {
+        name: "This site's environment",
+      });
+      expect(details).toHaveTextContent(said);
+      expect(details).toHaveTextContent(
+        "Webhooks are off unless switched on here."
+      );
+      if (sends.email === "log") {
+        expect(details).not.toHaveTextContent("goes to the test inbox");
+      }
+    }
+  );
 
   it.each([
     [

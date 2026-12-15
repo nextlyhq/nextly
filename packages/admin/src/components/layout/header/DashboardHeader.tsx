@@ -1,6 +1,6 @@
 import type { JSX } from "react";
 
-import { EnvironmentMark } from "@admin/components/features/environments/EnvironmentMark";
+import { EnvironmentBarMark } from "@admin/components/features/environments/EnvironmentMark";
 import { Menu, PanelLeftClose, PanelLeftOpen } from "@admin/components/icons";
 import { PluginSlot } from "@admin/components/shared/plugin-slot";
 import { useBranding } from "@admin/context/providers/BrandingProvider";
@@ -78,7 +78,7 @@ export function DashboardHeader({
       )}
       {/* On production, the calm "Live" label at the bar's left, before the
           page's own place: the environment, on every page with a bar. */}
-      <EnvironmentMark place="bar" asked={false} />
+      <EnvironmentBarMark />
       {/* The room the trail and the page's right part share: the bar less
           a plugin's header items beside them, which keep their own width.
           A document's controls fold by this room's width (`bar-fold`), so

@@ -30,6 +30,7 @@ import { DashboardHeader } from "./DashboardHeader";
 // client these tests don't give; what it draws is the mark's own tests'.
 vi.mock("@admin/components/features/environments/EnvironmentMark", () => ({
   EnvironmentMark: () => null,
+  EnvironmentBarMark: () => null,
 }));
 
 /** Takes the rail and its panel away and keeps the bar, as translation mode does. */

@@ -47,7 +47,10 @@ interface SiteFacts {
   databaseOnThisMachine: boolean | null;
   runMode: "next dev" | "next start";
   stamp: { environment: HeldEnvironment; at: Date } | null;
+  /** What the site does now, by the rules its senders follow (`sends`). */
   email: unknown;
+  /** Email goes to the log only because no test inbox is set. */
+  emailNeedsTestInbox: boolean;
   webhooks: unknown;
   emailChanged: boolean;
 }
@@ -56,7 +59,9 @@ interface SiteFacts {
 function siteFacts(answer: Record<string, unknown>): SiteFacts | null {
   const site = answer.site;
   if (!isRecord(site) || !isHeldSource(site.source)) return null;
-  const defaults = isRecord(site.defaults) ? site.defaults : {};
+  // The rules in effect, as the server decided them: never the defaults,
+  // which a staging site with no test inbox does not follow.
+  const sends = isRecord(site.sends) ? site.sends : {};
   return {
     source: site.source,
     databaseOnThisMachine:
@@ -65,8 +70,9 @@ function siteFacts(answer: Record<string, unknown>): SiteFacts | null {
         : null,
     runMode: site.runMode === "next start" ? "next start" : "next dev",
     stamp: stampOf(site.stamp),
-    email: defaults.email,
-    webhooks: defaults.webhooks,
+    email: sends.email,
+    emailNeedsTestInbox: sends.emailNeedsTestInbox === true,
+    webhooks: sends.webhooks,
     emailChanged:
       Array.isArray(site.changedDefaults) &&
       site.changedDefaults.includes("email"),
@@ -105,18 +111,22 @@ function stampOfRow(mark: EnvironmentMark, facts: SiteFacts): string {
   return `${name} · ${stampTime(stamp.at)}`;
 }
 
-/** What the site does with email, by the default in effect. */
+/** What the site does with email, by the rule in effect. */
 function emailDoes(facts: SiteFacts): string {
   if (facts.email === "catch-all") {
     return "All email, staff email included, goes to the test inbox.";
   }
-  if (facts.email === "log") return "Email is written to the log.";
+  if (facts.email === "log") {
+    return facts.emailNeedsTestInbox
+      ? "Email is written to the log until a test inbox is set in Settings › Environments."
+      : "Email is written to the log.";
+  }
   return facts.emailChanged
     ? "Email is sent normally (changed in config)."
     : "Email is sent normally.";
 }
 
-/** What the site does with webhooks, by the default in effect. */
+/** What the site does with webhooks, by the rule in effect. */
 function webhooksDo(webhooks: unknown): string {
   if (webhooks === "one-by-one") {
     return "Webhooks are off unless switched on here.";
