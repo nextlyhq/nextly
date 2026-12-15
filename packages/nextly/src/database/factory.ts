@@ -32,6 +32,7 @@ import type { BaseAdapterConfig } from "@nextlyhq/adapter-drizzle/types";
 
 import { validatePostgresSchema } from "../domains/schema/services/postgres-schema";
 import { env, readPoolSettings } from "../lib/env";
+import { useServerCollation } from "../lib/system-columns";
 import {
   MISSING_DATABASE_URL_ADVICE,
   schemaDatabaseUrl,
@@ -268,6 +269,9 @@ export async function createAdapter(
     loadAdapter(type, adapterConfig, url),
     loadDialectTables(type),
   ]);
+  // A MySQL server names the collation its slug columns compare exactly by;
+  // read from this adapter once it has connected (`slugCollationMysql`).
+  useServerCollation(adapter);
   try {
     await adapter.connect();
   } catch (error) {

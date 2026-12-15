@@ -407,8 +407,11 @@ export interface ChangeColumnDefaultOp {
 /**
  * A MySQL column moved to another collation, its values unchanged: `MODIFY
  * COLUMN` restates the whole column, so the desired `column` is carried.
- * Moving to a stricter collation (`utf8mb4_bin`) can never make two stored
- * values equal, so a unique index over the column always rebuilds.
+ * Moving to an exact NO PAD collation (`utf8mb4_0900_bin`,
+ * `utf8mb4_nopad_bin`) can never make two stored values equal, so a unique
+ * index over the column always rebuilds. One that pads trailing spaces
+ * (`utf8mb4_bin`) can, and the apply refuses it first where it would
+ * (`assertCollationsKeepValuesApart`).
  */
 export interface ChangeColumnCollationOp {
   type: "change_column_collation";

@@ -56,6 +56,8 @@ import { assertSaveHoldKept } from "../save-hold-check";
 import { assertSchemaLockHeld, markedForSchemaLock } from "../schema-lock";
 import { generateSQL } from "../sql-templates/index";
 
+import { assertCollationsKeepValuesApart } from "./collation-keeps-values-apart";
+
 interface AsyncExecuteHandle {
   execute(query: unknown): Promise<unknown>;
 }
@@ -105,6 +107,9 @@ export async function executePreResolutionOps(
   // safe moment to discover that the data will not convert is before the first statement.
   await assertConversionsAreSafe(txOrDb, ordered, dialect);
   await assertNarrowingsFit(txOrDb, ordered, dialect);
+  // A unique index rebuilt under a collation that pads trailing spaces would
+  // refuse `tail ` beside `tail` half way through; asked here instead.
+  await assertCollationsKeepValuesApart(txOrDb, ordered, dialect);
   await record.refusalsPassed?.();
 
   for (const statement of leadingStatements) {

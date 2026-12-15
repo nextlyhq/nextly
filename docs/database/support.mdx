@@ -53,6 +53,8 @@ https://nextlyhq.com/docs/database/support.
 
 MariaDB and TiDB reject `SELECT ... FOR SHARE` as a syntax error, so the detected variant also decides which row lock Nextly takes. The writes that check an account still exists (audit and activity entries) take `FOR SHARE` on MySQL 8, Aurora and Vitess, and `FOR UPDATE` on MariaDB, on TiDB and on a server whose variant is not yet known; sign-in and token refresh take `FOR UPDATE` on every MySQL-compatible server. The adapter reports which it can take as `getCapabilities().sharedRowLock` (experimental).
 
+A `slug` column compares exactly by the server's own collation for it, which Nextly asks the server for at connect rather than reading from its version: `utf8mb4_0900_bin` on MySQL 8.0.17 and later, Aurora MySQL 3, Vitess and TiDB 7.4 and later, and `utf8mb4_nopad_bin` on MariaDB (MariaDB 11.4.5 also answers to `utf8mb4_0900_bin`, but there it ignores trailing spaces). On a server with neither, Nextly uses `utf8mb4_bin` and refuses a change that would make two stored addresses differing only in trailing spaces one ([How addresses are compared](/docs/configuration/collections#how-addresses-are-compared)). The adapter reports the collation as `getCapabilities().exactCollation` (experimental).
+
 TiDB refuses `SAVEPOINT` before 6.2, and in a pessimistic transaction unless `tidb_constraint_check_in_place_pessimistic` is on, so on TiDB a transaction takes no savepoint: a batch create that fails part way after an item's row is written rolls the whole batch back, where MySQL and the other variants undo that item alone and keep the rest.
 
 If a MySQL response is **completely unparseable** -- no version number AND no variant token detected -- Nextly hard-fails at boot.

@@ -1340,6 +1340,52 @@ describe("@nextly/adapter-mysql", () => {
         expect(adapter.getCapabilities().sharedRowLock).toBe(accepted);
       }
     );
+
+    // The collation is the one the server answered for, asked at connect:
+    // unknown before it, and never a reason the connect fails.
+    it("reports the collation the server compares text exactly by once connected", async () => {
+      mockConnection.query.mockImplementation((sql: string) => {
+        if (sql.toLowerCase().includes("version()")) {
+          return Promise.resolve([[{ version: "8.0.33" }], []]);
+        }
+        if (sql.includes("COLLATE utf8mb4_0900_bin")) {
+          return Promise.resolve([
+            [{ name: "utf8mb4_0900_bin", padded: 0 }],
+            [],
+          ]);
+        }
+        return Promise.resolve([[], []]);
+      });
+      const adapter = createMySqlAdapter({
+        url: "mysql://localhost:3306/test",
+      });
+      expect(adapter.getCapabilities().exactCollation).toBeUndefined();
+
+      await adapter.connect();
+
+      expect(adapter.getCapabilities().exactCollation).toEqual({
+        name: "utf8mb4_0900_bin",
+        padsTrailingSpaces: false,
+      });
+    });
+
+    it("connects though the server refuses every collation it is asked", async () => {
+      mockConnection.query.mockImplementation((sql: string) =>
+        sql.toLowerCase().includes("version()")
+          ? Promise.resolve([[{ version: "8.0.33" }], []])
+          : sql.includes("COLLATE")
+            ? Promise.reject(new Error("Unknown collation"))
+            : Promise.resolve([[], []])
+      );
+      const adapter = createMySqlAdapter({
+        url: "mysql://localhost:3306/test",
+      });
+
+      await adapter.connect();
+
+      expect(adapter.isConnected()).toBe(true);
+      expect(adapter.getCapabilities().exactCollation).toBeUndefined();
+    });
   });
 
   // ============================================================
