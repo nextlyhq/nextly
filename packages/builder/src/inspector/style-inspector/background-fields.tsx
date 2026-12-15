@@ -10,7 +10,13 @@ import type {
   StyleState,
   StyleValue,
 } from "@nextlyhq/blocks-engine";
-import { MoreHorizontal } from "lucide-react";
+import {
+  Crop,
+  LayoutGrid,
+  MoreHorizontal,
+  Shrink,
+  type LucideIcon,
+} from "lucide-react";
 import * as React from "react";
 
 import { radioGroupStep } from "../../shared/roving-radios";
@@ -167,6 +173,14 @@ function textAt(value: StyleValue | undefined): { repeat?: string } {
   return typeof value === "string" ? { repeat: value } : {};
 }
 
+/**
+ * Each size choice drawn as what it does to the picture, named by its words:
+ * Cover crops it to fill the block, Fit shrinks it to show it whole, Tile
+ * repeats it. Cover and Fit are drawn as an image's own Cover and Fit are.
+ */
+const SIZE_ICONS: Readonly<Record<BackgroundSizeChoice["label"], LucideIcon>> =
+  { Cover: Crop, Fit: Shrink, Tile: LayoutGrid };
+
 /** Where the size field writes: its own path, and the repeat beside it. */
 interface SizePaths {
   readonly size: readonly string[];
@@ -260,10 +274,13 @@ export function BackgroundSizeField({
       >
         {BACKGROUND_SIZE_CHOICES.map(choice => {
           const isInherited = choice === inheritedChoice;
+          const Icon = SIZE_ICONS[choice.label];
           return (
+            // Its name first, what it does to the picture under it.
             <CssHint
               key={choice.label}
-              summary={choice.summary}
+              summary={choice.label}
+              details={[choice.summary]}
               writes={choiceWrites(choice, optionWrites)}
             >
               <button
@@ -283,7 +300,7 @@ export function BackgroundSizeField({
                 // field's, which would open over it with the stored value.
                 onPointerMove={event => event.stopPropagation()}
               >
-                {choice.label}
+                <Icon size={16} aria-hidden="true" />
               </button>
             </CssHint>
           );

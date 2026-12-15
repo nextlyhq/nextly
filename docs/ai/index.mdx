@@ -127,7 +127,7 @@ A provider's key comes from the server first: its usual environment variable, or
 | `bedrock`           | `AWS_BEARER_TOKEN_BEDROCK`, or `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (and `AWS_SESSION_TOKEN` for temporary ones); `AWS_REGION` when you give a `baseURL` and no `region` |
 | `openai-compatible` | none, unless you name one with `apiKeyEnv`                                                                                                                                          |
 
-`apiKeyEnv` can't name one of the site's own secrets (`NEXTLY_SECRET`, `NEXTLY_SECRET_PREVIOUS`, `DATABASE_URL`). Never write a key in the config.
+`apiKeyEnv` can't name one of the site's own secrets (`NEXTLY_SECRET`, `NEXTLY_SECRET_PREVIOUS`, or the database's address in `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `POSTGRES_URL` or `POSTGRES_URL_NON_POOLING`). Never write a key in the config.
 
 When you add a provider, the AI settings ask **Where is the key?**
 

@@ -394,6 +394,19 @@ export const HEADER_FOOTER_WORDS = {
   footer: "Footer",
 } as const;
 
+/**
+ * A page's own header and footer, each chosen on its own: the rows in Page
+ * settings and the offer on a header selected on the canvas.
+ */
+export const PAGE_PART_WORDS = {
+  header: "Header",
+  footer: "Footer",
+  siteDefault: "Site default",
+  none: "None",
+  useAnotherHeader: "Use another header on this page",
+  useAnotherFooter: "Use another footer on this page",
+} as const;
+
 /** "Header & footer: Landing", for any but the site default. */
 export function headerAndFooterNamed(name: string): string {
   return `${HEADER_FOOTER_WORDS.headerAndFooter}: ${name}`;
@@ -645,7 +658,7 @@ export const INDUSTRY_KEYWORDS: Readonly<
 };
 
 /**
- * A Menu's words in the right panel and Layers. "Show ☰ menu on", "Never" and
+ * A Menu's words in the right panel and Layers. "Collapse at", "Never" and
  * "All screen sizes" are the Menu's own setting and choice labels, read from
  * its block; a screen size is called by the site's own name for it.
  */

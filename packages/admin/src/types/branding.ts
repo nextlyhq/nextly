@@ -33,6 +33,8 @@ export type PluginUserMenuItemMeta = {
 export interface ResolvedBrandingColors {
   primary?: string;
   primaryForeground?: string;
+  /** The primary button's hover fill, chosen with the label. */
+  primaryHover?: string;
   accent?: string;
   accentForeground?: string;
 }

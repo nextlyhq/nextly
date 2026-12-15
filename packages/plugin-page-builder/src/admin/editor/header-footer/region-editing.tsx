@@ -69,13 +69,7 @@ import {
 
 import { FACTS_PENDING, useComponentFacts } from "../../component-facts-client";
 import { sayFillNotices, type BuilderSets } from "../../filled-default-notice";
-import {
-  madeHeaderOf,
-  siteRegionName,
-  unsavedChoiceJoins,
-  useUnsavedPageChoice,
-  type RegionCardFacts,
-} from "../../page-layout";
+import { siteRegionName, type RegionCardFacts } from "../../page-layout";
 import { useComponentEditing } from "../../pattern-capability-client";
 import { usePublishQuestion, type PublishQuestion } from "../../publish-offer";
 import {
@@ -291,15 +285,8 @@ export interface RegionEditingHost {
   readonly componentId: string | undefined;
 }
 
-/**
- * The pages the component reaches, once its facts have answered; and the
- * open page among them while its unsaved choice is what puts it there (a
- * header made for this page reaches it, though no saved page names it yet).
- */
-function reachOf(
-  facts: ReturnType<typeof useComponentFacts>,
-  addsOpenPage: boolean
-): {
+/** The pages the component reaches, once its facts have answered. */
+function reachOf(facts: ReturnType<typeof useComponentFacts>): {
   known: boolean;
   reach: RegionReach;
 } {
@@ -312,10 +299,7 @@ function reachOf(
   const pages = facts.pages;
   return {
     known: !pending,
-    reach:
-      pages === undefined || !addsOpenPage
-        ? pages
-        : { ...pages, count: pages.count + 1 },
+    reach: pages,
   };
 }
 
@@ -1224,22 +1208,7 @@ function useOpenedComponent(opening: Opening | null): {
         }
   );
   const facts = useComponentFacts(opening?.componentId);
-  const unsaved = useUnsavedPageChoice();
-  const source = opening?.source;
-  // Only a header made for this page: a part the page's saved header &
-  // footer shares (the same footer) already counts it.
-  const addsOpenPage =
-    source !== undefined &&
-    madeHeaderOf(source.setId) === opening?.componentId &&
-    unsavedChoiceJoins(
-      unsaved,
-      source.setId,
-      source.isDefault === true ? source.setId : null
-    );
-  const reach = useMemo(
-    () => reachOf(facts, addsOpenPage),
-    [facts, addsOpenPage]
-  );
+  const reach = useMemo(() => reachOf(facts), [facts]);
   return { store, session, facts, reach, locale: locale ?? undefined };
 }
 

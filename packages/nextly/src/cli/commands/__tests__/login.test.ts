@@ -90,6 +90,8 @@ beforeEach(async () => {
     credentials,
     auditLog: { write: async () => {} },
     codeEntryLimiter: new RateLimiter(new SlidingWindowMemoryStore()),
+    // Agent passes are not asked for here; AI access reads as Full.
+    aiAccess: async () => ({ level: "full" as const, lockedBy: null }),
     proxyTrust: { trustProxy: false, trustedProxyIps: [] },
     placeSources: { vercel: false, cloudflare: false },
     allowedOrigins: [],

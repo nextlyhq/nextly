@@ -49,10 +49,12 @@ export function PanelOptions({ tab }: { tab: string }): React.JSX.Element {
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        <DropdownMenuItem onSelect={() => foldAll(true)}>
+        {/* Inset by the column "Show CSS names" keeps for its check mark,
+            so the three items' words start at one edge. */}
+        <DropdownMenuItem inset onSelect={() => foldAll(true)}>
           Expand all
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => foldAll(false)}>
+        <DropdownMenuItem inset onSelect={() => foldAll(false)}>
           Collapse all
         </DropdownMenuItem>
         <DropdownMenuSeparator />

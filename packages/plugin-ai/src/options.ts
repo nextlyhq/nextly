@@ -43,12 +43,17 @@ const ENV_NAME = z
 
 /**
  * Variables holding the site's own secrets. A provider handed one as its key
- * would send it to the provider with every request.
+ * would send it to the provider with every request. The database's address is
+ * read from four names (`DATABASE_URL` and the direct URL beside it, and
+ * `POSTGRES_URL` and its own), and each carries the database password.
  */
 const SITE_SECRETS = new Set([
   "NEXTLY_SECRET",
   "NEXTLY_SECRET_PREVIOUS",
   "DATABASE_URL",
+  "DATABASE_URL_UNPOOLED",
+  "POSTGRES_URL",
+  "POSTGRES_URL_NON_POOLING",
 ]);
 
 /** The variable a provider's key is read from: any but the site's own secrets. */

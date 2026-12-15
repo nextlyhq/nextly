@@ -56,6 +56,8 @@ import type {
   CreateUserArgs,
   CreateUserFieldArgs,
   CreateFromSourceArgs,
+  CollectionReadRow,
+  StatusOption,
   RowFromCollectionSlug,
   RowFromSingleSlug,
   DeleteArgs,
@@ -187,9 +189,12 @@ export interface Nextly {
    * });
    * ```
    */
-  find: <TSlug extends CollectionSlug>(
-    args: FindArgs<TSlug>
-  ) => Promise<ListResult<RowFromCollectionSlug<TSlug>>>;
+  find: <
+    TSlug extends CollectionSlug,
+    TStatus extends StatusOption | undefined = undefined,
+  >(
+    args: FindArgs<TSlug> & { status?: TStatus }
+  ) => Promise<ListResult<CollectionReadRow<TSlug, TStatus>>>;
 
   /**
    * Find a single document by ID.
@@ -202,9 +207,13 @@ export interface Nextly {
    * });
    * ```
    */
-  findByID: <TSlug extends CollectionSlug>(
-    args: FindByIDArgs<TSlug>
-  ) => Promise<RowFromCollectionSlug<TSlug> | null>;
+  findByID: <
+    TSlug extends CollectionSlug,
+    TStatus extends StatusOption | undefined = undefined,
+    TDraft extends boolean | undefined = undefined,
+  >(
+    args: FindByIDArgs<TSlug> & { status?: TStatus; draft?: TDraft }
+  ) => Promise<CollectionReadRow<TSlug, TStatus, TDraft> | null>;
 
   /**
    * Create a new document.

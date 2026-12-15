@@ -7,6 +7,10 @@ import fs from "fs-extra";
 
 import { bundledSkillsVersionOrNull } from "../generators/agent-skills";
 import { buildNextConfigTemplate } from "../generators/next-config";
+import {
+  generateProjectReadme,
+  type ProjectReadmeInput,
+} from "../generators/readme";
 import { recordLaunchingPackageManager } from "../installers/package-manager-field";
 import { EXACT_VERSION } from "../lib/exact-version";
 import { nextlySource, type NextlySource } from "../lib/nextly-release";
@@ -1763,8 +1767,10 @@ export const NEXTLY_NATIVE_BUILD_DEPENDENCIES: Exclude<
  *   - pnpm 10.6+ reads `onlyBuiltDependencies` (an array; deprecated in 11).
  *
  * Both keys are emitted so native deps compile on any pnpm 10.6+/11. pnpm 9
- * runs build scripts by default. npm, Yarn and Bun never read the file, so it
- * is written only for a pnpm project (see writePnpmWorkspaceFile).
+ * runs build scripts by default. npm, Yarn and Bun never read the file; it is
+ * written for every project outside another workspace, so one installed with
+ * another manager and later run with pnpm still builds them (see
+ * writePnpmWorkspaceFile).
  *
  * `packages` is emitted for pnpm 9 specifically. Before pnpm repurposed this
  * file as the general settings home, its mere presence declared a workspace
@@ -1814,18 +1820,16 @@ export function generatePnpmWorkspaceYaml(): string {
 }
 
 /**
- * Write the project's `pnpm-workspace.yaml`, when it is one pnpm reads on its
- * own: only for pnpm, since npm, Yarn and Bun never read the file, and never
- * inside another workspace, where a file of its own would make the project a
- * second, separate workspace (the installer says how to join that one).
+ * Write the project's `pnpm-workspace.yaml`, whatever manager installs it,
+ * but never inside another workspace, where a file of its own would make the
+ * project a second, separate workspace (the installer says how to join that
+ * one). npm, Yarn and Bun never read the file; it is there for the day the
+ * project is run with pnpm, which reinstalls and, without this allowlist,
+ * refuses better-sqlite3's build and leaves the site with no SQLite binding.
  * Says whether it was written, since the `.npmrc` only undoes a side effect
  * of this file and is not wanted without it.
  */
-async function writePnpmWorkspaceFile(
-  targetDir: string,
-  packageManager: PackageManager
-): Promise<boolean> {
-  if (packageManager !== "pnpm") return false;
+async function writePnpmWorkspaceFile(targetDir: string): Promise<boolean> {
   if (await findEnclosingWorkspace(targetDir)) return false;
   await fs.writeFile(
     path.join(targetDir, "pnpm-workspace.yaml"),
@@ -1833,6 +1837,27 @@ async function writePnpmWorkspaceFile(
     "utf-8"
   );
   return true;
+}
+
+/**
+ * Write a new app project's own README (see {@link generateProjectReadme}),
+ * unless the folder already has one: a scaffold over an existing folder keeps
+ * the person's file. Created with `wx`, so the check and the write are one
+ * step and nothing is replaced.
+ */
+async function writeProjectReadme(
+  targetDir: string,
+  input: ProjectReadmeInput
+): Promise<void> {
+  await fs
+    .writeFile(
+      path.join(targetDir, "README.md"),
+      generateProjectReadme(input),
+      { encoding: "utf-8", flag: "wx" }
+    )
+    .catch((error: unknown) => {
+      if ((error as { code?: string }).code !== "EEXIST") throw error;
+    });
 }
 
 /**
@@ -2111,8 +2136,16 @@ export async function copyTemplate(
       if (keepTargetExample && _src === path.join(baseDir, ".env.example")) {
         return false;
       }
+      // The base template's README is for the template's maintainers; the
+      // project gets its own below, and a README the folder had stays.
+      if (_src === path.join(baseDir, "README.md")) return false;
       return !SKIP_FILES.has(basename);
     },
+  });
+  await writeProjectReadme(targetDir, {
+    projectName,
+    packageManager,
+    database,
   });
 
   const templateSrcDir = path.join(typeDir, "src");
@@ -2238,12 +2271,10 @@ export async function copyTemplate(
   // Step 6b: Write pnpm-workspace.yaml carrying the native-dependency build
   // allowlist. pnpm 10+ blocks dependency build scripts by default and pnpm 11
   // ignores the package.json `pnpm` field, so this file is what lets
-  // better-sqlite3/sharp/esbuild compile. Only for a pnpm project that is not
-  // inside another workspace: no other manager reads it.
-  const wroteWorkspaceFile = await writePnpmWorkspaceFile(
-    targetDir,
-    packageManager
-  );
+  // better-sqlite3/sharp/esbuild compile. Written whatever manager installs
+  // the project, so a later switch to pnpm still builds them; never inside
+  // another workspace.
+  const wroteWorkspaceFile = await writePnpmWorkspaceFile(targetDir);
 
   // Step 6c: Give the project the real names for the files the template ships renamed — the
   // ignore file npm strips out of the tarball, and the agent guide kept inert in the source.
@@ -2339,11 +2370,8 @@ async function copyPluginTemplate(opts: {
   // pnpm 11 ignores the package.json `pnpm` field, and the embedded dev/
   // playground uses better-sqlite3 (native build) — so this file is what lets
   // `pnpm install` build it instead of aborting with ERR_PNPM_IGNORED_BUILDS.
-  // Only for a pnpm project outside another workspace, as for an app.
-  const wroteWorkspaceFile = await writePnpmWorkspaceFile(
-    targetDir,
-    packageManager
-  );
+  // Whatever manager installs it, outside another workspace, as for an app.
+  const wroteWorkspaceFile = await writePnpmWorkspaceFile(targetDir);
 
   // The plugin scaffold is a git repository too, and npm strips its ignore file the same way. It
   // carries its own agent guide — a publishable library rather than an app, so the base guide
