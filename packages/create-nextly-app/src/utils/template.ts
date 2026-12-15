@@ -1538,6 +1538,33 @@ export async function generatePackageJson(
   return JSON.stringify(pkg, null, 2) + "\n";
 }
 
+/** What keeps a SQLite project's local database out of git: the file, and its journal and WAL files. */
+const SQLITE_IGNORES = ["*.db", "*.db-journal", "*.db-wal", "*.db-shm"];
+
+/**
+ * Adds the SQLite database's files to the project's `.gitignore`, those it
+ * does not list yet. The database holds this machine's content and is made
+ * at the first run or by the first `nextly plugins add`, so without these
+ * lines the first commit, and every commit after it, would carry it. A
+ * linked `.gitignore` is shared with whatever else links to it, so it is
+ * left alone, as the env file's line is.
+ */
+async function ignoreSqliteDatabase(targetDir: string): Promise<void> {
+  const file = path.join(targetDir, ".gitignore");
+  const stat = await fs.lstat(file).catch(() => undefined);
+  if (stat?.isSymbolicLink()) return;
+  const text = stat ? await fs.readFile(file, "utf-8") : "";
+  const listed = new Set(text.split(/\r?\n/).map(line => line.trim()));
+  const missing = SQLITE_IGNORES.filter(pattern => !listed.has(pattern));
+  if (missing.length === 0) return;
+  const separator = text === "" || text.endsWith("\n") ? "" : "\n";
+  await fs.writeFile(
+    file,
+    `${text}${separator}\n# SQLite: the local database, and the journal and WAL files beside it\n${missing.join("\n")}\n`,
+    "utf-8"
+  );
+}
+
 /**
  * A caret range over one complete version, as {@link fetchLatestVersion} builds
  * from the registry: `^1.2.3` or `^0.0.2-alpha.66`.
@@ -2303,6 +2330,7 @@ export async function copyTemplate(
   // directory must exist before the adapter can create the file.
   if (database.type === "sqlite") {
     await fs.ensureDir(path.join(targetDir, "data"));
+    await ignoreSqliteDatabase(targetDir);
   }
 
   // Step 8: Write a database-specific next.config.ts so the scaffold only

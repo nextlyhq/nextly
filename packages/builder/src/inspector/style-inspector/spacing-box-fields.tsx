@@ -408,6 +408,7 @@ function SpacingGroup({
       growthOf(named.variable) !== undefined
   );
   const headingId = `${id}-heading`;
+  const issueId = `${id}-issue`;
   const toggleWords = edits.linked
     ? SPACING_ROW_WORDS.setEachSide
     : SPACING_ROW_WORDS.linkSides;
@@ -439,6 +440,9 @@ function SpacingGroup({
         <GroupRow
           key={each.row.key}
           id={`${id}-${each.row.key}`}
+          // A refused write's reason, which a number being typed is marked
+          // invalid by and described by.
+          refusedBy={group.writes.issue === null ? undefined : issueId}
           read={each}
           property={property}
           group={group}
@@ -450,7 +454,7 @@ function SpacingGroup({
       ))}
       <GrowthLine named={growing?.named} width={width} />
       {group.writes.issue === null ? null : (
-        <p className="nx-inspector__error" role="alert">
+        <p className="nx-inspector__error" role="alert" id={issueId}>
           {group.writes.issue}
         </p>
       )}
@@ -755,6 +759,7 @@ function rowState(
 /** A row of a property's group, as its picker draws it. */
 function GroupRow({
   id,
+  refusedBy,
   read,
   property,
   group,
@@ -764,6 +769,8 @@ function GroupRow({
   onReset,
 }: {
   id: string;
+  /** The id of why the group's last write was refused, while one was. */
+  refusedBy: string | undefined;
   read: RowRead;
   property: InspectedStyleProperty;
   group: GroupReading;
@@ -778,6 +785,7 @@ function GroupRow({
   return (
     <SpacingRow
       id={id}
+      refusedBy={refusedBy}
       label={row.label}
       sides={row.controls.map(sideOfControl).join(" ")}
       actionName={`${row.label} ${property.label.toLowerCase()}`}

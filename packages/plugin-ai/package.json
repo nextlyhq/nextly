@@ -21,7 +21,7 @@
   "nextly": {
     "format": 1,
     "displayName": "AI",
-    "core": ">=0.0.2-alpha.88",
+    "core": ">=0.0.2-alpha.89",
     "databases": [
       "postgresql",
       "mysql",

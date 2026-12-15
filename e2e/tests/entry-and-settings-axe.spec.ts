@@ -1,7 +1,7 @@
 /**
  * The entry and settings screens against axe's WCAG 2.2 AA scan, in light
  * and in dark: the New page dialog; Page settings, each of its tabs (General,
- * Fields, SEO, Code, the Code tab with the page's own CSS box); Site settings
+ * Fields, SEO, Code, the Code tab with the page's own CSS box); Settings
  * → Code with the site's CSS box open; a post's entry header (its document bar and address
  * chip) and Details; a Single's side panel (what it is, Last changed, "Shown
  * on (from the builder)", Details); and the dashboard's Continue card
@@ -16,11 +16,12 @@ import { gotoAdmin, type Theme } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
 import { LOCK } from "./support/locks";
 import { createEntry } from "./support/runtime-collection";
+import { openPageSettings, openSiteSettings } from "./support/settings-doors";
 import { test } from "./support/test";
 
 // The Single panel opens the Homepage, whose form claims it; the Continue
 // card reads the file's own dashboard, and the dashboard's SEO card counts
-// the SEO pages this file writes. Site settings → Code reads the site's code,
+// the SEO pages this file writes. Settings → Code reads the site's code,
 // which another spec stores and clears.
 test.describe.configure({
   lock: [LOCK.homepage, LOCK.dashboard, LOCK.siteCode],
@@ -141,12 +142,7 @@ for (const theme of THEMES) {
       await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
         timeout: 60_000,
       });
-      await page
-        .getByRole("navigation", { name: "Editor panels" })
-        .getByRole("button", { name: "Settings" })
-        .click();
-      const dialog = page.getByRole("dialog", { name: /^Page settings · / });
-      await expect(dialog).toBeVisible();
+      const dialog = await openPageSettings(page);
       for (const name of tabs) {
         const tab =
           typeof name === "string"
@@ -159,7 +155,7 @@ for (const theme of THEMES) {
         if (name === "Code") {
           await expect(
             dialog.getByText(
-              "CSS for this page only. Site-wide CSS lives in Site settings."
+              "CSS for this page only. Site-wide CSS is in Settings › Code."
             )
           ).toBeVisible();
         }
@@ -170,7 +166,7 @@ for (const theme of THEMES) {
     }
   });
 
-  test(`Site settings → Code, with the site's CSS box open (${theme})`, async ({
+  test(`Settings → Code, with the site's CSS box open (${theme})`, async ({
     page,
   }) => {
     const id = await seedPage(page, "Axe site css");
@@ -182,15 +178,7 @@ for (const theme of THEMES) {
     await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
       timeout: 60_000,
     });
-    await page
-      .getByRole("navigation", { name: "Editor panels" })
-      .getByRole("button", { name: "Settings" })
-      .click();
-    await page
-      .getByRole("dialog", { name: /^Page settings · / })
-      .getByRole("button", { name: "Site settings" })
-      .click();
-    const site = page.getByRole("dialog", { name: "Site settings" });
+    const site = await openSiteSettings(page, "Code");
     const code = site.getByRole("region", { name: "Code" });
     // "Add code" on a site with none, "Edit code" once it has some. Opening
     // the editor saves nothing.
