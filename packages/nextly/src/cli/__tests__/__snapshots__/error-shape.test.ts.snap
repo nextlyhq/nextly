@@ -2342,6 +2342,13 @@ exports[`each code, as a command ends with it > POSTGRES_SCHEMA_UNSUPPORTED 1`] 
   Docs: https://nextlyhq.com/docs/cli/errors/postgres-schema-unsupported  (POSTGRES_SCHEMA_UNSUPPORTED)"
 `;
 
+exports[`each code, as a command ends with it > PRODUCTION_DATABASE_REFUSED 1`] = `
+"✗ This database is stamped production, though its address is on this machine, and this run removes data for good, so nothing was changed. If you mean to run it on production's database, run the same command again with --production-database.
+  Why:  A database's address can look local and still be production's, reached through an SSH tunnel, a cloud SQL proxy or a forwarded port. The stamp the database carries says what it is, wherever it is reached from, so a run that can't be undone there asks for this run's leave first.
+  Next: Or point DATABASE_URL at a development copy of the database, where every run goes ahead without asking.
+  Docs: https://nextlyhq.com/docs/cli/errors/production-database-refused  (PRODUCTION_DATABASE_REFUSED)"
+`;
+
 exports[`each code, as a command ends with it > PRODUCTION_ROLLBACK_UNCONFIRMED 1`] = `
 "✗ Refusing to roll back in production without --yes.
   Why:  \`NODE_ENV\` is \`production\`. Prefer rolling forward with a corrective migration, or restore from backup.

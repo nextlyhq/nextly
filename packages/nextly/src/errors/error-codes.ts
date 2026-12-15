@@ -67,6 +67,12 @@ export const NEXTLY_ERROR_STATUS = {
   // without asking. Separate from FORBIDDEN: the person's permissions are
   // not the problem, the target is.
   NOT_A_LOCAL_DATABASE: 403,
+  // The command line on this machine asked for a critical run, or one that
+  // removes data for good, on a database stamped production (reached at a
+  // local address through a tunnel, a proxy or a forwarded port), without
+  // that run's own leave. Separate from FORBIDDEN: the person may hold every
+  // permission, and the database's stamp is what refuses.
+  PRODUCTION_DATABASE_REFUSED: 403,
   // The approval policy asked about a caller of a kind it does not know.
   // Refused, never let through, since an unknown caller can't be judged.
   UNKNOWN_CALLER: 403,

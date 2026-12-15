@@ -919,7 +919,7 @@
    * Each has its INK (the name, the dot, the strip's edge), a SURFACE (the
    * strip and the tag, the ink mixed into the page), a BORDER for the tag and
    * a RULE between the tag's name and its label; the strip button's hover is a
-   * ring in the ink itself. The light inks are the cards' blue (#3b6e9e) and amber (#9a5b00),
+   * ring in the ink itself. The light inks are the agreed cards' blue and amber,
    * darkened by the least step (0.003 and 0.001 in lightness, hue and chroma
    * kept) that holds the name on its strip 0.25 clear of 4.5:1. Production has no colour of its own: it is the calm "Live" label.
    * Red is only ever held: HELD's tag is its SOLID with its FOREGROUND, and a
