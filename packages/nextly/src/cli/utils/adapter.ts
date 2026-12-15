@@ -370,6 +370,10 @@ async function createForTarget(
       url: databaseUrl,
       ...(schema === DEFAULT_POSTGRES_SCHEMA ? {} : { schema }),
       ...(readOnly ? { readOnly: true } : {}),
+      // A SQLite file keeps the journal mode the app chose: the app's own open sets it, and a
+      // switch here would need the file to itself, so a reader or an uncommitted write the app
+      // holds would refuse the command.
+      wal: false,
     });
   } catch (error) {
     return failed(error);
