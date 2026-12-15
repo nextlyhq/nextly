@@ -26,6 +26,7 @@ import { expect, type Page, type Request } from "@playwright/test";
 
 import { canvasRoot } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
+import { publishDesignChanges } from "./support/design-changes";
 import { openTextTabGroup } from "./support/design-groups";
 import { manageFonts } from "./support/fonts-settings";
 import { LOCK } from "./support/locks";
@@ -171,6 +172,8 @@ test("two catalogue fonts in use load only from the site, on the canvas and on t
     });
     const added = await stored(page);
     await writeStyle(page, { tokens: ROLE_TOKENS, fonts: added.fonts });
+    // The fonts and their jobs wait for Publish, and this reads a published page.
+    await publishDesignChanges(page.request);
 
     const slug = `fonts-network-${STAMP}`;
     const created = await page.request.post(PAGES, {
@@ -567,7 +570,7 @@ test("at 240px every Site text sample is whole, in the site's Headings font, and
 
     await expect(
       section.getByRole("button", { name: /^Default text: Heading 1,/ })
-    ).toContainText("H1 · 32 → 48 / 1.17");
+    ).toContainText("H1 · 32 → 48 px / 1.17");
     const samples = section.locator(".nx-site-text__preview");
     await expect(samples).toHaveCount(10);
     // Whole: no sample is cut or scrolls.

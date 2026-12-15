@@ -20,6 +20,7 @@ import {
   pressSave,
 } from "./canvas/editor-driver";
 import { expectNoAxeViolations } from "./support/axe";
+import { publishDesignChanges } from "./support/design-changes";
 import { fontDetails, fontRow, manageFonts } from "./support/fonts-settings";
 import { signInAsLimitedUser } from "./support/limited-user";
 import { LOCK } from "./support/locks";
@@ -177,7 +178,7 @@ test("a Google font added in Design is previewed, picked in the inspector, and l
     await panel
       .getByRole("button", { name: "Back to this site’s fonts" })
       .press("Enter");
-    await expect(fontRow(panel, "Fixture Sans")).toContainText("1 style");
+    await expect(fontRow(panel, "Fixture Sans")).toContainText("100–900");
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
 
@@ -210,6 +211,8 @@ test("a Google font added in Design is previewed, picked in the inspector, and l
       .click();
     await expect.poll(() => canvasFamily(page)).toMatch(/^"?Fixture Sans"?,/);
 
+    // The added font waits for Publish, as every Design change does.
+    await publishDesignChanges(page.request);
     await pressSave(page);
     await expect(page.locator('[data-topbar="end"]')).not.toContainText(
       /Saving/
