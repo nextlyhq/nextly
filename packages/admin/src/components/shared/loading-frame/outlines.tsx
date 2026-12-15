@@ -470,6 +470,12 @@ export function ListToolbarOutline(): JSX.Element {
   );
 }
 
+/**
+ * A collection's entry list's head actions, by width: its New button alone,
+ * since the API button is off until the reader turns it on in Columns.
+ */
+export const ENTRY_LIST_HEAD_ACTIONS: readonly number[] = [112];
+
 /** A collection's (or any list's) page: its head, then its table. */
 export function ListOutline({
   title,

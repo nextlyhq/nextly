@@ -339,6 +339,36 @@ export function useDesignHeaderSlot(): HTMLElement | null {
   return React.useContext(DesignHeaderSlot);
 }
 
+/**
+ * Where "Publish design changes" goes: a row of its own under the title,
+ * whichever tab is open, drawn there by the panel's frame, which reads the
+ * site style. A row rather than the title's: the title row already holds the
+ * style guide and the open tab's controls. Whether its list is open is kept
+ * here too, by the panel, which outlives the frame's remount after a discard.
+ * `element` is `null` until the header has mounted.
+ */
+export interface DesignChangesPlace {
+  readonly element: HTMLElement | null;
+  readonly open: boolean;
+  readonly setOpen: (open: boolean) => void;
+}
+
+/** `undefined` outside a Design panel, such as the Fonts page. */
+const DesignChangesSlot = React.createContext<DesignChangesPlace | undefined>(
+  undefined
+);
+
+/** Where "Publish design changes" is drawn, inside a Design panel. */
+export function useDesignChangesSlot(): DesignChangesPlace | undefined {
+  return React.useContext(DesignChangesSlot);
+}
+
+/**
+ * The row holds no box of its own, so the header's gap opens only while it
+ * draws something: nothing waiting, nothing shows.
+ */
+const CHANGES_ROW: React.CSSProperties = { display: "contents" };
+
 /** The tabs as they are, for a panel with nothing around them. */
 function noFrame(tabs: React.ReactNode): React.ReactNode {
   return tabs;
@@ -395,6 +425,18 @@ export function DesignPanel({
   // State rather than a ref, so a tab reading the slot renders again once the
   // header element exists.
   const [slot, setSlot] = React.useState<HTMLElement | null>(null);
+  const [changesSlot, setChangesSlot] = React.useState<HTMLElement | null>(
+    null
+  );
+  const [changesOpen, setChangesOpen] = React.useState(false);
+  const changesPlace = React.useMemo(
+    () => ({
+      element: changesSlot,
+      open: changesOpen,
+      setOpen: setChangesOpen,
+    }),
+    [changesSlot, changesOpen]
+  );
   // Drawn once per tab and per set of tabs: the header's own update above
   // re-renders this panel, and that is no reason to rebuild the open tab.
   const open = React.useMemo(() => tabs[current](), [tabs, current]);
@@ -478,6 +520,7 @@ export function DesignPanel({
               />
             </div>
           </div>
+          <div ref={setChangesSlot} style={CHANGES_ROW} />
           <TabsList
             aria-label={EDITOR_WORDS.design}
             className="nx-pb-design__tabs"
@@ -507,21 +550,23 @@ export function DesignPanel({
         </div>
         <DesignBrowseContext.Provider value={browse}>
           <DesignHeaderSlot.Provider value={slot}>
-            {/* A style change undone or redone is written behind the frame's
-              and the open tab's back, so both are mounted afresh to read it. */}
-            <RemountOnStyleReplay>
-              {frame(
-                DESIGN_VIEWS.map(entry => (
-                  <TabsContent
-                    key={entry.value}
-                    value={entry.value}
-                    className="nx-pb-design__body"
-                  >
-                    {entry.value === current ? open : null}
-                  </TabsContent>
-                ))
-              )}
-            </RemountOnStyleReplay>
+            <DesignChangesSlot.Provider value={changesPlace}>
+              {/* A style change undone or redone is written behind the frame's
+                and the open tab's back, so both are mounted afresh to read it. */}
+              <RemountOnStyleReplay>
+                {frame(
+                  DESIGN_VIEWS.map(entry => (
+                    <TabsContent
+                      key={entry.value}
+                      value={entry.value}
+                      className="nx-pb-design__body"
+                    >
+                      {entry.value === current ? open : null}
+                    </TabsContent>
+                  ))
+                )}
+              </RemountOnStyleReplay>
+            </DesignChangesSlot.Provider>
           </DesignHeaderSlot.Provider>
         </DesignBrowseContext.Provider>
       </Tabs>

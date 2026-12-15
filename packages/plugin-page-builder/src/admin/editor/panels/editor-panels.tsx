@@ -24,7 +24,6 @@ import type {
 } from "@nextlyhq/builder";
 import {
   type UseBuilderChecklistResult,
-  ComponentsPanel,
   InsertPicker,
   LayersPanel,
   useInsertPicker,
@@ -63,6 +62,7 @@ import type {
   CanvasInputs,
   SiteStyleInputs,
 } from "../canvas/use-render-inputs";
+import { ComponentsPanelWithActions } from "../components/component-row-actions";
 import {
   offeredSelfOf,
   withoutSelf,
@@ -1168,7 +1168,7 @@ export function editorPanelRenderer({
               component being edited, and those that place it.
             */
       components: () => (
-        <ComponentsPanel
+        <ComponentsPanelWithActions
           editor={editor}
           components={offered.components}
           componentDefinitions={offered.definitions}
@@ -1194,6 +1194,10 @@ export function editorPanelRenderer({
             ? {}
             : { onEditComponent: componentView.onEditComponent })}
           mayCreate={componentVerbs.mayCreate}
+          // Rename where the author may change a component (the host offers
+          // Edit only then), Duplicate where they may make one.
+          mayRename={componentView.onEditComponent !== undefined}
+          mayDuplicate={componentVerbs.mayCreate}
           // On the search Add's "Open Components" sent, once.
           {...(componentsSearch === undefined
             ? {}

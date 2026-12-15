@@ -11,6 +11,10 @@
  * component always had for it. The stored values never change: `header`,
  * `footer`, and empty for Anywhere (a never-set component reads the same).
  *
+ * A new component starts with the "Use as" its create form's address asks for
+ * (`?use-as=header`), as the Components list's "New header" and "New footer"
+ * open it; one that already has a value keeps it.
+ *
  * The admin draws the field's label, description and error around it, as it
  * does around every plugin field editor; the label also names the menu.
  *
@@ -23,15 +27,18 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@nextlyhq/ui";
-import type { JSX } from "react";
+import { useEffect, useRef, type JSX } from "react";
 import {
   useController,
+  useFormContext,
   type Control,
   type FieldValues,
   type Path,
 } from "react-hook-form";
 
 import { layoutAreaOptions } from "../../collections/areas";
+
+import { presetUseAsFrom } from "./use-as-preset";
 
 /** What an empty "Use as" is called, and chosen by. */
 const ANYWHERE_LABEL = "Anywhere";
@@ -81,6 +88,27 @@ export function UseAsField<TFieldValues extends FieldValues = FieldValues>({
   disabled = false,
 }: UseAsFieldProps<TFieldValues>): JSX.Element {
   const { field, fieldState } = useController({ name, control });
+  // `null` outside an entry form's provider, as in a form of the plugin's own.
+  const form = useFormContext<TFieldValues>() as ReturnType<
+    typeof useFormContext<TFieldValues>
+  > | null;
+  // Once, as the form opens: the value the address asks a new component to
+  // start with, made the form's starting value, so nothing reads as unsaved
+  // before the author has changed anything.
+  // Asked once: an author who later sets Anywhere keeps it.
+  const presetAsked = useRef(false);
+  useEffect(() => {
+    if (presetAsked.current) return;
+    presetAsked.current = true;
+    const preset = presetUseAsFrom(
+      window.location.search,
+      window.location.pathname
+    );
+    if (preset === null || choiceOf(field.value) !== ANYWHERE_CHOICE) return;
+    const value = preset as TFieldValues[typeof name];
+    if (form === null) field.onChange(value);
+    else form.resetField(name, { defaultValue: value });
+  }, [field, form, name]);
   const label =
     typeof declaration?.label === "string" ? declaration.label : "Use as";
   return (

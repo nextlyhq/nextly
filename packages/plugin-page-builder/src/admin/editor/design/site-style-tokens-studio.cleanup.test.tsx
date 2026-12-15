@@ -31,6 +31,11 @@ const panels = vi.hoisted(() => ({
       },
 }));
 
+// "Publish design changes" reads the site style on its own, through a query
+// these studios are drawn without; its own tests draw it.
+vi.mock("./publish-design-changes", () => ({
+  PublishDesignChangesInHeader: () => null,
+}));
 vi.mock("@nextlyhq/plugin-sdk/client", () => ({ useCan: () => calls.may }));
 
 vi.mock("../../site-style-client", async () => ({

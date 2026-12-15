@@ -18,6 +18,7 @@
  */
 import {
   asOneLine,
+  oneParagraphLines,
   COLLECTION_LIST_TYPE,
   type BlockNode,
 } from "@nextlyhq/blocks-engine";
@@ -166,7 +167,7 @@ function headingWordsIn(
   if (node.type === COLLECTION_LIST_TYPE) return undefined;
   if (node.type === HEADING_BLOCK) {
     const props = reading === undefined ? node.props : reading.fill(node);
-    const words = asOneLine(text(props?.text));
+    const words = asOneLine(oneParagraphLines(props?.text));
     if (words !== "") return words;
   }
   return firstHeadingWords(Object.values(node.slots ?? {}).flat(), reading);

@@ -24,6 +24,8 @@ import {
   useMemo,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
+  useRef,
   forwardRef,
   type RefAttributes,
   type ForwardRefExoticComponent,
@@ -51,6 +53,10 @@ import {
 } from "@admin/components/ui/table/data-table/DataTableView";
 import { pluginColumnsDeciding } from "@admin/components/ui/table/data-table/plugin-registry";
 import {
+  CAPPED_ADDRESS_CELL,
+  CAPPED_TITLE_CELL,
+} from "@admin/components/ui/table/data-table/row-actions";
+import {
   ListView,
   type ListColumnsControl,
 } from "@admin/components/ui/table/list-view";
@@ -62,6 +68,7 @@ import {
 } from "@admin/lib/plugins/action-holds";
 
 import { BulkActionBar } from "./BulkActionBar";
+import { drawsAsText } from "./EntryTableCell";
 import {
   buildEntryColumns,
   getEntryTitleField,
@@ -299,13 +306,75 @@ function PluginFilterMenuSections({
 }
 
 /**
- * The table's row selection, and the bulk actions it is offered for. Rows are
- * selectable only when some bulk action is offered on them, and a row's
- * Delete only with the delete permission. A plugin's declared bulk action
- * counts as one: the server sends it only to a reader who may run it, and a
- * reader holding none of the built-in ones still needs the checkboxes to
- * reach it.
+ * A cell's content in a box capped by `className`: past the cap the browser
+ * cuts it with "…", and the box's tooltip holds the whole of what is drawn,
+ * read from the drawn text itself, so a title shown in another language, or
+ * marked with its language, is held whole as it is shown.
  */
+function CappedText({
+  className,
+  children,
+}: {
+  className: string;
+  children: ReactNode;
+}): ReactNode {
+  const box = useRef<HTMLSpanElement>(null);
+  // After every draw, since the drawn text may change without the cell's
+  // props doing so (a translated title arriving).
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (element) element.title = element.textContent ?? "";
+  });
+  return (
+    <span ref={box} data-capped-text="" className={className}>
+      {children}
+    </span>
+  );
+}
+
+/**
+ * Whether a column's cells are a line of text, which a cap can cut: as the
+ * list's cell draws its field (`drawsAsText`). A title or address column of
+ * another type (a checkbox, chips, an image) is left as it is: a capped box
+ * would clip what it draws and move a centred checkbox, and its tooltip
+ * would read nothing useful. The built-in title and address columns name no
+ * field type: they are text.
+ */
+function drawsText(column: NextlyColumn<Record<string, unknown>>): boolean {
+  return column.fieldType === undefined || drawsAsText(column.fieldType);
+}
+
+/**
+ * `columns` with the title's and the address's cells capped, each by its
+ * own width: a long title or slug no longer widens its column past the cap,
+ * and where the window is narrower still, the column gives way (`shrink`)
+ * and its text is cut sooner. So a list with its default columns fits a
+ * narrow window, and the whole text is in the cell's tooltip.
+ */
+function withCappedText(
+  columns: readonly NextlyColumn<Record<string, unknown>>[],
+  titleField: string | undefined
+): readonly NextlyColumn<Record<string, unknown>>[] {
+  return columns.map(column => {
+    const cell = column.cell;
+    const shrink =
+      column.name === titleField
+        ? "title"
+        : column.name === "slug"
+          ? "address"
+          : undefined;
+    if (shrink === undefined || cell === undefined || !drawsText(column)) {
+      return column;
+    }
+    const cap = shrink === "title" ? CAPPED_TITLE_CELL : CAPPED_ADDRESS_CELL;
+    return {
+      ...column,
+      shrink,
+      cell: context => <CappedText className={cap}>{cell(context)}</CappedText>,
+    };
+  });
+}
+
 /**
  * `columns` with `marks` drawn after the title in the title column: the
  * column's own cell first, as it is drawn without them, then the marks.
@@ -331,6 +400,14 @@ function withTitleMarks(
   });
 }
 
+/**
+ * The table's row selection, and the bulk actions it is offered for. Rows are
+ * selectable only when some bulk action is offered on them, and a row's
+ * Delete only with the delete permission. A plugin's declared bulk action
+ * counts as one: the server sends it only to a reader who may run it, and a
+ * reader holding none of the built-in ones still needs the checkboxes to
+ * reach it.
+ */
 function useEntryTableSelection(
   collection: EntryTableProps["collection"],
   declaredBulkActions: readonly DeclaredBulkAction[] = []
@@ -480,7 +557,11 @@ export const EntryTable: ForwardRefExoticComponent<
   );
   const columns = useMemo(
     () => [
-      ...withTitleMarks(ownColumns, titleField, titleMarks),
+      ...withTitleMarks(
+        withCappedText(ownColumns, titleField),
+        titleField,
+        titleMarks
+      ),
       ...(declaredColumns ?? []),
     ],
     [ownColumns, titleField, titleMarks, declaredColumns]

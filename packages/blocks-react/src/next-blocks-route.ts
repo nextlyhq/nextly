@@ -53,7 +53,11 @@ import {
   type ImageCopies,
 } from "./image-slot";
 import { routeCustomCss } from "./next-custom-css";
-import { drawnDocumentOf, fittedFor } from "./next-documents";
+import {
+  drawnDocumentOf,
+  embeddedDraftsFor,
+  fittedFor,
+} from "./next-documents";
 import {
   listPageSlug,
   linkLanguageOf,
@@ -253,21 +257,31 @@ function codeSummary(issues: readonly PageIssue[]): string {
  * read, tagged with the Singles it names, as it caches its other reads: the
  * page is prerendered, and under Cache Components a prerender refuses a read
  * outside the cache that takes the current time, as a Single's read does.
+ *
+ * A render the route's draft gate grants the drafts of what the page embeds
+ * (a preview) is told so, and its read is never cached: the site style as it
+ * is being edited must not reach a cache another visitor is served from.
+ * Asked only after the cheaper answers, so a visit reads nothing more.
  */
 async function configuredSiteStylesFor(
   config: BlocksPageConfig,
   isPublic: boolean,
-  window: number | false | undefined
+  window: number | false | undefined,
+  drafts: () => Promise<boolean>
 ): Promise<SiteStylesInput | undefined> {
   const provider = config.siteStyles;
   if (!isSiteStylesProvider(provider)) return provider;
-  if (!isPublic) return await provider.read();
+  if (await drafts()) return await provider.read({ drafts: true });
+  if (!isPublic) return await provider.read({ drafts: false });
   // `null` stands for "none" inside the cache, which keeps values as JSON.
-  const read = await cachedFind(async () => (await provider.read()) ?? null, {
-    tags: provider.singles.flatMap(slug => nextlySingleTags(slug)),
-    keyParts: siteStylesKey(config, provider),
-    revalidate: await releaseBoundedRevalidate(window),
-  });
+  const read = await cachedFind(
+    async () => (await provider.read({ drafts: false })) ?? null,
+    {
+      tags: provider.singles.flatMap(slug => nextlySingleTags(slug)),
+      keyParts: siteStylesKey(config, provider),
+      revalidate: await releaseBoundedRevalidate(window),
+    }
+  );
   return read ?? undefined;
 }
 
@@ -773,7 +787,16 @@ export function blocksRouteConfig(
       // Each self-hosted font drawn at its file's current version, read
       // outside the site style's own cached read, under the media tags.
       const configuredSiteStyles = await withFontVersions(
-        await configuredSiteStylesFor(config, isPublic, listWindow),
+        await configuredSiteStylesFor(
+          config,
+          isPublic,
+          listWindow,
+          // A preview granted the drafts of what this page embeds draws the
+          // site's style as it is being edited too.
+          async () =>
+            (await embeddedDraftsFor(config, entry, context)).kind !==
+            "published"
+        ),
         config,
         readerFor(config),
         mediaCache

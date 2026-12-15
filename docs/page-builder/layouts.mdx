@@ -161,6 +161,19 @@ warning:
 [page-builder] header & footer sets are not all carried over to each page's own header and footer yet. Every page draws as before, and the sets stay until it finishes; the next start or jobs sweep carries on.
 ```
 
+The admin says so too, to people who may change the site's settings (the **Manage page builder
+site settings** permission, the one Settings asks): the Page Builder overview shows a warning, and
+the builder shows a notice they can dismiss, naming the reason in plain words:
+
+```text
+Header and footer conversion didn't finish: <reason>. Pages keep their current header and footer. It retries at the next start.
+```
+
+The reason is one of three: the database hasn't been updated for this release yet (run
+`nextly migrate`, or `nextly db:sync` in development), some pages or settings were being changed
+while it ran, or an unexpected error stopped it, with the details in the server log. The notice
+goes once a later pass finishes.
+
 It needs no migration and no command. A site restored from a backup, or importing an archive,
 made before the upgrade is carried over the same way on its next start or jobs run. A file
 exported from a set (see [Moving between sites](/docs/page-builder/moving-between-sites))
