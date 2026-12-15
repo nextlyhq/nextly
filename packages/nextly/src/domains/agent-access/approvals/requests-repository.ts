@@ -49,13 +49,22 @@ export interface ApprovalRequestsDatabase {
       columns?: string[];
       orderBy?: { column: string; direction?: "asc" | "desc" }[];
       limit?: number;
+      offset?: number;
     }
   ): Promise<T[]>;
+  count(table: string, options?: { where?: WhereClause }): Promise<number>;
   updateCount(
     table: string,
     data: Record<string, unknown>,
     where: WhereClause
   ): Promise<number>;
+}
+
+/** The requests of one credential family, as the list and its count read them. */
+function byFamily(familyId: string): WhereClause {
+  return {
+    and: [{ column: "credentialFamilyId", op: "=", value: familyId }],
+  };
 }
 
 /** A request as it is first recorded. */
@@ -229,27 +238,33 @@ export class ApprovalRequestsRepository {
     return row === undefined ? null : rowFrom(row);
   }
 
-  /** A credential family's requests, newest first. */
+  /** A credential family's requests, newest first: `limit` of them, after the first `offset`. */
   async listForFamily(
     familyId: string,
-    limit: number
+    limit: number,
+    offset = 0
   ): Promise<ApprovalRequestRow[]> {
     const rows = await this.db.select<Record<string, unknown>>(
       APPROVAL_REQUESTS_TABLE,
       {
-        where: {
-          and: [{ column: "credentialFamilyId", op: "=", value: familyId }],
-        },
+        where: byFamily(familyId),
         orderBy: [
           { column: "createdAt", direction: "desc" },
           { column: "id", direction: "desc" },
         ],
         limit,
+        offset,
       }
     );
     return rows.flatMap(row => {
       const read = rowFrom(row);
       return read === null ? [] : [read];
+    });
+  }
+  /** How many requests a credential family has made: the list's true total. */
+  countForFamily(familyId: string): Promise<number> {
+    return this.db.count(APPROVAL_REQUESTS_TABLE, {
+      where: byFamily(familyId),
     });
   }
 
@@ -278,7 +293,9 @@ export class ApprovalRequestsRepository {
         and: [
           byId(id),
           { column: "runId", op: "IS NULL" },
-          { column: "state", op: "=", value: "waiting" },
+          // Waiting when the request is made, approved when a stop part-way
+          // left an approved long plan without its run.
+          { column: "state", op: "IN", value: ["waiting", "approved"] },
         ],
       }
     );

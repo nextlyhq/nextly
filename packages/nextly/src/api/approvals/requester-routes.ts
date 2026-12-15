@@ -16,12 +16,16 @@
  * @module api/approvals/requester-routes
  * @experimental
  */
+import { z } from "zod";
+
 import { acceptedOwnOrigin } from "../../auth/csrf/validate";
 import { approvalPagePath } from "../../domains/agent-access/approvals/approval-notice";
 import type { ApprovalRequests } from "../../domains/agent-access/approvals/approval-requests";
 import { stateAt } from "../../domains/agent-access/approvals/request-states";
 import type { ApprovalRequestRow } from "../../domains/agent-access/approvals/types";
+import { genericPublicMessage } from "../../errors/error-codes";
 import { NextlyError } from "../../errors/nextly-error";
+
 import type { ApprovalRequestState } from "../../schemas/approval-requests/types";
 import type { CommandDoorCaller } from "../command-door/authenticate";
 import { respondAction, respondDoc, respondList } from "../response-shapes";
@@ -29,8 +33,14 @@ import { respondAction, respondDoc, respondList } from "../response-shapes";
 /** The first path segment the routes answer under `{api}/command`. */
 const APPROVALS = "approvals";
 
-/** The most requests one list answers. */
+/** The most requests one list answers, and the page size when none is asked. */
 const LIST_LIMIT = 50;
+
+/** A list's page and size, from its query: page 1 of 50 unless asked. */
+const LIST_QUERY = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(LIST_LIMIT).default(LIST_LIMIT),
+});
 
 /** Each stored state as the caller reads it: running is still approved. */
 const STATE_WORDS: Readonly<Record<ApprovalRequestState, string>> = {
@@ -94,6 +104,59 @@ function notFound(): NextlyError {
   });
 }
 
+/** A known address asked with a method it does not take, as the door answers it. */
+function methodNotAllowed(): NextlyError {
+  return new NextlyError({
+    code: "METHOD_NOT_ALLOWED",
+    publicMessage: genericPublicMessage("METHOD_NOT_ALLOWED"),
+  });
+}
+
+/** The method each address under the routes takes, or null for an address that is not one. */
+function methodFor(
+  id: string | undefined,
+  action: string | undefined,
+  rest: readonly string[]
+): "GET" | "POST" | null {
+  if (rest.length > 0) return null;
+  if (id === undefined || action === undefined) return "GET";
+  return action === "withdraw" ? "POST" : null;
+}
+
+/** Page `page` of the caller's family's requests, in the list's canonical shape. */
+async function familyList(
+  req: Request,
+  family: string | null,
+  approvals: () => ApprovalRequests
+): Promise<Response> {
+  const query = LIST_QUERY.safeParse(
+    Object.fromEntries(new URL(req.url).searchParams)
+  );
+  if (!query.success) {
+    throw NextlyError.invalidInput({
+      message: "Give page as a whole number from 1, and limit from 1 to 50.",
+    });
+  }
+  const { page, limit } = query.data;
+  const { rows, total } =
+    family === null
+      ? { rows: [], total: 0 }
+      : await approvals().listForFamily(family, { page, limit });
+  const origin = acceptedOwnOrigin(req);
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  return respondList(
+    rows.map(row => viewOf(row, origin, Date.now())),
+    {
+      total,
+      page,
+      limit,
+      totalPages,
+      hasNext: page < totalPages,
+      hasPrev: page > 1,
+    }
+  );
+}
+
 /**
  * Answer a call under `{api}/command/approvals` from an admitted `caller`.
  *
@@ -108,36 +171,19 @@ export async function answerApprovals(
   const [, , id, action, ...rest] = params;
   const family = familyOf(caller);
   const origin = acceptedOwnOrigin(req);
-  if (rest.length > 0) throw notFound();
-  if (id === undefined && req.method === "GET") {
-    const rows =
-      family === null
-        ? []
-        : await approvals().listForFamily(family, LIST_LIMIT + 1);
-    const items = rows.slice(0, LIST_LIMIT);
-    return respondList(
-      items.map(row => viewOf(row, origin, Date.now())),
-      {
-        total: items.length,
-        page: 1,
-        limit: LIST_LIMIT,
-        totalPages: 1,
-        hasNext: rows.length > LIST_LIMIT,
-        hasPrev: false,
-      }
-    );
-  }
-  if (id !== undefined && action === undefined && req.method === "GET") {
+  const method = methodFor(id, action, rest);
+  if (method === null) throw notFound();
+  if (req.method !== method) throw methodNotAllowed();
+  if (id === undefined) return familyList(req, family, approvals);
+  if (action === undefined) {
     const row = await approvals().get(id);
     if (row === null || row.credentialFamilyId !== family) throw notFound();
     return respondDoc(viewOf(row, origin, Date.now()));
   }
-  if (id !== undefined && action === "withdraw" && req.method === "POST") {
-    if (family === null) throw notFound();
-    const row = await approvals().withdraw(id, { familyId: family });
-    return respondAction("The approval request was withdrawn.", {
-      item: viewOf(row, origin, Date.now()),
-    });
-  }
-  throw notFound();
+  // The withdrawal, the one address left.
+  if (family === null) throw notFound();
+  const row = await approvals().withdraw(id, { familyId: family });
+  return respondAction("The approval request was withdrawn.", {
+    item: viewOf(row, origin, Date.now()),
+  });
 }

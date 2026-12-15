@@ -22,7 +22,8 @@ export const APPROVAL_REQUEST_LIFETIME_MS: number = 60 * 60 * 1000;
  * Each state's allowed next states.
  *
  * - A waiting request is approved or refused by its person, withdrawn by its
- *   caller, or expires.
+ *   caller, or expires; a long plan's request fails when its background run
+ *   was cancelled before anyone decided.
  * - An approved request starts running; or, when its caller no longer
  *   stands, fails before anything runs.
  * - A running request ran, failed, or found its target changed.
@@ -31,7 +32,7 @@ export const APPROVAL_REQUEST_LIFETIME_MS: number = 60 * 60 * 1000;
 const REQUEST_MOVES: Readonly<
   Record<ApprovalRequestState, readonly ApprovalRequestState[]>
 > = {
-  waiting: ["approved", "refused", "withdrawn", "expired"],
+  waiting: ["approved", "refused", "withdrawn", "expired", "failed"],
   approved: ["running", "failed"],
   running: ["ran", "failed", "out_of_date"],
   ran: [],

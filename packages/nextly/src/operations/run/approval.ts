@@ -67,6 +67,8 @@ export interface ApprovalQuestion {
    * that has no plan.
    */
   readonly heldPlan: {
+    /** The plan's id, read with its fingerprint so the two never come apart. */
+    readonly id: string;
     readonly fingerprint: string;
     readonly steps: readonly string[];
     readonly summary: OperationPlanSummary | null;

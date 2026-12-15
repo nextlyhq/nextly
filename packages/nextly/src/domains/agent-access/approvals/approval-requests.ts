@@ -55,6 +55,16 @@ import type {
 export const INLINE_PLAN_ITEMS = 5;
 
 /**
+ * The states in which a long plan's request still holds its background run:
+ * not decided yet, approved, or running. A run cancelled then ends the request.
+ */
+const RUN_HELD_STATES: readonly ApprovalRequestState[] = [
+  "waiting",
+  "approved",
+  "running",
+];
+
+/**
  * Where a long plan's data run is kept: recorded waiting for approval with
  * the request, let go once it is approved, and cancelled when it ends
  * otherwise.
@@ -65,6 +75,8 @@ export interface ApprovalLongRuns {
   startWaiting(requestId: string): Promise<string>;
   release(runId: string): Promise<void>;
   cancel(runId: string): Promise<void>;
+  /** The run's state as recorded (`waiting_for_approval`, `cancelled`, ...), or null when it is gone. */
+  stateOf(runId: string): Promise<string | null>;
 }
 
 /**
@@ -205,7 +217,9 @@ export class ApprovalRequests {
     // which frees its key for this one.
     for (let attempt = 0; attempt < 2; attempt++) {
       const standing = await this.waitingFor(dedupeKey);
-      if (standing !== null) return standing;
+      // A long plan's request whose run a stop part-way never attached gets
+      // it now, so it never runs inline.
+      if (standing !== null) return this.withLongRun(standing);
       const now = this.now();
       const id = randomUUID();
       const made = await this.repo.insert({
@@ -243,16 +257,22 @@ export class ApprovalRequests {
 
   /**
    * The requests made through one sign-in and the passes made from it,
-   * newest first.
+   * newest first: page `page` of `limit`, and how many there are in all.
    */
   // Reached through the store a door is handed (`api/approvals/requester-routes`).
   // fallow-ignore-next-line unused-class-member
   async listForFamily(
     familyId: string,
-    limit = 50
-  ): Promise<ApprovalRequestRow[]> {
-    const rows = await this.repo.listForFamily(familyId, limit);
-    return Promise.all(rows.map(row => this.settled(row)));
+    { page, limit }: { page: number; limit: number }
+  ): Promise<{ rows: ApprovalRequestRow[]; total: number }> {
+    const [rows, total] = await Promise.all([
+      this.repo.listForFamily(familyId, limit, (page - 1) * limit),
+      this.repo.countForFamily(familyId),
+    ]);
+    return {
+      rows: await Promise.all(rows.map(row => this.settled(row))),
+      total,
+    };
   }
 
   /**
@@ -379,10 +399,44 @@ export class ApprovalRequests {
     });
     const ended = await this.mustGet(id);
     // A long plan stopped before its run started: its run waits no more.
-    if (ended.state === "failed" && row.state === "approved") {
-      await this.endRun(ended);
+    if (ended.state === "failed" && ended.runId !== null) {
+      const runs = this.deps.longRuns?.();
+      const runId = ended.runId;
+      if (runs !== undefined) {
+        await this.tell(async () => {
+          if ((await runs.stateOf(runId)) === "waiting_for_approval") {
+            await runs.cancel(runId);
+          }
+        });
+      }
     }
     return ended;
+  }
+
+  /**
+   * `row`, with the background run a long plan runs in: started waiting for
+   * approval and attached where the request has none, as when a stop came
+   * between making the request and attaching it. Of two callers attaching at
+   * once, one run is kept and the other cancelled. A short plan, or one with
+   * its run, is returned as it is.
+   *
+   * @experimental
+   */
+  async withLongRun(row: ApprovalRequestRow): Promise<ApprovalRequestRow> {
+    if (row.items.length <= INLINE_PLAN_ITEMS || row.runId !== null) {
+      return row;
+    }
+    const longRuns = this.deps.longRuns?.();
+    if (longRuns === undefined) {
+      throw NextlyError.internal({
+        logContext: { reason: "approval-long-plan-without-runs", id: row.id },
+      });
+    }
+    const runId = await longRuns.startWaiting(row.id);
+    if (!(await this.repo.setRun(row.id, runId, this.now()))) {
+      await this.tell(() => longRuns.cancel(runId));
+    }
+    return this.mustGet(row.id);
   }
 
   /**
@@ -410,10 +464,13 @@ export class ApprovalRequests {
     return settled.state === "waiting" ? settled : null;
   }
 
-  /** `row`, its expiry written first when its hour is over. */
+  /**
+   * `row`, its expiry written first when its hour is over, and its end when
+   * the background run a long plan runs in was cancelled.
+   */
   private async settled(row: ApprovalRequestRow): Promise<ApprovalRequestRow> {
     const now = this.now();
-    if (!waitIsOver(row, now)) return row;
+    if (!waitIsOver(row, now)) return this.endedWithItsRun(row);
     const moved = await this.repo.move({
       id: row.id,
       from: ["waiting"],
@@ -426,22 +483,53 @@ export class ApprovalRequests {
     return moved ? this.afterEnd(read) : read;
   }
 
+  /**
+   * `row`, ended failed when its long plan's background run was cancelled
+   * (an administrator's cancel is final): the items that ran stay in its
+   * result, and its inputs are cleared. Read, as its expiry is, rather than
+   * swept; asked only of a long plan's request that has not ended.
+   */
+  private async endedWithItsRun(
+    row: ApprovalRequestRow
+  ): Promise<ApprovalRequestRow> {
+    const runs = this.deps.longRuns?.();
+    if (
+      row.runId === null ||
+      runs === undefined ||
+      !RUN_HELD_STATES.includes(row.state) ||
+      (await runs.stateOf(row.runId)) !== "cancelled"
+    ) {
+      return row;
+    }
+    const now = this.now();
+    const moved = await this.repo.move({
+      id: row.id,
+      from: [row.state],
+      to: "failed",
+      set: {
+        ...endingColumns(row, now),
+        result: row.result ?? [],
+        error_code: "APPROVAL_RUN_CANCELLED",
+        ran_at: now,
+      },
+      now,
+    });
+    const read = await this.mustGet(row.id);
+    if (moved) {
+      await this.tell(() =>
+        this.deps
+          .notices()
+          .remove({ kind: APPROVAL_WAITING_NOTICE, subjectId: row.id })
+      );
+    }
+    return read;
+  }
+
   /** After a request is made: its long plan's run, and its Inbox item. */
   private async afterHold(
     row: ApprovalRequestRow
   ): Promise<ApprovalRequestRow> {
-    let held = row;
-    if (row.items.length > INLINE_PLAN_ITEMS) {
-      const longRuns = this.deps.longRuns?.();
-      if (longRuns === undefined) {
-        throw NextlyError.internal({
-          logContext: { reason: "approval-long-plan-without-runs", id: row.id },
-        });
-      }
-      const runId = await longRuns.startWaiting(row.id);
-      await this.repo.setRun(row.id, runId, this.now());
-      held = await this.mustGet(row.id);
-    }
+    const held = await this.withLongRun(row);
     await this.tell(() =>
       this.deps.notices().record({
         kind: APPROVAL_WAITING_NOTICE,

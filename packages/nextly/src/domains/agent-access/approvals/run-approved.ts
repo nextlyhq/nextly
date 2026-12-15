@@ -308,13 +308,15 @@ export async function runApproved(
     return releaseLongRun(deps, request.id, request.runId);
   }
   if (request.state !== "approved") return request;
-  const fallen = await standingEnd(deps, request, []);
-  if (fallen !== null) return deps.requests.finish(id, fallen);
-  if (request.runId !== null) {
-    if (!(await deps.requests.claim(id))) return deps.requests.get(id);
-    return releaseLongRun(deps, request.id, request.runId);
-  }
+  // A long plan runs in its background run, even one a stop part-way left
+  // without it: never inline.
+  const held = await deps.requests.withLongRun(request);
   if (!(await deps.requests.claim(id))) return deps.requests.get(id);
+  // After the claim, so a pass revoked up to the moment this runner took the
+  // request still stops it; nothing has run yet.
+  const fallen = await standingEnd(deps, held, []);
+  if (fallen !== null) return deps.requests.finish(id, fallen);
+  if (held.runId !== null) return releaseLongRun(deps, held.id, held.runId);
   let end: ApprovalRunEnd;
   try {
     end = await runInline(deps, request);

@@ -231,5 +231,8 @@ export function approvalLongRuns(
     async cancel(runId) {
       await runs().cancel(runId);
     },
+    async stateOf(runId) {
+      return (await runs().get(runId))?.state ?? null;
+    },
   };
 }

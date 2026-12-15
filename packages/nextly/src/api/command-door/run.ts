@@ -276,7 +276,7 @@ function holdAtPage(
           command: question.operation.command,
           // The body is JSON, so its input is too.
           input: (input ?? null) as JsonValue,
-          planId: question.planId ?? "",
+          planId: question.heldPlan.id,
           fingerprint: question.heldPlan.fingerprint,
           level: question.level,
           cannotBeUndone: answer.cannotBeUndone,

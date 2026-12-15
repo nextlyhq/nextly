@@ -464,6 +464,7 @@ function approvalQuestion(
       plan === null
         ? null
         : {
+            id: plan.id,
             fingerprint: plan.fingerprint,
             steps: plan.steps,
             summary: plan.summary ?? null,

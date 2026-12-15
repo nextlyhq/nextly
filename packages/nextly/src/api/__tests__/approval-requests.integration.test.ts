@@ -61,6 +61,7 @@ import {
   makeSuperAdmin,
   minute,
 } from "../../cli/__tests__/helpers/local-people";
+import { role } from "../../domains/workflows/__tests__/helpers/step-harness";
 import {
   ApprovalRequests,
   INLINE_PLAN_ITEMS,
@@ -107,6 +108,7 @@ import {
   getConfiguredTestDialects,
   type TestNextly,
 } from "../../plugins/test-nextly";
+import { APPROVAL_REQUESTS_TABLE } from "../../schemas/approval-requests/table-name";
 import { CLI_CREDENTIALS_TABLE } from "../../schemas/cli-credentials/table-name";
 import { NOTICES_TABLE } from "../../schemas/notices/table-name";
 import { consoleLogger } from "../../shared/types";
@@ -206,10 +208,11 @@ for (const dialect of getConfiguredTestDialects()) {
       method: string,
       params: string[],
       token: string,
-      body?: unknown
+      body?: unknown,
+      query = ""
     ): Promise<Answer> {
       const response = await door(
-        new Request(`${SITE}/api/${params.join("/")}`, {
+        new Request(`${SITE}/api/${params.join("/")}${query}`, {
           method,
           headers: {
             authorization: `Bearer ${token}`,
@@ -556,10 +559,16 @@ for (const dialect of getConfiguredTestDialects()) {
       const path = ["command", "approvals", id];
       const withdraw = [...path, "withdraw"];
 
-      // Another person, and another of Ada's own sign-ins.
+      // Another person, and another of Ada's own sign-ins: not read, not
+      // withdrawn, and not listed.
       for (const other of [tokens.ed, tokens.ada2]) {
         expect((await call("GET", path, other)).status).toBe(404);
         expect((await call("POST", withdraw, other)).status).toBe(404);
+        const theirs = await call("GET", ["command", "approvals"], other);
+        expect(theirs.status).toBe(200);
+        expect(
+          (theirs.body.items as { id: string }[]).map(item => item.id)
+        ).not.toContain(id);
       }
       expect((await requests.get(id))?.state).toBe("waiting");
 
@@ -818,6 +827,235 @@ for (const dialect of getConfiguredTestDialects()) {
 
       expect(ba.id).not.toBe(ab.id);
       expect(abAgain.id).toBe(ab.id);
+    });
+
+    it("answers an API key's calls to the requests as an empty list and unknown ids", async () => {
+      const postId = await post("Key reader");
+      const id = await held(postId, tokens["ada-pass"]);
+      const reader = await role(t, "approval-key-reader", [
+        ["read", FIXTURE_POSTS],
+      ]);
+      const apiKeys = t.getService("apiKeyService") as unknown as {
+        createApiKey: (
+          userId: string,
+          input: {
+            name: string;
+            tokenType: string;
+            roleId: string;
+            expiresIn: string;
+          }
+        ) => Promise<{ key: string }>;
+      };
+      const { key } = await apiKeys.createApiKey("ada", {
+        name: "approvals reader",
+        tokenType: "role-based",
+        roleId: reader,
+        expiresIn: "unlimited",
+      });
+
+      const listed = await call("GET", ["command", "approvals"], key);
+      expect(listed.status).toBe(200);
+      expect(listed.body).toMatchObject({ items: [], meta: { total: 0 } });
+      const path = ["command", "approvals", id];
+      expect((await call("GET", path, key)).status).toBe(404);
+      expect((await call("POST", [...path, "withdraw"], key)).status).toBe(404);
+      expect((await requests.get(id))?.state).toBe("waiting");
+    });
+
+    it("pages its caller's requests with their true total, and answers a known address asked the wrong way with 405", async () => {
+      await signIn("ada", "ada-pages");
+      const token = tokens["ada-pages"];
+      const made = [];
+      for (const n of [1, 2, 3]) {
+        made.push(await held(await post(`Paged ${n}`), token));
+      }
+      const list = ["command", "approvals"];
+
+      const first = await call("GET", list, token, undefined, "?limit=2");
+      expect(first.status).toBe(200);
+      expect(first.body.items).toHaveLength(2);
+      expect(first.body.meta).toMatchObject({
+        total: 3,
+        page: 1,
+        limit: 2,
+        totalPages: 2,
+        hasNext: true,
+        hasPrev: false,
+      });
+      const second = await call(
+        "GET",
+        list,
+        token,
+        undefined,
+        "?limit=2&page=2"
+      );
+      expect(second.body.items).toHaveLength(1);
+      expect(second.body.meta).toMatchObject({
+        total: 3,
+        page: 2,
+        hasNext: false,
+        hasPrev: true,
+      });
+      const seen = [
+        ...(first.body.items as { id: string }[]),
+        ...(second.body.items as { id: string }[]),
+      ].map(item => item.id);
+      expect([...seen].sort()).toEqual([...made].sort());
+      expect(
+        (await call("GET", list, token, undefined, "?limit=0")).status
+      ).toBe(400);
+
+      const one = [...list, made[0]];
+      for (const [method, path] of [
+        ["DELETE", one],
+        ["POST", one],
+        ["GET", [...one, "withdraw"]],
+        ["POST", list],
+      ] as const) {
+        const answer = await call(method, [...path], token);
+        expect(answer.status, `${method} ${path.join("/")}`).toBe(405);
+      }
+      expect((await call("GET", [...one, "other"], token)).status).toBe(404);
+    });
+
+    it("attaches a long plan's run when the request is found without one, and never runs it inline", async () => {
+      await signIn("ada", "ada-unattached");
+      const who = "ada-unattached";
+      const posts = await Promise.all(
+        Array.from({ length: INLINE_PLAN_ITEMS + 1 }, (_, n) =>
+          post(`Unattached ${n}`)
+        )
+      );
+      const hold = {
+        caller: {
+          kind: "cli-sign-in" as const,
+          credentialId: ids[who],
+          familyId: ids[who],
+          personId: "ada",
+          agentName: null,
+          machine: null,
+        },
+        door: "site" as const,
+        environment: "production" as const,
+        items: await Promise.all(posts.map(postId => itemFor(postId))),
+      };
+      // The request is made, and the stop comes before its run is attached.
+      const stopping = new ApprovalRequests({
+        db: t.adapter,
+        notices: () => t.getService("noticesService"),
+        credentials: cliCredentialStore(t.adapter),
+        longRuns: () => ({
+          ...approvalLongRuns(() => dataRuns),
+          startWaiting: () => Promise.reject(new Error("the process stopped")),
+        }),
+        now: () => clock,
+      });
+      await expect(stopping.hold(hold)).rejects.toThrow("the process stopped");
+      // Read from the table itself, as it was left.
+      const rows = await t.adapter.select<{ id: string; runId: string | null }>(
+        APPROVAL_REQUESTS_TABLE,
+        {
+          columns: ["id", "runId"],
+          where: {
+            and: [{ column: "credentialFamilyId", op: "=", value: ids[who] }],
+          },
+        }
+      );
+      expect(rows).toHaveLength(1);
+      expect(rows[0].runId).toBeNull();
+
+      // Approved as it stands, then run: it gets its run, and nothing runs inline.
+      await approve(rows[0].id);
+      const ran = await runApproved(deps, rows[0].id);
+      expect(ran?.state).toBe("running");
+      expect(ran?.runId).not.toBeNull();
+      expect((await dataRuns.get(ran?.runId as string))?.state).toBe("queued");
+      expect(star.run).not.toHaveBeenCalled();
+
+      // Held again while it waits, a second request's run is attached too.
+      await expect(
+        stopping.hold({ ...hold, items: hold.items.slice().reverse() })
+      ).rejects.toThrow("the process stopped");
+      const again = await requests.hold({
+        ...hold,
+        items: hold.items.slice().reverse(),
+      });
+      expect(again.runId).not.toBeNull();
+      expect((await dataRuns.get(again.runId as string))?.state).toBe(
+        "waiting_for_approval"
+      );
+    });
+
+    it("ends a long plan's request when its background run is cancelled, keeping what ran", async () => {
+      await signIn("ada", "ada-cancelled");
+      const waiting = await approvedLongPlan("ada-cancelled");
+      // Undecided: made again, so it waits.
+      await signIn("ada", "ada-cancelled-2");
+      const posts = await Promise.all(
+        Array.from({ length: INLINE_PLAN_ITEMS + 1 }, (_, n) =>
+          post(`Cancelled waiting ${n}`)
+        )
+      );
+      const undecided = await requests.hold({
+        caller: {
+          kind: "cli-sign-in",
+          credentialId: ids["ada-cancelled-2"],
+          familyId: ids["ada-cancelled-2"],
+          personId: "ada",
+          agentName: null,
+          machine: null,
+        },
+        door: "site",
+        environment: "production",
+        items: await Promise.all(posts.map(postId => itemFor(postId))),
+      });
+      await dataRuns.cancel(undecided.runId as string);
+      const ended = await requests.get(undecided.id);
+      expect(ended?.state).toBe("failed");
+      expect(ended?.errorCode).toBe("APPROVAL_RUN_CANCELLED");
+      expect(ended?.inputsClearedAt).not.toBeNull();
+      expect(await waitingItems(undecided.id)).toEqual([]);
+
+      // Running, one item done: cancelled, it ends with that item's result.
+      expect((await runApproved(deps, waiting.id))?.state).toBe("running");
+      await stepAt(waiting.runId, waiting.id, 0);
+      await dataRuns.cancel(waiting.runId);
+      const stopped = await requests.get(waiting.id);
+      expect(stopped?.state).toBe("failed");
+      expect(stopped?.errorCode).toBe("APPROVAL_RUN_CANCELLED");
+      expect(stopped?.result).toHaveLength(1);
+      expect(star.run).toHaveBeenCalledTimes(1);
+    });
+
+    it("checks the caller's standing after taking the request up, so a pass revoked up to then runs nothing", async () => {
+      await signIn("ada", "ada-late");
+      const postId = await post("Revoked at the claim");
+      const id = await held(postId, tokens["ada-late-pass"]);
+      await approve(id);
+      // The pass is revoked as the runner takes the request up.
+      const claiming = new Proxy(requests, {
+        get(target, name) {
+          if (name === "claim") {
+            return async (claimed: string) => {
+              const took = await target.claim(claimed);
+              await credentials.revoke(
+                { credentialId: ids["ada-late-pass"], userId: "ada" },
+                "revoked"
+              );
+              return took;
+            };
+          }
+          const value = Reflect.get(target, name) as unknown;
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+
+      const ended = await runApproved({ ...deps, requests: claiming }, id);
+
+      expect(ended?.state).toBe("failed");
+      expect(ended?.errorCode).toBe("APPROVAL_CALLER_REVOKED");
+      expect(star.run).not.toHaveBeenCalled();
+      expect(await stateOf(postId)).toBe("draft");
     });
   });
 }

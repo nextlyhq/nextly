@@ -83,6 +83,10 @@ function memoryTable(): ApprovalRequestsDatabase & { rows: Row[] } {
       for (const row of hit) Object.assign(row, camelOf(data));
       return Promise.resolve(hit.length);
     },
+    count: (_table, options) =>
+      Promise.resolve(
+        rows.filter(row => matches(row, options?.where as Condition)).length
+      ),
   };
 }
 
