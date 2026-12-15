@@ -14,6 +14,7 @@
  *
  * @module components/features/entries/EntryForm/DocumentRestoreContext
  */
+import { RotateCcw } from "lucide-react";
 import type { JSX, ReactNode } from "react";
 import {
   createContext,
@@ -123,4 +124,18 @@ export function useRestoredFieldMark(name: string | undefined): string | null {
   const read = (): string | null =>
     (name !== undefined && restore?.markOf?.(name)) || null;
   return useSyncExternalStore(subscribe, read, read);
+}
+
+/**
+ * The mark beside a restored field's label: "Restored from <version> · not
+ * saved". Drawn beside the label, never inside it, so the field's accessible
+ * name stays its own.
+ */
+export function RestoredFieldMark({ source }: { source: string }): JSX.Element {
+  return (
+    <span className="inline-flex w-fit max-w-full items-center gap-1.5 rounded-sm border border-foreground bg-background px-2 py-px text-xs font-medium text-foreground">
+      <RotateCcw className="size-3 shrink-0" aria-hidden="true" />
+      <span className="min-w-0">Restored from {source} · not saved</span>
+    </span>
+  );
 }

@@ -1,4 +1,3 @@
-import { RotateCcw } from "lucide-react";
 import type { FieldConfig } from "nextly/config";
 import { Children } from "react";
 import type React from "react";
@@ -87,12 +86,10 @@ export function FieldRow({
 }
 
 /**
- * A field holding a value restored from a version, unsaved: a bar beside it
- * and, by its label, "Restored from <version> · not saved", the version named
- * by its name or else its time. The mark sits on its own line above the
- * label, as the shared-field mark does, outside the label so the field's
- * accessible name stays its own. A field that holds no restored value is
- * drawn as it is.
+ * A field holding a value restored from a version, unsaved: a bar beside it.
+ * Its label carries the mark, "Restored from <version> · not saved", the
+ * version named by its name or else its time. A field that holds no restored
+ * value is drawn as it is.
  */
 function RestoredField({
   name,
@@ -106,14 +103,8 @@ function RestoredField({
   return (
     <div
       data-restored-field={name}
-      className="grid gap-2 border-l-2 border-foreground pl-3 [&>*:last-child]:!w-full"
+      className="border-l-2 border-foreground pl-3 [&>*]:!w-full"
     >
-      <span className="inline-flex w-fit max-w-full items-center gap-1.5 rounded-sm border border-foreground bg-background px-2 py-px text-xs font-medium text-foreground">
-        <RotateCcw className="size-3 shrink-0" aria-hidden="true" />
-        <span className="min-w-0">
-          Restored from {source} · not saved
-        </span>
-      </span>
       {children}
     </div>
   );

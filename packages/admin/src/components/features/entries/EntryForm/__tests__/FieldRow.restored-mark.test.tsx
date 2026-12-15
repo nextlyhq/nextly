@@ -105,7 +105,11 @@ describe("a restored field's mark", () => {
       expect(field).toHaveTextContent(LAUNCH_COPY);
     }
     expect(document.querySelector('[data-restored-field="body"]')).toBeNull();
+    // Right after the label, beside it: the label and the mark share a row.
+    const label = screen.getByText("Title", { selector: "label" });
+    expect(label.parentElement).toHaveTextContent(`Title${LAUNCH_COPY}`);
     // Outside the label: the field is still called by its own name.
+    expect(label).not.toHaveTextContent(/Restored/);
     expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue("Then");
   });
 
@@ -170,9 +174,7 @@ describe("a restored field's mark", () => {
 
     await userEvent.type(screen.getByRole("textbox", { name: "Title" }), "!");
 
-    expect(
-      document.querySelector('[data-restored-field="title"]')
-    ).toBeNull();
+    expect(document.querySelector('[data-restored-field="title"]')).toBeNull();
     expect(
       document.querySelector('[data-restored-field="excerpt"]')
     ).toHaveTextContent(LAUNCH_COPY);
