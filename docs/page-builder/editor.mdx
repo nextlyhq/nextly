@@ -1916,6 +1916,33 @@ blocks field. A blocks field inside a repeater is stored on each row, not on the
 so it is never offered. **Save as section…**, **Update a section** and **Turn into
 component** are turned off, with the reason, while the selection holds Entry content.
 
+## A shared frame around designed entries
+
+A collection whose entries are designed one by one, such as Case studies with a Page
+Builder field, can still share a top and a bottom across all of them: give it a
+collection template, the **frame**, with the shared parts (a strip with the client, the
+date and the industry, say) above an **Entry content** block that shows the entry's Page
+Builder field, and "Related case studies" below it. Each case study keeps its own design,
+and the site draws it where the frame's Entry content block sits.
+
+While you edit such an entry, the page editor draws the published frame around your
+design, greyed on a dashed edge: its top above the design, its bottom below it, between
+the site's header and footer. A bar on each part names it, such as **Shared frame ·
+Case study**. The frame isn't edited from the entry: clicking it selects nothing,
+nothing can be dropped into it, and saving the entry never changes it. Someone who may
+update templates sees **Edit frame** on the bar, which opens the frame in the editor in a
+new tab; publish it there, and every case study's page changes. Back on the entry, the
+editor draws the new frame as soon as you return to its tab. Without that permission, the
+frame is still drawn, without **Edit frame**.
+
+Where the frame's first Entry content block shows another field, or the frame has none,
+the site draws the frame without the entry's design. The editor then draws the whole
+frame above the design and says so on its bar.
+
+The editor draws the design at the page's width. Where the frame places Entry content
+inside a narrower box, the site draws the design at that box's width: **Preview** shows
+the page exactly as visitors get it.
+
 ## Help
 
 Help lists the keyboard shortcuts the editor has right now, read from the same list the

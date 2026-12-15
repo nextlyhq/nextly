@@ -28,6 +28,7 @@ import {
 } from "../conditions/applied-conditions";
 import { withConditionHiddenBlock } from "../conditions/condition-hidden-block";
 
+import { useEntryFrameAround } from "./canvas-entry-frame";
 import { useLayoutParts, type LayoutParts } from "./canvas-layout-parts";
 import type { CanvasEditingRegion } from "./canvas-props";
 import type { CanvasRegion } from "./canvas-regions";
@@ -169,7 +170,8 @@ export function useDrawnPage({
    */
   region?: CanvasEditingRegion | undefined;
 }): { drawn: LayoutParts | undefined; page: React.JSX.Element } {
-  const drawn = useLayoutParts(regions, rendered, sheet);
+  // The entry's shared frame, where the host draws the page inside one.
+  const drawn = useLayoutParts(regions, rendered, sheet, useEntryFrameAround());
   // Kept on screen while a block's new output is on its way.
   const document = useDrawnDocument(
     edited,
