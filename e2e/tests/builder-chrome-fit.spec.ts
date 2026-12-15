@@ -95,9 +95,12 @@ async function measureBar(bar: Locator) {
       ),
     ].filter(element => {
       const own = element.getBoundingClientRect();
-      // A tool a tight bar has set aside keeps its box, out of sight.
-      const shown = getComputedStyle(element).visibility !== "hidden";
-      return own.width > 0 && own.height > 0 && shown;
+      // A tool a tight bar sets aside keeps its box, out of sight; only those
+      // are left out, so any other control hidden is still measured.
+      const setAside =
+        element.closest("[data-topbar-tight]") !== null &&
+        getComputedStyle(element).visibility === "hidden";
+      return own.width > 0 && own.height > 0 && !setAside;
     });
     const nameOf = (element: HTMLElement) =>
       (element.getAttribute("aria-label") ?? element.textContent ?? "").trim();
@@ -536,14 +539,20 @@ async function expectEveryControlReachable(
 }
 
 /**
- * Whether a control is on the row to be pressed: drawn with a size, in
- * sight (a tool a tight bar has set aside keeps its box out of sight), and
- * enabled.
+ * Whether a control is on the row to be pressed: drawn with a size, not a
+ * tool a tight bar has set aside (which keeps its box out of sight), and
+ * enabled. Any other control out of sight is pressed, and fails as one a
+ * pointer cannot reach.
  */
 async function pressable(control: Locator): Promise<boolean> {
   const box = await control.boundingBox();
   if (box === null || box.width === 0 || box.height === 0) return false;
-  if (!(await control.isVisible())) return false;
+  const setAside = await control.evaluate(
+    element =>
+      element.closest("[data-topbar-tight]") !== null &&
+      getComputedStyle(element).visibility === "hidden"
+  );
+  if (setAside) return false;
   return !(await control.isDisabled());
 }
 
