@@ -26,6 +26,7 @@ import {
   scopeHoldsSuperAdmin,
   type AuthenticatedScope,
 } from "../../auth/authenticated-scope";
+import { agentNameOf } from "../../auth/cli-credentials/purposes";
 import {
   getRBACService,
   readAccessCaller,
@@ -48,9 +49,6 @@ import { isSuperAdminOrRefuse } from "../../services/lib/permissions";
 
 import type { CommandDoorCaller } from "./authenticate";
 import type { CommandDoorActor } from "./run";
-
-/** How a pass that names no agent is named on its rows. */
-const UNNAMED_AGENT = "Unnamed agent";
 
 /** A caller as the door acts for them: who, and with what. */
 interface Acting {
@@ -86,7 +84,7 @@ function actingOf(caller: CommandDoorCaller): Acting {
         id: credential.credentialId,
         // The pass is the agent's session: every call it makes shares it.
         agent: {
-          name: credential.agentName ?? UNNAMED_AGENT,
+          name: agentNameOf(credential.agentName),
           sessionId: credential.credentialId,
         },
       },

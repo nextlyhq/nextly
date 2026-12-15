@@ -387,9 +387,11 @@ function MoveMenu({
               </p>
             )}
             <div className="nx-colour-selection__new-acts">
+              {/* The outline button at Move's height, as every builder
+                  popup's Cancel is. */}
               <Button
                 type="button"
-                variant="ghost"
+                variant="outline"
                 size="sm"
                 onClick={() => opened(false)}
               >
@@ -557,7 +559,9 @@ function RemoveChosen({
             </p>
             <StaysList stays={plan.stay.map(each => each.why)} />
             <div className="nx-colour-selection__confirm-acts">
-              <Button type="button" variant="ghost" size="sm" onClick={close}>
+              {/* The outline button at Remove's height, as every builder
+                  popup's Cancel is. */}
+              <Button type="button" variant="outline" size="sm" onClick={close}>
                 {WORDS.cancel}
               </Button>
               <Button

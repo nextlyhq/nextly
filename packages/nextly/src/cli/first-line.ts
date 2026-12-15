@@ -22,10 +22,6 @@
  */
 import type { Command } from "commander";
 
-import { runTargetOf } from "./door-client/target";
-import { announceMode, announceStart } from "./environment";
-import { takesSiteFlag } from "./render/site-flag";
-
 /**
  * Whether a command that starts with its own line may reach a database: one
  * that may names it when it connects, and the start-up check times it to
@@ -91,21 +87,4 @@ export function declareFirstLine<C extends Command>(
 /** The line `command` declared it starts with, or `undefined` when it declared none. */
 export function declaredFirstLine(command: Command): FirstLine | undefined {
   return DECLARED.get(command);
-}
-
-/**
- * Prints the first line `command` declared, through the writer the program set
- * for the run (nothing under `--quiet`). The database line is printed once a
- * run, so the command's own connection does not print it again.
- */
-export function printFirstLine(command: Command): void {
-  const first = DECLARED.get(command);
-  if (first?.kind === "database") {
-    // A run on a saved site names no database of this machine: the site's own line follows,
-    // once it is known who the run acts as there.
-    const target = takesSiteFlag(command) ? runTargetOf(command) : undefined;
-    if (target?.kind === "site") {
-      announceStart(`Reaching the saved site "${target.name}"...`);
-    } else announceMode();
-  } else if (first?.kind === "start") announceStart(first.line);
 }

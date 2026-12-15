@@ -2,7 +2,8 @@
  * Finding commands by words: `nextly commands --search <words>`. A command matches when every
  * word searched for starts a word of its command (a word its group also answers to included), its
  * summary or its description; the best come
- * first, a word of the command itself counting most, then the summary, then the description.
+ * first, a word of the command itself counting most, then the summary, then the description, and
+ * in each the word itself above a longer word it only starts ("publish" above "published").
  *
  * @module operations/core/discover/search
  * @experimental
@@ -32,9 +33,20 @@ function groupAliasWords(
 const WEIGHTS = Object.freeze({
   commandWord: 8,
   commandStart: 5,
-  summary: 3,
-  description: 1,
+  summaryWord: 4,
+  summaryStart: 3,
+  descriptionWord: 2,
+  descriptionStart: 1,
 });
+
+/** How `term` matches `words`: as one of them, as the start of one, or not at all. */
+function matchIn(
+  words: readonly string[],
+  term: string
+): "word" | "start" | undefined {
+  if (words.includes(term)) return "word";
+  return words.some(word => word.startsWith(term)) ? "start" : undefined;
+}
 
 /** The words of `text`, lower-cased: letters and digits, split at anything else. */
 function wordsOf(text: string): string[] {
@@ -61,13 +73,16 @@ function termScore(
   if (commandWords.some(word => word.startsWith(term))) {
     return WEIGHTS.commandStart;
   }
-  if (wordsOf(entry.summary).some(word => word.startsWith(term))) {
-    return WEIGHTS.summary;
+  const inSummary = matchIn(wordsOf(entry.summary), term);
+  if (inSummary !== undefined) {
+    return inSummary === "word" ? WEIGHTS.summaryWord : WEIGHTS.summaryStart;
   }
   const description = entry.kind === "operation" ? entry.description : "";
-  return wordsOf(description).some(word => word.startsWith(term))
-    ? WEIGHTS.description
-    : 0;
+  const inDescription = matchIn(wordsOf(description), term);
+  if (inDescription === undefined) return 0;
+  return inDescription === "word"
+    ? WEIGHTS.descriptionWord
+    : WEIGHTS.descriptionStart;
 }
 
 /**

@@ -36,6 +36,7 @@ import { NextlyError, type ValidationPublicData } from "../../../errors";
 import { reservedSystemFieldNames } from "../../../lib/system-columns";
 import { getProductionNotifier } from "../../../runtime/notifications/index";
 import type { FieldDefinition } from "../../../schemas/dynamic-collections";
+import { appDatabaseUrl } from "../../../shared/lib/database-url";
 import { consoleLogger } from "../../../shared/types";
 import { withSystemTextFields } from "../../collections/system-text-fields";
 import { resolveLocalizedFieldNames } from "../../i18n/classify-fields";
@@ -637,7 +638,7 @@ function changeApply(change: CollectionSchemaChange, deps: SchemaChangeDeps) {
   const db = adapter.getDrizzle();
   const databaseName =
     dialect === "mysql"
-      ? extractDatabaseNameFromUrl(process.env.DATABASE_URL)
+      ? extractDatabaseNameFromUrl(appDatabaseUrl(process.env)?.url)
       : undefined;
   const defaultLocale = appLocalization()?.defaultLocale ?? "en";
   // The answers arrive with the change, so nothing is asked mid-apply: the dialog collected them

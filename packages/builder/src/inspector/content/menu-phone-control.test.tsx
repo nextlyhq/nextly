@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * A Menu's "Show ☰ menu on" in the right panel: the site's own screen sizes,
+ * A Menu's "Collapse at" in the right panel: the site's own screen sizes,
  * smallest first, between "Never" and "All screen sizes", the first size
  * below Desktop chosen while none is; and "Preview: Closed · Open" under it
  * while the canvas shows a screen size the Menu shows "☰" at, asked of the
@@ -143,9 +143,9 @@ async function mount(
   };
 }
 
-/** "Show ☰ menu on", its choices as the menu lists them, and the one chosen. */
+/** "Collapse at", its choices as the menu lists them, and the one chosen. */
 function phoneMenuOn() {
-  const trigger = screen.getByLabelText("Show ☰ menu on");
+  const trigger = screen.getByLabelText("Collapse at");
   return {
     trigger,
     chosen: trigger.textContent,
@@ -162,7 +162,7 @@ function phoneMenuOn() {
 const preview = () =>
   screen.queryByRole("radiogroup", { name: "Preview", hidden: true });
 
-describe('"Show ☰ menu on"', () => {
+describe('"Collapse at"', () => {
   it("offers the site's screen sizes smallest first, with Tablet and smaller chosen", async () => {
     await mount({});
     const setting = phoneMenuOn();

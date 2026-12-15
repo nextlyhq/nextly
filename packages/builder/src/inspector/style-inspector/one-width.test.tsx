@@ -232,10 +232,14 @@ function choose(axis: string, choice: string): void {
 
 function chosen(axis: string): string | undefined {
   const group = within(fields()).getByRole("radiogroup", { name: axis });
-  return within(group)
-    .getAllByRole("radio")
-    .find(radio => radio.getAttribute("aria-checked") === "true")
-    ?.textContent?.trim();
+  return (
+    within(group)
+      .getAllByRole("radio")
+      .find(radio => radio.getAttribute("aria-checked") === "true")
+      // Drawn as an icon, a choice is named by its words.
+      ?.getAttribute("aria-label")
+      ?.trim()
+  );
 }
 
 function stored(): Record<string, unknown> {

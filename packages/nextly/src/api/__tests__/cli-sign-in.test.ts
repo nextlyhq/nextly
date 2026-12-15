@@ -19,6 +19,7 @@ import type { AuthContext } from "../../auth/middleware";
 import { AuthHookRegistry } from "../../auth/pipeline/hooks";
 import { RateLimiter } from "../../auth/middleware/rate-limiter";
 import { SlidingWindowMemoryStore } from "../../auth/middleware/sliding-window-store";
+import type { AIAccessLevel } from "../../domains/ai/ai-contract";
 import type { AuditEvent } from "../../domains/audit/audit-log-writer";
 import { CLI_SIGN_IN_CODE_ENTRY_LIMIT } from "../../domains/limits/cli-sign-in-code-entry";
 import { NextlyError } from "../../errors/nextly-error";
@@ -51,6 +52,8 @@ let phoneOn: boolean;
 let emailLookup: (userId: string) => Promise<string | null>;
 let credentials: CliCredentialService;
 let handlers: CliSignInHandlers;
+/** The AI access level in force, and the lock holding it at Off. */
+let aiState: { level: AIAccessLevel; lockedBy: string | null };
 
 beforeEach(() => {
   audit = [];
@@ -62,6 +65,7 @@ beforeEach(() => {
   };
   sources = { vercel: false, cloudflare: false };
   phoneOn = true;
+  aiState = { level: "full", lockedBy: null };
   emailLookup = async userId => `${userId}@example.com`;
   credentials = createCliCredentialService({
     store: memoryCliCredentialStore(),
@@ -83,6 +87,7 @@ beforeEach(() => {
       },
     },
     codeEntryLimiter: new RateLimiter(new SlidingWindowMemoryStore()),
+    aiAccess: async () => aiState,
     proxyTrust: { trustProxy: false, trustedProxyIps: [] },
     get placeSources() {
       return sources;
@@ -159,6 +164,19 @@ async function json(response: Response) {
   return (await response.json()) as Record<string, unknown> & {
     error?: { code: string; message: string; data?: Record<string, unknown> };
   };
+}
+
+/**
+ * The pass an agent-pass answer issued: a stored credential is made, so it
+ * comes in the mutation envelope, `{ message, item }`, and nothing beside it.
+ */
+async function issuedPass(response: Response) {
+  const body = await json(response);
+  expect(body).toEqual({
+    message: expect.any(String),
+    item: expect.any(Object),
+  });
+  return body.item as Record<string, unknown>;
 }
 
 async function startBrowser(headers: Record<string, string> = {}) {
@@ -855,5 +873,121 @@ describe("signing out and the person's list", () => {
     expect(
       (await call("listCliSignIns", {}, { key: "key-1", verb: "GET" })).status
     ).toBe(403);
+  });
+});
+
+describe("an agent pass made from the command line's sign-in", () => {
+  /** Ask for a pass with `bearer`, for an agent the body describes. */
+  const askForPass = (bearer: string | undefined, body: unknown = {}) =>
+    call("issueAgentPass", {}, { bearer, body });
+
+  it("is issued from a person's own sign-in, labelled with the agent, and runs at the command door as an agent pass", async () => {
+    const signedIn = await signedInThroughTheBrowser("user-1");
+    const response = await askForPass(signedIn.accessToken, {
+      agentName: "Claude Code",
+      machine: "build-box",
+    });
+    expect(response.status).toBe(201);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const issued = await issuedPass(response);
+    expect(issued).toMatchObject({
+      kind: "agent-pass",
+      agentName: "Claude Code",
+      machine: "build-box",
+    });
+    const verified = await credentials.verify(
+      String(issued.accessToken),
+      "command"
+    );
+    expect(verified).toMatchObject({
+      ok: true,
+      credential: {
+        credentialId: issued.credentialId,
+        purpose: "agent-pass",
+        userId: "user-1",
+        parentId: signedIn.credentialId,
+        agentName: "Claude Code",
+        machine: "build-box",
+      },
+    });
+  });
+
+  it('names an agent that gave no name "an agent", and keeps the sign-in\'s machine when none is given', async () => {
+    const signedIn = await signedInThroughTheBrowser("user-1");
+    const issued = await issuedPass(
+      await askForPass(signedIn.accessToken, { agentName: "   " })
+    );
+    expect(issued.agentName).toBe("an agent");
+    // The browser sign-in was started on "laptop".
+    expect(issued.machine).toBe("laptop");
+    const verified = await credentials.verify(
+      String(issued.accessToken),
+      "command"
+    );
+    // The row keeps what it was given: no name.
+    expect(verified).toMatchObject({
+      ok: true,
+      credential: { agentName: null },
+    });
+  });
+
+  it.each([
+    ["Off", { level: "off", lockedBy: null }, "Settings › AI › Access"],
+    [
+      "held Off by NEXTLY_AI=off",
+      { level: "off", lockedBy: "NEXTLY_AI=off" },
+      "`NEXTLY_AI=off`",
+    ],
+    [
+      'held Off by the config\'s ai: "off"',
+      { level: "off", lockedBy: 'ai: "off"' },
+      '`ai: "off"`',
+    ],
+  ] as const)(
+    "is refused while AI access is %s, naming the switch, and nothing is made",
+    async (_case, state, named) => {
+      const signedIn = await signedInThroughTheBrowser("user-1");
+      const before = await credentials.listFor("user-1");
+      aiState = state;
+      const response = await askForPass(signedIn.accessToken, {
+        agentName: "Claude Code",
+      });
+      expect(response.status).toBe(403);
+      const body = await json(response);
+      expect(body.error?.code).toBe("AGENT_PASS_AI_ACCESS_OFF");
+      expect(body.error?.message).toContain(named);
+      expect(JSON.stringify(body)).not.toContain(signedIn.accessToken);
+      expect(await credentials.listFor("user-1")).toEqual(before);
+    }
+  );
+
+  it("is refused to a pass, to no token, and to a token that is not one", async () => {
+    const signedIn = await signedInThroughTheBrowser("user-1");
+    const pass = await issuedPass(await askForPass(signedIn.accessToken));
+    const fromPass = await askForPass(String(pass.accessToken));
+    expect(fromPass.status).toBe(403);
+    expect((await askForPass(undefined)).status).toBe(401);
+    expect((await askForPass("not-a-token")).status).toBe(401);
+    // Only the first pass was made.
+    expect(
+      (await credentials.listFor("user-1")).filter(
+        held => held.purpose === "agent-pass"
+      )
+    ).toHaveLength(1);
+  });
+
+  it("is refused once the sign-in it would come from is revoked", async () => {
+    const signedIn = await signedInThroughTheBrowser("user-1");
+    await call("signOutCli", {}, { bearer: signedIn.accessToken });
+    expect((await askForPass(signedIn.accessToken)).status).toBe(401);
+  });
+
+  it("refuses a name that is too long or carries control characters", async () => {
+    const signedIn = await signedInThroughTheBrowser("user-1");
+    for (const agentName of ["x".repeat(101), "Claude\nCode"]) {
+      expect(
+        (await askForPass(signedIn.accessToken, { agentName })).status
+      ).toBe(400);
+    }
   });
 });
