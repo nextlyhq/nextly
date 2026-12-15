@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-The admin's lists tint the pinned row-actions cell through a custom property that is now named `--row-tint`. It was `--nx-row-tint`, but `--nx-*` is the theme's palette namespace, and a value set outside the theme's token file is invisible to a palette change. Nothing changes on screen. If you overrode `--nx-row-tint` in your own CSS, set `--row-tint` instead.
+The admin's lists tint the pinned row-actions cell through a custom property that is now named `--nextly-admin-row-tint`. It was `--nx-row-tint`, but `--nx-*` is the theme's palette namespace, and a value set outside the theme's token file is invisible to a palette change. Nothing changes on screen. If you overrode `--nx-row-tint` in your own CSS, set `--nextly-admin-row-tint` instead.

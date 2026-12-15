@@ -565,9 +565,11 @@
  * row is (hovered, selected), so the cells passing under it never show
  * through; an edge marks it while the table scrolls.
  *
- * `--row-tint` is a local knob a row sets for its pinned cell, mixed from
- * theme colours rather than being one, so it is named outside the `--nx-*`
- * palette namespace, which only the theme's token file declares.
+ * `--nextly-admin-row-tint` is a local knob a row sets for its pinned cell,
+ * mixed from theme colours rather than being one, so it stays out of the
+ * `--nx-*` palette namespace, which only the theme's token file declares. Its
+ * name is the admin's own because the admin renders in the host app's
+ * document, where a generic name could inherit a value the host set.
  */
 .nextly-admin [data-pinned="end"] {
   position: sticky;
@@ -575,8 +577,8 @@
   z-index: 1;
   background-color: var(--color-card);
   background-image: linear-gradient(
-    var(--row-tint, transparent),
-    var(--row-tint, transparent)
+    var(--nextly-admin-row-tint, transparent),
+    var(--nextly-admin-row-tint, transparent)
   );
 }
 
@@ -589,11 +591,19 @@
 }
 
 .nextly-admin tr[data-state="selected"] {
-  --row-tint: color-mix(in oklab, var(--color-muted) 50%, transparent);
+  --nextly-admin-row-tint: color-mix(
+    in oklab,
+    var(--color-muted) 50%,
+    transparent
+  );
 }
 
 .hover-unified-table-row:hover {
-  --row-tint: color-mix(in oklab, var(--color-primary) 5%, transparent);
+  --nextly-admin-row-tint: color-mix(
+    in oklab,
+    var(--color-primary) 5%,
+    transparent
+  );
 }
 
 .hover-unified-table-row:hover * {
