@@ -434,8 +434,9 @@ export { DocumentLanguages } from "@nextlyhq/admin/kit/document";
 /**
  * The site's environment for a full-window view's bar (@experimental), as
  * the admin's top bar shows it: a view that hides the top bar draws
- * `<EnvironmentBarMark />` at the start of its own bar, so a person editing
- * the live site still sees "Live" there.
+ * `<EnvironmentBarMark />` in its own bar, after its back control and before
+ * the document's title, so a person editing the live site still sees "Live"
+ * there.
  *
  * On production it is the calm "Live" label, the site's own label for its
  * environment beside it, and "HELD" while the site is held; it opens the

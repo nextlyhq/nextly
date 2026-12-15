@@ -1,8 +1,9 @@
 "use client";
 
 /**
- * The editor's top bar: the site's environment, then the page's title and
- * state with its history at the start, the devices and the light and dark preview in the centre, and
+ * The editor's top bar: after the shell's back control, the site's
+ * environment, then the page's title and state with its history at the
+ * start, the devices and the light and dark preview in the centre, and
  * search, Preview, the document's actions and its ⋯ menu at the end.
  *
  * @module @nextlyhq/plugin-page-builder/admin/editor/top-bar/editor-top-bar
@@ -166,10 +167,13 @@ export function useEditorTopBar(
   const topBar = React.useMemo(
     () => (
       <>
-        {/* The site's environment first, where the admin's top bar shows it:
-            the editor hides that bar, and a person editing the live site
-            still sees "Live" here. The admin's own mark; on local and
-            staging its strip above the window says it, and this is empty. */}
+        {/* The site's environment, at the start of the editor's own items:
+            right after the back control, which the shell draws first, and
+            before the document's title and status, so the bar reads
+            "← · Live · About us · Draft". The editor hides the admin's top
+            bar, and a person editing the live site still sees "Live" here.
+            The admin's own mark; on local and staging its strip above the
+            window says it, and this is empty. */}
         <EnvironmentBarMark />
         {isSet ? (
           <SetBarStart title={title} history={edited} inline={inline} />
