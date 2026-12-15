@@ -22,7 +22,10 @@ import {
 import { buildRoute, ROUTES } from "@admin/constants/routes";
 import { useCollectionTrailRoot } from "@admin/hooks/useCollectionTrailRoot";
 import { labelInSentence } from "@admin/lib/collection-label";
-import type { TrailRoot } from "@admin/lib/navigation/collection-trail-root";
+import {
+  trailStartSteps,
+  type TrailRoot,
+} from "@admin/lib/navigation/collection-trail-root";
 
 import { UNTITLED } from "../entry-title";
 
@@ -69,12 +72,10 @@ function documentTrail(
   }
   return {
     steps: [
-      root === undefined
-        ? { label: "Content", href: ROUTES.CONTENT }
-        : {
-            label: root.label,
-            ...(root.href === undefined ? {} : { href: root.href }),
-          },
+      ...trailStartSteps(root, input.pluralLabel, {
+        label: "Content",
+        href: ROUTES.CONTENT,
+      }),
       {
         label: input.pluralLabel,
         href: buildRoute(ROUTES.COLLECTION_ENTRIES, {

@@ -6,7 +6,10 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { collectionTrailRoot } from "../collection-trail-root";
+import {
+  collectionTrailRoot,
+  trailStartSteps,
+} from "../collection-trail-root";
 
 const BUILDER = {
   name: "@acme/builder",
@@ -50,5 +53,33 @@ describe("collectionTrailRoot", () => {
         landing
       )
     ).toBeUndefined();
+  });
+});
+
+describe("trailStartSteps", () => {
+  const dashboard = { label: "Dashboard", href: "/admin" };
+
+  it("starts at the plugin's step where the plugin holds the collection", () => {
+    expect(
+      trailStartSteps(
+        { label: "Site Builder", href: "/admin/plugins/acme-builder" },
+        "Components",
+        dashboard
+      )
+    ).toEqual([{ label: "Site Builder", href: "/admin/plugins/acme-builder" }]);
+  });
+
+  it("starts at the page's usual step where no plugin holds it", () => {
+    expect(trailStartSteps(undefined, "Posts", dashboard)).toEqual([dashboard]);
+  });
+
+  it("draws no step of its own where the plugin is named as its collection is, so a name never repeats", () => {
+    expect(
+      trailStartSteps(
+        { label: "Forms", href: "/admin/collections/forms" },
+        "Forms",
+        dashboard
+      )
+    ).toEqual([]);
   });
 });

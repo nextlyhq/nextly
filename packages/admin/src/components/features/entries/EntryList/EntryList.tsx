@@ -57,6 +57,7 @@ import type { ListResponse } from "@admin/lib/api/response-types";
 import { labelInSentence } from "@admin/lib/collection-label";
 import { revsFor } from "@admin/lib/document-version";
 import { navigateTo } from "@admin/lib/navigation";
+import { trailStartSteps } from "@admin/lib/navigation/collection-trail-root";
 import {
   useDocumentAddress,
   useRowWaysIn,
@@ -1015,14 +1016,11 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
       <div className="mb-6 empty:hidden">
         <Breadcrumbs
           items={[
-            trailRoot === undefined
-              ? { label: "Dashboard", href: ROUTES.DASHBOARD, isDashboard: true }
-              : {
-                  label: trailRoot.label,
-                  ...(trailRoot.href === undefined
-                    ? {}
-                    : { href: trailRoot.href }),
-                },
+            ...trailStartSteps(trailRoot, labels.plural, {
+              label: "Dashboard",
+              href: ROUTES.DASHBOARD,
+              isDashboard: true,
+            }),
             { label: labels.plural },
           ]}
         />

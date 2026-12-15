@@ -49,3 +49,20 @@ export function collectionTrailRoot<P extends TrailRootPlugin>(
   const href = landingOf(owner);
   return href === undefined ? { label } : { label, href };
 }
+
+/**
+ * The steps a collection's trail starts with, before the collection's own:
+ * the plugin's step where a plugin's entry holds it, else `usual`, the page's
+ * own first step. None where the plugin is named as the collection is (a
+ * Forms plugin holding Forms), so a name is never said twice in a row; the
+ * collection's own step is then the trail's first.
+ */
+export function trailStartSteps<Usual>(
+  root: TrailRoot | undefined,
+  collectionLabel: string,
+  usual: Usual
+): (TrailRoot | Usual)[] {
+  if (root === undefined) return [usual];
+  if (root.label === collectionLabel) return [];
+  return [root];
+}
