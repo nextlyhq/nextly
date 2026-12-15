@@ -46,6 +46,7 @@ import { InsertPicker, useInsertPicker } from "./insert-picker";
 import { elementAnchor } from "./insert-picker-anchor";
 import type { InsertPickerTarget } from "./insert-picker-types";
 import { InsertUsageContext, readInsertCounts } from "./insert-usage";
+import { pressOutside } from "../../shared/press-outside.fixture";
 
 beforeAll(() => {
   globalThis.ResizeObserver ??= class {
@@ -371,11 +372,7 @@ describe("the in-place picker", () => {
     const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
     // The popover listens for presses outside from the task after it opens.
     await act(() => new Promise(resolve => setTimeout(resolve, 0)));
-    act(() => {
-      elsewhere.dispatchEvent(
-        new PointerEvent("pointerdown", { bubbles: true, button: 0 })
-      );
-    });
+    await act(async () => pressOutside(elsewhere));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(editor.apply).not.toHaveBeenCalled();
     await waitFor(() => expect(document.activeElement).toBe(opener));

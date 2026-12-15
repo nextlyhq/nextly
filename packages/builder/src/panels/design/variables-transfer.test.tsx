@@ -11,7 +11,7 @@ import {
   MAX_TOKEN_LABEL_LENGTH,
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
-import { Toaster } from "@nextlyhq/ui";
+import { Toaster, toast as toasts } from "@nextlyhq/ui";
 import {
   act,
   cleanup,
@@ -95,6 +95,11 @@ const MORE = "More design actions";
 
 afterEach(() => {
   cleanup();
+  // Sonner keeps its toasts in a store of its own module, which outlives the
+  // Toaster each test mounts, and a Toaster that mounts is handed every toast
+  // still active in it (sonner 2.0.8). Dismissed here, a toast one test leaves
+  // on screen does not show again in the next test's Toaster.
+  toasts.dismiss();
   vi.useRealTimers();
 });
 
