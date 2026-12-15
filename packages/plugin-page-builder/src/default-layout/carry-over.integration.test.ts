@@ -136,6 +136,7 @@ function probePlugin(probe: Probe): PluginDefinition {
 }
 
 const ORIGIN = "http://localhost";
+const CSRF = "c".repeat(64);
 
 describe.each(getConfiguredTestDialects())(
   "header & footer sets carried over (%s)",
@@ -187,6 +188,9 @@ describe.each(getConfiguredTestDialects())(
         adapter: await adapterOn(on),
         logger,
         plugins: [installed, probePlugin(probe)],
+        // The boot's permission seeding, which stores the plugin's own
+        // grants (`manage-page-builder-site`) beside the collections'.
+        seedPublic: true,
       });
       return current;
     }
@@ -535,6 +539,35 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
+    it("lets Settings change a carried-over site's default footer, which every page that follows it draws", async () => {
+      const before = await siteBeforeTheUpgrade();
+      const t = await startOn(database!, "released");
+      const newFooter = await component(t, "new-footer", "New footer");
+      const manager = await personWith(t, [
+        "manage-page-builder-site",
+        "update-components",
+        "publish-components",
+      ]);
+
+      const saved = await putSiteParts(t, manager, {
+        footer: { kind: "component", id: newFooter },
+      });
+
+      expect(saved).toBe(200);
+      expect((await readLayoutSettings(t.nextly, SLUGS)).parts).toMatchObject({
+        defaultHeader: before.ids.mainHeader,
+        defaultFooter: newFooter,
+      });
+      // Home follows both defaults; Black Friday names its own header and
+      // follows the site's footer; Landing chose None for both.
+      expect((await drawn(t, "home")).footer).toContain("New footer");
+      expect(await drawn(t, "black-friday")).toMatchObject({
+        header: expect.stringContaining("Promo header"),
+        footer: expect.stringContaining("New footer"),
+      });
+      expect(await drawn(t, "landing")).toEqual({ header: "", footer: "" });
+    });
+
     it("leaves the sets in place and every page drawn as before when a start's carry-over fails part way, says so, and finishes on the next start", async () => {
       const before = await siteBeforeTheUpgrade();
       const drawnBefore = await everyPageDrawn(before.t);
@@ -620,7 +653,7 @@ describe.each(getConfiguredTestDialects())(
         password: "Password123!",
         data: { name: `Reader ${roles}`, isActive: true },
       });
-      const all = await t.nextly.permissions.find({ limit: 500 });
+      const all = await t.nextly.permissions.find({ limit: 1000 });
       const role = await t.nextly.roles.create({
         data: {
           name: `Role ${roles}`,
@@ -639,11 +672,8 @@ describe.each(getConfiguredTestDialects())(
       return user.item.id;
     }
 
-    /** GET the sets' entries over REST as `userId`: the answer's status. */
-    async function collectionStatus(
-      t: TestNextly,
-      userId: string
-    ): Promise<number> {
+    /** A signed-in session cookie for `userId`. */
+    async function sessionOf(t: TestNextly, userId: string): Promise<string> {
       const user = await t.nextly.users.findByID({ id: userId });
       if (user === null) throw new Error(`no user ${userId}`);
       const token = await signAccessToken(
@@ -657,10 +687,55 @@ describe.each(getConfiguredTestDialects())(
         }),
         process.env.NEXTLY_SECRET ?? ""
       );
+      return `nextly_session=${token}`;
+    }
+
+    /** Save the site's default parts through Settings' route, as `userId`. */
+    async function putSiteParts(
+      t: TestNextly,
+      userId: string,
+      body: Record<string, unknown>
+    ): Promise<number> {
+      const cookie = await sessionOf(t, userId);
+      const sub = ["site", "parts"];
+      const response = await createDynamicHandlers().PUT(
+        new Request(
+          `${ORIGIN}/api/plugins/${PAGE_BUILDER_PLUGIN_NAME}/${sub.join("/")}`,
+          {
+            method: "PUT",
+            headers: {
+              cookie: `${cookie}; nextly_csrf=${CSRF}`,
+              "x-csrf-token": CSRF,
+              origin: ORIGIN,
+              "content-type": "application/json",
+            },
+            body: JSON.stringify(body),
+          }
+        ),
+        {
+          params: Promise.resolve({
+            params: ["plugins", ...PAGE_BUILDER_PLUGIN_NAME.split("/"), ...sub],
+          }),
+        }
+      );
+      if (response.status !== 200) {
+        throw new Error(
+          `site parts: ${response.status} ${await response.text()}`
+        );
+      }
+      return response.status;
+    }
+
+    /** GET the sets' entries over REST as `userId`: the answer's status. */
+    async function collectionStatus(
+      t: TestNextly,
+      userId: string
+    ): Promise<number> {
+      const cookie = await sessionOf(t, userId);
       const path = ["collections", LAYOUTS_SLUG, "entries"];
       const response = await createDynamicHandlers().GET(
         new Request(`${ORIGIN}/api/${path.join("/")}`, {
-          headers: { cookie: `nextly_session=${token}` },
+          headers: { cookie },
         }),
         { params: Promise.resolve({ params: path }) }
       );
