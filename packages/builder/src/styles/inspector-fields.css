@@ -84,6 +84,38 @@
   color: var(--nx-muted-foreground);
 }
 
+/*
+ * The chosen option in a closed menu ("Section — a themed part of the page"
+ * and <section>): the words cut with an ellipsis where the field is narrow,
+ * the value whole after them, as the short and exact part. The words read
+ * whole in the open list and to a screen reader. Neither box may run past
+ * the field: a box laid out beyond the field's clipped end is hidden but
+ * still past the panel's edge. The value's gap is padding, inside its box,
+ * so its max-width holds it.
+ */
+[data-slot="select-value"] > .nx-inspector__option {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+}
+
+[data-slot="select-value"] .nx-inspector__option-words {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-slot="select-value"] .nx-inspector__option-value {
+  flex: none;
+  max-width: 100%;
+  margin-inline-start: 0;
+  padding-inline-start: 0.5rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* The control, and a held row's reason under it, in the row's second column. */
 .nx-inspector__exposed {
   display: flex;
