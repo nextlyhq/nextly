@@ -229,6 +229,9 @@ async function addableProperties(page: Page): Promise<string[]> {
   return items;
 }
 
+/** The switch that keeps a container's text out of search snippets. */
+const OUT_OF_SNIPPETS = "Leave this text out of Google's search snippets";
+
 /** The reason a locked block is held, as the inspector says it. */
 const LOCKED_REASON = /^Locked: it can't be moved, deleted or edited/;
 
@@ -237,8 +240,12 @@ const LOCKED_REASON = /^Locked: it can't be moved, deleted or edited/;
  * locked with every control read-only, and unlock it again.
  */
 async function lockAndUnlock(page: Page): Promise<void> {
-  const content = page.getByRole("tabpanel", { name: "Content" });
-  await expect(content.getByLabel("Text", { exact: true })).toBeEnabled();
+  // The heading's words are typed in a formatted text box, which a lock makes
+  // read-only: it is no form control, so it is never disabled.
+  const words = page
+    .getByRole("tabpanel", { name: "Content" })
+    .getByRole("textbox", { name: "Text", exact: true });
+  await expect(words).toHaveAttribute("aria-readonly", "false");
   await page.getByRole("tab", { name: "Style" }).click();
   const style = page.locator(".nx-style-inspector");
   // A field of Text, enabled before the lock, so its being disabled after
@@ -258,7 +265,7 @@ async function lockAndUnlock(page: Page): Promise<void> {
   // The reason is said once, on the card; the Style tab does not repeat it.
   const lock = page.locator('[data-lock="layers"]');
   await expect(lock).toContainText("Locked");
-  await expect(content.getByLabel("Text", { exact: true })).toBeDisabled();
+  await expect(words).toHaveAttribute("aria-readonly", "true");
   await page.getByRole("tab", { name: "Style" }).click();
   await expect(field).toBeDisabled();
   await expect(page.getByText(LOCKED_REASON)).toHaveCount(1);
@@ -280,7 +287,7 @@ async function lockAndUnlock(page: Page): Promise<void> {
   await expect(lock).toHaveCount(0);
   await expect(field).toBeEnabled();
   await page.getByRole("tab", { name: "Content" }).click();
-  await expect(content.getByLabel("Text", { exact: true })).toBeEnabled();
+  await expect(words).toHaveAttribute("aria-readonly", "false");
 }
 
 /** A Style section's header, by catalog key. */
@@ -555,15 +562,13 @@ test.describe("the inspector", () => {
       page.getByRole("textbox", { name: "Anchor (ID)" })
     ).toBeVisible();
     await expect(
-      page.getByRole("switch", { name: "Keep out of search previews" })
+      page.getByRole("switch", { name: OUT_OF_SNIPPETS })
     ).toHaveCount(0);
 
     // The tab stays Advanced as the selection moves to the section, chosen
     // at its corner: its centre holds the empty slot's Add a block.
     await select(page, SECTION, "corner");
-    const never = page.getByRole("switch", {
-      name: "Keep out of search previews",
-    });
+    const never = page.getByRole("switch", { name: OUT_OF_SNIPPETS });
     await expect(never).toHaveAttribute("aria-checked", "false");
     // After Hide on and Show when, before the anchor: each is measured,
     // so the switch drawn above Show when, or Show when missing, fails here.
@@ -612,7 +617,7 @@ test.describe("the inspector", () => {
     await select(page, SECTION, "corner");
     await page.getByRole("tab", { name: "Advanced" }).click();
     await expect(
-      page.getByRole("switch", { name: "Keep out of search previews" })
+      page.getByRole("switch", { name: OUT_OF_SNIPPETS })
     ).toHaveAttribute("aria-checked", "true");
   });
 

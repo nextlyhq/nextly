@@ -757,7 +757,8 @@ test.describe("the block panel", () => {
     }) => {
       const inspector = await openDivider(page);
       const group = width(inspector);
-      await expect(group.getByRole("radio")).toHaveText(["Fill", "Fixed"]);
+      // Icons, each named in words: those two choices and no other.
+      await expect(group.getByRole("radio")).toHaveCount(2);
       const fill = group.getByRole("radio", { name: "Fill" });
       await expect(fill).toHaveAttribute("aria-checked", "true");
       // One tab stop: the chosen radio's.
