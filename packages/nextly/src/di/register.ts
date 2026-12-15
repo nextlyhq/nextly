@@ -1771,12 +1771,7 @@ async function registerServicesOnce(
     adapter.getCapabilities().dialect,
     resolvedLogger,
     hookRegistry,
-    // Held for the development apply only when the caller runs it next. A
-    // failure then releases the services as a failed registration does, the
-    // adapter included unless the caller handed it in.
-    options.readyAfterBootApply === true
-      ? { disconnectAdapter: config.adapter === undefined }
-      : undefined
+    readyLaterFor(config, options)
   );
   setInitializedPlugins(
     globalForReg.__nextly_pluginTeardown.map(entry => entry.plugin.name)
@@ -6671,15 +6666,41 @@ async function initializePlugins(
     // here it lets each request through as the page alone.
     markProxyHandlersReady();
   };
-  if (readyLater !== undefined) {
-    globalForReg.__nextly_pendingPluginReady = {
-      ready,
-      disconnectAdapter: readyLater.disconnectAdapter,
-    };
-    return teardown;
-  }
-  await ready();
+  await readyNowOrAfterApply(ready, readyLater);
   return teardown;
+}
+
+/**
+ * Whether a registration holds the plugins' `onReady` pass for the development
+ * apply: only when the caller runs that apply next. A failure then releases the
+ * services as a failed registration does, the adapter included unless the
+ * caller handed it in.
+ */
+function readyLaterFor(
+  config: NextlyServiceConfig,
+  options: RegisterServicesOptions
+): { disconnectAdapter: boolean } | undefined {
+  return options.readyAfterBootApply === true
+    ? { disconnectAdapter: config.adapter === undefined }
+    : undefined;
+}
+
+/**
+ * Run the plugins' `onReady` pass now, or hold it for the development apply to
+ * run (`readyPluginsAfterBootApply`) when `readyLater` says so.
+ */
+async function readyNowOrAfterApply(
+  ready: () => Promise<void>,
+  readyLater: { disconnectAdapter: boolean } | undefined
+): Promise<void> {
+  if (readyLater === undefined) {
+    await ready();
+    return;
+  }
+  globalForReg.__nextly_pendingPluginReady = {
+    ready,
+    disconnectAdapter: readyLater.disconnectAdapter,
+  };
 }
 
 /**
