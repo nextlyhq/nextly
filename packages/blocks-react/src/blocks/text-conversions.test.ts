@@ -496,6 +496,30 @@ describe("a heading's line breaks, turned", () => {
     ]);
   });
 
+  it("keeps every line of a heading of very many lines inside its link, as Text and as Rich text", () => {
+    // More lines than one restriction reads nodes: the words go into the
+    // link once restricted, and no second walk may cut the last ones.
+    const props = {
+      text: `${"x\n".repeat(25_001)}END`,
+      href: "https://example.com",
+      level: "h2",
+    };
+    const text = turn(block(HEADING_BLOCK, props), TEXT_BLOCK);
+    const rich = turn(block(HEADING_BLOCK, props), RICH_TEXT_BLOCK);
+    const kept = [
+      (text.op.node.props.text as RichTextValue).root.children[0],
+      (rich.op.node.props.content as RichTextValue).root.children[0],
+    ];
+    for (const holder of kept) {
+      const linked = holder?.children?.[0];
+      expect(linked?.type).toBe("link");
+      expect(linked?.children).toHaveLength(50_003);
+      expect(linked?.children?.at(-1)).toEqual(words("END"));
+    }
+    expect(text.dropped).toBeUndefined();
+    expect(rich.dropped).toBeUndefined();
+  });
+
   it("Heading → Text → Heading gives the same words, breaks and all", () => {
     const text = turn(block(HEADING_BLOCK, { text: BROKEN }), TEXT_BLOCK);
     const back = turn(

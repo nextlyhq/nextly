@@ -62,7 +62,7 @@ import {
   type LinkAttributes,
   type LinkProps,
 } from "./props";
-import { HEADING_CONVERTERS, withoutLinks } from "./text-conversions";
+import { HEADING_CONVERTERS, linksTakenOut } from "./text-conversions";
 
 /** The levels a heading may render. */
 export const HEADING_LEVELS = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
@@ -175,27 +175,10 @@ function drawHeading(
  * each newline a break, and draws the markup it always did.
  */
 function ownWords(value: unknown, insideLink: boolean): ReactNode {
-  const words = toOneParagraph(value).value;
-  return createElement(RichTextParagraphContent, {
-    value: insideLink ? linksAsWords(words) : words,
-  });
-}
-
-/**
- * A one-paragraph value with every link in it drawn as its words: through
- * the restriction again, so the link's words join the runs beside them that
- * share their marks, as one paragraph stores them.
- */
-function linksAsWords(value: RichTextValue): RichTextValue {
-  return toOneParagraph({
-    root: {
-      ...value.root,
-      children: value.root.children.map(block => ({
-        ...block,
-        children: withoutLinks(block.children ?? []),
-      })),
-    },
-  }).value;
+  // Inside the heading's own link, a word's link is taken out before the one
+  // restriction reads the words, so its words join the runs beside them.
+  const words = toOneParagraph(insideLink ? linksTakenOut(value) : value).value;
+  return createElement(RichTextParagraphContent, { value: words });
 }
 
 // Defined against the ENGINE's `defineBlock`, not the plugin SDK's: the engine

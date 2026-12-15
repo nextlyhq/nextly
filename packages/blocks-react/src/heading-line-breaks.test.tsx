@@ -77,6 +77,27 @@ describe("a heading with a line break, published", () => {
     expect(firstHeading(html).split("<br/>")).toHaveLength(70_000);
   });
 
+  it("draws every line of a heading of very many lines inside its link", async () => {
+    // Inside its own link the heading draws a word's link as its words:
+    // taking those out must not cut the lines a heading without a link
+    // keeps, however many there are.
+    const text = [...Array.from({ length: 70_000 }, () => "x"), "END"].join(
+      "\n"
+    );
+    const html = await markup(
+      page(
+        block("title", "core/heading", {
+          text,
+          level: "h2",
+          href: "https://example.com",
+        })
+      )
+    );
+    const lines = firstHeading(html).split("<br/>");
+    expect(lines).toHaveLength(70_001);
+    expect(lines.at(-1)).toMatch(/^END<\/a><\/h2>$/);
+  });
+
   it("draws the break inside the heading's link", async () => {
     const html = await markup(
       page(

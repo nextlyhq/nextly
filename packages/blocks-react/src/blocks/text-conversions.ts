@@ -107,13 +107,13 @@ function paragraphChildren(value: RichTextValue): RichTextNode[] {
 }
 
 /**
- * Inline nodes with every link in them replaced by its children: what a
- * heading with a link of its own draws inside that link, since a link inside
- * a link is not HTML (a browser takes the outer one apart). Walked with a
- * stack and copied, as every reader of stored rich text is, since a value can
- * nest deep; the input is not changed.
+ * Nodes with every link in them replaced by its children: what a heading
+ * with a link of its own draws inside that link, since a link inside a link
+ * is not HTML (a browser takes the outer one apart). Walked with a stack and
+ * copied, as every reader of stored rich text is, since a value can nest
+ * deep; the input is not changed.
  */
-export function withoutLinks(nodes: readonly RichTextNode[]): RichTextNode[] {
+function withoutLinks(nodes: readonly RichTextNode[]): RichTextNode[] {
   const out: RichTextNode[] = [];
   const pending: {
     readonly from: readonly unknown[];
@@ -144,6 +144,22 @@ export function withoutLinks(nodes: readonly RichTextNode[]): RichTextNode[] {
     }
   }
   return out;
+}
+
+/**
+ * A heading's stored words with every link in them replaced by its words,
+ * before the one restriction reads them: what the heading draws inside a
+ * link of its own, and holds inside it once turned. Taken out first, so the
+ * restriction joins each link's words to the runs beside them as it reads
+ * the value, rather than a second walk over words already restricted, whose
+ * budget would cut the last lines of a very long heading. An older string
+ * holds no links and is returned as it is.
+ */
+export function linksTakenOut(value: unknown): unknown {
+  if (!isRichTextValue(value)) return value;
+  return {
+    root: { ...value.root, children: withoutLinks(value.root.children) },
+  };
 }
 
 /** Words as a heading at a level, with what one paragraph could not hold said. */
@@ -298,13 +314,17 @@ function headingInline(
   }
   const href = url(props.href);
   if (href === undefined) return { inline: words };
-  return linkedInline(href, props, withoutLinks(words));
+  return linkedInline(
+    href,
+    props,
+    paragraphChildren(toOneParagraph(linksTakenOut(props.text)).value)
+  );
 }
 
 /**
- * A heading's words inside its link to an address, through the one
- * restriction, so the link is one a Text can hold and the words are stored
- * as every Text's are; a relationship that cannot come along is said.
+ * A heading's words, already restricted, inside its link to an address: the
+ * link through the one restriction, so it is one a Text can hold; a
+ * relationship that cannot come along is said.
  */
 function linkedInline(
   href: string,
@@ -316,16 +336,24 @@ function linkedInline(
   const rel = [
     ...new Set(text(props.rel).toLowerCase().split(/\s+/).filter(Boolean)),
   ].join(" ");
+  // The link alone is restricted, around one word, for its address, target
+  // and relationships; the words go in after, so they are not walked a
+  // second time, where the restriction's budget would cut the last lines of
+  // a very long heading.
   const link: RichTextNode = {
     type: "link",
     url: href,
     ...(props.target === "_blank" ? { target: "_blank" } : {}),
     ...(rel === "" ? {} : { rel }),
-    children: words,
+    children: [{ type: "text", text: "link", format: 0 }],
   };
-  const inline = paragraphChildren(
+  const [kept] = paragraphChildren(
     toOneParagraph(rooted([{ type: "paragraph", children: [link] }])).value
   );
+  const inline =
+    kept?.type === "link" && words.length > 0
+      ? [{ ...kept, children: words }]
+      : words;
   const relKept = inline.some(node => node.type === "link" && node.rel === rel);
   return rel === "" || relKept
     ? { inline }
