@@ -543,3 +543,49 @@ describe("the fluid text range, changed in Design", () => {
     expect(designValueName("tokens:fluidRange", [])).toBe("Fluid text range");
   });
 });
+
+describe("what a removal kept of a waiting style's live copy", () => {
+  it("stays with the change across a later edit of the style", () => {
+    const before = sections();
+    const changed = sections({
+      classes: [
+        {
+          id: "card",
+          slug: "card",
+          label: "Card",
+          orderIndex: 0,
+          styles: { base: { base: { padding: "20px" } } },
+        },
+      ],
+    });
+    const waiting = draftedChanges(NO_DESIGN_CHANGES, {
+      before,
+      after: changed,
+      at,
+    });
+    const kept = { base: { tablet: { padding: "8px" } } };
+    const withKept = {
+      ...waiting,
+      pending: {
+        "style:card": { ...waiting.pending["style:card"]!, removed: kept },
+      },
+    };
+    const again = sections({
+      classes: [
+        {
+          id: "card",
+          slug: "card",
+          label: "Card",
+          orderIndex: 0,
+          styles: { base: { base: { padding: "24px" } } },
+        },
+      ],
+    });
+    const next = draftedChanges(withKept, {
+      before: changed,
+      after: again,
+      at: later,
+    });
+    expect(next.pending["style:card"]?.removed).toEqual(kept);
+  });
+});

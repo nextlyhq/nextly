@@ -553,6 +553,9 @@ export function draftedChanges(
       ...(live.had ? { before: live.before } : {}),
       ...(write.by === undefined ? {} : { by: write.by }),
       at: write.at,
+      // What a screen size's removal kept of the live copy stays with it,
+      // for the removal's undo to put back.
+      ...(waiting?.removed === undefined ? {} : { removed: waiting.removed }),
     };
   }
   return { ...changes, pending };
