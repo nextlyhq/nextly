@@ -296,20 +296,22 @@ describe("a popup that edits a block", () => {
     render(<Harness />);
     await openPopup();
     fireEvent.click(screen.getByRole("button", { name: "Preset 80" }));
-    // The list opened and a choice made in it as a mouse does: pressed down,
-    // let go, clicked. The list is drawn in a layer of its own, outside the
-    // popup's element, so the press in it has to be read as inside.
-    const mouse = { button: 0, pointerType: "mouse", pointerId: 1 };
-    const trigger = screen.getByRole("combobox", { name: "Padding step" });
-    fireEvent.pointerDown(trigger, mouse);
-    fireEvent.click(trigger);
+    // The list opened and a choice made in it as a finger does: pressed
+    // down, let go, tapped. (A mouse's choice is let go of at a distance
+    // from where the list opened, which jsdom cannot place.) The list is
+    // drawn in a layer of its own, outside the popup's element, so the press
+    // in it has to be read as inside.
+    const touch = { button: 0, pointerType: "touch", pointerId: 1 };
+    const tap = async (target: Element): Promise<void> => {
+      await act(async () => {
+        fireEvent.pointerDown(target, touch);
+        fireEvent.pointerUp(target, touch);
+        fireEvent.click(target);
+      });
+    };
+    await tap(screen.getByRole("combobox", { name: "Padding step" }));
     await act(() => new Promise(resolve => setTimeout(resolve, 0)));
-    const option = screen.getByRole("option", { name: "48" });
-    await act(async () => {
-      fireEvent.pointerDown(option, mouse);
-      fireEvent.pointerUp(option, mouse);
-      fireEvent.click(option);
-    });
+    await tap(screen.getByRole("option", { name: "48" }));
     expect(isOpen()).toBe(true);
     expect(padding(current())).toBe("48");
     // The list's layer is gone on the next turn, as the popup's own outside
