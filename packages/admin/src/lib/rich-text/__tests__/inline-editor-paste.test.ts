@@ -24,6 +24,7 @@ import {
   WEB_PAGE,
   WORD,
   WORD_FROM_NESTED,
+  WORD_NESTED_SIBLINGS,
   type ClipboardFixture,
 } from "./paste-fixtures";
 
@@ -253,6 +254,22 @@ describe("a paste into a whole passage keeps its structure and drops its looks",
       "  - A point under it",
       "  - Second point",
       "  - Third point",
+    ]);
+    session.detach();
+  });
+
+  it("from Microsoft Word, keeping sub-points copied alone as siblings", async () => {
+    const { session, element } = await attach(EMPTY);
+    session.focus(0);
+    await settle();
+
+    await paste(element, WORD_NESTED_SIBLINGS);
+
+    expect(outline(session)).toEqual([
+      "bullet:",
+      "  - First sub-point",
+      "  - Second sub-point",
+      "  - Third sub-point",
     ]);
     session.detach();
   });

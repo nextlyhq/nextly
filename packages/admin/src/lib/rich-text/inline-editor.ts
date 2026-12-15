@@ -566,11 +566,16 @@ function wordListRun(first: Element): WordListItem[] {
 function wordList(document: Document, run: readonly WordListItem[]): Element {
   const open: { depth: number; list: Element; item: Element | null }[] = [];
   let root: Element | null = null;
+  // Depths read from the shallowest item copied, so sub-points copied alone
+  // are siblings at the top; and at most one level deeper than the item
+  // before, so a copy that starts deeper than what follows, or skips a level,
+  // loses none of its items.
+  const shallowest = Math.min(...run.map(entry => entry.depth));
   for (const entry of run) {
-    // At most one level deeper than the item before, the first item at the
-    // top: a copy that starts inside a nested list, or skips a level, is
-    // read from where it starts rather than losing the items after it.
-    const depth = Math.min(entry.depth, (open.at(-1)?.depth ?? 0) + 1);
+    const depth = Math.min(
+      entry.depth - shallowest + 1,
+      (open.at(-1)?.depth ?? 0) + 1
+    );
     while ((open.at(-1)?.depth ?? 0) > depth) open.pop();
     let level = open.at(-1);
     if (level === undefined || level.depth < depth) {

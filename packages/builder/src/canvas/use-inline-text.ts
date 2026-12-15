@@ -285,7 +285,12 @@ const LINE_BLOCKS = "p,h1,h2,h3,h4,h5,h6,li,blockquote,pre";
 function emptyStretch(range: Range): boolean {
   const part = range.cloneContents();
   if (part.textContent !== "") return false;
-  if (part.querySelectorAll(LINE_BLOCKS).length > 1) return false;
+  // Lines, not their wrappers: an item holding a nested list wraps the line
+  // the caret is in, and is no line of its own.
+  const lines = Array.from(part.querySelectorAll(LINE_BLOCKS)).filter(
+    line => line.querySelector(LINE_BLOCKS) === null
+  );
+  if (lines.length > 1) return false;
   return Array.from(part.querySelectorAll("br")).every(
     br => br.parentNode?.childNodes.length === 1
   );

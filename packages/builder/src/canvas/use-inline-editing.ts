@@ -39,7 +39,9 @@ import {
   inlinePropKindAt,
   type InlinePropKind,
 } from "./inline-prop-kind";
+import { richInlineTarget } from "./inline-rich-text";
 import { firstInlineProp } from "./inline-target";
+import { inlineTarget } from "./inline-text";
 import type { OpenPassages } from "./open-passages";
 import {
   useInlineRichText,
@@ -247,7 +249,10 @@ export function useInlineEditing(
       const found = markedAt(other);
       if (found === null || found.inComponent) continue;
       const kind = kindOf(found.nodeId, found.prop);
-      if (kind === null) continue;
+      // Passed over before anything is finished: a value that cannot be
+      // opened (its block locked, or a parent's lock) is not where the caret
+      // can go, and the next one may be.
+      if (kind === null || !opensForTyping(editor, found, kind)) continue;
       // Finished as a key leaving it finishes it: a refused write keeps the
       // words open, and the caret with them.
       if (!finish()) return true;
@@ -378,6 +383,20 @@ export function useInlineEditing(
 }
 
 /** A subscription to nothing, for an editor with no inspector passages. */
+/**
+ * Whether a value can be opened for typing now, asked of the same targets
+ * opening it asks: a locked block, or one under a lock, offers none.
+ */
+function opensForTyping(
+  editor: EditorState,
+  found: { readonly nodeId: string; readonly prop: string },
+  kind: InlinePropKind
+): boolean {
+  return editedAsRichText(kind)
+    ? richInlineTarget(editor.document, found.nodeId, found.prop) !== null
+    : inlineTarget(editor.document, found.nodeId, found.prop) !== null;
+}
+
 function noSubscription(): () => void {
   return () => {};
 }

@@ -382,9 +382,15 @@ const PASTED_BLOCKS_TURN_FROM = TURN_INTO_TARGETS["turn-into-text"];
  */
 function turnsIntoWholePassage(editor: EditorState, nodeId: string): boolean {
   const { document } = editor;
-  if (findNode(document.nodes, nodeId)?.type !== PASTED_BLOCKS_TURN_FROM) {
-    return false;
-  }
+  const node = findNode(document.nodes, nodeId);
+  if (node?.type !== PASTED_BLOCKS_TURN_FROM) return false;
+  /*
+   * Not a Text wearing a style: what a style made for a Text becomes on a
+   * Rich text is decided with the site's styles, which "Turn into" from the
+   * block's menu is given and a paste is not, so the style is kept by
+   * leaving the block a Text.
+   */
+  if ((node.classes?.length ?? 0) > 0) return false;
   // Judged as the editor judges a turn: its locks and its size limits.
   return turnIntoOffers(document, nodeId, {
     planned: true,

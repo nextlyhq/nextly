@@ -387,4 +387,38 @@ describe("arrow keys between text blocks", () => {
     expect(hook.result.current.editing?.nodeId).toBe("k");
     expect(element("k").textContent).toBe("Caption typed");
   });
+
+  it("moves on from the end of a passage that ends in a nested list", async () => {
+    const { editor, hook } = page();
+    element("a").innerHTML = "<ul><li>Point<ul><li>Inner</li></ul></li></ul>";
+    await open(hook, "a");
+    const inner = element("a").querySelector("li li")?.firstChild;
+    if (inner === null || inner === undefined) throw new Error("no inner item");
+    const range = document.createRange();
+    range.setStart(inner, "Inner".length);
+    range.collapse(true);
+    document.getSelection()?.removeAllRanges();
+    document.getSelection()?.addRange(range);
+
+    await press("a", "ArrowDown");
+
+    expect(editor.select).toHaveBeenLastCalledWith("b");
+  });
+
+  it("passes over a locked block to the next one it can open", async () => {
+    const { editor, hook } = page();
+    editor.document = {
+      ...editor.document,
+      nodes: editor.document.nodes.map(node =>
+        node.id === "b" ? ({ ...node, locked: true } as BlockNode) : node
+      ),
+    };
+    await open(hook, "a");
+    caretIn("a", 3);
+
+    await press("a", "ArrowDown");
+
+    expect(editor.select).toHaveBeenLastCalledWith("c");
+    expect(hook.result.current.editingRich?.nodeId).toBe("c");
+  });
 });

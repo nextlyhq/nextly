@@ -148,3 +148,15 @@ export const WORD_FROM_NESTED: ClipboardFixture = {
   ].join(""),
   "text/plain": "o\tA point under it\n·\tSecond point\n·\tThird point",
 };
+
+/** Copied from Microsoft Word: three sibling sub-points of a nested list. */
+export const WORD_NESTED_SIBLINGS: ClipboardFixture = {
+  "text/html": [
+    '<html><head><meta name=Generator content="Microsoft Word 15"></head><body><!--StartFragment-->',
+    wordItem("Middle", 0, 2, "o", "First sub-point"),
+    wordItem("Middle", 0, 2, "o", "Second sub-point"),
+    wordItem("Middle", 0, 2, "o", "Third sub-point"),
+    "<!--EndFragment--></body></html>",
+  ].join(""),
+  "text/plain": "o\tFirst sub-point\no\tSecond sub-point\no\tThird sub-point",
+};

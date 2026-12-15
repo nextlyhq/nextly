@@ -123,7 +123,10 @@ const TITLE = {
 };
 
 /** A Text (or another block) on the canvas holding "Hello", opened for typing. */
-async function openText(type = "core/text") {
+async function openText(
+  type = "core/text",
+  more: { readonly classes?: readonly string[] } = {}
+) {
   registerBlocks(coreBlocks as never, { source: "core" });
   if (type === TITLE.name) {
     registerBlocks([TITLE] as never, { source: "use-inline-pasted-blocks" });
@@ -137,6 +140,7 @@ async function openText(type = "core/text") {
         type,
         version: type === TITLE.name ? 1 : 2,
         props: { text: passage(block("paragraph", "Hello")) },
+        ...(more.classes === undefined ? {} : { classes: more.classes }),
       },
     ],
   } as BlockDocument;
@@ -249,6 +253,18 @@ describe("a paste of headings or lists into a Text", () => {
 
     expect(taken).toBe(false);
     expect(findNode(editor.document.nodes, "t")?.type).toBe(TITLE.name);
+    expect(applied).toEqual([]);
+  });
+
+  it("keeps a paste into a Text wearing a style to its words, so the style stays", async () => {
+    const { editor, applied, paste } = await openText("core/text", {
+      classes: ["lead-text"],
+    });
+
+    const taken = await paste(PASTED);
+
+    expect(taken).toBe(false);
+    expect(findNode(editor.document.nodes, "t")?.type).toBe("core/text");
     expect(applied).toEqual([]);
   });
 });
