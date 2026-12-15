@@ -17,10 +17,12 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
+import { sql, type SQL } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import { dispatchCollections } from "../../../dispatcher/handlers/collection-dispatcher";
+import { querySqlRows } from "../../schema/pipeline/classifier/count-helpers";
 import type { ServiceContainer } from "../../../services";
 import {
   createTestNextly,
@@ -124,6 +126,16 @@ async function stillThere(
   }
 }
 
+/** Run one statement that answers no rows, as each dialect's handle runs one. */
+async function statement(t: TestNextly, query: SQL): Promise<void> {
+  const db = t.adapter.getDrizzle() as unknown as {
+    run?: (q: SQL) => unknown;
+    execute?: (q: SQL) => Promise<unknown>;
+  };
+  if (t.adapter.dialect === "sqlite") await db.run?.(query);
+  else await db.execute?.(query);
+}
+
 /** The ids of `collection`'s entries in the trash. */
 async function trashed(t: TestNextly, collection: string): Promise<string[]> {
   const { items } = await t.nextly.trash.list({
@@ -225,6 +237,35 @@ describe.each(getConfiguredTestDialects())(
       });
       expect(await deleteRefusal(t, PARTS, alone)).toBeUndefined();
       expect(await trashed(t, PARTS)).toEqual([alone]);
+    });
+
+    it("is refused where the linked collection's table has a name a statement must quote", async () => {
+      const t = await boot(dialect);
+      const author = await make(t, AUTHORS, { name: "Ida" });
+      const book = await make(t, BOOKS, { title: "Quoted", writtenBy: author });
+      // A table name with a hyphen, as a collection's own table name may be:
+      // PostgreSQL's catalogue spells it quoted, the registry keeps it bare.
+      const renamed = `dc_${BOOKS}-items`;
+      await statement(
+        t,
+        sql`ALTER TABLE ${sql.identifier(`dc_${BOOKS}`)} RENAME TO ${sql.identifier(renamed)}`
+      );
+      await statement(
+        t,
+        sql`UPDATE ${sql.identifier("dynamic_collections")}
+            SET ${sql.identifier("table_name")} = ${renamed}
+            WHERE ${sql.identifier("slug")} = ${BOOKS}`
+      );
+
+      expect((await deleteRefusal(t, AUTHORS, author))?.message).toBe(
+        "This entry has 1 linked entry in Books that would be deleted with it. Delete or unlink them first."
+      );
+      const [kept] = await querySqlRows<{ n: number | string }>(
+        t.adapter.getDrizzle(),
+        t.adapter.dialect,
+        sql`SELECT COUNT(*) AS n FROM ${sql.identifier(renamed)} WHERE ${sql.identifier("id")} = ${book}`
+      );
+      expect(Number(kept?.n)).toBe(1);
     });
 
     it("is refused for that entry alone in a bulk delete, which deletes the rest", async () => {

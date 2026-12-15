@@ -98,7 +98,10 @@ async function referencingColumns(
     key.columns.length === 1
       ? [
           {
-            table: key.child,
+            // The table's own name, unquoted, as the registry keeps it and a statement quotes
+            // it: `child` is the SQL spelling, which on PostgreSQL quotes a name such as
+            // `dc_book-items`, so neither the registry nor a count would match it.
+            table: key.childTable,
             column: key.columns[0],
             onDelete: key.onDelete === "none" ? "refuse" : key.onDelete,
           },
