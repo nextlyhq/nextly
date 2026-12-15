@@ -39,7 +39,6 @@ import {
   tokenDisplayLabel,
   tokenIdentity,
   type SiteToken,
-  type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
 
 import { faceIdentity, type SiteStyleData } from "./site-style";
@@ -678,6 +677,17 @@ const SETTING_NAMES: Readonly<Record<string, string>> = {
   builtInColoursShown: "Built-in colors shown",
 };
 
+/**
+ * The site's two font roles, named as the Design panel's Type tab names them
+ * (the builder's `FONT_ROLE_WORDS`, which a test holds these to): the
+ * engine's own labels for them ("Body", "Heading") would not say they are
+ * fonts.
+ */
+export const FONT_ROLE_NAMES: Readonly<Record<string, string>> = {
+  "font.body": "Body font",
+  "font.heading": "Headings font",
+};
+
 /** The values the site's code supplies, by key, the engine's defaults among them. */
 export function codeDesignValues(
   defaults: SiteStyleData | undefined
@@ -699,6 +709,8 @@ export function designValueName(
   const id = key.slice(split + 1);
   const entry = values.find(isPlainRecord);
   if (kind === "token") {
+    const role = FONT_ROLE_NAMES[id];
+    if (role !== undefined) return role;
     return entry !== undefined && typeof entry.name === "string"
       ? tokenDisplayLabel(entry as unknown as SiteToken)
       : id;

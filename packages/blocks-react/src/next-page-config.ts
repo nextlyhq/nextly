@@ -101,12 +101,32 @@ export interface CustomCssSource {
  * A plain value needs none of this: it cannot change after the module loaded,
  * so there is nothing for a write to invalidate.
  */
+/**
+ * What a {@link SiteStylesProvider}'s read is told about the render it is for.
+ *
+ * @experimental
+ */
+export interface SiteStylesReadContext {
+  /**
+   * Whether this render may draw the site's style as it is being edited
+   * rather than as published: a preview the route's draft gate grants for
+   * this page, from a link minted to show the drafts of what the page embeds
+   * (as the builder's Preview mints), or a route serving every draft. Never
+   * true for a visitor. Such a read is never cached, so nothing it answers
+   * reaches another visitor.
+   */
+  readonly drafts: boolean;
+}
+
 export interface SiteStylesProvider {
-  /** Called once per render. Returning `undefined` means what omitting means. */
-  read: () =>
-    | SiteStylesInput
-    | undefined
-    | Promise<SiteStylesInput | undefined>;
+  /**
+   * Called once per render. Returning `undefined` means what omitting means.
+   * Told whether the render may draw the site's unpublished style
+   * ({@link SiteStylesReadContext}); a provider that keeps none can ignore it.
+   */
+  read: (
+    context: SiteStylesReadContext
+  ) => SiteStylesInput | undefined | Promise<SiteStylesInput | undefined>;
   /**
    * The single slugs `read` consults, so a write to one busts this page. On a
    * public route the read is cached, tagged with these, and named by the route

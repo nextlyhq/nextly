@@ -1,0 +1,278 @@
+"use client";
+
+/**
+ * "Publish design changes", under the Design panel's title while design
+ * changes wait to be published: its count, and the list of each change with
+ * its old and new value, to publish them all or discard all or one.
+ *
+ * A change made in the Design panel (a color, a font, a text size, a spacing
+ * value, a style) is drawn at once in the builder and in Preview, and reaches
+ * visitors only once it is published here, or with a page's Publish, which
+ * offers it. Nothing shows while nothing waits.
+ *
+ * The list is the editor's read of the site style, made fresh as it opens,
+ * once every save still held for the author's pause is written, so it lists
+ * the edit just made. A publish names each change as listed: where someone
+ * changed one since, the server refuses the whole publish and says who, and
+ * the list shows the site as it is now.
+ *
+ * Someone who may not change the site's design sees the list without its
+ * buttons: the builder draws these changes for them too.
+ *
+ * @module admin/editor/design/publish-design-changes
+ */
+import { Button, Popover, PopoverContent, PopoverTrigger } from "@nextlyhq/ui";
+import { ArrowRight } from "lucide-react";
+import * as React from "react";
+
+import {
+  useDesignChanges,
+  type DesignChangeItem,
+  type DesignChanges,
+} from "./design-changes";
+
+/** The words this control says, in one place for its tests. */
+export const DESIGN_CHANGES_WORDS = {
+  button: (count: number) => `Publish design changes · ${String(count)}`,
+  title: "Design changes not published",
+  hint: "You see these in the builder and in Preview. Visitors see them after you publish.",
+  readOnly: "Only someone who can change the site's design can publish these.",
+  discard: "Discard",
+  discardName: (name: string) => `Discard the change to ${name}`,
+  discardAll: "Discard all",
+  discardAllAsk: (count: number) =>
+    count === 1
+      ? "Discard this change? The builder goes back to the published value."
+      : `Discard all ${String(count)} changes? The builder goes back to the published values.`,
+  keep: "Keep",
+  publish: (count: number) =>
+    count === 1 ? "Publish 1 change" : `Publish ${String(count)} changes`,
+  working: "Working…",
+} as const;
+
+/** The control, reading the editor's site style. */
+export function PublishDesignChanges(): React.JSX.Element | null {
+  return <PublishDesignChangesView changes={useDesignChanges()} />;
+}
+
+/** What is in flight: a publish, a discard of all, or of one by key. */
+type Busy = null | "publish" | "discard-all" | { readonly one: string };
+
+/** The control over a given set of changes: drawn by tests as it is. */
+export function PublishDesignChangesView({
+  changes,
+}: {
+  changes: DesignChanges;
+}): React.JSX.Element | null {
+  const { items, mayChange, settle, publish, discard } = changes;
+  const [open, setOpen] = React.useState(false);
+  const [busy, setBusy] = React.useState<Busy>(null);
+  const [problem, setProblem] = React.useState<string | null>(null);
+  const [asking, setAsking] = React.useState(false);
+
+  const run = React.useCallback(
+    async (what: Exclude<Busy, null>, act: () => Promise<void>) => {
+      setBusy(what);
+      setProblem(null);
+      try {
+        await act();
+      } catch (error) {
+        setProblem(error instanceof Error ? error.message : String(error));
+      } finally {
+        setBusy(null);
+        setAsking(false);
+      }
+    },
+    []
+  );
+
+  // Nothing waits, and the list is not open: nothing to show.
+  if (items.length === 0 && !open) return null;
+
+  const onOpenChange = (next: boolean) => {
+    setOpen(next);
+    setAsking(false);
+    if (!next) {
+      setProblem(null);
+      return;
+    }
+    // Every held save written first, so the list holds the edit just made.
+    void settle().catch(() => undefined);
+  };
+  const working = busy !== null;
+
+  return (
+    <div className="nx-pb-design-changes">
+      <Popover open={open} onOpenChange={onOpenChange}>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            className="nx-pb-design-changes__button"
+            disabled={items.length === 0}
+          >
+            {DESIGN_CHANGES_WORDS.button(items.length)}
+          </button>
+        </PopoverTrigger>
+        <PopoverContent
+          align="start"
+          className="nx-pb-design-changes__list-pop"
+          aria-label={DESIGN_CHANGES_WORDS.title}
+        >
+          <p className="nx-pb-design-changes__title">
+            {DESIGN_CHANGES_WORDS.title}
+          </p>
+          <p className="nx-pb-design-changes__hint">
+            {DESIGN_CHANGES_WORDS.hint}
+          </p>
+          <ul className="nx-pb-design-changes__rows">
+            {items.map(item => (
+              <ChangeRow
+                key={item.key}
+                item={item}
+                mayChange={mayChange}
+                disabled={working}
+                busy={
+                  typeof busy === "object" &&
+                  busy !== null &&
+                  busy.one === item.key
+                }
+                onDiscard={() =>
+                  void run({ one: item.key }, () => discard([item]))
+                }
+              />
+            ))}
+          </ul>
+          {problem === null ? null : (
+            <p role="alert" className="nx-pb-design-changes__problem">
+              {problem}
+            </p>
+          )}
+          {!mayChange ? (
+            <p className="nx-pb-design-changes__hint">
+              {DESIGN_CHANGES_WORDS.readOnly}
+            </p>
+          ) : asking ? (
+            <div className="nx-pb-design-changes__footer">
+              <p className="nx-pb-design-changes__ask">
+                {DESIGN_CHANGES_WORDS.discardAllAsk(items.length)}
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={working}
+                onClick={() => setAsking(false)}
+              >
+                {DESIGN_CHANGES_WORDS.keep}
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                disabled={working}
+                onClick={() => void run("discard-all", () => discard(items))}
+              >
+                {busy === "discard-all"
+                  ? DESIGN_CHANGES_WORDS.working
+                  : DESIGN_CHANGES_WORDS.discardAll}
+              </Button>
+            </div>
+          ) : (
+            <div className="nx-pb-design-changes__footer">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={working || items.length === 0}
+                onClick={() => setAsking(true)}
+              >
+                {DESIGN_CHANGES_WORDS.discardAll}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={working || items.length === 0}
+                onClick={() =>
+                  void run("publish", async () => {
+                    await publish(items);
+                    setOpen(false);
+                  })
+                }
+              >
+                {busy === "publish"
+                  ? DESIGN_CHANGES_WORDS.working
+                  : DESIGN_CHANGES_WORDS.publish(items.length)}
+              </Button>
+            </div>
+          )}
+        </PopoverContent>
+      </Popover>
+    </div>
+  );
+}
+
+/** One change: its name, its old and new value, and its Discard. */
+function ChangeRow({
+  item,
+  mayChange,
+  disabled,
+  busy,
+  onDiscard,
+}: {
+  item: DesignChangeItem;
+  mayChange: boolean;
+  disabled: boolean;
+  busy: boolean;
+  onDiscard: () => void;
+}): React.JSX.Element {
+  return (
+    <li className="nx-pb-design-changes__row" data-design-change={item.key}>
+      <DesignChangeText item={item} />
+      {mayChange ? (
+        <button
+          type="button"
+          className="nx-pb-design-changes__discard"
+          aria-label={DESIGN_CHANGES_WORDS.discardName(item.name)}
+          disabled={disabled}
+          onClick={onDiscard}
+        >
+          {busy ? DESIGN_CHANGES_WORDS.working : DESIGN_CHANGES_WORDS.discard}
+        </button>
+      ) : null}
+    </li>
+  );
+}
+
+/**
+ * One change's name and its old and new value, a line per part that
+ * differs: what the list and the page's Publish both say of a change.
+ */
+export function DesignChangeText({
+  item,
+}: {
+  item: DesignChangeItem;
+}): React.JSX.Element {
+  return (
+    <div className="nx-pb-design-changes__change">
+      <span className="nx-pb-design-changes__name">{item.name}</span>
+      {item.lines.map((line, at) => (
+        <span key={at} className="nx-pb-design-changes__line">
+          {line.part === "" ? null : (
+            <span className="nx-pb-design-changes__part">{line.part}</span>
+          )}
+          {line.from === "" && line.to === "" ? null : (
+            <>
+              <span className="nx-pb-design-changes__from">{line.from}</span>
+              <ArrowRight
+                aria-label="to"
+                size={12}
+                className="nx-pb-design-changes__arrow"
+              />
+              <span className="nx-pb-design-changes__to">{line.to}</span>
+            </>
+          )}
+        </span>
+      ))}
+    </div>
+  );
+}

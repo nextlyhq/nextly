@@ -2,13 +2,14 @@
 title: The Design panel
 description:
   The site-wide look in four tabs (Colours, Type, Spacing and Styles), with the
-  filters, built-in colours, block styles, the More design actions menu and the
-  CSS variable prefix.
+  filters, built-in colours, block styles, publishing design changes, the More
+  design actions menu and the CSS variable prefix.
 ---
 
 **Design**, in the editor's rail, holds the look your whole site shares: its
-colours, its text, its spacing and its saved styles. A change here reaches every
-page that uses it, on the canvas and on the live site.
+colours, its text, its spacing and its saved styles. A change here shows at once
+on the canvas and in **Preview**, and reaches the live site when you publish it
+(see [Publishing design changes](#publishing-design-changes)).
 
 At the top of the panel are the title, **Design**, and its **⋯** menu (see
 [More design actions](#more-design-actions)). Under them are four tabs:
@@ -20,9 +21,10 @@ Each tab lists its rows in groups. Choose a group's heading to fold it or open
 it. The editor remembers which groups you folded, and the tab you left on, the
 next time you open Design.
 
-Changes in Design are saved as you make them. Each is a step of the editor's
-history, so **Undo** and **Redo** take it back and bring it back. If you can't
-change the site's design, the panel is read-only.
+Changes in Design are saved as you make them, as changes waiting to be
+published. Each is a step of the editor's history, so **Undo** and **Redo** take
+it back and bring it back. If you can't change the site's design, the panel is
+read-only.
 
 **Preview in dark mode**, the ☀/☾ switch in the top bar beside the devices,
 shows the canvas and the panel's swatches with the site's dark values. It is
@@ -210,6 +212,61 @@ open it or its title can't be looked up in time. On such a site a variable's
 count says so: "Used in at least 9 places. Some pages can't be counted.", or
 "No use found in the pages that can be counted"; "Not counted yet" only while
 the pages are still being counted.
+
+## Publishing design changes
+
+A change made in Design (a colour, a font, a text size, a spacing value, a
+style) waits to be published. You and everyone editing the site see it on the
+canvas and in **Preview**; visitors keep seeing the design as it was last
+published, on every page.
+
+While changes wait, **Publish design changes** shows under the panel's title
+with how many there are, such as **Publish design changes · 3**. Choose it to
+see each change with its old and new value, such as "Brand color: #2563EB →
+#1D4ED8". From the list you can:
+
+- choose **Discard** beside one change to put it back to the published value;
+- choose **Discard all**, then **Discard all** again, to put every change back;
+- choose **Publish 3 changes** (with your count) to put them all on the live
+  site.
+
+Publishing a page while design changes wait asks **Publish the design changes
+too?**, listing them. **Publish design changes too** publishes them with the
+page; **Publish without them** publishes the page alone, and the changes keep
+waiting.
+
+If someone else changed or published one of the same values after you opened
+the list, your publish is refused and nothing is published. The message names
+the value and who changed it, such as "Brand color was changed by Ana Ruiz
+after you opened this list". Open the list again to see the value as it is
+now.
+
+Publishing and discarding need the permission to change the site's design.
+Someone without it sees the list, without its buttons.
+
+The screen sizes, the CSS variable prefix, the fluid text range and dark mode
+are site settings rather than design changes: changing them in **Settings**
+reaches the live site straight away.
+
+A site that upgrades keeps the design it had as published, with nothing
+waiting.
+
+### Showing waiting changes in Preview
+
+**Preview** shows the waiting design changes through your page route's
+`siteStyles` provider. The route tells its `read` whether the render may show
+drafts (a preview link minted from the editor), so pass that on to
+`loadSiteStyle`:
+
+```ts
+siteStyles: {
+  read: ({ drafts }) => loadSiteStyle({ nextly: reader, draft: drafts }),
+  singles: [SITE_STYLE_SLUG],
+},
+```
+
+A `read` that ignores it shows the published design in Preview too. A visitor
+is never shown waiting changes.
 
 ## The CSS variable prefix
 
