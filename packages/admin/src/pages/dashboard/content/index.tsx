@@ -7,6 +7,9 @@
  * and no Single, or a site with none, stays here and is told so, offered to
  * build one where they may.
  *
+ * A Single's way back ("Back to content") leads here naming the Single left
+ * (`?leaving=<slug>`), which is then never where the person lands.
+ *
  * @module pages/dashboard/content/index
  */
 import { Button } from "@nextlyhq/ui";
@@ -19,8 +22,10 @@ import { ROUTES } from "@admin/constants/routes";
 import { useBranding } from "@admin/context/providers/BrandingProvider";
 import { useContentLanding } from "@admin/hooks/useContentLanding";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
+import { useSearchParams } from "@admin/hooks/useSearchParams";
 import { replaceTo } from "@admin/lib/navigation";
 import { CHANGE_SETTINGS } from "@admin/lib/permissions/system-policy";
+import { singleLeftFrom } from "@admin/lib/sidebar-landing";
 
 /**
  * Whether the reader may build a collection, so the page offers it: the
@@ -64,7 +69,9 @@ function NothingToOpen(): JSX.Element {
 }
 
 export default function ContentLandingPage(): JSX.Element {
-  const state = useContentLanding();
+  const state = useContentLanding({
+    leaving: singleLeftFrom(useSearchParams().leaving),
+  });
   const forwardTo =
     state.status === "settled" && state.landing.kind === "open"
       ? state.landing.href

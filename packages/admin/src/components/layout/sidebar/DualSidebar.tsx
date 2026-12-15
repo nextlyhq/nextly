@@ -593,7 +593,18 @@ export function DualSidebar({
       <KeepSidebarMenu
         settled={rail.settled}
         items={rail.items}
-        hrefOf={resolveItemHref}
+        // Content's own address, not where this person's Content lands: the
+        // next fresh tab draws the kept menu before the server answers, and a
+        // landing kept then could name a list since removed.
+        hrefOf={item =>
+          resolveItemHrefHelper(
+            item,
+            visibleStandalonePlugins,
+            standaloneReader,
+            settingsHref,
+            capabilities.canManageSettings
+          )
+        }
         standalonePlugins={visibleStandalonePlugins}
         parts={contentAvailable}
       />
@@ -639,6 +650,7 @@ export function DualSidebar({
       <SubSidebarPanel
         isMobile={Boolean(isMobile)}
         selectedMain={shownMain}
+        contentAnswered={content.hasAnswer}
         visibleMenuItemIds={panelSectionIds(
           visibleMenuItems.map(item => item.id),
           contentAvailable

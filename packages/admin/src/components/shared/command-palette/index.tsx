@@ -115,14 +115,26 @@ function PaletteDialog(): JSX.Element {
   );
   const [search, setSearch] = useState("");
   // The box opens holding the text its opener handed over (`openCommandPalette`),
-  // set as the palette opens: adjusted during render, so the first frame of the
-  // open palette already holds it.
-  const [shownOpen, setShownOpen] = useState(open);
+  // and what is typed there while the palette is on its way joins it: adjusted
+  // during render, so the frame that draws it already holds it.
+  const startingText = useSyncExternalStore(
+    subscribePalette,
+    paletteStartingText,
+    () => ""
+  );
+  const [shown, setShown] = useState({ open, startingText });
   const inputRef = useRef<HTMLInputElement>(null);
-  if (open !== shownOpen) {
-    setShownOpen(open);
-    if (open) setSearch(paletteStartingText());
+  if (open !== shown.open || startingText !== shown.startingText) {
+    setShown({ open, startingText });
+    if (open) setSearch(startingText);
   }
+  // The caret after the text the palette opened holding, however much of it
+  // arrived while it opened.
+  useEffect(() => {
+    const input = inputRef.current;
+    if (!open || input === null || startingText === "") return;
+    input.setSelectionRange(startingText.length, startingText.length);
+  }, [open, startingText]);
   // A plugin's menu item run from here runs as the person's menu runs it, and
   // what it opens is held here, where it outlives the palette closing.
   const pluginAction = usePluginMenuAction();

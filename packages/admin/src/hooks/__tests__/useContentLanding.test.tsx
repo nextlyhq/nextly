@@ -24,6 +24,7 @@ const state = vi.hoisted(() => ({
     },
   },
   access: { hasAnswer: true, isLoading: false, error: null as Error | null },
+  collectionsError: null as Error | null,
 }));
 
 const GROUPS: ContentMenuGroup[] = [
@@ -58,10 +59,12 @@ vi.mock("@admin/hooks/useSidebarContentLists", () => ({
       { id: "2", name: "posts", label: "Posts" },
     ] as unknown as ApiCollection[],
     isLoading: false,
-    error: null,
+    error: state.collectionsError,
     retry: () => {},
   }),
+  useSidebarCollectionPins: () => ({ isPinned: () => false }),
   useSidebarSingleList: () => ({
+    isPinned: () => false,
     items: [
       { id: "3", slug: "homepage", label: "Homepage" },
     ] as unknown as ApiSingle[],
@@ -71,11 +74,28 @@ vi.mock("@admin/hooks/useSidebarContentLists", () => ({
   }),
 }));
 vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
-  useCurrentUserPermissions: () => ({ content: state.access, retry: () => {} }),
+  useCurrentUserPermissions: () => ({
+    content: state.access,
+    retry: () => {},
+    hasPermission: () => true,
+  }),
 }));
 vi.mock("@admin/hooks/queries/useMyPreferences", () => ({
   useMyPreferences: () => state.preferences,
   hasDrawnAnAnswer: () => state.answered,
+}));
+vi.mock("@admin/lib/navigation/useDocumentAddress", () => ({
+  // The panel's rule, as it reads for these Singles: a Homepage opens in the
+  // Page Builder.
+  useDocumentAddress:
+    () =>
+    ({ slug }: { slug: string }) =>
+      slug === "homepage"
+        ? "/admin/singles/homepage/builder?field=layout"
+        : `/admin/singles/${slug}`,
+}));
+vi.mock("@admin/context/providers/BrandingProvider", () => ({
+  useBranding: () => ({ plugins: [] }),
 }));
 vi.mock("@admin/hooks/queries/useWaitingForMe", () => ({
   useWaitingScope: () => ({
@@ -87,12 +107,13 @@ vi.mock("@admin/hooks/queries/useWaitingForMe", () => ({
 
 import { useContentLanding } from "../useContentLanding";
 
-function landing() {
+function landing(options?: Parameters<typeof useContentLanding>[0]) {
   const client = new QueryClient();
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
-  return renderHook(() => useContentLanding(), { wrapper }).result.current;
+  return renderHook(() => useContentLanding(options), { wrapper }).result
+    .current;
 }
 
 beforeEach(() => {
@@ -104,6 +125,7 @@ beforeEach(() => {
     data: { contentFolds: [], contentLastList: null, editorPanel: "open" },
   };
   state.access = { hasAnswer: true, isLoading: false, error: null };
+  state.collectionsError = null;
 });
 
 describe("where a click on Content lands, as the page has it", () => {
@@ -161,6 +183,36 @@ describe("where a click on Content lands, as the page has it", () => {
     expect(landing()).toMatchObject({
       status: "failed",
       failure: { title: "Couldn't check your access" },
+    });
+  });
+
+  it("never lands on the Single being left, kept or not", () => {
+    state.preferences.data.contentLastList = "single:homepage";
+    expect(landing({ leaving: "homepage" })).toEqual({
+      status: "settled",
+      landing: { kind: "open", href: "/admin/collections/pages" },
+    });
+    // The control: from the rail, with no Single being left, the kept one
+    // opens, where the panel's own link opens it.
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: {
+        kind: "open",
+        href: "/admin/singles/homepage/builder?field=layout",
+      },
+    });
+  });
+
+  it("waits while the answer about access is one kept for another language", () => {
+    state.access = { hasAnswer: false, isLoading: false, error: null };
+    expect(landing()).toEqual({ status: "pending" });
+  });
+
+  it("still lands when a refresh of the lists failed over lists already in hand", () => {
+    state.collectionsError = new Error("network blip");
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: { kind: "open", href: "/admin/collections/pages" },
     });
   });
 });

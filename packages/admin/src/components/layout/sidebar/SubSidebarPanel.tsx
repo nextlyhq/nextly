@@ -85,6 +85,7 @@ export function SubSidebarPanel({
   standaloneLabel,
   content,
   outlineBody,
+  contentAnswered = true,
 }: {
   isMobile: boolean;
   selectedMain: string;
@@ -103,6 +104,12 @@ export function SubSidebarPanel({
    * drawn from what this device remembered, where it remembered one.
    */
   outlineBody?: ReactNode;
+  /**
+   * Whether the server's answer about the reader's content is in hand. An
+   * answer kept on screen for another language grants nothing, which would
+   * read as a reader with no content: the track holds until it is.
+   */
+  contentAnswered?: boolean;
 }): JSX.Element {
   const suppressed = useSuppressedChrome();
   const hasSubSidebar = isSubSidebarOpen(
@@ -125,6 +132,7 @@ export function SubSidebarPanel({
       isSubSidebarCategory(selectedMain, isFolderTreeVisible) &&
       !(
         content !== undefined &&
+        contentAnswered &&
         isContentSection(selectedMain) &&
         !content.hasCollectionsSection &&
         !content.hasSinglesSection

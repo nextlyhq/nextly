@@ -3,11 +3,12 @@
  * Content panel lists, and in what order. Reused by:
  *
  * - `DynamicCollectionNav` and `DynamicSingleNav` (the panel's lists)
- * - the Content overview, whose tables list the same ones in the same order
+ * - `contentLanding`, where a click on Content lands: the panel's first item,
+ *   read from the same rows and the same pinned-first order
  *
  * Which types are listed is not decided here: it is the server's Content menu
  * answer, the types its headings list (`ContentMenuGroup`), so the panel and
- * the overview list exactly what the menu's arrangement does. Here they are
+ * the landing read exactly what the menu's arrangement does. Here they are
  * only narrowed to the reader's permissions and ordered.
  */
 
@@ -231,15 +232,38 @@ export function everydayContentKeys(
   ]);
 }
 
+/**
+ * The rows with the reader's pinned ones first, each part keeping its order:
+ * a pin lifts a row to the top of its list, as the sidebar's own order does.
+ */
+export function pinnedFirst<T>(
+  rows: readonly T[],
+  isPinned: (row: T) => boolean
+): T[] {
+  return [...rows.filter(isPinned), ...rows.filter(row => !isPinned(row))];
+}
+
 /** Where a click on Content goes: a list, a Single or a View, or the page saying there is none. */
 export type ContentLanding =
   | { kind: "open"; href: string }
   | { kind: "nothing-to-open" };
 
+/**
+ * The Single a person is leaving, as its back link names it on Content's own
+ * address (`?leaving=<slug>`), or null for a value that names none: a slug as
+ * the admin spells one, so a hand-made address cannot pass anything else on.
+ */
+export function singleLeftFrom(value: unknown): string | null {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{1,191}$/.test(value)
+    ? value
+    : null;
+}
+
 /** The address a kept last list names, or null for one this admin has no page for. */
 function lastListHref(
   lastList: string,
-  reviewsOffered: boolean
+  reviewsOffered: boolean,
+  singleHref: (slug: string) => string
 ): string | null {
   const at = lastList.indexOf(":");
   const kind = lastList.slice(0, at);
@@ -247,7 +271,7 @@ function lastListHref(
   if (kind === "collection") {
     return buildRoute(ROUTES.COLLECTION_ENTRIES, { slug });
   }
-  if (kind === "single") return buildRoute(ROUTES.SINGLE_EDIT, { slug });
+  if (kind === "single") return singleHref(slug);
   // The one View the panel offers today, while reviews can wait for the reader.
   if (kind === "view" && slug === "waiting" && reviewsOffered) {
     return ROUTES.CONTENT_WAITING;
@@ -255,16 +279,52 @@ function lastListHref(
   return null;
 }
 
+/** A Content menu item's own page: a collection's list or a Single, where it opens. */
+function itemHref(
+  item: ContentMenuItem,
+  singleHref: (slug: string) => string
+): string {
+  return item.kind === "collection"
+    ? buildRoute(ROUTES.COLLECTION_ENTRIES, { slug: item.slug })
+    : singleHref(item.slug);
+}
+
+/** A Single's form, where one opens when nothing says it opens elsewhere. */
+const singleForm = (slug: string) => buildRoute(ROUTES.SINGLE_EDIT, { slug });
+
+/**
+ * The item a heading draws first, of the items it draws: its first run of one
+ * kind, pinned rows first, as the panel draws each run (`pinnedFirst`).
+ */
+function firstDrawn(
+  items: readonly ContentMenuItem[],
+  isPinned: (item: ContentMenuItem) => boolean
+): ContentMenuItem | undefined {
+  const kind = items[0]?.kind;
+  const end = items.findIndex(item => item.kind !== kind);
+  const run = end === -1 ? items : items.slice(0, end);
+  return pinnedFirst(run, isPinned)[0];
+}
+
 /**
  * Where a click on Content lands: the list, Single or View the person last
  * opened from the panel, while they may still read it; otherwise the first
  * collection or Single the panel draws under its headings, in the server's
- * order; and with neither, the page saying there is no content they can open.
+ * order with the reader's pinned rows first; and with neither, the page
+ * saying there is no content they can open.
  *
  * The first item is a collection or Single, never a View: a View is a filtered
- * page, and Content opens a list. The same fallback serves a person with no
- * kept list and one whose list was removed, hidden, or no longer granted, so
- * there is one rule for where Content opens.
+ * page, and Content opens a list. A kept View is still opened while it is
+ * offered. The same fallback serves a person with no kept list and one whose
+ * list was removed, hidden, or no longer granted, so there is one rule for
+ * where Content opens. Past the panel's everyday rows, a collection removed
+ * from code (listed under Removed) and then a plugin's item placed under
+ * Collections or Singles are opened before the page says there is nothing.
+ *
+ * `leaving` names the Single a person is leaving by its back link, which
+ * leads here: that Single is never where they land, kept or first, so the way
+ * out of a full-screen editor never loops back into it. With nothing else to
+ * open, they land on the dashboard.
  *
  * "May still read" is asked of the lists the panel reads, so a removed grant
  * or a deleted type falls back at once; a collection removed from code is
@@ -277,6 +337,10 @@ export function contentLanding({
   lists,
   available,
   reviewsOffered,
+  isPinned = () => false,
+  leaving = null,
+  pluginItemHref = null,
+  singleHref = singleForm,
 }: {
   /** The kept last list, or null when none is kept or it may not be trusted yet. */
   lastList: string | null;
@@ -288,8 +352,20 @@ export function contentLanding({
   available: ContentKinds<boolean>;
   /** Whether "Waiting for my review" is offered to this reader. */
   reviewsOffered: boolean;
+  /** Whether the reader pinned an item, which the panel draws first in its run. */
+  isPinned?: (item: ContentMenuItem) => boolean;
+  /** The slug of the Single the person is leaving, never landed on. */
+  leaving?: string | null;
+  /** The first plugin item placed under Collections or Singles the reader may open. */
+  pluginItemHref?: string | null;
+  /**
+   * Where a Single opens, as the panel's own link for it does: its form, or
+   * the view it opens in (the Page Builder for a Homepage).
+   */
+  singleHref?: (slug: string) => string;
 }): ContentLanding {
-  if (lastList !== null) {
+  const left = leaving === null ? null : `single:${leaving}`;
+  if (lastList !== null && lastList !== left) {
     const readable =
       lastList.startsWith("view:") ||
       (available.collections &&
@@ -298,21 +374,36 @@ export function contentLanding({
         )) ||
       (available.singles &&
         lists.singles.some(single => `single:${single.slug}` === lastList));
-    const href = readable ? lastListHref(lastList, reviewsOffered) : null;
+    const href = readable
+      ? lastListHref(lastList, reviewsOffered, singleHref)
+      : null;
     if (href !== null) return { kind: "open", href };
   }
   const everyday = everydayContentKeys(lists, available);
   for (const group of groups) {
-    const first = group.items.find(item => everyday.has(contentItemKey(item)));
-    if (first !== undefined) {
-      return {
-        kind: "open",
-        href:
-          first.kind === "collection"
-            ? buildRoute(ROUTES.COLLECTION_ENTRIES, { slug: first.slug })
-            : buildRoute(ROUTES.SINGLE_EDIT, { slug: first.slug }),
-      };
-    }
+    const drawn = group.items.filter(item => {
+      const key = contentItemKey(item);
+      return everyday.has(key) && key !== left;
+    });
+    const first = firstDrawn(drawn, isPinned);
+    if (first !== undefined)
+      return { kind: "open", href: itemHref(first, singleHref) };
   }
+  const removed = available.collections
+    ? lists.collections.find(
+        collection =>
+          isRemovedFromCode(collection) &&
+          `collection:${collection.name}` !== left
+      )
+    : undefined;
+  if (removed !== undefined) {
+    return {
+      kind: "open",
+      href: buildRoute(ROUTES.COLLECTION_ENTRIES, { slug: removed.name }),
+    };
+  }
+  if (pluginItemHref !== null) return { kind: "open", href: pluginItemHref };
+  // The Single being left was all there was: the way out is the dashboard.
+  if (left !== null) return { kind: "open", href: ROUTES.DASHBOARD };
   return { kind: "nothing-to-open" };
 }

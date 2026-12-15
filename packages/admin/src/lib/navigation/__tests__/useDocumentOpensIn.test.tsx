@@ -148,11 +148,13 @@ describe("useDocumentOpensIn", () => {
 });
 
 describe("useDocumentOpensIn on a Single", () => {
-  it("names the builder for a Homepage, and the Content screen as where it is found", () => {
+  it("names the builder for a Homepage, and Content, naming the Single left, as where it is found", () => {
     state.identity = { kind: "single", slug: "homepage", documentId: "h1" };
     expect(read()).toEqual({
       opensIn: "builder",
-      list: { label: "content", address: "/admin/content" },
+      // Content's own address, told which Single is being left so it never
+      // lands the person back on it.
+      list: { label: "content", address: "/admin/content?leaving=homepage" },
     });
   });
 

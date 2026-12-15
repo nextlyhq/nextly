@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import type { ContentMenuGroup } from "@admin/services/collectionApi";
 import type { ApiCollection, ApiSingle } from "@admin/types/entities";
 
-import { contentLanding } from "../sidebar-landing";
+import { contentLanding, singleLeftFrom } from "../sidebar-landing";
 
 function collection(name: string, removedFromCode = false): ApiCollection {
   return {
@@ -168,5 +168,128 @@ describe("where a click on Content lands", () => {
     expect(
       land(null, { groups: [], lists: { collections: [], singles: [] } })
     ).toEqual({ kind: "nothing-to-open" });
+  });
+
+  it("draws a pinned row first in its run, as the panel does, and keeps the runs in order", () => {
+    const pinned = (slugs: string[]) => (item: { slug: string }) =>
+      slugs.includes(item.slug);
+    // Posts pinned: the panel draws it first under Blog.
+    expect(land(null, { isPinned: pinned(["posts"]) })).toEqual({
+      kind: "open",
+      href: "/admin/collections/posts",
+    });
+    // A Single pinned in a group that starts with collections stays after them.
+    const mixed: ContentMenuGroup[] = [
+      {
+        kind: "group",
+        key: "site",
+        name: "Site",
+        items: [
+          { kind: "collection", slug: "pages" },
+          { kind: "single", slug: "homepage" },
+        ],
+      },
+    ];
+    expect(
+      land(null, { groups: mixed, isPinned: pinned(["homepage"]) })
+    ).toEqual({ kind: "open", href: "/admin/collections/pages" });
+  });
+
+  it("opens a collection removed from code, then a plugin's item, before saying there is nothing", () => {
+    const onlyRemoved = {
+      collections: [collection("archive", true)],
+      singles: [],
+    };
+    expect(land(null, { groups: [], lists: onlyRemoved })).toEqual({
+      kind: "open",
+      href: "/admin/collections/archive",
+    });
+    expect(
+      land(null, {
+        groups: [],
+        lists: { collections: [], singles: [] },
+        pluginItemHref: "/admin/plugins/shop/orders",
+      })
+    ).toEqual({ kind: "open", href: "/admin/plugins/shop/orders" });
+  });
+});
+
+describe("a Single that opens in a view of its own", () => {
+  // As the panel's link for it does: a Homepage opens in the Page Builder.
+  const opensIn = (slug: string) =>
+    slug === "homepage"
+      ? "/admin/singles/homepage/builder?field=layout"
+      : `/admin/singles/${slug}`;
+
+  it("opens there when it is the kept list", () => {
+    expect(land("single:homepage", { singleHref: opensIn })).toEqual({
+      kind: "open",
+      href: "/admin/singles/homepage/builder?field=layout",
+    });
+  });
+
+  it("opens there when it is the panel's first item", () => {
+    expect(
+      land(null, { groups: [...GROUPS].reverse(), singleHref: opensIn })
+    ).toEqual({
+      kind: "open",
+      href: "/admin/singles/homepage/builder?field=layout",
+    });
+  });
+});
+
+describe("where Content lands for a person leaving a Single by its back link", () => {
+  it("never lands on the Single being left when it is the kept list", () => {
+    expect(land("single:homepage", { leaving: "homepage" })).toEqual({
+      kind: "open",
+      href: "/admin/collections/pages",
+    });
+  });
+
+  it("never lands on the Single being left when it is the panel's first item", () => {
+    const homepageFirst = [...GROUPS].reverse();
+    expect(land(null, { groups: homepageFirst, leaving: "homepage" })).toEqual({
+      kind: "open",
+      href: "/admin/collections/pages",
+    });
+    // The control: without leaving, the first item is the Single.
+    expect(land(null, { groups: homepageFirst })).toEqual({
+      kind: "open",
+      href: "/admin/singles/homepage",
+    });
+  });
+
+  it("lands on the dashboard when the Single being left is all the reader may open", () => {
+    expect(
+      land("single:homepage", {
+        leaving: "homepage",
+        lists: { collections: [], singles: [single("homepage")] },
+      })
+    ).toEqual({ kind: "open", href: "/admin" });
+  });
+
+  it("still opens a kept list that is not the Single being left", () => {
+    expect(land("collection:posts", { leaving: "homepage" })).toEqual({
+      kind: "open",
+      href: "/admin/collections/posts",
+    });
+  });
+});
+
+describe("the Single left, as Content's address names it", () => {
+  it("is read only from a slug as the admin spells one", () => {
+    expect(singleLeftFrom("homepage")).toBe("homepage");
+    expect(singleLeftFrom("site_settings-2")).toBe("site_settings-2");
+    for (const value of [
+      undefined,
+      "",
+      "../posts",
+      "home page",
+      "a".repeat(192),
+      ["homepage"],
+      "homepage?x=1",
+    ]) {
+      expect(singleLeftFrom(value), String(value)).toBeNull();
+    }
   });
 });

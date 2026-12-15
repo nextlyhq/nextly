@@ -215,6 +215,13 @@ describe("lastListOfHref", () => {
   it.each([
     ["/admin/collections/posts", "collection:posts"],
     ["/admin/singles/home", "single:home"],
+    // A Single opened in its own view, as the panel's link opens a Homepage in
+    // the Page Builder: still that Single, its query left out.
+    ["/admin/singles/homepage/builder?field=layout", "single:homepage"],
+    // The Schema Builder's page for a Single, and anything deeper than one
+    // view, are not the Single as the panel opens it.
+    ["/admin/builder/singles/homepage", null],
+    ["/admin/singles/homepage/builder/extra", null],
     ["/admin/content/waiting", "view:waiting"],
     ["/admin/collections/posts?page=2&sort=title", "collection:posts"],
     ["/admin/collections/posts/create", null],

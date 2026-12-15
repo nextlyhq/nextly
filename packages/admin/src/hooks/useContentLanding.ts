@@ -13,10 +13,14 @@
  * builds on that copy. Neither is trusted to say where this person goes: the
  * landing falls back to the first item instead.
  *
+ * Content's own address passes on the Single a person is leaving by its back
+ * link (`leaving`), which is never where they land.
+ *
  * @module hooks/useContentLanding
  */
 import { useQueryClient } from "@tanstack/react-query";
 
+import { useBranding } from "@admin/context/providers/BrandingProvider";
 import { useContentMenuGroups } from "@admin/hooks/queries/useContentMenu";
 import {
   hasDrawnAnAnswer,
@@ -26,8 +30,14 @@ import { useWaitingScope } from "@admin/hooks/queries/useWaitingForMe";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import {
   useEveryListedCollection,
+  useSidebarCollectionPins,
   useSidebarSingleList,
 } from "@admin/hooks/useSidebarContentLists";
+import { useDocumentAddress } from "@admin/lib/navigation/useDocumentAddress";
+import {
+  firstMenuLink,
+  resolveVisibleMenuItems,
+} from "@admin/lib/plugins/menu";
 import {
   contentLanding,
   type ContentLanding,
@@ -47,14 +57,23 @@ export type ContentLandingState =
   | { status: "failed"; failure: ContentLandingFailure }
   | { status: "settled"; landing: ContentLanding };
 
-export function useContentLanding(): ContentLandingState {
+export function useContentLanding({
+  leaving = null,
+}: {
+  /** The slug of the Single the person is leaving, as `singleLeftFrom` read it. */
+  leaving?: string | null;
+} = {}): ContentLandingState {
   const queryClient = useQueryClient();
   const groups = useContentMenuGroups();
   // Every collection, past the first page the panel reads: a kept list on a
   // later page is still the person's to open.
   const collections = useEveryListedCollection();
   const singles = useSidebarSingleList();
-  const { content, retry } = useCurrentUserPermissions();
+  const collectionPins = useSidebarCollectionPins();
+  const { content, retry, hasPermission } = useCurrentUserPermissions();
+  const branding = useBranding();
+  // Where a Single opens, by the rule its link in the panel is drawn with.
+  const addressOf = useDocumentAddress();
   const preferences = useMyPreferences();
   const waiting = useWaitingScope();
 
@@ -73,7 +92,12 @@ export function useContentLanding(): ContentLandingState {
       },
     };
   }
-  const failedList = [collections, singles].find(list => list.error !== null);
+  // A list failed with nothing to show for it: a refresh that failed over a
+  // list already in hand still lands on that list.
+  const failedList = [
+    { ...collections, empty: collections.items.length === 0 },
+    { ...singles, empty: !singles.isComplete },
+  ].find(list => list.error !== null && list.empty);
   if (failedList !== undefined) {
     return {
       status: "failed",
@@ -96,6 +120,9 @@ export function useContentLanding(): ContentLandingState {
     collections.isLoading ||
     !singles.isComplete ||
     content.isLoading ||
+    // An answer not yet in, or one for another language kept on screen while
+    // this one's is asked: it grants nothing, which would read as nothing to open.
+    !content.hasAnswer ||
     (groups.isPending && !groups.isError) ||
     (preferences.isPending && !preferences.isError) ||
     (waiting.isPending && !waiting.isError);
@@ -111,6 +138,31 @@ export function useContentLanding(): ContentLandingState {
       // The lists are already narrowed to what the reader may read.
       available: { collections: true, singles: true },
       reviewsOffered: waiting.data?.reviews === true,
+      isPinned: item =>
+        item.kind === "collection"
+          ? collectionPins.isPinned(item.slug)
+          : singles.isPinned(item.slug),
+      leaving,
+      singleHref: slug => {
+        const single = singles.items.find(each => each.slug === slug);
+        return addressOf(
+          { kind: "single", slug },
+          single === undefined ? undefined : { collection: single }
+        );
+      },
+      pluginItemHref:
+        firstMenuLink([
+          ...resolveVisibleMenuItems(
+            branding?.plugins,
+            hasPermission,
+            "collections"
+          ),
+          ...resolveVisibleMenuItems(
+            branding?.plugins,
+            hasPermission,
+            "singles"
+          ),
+        ]) ?? null,
     }),
   };
 }

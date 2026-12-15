@@ -22,13 +22,12 @@ import { useSidebarSingleList } from "@admin/hooks/useSidebarContentLists";
 import { contentIcon } from "@admin/lib/content-icons";
 import { useDocumentAddress } from "@admin/lib/navigation/useDocumentAddress";
 import {
+  pinnedFirst,
   searchSidebarSingles,
   singleDisplayName,
 } from "@admin/lib/sidebar-landing";
 import { cn } from "@admin/lib/utils";
 import type { ApiSingle } from "@admin/types/entities";
-
-import { pinnedFirst } from "./DynamicCollectionNav";
 
 /**
  * A Single removed from code stays listed, marked, with the step that retires

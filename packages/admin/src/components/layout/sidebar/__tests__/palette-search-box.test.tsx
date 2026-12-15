@@ -111,6 +111,14 @@ describe("the Content panel's box", () => {
     }
   });
 
+  it("keeps what reaches the box while the palette is still opening", () => {
+    const box = renderBoxWithPalette();
+    // A fast typist: the next key arrives at the box before focus has moved.
+    fireEvent.keyDown(box, { key: "p" });
+    fireEvent.keyDown(box, { key: "o" });
+    expect(paletteInput().value).toBe("po");
+  });
+
   it("opens the palette empty for an input method's composition, which carries on there", () => {
     const box = renderBoxWithPalette();
     fireEvent.keyDown(box, { key: "Process" });

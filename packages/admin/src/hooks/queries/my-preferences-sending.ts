@@ -115,11 +115,15 @@ function routePattern(route: string): RegExp {
 
 const COLLECTION_LIST = routePattern(ROUTES.COLLECTION_ENTRIES);
 const SINGLE = routePattern(ROUTES.SINGLE_EDIT);
+// A Single opened in one of its own views (the Page Builder for a Homepage),
+// as the panel's link opens one: still that Single, kept as it.
+const SINGLE_VIEW = routePattern(`${ROUTES.SINGLE_EDIT}/[view]`);
 const VIEW = routePattern(`${ROUTES.CONTENT}/[view]`);
 
 /**
  * The last list a Content panel link opens, as it is kept: a collection's
- * list, a Single or one of the panel's Views; `null` for any other link.
+ * list, a Single (in its form or one of its own views) or one of the panel's
+ * Views; `null` for any other link.
  */
 export function lastListOfHref(href: string): string | null {
   let path: string;
@@ -130,7 +134,7 @@ export function lastListOfHref(href: string): string | null {
   }
   const collection = COLLECTION_LIST.exec(path);
   if (collection) return `collection:${collection[1]}`;
-  const single = SINGLE.exec(path);
+  const single = SINGLE.exec(path) ?? SINGLE_VIEW.exec(path);
   if (single) return `single:${single[1]}`;
   const view = VIEW.exec(path);
   if (view) return `view:${view[1]}`;

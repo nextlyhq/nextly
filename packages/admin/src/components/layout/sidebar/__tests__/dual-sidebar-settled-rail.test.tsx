@@ -79,9 +79,31 @@ vi.mock("@admin/components/ui/link", () => ({
 }));
 vi.mock("../SubSidebarPanel", () => ({ SubSidebarPanel: () => null }));
 // Where a click on Content lands is its own question (`useContentLanding.test`): here it is
-// still being answered, so the Content entry keeps Content's own address.
+// still being answered, so the Content entry keeps Content's own address, unless a test
+// settles it.
+const landing = vi.hoisted(() => ({
+  state: { status: "pending" } as
+    | { status: "pending" }
+    | { status: "settled"; landing: { kind: "open"; href: string } },
+}));
 vi.mock("@admin/hooks/useContentLanding", () => ({
-  useContentLanding: () => ({ status: "pending" }),
+  useContentLanding: () => landing.state,
+}));
+/** What the sidebar hands the menu it keeps on the device for the next fresh tab. */
+const kept = vi.hoisted(() => ({
+  hrefOf: undefined as undefined | ((item: { id: string }) => string),
+  items: [] as Array<{ id: string }>,
+}));
+vi.mock("../lib/remembered-menu", async importOriginal => ({
+  ...(await importOriginal<typeof import("../lib/remembered-menu")>()),
+  KeepSidebarMenu: (props: {
+    hrefOf: (item: { id: string }) => string;
+    items: Array<{ id: string }>;
+  }) => {
+    kept.hrefOf = props.hrefOf;
+    kept.items = props.items;
+    return null;
+  },
 }));
 // The rail's foot (Inbox and account menu) has its own tests; these read the
 // rail's entries.
@@ -183,6 +205,7 @@ const railLabels = () =>
 
 afterEach(() => {
   vi.clearAllMocks();
+  landing.state = { status: "pending" };
   lists.general = [{ name: "posts", admin: {} }];
   lists.contentMenu = [{ name: "posts", admin: {} }];
   lists.generalSingles = [];
@@ -500,5 +523,38 @@ describe("DualSidebar's rail under the keyboard", () => {
       // among them, where it would leave focus with nothing drawn at all.
       expect(control.classList.contains("outline-none")).toBe(false);
     }
+  });
+});
+
+describe("the rail's Content entry and where Content lands", () => {
+  it("links straight to where Content lands, and keeps Content's own address for the next tab", () => {
+    answers = {
+      workspacePending: false,
+      permissionsLoading: false,
+      contentLoading: false,
+    };
+    landing.state = {
+      status: "settled",
+      landing: { kind: "open", href: "/admin/collections/posts" },
+    };
+    render(<DualSidebar />);
+    const entry = document.querySelector('aside nav a[aria-label="Content"]');
+    expect(entry?.getAttribute("href")).toBe("/admin/collections/posts");
+    // The kept menu is drawn before the server answers in a fresh tab, where
+    // this person's landing may be stale: it keeps the address that leads there.
+    const content = kept.items.find(item => item.id === "content");
+    expect(content).toBeDefined();
+    expect(kept.hrefOf?.(content as { id: string })).toBe("/admin/content");
+  });
+
+  it("links to Content's own address while the landing is not known", () => {
+    answers = {
+      workspacePending: false,
+      permissionsLoading: false,
+      contentLoading: false,
+    };
+    render(<DualSidebar />);
+    const entry = document.querySelector('aside nav a[aria-label="Content"]');
+    expect(entry?.getAttribute("href")).toBe("/admin/content");
   });
 });

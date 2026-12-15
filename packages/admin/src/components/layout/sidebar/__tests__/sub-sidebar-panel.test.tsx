@@ -34,6 +34,7 @@ function renderPanel({
   selectedMain = "settings",
   content = {},
   visibleMenuItemIds = ["dashboard", "settings", "collections", "singles"],
+  contentAnswered = true,
 }: {
   suppress: boolean;
   isMobile?: boolean;
@@ -42,6 +43,8 @@ function renderPanel({
   content?: { hasCollectionsSection?: boolean; hasSinglesSection?: boolean };
   /** The rail ids the panel opens for, as the sidebar hands them (`panelSectionIds`). */
   visibleMenuItemIds?: string[];
+  /** Whether the answer about the reader's content is in hand. */
+  contentAnswered?: boolean;
 }) {
   return render(
     <ChromeSuppressionProvider>
@@ -53,6 +56,7 @@ function renderPanel({
         isFolderTreeVisible={false}
         standaloneLabel=""
         content={content as never}
+        contentAnswered={contentAnswered}
       />
     </ChromeSuppressionProvider>
   );
@@ -110,6 +114,18 @@ describe("SubSidebarPanel's track on the wide layout", () => {
       suppress: false,
       selectedMain: "collections",
       content: { hasCollectionsSection: true, hasSinglesSection: false },
+    });
+    expect(widthClasses()).toEqual(["w-64"]);
+  });
+
+  it("keeps the track while the answer about content is one kept for another language", () => {
+    // That answer grants nothing, which reads as a reader with no content.
+    renderPanel({
+      suppress: false,
+      selectedMain: "collections",
+      content: { hasCollectionsSection: false, hasSinglesSection: false },
+      visibleMenuItemIds: ["dashboard", "settings"],
+      contentAnswered: false,
     });
     expect(widthClasses()).toEqual(["w-64"]);
   });

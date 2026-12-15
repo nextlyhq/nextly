@@ -13,11 +13,19 @@ import { CHANGE_SETTINGS } from "@admin/lib/permissions/system-policy";
 const state = vi.hoisted(() => ({
   landing: { status: "pending" } as ContentLandingState,
   permissions: [] as string[],
+  search: {} as Record<string, string | string[] | undefined>,
+  asked: [] as unknown[],
 }));
 const replaceTo = vi.hoisted(() => vi.fn());
 
 vi.mock("@admin/hooks/useContentLanding", () => ({
-  useContentLanding: () => state.landing,
+  useContentLanding: (options: unknown) => {
+    state.asked.push(options);
+    return state.landing;
+  },
+}));
+vi.mock("@admin/hooks/useSearchParams", () => ({
+  useSearchParams: () => state.search,
 }));
 vi.mock("@admin/lib/navigation", () => ({
   replaceTo: (path: string) => replaceTo(path),
@@ -36,6 +44,8 @@ import ContentLandingPage from "../index";
 beforeEach(() => {
   replaceTo.mockClear();
   state.permissions = [];
+  state.search = {};
+  state.asked = [];
 });
 afterEach(() => cleanup());
 
@@ -102,5 +112,16 @@ describe("Content's own address", () => {
     expect(screen.getByText("Couldn't load your content")).toBeTruthy();
     expect(screen.queryByText("No content you can open")).toBeNull();
     expect(replaceTo).not.toHaveBeenCalled();
+  });
+
+  it("passes on the Single a back link names, and no other value", () => {
+    state.landing = { status: "pending" };
+    state.search = { leaving: "homepage" };
+    render(<ContentLandingPage />);
+    expect(state.asked.at(-1)).toEqual({ leaving: "homepage" });
+    cleanup();
+    state.search = { leaving: "../posts" };
+    render(<ContentLandingPage />);
+    expect(state.asked.at(-1)).toEqual({ leaving: null });
   });
 });

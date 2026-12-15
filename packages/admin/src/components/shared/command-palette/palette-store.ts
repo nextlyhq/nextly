@@ -77,7 +77,15 @@ export function openCommandPalette(
   returnTo?: HTMLElement | null,
   text = ""
 ): void {
-  if (open) return;
+  if (open) {
+    // Typed while the palette was still on its way: kept with what opened it,
+    // so a word typed quickly arrives whole rather than as its first letter.
+    if (text !== "") {
+      startingText += text;
+      emit();
+    }
+    return;
+  }
   startingText = text;
   setPaletteOpen(true);
   if (returnTo) returnFocusTo = returnTo;

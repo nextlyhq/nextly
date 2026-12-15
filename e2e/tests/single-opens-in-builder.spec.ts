@@ -171,11 +171,53 @@ test.describe("where a Single opens", () => {
 });
 
 test.describe("the back arrow on a Single", () => {
+  test("Content reopens the Homepage in its builder after the panel opened it, and Back to content leaves it", async ({
+    page,
+  }) => {
+    await seed(page);
+    await openContent(page);
+    await contentList(page)
+      .getByRole("link", { name: "Homepage", exact: true })
+      .click();
+    await expect(page).toHaveURL(BUILDER_URL);
+    await builderOpen(page);
+
+    // Away, then Content: the Homepage again, where the panel opened it.
+    await gotoAdmin(page, "/settings");
+    await waitForShellAnswers(page);
+    await page
+      .getByRole("navigation")
+      .getByRole("link", { name: "Content", exact: true })
+      .click();
+    await expect(page).toHaveURL(BUILDER_URL);
+    await builderOpen(page);
+
+    // Its way out leads where Content lands, but never back into it.
+    await page
+      .getByRole("button", { name: "Back to content", exact: true })
+      .click();
+    await page.waitForURL(
+      url =>
+        !url.pathname.startsWith("/admin/singles/homepage") &&
+        url.pathname !== "/admin/content"
+    );
+    expect(new URL(page.url()).pathname).not.toMatch(
+      /^\/admin\/singles\/homepage/
+    );
+    await expect(contentList(page)).toBeVisible();
+  });
+
   test("is Back to content: it asks while work is unsaved, and opens where Content lands once saved", async ({
     page,
   }) => {
     await seed(page);
-    await gotoAdmin(page, "/singles/homepage/builder?field=layout");
+    // Opened from the Content panel, as a person does, so the Homepage is
+    // what the panel last opened: the way out must still not lead back to it.
+    await openContent(page);
+    await contentList(page)
+      .getByRole("link", { name: "Homepage", exact: true })
+      .click();
+    await expect(page).toHaveURL(BUILDER_URL);
     await builderOpen(page);
     await expect(
       page.getByRole("button", { name: "Exit editor", exact: true })
@@ -211,8 +253,12 @@ test.describe("the back arrow on a Single", () => {
     // Content lands: off the builder, with the Content panel beside the page.
     await page.waitForURL(
       url =>
-        !url.pathname.startsWith("/admin/singles/homepage/builder") &&
+        !url.pathname.startsWith("/admin/singles/homepage") &&
         url.pathname !== "/admin/content"
+    );
+    // Not the Homepage again, in its builder or its form.
+    expect(new URL(page.url()).pathname).not.toMatch(
+      /^\/admin\/singles\/homepage/
     );
     await expect(leaveQuestion(page)).toHaveCount(0);
     await expect(contentList(page)).toBeVisible();

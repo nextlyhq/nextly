@@ -46,8 +46,8 @@ export function useSidebarCollectionList() {
   const groups = useContentMenuGroups();
   const pins = useSidebarCollectionPins();
 
-  // The filter and sort the Content overview's tables read too, so the
-  // panel and the overview list the same collections in the same order.
+  // The filter and sort Content's landing reads too, so the panel and where
+  // Content lands agree on the same collections in the same order.
   const items: ApiCollection[] = getSidebarCollectionsForLanding(
     query.data ?? [],
     {
@@ -72,8 +72,8 @@ export function useSidebarCollectionList() {
 }
 
 /**
- * Every collection the Content panel lists: for the Content overview and the
- * palette, which list them all. The same read, filter and order as the
+ * Every collection the Content panel lists: for where Content lands and the
+ * palette, which read them all. The same read, filter and order as the
  * panel's list.
  */
 export function useEveryListedCollection() {
@@ -112,7 +112,7 @@ export function useSidebarSingleList({
   const { capabilities } = useCurrentUserPermissions();
   const pins = useSidebarPins({ storageKey: PINNED_SINGLES_STORAGE_KEY });
 
-  // The filter and sort the Content overview's Singles table reads too.
+  // The filter and sort Content's landing reads too.
   const items = getSidebarSinglesForLanding(query.data ?? [], {
     groups: groups.data ?? [],
     capabilities,
