@@ -65,8 +65,12 @@ function EnvironmentDetailsView({
   onLeave,
 }: {
   details: Details;
-  /** Whether the reader may read settings: the link to the rest. */
-  maySeeSettings: boolean;
+  /**
+   * Whether the reader may read settings: the link to the rest. Null while
+   * that isn't known, which draws neither the link nor the note, so the note
+   * never shows to a person who may.
+   */
+  maySeeSettings: boolean | null;
   onLeave?: () => void;
 }): React.JSX.Element {
   const waits = details.held.held
@@ -104,7 +108,7 @@ function EnvironmentDetailsView({
         </Row>
         <Row name="Does">{details.does}</Row>
       </dl>
-      {maySeeSettings ? (
+      {maySeeSettings === null ? null : maySeeSettings ? (
         <Link
           href={ROUTES.SETTINGS_ENVIRONMENTS}
           onClick={onLeave}
@@ -129,7 +133,7 @@ function EnvironmentDetails({
 }: EnvironmentDetailsProps): React.JSX.Element | null {
   const search = useSearchCheck(asksSearch(answer));
   const settings = useGeneralSettings();
-  const { hasPermission } = useCurrentUserPermissions();
+  const { hasPermission, hasAnswer } = useCurrentUserPermissions();
   const name = settings.data?.applicationName ?? null;
   const details = environmentDetails(answer, mark, {
     name: name !== null && name.trim() !== "" ? name : null,
@@ -139,7 +143,7 @@ function EnvironmentDetails({
   return (
     <EnvironmentDetailsView
       details={details}
-      maySeeSettings={hasPermission(READ_SETTINGS)}
+      maySeeSettings={hasAnswer ? hasPermission(READ_SETTINGS) : null}
       onLeave={onLeave}
     />
   );

@@ -18,6 +18,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const fetched = vi.hoisted(() => ({ answer: undefined as unknown }));
+const reader = vi.hoisted(() => ({ known: true, maySettings: true }));
 
 vi.mock("@admin/lib/api/fetcher", async () => {
   const actual = await vi.importActual<typeof import("@admin/lib/api/fetcher")>(
@@ -28,7 +29,10 @@ vi.mock("@admin/lib/api/fetcher", async () => {
 // The details read who may see settings and the site's name; neither is
 // what these tests are about.
 vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
-  useCurrentUserPermissions: () => ({ hasPermission: () => true }),
+  useCurrentUserPermissions: () => ({
+    hasAnswer: reader.known,
+    hasPermission: () => reader.maySettings,
+  }),
 }));
 vi.mock("@admin/hooks/queries/useGeneralSettings", () => ({
   useGeneralSettings: () => ({ data: { applicationName: "Harbor Café" } }),
@@ -107,6 +111,8 @@ function colourClasses(element: Element): string {
 
 beforeEach(() => {
   fetched.answer = undefined;
+  reader.known = true;
+  reader.maySettings = true;
 });
 
 describe("the environment mark", () => {
@@ -247,4 +253,36 @@ describe("the environment mark", () => {
       within(details).getByRole("link", { name: "Settings › Environments" })
     ).toBeVisible();
   });
+
+  it.each([
+    [
+      "may not read settings",
+      true,
+      false,
+      "Only people who may read settings see the rest.",
+    ],
+    ["may read settings", true, true, "Settings › Environments"],
+    ["is not known yet", false, false, null],
+  ] as const)(
+    "tells a reader who %s what else there is",
+    async (_, known, maySettings, said) => {
+      reader.known = known;
+      reader.maySettings = maySettings;
+      drawMark(calm("production"));
+      await waitFor(() => expect(barLabel()).not.toBeNull());
+      await userEvent.click(barLabel() as HTMLElement);
+      const details = await screen.findByRole("dialog", {
+        name: "This site's environment",
+      });
+      expect(details).toHaveTextContent("This is the live site, Harbor Café");
+      if (said === null) {
+        expect(details).not.toHaveTextContent(
+          "Only people who may read settings"
+        );
+        expect(within(details).queryByRole("link")).toBeNull();
+      } else {
+        expect(details).toHaveTextContent(said);
+      }
+    }
+  );
 });
