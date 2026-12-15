@@ -26,7 +26,10 @@
  *   each part the write does not choose itself, by the rule the carry-over
  *   used (a version restored from before the carry-over, or an old client,
  *   keeps meaning what it meant).
- * - **A page's read.** The two fields are left out.
+ * - **A page's read** made for a person or an API key: the two fields are
+ *   left out. Server code's own reads, the published route's among them, see
+ *   what is stored, so a page an archive put back on a set draws by it in
+ *   every process until the carry-over has run again.
  *
  * Every refusal waits for this process to have seen the carry-over done
  * (`SetsRetirementState`): until then the sets are offered and every page
@@ -76,7 +79,11 @@ interface RetirementContext {
 /** The parts of a hook context the refusals read. */
 interface HookParts {
   data?: unknown;
+  /** The page as stored before an update. */
+  originalData?: unknown;
   context?: Record<string, unknown>;
+  /** Who the operation is for: absent for server code's own. */
+  user?: unknown;
 }
 
 /** Whether a call is the carry-over's own. */
@@ -115,25 +122,42 @@ export function refusesSetsOperation(
  * sends neither field.
  */
 export function withoutRetiredPageFields(
-  data: Readonly<Record<string, unknown>>
+  data: Readonly<Record<string, unknown>>,
+  stored?: Readonly<Record<string, unknown>>
 ): Record<string, unknown> | undefined {
   if (!RETIRED_PAGE_FIELDS.some(field => Object.hasOwn(data, field))) {
     return undefined;
   }
   const next: Record<string, unknown> = { ...data };
   for (const field of RETIRED_PAGE_FIELDS) delete next[field];
-  if (data.noHeaderFooter === true) {
-    for (const part of ["header", "footer"] as const) {
-      const none = PAGE_PART_NONE_FIELDS[part];
-      const chooses =
-        (Object.hasOwn(data, part) &&
-          data[part] !== null &&
-          data[part] !== "") ||
-        Object.hasOwn(data, none);
-      if (!chooses) next[none] = true;
+  if (data.noHeaderFooter !== true) return next;
+  for (const part of ["header", "footer"] as const) {
+    if (!choosesPart(part, data, stored)) {
+      next[PAGE_PART_NONE_FIELDS[part]] = true;
     }
   }
   return next;
+}
+
+/** Whether a value names a component. */
+function namesComponent(value: unknown): boolean {
+  return value !== null && value !== undefined && value !== "";
+}
+
+/**
+ * Whether `part` is chosen on its own: by the write, where it sends the
+ * part's fields, else by the page as stored. A part's own choice wins over
+ * the switch.
+ */
+function choosesPart(
+  part: "header" | "footer",
+  data: Readonly<Record<string, unknown>>,
+  stored: Readonly<Record<string, unknown>> | undefined
+): boolean {
+  const none = PAGE_PART_NONE_FIELDS[part];
+  if (Object.hasOwn(data, none)) return true;
+  if (Object.hasOwn(data, part)) return namesComponent(data[part]);
+  return namesComponent(stored?.[part]) || stored?.[none] === true;
 }
 
 /** A read row, or rows, with the retired fields left out. */
@@ -178,12 +202,22 @@ export function registerSetsRetirement(args: {
       if (!retirement.carried || isCarryOver(hook.context)) return undefined;
       const data = hook.data;
       if (typeof data !== "object" || data === null) return undefined;
-      return withoutRetiredPageFields(data as Record<string, unknown>);
+      const stored = hook.originalData;
+      return withoutRetiredPageFields(
+        data as Record<string, unknown>,
+        typeof stored === "object" && stored !== null
+          ? (stored as Record<string, unknown>)
+          : undefined
+      );
     });
   }
+  // Only a read made for a person or an API key: server code, the published
+  // route among them, reads the stored values, so a process that has not yet
+  // seen an archive bring sets back still draws each page by them.
   ctx.hooks.on("afterRead", pages, raw => {
     const hook = raw as HookParts;
     if (!retirement.carried || isCarryOver(hook.context)) return undefined;
+    if (hook.user === undefined || hook.user === null) return undefined;
     return withoutRetiredFieldsRead(hook.data);
   });
 }

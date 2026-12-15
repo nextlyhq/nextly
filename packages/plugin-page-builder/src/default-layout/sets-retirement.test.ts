@@ -94,6 +94,15 @@ describe("withoutRetiredPageFields", () => {
     ).toStrictEqual({ noHeader: false, noFooter: true });
   });
 
+  it("keeps a part the page already chose itself over the switch a write sends", () => {
+    expect(
+      withoutRetiredPageFields(
+        { noHeaderFooter: true },
+        { header: "h-own", noHeader: false, footer: null, noFooter: false }
+      )
+    ).toStrictEqual({ noFooter: true });
+  });
+
   it("drops a switch that is off without choosing anything", () => {
     expect(
       withoutRetiredPageFields({ noHeaderFooter: false, layout: null })

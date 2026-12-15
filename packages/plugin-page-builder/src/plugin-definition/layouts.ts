@@ -75,17 +75,21 @@ export function installLayoutReadinessNotice(ctx: InitContext): void {
 }
 
 /**
- * A route that works on header & footer sets, answering "not found" once
- * this process has seen the sets carried over to each page's own header and
- * footer: there is no set left to work on, and none may be made. Until then
- * it answers as it always did, so a site whose carry-over has not finished
- * keeps every set tool.
+ * A route that works on header & footer sets, answering "not found" once the
+ * carry-over of the sets to each page's own header and footer has started:
+ * from then on a set is no longer the site's default nor any page's choice,
+ * and choosing or changing one would be overruled by what the carry-over
+ * already wrote. Before it starts it answers as it always did.
  */
 function whileSetsOffered(def: Definition, route: PluginRoute): PluginRoute {
   return {
     ...route,
-    handler: (req, ctx) => {
-      if (def.state.defaultLayoutSetup?.carryOver.retirement.carried === true) {
+    handler: async (req, ctx) => {
+      const carryOver = def.state.defaultLayoutSetup?.carryOver;
+      if (
+        carryOver !== undefined &&
+        (carryOver.retirement.carried || (await carryOver.mark.read()) !== null)
+      ) {
         throw NextlyError.notFound({
           logContext: { reason: "header-footer-sets-retired" },
         });

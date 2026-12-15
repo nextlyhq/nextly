@@ -116,6 +116,9 @@ exactly what it drew:
 - a page with **No header or footer** switched on gets None for both parts;
 - a page naming a set that is not published, or no longer exists, already draws the site default
   for both parts, and keeps following it;
+- a part a set names with a component that was never published can't be drawn today (the page
+  shows that the component could not be loaded); the page names that component, and shows the
+  site's default for the part until it is published;
 - a published page's unsaved edit (its working draft) is carried over the same way, so
   publishing it later draws what it would have drawn.
 
@@ -124,13 +127,22 @@ retired: this page now chooses its header and footer itself, drawing what it dre
 published, and a draft stays a draft. The same rule is what the editor applies when you change
 one row of a page that still uses a set.
 
-Once every page is carried over, the sets are retired: the `layouts` collection's entries are
-removed, its admin screens and its REST and Direct API answer "not found", the set routes
-(`/layouts/:id/make-default`, `/layouts/:id/remove` and the others) answer "not found", and a
-page's `layout` field and `noHeaderFooter` switch are no longer read or written. A write that
-still sends the switch keeps its meaning: None for each part the write does not choose itself.
-The collection and the two page fields stay declared as storage in this release, so no
-migration drops them while a site might still need them; a later release removes them.
+From the first pass on, the set routes (`/layouts/:id/make-default`, `/layouts/:id/remove` and
+the routes behind the builder's set view) answer "not found", so no set is chosen or changed
+while pages are being carried over. Once every page is carried over, the sets are retired:
+
+- the `layouts` collection's entries are removed;
+- its admin screens, its REST entries routes, and a Direct API call made for a person or an API
+  key answer "not found", and every write to it is refused the same way; server code reading it
+  with no user finds no entries;
+- a page's `layout` field and `noHeaderFooter` switch are no longer written, and a read made for
+  a person or an API key leaves them out. A write that still sends the switch keeps its
+  meaning: None for each part neither the write nor the page chose itself. A version of a page
+  restored from before the carry-over keeps its own part choices, and a part it left to its set
+  follows the site default.
+
+The collection and the two page fields stay declared as storage in this release, so no migration
+drops them while a site might still need them; a later release removes them.
 
 The carry-over runs at the start, after the boot, and on every run of the jobs runner until it
 has finished. If it stops part way (a page saved while it ran, or a database error), the sets

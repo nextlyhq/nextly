@@ -10,7 +10,12 @@
  *
  * ## The steps, each safe to stop after
  *
- * 1. Every page, by id: each copy that names a set or has the old "No header
+ * 1. The site's default header and footer, for each part the site has not
+ *    chosen itself, set from its default set while it is published. This
+ *    draws the same (a part the site chose wins over its default set), and
+ *    gives the pages a default that no later choice of default set can move.
+ *    The set routes stand down from the first pass on (`plugin-definition`).
+ * 2. Every page, by id: each copy that names a set or has the old "No header
  *    or footer" switch on (its live row, and the working draft a published
  *    page holds) gets its two part choices, then the switch off, then no set.
  *    Each value is one field rewrite as the system, in its own transaction,
@@ -18,18 +23,17 @@
  *    pass), and the order keeps every state in between drawing the same: a
  *    part the page chooses itself already wins over its set, and the set is
  *    cleared only once each part says what it drew.
- * 2. Once no page names a set: the site's default header and footer, for each
- *    part the site has not chosen itself, set from its default set, and the
- *    default set cleared, in one write of the settings.
- * 3. Every set removed, through the fenced removal a seed's cleanup uses, so
+ * 3. Once no page names a set: the default set cleared from the settings.
+ * 4. Every set removed, through the fenced removal a seed's cleanup uses, so
  *    the sets' guards admit it and its record says the set was removed.
- * 4. The carry-over recorded as done, in the plugin's own options table.
+ * 5. The carry-over recorded as done, in the plugin's own options table.
  *
- * A pass that stops part way, by a refused rewrite or by an error, leaves the
- * sets and the settings as they were until every page is through, so every
- * page draws as before; the start says so, and the next pass (the next start
- * or jobs sweep) carries on from what is stored. Nothing is kept about how far
- * a pass got: a page that no longer names a set is simply not pending.
+ * A pass that stops part way, by a refused write or by an error, leaves the
+ * sets and the settings' default set in place until every page is through,
+ * so every page draws as before; the start says so, and the next pass (the
+ * next start or jobs sweep) carries on from what is stored. Nothing is kept
+ * about how far a pass got: a page that no longer names a set is simply not
+ * pending.
  *
  * ## Why not a SQL migration
  *
@@ -44,9 +48,10 @@
  * ## After it has run
  *
  * Each pass reads the record and asks whether anything names a set again: a
- * set's row, the settings' default set, or a page's set or switch, as an
- * import of an archive made before the upgrade brings back. Then the whole
- * carry-over runs again, by the same rule.
+ * set's row or the settings' default set. An archive made before the upgrade
+ * brings its sets and pages back through the plugin's rebuild, which sets the
+ * record back to retiring (`archive/rebuild`). Either way the whole carry-over
+ * runs again, by the same rule.
  *
  * @module default-layout/carry-over
  */
@@ -78,6 +83,7 @@ import type { LayoutRemovalStore } from "../layout-removal/store";
 import { deleteUnrecordedLayout } from "../layout-removal/system-remove";
 import { siteOptions } from "../schema/tables";
 import { readSiteOption } from "../site-option-read";
+import { isStaleVersion, retryOnStale } from "../stale-retry";
 
 import { carriedPageParts, type CarriedParts } from "./carry-over-rule";
 import {
@@ -274,18 +280,30 @@ async function carryOnce(deps: CarryOverDeps): Promise<CarryOverOutcome> {
   deps.retirement.carried = false;
   if (record !== SETS_RETIRING) await deps.mark.write(SETS_RETIRING);
 
-  const settings = await readLayoutSettings(deps.nextly, deps.slugs);
   const sets = await publishedSets(deps);
-  const site = await siteOf(deps, settings, sets);
+  // The site's own default for each part first, from its default set: it
+  // draws the same (a part the site chose wins over its default set), and the
+  // pages are then compared with a default no later choice of default set can
+  // move.
+  if (!(await carrySiteDefaults(deps, sets, { clearDefaultSet: false }))) {
+    return { kind: "unfinished", pages: 0, waiting: 1 };
+  }
+  const settings = await readLayoutSettings(deps.nextly, deps.slugs);
+  const world: CarryWorld = {
+    sets,
+    site: await siteOf(deps, settings, sets),
+  };
 
-  const pages = await carryPages(deps, sets, site);
+  const pages = await carryPages(deps, world);
   if (pages.waiting > 0) {
     return { kind: "unfinished", pages: pages.moved, waiting: pages.waiting };
   }
-  await carrySiteDefaults(deps, sets);
   // A page put on a set while the pages were walked is carried by the next
   // pass, while its set is still there to read.
   if (await anyPageNamesASet(deps)) {
+    return { kind: "unfinished", pages: pages.moved, waiting: 1 };
+  }
+  if (!(await carrySiteDefaults(deps, sets, { clearDefaultSet: true }))) {
     return { kind: "unfinished", pages: pages.moved, waiting: 1 };
   }
   const removed = await removeSets(deps);
@@ -300,7 +318,9 @@ async function carryOnce(deps: CarryOverDeps): Promise<CarryOverOutcome> {
 
 /**
  * Whether anything names a set after the carry-over was done: a set's row,
- * the settings' default set, or a page's set or switch on its live row.
+ * or the settings' default set. A page cannot name one again past the sets'
+ * retirement, and an archive brings its pages back through the rebuild,
+ * which starts the carry-over again; so no page is read here, on every pass.
  */
 async function namesASetAgain(deps: CarryOverDeps): Promise<boolean> {
   const anySet = await deps.nextly.find({
@@ -314,8 +334,7 @@ async function namesASetAgain(deps: CarryOverDeps): Promise<boolean> {
   });
   if (anySet.items.length > 0) return true;
   const { defaultLayout } = await readLayoutSettings(deps.nextly, deps.slugs);
-  if (defaultLayout !== null) return true;
-  return anyPageNamesASet(deps);
+  return defaultLayout !== null;
 }
 
 /** Whether a page's live row names a set or has the switch on. */
@@ -359,6 +378,13 @@ async function publishedSets(
     }
   );
   return found;
+}
+
+/** What every page is carried over against, read once per pass. */
+interface CarryWorld {
+  /** Every set published now, with the regions it fills. */
+  readonly sets: ReadonlyMap<string, readonly LayoutRegion[]>;
+  readonly site: PartsSite;
 }
 
 /**
@@ -415,14 +441,18 @@ type PageCopy = Readonly<Record<string, unknown>>;
 /** Whether a copy names a set or has the switch on. */
 function namesSetOrSwitch(copy: PageCopy | null | undefined): boolean {
   if (copy === null || copy === undefined) return false;
-  return layoutRelationId(copy.layout) !== null || copy.noHeaderFooter === true;
+  // Any stored value, a blank one included: it is what the listing's
+  // `exists` finds, so a page holding one is moved, not found again forever.
+  const layout = copy.layout;
+  return (
+    (layout !== null && layout !== undefined) || copy.noHeaderFooter === true
+  );
 }
 
 /** Every page walked, each pending copy moved off its set. */
 async function carryPages(
   deps: CarryOverDeps,
-  sets: ReadonlyMap<string, readonly LayoutRegion[]>,
-  site: PartsSite
+  world: CarryWorld
 ): Promise<{ moved: number; waiting: number }> {
   let moved = 0;
   let waiting = 0;
@@ -452,7 +482,7 @@ async function carryPages(
     }
   );
   for (const id of pending) {
-    const outcome = await carryPage(deps, id, sets, site);
+    const outcome = await carryPage(deps, id, world);
     if (outcome === "moved") moved += 1;
     if (outcome === "waiting") waiting += 1;
   }
@@ -482,13 +512,9 @@ const REWRITE_ORDER = [
 ] as const satisfies readonly (keyof CarriedCopy)[];
 
 /** What a pending copy stores once carried, by the shared rule. */
-function carriedCopy(
-  copy: PageCopy,
-  sets: ReadonlyMap<string, readonly LayoutRegion[]>,
-  site: PartsSite
-): CarriedCopy {
+function carriedCopy(copy: PageCopy, world: CarryWorld): CarriedCopy {
   const setId = layoutRelationId(copy.layout);
-  const regions = setId === null ? undefined : sets.get(setId);
+  const regions = setId === null ? undefined : world.sets.get(setId);
   // A set that is not published, or gone, draws the site default today, as
   // naming none does.
   const set: SetParts | null =
@@ -498,7 +524,7 @@ function carriedCopy(
         ? { set: { id: setId, regions } }
         : null;
   return {
-    ...carriedPageParts(storedPagePartsOf(copy), set, site),
+    ...carriedPageParts(storedPagePartsOf(copy), set, world.site),
     layout: null,
     noHeaderFooter: false,
   };
@@ -507,7 +533,9 @@ function carriedCopy(
 /** A stored value as the rewrite compares it: a relationship as its id. */
 function storedValue(field: keyof CarriedCopy, copy: PageCopy): unknown {
   const value = copy[field];
-  if (field === "header" || field === "footer" || field === "layout") {
+  // The set as stored, so a blank one counts as something to clear.
+  if (field === "layout") return value ?? null;
+  if (field === "header" || field === "footer") {
     return layoutRelationId(value);
   }
   return value === true;
@@ -581,15 +609,14 @@ interface CopyTargets {
 /** The targets for a page's copies, by the shared rule. */
 function targetsOf(
   copies: Pick<PageCopies, "live" | "draft">,
-  sets: ReadonlyMap<string, readonly LayoutRegion[]>,
-  site: PartsSite
+  world: CarryWorld
 ): CopyTargets {
   return {
     live: namesSetOrSwitch(copies.live)
-      ? carriedCopy(copies.live, sets, site)
+      ? carriedCopy(copies.live, world)
       : null,
     draft: namesSetOrSwitch(copies.draft)
-      ? carriedCopy(copies.draft as PageCopy, sets, site)
+      ? carriedCopy(copies.draft as PageCopy, world)
       : null,
   };
 }
@@ -636,13 +663,12 @@ function rewrittenValue(
 async function carryPage(
   deps: CarryOverDeps,
   id: string,
-  sets: ReadonlyMap<string, readonly LayoutRegion[]>,
-  site: PartsSite
+  world: CarryWorld
 ): Promise<"moved" | "unchanged" | "waiting"> {
   const copies = await readCopies(deps, id);
   if (copies === null) return "unchanged";
   if (copies === "waiting") return "waiting";
-  const targets = targetsOf(copies, sets, site);
+  const targets = targetsOf(copies, world);
   if (targets.live === null && targets.draft === null) return "unchanged";
   let version = copies.version;
   try {
@@ -670,35 +696,49 @@ async function carryPage(
 
 /**
  * The site's default header and footer, for each part the site has not
- * chosen itself, set from its default set while that set is published; and
- * the default set cleared. One write, from the settings as read, so a change
- * made meanwhile refuses it and the next pass decides again.
+ * chosen itself, set from its default set while that set is published; and,
+ * with `clearDefaultSet`, the default set cleared. One write, from the
+ * settings as read: a change made meanwhile refuses it, and it is judged
+ * again on what is stored then. False when the settings kept changing under
+ * it, which the next pass decides again.
  */
 async function carrySiteDefaults(
   deps: CarryOverDeps,
-  sets: ReadonlyMap<string, readonly LayoutRegion[]>
-): Promise<void> {
-  const settings = await readLayoutSettings(deps.nextly, deps.slugs);
-  const own = sitePartDefaults(settings.parts, null);
-  const fromSet = sitePartDefaults(
-    settings.parts,
-    defaultSetOf(settings, sets)
-  );
-  const data: Record<string, string | boolean | null> = {};
-  for (const part of PAGE_PARTS) {
-    const chosen = fromSet[part];
-    if (own[part] !== null || chosen === null) continue;
-    const fields = SITE_PART_FIELDS[part];
-    data[fields.component] = chosen.kind === "component" ? chosen.id : null;
-    data[fields.none] = chosen.kind === "none";
+  sets: ReadonlyMap<string, readonly LayoutRegion[]>,
+  options: { readonly clearDefaultSet: boolean }
+): Promise<boolean> {
+  try {
+    await retryOnStale(
+      () => readLayoutSettings(deps.nextly, deps.slugs),
+      async settings => {
+        const own = sitePartDefaults(settings.parts, null);
+        const fromSet = sitePartDefaults(
+          settings.parts,
+          defaultSetOf(settings, sets)
+        );
+        const data: Record<string, string | boolean | null> = {};
+        for (const part of PAGE_PARTS) {
+          const chosen = fromSet[part];
+          if (own[part] !== null || chosen === null) continue;
+          const fields = SITE_PART_FIELDS[part];
+          data[fields.component] =
+            chosen.kind === "component" ? chosen.id : null;
+          data[fields.none] = chosen.kind === "none";
+        }
+        const clears =
+          options.clearDefaultSet && settings.defaultLayout !== null;
+        if (Object.keys(data).length === 0 && !clears) return;
+        await writeLayoutSettings(deps.nextly, deps.slugs, settings, {
+          ...data,
+          ...(clears ? { defaultLayout: null } : {}),
+        });
+      }
+    );
+  } catch (error) {
+    if (isStaleVersion(error)) return false;
+    throw error;
   }
-  if (Object.keys(data).length === 0 && settings.defaultLayout === null) {
-    return;
-  }
-  await writeLayoutSettings(deps.nextly, deps.slugs, settings, {
-    ...data,
-    defaultLayout: null,
-  });
+  return true;
 }
 
 /** Every set removed, each through the fenced removal. */

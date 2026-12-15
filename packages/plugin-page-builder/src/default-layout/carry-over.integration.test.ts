@@ -201,7 +201,8 @@ describe.each(getConfiguredTestDialects())(
     async function component(
       t: TestNextly,
       slug: string,
-      text: string
+      text: string,
+      status: "published" | "draft" = "published"
     ): Promise<string> {
       return idOf(
         await t.nextly.create({
@@ -214,7 +215,7 @@ describe.each(getConfiguredTestDialects())(
               kind: "component",
               nodes: [heading(`${slug}-h`, text)],
             },
-            status: "published",
+            status,
           },
           overrideAccess: true,
         })
@@ -334,6 +335,12 @@ describe.each(getConfiguredTestDialects())(
         mainHeader: partOf("header"),
         mainFooter: partOf("footer"),
         promoHeader: await component(t, "promo-header", "Promo header"),
+        draftHeader: await component(
+          t,
+          "draft-header",
+          "Draft header",
+          "draft"
+        ),
       };
       const promo = await set(t, "promo", [
         { area: "header", component: ids.promoHeader },
@@ -345,8 +352,14 @@ describe.each(getConfiguredTestDialects())(
         [{ area: "header", component: ids.promoHeader }],
         "draft"
       );
+      // A published set naming a header that was never published.
+      const fresh = await set(t, "fresh", [
+        { area: "header", component: ids.draftHeader },
+        { area: "footer", component: ids.mainFooter },
+      ]);
       const pages = {
         home: await page(t, "home", {}),
+        onFresh: await page(t, "on-fresh", { layout: fresh }),
         blackFriday: await page(t, "black-friday", { layout: promo }),
         landing: await page(t, "landing", { noHeaderFooter: true }),
         onUnpublished: await page(t, "on-unpublished", { layout: unfinished }),
@@ -360,16 +373,30 @@ describe.each(getConfiguredTestDialects())(
         overrideAccess: true,
         context: AS_CARRY_OVER,
       });
-      return { t, ids, sets: { main, promo, unfinished }, pages };
+      return { t, ids, sets: { main, promo, unfinished, fresh }, pages };
     }
 
     const SLUG_OF = {
       home: "home",
+      onFresh: "on-fresh",
       blackFriday: "black-friday",
       landing: "landing",
       onUnpublished: "on-unpublished",
       drafted: "drafted",
     } as const;
+
+    /**
+     * What every page draws, but the one on a set naming a header that was
+     * never published: that set could not draw it, and the page now shows the
+     * site's header until it is published (checked on its own).
+     */
+    function drawable(
+      drawnPages: Record<string, { header: string; footer: string }>
+    ) {
+      return Object.fromEntries(
+        Object.entries(drawnPages).filter(([key]) => key !== "onFresh")
+      );
+    }
 
     async function everyPageDrawn(t: TestNextly) {
       const out: Record<string, { header: string; footer: string }> = {};
@@ -390,7 +417,8 @@ describe.each(getConfiguredTestDialects())(
 
       const t = await startOn(database!, "released");
 
-      expect(await everyPageDrawn(t)).toEqual(drawnBefore);
+      const drawnAfter = await everyPageDrawn(t);
+      expect(drawable(drawnAfter)).toEqual(drawable(drawnBefore));
       expect(warnings.filter(line => line.includes("carried over"))).toEqual(
         []
       );
@@ -418,6 +446,14 @@ describe.each(getConfiguredTestDialects())(
       expect(await stored(t, before.pages.blackFriday)).toEqual({
         ...following,
         header: before.ids.promoHeader,
+      });
+      // A set's header that was never published could not be drawn; the
+      // page names it, and shows the site's header until it is published.
+      expect(drawnBefore.onFresh.header).toContain("could not be loaded");
+      expect(drawnAfter.onFresh.header).toContain("Your site name");
+      expect(await stored(t, before.pages.onFresh)).toEqual({
+        ...following,
+        header: before.ids.draftHeader,
       });
       expect(await stored(t, before.pages.landing)).toEqual({
         ...following,
@@ -464,12 +500,15 @@ describe.each(getConfiguredTestDialects())(
         })
       ).rejects.toSatisfy(error => NextlyError.isNotFound(error));
 
+      // A person's read no longer carries the set fields.
       const read = (await t.nextly.findByID({
         collection: PAGES_SLUG,
         id: before.pages.landing,
         depth: 0,
-        overrideAccess: true,
+        user: { id: reader },
+        overrideAccess: false,
       })) as Record<string, unknown>;
+      expect(Object.hasOwn(read, "title")).toBe(true);
       expect(Object.hasOwn(read, "layout")).toBe(false);
       expect(Object.hasOwn(read, "noHeaderFooter")).toBe(false);
       // A write sending the old switch keeps its meaning: None for each part
@@ -506,14 +545,14 @@ describe.each(getConfiguredTestDialects())(
 
       expect(warnings).toContain(CARRY_OVER_UNFINISHED);
       expect(await mark().read()).toBe(SETS_RETIRING);
-      expect(await everyPageDrawn(t)).toEqual(drawnBefore);
+      expect(drawable(await everyPageDrawn(t))).toEqual(drawable(drawnBefore));
       const sets = await t.nextly.find({
         collection: LAYOUTS_SLUG,
         status: "all",
         depth: 0,
         overrideAccess: true,
       });
-      expect(sets.items.length).toBe(3);
+      expect(sets.items.length).toBe(4);
       // Still offered: the carry-over did not finish.
       expect(await collectionStatus(t, reader)).toBe(200);
 
@@ -522,7 +561,9 @@ describe.each(getConfiguredTestDialects())(
       const again = await startOn(database!, "released");
       expect(warnings).not.toContain(CARRY_OVER_UNFINISHED);
       expect(isCarriedRecord(await mark().read())).toBe(true);
-      expect(await everyPageDrawn(again)).toEqual(drawnBefore);
+      expect(drawable(await everyPageDrawn(again))).toEqual(
+        drawable(drawnBefore)
+      );
     });
 
     it("carries over, by the same rule, a set and a page an import brings back after the upgrade", async () => {

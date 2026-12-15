@@ -76,6 +76,11 @@ function sameAsDefault(
  * while it is published now, or `null` for no set (or one that is not
  * published, or gone). A component taken from a set is answered without the
  * set it came from: once moved, the page names the component itself.
+ *
+ * A set's component that was never published cannot be drawn (the page shows
+ * that the component could not be loaded); the page names it all the same,
+ * so it shows the site's default for that part until the component is
+ * published, and then the component, as the author meant.
  */
 export function keptPartChoice(
   part: PagePart,

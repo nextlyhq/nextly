@@ -123,7 +123,11 @@ function fakeSite(seed: {
     updateSingle: async (args: { data: Row }) => {
       const { _rev, _overwrite, ...data } = args.data;
       if (_overwrite !== true && _rev !== settings._rev) {
-        throw NextlyError.conflict({ reason: "stale", message: "stale" });
+        throw new NextlyError({
+          code: "STALE_VERSION",
+          publicMessage: "stale",
+          logMessage: "stale",
+        });
       }
       settings = { ...settings, ...data, _rev: `${String(settings._rev)}+` };
       return { item: settings };
@@ -459,6 +463,56 @@ describe("carryOverSets", () => {
     expect(pick(site.pages.get("p9-restored")?.live)).toMatchObject({
       header: "h-promo",
       noFooter: true,
+    });
+  });
+});
+
+describe("carryOverSets, edge cases", () => {
+  it("moves a page whose set is stored blank, rather than finding it again on every pass", async () => {
+    const site = fakeSite({
+      layouts: [],
+      components: [],
+      settings: { defaultLayout: null },
+      pages: [{ id: "p1", live: published("p1", { layout: "" }) }],
+    });
+    const deps = depsOver(site);
+
+    expect((await carryOverSets(deps)).kind).toBe("carried");
+    expect(site.pages.get("p1")?.live.layout).toBeNull();
+  });
+
+  it("names a set's part whose component was never published, as the editor's rule does", async () => {
+    const site = fakeSite({
+      layouts: [
+        published("set-main", {
+          areas: [
+            { area: "header", component: "h-main" },
+            { area: "footer", component: "f-main" },
+          ],
+        }),
+        published("set-new", {
+          areas: [
+            { area: "header", component: "h-unfinished" },
+            { area: "footer", component: "f-main" },
+          ],
+        }),
+      ],
+      components: [
+        published("h-main"),
+        published("f-main"),
+        { id: "h-unfinished", status: "draft" },
+      ],
+      settings: { defaultLayout: "set-main" },
+      pages: [{ id: "p1", live: published("p1", { layout: "set-new" }) }],
+    });
+
+    await carryOverSets(depsOver(site));
+
+    expect(pick(site.pages.get("p1")?.live)).toMatchObject({
+      header: "h-unfinished",
+      noHeader: false,
+      footer: null,
+      noFooter: false,
     });
   });
 });

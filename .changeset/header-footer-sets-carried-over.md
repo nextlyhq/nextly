@@ -36,12 +36,12 @@ Existing header & footer sets are carried over to each page's own header and foo
 - A page with "No header or footer" on gets None for both. A page naming a set that isn't published, or no longer exists, keeps following the site default.
 - A published page's unsaved edit is carried over the same way. Each page's history says why it changed, and nothing is published.
 
-It needs no migration and no command. If the carry-over stops part way, the sets stay, every page draws as before, and the start logs a warning; the next start or jobs run finishes it. A backup or archive made before the upgrade is carried over the same way, and a file exported from a set imports its header and footer as components.
+It needs no migration and no command. If the carry-over stops part way, the sets and the site's default set stay, every page draws as before, and the start logs a warning; the next start or jobs run finishes it. A part a set names with a component that was never published couldn't be drawn; the page names that component and shows the site's default for the part until it is published. A backup or archive made before the upgrade is carried over the same way. A file exported from a set now imports its header and footer as components, and no set.
 
-Once it has finished, the sets are no longer offered:
+From its first pass the set routes (`/layouts/:id/make-default`, `/layouts/:id/remove`, and the routes behind the builder's set view) answer "not found". Once it has finished, the sets are no longer offered:
 
-- The `layouts` collection's entries are removed. Its REST and Direct API and its admin screens answer "not found", and so do the set routes (`/layouts/:id/make-default`, `/layouts/:id/remove`, and the routes behind the builder's set view).
-- A page's `layout` field and `noHeaderFooter` switch are no longer read or written. A write that still sends the switch gets None for each part it doesn't choose itself.
+- The `layouts` collection's entries are removed. Its admin screens, its REST entries routes and a Direct API call made for a person or an API key answer "not found", and every write to it is refused; `/transfer/layouts/:id/export` finds no set.
+- A page's `layout` field and `noHeaderFooter` switch are no longer written, and a person's or API key's read leaves them out. A write that still sends the switch gets None for each part neither it nor the page chose itself.
 - The collection and the two fields stay declared as storage in this release, so no migration drops them; a later release removes them.
 
 Publishing a page whose own header or footer isn't published now tells you what shows meanwhile.
