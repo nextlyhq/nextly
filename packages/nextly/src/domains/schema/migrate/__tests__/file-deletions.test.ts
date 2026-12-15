@@ -24,6 +24,7 @@ import {
   tablesLeftDropped,
 } from "../file-deletions";
 import { guardedIndexDrop } from "../../pipeline/sql-templates/mysql-live-restate";
+import { offlineDeletionFacts } from "../offline-deletion-facts";
 
 /** What the fake database answers, every name lower-case. */
 interface Facts {
@@ -69,6 +70,10 @@ interface Facts {
   notNull?: Record<string, readonly string[]> | "unreadable";
   /** Per table, each column with a foreign key and the tables it references; none when left out. */
   keys?: Record<string, Record<string, readonly string[]>>;
+  /** MySQL: per table in `columns`, each text column's live collation; none known when left out. */
+  collations?: Record<string, Record<string, string>>;
+  /** Judge a collation restated on a column whose own is not known as `migrate:create` does. */
+  collationDeferred?: boolean;
 }
 
 /** Live facts answering exactly from `facts`, with no case folding. */
@@ -118,6 +123,19 @@ function fake(facts: Facts = {}): DeletionFacts {
               : (facts.free ?? []).includes(name),
         }),
     ...(facts.deferred === true ? { unseenRebuild: "deferred" as const } : {}),
+    ...(facts.collationDeferred === true
+      ? { unseenCollation: "deferred" as const }
+      : {}),
+    ...(facts.collations === undefined
+      ? {}
+      : {
+          liveCollations: new Map(
+            Object.entries(facts.collations).map(([table, columns]) => [
+              table,
+              new Map(Object.entries(columns)),
+            ])
+          ),
+        }),
     liveColumns: new Map(
       tables.map(([table, columns]) => [table, new Set(Object.keys(columns))])
     ),
@@ -705,6 +723,163 @@ describe("a string column widened", () => {
       column("posts", "title"),
       column("posts", "body"),
     ]);
+  });
+
+  describe("a MySQL column moved to another collation", () => {
+    // As MySQL 8 creates a table by default: every text column in utf8mb4,
+    // compared by utf8mb4_0900_ai_ci. `legacy` is a latin1 column.
+    const live = {
+      columns: {
+        posts: {
+          slug: "varchar(255)",
+          title: "varchar(255)",
+          code: "varchar(255)",
+          legacy: "varchar(255)",
+        },
+      },
+      notNull: { posts: ["slug", "title"] },
+      // `legacy` has a character set other than the table's.
+      charsets: { posts: ["legacy"] },
+      collations: {
+        posts: {
+          slug: "utf8mb4_0900_ai_ci",
+          title: "utf8mb4_0900_ai_ci",
+          code: "utf8mb4_bin",
+          legacy: "latin1_swedish_ci",
+        },
+      },
+    };
+
+    it("names nothing when only the collation moves to its character set's binary one", () => {
+      expect(
+        read(
+          "mysql",
+          [
+            "ALTER TABLE `posts` MODIFY COLUMN `slug` varchar(255) COLLATE utf8mb4_bin NOT NULL",
+            // The same with the default it already had restated: a default changes no stored value.
+            "ALTER TABLE posts MODIFY COLUMN title varchar(255) COLLATE utf8mb4_bin NOT NULL DEFAULT 'x'",
+          ],
+          live
+        )
+      ).toEqual([]);
+    });
+
+    it("judges what else the restatement changes by the rules a restatement without a collation meets", () => {
+      // NOT NULL to nullable keeps every value, with no collation stated and with one.
+      expect(
+        read(
+          "mysql",
+          ["ALTER TABLE posts MODIFY COLUMN slug varchar(255) NULL"],
+          live
+        )
+      ).toEqual([]);
+      expect(
+        read(
+          "mysql",
+          [
+            "ALTER TABLE posts MODIFY COLUMN slug varchar(255) COLLATE utf8mb4_bin NULL",
+          ],
+          live
+        )
+      ).toEqual([]);
+      expect(
+        read(
+          "mysql",
+          [
+            // Nullable made NOT NULL: a server not in strict mode fills its NULLs with ''.
+            "ALTER TABLE posts MODIFY COLUMN code varchar(255) COLLATE utf8mb4_bin NOT NULL",
+            // Shorter: a longer value is cut.
+            "ALTER TABLE posts MODIFY COLUMN title varchar(40) COLLATE utf8mb4_bin NOT NULL",
+          ],
+          live
+        )
+      ).toEqual([column("posts", "code"), column("posts", "title")]);
+    });
+
+    it("still names a move that changes the character set, either way", () => {
+      expect(
+        read(
+          "mysql",
+          [
+            // latin1 to utf8mb4: every stored value is converted.
+            "ALTER TABLE posts MODIFY COLUMN legacy varchar(255) COLLATE utf8mb4_bin",
+            // utf8mb4 to latin1: a value latin1 cannot hold is lost.
+            "ALTER TABLE posts MODIFY COLUMN code varchar(255) COLLATE latin1_bin",
+            // A character set stated beside the collation is judged as any conversion.
+            "ALTER TABLE posts MODIFY COLUMN title varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL",
+          ],
+          live
+        )
+      ).toEqual([
+        column("posts", "legacy"),
+        column("posts", "code"),
+        column("posts", "title"),
+      ]);
+    });
+
+    it("still names a move to a collation that is not binary, which can make two stored values compare equal", () => {
+      expect(
+        read(
+          "mysql",
+          [
+            // Binary to case-insensitive: two values differing only by case become one key.
+            "ALTER TABLE posts MODIFY COLUMN code varchar(255) COLLATE utf8mb4_unicode_ci",
+            "ALTER TABLE posts MODIFY COLUMN slug varchar(255) COLLATE utf8mb4_0900_as_cs NOT NULL",
+          ],
+          live
+        )
+      ).toEqual([column("posts", "code"), column("posts", "slug")]);
+    });
+
+    it("names the column when its collation is not known, unless the run is left to judge it", () => {
+      const unknown = { ...live, collations: { posts: {} } };
+      const statement =
+        "ALTER TABLE posts MODIFY COLUMN slug varchar(255) COLLATE utf8mb4_bin NOT NULL";
+      expect(read("mysql", [statement], unknown)).toEqual([
+        column("posts", "slug"),
+      ]);
+      // `migrate:create` and `migrate:check` read no database: the run reads the collation.
+      expect(
+        read("mysql", [statement], { ...unknown, collationDeferred: true })
+      ).toEqual([]);
+      // Only a collation-only move is left to the run: what the facts show still counts.
+      expect(
+        read(
+          "mysql",
+          [
+            "ALTER TABLE posts MODIFY COLUMN slug varchar(40) COLLATE utf8mb4_bin NOT NULL",
+            "ALTER TABLE posts MODIFY COLUMN title varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL",
+          ],
+          { ...unknown, collationDeferred: true }
+        )
+      ).toEqual([column("posts", "slug"), column("posts", "title")]);
+    });
+
+    it("judges a second move against the collation the first left, not the live one", () => {
+      // A restatement with no collation takes the table's default, whose name is not known.
+      expect(
+        read(
+          "mysql",
+          [
+            "ALTER TABLE posts MODIFY COLUMN code varchar(300)",
+            "ALTER TABLE posts MODIFY COLUMN code varchar(300) COLLATE utf8mb4_bin",
+          ],
+          { ...live, collationDeferred: true }
+        )
+      ).toEqual([column("posts", "code")]);
+    });
+
+    it("reads a collation inside a default expression as no collation of the column", () => {
+      expect(
+        read(
+          "mysql",
+          [
+            "ALTER TABLE posts MODIFY COLUMN slug varchar(255) DEFAULT (_utf8mb4'x' COLLATE utf8mb4_bin) NOT NULL",
+          ],
+          live
+        )
+      ).toEqual([column("posts", "slug")]);
+    });
   });
 
   it("names a widened column whose live type is not known", () => {
@@ -2081,6 +2256,57 @@ describe("a rebuild migrate:check cannot see", () => {
     ).toEqual([
       unnamed("posts rebuilt (may delete data, checked at run time)"),
     ]);
+  });
+});
+
+describe("a MySQL collation move judged without a database", () => {
+  // The snapshot an older release wrote: no collation recorded, so each
+  // column has its table's default, whose character set no snapshot says.
+  const snapshot = (collation?: string) =>
+    ({
+      tables: [
+        {
+          name: "dc_posts",
+          columns: [
+            { name: "id", type: "varchar(36)", nullable: false },
+            {
+              name: "slug",
+              type: "varchar(255)",
+              nullable: false,
+              ...(collation === undefined ? {} : { collation }),
+            },
+          ],
+        },
+      ],
+    }) as never;
+  const offline = (statements: string[], collation?: string) =>
+    fileDeletions(
+      statements,
+      "mysql",
+      offlineDeletionFacts(snapshot(collation), new Set())
+    );
+  const move =
+    "ALTER TABLE `dc_posts` MODIFY COLUMN `slug` varchar(255) COLLATE utf8mb4_bin NOT NULL";
+
+  it("names nothing for a collation-only move the snapshot's type and nullability show, leaving the character set to the run", () => {
+    expect(offline([move])).toEqual([]);
+    expect(offline([move], "utf8mb4_0900_ai_ci")).toEqual([]);
+  });
+
+  it("still names it where the snapshot shows another character set, another type or a tightened nullability", () => {
+    expect(offline([move], "latin1_swedish_ci")).toEqual([
+      column("dc_posts", "slug"),
+    ]);
+    expect(
+      offline([
+        "ALTER TABLE `dc_posts` MODIFY COLUMN `slug` varchar(100) COLLATE utf8mb4_bin NOT NULL",
+      ])
+    ).toEqual([column("dc_posts", "slug")]);
+    expect(
+      offline([
+        "ALTER TABLE `dc_posts` MODIFY COLUMN `id` varchar(36) COLLATE utf8mb4_unicode_ci NOT NULL",
+      ])
+    ).toEqual([column("dc_posts", "id")]);
   });
 });
 
