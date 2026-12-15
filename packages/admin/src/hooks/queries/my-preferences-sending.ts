@@ -10,6 +10,7 @@ import type { QueryClient } from "@tanstack/react-query";
 
 import { ROUTES } from "@admin/constants/routes";
 import { protectedApi } from "@admin/lib/api/protectedApi";
+import { singleOnPath } from "@admin/lib/content-address";
 
 import {
   applyPreferencesChange,
@@ -114,10 +115,6 @@ function routePattern(route: string): RegExp {
 }
 
 const COLLECTION_LIST = routePattern(ROUTES.COLLECTION_ENTRIES);
-const SINGLE = routePattern(ROUTES.SINGLE_EDIT);
-// A Single opened in one of its own views (the Page Builder for a Homepage),
-// as the panel's link opens one: still that Single, kept as it.
-const SINGLE_VIEW = routePattern(`${ROUTES.SINGLE_EDIT}/[view]`);
 const VIEW = routePattern(`${ROUTES.CONTENT}/[view]`);
 
 /**
@@ -134,8 +131,10 @@ export function lastListOfHref(href: string): string | null {
   }
   const collection = COLLECTION_LIST.exec(path);
   if (collection) return `collection:${collection[1]}`;
-  const single = SINGLE.exec(path) ?? SINGLE_VIEW.exec(path);
-  if (single) return `single:${single[1]}`;
+  // A Single in its form or one of its own views (the Page Builder for a
+  // Homepage), as the panel's link opens one: still that Single, kept as it.
+  const single = singleOnPath(path);
+  if (single !== null) return `single:${single}`;
   const view = VIEW.exec(path);
   if (view) return `view:${view[1]}`;
   return null;

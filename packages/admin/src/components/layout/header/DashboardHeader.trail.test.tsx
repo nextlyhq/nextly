@@ -150,15 +150,19 @@ describe("the top bar's trail", () => {
     expect(here.closest("a")).toBeNull();
   });
 
-  it("names a Single's place: Content, Singles, then the Single", () => {
+  it("names a Single's place: Content, then the Single", () => {
     renderHeader(
-      <Editor trail={{ kind: "single", label: "Homepage" }} title="Homepage" />
+      <Editor
+        trail={{ kind: "single", slug: "homepage", label: "Homepage" }}
+        title="Homepage"
+      />
     );
 
     const links = within(trail()).getAllByRole("link");
-    expect(links.map(link => link.textContent)).toEqual(["Content", "Singles"]);
-    expect(links[0]).toHaveAttribute("href", "/admin/content");
-    expect(links[1]).toHaveAttribute("href", "/admin/singles");
+    expect(links.map(link => link.textContent)).toEqual(["Content"]);
+    // Content names the Single being left: Content may otherwise open this
+    // same Single, the reader's last list, and the trail would lead back here.
+    expect(links[0]).toHaveAttribute("href", "/admin/content?leaving=homepage");
     expect(within(trail()).getByText("Homepage")).toHaveAttribute(
       "aria-current",
       "page"

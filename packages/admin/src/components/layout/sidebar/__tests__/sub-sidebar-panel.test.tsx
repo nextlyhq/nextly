@@ -35,6 +35,7 @@ function renderPanel({
   content = {},
   visibleMenuItemIds = ["dashboard", "settings", "collections", "singles"],
   contentAnswered = true,
+  contentTitleHref,
 }: {
   suppress: boolean;
   isMobile?: boolean;
@@ -45,6 +46,8 @@ function renderPanel({
   visibleMenuItemIds?: string[];
   /** Whether the answer about the reader's content is in hand. */
   contentAnswered?: boolean;
+  /** Where the Content panel's title leads, as the sidebar hands it. */
+  contentTitleHref?: string;
 }) {
   return render(
     <ChromeSuppressionProvider>
@@ -57,6 +60,7 @@ function renderPanel({
         standaloneLabel=""
         content={content as never}
         contentAnswered={contentAnswered}
+        {...(contentTitleHref === undefined ? {} : { contentTitleHref })}
       />
     </ChromeSuppressionProvider>
   );
@@ -185,6 +189,18 @@ describe("SubSidebarPanel's title", () => {
     expect(screen.getByRole("link", { name: "Content" })).toHaveAttribute(
       "href",
       "/admin/content"
+    );
+  });
+
+  it("goes where the sidebar says from a Single's page, which names the Single being left", () => {
+    renderPanel({
+      suppress: false,
+      selectedMain: "singles",
+      contentTitleHref: "/admin/content?leaving=homepage",
+    });
+    expect(screen.getByRole("link", { name: "Content" })).toHaveAttribute(
+      "href",
+      "/admin/content?leaving=homepage"
     );
   });
 

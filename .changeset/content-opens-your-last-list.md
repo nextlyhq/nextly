@@ -33,4 +33,5 @@ Content is one panel. A click on Content opens the list or Single you last opene
 
 - The Content page with its two tables is gone. `/admin/content`, `/admin/collections` and `/admin/singles` now lead where a click on Content opens, in place of themselves, so Back skips them.
 - The panel's box reads "Search or jump to…" and opens the command palette holding what you type: on a click, Enter, Space or typing, never on focus alone. It no longer filters the panel. Its shortcut reads ⌘K on a Mac and Ctrl K elsewhere.
+- Every way from a Single back to Content (its back link, the top bar's trail and the panel's title) opens the next place to read, never that same Single. The trail of a Single is now Content, then the Single. For plugin authors: `useDocumentOpensIn().list.address` for a Single is now `/admin/content?leaving=<slug>`, a query string included, in place of `/admin/content`. Link to it as it is; to tell whether a page is Content, compare its path, not this address.
 - Someone who may open no collection and no Single, or a site with none, sees one page saying so, offering to build one where they may, with no empty column beside the rail.

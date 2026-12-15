@@ -18,12 +18,14 @@
  *
  * @module hooks/useContentLanding
  */
-import { useQueryClient } from "@tanstack/react-query";
 
-import { useBranding } from "@admin/context/providers/BrandingProvider";
+import {
+  useBranding,
+  useBrandingStatus,
+} from "@admin/context/providers/BrandingProvider";
 import { useContentMenuGroups } from "@admin/hooks/queries/useContentMenu";
 import {
-  hasDrawnAnAnswer,
+  useHasDrawnAnAnswer,
   useMyPreferences,
 } from "@admin/hooks/queries/useMyPreferences";
 import { useWaitingScope } from "@admin/hooks/queries/useWaitingForMe";
@@ -63,7 +65,6 @@ export function useContentLanding({
   /** The slug of the Single the person is leaving, as `singleLeftFrom` read it. */
   leaving?: string | null;
 } = {}): ContentLandingState {
-  const queryClient = useQueryClient();
   const groups = useContentMenuGroups();
   // Every collection, past the first page the panel reads: a kept list on a
   // later page is still the person's to open.
@@ -75,6 +76,10 @@ export function useContentLanding({
   // Where a Single opens, by the rule its link in the panel is drawn with.
   const addressOf = useDocumentAddress();
   const preferences = useMyPreferences();
+  const answerDrawn = useHasDrawnAnAnswer();
+  // Where a Single opens and a plugin's menu items both come from the admin's
+  // metadata: settled without it, a builder Single would land on its form.
+  const metadata = useBrandingStatus();
   const waiting = useWaitingScope();
 
   // Without the server's answer about what the reader may do, the lists are
@@ -125,10 +130,12 @@ export function useContentLanding({
     !content.hasAnswer ||
     (groups.isPending && !groups.isError) ||
     (preferences.isPending && !preferences.isError) ||
-    (waiting.isPending && !waiting.isError);
+    (waiting.isPending && !waiting.isError) ||
+    // A refused metadata read ends its wait, as a failed read does above.
+    metadata.isPending;
   if (pending) return { status: "pending" };
 
-  const answered = preferences.isSuccess && hasDrawnAnAnswer(queryClient);
+  const answered = preferences.isSuccess && answerDrawn;
   return {
     status: "settled",
     landing: contentLanding({

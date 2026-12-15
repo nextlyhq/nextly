@@ -77,7 +77,14 @@ vi.mock("@admin/components/ui/link", () => ({
     </a>
   ),
 }));
-vi.mock("../SubSidebarPanel", () => ({ SubSidebarPanel: () => null }));
+// What the panel is handed, kept for the cases that read it.
+const panel = vi.hoisted(() => ({ contentTitleHref: undefined as unknown }));
+vi.mock("../SubSidebarPanel", () => ({
+  SubSidebarPanel: (props: { contentTitleHref?: string }) => {
+    panel.contentTitleHref = props.contentTitleHref;
+    return null;
+  },
+}));
 // Where a click on Content lands is its own question (`useContentLanding.test`): here it is
 // still being answered, so the Content entry keeps Content's own address, unless a test
 // settles it.
@@ -545,6 +552,26 @@ describe("the rail's Content entry and where Content lands", () => {
     const content = kept.items.find(item => item.id === "content");
     expect(content).toBeDefined();
     expect(kept.hrefOf?.(content as { id: string })).toBe("/admin/content");
+  });
+
+  it("titles the panel with Content naming the Single the page is open on as the one being left", () => {
+    answers = {
+      workspacePending: false,
+      permissionsLoading: false,
+      contentLoading: false,
+    };
+    // In one of the Single's own views, as the panel's link opens a Homepage.
+    routedPath = "/admin/singles/homepage/builder";
+    const { unmount } = render(<DualSidebar />);
+    // Fails against the bare address: Content opens the person's last list,
+    // which may be this same Single, and the title would go nowhere.
+    expect(panel.contentTitleHref).toBe("/admin/content?leaving=homepage");
+    unmount();
+
+    // The control: on a list, Content's own address.
+    routedPath = "/admin/collections/posts";
+    render(<DualSidebar />);
+    expect(panel.contentTitleHref).toBe("/admin/content");
   });
 
   it("links to Content's own address while the landing is not known", () => {

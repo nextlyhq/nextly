@@ -25,6 +25,7 @@ const state = vi.hoisted(() => ({
   },
   access: { hasAnswer: true, isLoading: false, error: null as Error | null },
   collectionsError: null as Error | null,
+  metadataPending: false,
 }));
 
 const GROUPS: ContentMenuGroup[] = [
@@ -82,7 +83,7 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
 }));
 vi.mock("@admin/hooks/queries/useMyPreferences", () => ({
   useMyPreferences: () => state.preferences,
-  hasDrawnAnAnswer: () => state.answered,
+  useHasDrawnAnAnswer: () => state.answered,
 }));
 vi.mock("@admin/lib/navigation/useDocumentAddress", () => ({
   // The panel's rule, as it reads for these Singles: a Homepage opens in the
@@ -96,6 +97,7 @@ vi.mock("@admin/lib/navigation/useDocumentAddress", () => ({
 }));
 vi.mock("@admin/context/providers/BrandingProvider", () => ({
   useBranding: () => ({ plugins: [] }),
+  useBrandingStatus: () => ({ isPending: state.metadataPending }),
 }));
 vi.mock("@admin/hooks/queries/useWaitingForMe", () => ({
   useWaitingScope: () => ({
@@ -126,6 +128,7 @@ beforeEach(() => {
   };
   state.access = { hasAnswer: true, isLoading: false, error: null };
   state.collectionsError = null;
+  state.metadataPending = false;
 });
 
 describe("where a click on Content lands, as the page has it", () => {
@@ -153,6 +156,22 @@ describe("where a click on Content lands, as the page has it", () => {
     expect(landing()).toEqual({
       status: "settled",
       landing: { kind: "open", href: "/admin/collections/pages" },
+    });
+  });
+
+  it("waits for the admin's metadata, where a Single opens and plugins' items come from", () => {
+    // Settled without it, a Homepage that opens in the Page Builder would land
+    // on its form, and the address replaced would keep it there.
+    state.preferences.data.contentLastList = "single:homepage";
+    state.metadataPending = true;
+    expect(landing()).toEqual({ status: "pending" });
+    state.metadataPending = false;
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: {
+        kind: "open",
+        href: "/admin/singles/homepage/builder?field=layout",
+      },
     });
   });
 

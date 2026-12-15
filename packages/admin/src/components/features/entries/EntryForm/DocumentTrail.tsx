@@ -22,6 +22,7 @@ import {
 import { buildRoute, ROUTES } from "@admin/constants/routes";
 import { useCollectionTrailRoot } from "@admin/hooks/useCollectionTrailRoot";
 import { labelInSentence } from "@admin/lib/collection-label";
+import { contentLeaving } from "@admin/lib/content-address";
 import {
   trailStartSteps,
   type TrailRoot,
@@ -42,6 +43,8 @@ type DocumentTrailInput =
     }
   | {
       kind: "single";
+      /** The Single's slug, named as the one being left on the way to Content. */
+      slug: string;
       /** The Single's own label, said where its title is empty. */
       label: string;
       title: unknown;
@@ -50,8 +53,11 @@ type DocumentTrailInput =
 /**
  * The trail for a document.
  *
- * "Content" leads to the Content overview, and a Single's "Singles" to the
- * overview's Singles table. A document being created
+ * "Content" leads where a click on Content opens. A Single's names it as the
+ * one being left, since Content may otherwise open that same Single, its
+ * reader's last list: the trail would lead back where it starts. A Single
+ * sits in Content with no page of Singles between, so its trail is Content
+ * and itself. A document being created
  * is called "New <singular>" whatever has been typed, since it is not that
  * document yet; one with no readable title is "Untitled", as its title field
  * says.
@@ -63,10 +69,7 @@ function documentTrail(
   const title = readableTitleText(input.title);
   if (input.kind === "single") {
     return {
-      steps: [
-        { label: "Content", href: ROUTES.CONTENT },
-        { label: "Singles", href: ROUTES.SINGLES },
-      ],
+      steps: [{ label: "Content", href: contentLeaving(input.slug) }],
       current: title ?? (input.label || UNTITLED),
     };
   }

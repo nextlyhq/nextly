@@ -14,6 +14,7 @@ import { useDocumentIdentity } from "@admin/components/features/entries/EntryFor
 import { buildRoute, ROUTES } from "@admin/constants/routes";
 import { useEveryNavCollection } from "@admin/hooks/queries/useCollections";
 import { useEverySingle } from "@admin/hooks/queries/useSingles";
+import { contentLeaving } from "@admin/lib/content-address";
 import type { RegisteredDocumentView } from "@admin/lib/plugins/document-view-registry";
 import type { ApiCollection, ApiSingle } from "@admin/types/entities";
 
@@ -50,7 +51,7 @@ export interface DocumentOpensIn {
 function singlesComeFrom(slug: string): DocumentOpensIn["list"] {
   return {
     label: "content",
-    address: `${ROUTES.CONTENT}?leaving=${encodeURIComponent(slug)}`,
+    address: contentLeaving(slug),
   };
 }
 

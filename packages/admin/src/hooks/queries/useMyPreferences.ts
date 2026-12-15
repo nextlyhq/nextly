@@ -33,7 +33,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useCallback } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
 import { protectedApi } from "@admin/lib/api/protectedApi";
 import {
@@ -168,9 +168,32 @@ export function hasDrawnAnAnswer(queryClient: QueryClient): boolean {
   return answeredIn.get(queryClient) === deviceMemorySession();
 }
 
+/** Who is drawn again when an answer of the server's is drawn. */
+const answerDrawnListeners = new Set<() => void>();
+
+function onAnswerDrawn(listener: () => void): () => void {
+  answerDrawnListeners.add(listener);
+  return () => {
+    answerDrawnListeners.delete(listener);
+  };
+}
+
 /** Note that the page drew an answer of the server's in `session`. */
 export function noteAnswerDrawn(queryClient: QueryClient, session: number) {
   answeredIn.set(queryClient, session);
+  for (const listener of answerDrawnListeners) listener();
+}
+
+/**
+ * `hasDrawnAnAnswer` for a component, which is drawn again once an answer is
+ * drawn. Reading the flag alone is not enough: an answer the same as the
+ * change already on screen keeps the query's data as it was, so nothing the
+ * query reports changes and no reader of it is drawn again.
+ */
+export function useHasDrawnAnAnswer(): boolean {
+  const queryClient = useQueryClient();
+  const read = () => hasDrawnAnAnswer(queryClient);
+  return useSyncExternalStore(onAnswerDrawn, read, read);
 }
 
 /**

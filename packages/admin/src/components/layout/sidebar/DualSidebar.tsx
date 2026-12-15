@@ -28,6 +28,7 @@ import { useContentLanding } from "@admin/hooks/useContentLanding";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { useRouter } from "@admin/hooks/useRouter";
 import { useSidebarNavigation } from "@admin/hooks/useSidebarNavigation";
+import { contentAddressFrom } from "@admin/lib/content-address";
 import {
   isMultilingual,
   type LocalizationConfig,
@@ -544,6 +545,10 @@ export function DualSidebar({
       ? contentLandingState.landing.href
       : undefined;
 
+  // The panel's title, on a Single's page, names that Single as the one being
+  // left: Content may otherwise open that same Single, its reader's last list.
+  const contentTitleHref = contentAddressFrom(pathname);
+
   const resolveItemHref = (item: MainMenuItem): string =>
     resolveItemHrefHelper(
       item,
@@ -651,6 +656,7 @@ export function DualSidebar({
         isMobile={Boolean(isMobile)}
         selectedMain={shownMain}
         contentAnswered={content.hasAnswer}
+        contentTitleHref={contentTitleHref}
         visibleMenuItemIds={panelSectionIds(
           visibleMenuItems.map(item => item.id),
           contentAvailable

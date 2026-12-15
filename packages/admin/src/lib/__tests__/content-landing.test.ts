@@ -8,6 +8,11 @@ import { describe, expect, it } from "vitest";
 import type { ContentMenuGroup } from "@admin/services/collectionApi";
 import type { ApiCollection, ApiSingle } from "@admin/types/entities";
 
+import {
+  contentAddressFrom,
+  contentLeaving,
+  singleOnPath,
+} from "../content-address";
 import { contentLanding, singleLeftFrom } from "../sidebar-landing";
 
 function collection(name: string, removedFromCode = false): ApiCollection {
@@ -273,6 +278,40 @@ describe("where Content lands for a person leaving a Single by its back link", (
       kind: "open",
       href: "/admin/collections/posts",
     });
+  });
+});
+
+describe("Content's address from a page", () => {
+  it("names the Single a page is open on, in its form or one of its own views", () => {
+    expect(singleOnPath("/admin/singles/homepage")).toBe("homepage");
+    expect(singleOnPath("/admin/singles/homepage/builder")).toBe("homepage");
+    expect(singleOnPath("/admin/singles/site_settings-2/")).toBe(
+      "site_settings-2"
+    );
+    expect(contentAddressFrom("/admin/singles/homepage/builder")).toBe(
+      "/admin/content?leaving=homepage"
+    );
+  });
+
+  it("is Content's own off a Single's page", () => {
+    // The controls: Singles' old address, a list, a deeper path and Content.
+    for (const path of [
+      "/admin/singles",
+      "/admin/collections/posts",
+      "/admin/singles/homepage/builder/extra",
+      "/admin/content",
+    ]) {
+      expect(singleOnPath(path), path).toBeNull();
+      expect(contentAddressFrom(path), path).toBe("/admin/content");
+    }
+  });
+
+  it("spells the Single left as Content's address reads it back", () => {
+    const address = new URL(contentLeaving("homepage"), "http://admin.invalid");
+    expect(address.pathname).toBe("/admin/content");
+    expect(singleLeftFrom(address.searchParams.get("leaving"))).toBe(
+      "homepage"
+    );
   });
 });
 

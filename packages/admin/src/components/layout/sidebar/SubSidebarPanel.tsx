@@ -50,15 +50,17 @@ const TITLE_CLASS =
   "font-bold text-base tracking-tight capitalize text-foreground motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150";
 
 /**
- * The panel's title. The Content panel's goes to the Content overview, the
- * page of every collection and Single the panel lists; the others name it.
+ * The panel's title. The Content panel's goes where a click on Content opens,
+ * at `contentHref`; the others name it.
  */
 function PanelTitle({
   selectedMain,
   standaloneLabel,
+  contentHref,
 }: {
   selectedMain: string;
   standaloneLabel: string;
+  contentHref: string;
 }): JSX.Element {
   const title = panelTitle(selectedMain, standaloneLabel);
   if (!isContentSection(selectedMain)) {
@@ -66,7 +68,7 @@ function PanelTitle({
   }
   return (
     <Link
-      href={ROUTES.CONTENT}
+      href={contentHref}
       className={cn(
         TITLE_CLASS,
         "rounded-sm outline-none hover:underline underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring"
@@ -86,6 +88,7 @@ export function SubSidebarPanel({
   content,
   outlineBody,
   contentAnswered = true,
+  contentTitleHref = ROUTES.CONTENT,
 }: {
   isMobile: boolean;
   selectedMain: string;
@@ -110,6 +113,12 @@ export function SubSidebarPanel({
    * read as a reader with no content: the track holds until it is.
    */
   contentAnswered?: boolean;
+  /**
+   * Where the Content panel's title leads: Content, or, on a Single's page,
+   * Content naming that Single as the one being left (`contentLeaving`), since
+   * Content may otherwise open that same Single and the title would go nowhere.
+   */
+  contentTitleHref?: string;
 }): JSX.Element {
   const suppressed = useSuppressedChrome();
   const hasSubSidebar = isSubSidebarOpen(
@@ -172,6 +181,7 @@ export function SubSidebarPanel({
           <PanelTitle
             selectedMain={selectedMain}
             standaloneLabel={standaloneLabel}
+            contentHref={contentTitleHref}
           />
         ) : null}
       </div>

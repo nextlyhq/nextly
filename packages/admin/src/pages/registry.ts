@@ -498,10 +498,9 @@ export const routeConfig: Record<string, RouteConfig> = {
   // ============================================================
   // Section landings.
   //
-  // /admin/content, /admin/collections and /admin/singles are the Content
-  // overview: every collection and Single the reader may open, or one kind's
-  // table alone. Field groups have no content surface, so theirs is a static
-  // redirect into the Builder.
+  // /admin/content, /admin/collections and /admin/singles lead where a click
+  // on Content opens (below). Field groups have no content surface, so theirs
+  // is a static redirect into the Builder.
   // IMPORTANT: these section-landing routes must be registered BEFORE
   // the matching content routes (/admin/collections/[slug] etc.) so
   // the literal /admin/collections takes priority over the wildcard.

@@ -16,7 +16,11 @@
  * drawn change. A change made before the read answered builds on that copy.
  * It is read here as stored, not through the hook's own lenient reader.
  */
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import {
@@ -31,6 +35,7 @@ import {
 
 import {
   confirmLabels,
+  deviceMemorySession,
   forgetPerson,
   resetDeviceMemoryForTests,
 } from "@admin/lib/device-memory/device-memory";
@@ -49,6 +54,8 @@ import {
   preferencesAnsweredOnDevice,
   useChangeMyPreferences,
   useDrawnPreferences,
+  noteAnswerDrawn,
+  useHasDrawnAnAnswer,
   useKeepLastListOf,
   useMyPreferences,
 } from "../useMyPreferences";
@@ -646,6 +653,25 @@ describe("another person confirmed with no sign-out between", () => {
     expect(api.patch).toHaveBeenCalledWith(MY_PREFERENCES_PATH, {
       contentLastList: "collection:posts",
     });
+  });
+});
+
+describe("whether the page has drawn an answer, read by a component", () => {
+  it("draws the component again once one is drawn, whatever the query reports", () => {
+    const view = renderHook(
+      () => ({ answered: useHasDrawnAnAnswer(), client: useQueryClient() }),
+      { wrapper }
+    );
+    expect(view.result.current.answered).toBe(false);
+
+    // Drawn with no change to the query at all: an answer the same as the
+    // change already on screen keeps the query's data, so a component told
+    // only by the query would not be drawn again. Fails against reading the
+    // flag during render alone.
+    act(() => {
+      noteAnswerDrawn(view.result.current.client, deviceMemorySession());
+    });
+    expect(view.result.current.answered).toBe(true);
   });
 });
 

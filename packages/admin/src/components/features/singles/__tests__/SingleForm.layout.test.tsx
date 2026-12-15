@@ -122,10 +122,11 @@ afterEach(() => {
 });
 
 describe("the Single editor's layout", () => {
-  it("puts its place in the top bar: Content, Singles, then the Single", () => {
+  it("puts its place in the top bar: Content, then the Single", () => {
     renderEditor();
     const trail = screen.getByRole("navigation", { name: "Breadcrumb" });
-    expect(trail).toHaveTextContent(/Content.*Singles.*Homepage/);
+    expect(trail).toHaveTextContent(/^Content.*Homepage$/);
+    expect(trail).not.toHaveTextContent(/Singles/);
   });
 
   it("draws one sticky document bar above the field column", () => {
