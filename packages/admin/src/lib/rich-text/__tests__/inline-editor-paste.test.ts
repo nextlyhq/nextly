@@ -359,7 +359,7 @@ describe("a paste into a whole passage keeps its structure and drops its looks",
     session.detach();
   });
 
-  it("pastes a heading at a list item's end without moving it before the list", async () => {
+  it("pastes a heading's words at a list item's end, keeping the list in place", async () => {
     const item = (text: string) => ({
       type: "listitem",
       children: [{ type: "text", text, format: 0 }],
@@ -385,12 +385,9 @@ describe("a paste into a whole passage keeps its structure and drops its looks",
       "text/plain": "Title",
     });
 
-    const lines = outline(session);
-    // The list comes first, its items in order, and nothing is placed
-    // before it.
-    expect(lines[0]).toBe("bullet:");
-    expect(lines[1]).toBe("  - One");
-    expect(lines[2]).toMatch(/^ {2}- Two/);
+    // The list stays first with its items in order, and the pasted words
+    // join the item at the caret: a list item holds words, not a heading.
+    expect(outline(session)).toEqual(["bullet:", "  - One", "  - TwoTitle"]);
     session.detach();
   });
 
