@@ -212,4 +212,31 @@ describe("the shell's second view", () => {
 
     expect(layers.getAttribute("aria-pressed")).not.toBe(before);
   });
+  it("names the second view as a region of the editor", () => {
+    render(<Shell shown />);
+    expect(screen.getByRole("region", { name: "Details" })).toBeTruthy();
+  });
+
+  it("takes focus from a side that steps aside, and leaves a bar control focused", () => {
+    const { rerender } = render(<Shell shown={false} />);
+    // A door inside the right panel, about to step aside.
+    const door = document.createElement("button");
+    screen.getByText("right panel").append(door);
+    door.focus();
+    rerender(<Shell shown />);
+    expect(document.activeElement).toBe(
+      screen.getByRole("region", { name: "Details" })
+    );
+
+    rerender(<Shell shown={false} />);
+    // Out of the side now stepped aside, back to the canvas's region.
+    expect(document.activeElement?.closest("[inert]")).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
+
+    // From the bar, which stays: focus is left where it is.
+    const publish = within(bar()).getByRole("button", { name: "Publish" });
+    publish.focus();
+    rerender(<Shell shown />);
+    expect(document.activeElement).toBe(publish);
+  });
 });

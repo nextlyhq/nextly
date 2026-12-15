@@ -81,18 +81,15 @@ export function usePageDetailsView(
   set: unknown,
   place: SettingsPlace | null,
   handOver: () => void,
-  view: { pages: { openSettings: () => void } }
+  view: DetailsEditorView
 ): PageDetailsView {
   const settingsTabs = useSettingsTabRequestState(view.pages.openSettings);
-  const offered = useDocumentDetails();
   const page = mount.initialDocument.kind === "page" && set === undefined;
+  // Offered on a page: a refused field's "Show me" opens it at the field.
+  const offered = useDocumentDetails({ offer: page });
   const details = page ? offered : null;
   const shown = details?.shown === true;
-  const latestHandOver = useRef(handOver);
-  latestHandOver.current = handOver;
-  useEffect(() => {
-    if (shown) latestHandOver.current();
-  }, [shown]);
+  useFollowedCanvas(details, view, handOver);
   // The field the builder edits, as the place names it to its tabs.
   const fieldName = place?.tabProps.designField ?? "";
   const content = useMemo(
@@ -105,4 +102,43 @@ export function usePageDetailsView(
     canvasKeys: !shown,
     settingsTabs,
   };
+}
+
+/** What Details reads of the editor: its page, its panels and its Settings. */
+interface DetailsEditorView {
+  pages: { openSettings: () => void };
+  page: { document: unknown; selection: { ids: readonly string[] } };
+  openPanelRequest: unknown;
+}
+
+/**
+ * Details and the canvas kept in step. While Details shows, the form holds
+ * the page as it is on the canvas: handed over as Details is shown and again
+ * after each change the bar makes to it there (Undo, Redo). And anything
+ * that acts on the canvas from the bar (a check's fix selecting a block, a
+ * search result adding or selecting one, "Go to Layers" opening a panel)
+ * shows the canvas, so it never acts out of sight.
+ */
+function useFollowedCanvas(
+  details: DocumentDetails | null,
+  view: DetailsEditorView,
+  handOver: () => void
+): void {
+  const shown = details?.shown === true;
+  const latest = useRef({ handOver, details });
+  latest.current = { handOver, details };
+  const { document, selection } = view.page;
+  useEffect(() => {
+    if (shown) latest.current.handOver();
+  }, [shown, document]);
+  const selected = selection.ids.join(" ");
+  const request = view.openPanelRequest;
+  const before = useRef({ selected, request });
+  useEffect(() => {
+    const was = before.current;
+    before.current = { selected, request };
+    if (was.selected === selected && was.request === request) return;
+    const now = latest.current.details;
+    if (now?.shown === true) now.show(false);
+  }, [selected, request]);
 }

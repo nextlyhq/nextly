@@ -169,11 +169,32 @@ const DocumentDetailsContext = createContext<DocumentDetails | null>(null);
 const DocumentDetailsBodyContext = createContext<ReactNode>(null);
 
 /**
+ * Where a view says it offers the second view, answering the withdrawal: a
+ * refused field's "Show me" opens the form's body only while one does.
+ */
+const DocumentDetailsOfferContext = createContext<(() => () => void) | null>(
+  null
+);
+
+/**
  * The view's second view, the document's own form body, or null where the
  * editor gives the view none (an editor that draws the view without its
  * form, or outside a document view).
+ *
+ * `offer: true` says the caller offers it to the author (it draws the way to
+ * it, such as a switch), for as long as it is mounted with it: a refused
+ * field's "Show me" then opens the body at the field. A view that never
+ * offers it keeps "Show me" its own.
  */
-export function useDocumentDetails(): DocumentDetails | null {
+export function useDocumentDetails(options?: {
+  offer?: boolean;
+}): DocumentDetails | null {
+  const register = useContext(DocumentDetailsOfferContext);
+  const offering = options?.offer === true;
+  useEffect(
+    () => (offering && register !== null ? register() : undefined),
+    [offering, register]
+  );
   return useContext(DocumentDetailsContext);
 }
 
@@ -245,11 +266,19 @@ function useSecondView(
   state: DocumentDetails | null;
   body: ReactNode;
   reveal: FieldReveal | undefined;
+  offer: () => () => void;
 } {
   const state = useDetailsAddress(details !== undefined);
   const omitted = omittedField(editing);
-  const reveal = useDetailsReveal(state, omitted);
-  return { state, body: details?.(omitted), reveal };
+  // How many parts of the view offer the body now: "Show me" opens it only
+  // while one does.
+  const [offers, setOffers] = useState(0);
+  const offer = useCallback(() => {
+    setOffers(count => count + 1);
+    return () => setOffers(count => count - 1);
+  }, []);
+  const reveal = useDetailsReveal(offers > 0 ? state : null, omitted);
+  return { state, body: details?.(omitted), reveal, offer };
 }
 
 /**
@@ -261,30 +290,34 @@ function useSecondView(
 function DetailsProviders({
   state,
   body,
+  offer,
   form,
   recovering,
   children,
 }: {
   state: DocumentDetails | null;
   body: ReactNode;
+  offer: () => () => void;
   form: UseFormReturn<Record<string, unknown>>;
   recovering: boolean;
   children: ReactNode;
 }): JSX.Element {
   return (
-    <DocumentDetailsContext.Provider value={state}>
-      <DocumentDetailsBodyContext.Provider
-        value={
-          state === null ? null : (
-            <SaveActionFormProvider form={form} recovering={recovering}>
-              <CopyFromLanguageScope>{body}</CopyFromLanguageScope>
-            </SaveActionFormProvider>
-          )
-        }
-      >
-        {children}
-      </DocumentDetailsBodyContext.Provider>
-    </DocumentDetailsContext.Provider>
+    <DocumentDetailsOfferContext.Provider value={offer}>
+      <DocumentDetailsContext.Provider value={state}>
+        <DocumentDetailsBodyContext.Provider
+          value={
+            state === null ? null : (
+              <SaveActionFormProvider form={form} recovering={recovering}>
+                <CopyFromLanguageScope>{body}</CopyFromLanguageScope>
+              </SaveActionFormProvider>
+            )
+          }
+        >
+          {children}
+        </DocumentDetailsBodyContext.Provider>
+      </DocumentDetailsContext.Provider>
+    </DocumentDetailsOfferContext.Provider>
   );
 }
 
@@ -844,6 +877,7 @@ export function DocumentViewBody({
                 <DetailsProviders
                   state={second.state}
                   body={second.body}
+                  offer={second.offer}
                   form={form}
                   recovering={recovering}
                 >

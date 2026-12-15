@@ -16,6 +16,7 @@ import * as React from "react";
 
 import type { CanvasZoom } from "../canvas/canvas-zoom";
 import { useZoomShortcuts } from "../canvas/canvas-zoom-control";
+import { EDITOR_WORDS } from "../glossary/editor-words";
 import { PANEL_TOGGLE_WORDS } from "../glossary/words";
 import {
   BUILDER_CHROME_CLASS,
@@ -354,7 +355,7 @@ export function ShellRegions({
           ) : null}
         </ResizablePanelGroup>
       </div>
-      <SecondView details={details} />
+      <SecondView details={details} canvas={() => regionRefs.current.canvas} />
 
       {/*
         No `aria-label`. A `<footer>` nested inside a section is `generic`, and
@@ -376,23 +377,65 @@ export function ShellRegions({
  */
 function SecondView({
   details,
-}: Pick<BuilderShellProps, "details">): React.JSX.Element | null {
+  canvas,
+}: Pick<BuilderShellProps, "details"> & {
+  /** The canvas's region, where focus goes back to as the canvas shows. */
+  canvas: () => HTMLElement | null;
+}): React.JSX.Element | null {
   const shown = details?.shown === true;
   const [drawn, setDrawn] = React.useState(shown);
   if (shown && !drawn) setDrawn(true);
+  const own = React.useRef<HTMLElement | null>(null);
+  useFocusFollowsView(shown, own, canvas);
   if (details === undefined || !drawn) return null;
   return (
-    <div
+    <section
+      ref={own}
+      // Focusable by script, not by Tab, as the editor's other regions are:
+      // focus lands here when what held it steps aside.
+      tabIndex={-1}
+      aria-label={EDITOR_WORDS.details}
       className={cn(
-        "absolute inset-x-0 top-12 bottom-0 z-[1] overflow-auto",
+        "absolute inset-x-0 top-12 bottom-0 z-[1] overflow-auto focus:outline-none",
         !shown && "invisible"
       )}
       inert={!shown}
       data-builder-details=""
     >
       {details.content}
-    </div>
+    </section>
   );
+}
+
+/**
+ * Focus kept on screen across a switch. A switch made from the bar leaves
+ * focus on the bar, which stays; one made from inside the side that steps
+ * aside (a door in the right panel, Back from a field) would leave it on an
+ * inert element or on nothing, so it moves to the side now shown.
+ */
+function useFocusFollowsView(
+  shown: boolean,
+  own: React.RefObject<HTMLElement | null>,
+  canvas: () => HTMLElement | null
+): void {
+  const latestCanvas = React.useRef(canvas);
+  latestCanvas.current = canvas;
+  const first = React.useRef(true);
+  React.useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    const active = document.activeElement;
+    const lost =
+      active === null ||
+      active === document.body ||
+      active.closest("[inert]") !== null;
+    if (!lost) return;
+    (shown ? own.current : latestCanvas.current())?.focus({
+      preventScroll: true,
+    });
+  }, [shown, own]);
 }
 
 /** Whether the second view shows, and whether the canvas's keys are on. */

@@ -88,6 +88,9 @@ const collection = {
 } as never;
 const entry = { id: "e1", title: "Hello", summary: "Short" } as never;
 
+/** Whether the view offers its second view to the author. */
+const offering = { current: true };
+
 /** What the view was last told of its second view. */
 const told: { details: DocumentDetails | null } = { details: null };
 const mounted = vi.fn();
@@ -97,7 +100,7 @@ const mounted = vi.fn();
  * in its place while the address shows it, kept drawn (hidden) otherwise.
  */
 function TwoViews(): ReactElement {
-  const details = useDocumentDetails();
+  const details = useDocumentDetails({ offer: offering.current });
   told.details = details;
   const reveal = useFieldReveal();
   useEffect(() => {
@@ -163,6 +166,7 @@ const viewInAddress = () =>
 beforeEach(() => {
   vi.clearAllMocks();
   told.details = null;
+  offering.current = true;
   registerComponent(VIEW, TwoViews);
   // The view is an address the admin registered, as the leave guard reads it.
   registerDocumentViews([
@@ -260,5 +264,17 @@ describe("a document view's second view, the form's own body", () => {
 
     expect(viewInAddress()).toBe("details");
     expect(told.details?.shown).toBe(true);
+  });
+
+  it("leaves Show me to a view that never offers its second view", async () => {
+    offering.current = false;
+    renderEditor();
+
+    await userEvent.click(screen.getByRole("button", { name: "Show summary" }));
+    routerHears();
+
+    // The control: the same view, offering, is shown the body above.
+    expect(viewInAddress()).toBeNull();
+    expect(told.details?.shown).toBe(false);
   });
 });

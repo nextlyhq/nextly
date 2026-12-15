@@ -1654,7 +1654,9 @@ The swap itself is the shared host's, so the Single editor
 answers a published version through the same surface. Its
 comparison bar is drawn among the banners under the bar. */}
           <ViewedVersionBody
-            fields={shownHistoricalFields ?? columnFields}
+            fields={
+              withoutViewField(shownHistoricalFields, omitted) ?? columnFields
+            }
             values={historicalValues ?? undefined}
             // A submit in flight withholds restore too: a
             // restore racing the ordinary save would let

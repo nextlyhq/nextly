@@ -36,6 +36,7 @@ import {
   type JSX,
 } from "react";
 import {
+  useController,
   useFormState,
   useWatch,
   type Control,
@@ -46,7 +47,7 @@ import {
 import { usePageLayoutAsk } from "../../page-layout";
 import { useBlocksDocuments, usePublishOffer } from "../../publish-offer";
 import { useRemovalHold } from "../../removal-hold-client";
-import { withValueAtPath } from "../../snapshot-merge";
+import { valueAtPath, withValueAtPath } from "../../snapshot-merge";
 
 import { RowCommitRefused } from "./row-commit";
 
@@ -420,8 +421,13 @@ function useHostPublishQuestions<TFieldValues extends FieldValues>(input: {
  * hand-over as leaving makes (`documentToHandOver`), from the editor's state
  * as last drawn, for a view of the form drawn beside the canvas. Nothing is
  * handed over with no unsaved work.
+ *
+ * Once handed over, the field holds that copy until the editor's work is
+ * stored or taken back. Taken back (an undo to where the page was stored),
+ * the field is given its stored value again, so it never keeps work the
+ * author undid, and the document reads as unsaved only while it is.
  */
-function useHandOver(
+function useHandOver<TFieldValues extends FieldValues>(
   state: {
     editor: { undoDepth: number };
     inline: Parameters<typeof documentToHandOver>[1];
@@ -429,12 +435,21 @@ function useHandOver(
   },
   latestDocument: { current: BlockDocument },
   onCommit: (value: BlockDocument) => void,
-  flushHeld: (() => BlockDocument | null) | undefined
+  flushHeld: (() => BlockDocument | null) | undefined,
+  field: { name: Path<TFieldValues>; control: Control<TFieldValues> }
 ): () => void {
   const handing = useRef(state);
   useEffect(() => {
     handing.current = state;
   });
+  const handed = useRef(false);
+  const takeBack = useStoredValueWrite(field);
+  const work = hasUnsavedWork(state.editor, state.inline, state.savedAt);
+  useEffect(() => {
+    if (work || !handed.current) return;
+    handed.current = false;
+    takeBack();
+  }, [work, takeBack]);
   return useCallback(() => {
     finishFieldEdit();
     const now = handing.current;
@@ -447,6 +462,7 @@ function useHandOver(
     if (document === null) return;
     try {
       onCommit(document);
+      handed.current = true;
     } catch (error) {
       // The row this field sits in is gone or moved: nothing was written,
       // the work stays in the editor, and the author is told why, as a leave
@@ -455,6 +471,24 @@ function useHandOver(
       toast.error(error.message);
     }
   }, [latestDocument, onCommit, flushHeld]);
+}
+
+/**
+ * Put the field's stored value back in the form, as it was last loaded or
+ * stored: what a hand-over the author then undid leaves behind.
+ */
+function useStoredValueWrite<TFieldValues extends FieldValues>({
+  name,
+  control,
+}: {
+  name: Path<TFieldValues>;
+  control: Control<TFieldValues>;
+}): () => void {
+  const { field } = useController({ name, control });
+  const { defaultValues } = useFormState({ control, name });
+  const stored = valueAtPath(defaultValues, name);
+  const { onChange } = field;
+  return useCallback(() => onChange(stored), [onChange, stored]);
 }
 
 export function useHostCommit<TFieldValues extends FieldValues>({
@@ -577,7 +611,8 @@ export function useHostCommit<TFieldValues extends FieldValues>({
     { editor, inline, savedAt: savePoint.savedAt },
     latestDocument,
     onCommit,
-    flushHeld
+    flushHeld,
+    { name, control }
   );
 
   /*

@@ -31,10 +31,20 @@ const { PageDetails, usePageDetailsView } = await import("./page-details");
 
 afterEach(() => {
   cleanup();
+  canvas.document = { nodes: [] };
+  canvas.selected = [];
+  canvas.panelRequest = undefined;
   sdk.details = null;
   sdk.tabs = [];
   sdk.code = null;
 });
+
+/** The editor's page and panels, as Details reads them, changed by a test. */
+const canvas = {
+  document: { nodes: [] } as unknown,
+  selected: [] as string[],
+  panelRequest: undefined as unknown,
+};
 
 function useView(
   kind: "page" | "component" | "template",
@@ -46,7 +56,11 @@ function useView(
     setScreen ? {} : undefined,
     null,
     handOver,
-    { pages: { openSettings: () => {} } }
+    {
+      pages: { openSettings: () => {} },
+      page: { document: canvas.document, selection: { ids: canvas.selected } },
+      openPanelRequest: canvas.panelRequest,
+    }
   );
 }
 
@@ -98,6 +112,44 @@ describe("a page's Details in the editor", () => {
     sdk.details = { shown: true, show: () => {} };
     rerender();
     expect(handOver).toHaveBeenCalledTimes(2);
+  });
+
+  it("hands the page over again after a change the bar makes while it shows", () => {
+    const handOver = vi.fn();
+    sdk.details = { shown: true, show: () => {} };
+    const { rerender } = renderHook(() => useView("page", handOver));
+    expect(handOver).toHaveBeenCalledTimes(1);
+
+    // Undo in the bar: a new document, while the fields show.
+    canvas.document = { nodes: [{ id: "a" }] };
+    rerender();
+    expect(handOver).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["a check's fix selects a block", () => (canvas.selected = ["h1"])],
+    [
+      "a search result opens a panel",
+      () => (canvas.panelRequest = { count: 1 }),
+    ],
+  ])("shows the canvas when %s while it shows", (_case, act) => {
+    const show = vi.fn();
+    sdk.details = { shown: true, show };
+    const { rerender } = renderHook(() => useView("page", () => {}));
+    expect(show).not.toHaveBeenCalled();
+
+    act();
+    rerender();
+    expect(show).toHaveBeenCalledWith(false);
+  });
+
+  it("leaves the view alone for a selection made on the canvas", () => {
+    const show = vi.fn();
+    sdk.details = { shown: false, show };
+    const { rerender } = renderHook(() => useView("page", () => {}));
+    canvas.selected = ["h1"];
+    rerender();
+    expect(show).not.toHaveBeenCalled();
   });
 
   it("draws the form's body with the Settings place's tabs, and Code last", () => {

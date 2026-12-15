@@ -1976,7 +1976,7 @@ export function SingleForm({
             document={document}
             singleSlug={schema.slug}
             hasStatus={hasStatus}
-            historicalFields={shownHistoricalFields}
+            historicalFields={withoutViewField(shownHistoricalFields, omitted)}
             historicalValues={historicalValues}
             isSubmitting={isSubmitting}
             mainFields={columnFields}

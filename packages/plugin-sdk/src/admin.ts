@@ -600,7 +600,10 @@ export { useRevealField, type FieldReveal } from "@nextlyhq/admin/kit/document";
  * `null` where the editor gives the view no form body: `shown` is whether the
  * address (`?view=details`) shows the form's body in place of the view's own
  * surface, and `show(true | false, { tab })` moves between the two as a new
- * history entry, never saving and never asking about unsaved work.
+ * history entry, never saving and never asking about unsaved work. Call it
+ * with `{ offer: true }` where the view offers the body to the author (where
+ * it draws the way to it): only then does a refused field's "Show me" open
+ * the body at the field.
  * `<DocumentDetailsBody tabs={…} />` draws that body (its tabs, plugins'
  * among them, and its fields) where the view places it; keep it drawn,
  * hidden, while the surface shows, so the form keeps its place. `tabs` are

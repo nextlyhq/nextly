@@ -122,6 +122,11 @@ function store(): void {
  */
 const heldAtExit: unknown[] = [];
 
+/** The page's Details as the admin offers it, where a case shows it. */
+const details: { current: { shown: boolean; show: () => void } | null } = {
+  current: null,
+};
+
 // The editor asks the session's grants for shared styles; this file is not
 // about them, so the author holds the right to change the site's design.
 vi.mock("@nextlyhq/plugin-sdk/client", () => ({
@@ -293,8 +298,8 @@ vi.mock("./site-style-read", () => ({
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
-  // No second view of the page: the editor draws no Details.
-  useDocumentDetails: () => null,
+  // The page's Details, where a case shows it; none otherwise.
+  useDocumentDetails: () => details.current,
   // The site's environment in the editor's bar: the admin's own, tested
   // beside it, and nothing here.
   EnvironmentBarMark: () => null,
@@ -507,6 +512,7 @@ beforeEach(() => {
   draftListeners.clear();
   passage = null;
   heldAtExit.length = 0;
+  details.current = null;
   undoEdit = undefined;
   beforeStore = undefined;
   storedAt = null;
@@ -860,5 +866,32 @@ describe("the question asked before a publish", () => {
     // The edited document as stored, then the field the full-screen editor
     // leaves undrawn: a component only it places is still asked about.
     expect(offered?.documents()).toEqual([EDITED, SIDEBAR]);
+  });
+});
+
+describe("the page's Details beside the editor", () => {
+  it("hands the edited page to the form as Details shows, without leaving", () => {
+    const { rerender } = render(<ViewHost />);
+    editDocument();
+    details.current = { shown: true, show: () => {} };
+    rerender(<ViewHost />);
+
+    expect(saved).toEqual(EDITED);
+    expect(heldAtExit).toEqual([]);
+  });
+
+  it("puts the stored page back in the form once the work handed over is undone", () => {
+    const { rerender } = render(<ViewHost />);
+    editDocument();
+    details.current = { shown: true, show: () => {} };
+    rerender(<ViewHost />);
+    expect(saved).toEqual(EDITED);
+    details.current = { shown: false, show: () => {} };
+    rerender(<ViewHost />);
+
+    // Undone on the canvas, back to the page as stored: the form no longer
+    // holds the edit, so leaving keeps nothing the author took back.
+    act(() => undoEdit?.());
+    expect(saved).toBeUndefined();
   });
 });
