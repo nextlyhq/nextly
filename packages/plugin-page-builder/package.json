@@ -116,9 +116,14 @@
         {
           "path": "fonts",
           "place": "standalone"
+        },
+        {
+          "path": "settings",
+          "place": "standalone"
         }
       ],
       "main": "overview",
+      "settings": "settings",
       "icon": "Layout",
       "tint": "violet"
     }

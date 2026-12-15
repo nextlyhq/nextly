@@ -236,6 +236,7 @@
     "plugin-setup-failed",
     "plugin-name-unreadable",
     "plugin-not-a-nextly-plugin",
+    "plugin-archived",
     "plugin-does-not-fit",
     "plugin-not-on-registry",
     "plugin-registry-unreachable",

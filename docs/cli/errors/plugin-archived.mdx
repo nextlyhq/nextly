@@ -1,0 +1,24 @@
+---
+title: PLUGIN_ARCHIVED
+description: "`nextly plugins add` was given a Labs plugin that has been archived, so it is no longer added to sites."
+---
+
+## Cause
+
+`nextly plugins add` was given a Labs plugin that has been archived, so it is no longer added to sites.
+
+Labs plugins are experimental, and one may be archived: nobody can look after it, or Nextly or an Official plugin now does its job. The catalogue that ships with each Nextly release marks an archived Labs plugin, and `nextly plugins search` still lists it, marked "Archived", with the reason. `nextly plugins add` refuses it whatever the version, by its short name or its full package name, before anything is installed. The message gives the reason it was archived. Your package.json, lockfile and `node_modules` were not changed.
+
+## Fix
+
+- Run `nextly plugins search` for a plugin that does what you need, and add that one instead.
+- A site that has the plugin already keeps running. Remove it before you upgrade Nextly past the versions it works with.
+
+## Example
+
+```text
+✗ @nextly-labs/charts is archived, so it can't be added.
+  Why:  Nextly's own charts now do what it did. Nothing was installed or changed.
+  Next: Run `nextly plugins search` for a plugin that does what you need. A site that has it already keeps running; remove it before you upgrade Nextly past the versions it works with.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-archived  (PLUGIN_ARCHIVED)
+```

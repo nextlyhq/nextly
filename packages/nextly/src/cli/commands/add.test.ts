@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { NextlyError } from "../../errors/nextly-error";
+import { getCoreVersion } from "../../plugins/core-version";
 import type { PluginSiteFacts } from "../../plugins/declaration/fits-site";
 import { createContext } from "../context";
 
@@ -294,9 +295,14 @@ describe("nextly plugins add", () => {
     await writeFile(join(dir, "index.js"), plugin.entry);
   }
 
-  /** The site the fit is checked against: the plugins the config registers, at 1.0.0. */
+  /**
+   * The site the fit is checked against: this release of Nextly, as a site
+   * that installed it runs, and the plugins the config registers, at 1.0.0.
+   * The release's own version rather than a fixed one, so an Official
+   * plugin's floor, which each release stamps to its own version, still fits.
+   */
   const site = async (): Promise<PluginSiteFacts> => ({
-    nextlyVersion: "0.0.2-alpha.88",
+    nextlyVersion: getCoreVersion(),
     database: "sqlite",
     plugins: Object.fromEntries(
       install.configured.map(name => [name, "1.0.0"])
