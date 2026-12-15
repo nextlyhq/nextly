@@ -15,12 +15,14 @@
  */
 import { z } from "zod";
 
+import { keptCopyOf } from "../commands/login-renew";
 import {
   callSite,
   type SiteAnswer,
   type SiteFetch,
 } from "../commands/login-site";
 import type { SignInStore, StoredSignIn } from "../keychain";
+import { withRenewalLock } from "../keychain/renewal-lock";
 
 /** A pass with less time left than this is replaced, so a run never meets its end midway. */
 const REPLACE_BEFORE_MS = 5 * 60_000;
@@ -134,20 +136,30 @@ export async function askForPass(
 }
 
 /**
- * Keeps `signIn`, changed to hold or drop the agent's pass, in `store`. A store that cannot keep
- * it leaves the run to use its pass this once: the next run asks for another.
+ * Keeps the agent's pass (or its absence) beside the sign-in `signIn` names, in `store`. Made
+ * holding the lock a renewal of that sign-in takes, to the copy kept now, matched by its
+ * credential: another command may have renewed it while the pass was asked for, and writing the
+ * copy this run started with back over it would hand the next renewal a refresh token already
+ * spent, which ends the whole sign-in. A sign-in no longer kept (a later login replaced it) is
+ * left alone. A store that cannot keep it, or a lock held too long, leaves the run to use its pass
+ * this once: the next run asks for another.
  *
  * @experimental
  */
 export async function keepAgentPass(
-  store: Pick<SignInStore, "write">,
+  store: Pick<SignInStore, "readEach" | "write">,
+  settingsFolder: string,
   signIn: StoredSignIn,
   agent: string,
   pass: KeptPass | undefined,
   now: number
 ): Promise<void> {
   try {
-    await store.write(withAgentPass(signIn, agent, pass, now));
+    await withRenewalLock(settingsFolder, signIn.issuer, async () => {
+      const kept = await keptCopyOf(store, signIn);
+      if (kept === undefined) return;
+      await store.write(withAgentPass(kept, agent, pass, now));
+    });
   } catch {
     // Keeping it is for the next run's sake; this run goes on with the pass it has.
   }

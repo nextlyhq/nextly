@@ -5,10 +5,14 @@
  * checked (a damaged file handing a run a token that is not one), a pass used to its last second
  * (a run meeting its end midway), and keeping one agent's pass dropping another agent's.
  */
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, describe, expect, it } from "vitest";
 
 import type { StoredSignIn } from "../../keychain";
-import { keptPassFor, withAgentPass } from "../agent-pass";
+import { keepAgentPass, keptPassFor, withAgentPass } from "../agent-pass";
 
 const NOW = Date.parse("2026-12-15T10:00:00.000Z");
 const hours = (n: number) => new Date(NOW + n * 3_600_000).toISOString();
@@ -87,5 +91,75 @@ describe("keeping a pass", () => {
     const kept = withAgentPass(signIn, "claude", undefined, NOW);
     expect(kept).not.toHaveProperty("agentPasses");
     expect(kept.credentialId).toBe("ncc_person");
+  });
+});
+
+describe("keeping a pass while the sign-in is renewed elsewhere", () => {
+  const folders: string[] = [];
+  afterEach(() => {
+    for (const folder of folders.splice(0)) {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
+  /** A store holding `kept`, recording each write. */
+  function storeHolding(kept: StoredSignIn[]) {
+    const written: StoredSignIn[] = [];
+    return {
+      written,
+      store: {
+        readEach: (issuer: string) =>
+          Promise.resolve(kept.filter(each => each.issuer === issuer)),
+        write: (signIn: StoredSignIn) => {
+          written.push(signIn);
+          return Promise.resolve();
+        },
+      },
+    };
+  }
+
+  it("adds the pass to the sign-in as kept now, never writing back the copy the run started with", async () => {
+    const settings = mkdtempSync(join(tmpdir(), "nextly-agent-pass-"));
+    folders.push(settings);
+    // Another command renewed the sign-in while the pass was asked for.
+    const renewed = {
+      ...SIGN_IN,
+      accessToken: "renewed-token",
+      refreshToken: "renewed-refresh",
+    };
+    const { store, written } = storeHolding([renewed]);
+    await keepAgentPass(
+      store,
+      settings,
+      SIGN_IN,
+      "claude",
+      pass("claude-pass", hours(4)),
+      NOW
+    );
+    expect(written).toHaveLength(1);
+    expect(written[0]).toMatchObject({
+      refreshToken: "renewed-refresh",
+      accessToken: "renewed-token",
+    });
+    expect(keptPassFor(written[0], "claude", NOW)?.accessToken).toBe(
+      "claude-pass"
+    );
+  });
+
+  it("writes nothing where the sign-in is no longer kept", async () => {
+    const settings = mkdtempSync(join(tmpdir(), "nextly-agent-pass-"));
+    folders.push(settings);
+    const { store, written } = storeHolding([
+      { ...SIGN_IN, credentialId: "ncc_a_later_login" },
+    ]);
+    await keepAgentPass(
+      store,
+      settings,
+      SIGN_IN,
+      "claude",
+      pass("claude-pass", hours(4)),
+      NOW
+    );
+    expect(written).toEqual([]);
   });
 });

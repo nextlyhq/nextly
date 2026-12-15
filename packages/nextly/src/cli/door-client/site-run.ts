@@ -230,7 +230,14 @@ async function credentialFor(
       throw siteCallFailed(saved.url, null, { code: null, message: null });
     }
     if (answer.kind === "refused") throw doorRefusal(saved, answer.answer);
-    await keepAgentPass(store, from, runner.agent, answer.pass, deps.now());
+    await keepAgentPass(
+      store,
+      deps.settingsFolder,
+      from,
+      runner.agent,
+      answer.pass,
+      deps.now()
+    );
     return answer.pass.accessToken;
   };
   const kept = keptPassFor(signIn, runner.agent, deps.now());
