@@ -89,27 +89,26 @@ function isOwn(name: string, own: string, dialect: SupportedDialect): boolean {
     : name.toLowerCase() === own.toLowerCase();
 }
 
-/** The statements that drop `index` on `table` only where it stands. */
+/** The drop of an older unique index, as a table change names one. */
+function dropOf({ table, column, index }: LeftoverUniqueIndex): DropIndexOp {
+  return {
+    type: "drop_index",
+    tableName: table,
+    index: { name: index, columns: [column], unique: true },
+  };
+}
+
+/** The statements that drop `leftover` only where it stands. */
 function guardedDrop(
   dialect: SupportedDialect,
-  table: string,
-  column: string,
-  index: string
+  leftover: LeftoverUniqueIndex
 ): string[] {
-  if (dialect === "mysql") return guardedIndexDrop(table, index);
+  if (dialect === "mysql") {
+    return guardedIndexDrop(leftover.table, leftover.index);
+  }
   // PostgreSQL's and SQLite's drops of a unique index already say IF EXISTS; PostgreSQL's drops it
   // as a constraint, which `UNIQUE (code)` makes, and as an index, which `CREATE UNIQUE INDEX` does.
-  return generateStatements(
-    [
-      {
-        type: "drop_index",
-        tableName: table,
-        index: { name: index, columns: [column], unique: true },
-      },
-    ],
-    dialect,
-    []
-  );
+  return generateStatements([dropOf(leftover)], dialect, []);
 }
 
 /**
@@ -190,9 +189,7 @@ export async function leftoverUniqueDrops(args: {
       continue;
     }
     for (const index of otherUniqueIndexes(op, live, args.dialect, args.warn)) {
-      statements.push(
-        ...guardedDrop(args.dialect, index.table, index.column, index.index)
-      );
+      statements.push(...guardedDrop(args.dialect, index));
       dropped.push(index);
     }
   }
@@ -210,9 +207,9 @@ export function leftoverUniqueNotice(dropped: LeftoverUniqueIndex): string {
 }
 
 /**
- * The file's statements for `leftoverUniqueDrops`, with each index they drop named to the run and
- * an unreadable table said, both through `onWarning` where the run listens. Kept here so the
- * generator gains one call, not the branches of saying what it drops.
+ * The file's statements for `leftoverUniqueDrops` and the drops they make, with each index they
+ * drop named to the run and an unreadable table said, both through `onWarning` where the run
+ * listens. Kept here so the generator gains one call, not the branches of saying what it drops.
  */
 export async function leftoverUniqueStatements(args: {
   operations: readonly Operation[];
@@ -220,12 +217,12 @@ export async function leftoverUniqueStatements(args: {
   dialect: SupportedDialect;
   read: LiveUniqueIndexes | undefined;
   onWarning: ((message: string) => void) | undefined;
-}): Promise<string[]> {
+}): Promise<{ statements: string[]; drops: DropIndexOp[] }> {
   const say = args.onWarning ?? (() => {});
   const { statements, dropped } = await leftoverUniqueDrops({
     ...args,
     warn: say,
   });
   for (const index of dropped) say(leftoverUniqueNotice(index));
-  return statements;
+  return { statements, drops: dropped.map(dropOf) };
 }
