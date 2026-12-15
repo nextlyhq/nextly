@@ -202,7 +202,8 @@ export function WordStyleChoices({
       role="menu"
       aria-label={WORD_STYLE_WORDS.wordStyle}
       tabIndex={-1}
-      className={`${classPrefix}__choices`}
+      // The surface's own choice list, each choice's note set on its line.
+      className={`${classPrefix}__choices nx-word-style-choices`}
       onKeyDown={event => {
         if (event.key === "Escape") {
           event.preventDefault();

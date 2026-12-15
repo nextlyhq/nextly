@@ -143,6 +143,27 @@
   opacity: 0.8;
 }
 
+/*
+ * The word styles, each its name and, on the same line at its end, what it
+ * does: "Accent … a bit bigger, Brand color". Wider than Turn into's list,
+ * so a note fits beside its name.
+ */
+.nx-word-style-choices {
+  min-width: 16rem;
+  max-width: 22rem;
+}
+
+.nx-word-style-choices > [role="menuitemradio"] {
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.nx-word-style-choices > [role="menuitemradio"] > :last-child {
+  text-align: end;
+}
+
 /* The selected words' own word style, said checked as a pressed button is. */
 .nx-format-bar__choice[aria-checked="true"] {
   background: color-mix(in srgb, var(--nx-builder-ink-text) 22%, transparent);

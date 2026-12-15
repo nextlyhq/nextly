@@ -344,10 +344,11 @@ test.describe("one toolbar while typing", () => {
     await selectFirstWords(page, "Your editors".length);
     const bar = await expectOneToolbarClearOf(page, text);
     const names = await buttonNames(bar);
-    expect(names.slice(0, 5)).toEqual([
+    expect(names.slice(0, 6)).toEqual([
       "Bold",
       "Italic",
       "Link",
+      "Word style",
       "Clear formatting",
       "Turn into",
     ]);
@@ -403,10 +404,11 @@ test.describe("one toolbar while typing", () => {
     await selectFirstWords(page, "Your editors".length);
     const bar = await expectOneToolbarClearOf(page, text);
     const names = await buttonNames(bar);
-    expect(names.slice(0, 9)).toEqual([
+    expect(names.slice(0, 10)).toEqual([
       "Bold",
       "Italic",
       "Link",
+      "Word style",
       "Clear formatting",
       "Heading 2",
       "Heading 3",

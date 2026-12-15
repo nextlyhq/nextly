@@ -35,6 +35,7 @@ const RICH_TEXT_BUTTONS = [
   "Bold",
   "Italic",
   "Link",
+  "Word style",
   "Clear formatting",
   "Heading 2",
   "Heading 3",
@@ -258,8 +259,8 @@ test.describe("a Rich text edited on the canvas", () => {
     await page.keyboard.press("Alt+F10");
     const bar = page.getByRole("toolbar", { name: "Text formatting" });
     await expect(bar.getByRole("button", { name: "Bold" })).toBeFocused();
-    // Past Italic, Link and Clear formatting.
-    for (let i = 0; i < 4; i++) await page.keyboard.press("ArrowRight");
+    // Past Italic, Link, Word style and Clear formatting.
+    for (let i = 0; i < 5; i++) await page.keyboard.press("ArrowRight");
     const h2 = bar.getByRole("button", { name: "Heading 2" });
     await expect(h2).toBeFocused();
     // A visible focus ring on the bar's ink.
