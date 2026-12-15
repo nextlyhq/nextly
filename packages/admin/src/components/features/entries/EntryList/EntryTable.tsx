@@ -347,8 +347,9 @@ function drawsText(column: NextlyColumn<Record<string, unknown>>): boolean {
 /**
  * `columns` with the title's and the address's cells capped, each by its
  * own width: a long title or slug no longer widens its column past the cap,
- * so a list with its default columns fits a narrow window, and the whole
- * text is in the cell's tooltip.
+ * and where the window is narrower still, the column gives way (`shrink`)
+ * and its text is cut sooner. So a list with its default columns fits a
+ * narrow window, and the whole text is in the cell's tooltip.
  */
 function withCappedText(
   columns: readonly NextlyColumn<Record<string, unknown>>[],
@@ -356,17 +357,19 @@ function withCappedText(
 ): readonly NextlyColumn<Record<string, unknown>>[] {
   return columns.map(column => {
     const cell = column.cell;
-    const cap =
+    const shrink =
       column.name === titleField
-        ? CAPPED_TITLE_CELL
+        ? "title"
         : column.name === "slug"
-          ? CAPPED_ADDRESS_CELL
+          ? "address"
           : undefined;
-    if (cap === undefined || cell === undefined || !drawsText(column)) {
+    if (shrink === undefined || cell === undefined || !drawsText(column)) {
       return column;
     }
+    const cap = shrink === "title" ? CAPPED_TITLE_CELL : CAPPED_ADDRESS_CELL;
     return {
       ...column,
+      shrink,
       cell: context => <CappedText className={cap}>{cell(context)}</CappedText>,
     };
   });

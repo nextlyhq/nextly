@@ -12,9 +12,13 @@ import { render, screen, within } from "@admin/__tests__/utils";
 import {
   CAPPED_ADDRESS_CELL,
   CAPPED_TITLE_CELL,
+  LIST_TABLE,
+  SHRINKING_COLUMN,
 } from "@admin/components/ui/table/data-table/row-actions";
+import { formatDateWithAdminTimezone } from "@admin/hooks/useAdminDateFormatter";
 
 import { EntryTable } from "../EntryTable";
+import { DateTimeText } from "../EntryTableCell";
 import type { CollectionForColumns } from "../EntryTableColumns";
 
 vi.mock("@admin/hooks/useCan", () => ({ useCan: () => true }));
@@ -177,5 +181,88 @@ describe("a title column that is not text", () => {
       .querySelectorAll("[data-capped-text]");
     expect(capped).toHaveLength(1);
     expect(cappedBox(rows, "on")?.className).toBe(CAPPED_ADDRESS_CELL);
+  });
+});
+
+describe("a list in a narrow window", () => {
+  /** The head and the cells of the column headed `name`. */
+  function column(rows: Rows, name: string) {
+    const head = rows.getByRole("columnheader", { name });
+    const index = [...(head.parentElement?.children ?? [])].indexOf(head);
+    const cells = rows
+      .getAllByRole("row")
+      .slice(1)
+      .map((row: HTMLElement) => row.children[index] as HTMLElement);
+    return { head, cells };
+  }
+
+  it("lets the title and address columns give way, and only those", () => {
+    const rows = table([{ id: "p1", title: LONG_TITLE, slug: LONG_SLUG }]);
+    for (const [name, share] of [
+      ["Title", SHRINKING_COLUMN.title],
+      ["Address", SHRINKING_COLUMN.address],
+    ] as const) {
+      const { head, cells } = column(rows, name);
+      expect(head.className).toContain(share);
+      expect(cells[0]?.className).toContain(share);
+    }
+    const summary = column(rows, "Summary");
+    for (const share of Object.values(SHRINKING_COLUMN)) {
+      expect(summary.head.className).not.toContain(share);
+      expect(summary.cells[0]?.className).not.toContain(share);
+    }
+  });
+
+  it("is never held at its content's width, and keeps every head on one line", () => {
+    table([{ id: "p1", title: LONG_TITLE, slug: LONG_SLUG }]);
+    const grid = screen.getByRole("table", { name: "Entries table" });
+    // A table held at its content's width can't let a column give way.
+    expect(LIST_TABLE.split(" ")).not.toContain("min-w-max");
+    expect(grid.className).toContain(LIST_TABLE);
+    expect(LIST_TABLE).toContain("[&_th]:whitespace-nowrap");
+  });
+
+  it("breaks a created date between its date and its time, and nowhere else", () => {
+    const created = "2026-12-15T05:42:00.000Z";
+    const rows = table(
+      [{ id: "p1", title: "Home", slug: "home", createdAt: created }],
+      {
+        ...pages,
+        admin: { defaultColumns: ["title", "createdAt"] } as never,
+      }
+    );
+    const whole = formatDateWithAdminTimezone(
+      created,
+      {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        timeZoneName: "short",
+      },
+      "-"
+    );
+    const date = formatDateWithAdminTimezone(
+      created,
+      { year: "numeric", month: "short", day: "numeric" },
+      "-"
+    );
+    const cell = column(rows, "Created").cells[0];
+    // The same words as before, as two parts each kept whole.
+    expect(cell?.textContent).toBe(whole);
+    const parts = [...(cell?.querySelectorAll(".whitespace-nowrap") ?? [])];
+    expect(parts.map(part => part.textContent)).toEqual([
+      date,
+      whole.slice(date.length + 1),
+    ]);
+  });
+});
+
+describe("DateTimeText", () => {
+  it("keeps a moment whose text does not start with its date whole, on one line", () => {
+    render(<DateTimeText text="15/12 05:42" date="Dec 15, 2026" />);
+    const whole = screen.getByText("15/12 05:42");
+    expect(whole.className).toContain("whitespace-nowrap");
   });
 });

@@ -49,6 +49,37 @@ async function pagesListAt(
   return table;
 }
 
+/** The right edge of a drawn element, failing when it is not drawn. */
+async function rightEdgeOf(element: Locator): Promise<number> {
+  const box = await element.boundingBox();
+  expect(box, "the element is drawn").not.toBeNull();
+  return box === null ? 0 : box.x + box.width;
+}
+
+/** The list's last column heading is drawn whole, inside the list. */
+async function expectLastColumnWhole(table: Locator): Promise<void> {
+  const last = table.getByRole("columnheader").last();
+  await expect(last).toBeVisible();
+  expect(await rightEdgeOf(last)).toBeLessThanOrEqual(
+    (await rightEdgeOf(table)) + 0.5
+  );
+  expect(
+    await last.evaluate(cell => cell.scrollWidth <= cell.clientWidth)
+  ).toBe(true);
+}
+
+/** `text` is cut by its cap, and whole in that cell's tooltip. */
+async function expectCutWithTooltip(
+  table: Locator,
+  text: string
+): Promise<void> {
+  const box = table.locator(`[data-capped-text][title="${text}"]`);
+  await expect(box).toHaveCount(1);
+  expect(await box.evaluate(cell => cell.scrollWidth > cell.clientWidth)).toBe(
+    true
+  );
+}
+
 for (const width of [1280, 1568]) {
   test(`Pages fits ${String(width)} px with a long title and slug, its last column whole`, async ({
     page,
@@ -69,28 +100,9 @@ for (const width of [1280, 1568]) {
     const { scroll, client } = await overflowOf(table);
     expect(scroll).toBeLessThanOrEqual(client);
 
-    // The last column's heading is drawn whole, inside the list.
-    const headings = table.getByRole("columnheader");
-    const last = headings.last();
-    await expect(last).toBeVisible();
-    const lastBox = await last.boundingBox();
-    const tableBox = await table.boundingBox();
-    expect(lastBox).not.toBeNull();
-    expect(tableBox).not.toBeNull();
-    expect((lastBox?.x ?? 0) + (lastBox?.width ?? 0)).toBeLessThanOrEqual(
-      (tableBox?.x ?? 0) + (tableBox?.width ?? 0) + 0.5
-    );
-    expect(
-      await last.evaluate(cell => cell.scrollWidth <= cell.clientWidth)
-    ).toBe(true);
-
+    await expectLastColumnWhole(table);
     // The title and slug are cut by their caps, each whole in its tooltip.
-    for (const text of [title, slug]) {
-      const box = table.locator(`[data-capped-text][title="${text}"]`);
-      await expect(box).toHaveCount(1);
-      expect(
-        await box.evaluate(cell => cell.scrollWidth > cell.clientWidth)
-      ).toBe(true);
-    }
+    await expectCutWithTooltip(table, title);
+    await expectCutWithTooltip(table, slug);
   });
 }

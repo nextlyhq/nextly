@@ -13,8 +13,9 @@ import type { FieldConfig } from "nextly/config";
 import type { ReactNode } from "react";
 
 import { Check, File, Image, X } from "@admin/components/icons";
-import { formatDateTime } from "@admin/lib/dates/format";
+import { formatDateOnly, formatDateTime } from "@admin/lib/dates/format";
 import { adminMediaSrc } from "@admin/lib/media-utils";
+import { cn } from "@admin/lib/utils";
 
 // ============================================================================
 // Types
@@ -175,6 +176,34 @@ function TextCell({ value }: { value: string }) {
 /**
  * Renders a formatted date.
  */
+/**
+ * A moment as a list draws it: `text`, the date and time as the admin
+ * formats them, kept whole on one line where the column has room, and
+ * broken between `date`, its date part, and the time where it hasn't. Each
+ * part is kept whole, and the words are the same either way. A `text` that
+ * does not start with `date` (a format that puts the time first) is kept
+ * whole on one line, as before.
+ */
+export function DateTimeText({
+  text,
+  date,
+  className,
+}: {
+  text: string;
+  date: string;
+  className?: string;
+}) {
+  if (!text.startsWith(`${date} `)) {
+    return <span className={cn(className, "whitespace-nowrap")}>{text}</span>;
+  }
+  return (
+    <span className={className}>
+      <span className="whitespace-nowrap">{date}</span>{" "}
+      <span className="whitespace-nowrap">{text.slice(date.length + 1)}</span>
+    </span>
+  );
+}
+
 function DateCell({ value }: { value: string }) {
   try {
     const date = new Date(value);
@@ -183,7 +212,11 @@ function DateCell({ value }: { value: string }) {
     }
 
     return (
-      <span className="text-sm whitespace-nowrap">{formatDateTime(value)}</span>
+      <DateTimeText
+        className="text-sm"
+        text={formatDateTime(value)}
+        date={formatDateOnly(value)}
+      />
     );
   } catch {
     return <span className="text-muted-foreground">{String(value)}</span>;
