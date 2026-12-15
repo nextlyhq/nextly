@@ -249,16 +249,18 @@ const DRAFT_REQUIRED_NULLABLE =
   "In a collection with Draft/Published, a draft may be saved with a required field empty (#5919), so that field's column becomes nullable; publishing still refuses the entry until it is filled. Stored rows are not touched, and dropping NOT NULL keeps every value.";
 
 /**
- * Why a slug column on MySQL moves to `utf8mb4_bin` (#5914): an address
- * compares byte for byte, as PostgreSQL and SQLite compare text, so two
- * addresses that differ only by case or accent marks are two addresses.
+ * Why a slug column on MySQL moves to `utf8mb4_0900_bin` (#5914): an address
+ * compares exactly, as PostgreSQL and SQLite compare text, so two addresses
+ * that differ only by case, accent marks or a trailing space are two
+ * addresses. The collation is the server's exact NO PAD one; the gate's
+ * MySQL 8 answers `utf8mb4_0900_bin`.
  */
 const SLUG_EXACT_COLLATION =
-  "A slug column on MySQL moves from the table's default collation to utf8mb4_bin, in the same character set, so addresses compare exactly. A collation says only how values compare: no stored value is converted or changed, and a binary collation makes no two stored addresses equal that were not before.";
+  "A slug column on MySQL moves from the table's default collation to utf8mb4_0900_bin, in the same character set, so addresses compare exactly. A collation says only how values compare: no stored value is converted or changed, and a binary NO PAD collation makes no two stored addresses equal that were not before, trailing spaces included.";
 
-/** Why a slug column of a collection with Draft/Published moves to `utf8mb4_bin` and becomes nullable. */
+/** Why a slug column of a collection with Draft/Published moves to `utf8mb4_0900_bin` and becomes nullable. */
 const SLUG_EXACT_COLLATION_AND_DRAFT_REQUIRED_NULLABLE =
-  "The slug of a collection with Draft/Published moves to utf8mb4_bin so addresses compare exactly (#5914), and becomes nullable so a draft may be saved without one (#5919). Neither converts or changes a stored value: the character set stays utf8mb4, and dropping NOT NULL keeps every value.";
+  "The slug of a collection with Draft/Published moves to utf8mb4_0900_bin so addresses compare exactly (#5914), and becomes nullable so a draft may be saved without one (#5919). Neither converts or changes a stored value: the character set stays utf8mb4, and dropping NOT NULL keeps every value.";
 
 export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
   {
@@ -1810,7 +1812,7 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
   },
   {
     operation:
-      "change column dc_authors.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) null collate utf8mb4_bin",
+      "change column dc_authors.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) null collate utf8mb4_0900_bin",
     dialects: ["mysql"],
     reason: SLUG_EXACT_COLLATION_AND_DRAFT_REQUIRED_NULLABLE,
   },
@@ -1822,73 +1824,73 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
   },
   {
     operation:
-      "change column dc_components.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) null collate utf8mb4_bin",
+      "change column dc_components.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) null collate utf8mb4_0900_bin",
     dialects: ["mysql"],
     reason: SLUG_EXACT_COLLATION_AND_DRAFT_REQUIRED_NULLABLE,
   },
   {
     operation:
-      "change column dc_form_submission_resends.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_bin",
+      "change column dc_form_submission_resends.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
     dialects: ["mysql"],
     reason: SLUG_EXACT_COLLATION,
   },
   {
     operation:
-      "change column dc_form_submission_sends.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_bin",
+      "change column dc_form_submission_sends.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
     dialects: ["mysql"],
     reason: SLUG_EXACT_COLLATION,
   },
   {
     operation:
-      "change column dc_form_submissions.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_bin",
+      "change column dc_form_submissions.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
     dialects: ["mysql"],
     reason: SLUG_EXACT_COLLATION,
   },
   {
     operation:
-      "change column dc_form_uploads.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_bin",
+      "change column dc_form_uploads.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
     dialects: ["mysql"],
     reason: SLUG_EXACT_COLLATION,
   },
   {
     operation:
-      "change column dc_forms.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_bin",
+      "change column dc_forms.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
     dialects: ["mysql"],
     reason: SLUG_EXACT_COLLATION,
   },
   {
     operation:
-      "change column dc_layouts.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) null collate utf8mb4_bin",
+      "change column dc_layouts.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) null collate utf8mb4_0900_bin",
     dialects: ["mysql"],
     reason: SLUG_EXACT_COLLATION_AND_DRAFT_REQUIRED_NULLABLE,
   },
   {
     operation:
-      "change column dc_nx_pb_address_claims.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_bin",
+      "change column dc_nx_pb_address_claims.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
     dialects: ["mysql"],
     reason: SLUG_EXACT_COLLATION,
   },
   {
     operation:
-      "change column dc_nx_pb_class_usage.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_bin",
+      "change column dc_nx_pb_class_usage.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
     dialects: ["mysql"],
     reason: SLUG_EXACT_COLLATION,
   },
   {
     operation:
-      "change column dc_nx_pb_component_retired.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_bin",
+      "change column dc_nx_pb_component_retired.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
     dialects: ["mysql"],
     reason: SLUG_EXACT_COLLATION,
   },
   {
     operation:
-      "change column dc_nx_pb_component_usage.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_bin",
+      "change column dc_nx_pb_component_usage.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
     dialects: ["mysql"],
     reason: SLUG_EXACT_COLLATION,
   },
   {
     operation:
-      "change column dc_nx_pb_usage_backfill.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_bin",
+      "change column dc_nx_pb_usage_backfill.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
     dialects: ["mysql"],
     reason: SLUG_EXACT_COLLATION,
   },
@@ -1900,55 +1902,55 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
   },
   {
     operation:
-      "change column dc_patterns.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) null collate utf8mb4_bin",
+      "change column dc_patterns.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) null collate utf8mb4_0900_bin",
     dialects: ["mysql"],
     reason: SLUG_EXACT_COLLATION_AND_DRAFT_REQUIRED_NULLABLE,
   },
   {
     operation:
-      "change column dc_templates.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) null collate utf8mb4_bin",
+      "change column dc_templates.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) null collate utf8mb4_0900_bin",
     dialects: ["mysql"],
     reason: SLUG_EXACT_COLLATION_AND_DRAFT_REQUIRED_NULLABLE,
   },
   {
     operation:
-      "change column single_announcement.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_bin",
+      "change column single_announcement.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
     dialects: ["mysql"],
     reason: SLUG_EXACT_COLLATION,
   },
   {
     operation:
-      "change column single_homepage.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_bin",
+      "change column single_homepage.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
     dialects: ["mysql"],
     reason: SLUG_EXACT_COLLATION,
   },
   {
     operation:
-      "change column single_landing_page.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_bin",
+      "change column single_landing_page.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
     dialects: ["mysql"],
     reason: SLUG_EXACT_COLLATION,
   },
   {
     operation:
-      "change column single_page_builder_settings.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_bin",
+      "change column single_page_builder_settings.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
     dialects: ["mysql"],
     reason: SLUG_EXACT_COLLATION,
   },
   {
     operation:
-      "change column single_page_builder_site_code.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_bin",
+      "change column single_page_builder_site_code.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
     dialects: ["mysql"],
     reason: SLUG_EXACT_COLLATION,
   },
   {
     operation:
-      "change column single_site_settings.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_bin",
+      "change column single_site_settings.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
     dialects: ["mysql"],
     reason: SLUG_EXACT_COLLATION,
   },
   {
     operation:
-      "change column single_site_style.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_bin",
+      "change column single_site_style.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
     dialects: ["mysql"],
     reason: SLUG_EXACT_COLLATION,
   },
