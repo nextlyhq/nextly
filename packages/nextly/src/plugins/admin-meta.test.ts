@@ -390,6 +390,8 @@ describe("buildPluginAdminMeta", () => {
                   component: "@acme/p/admin#Settings",
                   requiredPermission: either,
                 },
+                // Registered, as the child's link to it is left out otherwise.
+                { path: "fonts", component: "@acme/p/admin#Fonts" },
               ],
             },
           },

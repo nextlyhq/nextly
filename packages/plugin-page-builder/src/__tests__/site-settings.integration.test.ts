@@ -514,10 +514,11 @@ describe.each(getConfiguredTestDialects())(
       const catalogue = [
         ["GET", plugin("site", "fonts", "catalogue")],
       ] as const;
-      // Edits and publishes pages and components. So the refusals below aren't
-      // of someone with no role, nor of the second permission some of these ask
-      // for: the homepage's and the header and footer's publishing, and the
-      // design system switch beside the design's own permission.
+      // Edits and publishes pages and components, and reads the site's style.
+      // So the refusals below aren't of someone with no role, nor of the second
+      // permission some of these ask for: the homepage's and the header and
+      // footer's publishing, and the design system switch beside the design's
+      // own permission.
       const CONTENT = [
         "read-pages",
         "update-pages",
@@ -525,16 +526,12 @@ describe.each(getConfiguredTestDialects())(
         "read-components",
         "update-components",
         "publish-components",
+        "read-site-style",
         ...PAGE_EDITOR_PERMISSIONS,
       ];
       const editor = await holding(t, ...CONTENT);
       const manager = await holding(t, ...CONTENT, "manage-page-builder-site");
-      const designer = await holding(
-        t,
-        ...CONTENT,
-        "read-site-style",
-        "update-site-style"
-      );
+      const designer = await holding(t, ...CONTENT, "update-site-style");
       type Routes = typeof forTheSite | typeof forTheDesign | typeof catalogue;
       // A change the Single takes, as its own write asks for a version first.
       const bodyOf = (method: string): unknown => {
@@ -574,6 +571,24 @@ describe.each(getConfiguredTestDialects())(
       for (const cookie of [editor, manager]) {
         expect(await answers(catalogue, cookie)).toEqual(refusedAll(catalogue));
       }
+      // Someone who may not even read the site's style is refused its write as
+      // one to a document that isn't there.
+      const unreading = await holding(
+        t,
+        "read-pages",
+        "update-pages",
+        ...PAGE_EDITOR_PERMISSIONS
+      );
+      const unread = await call(
+        "PATCH",
+        ["singles", SITE_STYLE_SLUG],
+        unreading,
+        bodyOf("PATCH")
+      );
+      expect(unread.status).toBe(404);
+      // None of it stored anything.
+      expect(await storedTokens(t)).toBeNull();
+      expect(await storedBreakpoints(t)).toBeNull();
 
       // CONTROL: the same calls by someone holding the route's permission are
       // let through to the route, which answers them or finds their body
@@ -586,6 +601,8 @@ describe.each(getConfiguredTestDialects())(
           expect([200, 400], `${route} answered ${status}`).toContain(status);
         }
       }
+      // The write refused above, made by someone who may: it stores.
+      expect(await storedTokens(t)).toMatchObject({ tokens: [] });
     });
 
     it("tells the Site tab what each role may change", async () => {
