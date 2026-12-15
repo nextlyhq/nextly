@@ -7,30 +7,69 @@
  *
  * @module admin/bindings-report/BindingsToFixPage.test
  */
-import { cleanup, render, screen } from "@testing-library/react";
-import type { ReactNode } from "react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import {
+  Children,
+  cloneElement,
+  isValidElement,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 /** What the report answers: its rows and its meta. */
 let answer: { items: unknown[]; meta: Record<string, unknown> } | undefined;
 
+/** Each write the page sent, by its body; answered by `answerWrite`. */
+const writes: Array<Record<string, unknown>> = [];
+let answerWrite: (body: Record<string, unknown>) => unknown = body =>
+  body.dryRun === true
+    ? { message: "", item: { refusals: [], fingerprint: "fp-1" } }
+    : { message: "", item: { refusals: [], fingerprint: "fp-2" } };
+const refetch = vi.fn();
+
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   navigateTo: vi.fn(),
+  // `asChild` hands its props to the one child, as the real Button does.
   Button: ({
     children,
-    asChild: _asChild,
+    asChild,
     ...props
   }: {
     children?: ReactNode;
     asChild?: boolean;
-  }) => <span {...props}>{children}</span>,
+  }) =>
+    asChild === true && isValidElement(Children.only(children)) ? (
+      cloneElement(children as ReactElement<Record<string, unknown>>, props)
+    ) : (
+      <button type="button" {...props}>
+        {children}
+      </button>
+    ),
   usePluginRoute: () => ({
     data: answer,
     pending: answer === undefined,
     error: null,
-    refetch: vi.fn(),
+    refetch,
     fetching: false,
   }),
+  writePluginRoute: async ({
+    path,
+    body,
+  }: {
+    path: string;
+    body: Record<string, unknown>;
+  }) => {
+    writes.push({ path, ...body });
+    return answerWrite(body);
+  },
 }));
 
 vi.mock("./words", () => ({
@@ -45,6 +84,12 @@ import { BindingsToFixPage } from "./BindingsToFixPage";
 afterEach(() => {
   cleanup();
   answer = undefined;
+  writes.length = 0;
+  refetch.mockClear();
+  answerWrite = body =>
+    body.dryRun === true
+      ? { message: "", item: { refusals: [], fingerprint: "fp-1" } }
+      : { message: "", item: { refusals: [], fingerprint: "fp-2" } };
 });
 
 const CHECKED = "2026-11-12T10:00:00Z";
@@ -127,5 +172,199 @@ describe("the Missing fields page", () => {
     expect(container.textContent).toContain("About us");
     expect(container.textContent).not.toMatch(/\bbindings?\b/i);
     expect(container.textContent).not.toMatch(/connected fields? to fix/i);
+  });
+});
+
+/** A row of the page, as the report answers it, with its document. */
+function rowItem(
+  item: Record<string, unknown>,
+  row: Record<string, unknown> = {}
+): Record<string, unknown> {
+  return {
+    documentKey: `${String(item.kind)}:${String(item.slug)}:${String(item.documentId ?? "")}`,
+    place: "pages",
+    title: "About us",
+    collectionLabel: "Pages",
+    checkedAt: CHECKED,
+    ...item,
+    rows: [
+      {
+        nodeId: "n1",
+        blocksField: "body",
+        prop: "text",
+        blockLabel: "Heading",
+        propLabel: "Text",
+        binding: { source: "entry", path: "title" },
+        codes: ["binding-field-missing"],
+        ...row,
+      },
+    ],
+  };
+}
+
+/** The report answering just these documents. */
+function reportOf(...items: Record<string, unknown>[]): void {
+  answer = {
+    items,
+    meta: {
+      bindings: items.length,
+      byPlace: { pages: items.length },
+      checkedAt: CHECKED,
+      checking: false,
+      total: items.length,
+      totalPages: 1,
+    },
+  };
+}
+
+/** The table row of the document titled `title`. */
+const tableRow = (title: string): HTMLElement =>
+  screen.getByText(title).closest("tr") as HTMLElement;
+
+describe("each row of the Missing fields page", () => {
+  it("offers Pick another field and Disconnect as well as opening it", () => {
+    reportOf(rowItem({ kind: "collection", slug: "pages", documentId: "p1" }));
+    render(<BindingsToFixPage />);
+    const row = within(tableRow("About us"));
+    const open = row.getByRole("link", { name: /in the editor$/ });
+    const pick = row.getByRole("link", { name: /^Pick another field/ });
+    expect(row.getByRole("button", { name: /^Disconnect/ })).toBeTruthy();
+    // Pick opens the editor where Open does, asking for the setting's
+    // field picker by the prop's name.
+    const opened = new URL(open.getAttribute("href") ?? "", "http://x");
+    const picked = new URL(pick.getAttribute("href") ?? "", "http://x");
+    expect(picked.pathname).toBe(opened.pathname);
+    expect(picked.searchParams.get("block")).toBe("n1");
+    expect(picked.searchParams.get("field")).toBe("body");
+    expect(picked.searchParams.get("pick")).toBe("text");
+    expect(opened.searchParams.get("pick")).toBeNull();
+  });
+
+  it("disconnects by a dry run, then the write the dry run answered for, and the row goes", async () => {
+    reportOf(rowItem({ kind: "collection", slug: "pages", documentId: "p1" }));
+    render(<BindingsToFixPage />);
+    fireEvent.click(
+      within(tableRow("About us")).getByRole("button", { name: /^Disconnect/ })
+    );
+    await waitFor(() => expect(writes).toHaveLength(2));
+    const request = {
+      path: "/pages/actions",
+      page: { collection: "pages", id: "p1", field: "body" },
+      action: { kind: "unbind-prop", nodeId: "n1", prop: "text" },
+    };
+    expect(writes[0]).toEqual({ ...request, dryRun: true });
+    expect(writes[1]).toEqual({ ...request, expect: "fp-1" });
+    await waitFor(() => expect(screen.queryByText("About us")).toBeNull());
+    expect(screen.getByText("Disconnected.")).toBeTruthy();
+    expect(refetch).toHaveBeenCalled();
+  });
+
+  it("writes nothing when the dry run says the site would refuse it, and keeps the row", async () => {
+    answerWrite = () => ({
+      message: "",
+      item: { refusals: ["This page is locked."], fingerprint: "fp-1" },
+    });
+    reportOf(rowItem({ kind: "collection", slug: "pages", documentId: "p1" }));
+    render(<BindingsToFixPage />);
+    fireEvent.click(
+      within(tableRow("About us")).getByRole("button", { name: /^Disconnect/ })
+    );
+    expect(await screen.findByText("This page is locked.")).toBeTruthy();
+    expect(writes).toHaveLength(1);
+    expect(screen.getByText("About us")).toBeTruthy();
+  });
+
+  it("keeps the row and says why when the write is refused", async () => {
+    answerWrite = body => {
+      if (body.dryRun === true) {
+        return { message: "", item: { refusals: [], fingerprint: "fp-1" } };
+      }
+      throw new Error("Someone saved this page meanwhile.");
+    };
+    reportOf(rowItem({ kind: "collection", slug: "pages", documentId: "p1" }));
+    render(<BindingsToFixPage />);
+    fireEvent.click(
+      within(tableRow("About us")).getByRole("button", { name: /^Disconnect/ })
+    );
+    expect(
+      await screen.findByText("Someone saved this page meanwhile.")
+    ).toBeTruthy();
+    expect(screen.getByText("About us")).toBeTruthy();
+  });
+
+  it("offers no Disconnect on a Single, a header & footer region or a placed component, and still Pick where the block opens", () => {
+    reportOf(
+      rowItem({ kind: "single", slug: "homepage", title: "Homepage" }),
+      rowItem(
+        {
+          kind: "collection",
+          slug: "pages",
+          documentId: "p2",
+          title: "Region",
+        },
+        { opens: { slug: "components", id: "c1" } }
+      ),
+      rowItem(
+        {
+          kind: "collection",
+          slug: "pages",
+          documentId: "p3",
+          title: "Placed",
+        },
+        { component: "c9" }
+      )
+    );
+    render(<BindingsToFixPage />);
+    for (const title of ["Homepage", "Region", "Placed"]) {
+      expect(
+        within(tableRow(title)).queryByRole("button", { name: /^Disconnect/ }),
+        title
+      ).toBeNull();
+      // CONTROL: the row is drawn, with its way into the editor.
+      expect(
+        within(tableRow(title)).getByRole("link", { name: /in the editor$/ })
+      ).toBeTruthy();
+    }
+    expect(
+      within(tableRow("Homepage")).getByRole("link", {
+        name: /^Pick another field/,
+      })
+    ).toBeTruthy();
+    // The region opens the component's own builder, with no block to pick on.
+    expect(
+      within(tableRow("Region")).queryByRole("link", {
+        name: /^Pick another field/,
+      })
+    ).toBeNull();
+  });
+
+  it("offers neither Pick nor Disconnect in another language, which the editor doesn't open", () => {
+    reportOf(
+      rowItem(
+        { kind: "collection", slug: "pages", documentId: "p1" },
+        { inAnotherLanguage: true, locale: "fr" }
+      )
+    );
+    render(<BindingsToFixPage />);
+    const row = within(tableRow("About us"));
+    // CONTROL: the row is drawn, saying where the value is.
+    expect(tableRow("About us").textContent).toContain("In the fr version");
+    expect(row.queryByRole("link", { name: /^Pick another field/ })).toBeNull();
+    expect(row.queryByRole("button", { name: /^Disconnect/ })).toBeNull();
+  });
+
+  it("offers no Pick for a setting the block no longer has, and still Disconnect", () => {
+    // The block's type dropped the setting: the editor draws no field for
+    // it, so there is no picker to open, but the connection can still go.
+    reportOf(
+      rowItem(
+        { kind: "collection", slug: "pages", documentId: "p1" },
+        { codes: ["binding-prop-missing"] }
+      )
+    );
+    render(<BindingsToFixPage />);
+    const row = within(tableRow("About us"));
+    expect(row.getByRole("button", { name: /^Disconnect/ })).toBeTruthy();
+    expect(row.queryByRole("link", { name: /^Pick another field/ })).toBeNull();
   });
 });

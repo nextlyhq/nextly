@@ -6,7 +6,7 @@
  *
  * @module admin/bindings-report/client
  */
-import { usePluginRoute } from "@nextlyhq/plugin-sdk/admin";
+import { usePluginRoute, writePluginRoute } from "@nextlyhq/plugin-sdk/admin";
 import { useEffect } from "react";
 
 import {
@@ -15,10 +15,16 @@ import {
   type BindingsToFixMeta,
   type BindingsToFixRow,
 } from "../../bindings-report/contract";
+import {
+  PAGE_ACTIONS_ROUTE_PATH,
+  type PageActionRequest,
+  type PageActionResult,
+} from "../../composition-actions-contract";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../../library-contract";
 import {
   blockAddress,
   documentBuilderPath,
+  pickAddress,
   singleBuilderPath,
 } from "../editor/mount/builder-address";
 
@@ -127,4 +133,104 @@ export function editorAddressOf(
   return row === undefined || row.nodeId === ""
     ? href
     : blockAddress(href, row.nodeId);
+}
+
+/**
+ * Where "Pick another field" opens: the binding's editor address, asking for
+ * its setting's field picker on arrival. None where the editor opens at no
+ * block of this document (the document's own metadata, a Layout region's
+ * component, another language), nor where the block no longer has the
+ * setting, so there is no picker to open.
+ */
+export function pickAddressOf(
+  item: Pick<BindingsToFixItem, "kind" | "slug" | "documentId">,
+  row: Pick<
+    BindingsToFixRow,
+    "nodeId" | "blocksField" | "opens" | "inAnotherLanguage" | "prop" | "codes"
+  >
+): string | undefined {
+  if (row.nodeId === "" || row.opens !== undefined) return undefined;
+  if (row.codes.includes("binding-prop-missing")) return undefined;
+  const href = editorAddressOf(item, row);
+  return href === undefined ? undefined : pickAddress(href, row.prop);
+}
+
+/** What a row's Disconnect asks the page actions API to do. */
+export type DisconnectRequest = Pick<PageActionRequest, "page" | "action">;
+
+/**
+ * What a row's Disconnect writes, or `undefined` where it offers none: only a
+ * block a collection's document stores itself, in the default language. A
+ * Single has no address the page actions API takes; a Layout region's block
+ * and a block a component placement draws are stored in the component; and
+ * the editor edits only the default language.
+ */
+export function disconnectRequestOf(
+  item: Pick<BindingsToFixItem, "kind" | "slug" | "documentId">,
+  row: Pick<
+    BindingsToFixRow,
+    | "nodeId"
+    | "prop"
+    | "blocksField"
+    | "opens"
+    | "component"
+    | "inAnotherLanguage"
+  >
+): DisconnectRequest | undefined {
+  if (item.kind !== "collection" || item.documentId === undefined) {
+    return undefined;
+  }
+  if (
+    row.nodeId === "" ||
+    row.opens !== undefined ||
+    row.component !== undefined ||
+    row.inAnotherLanguage === true
+  ) {
+    return undefined;
+  }
+  return {
+    page: {
+      collection: item.slug,
+      id: item.documentId,
+      ...(row.blocksField === undefined || row.blocksField === ""
+        ? {}
+        : { field: row.blocksField }),
+    },
+    action: { kind: "unbind-prop", nodeId: row.nodeId, prop: row.prop },
+  };
+}
+
+/** The page actions API's answer, inside the mutation envelope. */
+interface PageActionEnvelope {
+  readonly message: string;
+  readonly item: PageActionResult;
+}
+
+/** One call of the page actions API. */
+async function pageAction(body: PageActionRequest): Promise<PageActionResult> {
+  const answer = await writePluginRoute<PageActionEnvelope>({
+    plugin: PAGE_BUILDER_PLUGIN_NAME,
+    path: PAGE_ACTIONS_ROUTE_PATH,
+    body,
+  });
+  if (answer?.item === undefined) {
+    throw new Error("The connection could not be removed.");
+  }
+  return answer.item;
+}
+
+/**
+ * Disconnects a row's binding, as the editor's Disconnect does, keeping what
+ * visitors see in its place: a dry run first, then the write made only
+ * against the page the dry run read (`expect`), so a page saved meanwhile is
+ * refused rather than changed from an older plan. Answers why the site would
+ * refuse it, or `undefined` once written; a refused write throws.
+ */
+export async function disconnectRow(
+  request: DisconnectRequest
+): Promise<string | undefined> {
+  const planned = await pageAction({ ...request, dryRun: true });
+  if (planned.refusals.length > 0) return planned.refusals.join(" ");
+  await pageAction({ ...request, expect: planned.fingerprint });
+  return undefined;
 }

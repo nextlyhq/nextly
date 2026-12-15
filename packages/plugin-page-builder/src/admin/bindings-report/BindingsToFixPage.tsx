@@ -20,6 +20,7 @@
  *
  * @module admin/bindings-report/BindingsToFixPage
  */
+import { CONNECT_WORDS } from "@nextlyhq/builder";
 import { Button, navigateTo } from "@nextlyhq/plugin-sdk/admin";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@nextlyhq/ui";
 import { AlertTriangle, ArrowRight } from "lucide-react";
@@ -33,7 +34,14 @@ import { PageBuilderBreadcrumb } from "../page-breadcrumb";
 import { navigateWithin } from "../plain-click";
 
 import { checkedWords } from "./checked-words";
-import { checkedNow, editorAddressOf, useBindingsToFix } from "./client";
+import {
+  checkedNow,
+  disconnectRequestOf,
+  disconnectRow,
+  editorAddressOf,
+  pickAddressOf,
+  useBindingsToFix,
+} from "./client";
 import { boundTo, visitorsSee, whatChanged, whereBound } from "./words";
 
 /** The places a document lives, as the tabs name them, in tab order. */
@@ -56,15 +64,54 @@ const PLACE_LABEL: Readonly<Record<string, string>> = {
   singles: "Single",
 };
 
+/** A row's key, the same wherever the page names it. */
+function rowKeyOf(
+  item: BindingsToFixItem,
+  row: BindingsToFixRow,
+  index: number
+): string {
+  return `${item.documentKey}:${row.blocksField ?? ""}:${row.locale ?? ""}:${row.nodeId}:${row.prop}:${String(index)}`;
+}
+
+/** A refused write's own words, or a plain fallback. */
+function reasonOf(error: unknown): string {
+  return error instanceof Error && error.message !== ""
+    ? error.message
+    : "The connection could not be removed. Try again.";
+}
+
+/** Where a row's Disconnect is: not pressed, running, or refused and why. */
+type DisconnectState =
+  | { readonly kind: "idle" }
+  | { readonly kind: "working" }
+  | { readonly kind: "refused"; readonly reason: string };
+
 /** One binding's row. */
 function BindingRow({
   item,
   row,
+  onDisconnected,
 }: {
   item: BindingsToFixItem;
   row: BindingsToFixRow;
+  /** Called once the row's connection is removed. */
+  onDisconnected: () => void;
 }): JSX.Element {
   const href = editorAddressOf(item, row);
+  const pickHref = pickAddressOf(item, row);
+  const request = disconnectRequestOf(item, row);
+  const [state, setState] = useState<DisconnectState>({ kind: "idle" });
+  const disconnect = (): void => {
+    if (request === undefined) return;
+    setState({ kind: "working" });
+    disconnectRow(request).then(
+      refusal => {
+        if (refusal === undefined) onDisconnected();
+        else setState({ kind: "refused", reason: refusal });
+      },
+      (error: unknown) => setState({ kind: "refused", reason: reasonOf(error) })
+    );
+  };
   return (
     <tr className="border-b border-border last:border-b-0">
       <td className="px-4 py-3.5 align-top">
@@ -104,16 +151,52 @@ function BindingRow({
             In the {row.locale} version, which the Page Builder doesn’t edit
           </span>
         ) : (
-          <Button asChild variant="outline" size="sm">
-            <a
-              href={href}
-              onClick={navigateWithin(href, navigateTo).onClick}
-              aria-label={`Open ${whereBound(row)} on ${item.title} in the editor`}
-            >
-              Open in editor
-              <ArrowRight aria-hidden="true" className="h-4 w-4" />
-            </a>
-          </Button>
+          <div className="flex flex-col items-end gap-2">
+            <Button asChild variant="outline" size="sm">
+              <a
+                href={href}
+                onClick={navigateWithin(href, navigateTo).onClick}
+                aria-label={`Open ${whereBound(row)} on ${item.title} in the editor`}
+              >
+                Open in editor
+                <ArrowRight aria-hidden="true" className="h-4 w-4" />
+              </a>
+            </Button>
+            {/* The editor opened at the block with this setting's field
+                picker open, where the block still has the setting. */}
+            {pickHref === undefined ? null : (
+              <Button asChild variant="ghost" size="sm">
+                <a
+                  href={pickHref}
+                  onClick={navigateWithin(pickHref, navigateTo).onClick}
+                  aria-label={`Pick another field for ${whereBound(row)} on ${item.title}`}
+                >
+                  Pick another field
+                </a>
+              </Button>
+            )}
+            {/* Only where the page actions API can write the block; the
+                other rows are fixed in the editor. */}
+            {request === undefined ? null : (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={state.kind === "working"}
+                aria-label={`${CONNECT_WORDS.disconnect} ${whereBound(row)} on ${item.title}`}
+                onClick={disconnect}
+              >
+                {CONNECT_WORDS.disconnect}
+              </Button>
+            )}
+            {state.kind === "refused" ? (
+              <p
+                role="alert"
+                className="max-w-[16rem] text-left text-xs text-destructive"
+              >
+                {state.reason}
+              </p>
+            ) : null}
+          </div>
         )}
       </td>
     </tr>
@@ -123,8 +206,13 @@ function BindingRow({
 /** The table of the bindings in one place, or every place. */
 function BindingsTable({
   items,
+  gone,
+  onDisconnected,
 }: {
   items: readonly BindingsToFixItem[];
+  /** The rows disconnected here, left out until the report drops them. */
+  gone: ReadonlySet<string>;
+  onDisconnected: (key: string) => void;
 }): JSX.Element {
   return (
     <div className="overflow-x-auto rounded-lg border border-border bg-card">
@@ -150,13 +238,19 @@ function BindingsTable({
         </thead>
         <tbody>
           {items.flatMap(item =>
-            item.rows.map((row, index) => (
-              <BindingRow
-                key={`${item.documentKey}:${row.blocksField ?? ""}:${row.locale ?? ""}:${row.nodeId}:${row.prop}:${String(index)}`}
-                item={item}
-                row={row}
-              />
-            ))
+            item.rows.flatMap((row, index) => {
+              const key = rowKeyOf(item, row, index);
+              return gone.has(key)
+                ? []
+                : [
+                    <BindingRow
+                      key={key}
+                      item={item}
+                      row={row}
+                      onDisconnected={() => onDisconnected(key)}
+                    />,
+                  ];
+            })
           )}
         </tbody>
       </table>
@@ -244,12 +338,16 @@ function ReportBody({
   page,
   onPlace,
   onPage,
+  gone,
+  onDisconnected,
 }: {
   report: ReturnType<typeof useBindingsToFix>;
   place: string;
   page: number;
   onPlace: (place: string) => void;
   onPage: (page: number) => void;
+  gone: ReadonlySet<string>;
+  onDisconnected: (key: string) => void;
 }): JSX.Element {
   const meta = report.data?.meta;
   if (report.pending && report.data === undefined) {
@@ -311,7 +409,11 @@ function ReportBody({
           >
             {value === place ? (
               <>
-                <BindingsTable items={report.data?.items ?? []} />
+                <BindingsTable
+                  items={report.data?.items ?? []}
+                  gone={gone}
+                  onDisconnected={onDisconnected}
+                />
                 {meta.totalPages > 1 ? (
                   <Pager
                     page={page}
@@ -332,6 +434,11 @@ function ReportBody({
 export function BindingsToFixPage(): JSX.Element {
   const [place, setPlace] = useState("all");
   const [page, setPage] = useState(1);
+  // Rows disconnected here: a write marks its page for the report's job,
+  // which drops the row shortly after, so until then the page leaves it out
+  // itself and says it was done.
+  const [gone, setGone] = useState<ReadonlySet<string>>(() => new Set());
+  const [disconnected, setDisconnected] = useState(false);
   const report = useBindingsToFix({
     ...(place === "all" ? {} : { place }),
     page,
@@ -367,14 +474,20 @@ export function BindingsToFixPage(): JSX.Element {
             pick another field, or disconnect it.
           </p>
         </div>
-        {meta === undefined ? null : (
-          <p
-            className="whitespace-nowrap text-sm text-muted-foreground"
-            aria-live="polite"
-          >
-            {checkedWords(meta)}
+        <div className="flex flex-col items-end gap-1">
+          {meta === undefined ? null : (
+            <p
+              className="whitespace-nowrap text-sm text-muted-foreground"
+              aria-live="polite"
+            >
+              {checkedWords(meta)}
+            </p>
+          )}
+          {/* Said once a row is disconnected, as the editor says it. */}
+          <p role="status" className="text-sm text-muted-foreground">
+            {disconnected ? CONNECT_WORDS.disconnected : null}
           </p>
-        )}
+        </div>
       </div>
       <ReportBody
         report={report}
@@ -385,6 +498,12 @@ export function BindingsToFixPage(): JSX.Element {
           setPage(1);
         }}
         onPage={setPage}
+        gone={gone}
+        onDisconnected={key => {
+          setGone(current => new Set(current).add(key));
+          setDisconnected(true);
+          report.refetch();
+        }}
       />
     </div>
   );

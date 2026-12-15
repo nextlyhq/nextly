@@ -167,7 +167,7 @@ describe("the Page Builder's panel", () => {
     }
   });
 
-  it("lists Bindings to fix under Checks, with the report's attention badge", () => {
+  it("lists Missing fields under Checks, with the report's attention badge, hidden at 0", () => {
     const plugin = pageBuilder();
     const menu = plugin.contributes?.admin?.menu ?? [];
     const attention = (plugin.contributes?.dashboard?.attention ?? []).map(
@@ -181,6 +181,9 @@ describe("the Page Builder's panel", () => {
       attention: "page-builder/bindings-to-fix",
     });
     expect(bindings?.count).toBeUndefined();
+    // Worth a visit only while a field is missing: left out of the panel
+    // once the badge reads 0.
+    expect(bindings?.hidesAtZero).toBe(true);
     expect(attention).toContain("page-builder/bindings-to-fix");
     expect(bindings?.requiredPermission).toBe("update-pages");
     // Every item is in a group: none is listed above the headings.

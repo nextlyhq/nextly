@@ -111,7 +111,8 @@ test("sits right after Forms, and opens the overview and its panel", async ({
   ).toBeVisible();
 
   // The panel beside it: the libraries under Library, each with its number,
-  // then Missing fields under Checks, with a badge only while any need it.
+  // then Missing fields under Checks only while any are missing, with their
+  // number as its badge.
   const panel = page.getByTestId("sub-sidebar");
   const libraryGroup = panel.getByRole("group", { name: "Library" });
   for (const label of LIBRARIES) {
@@ -119,11 +120,13 @@ test("sits right after Forms, and opens the overview and its panel", async ({
       libraryGroup.getByRole("link", { name: new RegExp(`^${label}, \\d+`) })
     ).toBeVisible();
   }
-  await expect(
-    panel
-      .getByRole("group", { name: "Checks" })
-      .getByRole("link", { name: /^Missing fields(: \d+.*)?$/ })
-  ).toBeVisible();
+  // The numbers above came in the one answer the badge's did, so whether
+  // the item is left out is decided by now. Which way depends on what other
+  // tests left in the run's database: either way, never listed at 0.
+  const missing = panel.getByRole("link", { name: /^Missing fields\b/ });
+  if ((await missing.count()) > 0) {
+    await expect(missing).toHaveAccessibleName(/^Missing fields: [1-9]\d*/);
+  }
 });
 
 test("names each library once, in the panel and on the overview", async ({
