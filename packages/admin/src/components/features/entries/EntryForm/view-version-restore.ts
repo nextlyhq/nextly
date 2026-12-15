@@ -201,5 +201,11 @@ export function useDocumentViewRestore(
   const dirty = useRef(actions.dirty);
   dirty.current = actions.dirty;
   const unsaved = useCallback(() => dirty.current, []);
-  return { ...restore, unsaved };
+  // A discarded working draft puts the live values in the form from outside
+  // the view, as a restore does, so the view is drawn afresh then too.
+  return {
+    ...restore,
+    generation: restore.generation + actions.discards,
+    unsaved,
+  };
 }

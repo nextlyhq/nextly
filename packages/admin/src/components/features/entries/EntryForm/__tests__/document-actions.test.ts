@@ -463,17 +463,14 @@ describe("a user who may read the document but not change it", () => {
       })
     );
     expect(offered.find(a => a.placement === "primary")).toBeUndefined();
-    for (const edit of [
-      "save",
-      "duplicate",
-      "discard-draft",
-      "discard-changes",
-    ]) {
+    for (const edit of ["save", "discard-draft", "discard-changes"]) {
       expect(offered.map(a => a.id)).not.toContain(edit);
     }
   });
 
-  it("keeps unpublishing, deleting and reading the API, which follow their own permissions", () => {
+  it("keeps duplicating, unpublishing, deleting and reading the API, which follow their own permissions", () => {
+    // A copy is a create, which the host offers only to someone who may
+    // create (`canDuplicate`), whether or not they may change this one.
     expect(
       ids({
         canEdit: false,
@@ -481,7 +478,7 @@ describe("a user who may read the document but not change it", () => {
         status: "published",
         hasWorkingDraft: true,
       })
-    ).toEqual(["copy-id", "view-api", "unpublish", "delete"]);
+    ).toEqual(["duplicate", "copy-id", "view-api", "unpublish", "delete"]);
     // POPULATION CONTROL: the same document for a user who may change it
     // offers each edit, so their absence above is the permission.
     expect(
