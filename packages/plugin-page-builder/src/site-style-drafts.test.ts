@@ -4,6 +4,7 @@ import {
   designChangeConflicts,
   designChangeLines,
   designChangeList,
+  designChangeMark,
   designChangesIssues,
   designValueName,
   designValues,
@@ -14,7 +15,7 @@ import {
   publishedSections,
   readDesignChanges,
   type DesignSections,
-  withoutSettledChanges,
+  liveWrittenChanges,
 } from "./site-style-drafts";
 
 const brand = (light: string) => ({
@@ -253,7 +254,6 @@ describe("publishing and discarding", () => {
     expect(next.settled["token:brand"]).toMatchObject({
       by: "u2",
       at: later,
-      outcome: "published",
     });
     expect(brandOf(publishedSections(after, next))).toEqual(brand("#1D4ED8"));
   });
@@ -303,7 +303,7 @@ describe("two people publishing the same value", () => {
       by: "me",
       at,
     });
-    const listed = designChangeList(mine, shown);
+    const listed = designChangeList(mine, shown).map(designChangeMark);
     // They changed it over mine and published it.
     const drafted = draftedChanges(shown, {
       before: mine,
@@ -315,7 +315,7 @@ describe("two people publishing the same value", () => {
       by: "them",
       at: later,
     });
-    expect(designChangeConflicts(published, listed)).toEqual([
+    expect(designChangeConflicts(theirs, published, listed)).toEqual([
       { key: "token:brand", by: "them" },
     ]);
   });
@@ -327,14 +327,14 @@ describe("two people publishing the same value", () => {
       by: "me",
       at,
     });
-    const listed = designChangeList(mine, shown);
+    const listed = designChangeList(mine, shown).map(designChangeMark);
     const drafted = draftedChanges(shown, {
       before: mine,
       after: theirs,
       by: "them",
       at: later,
     });
-    expect(designChangeConflicts(drafted, listed)).toEqual([
+    expect(designChangeConflicts(theirs, drafted, listed)).toEqual([
       { key: "token:brand", by: "them" },
     ]);
   });
@@ -346,12 +346,12 @@ describe("two people publishing the same value", () => {
       by: "me",
       at,
     });
-    const listed = designChangeList(mine, shown);
+    const listed = designChangeList(mine, shown).map(designChangeMark);
     const live = publishedChanges(shown, ["token:brand"], mine, {
       by: "them",
       at: later,
     });
-    expect(designChangeConflicts(live, listed, "discarded")).toEqual([
+    expect(designChangeConflicts(mine, live, listed, "discard")).toEqual([
       { key: "token:brand", by: "them" },
     ]);
     // A discard of what someone already discarded is no conflict.
@@ -359,9 +359,9 @@ describe("two people publishing the same value", () => {
       by: "them",
       at: later,
     });
-    expect(designChangeConflicts(gone.changes, listed, "discarded")).toEqual(
-      []
-    );
+    expect(
+      designChangeConflicts(gone.sections, gone.changes, listed, "discard")
+    ).toEqual([]);
   });
 
   it("lets a change through that is still what was listed, or already live as listed", () => {
@@ -371,13 +371,13 @@ describe("two people publishing the same value", () => {
       by: "me",
       at,
     });
-    const listed = designChangeList(mine, shown);
-    expect(designChangeConflicts(shown, listed)).toEqual([]);
+    const listed = designChangeList(mine, shown).map(designChangeMark);
+    expect(designChangeConflicts(mine, shown, listed)).toEqual([]);
     const live = publishedChanges(shown, ["token:brand"], mine, {
       by: "other",
       at: later,
     });
-    expect(designChangeConflicts(live, listed)).toEqual([]);
+    expect(designChangeConflicts(mine, live, listed)).toEqual([]);
   });
 });
 
@@ -475,7 +475,7 @@ describe("who a refusal names, and values put back by a write that does not wait
       by: "ben",
       at,
     });
-    const listed = designChangeList(drafted, shown);
+    const listed = designChangeList(drafted, shown).map(designChangeMark);
     const { sections: kept, changes: left } = discardedChanges(
       drafted,
       shown,
@@ -485,17 +485,13 @@ describe("who a refusal names, and values put back by a write that does not wait
         at: later,
       }
     );
-    expect(left.settled["token:brand"]).toMatchObject({
-      by: "ben",
-      at: later,
-      outcome: "discarded",
-    });
-    expect(designChangeConflicts(left, listed)).toEqual([
+    expect(left.settled["token:brand"]).toEqual({ by: "ben", at: later });
+    expect(designChangeConflicts(kept, left, listed)).toEqual([
       { key: "token:brand", by: "ben" },
     ]);
   });
 
-  it("stops waiting for a value a write puts back to its live value, and keeps the rest", () => {
+  it("settles live what a write that does not wait changes, and keeps the rest waiting", () => {
     const held = (before.tokens as { tokens: unknown[] }).tokens;
     const withTokens = (tokens: unknown[]) =>
       sections({ tokens: { ...(before.tokens as object), tokens } });
@@ -515,12 +511,19 @@ describe("who a refusal names, and values put back by a write that does not wait
       "token:accent",
       "token:brand",
     ]);
-    // The added accent taken out again, as an import's take-back does.
+    // The added accent taken out again, as an import's take-back does: it
+    // is settled as written, and the brand change it left alone still waits.
     const takenBack = withTokens([brand("#BBBBBB"), held[1]]);
+    const settled = liveWrittenChanges(waiting, {
+      before: both,
+      after: takenBack,
+      at: later,
+    });
+    expect(Object.keys(settled.pending)).toEqual(["token:brand"]);
+    expect(settled.settled["token:accent"]).toEqual({ at: later });
     expect(
-      Object.keys(withoutSettledChanges(waiting, takenBack).pending)
-    ).toEqual(["token:brand"]);
-    expect(withoutSettledChanges(waiting, both)).toBe(waiting);
+      liveWrittenChanges(waiting, { before: both, after: both, at: later })
+    ).toBe(waiting);
   });
 });
 
@@ -541,5 +544,26 @@ describe("the fluid text range, changed in Design", () => {
     >;
     expect(live.fluidRange).toBeUndefined();
     expect(designValueName("tokens:fluidRange", [])).toBe("Fluid text range");
+  });
+});
+
+describe("duplicate entries, read as the renderer reads them", () => {
+  const face = (url: string) => ({
+    family: "Inter",
+    weight: "400",
+    src: [{ url, format: "woff2" }],
+  });
+
+  it("drafts a change of the face the renderer uses (the last of a family's duplicates) and puts it back live", () => {
+    const before = sections({ fonts: [face("/a.woff2"), face("/b.woff2")] });
+    const after = sections({ fonts: [face("/a.woff2"), face("/c.woff2")] });
+    const changes = draftedChanges(NO_DESIGN_CHANGES, { before, after, at });
+    expect(Object.keys(changes.pending)).toEqual(["font:Inter 400 normal "]);
+    // Visitors keep B: the face the renderer used before the change.
+    const live = publishedSections(after, changes).fonts as {
+      src: { url: string }[];
+    }[];
+    expect(live.at(-1)?.src[0]?.url).toBe("/b.woff2");
+    expect(live.filter(entry => entry.src[0]?.url === "/c.woff2")).toEqual([]);
   });
 });

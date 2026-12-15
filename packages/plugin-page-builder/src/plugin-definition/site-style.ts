@@ -6,7 +6,7 @@
  * and the variables.
  */
 import { DEFAULT_LIMITS } from "@nextlyhq/blocks-engine";
-import type { PluginRoute } from "@nextlyhq/plugin-sdk";
+import type { PluginRoute, PluginRouteContext } from "@nextlyhq/plugin-sdk";
 
 import { classUsageIndex } from "../class-usage-reconcile";
 import { PAGES_SLUG } from "../collections/pages";
@@ -179,10 +179,25 @@ export function routesForSiteStyle(
         // The bounds the class index and the renderer read a page under.
         limits: opts.limits ?? DEFAULT_LIMITS,
       }),
-      ...designChangesRoutes({
+      ...designChangesRoutes<PluginRouteContext>({
         // A published design must still resolve over the code's tier.
         defaults: configStyle,
         nextly: bootedNextly,
+        // A variable or shared style a stored document still uses is not
+        // taken away from the live site, by the remove routes' own checks.
+        inUse: ctx => ({
+          variables: () => def.state.variablesInUse,
+          styles: () => {
+            const limits = opts.limits ?? DEFAULT_LIMITS;
+            return {
+              uses: async ids =>
+                storedSharedStyleUses(
+                  storedDocumentsOf(ctx, await bootedNextly()),
+                  limits
+                )(ids),
+            };
+          },
+        }),
       }),
     ],
     // The Variables panel: how widely each variable is used and where,

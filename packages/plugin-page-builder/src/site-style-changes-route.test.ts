@@ -12,6 +12,7 @@ import {
 } from "./site-style-changes-route";
 import {
   designChangeList,
+  designChangeMark,
   draftedChanges,
   NO_DESIGN_CHANGES,
   readDesignChanges,
@@ -91,13 +92,9 @@ function setupOf(
   };
 }
 
-/** A list as the editor sends it: each change's key and its two sides. */
+/** A list as the editor sends it: each change's mark. */
 const sent = (list: ReturnType<typeof designChangeList>) =>
-  list.map(({ key, at, by }) => ({
-    key,
-    at,
-    ...(by === undefined ? {} : { by }),
-  }));
+  list.map(designChangeMark);
 
 const post = (body: unknown) =>
   new Request("http://site.test/x", {
@@ -616,5 +613,94 @@ describe("what a publish leaves live must be a library the Single would store", 
       setupOf(site.store, "ana")
     );
     expect(site.current().changes.pending).toEqual({});
+  });
+});
+
+describe("what a publish takes away while a stored page still uses it", () => {
+  const accent = {
+    id: "accent",
+    name: "color.accent",
+    kind: "color",
+    values: { light: "#f00" },
+  };
+  const card = {
+    id: "card",
+    slug: "card",
+    label: "Card",
+    orderIndex: 0,
+    styles: { base: { base: { color: "#000" } } },
+  };
+  const live: DesignSections = {
+    tokens: { tokens: [accent] },
+    fonts: null,
+    classes: [card],
+  };
+  const edited: DesignSections = {
+    tokens: { tokens: [] },
+    fonts: null,
+    classes: [],
+  };
+
+  function siteWith() {
+    return memoryStore({
+      sections: edited,
+      changes: draftedChanges(NO_DESIGN_CHANGES, {
+        before: live,
+        after: edited,
+        by: "ana",
+        at,
+      }),
+      rev: "1",
+    });
+  }
+
+  it("refuses publishing a variable's removal that a stored page still uses", async () => {
+    const site = siteWith();
+    const asked: string[][] = [];
+    const setup = {
+      ...setupOf(site.store, "ana"),
+      inUse: {
+        variables: () => async (removable: readonly { id: string }[]) => {
+          asked.push(removable.map(variable => variable.id));
+          throw new Error("Accent is used on 2 pages.");
+        },
+        styles: () => ({ uses: async () => [] }),
+      },
+    };
+    const only = sent(designChangeList(edited, site.current().changes)).filter(
+      change => change.key === "token:accent"
+    );
+    await expect(
+      publishDesignChanges(post({ changes: only }), setup)
+    ).rejects.toThrow("Accent is used on 2 pages.");
+    expect(asked).toEqual([["accent"]]);
+    expect(site.writes).toHaveLength(0);
+  });
+
+  it("refuses publishing a shared style's removal that a stored page still applies", async () => {
+    const site = siteWith();
+    const setup = {
+      ...setupOf(site.store, "ana"),
+      inUse: {
+        variables: () => undefined,
+        styles: () => ({
+          uses: async (ids: readonly string[]) =>
+            ids.map(id => ({
+              kind: "collection" as const,
+              slug: "pages",
+              id: `p-${id}`,
+            })),
+        }),
+      },
+    };
+    const only = sent(designChangeList(edited, site.current().changes)).filter(
+      change => change.key === "style:card"
+    );
+    await expect(
+      publishDesignChanges(post({ changes: only }), setup)
+    ).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+    });
+    expect(site.writes).toHaveLength(0);
   });
 });

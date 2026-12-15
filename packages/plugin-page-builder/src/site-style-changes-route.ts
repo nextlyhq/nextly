@@ -38,6 +38,7 @@ import { z } from "nextly/zod";
 
 import { withVersionFrom } from "./document-version";
 import { SHARED_STYLE_IN_USE_CODE } from "./library-contract";
+import { refuseStoredUses, type StillUsed } from "./shared-style-rescan";
 import {
   invalidRequest,
   jsonBody,
@@ -52,6 +53,8 @@ import {
   designChangeConflicts,
   designValueName,
   designValues,
+  designChangeList,
+  designChangeMark,
   type DesignChangeMark,
   type DesignChangesDiscardRequest,
   type DesignChangesPublishRequest,
@@ -73,6 +76,7 @@ import {
   DESIGN_CHANGES_WRITE_CONTEXT,
   droppedSharedStyles,
   type NamedVariable,
+  type VariablesInUseCheck,
   readStoredSiteStyleVersioned,
   sharedStylesOverCode,
   storedVariables,
@@ -93,31 +97,42 @@ const DESIGN_VALUE_KEY_MAX = 8192;
 
 /** One listed change, by the mark the list showed (`DesignChangeMark`). */
 const Mark = z.strictObject({
-  // A font face's key holds its whole character range, which the font
-  // pipeline accepts up to 4000 characters long.
   key: z.string().min(3).max(DESIGN_VALUE_KEY_MAX),
-  at: z.string().min(1).max(64),
-  by: z.string().min(1).max(128).optional(),
+  before: z.string().min(1).max(64),
+  after: z.string().min(1).max(64),
 });
 
-/** A publish or a discard: the changes the author's list showed. */
-const ListedBody = z.strictObject({
-  changes: z.array(Mark).min(1).max(DESIGN_CHANGES_MAX),
-});
+/**
+ * A publish or a discard: the changes the author's list showed, each key
+ * once. A publish may instead say `all`: every change waiting, as it stands
+ * when the request is judged, for a client that shows no list (a script, a
+ * test); the live design it leaves is judged the same.
+ */
+const ListedBody = z.union([
+  z.strictObject({
+    changes: z
+      .array(Mark)
+      .min(1)
+      .max(DESIGN_CHANGES_MAX)
+      .refine(
+        changes =>
+          new Set(changes.map(change => change.key)).size === changes.length,
+        { message: "Each design change is named once." }
+      ),
+  }),
+  z.strictObject({ all: z.literal(true) }),
+]);
 
-/** The changes a request names, or the refusal of one that names none. */
-async function listedOf(req: Request): Promise<DesignChangeMark[]> {
+/** The changes a request names, `"all"`, or the refusal of a malformed one. */
+async function listedOf(req: Request): Promise<DesignChangeMark[] | "all"> {
   const parsed = ListedBody.safeParse(await jsonBody(req));
   if (!parsed.success) {
     throw invalidRequest(
-      `Name between 1 and ${DESIGN_CHANGES_MAX} design changes, each by its key and when it was changed.`
+      `Name between 1 and ${DESIGN_CHANGES_MAX} design changes, each once, by its key and the digests of its two values.`
     );
   }
-  return parsed.data.changes.map(change => ({
-    key: change.key,
-    at: change.at,
-    ...(change.by === undefined ? {} : { by: change.by }),
-  }));
+  if ("all" in parsed.data) return "all";
+  return parsed.data.changes.map(change => ({ ...change }));
 }
 
 /** The Single as one read gave it: its design sections, what waits, its version. */
@@ -147,6 +162,16 @@ export interface DesignChangesSetup {
   readonly names: AccountNames;
   /** The site's code tier, which a published design must still resolve over. */
   readonly defaults: SiteStyleData | undefined;
+  /**
+   * What still uses a variable or a shared style in the stored documents
+   * (pages, components, Singles), as the remove routes ask it: a publish
+   * taking one away from the live site is refused while one is used.
+   * Absent, nothing stored is asked about.
+   */
+  readonly inUse?: {
+    readonly variables: () => VariablesInUseCheck | undefined;
+    readonly styles: () => StillUsed;
+  };
   readonly now?: () => Date;
 }
 
@@ -366,16 +391,91 @@ function refuseFollowedStylesDropped(
   });
 }
 
+/**
+ * Refuse a publish that takes away from the live site a variable or a shared
+ * style a stored document still uses, with the remove routes' own checks and
+ * words: a page saved while the removal waited, or one using it all along,
+ * would otherwise draw a reference the live design no longer defines.
+ */
+async function refuseStoredUsesTakenAway(
+  setup: DesignChangesSetup,
+  liveNow: DesignSections,
+  liveNext: DesignSections
+): Promise<void> {
+  if (setup.inUse === undefined) return;
+  const variables = siteTokensOverCode(setup.defaults, liveNext.tokens);
+  const takenVariables = missingVariables(variables, [liveNow]);
+  const check = setup.inUse.variables();
+  if (takenVariables.length > 0 && check !== undefined) {
+    await check(
+      takenVariables,
+      sharedStylesOverCode(setup.defaults, liveNext.classes),
+      variables
+    );
+  }
+  const supplied = new Set(
+    configuredClassesOver(setup.defaults, liveNext.tokens).map(
+      entry => entry.id
+    )
+  );
+  const takenStyles = droppedSharedStyles(
+    liveNow.classes,
+    liveNext.classes,
+    supplied
+  );
+  if (takenStyles.length > 0) {
+    await refuseStoredUses(takenStyles, setup.inUse.styles(), "classIds");
+  }
+}
+
+/** Every change waiting in `read`, by its mark now. */
+function everyWaiting(read: DesignChangesRead): DesignChangeMark[] {
+  return designChangeList(read.sections, read.changes).map(designChangeMark);
+}
+
+/** What a request that splits a waiting fluid text range is told. */
+const FLUID_RANGE_TOGETHER =
+  "The fluid text range is waiting to be published, and it remade the text sizes that grow with it. While it waits, design changes are published or discarded together: use Publish or Discard all.";
+
+/**
+ * Refuse a request that settles a waiting fluid text range apart from the
+ * other waiting changes, or them apart from it: the range remade every size
+ * that grows with the screen, in the variables, Default text and shared
+ * styles, so the live site must take or leave them as one, or it draws sizes
+ * made for one range across another.
+ */
+function refuseSplitFluidRange(
+  changes: StoredDesignChanges,
+  listed: readonly DesignChangeMark[]
+): void {
+  if (!("tokens:fluidRange" in changes.pending)) return;
+  const named = new Set(listed.map(change => change.key));
+  if (Object.keys(changes.pending).every(key => named.has(key))) return;
+  throw NextlyError.conflict({
+    reason: "state",
+    message: FLUID_RANGE_TOGETHER,
+    logContext: { reason: "fluid-range-settled-apart" },
+  });
+}
+
 /** Publish the listed changes, judged value by value against the Single now. */
 export async function publishDesignChanges(
   req: Request,
   setup: DesignChangesSetup
 ): Promise<Response> {
-  const listed: DesignChangesPublishRequest["changes"] = await listedOf(req);
+  const asked = await listedOf(req);
   return retryOnStale(
     () => setup.store.read(),
     async read => {
-      const conflicts = designChangeConflicts(read.changes, listed);
+      const listed: DesignChangesPublishRequest["changes"] =
+        asked === "all" ? everyWaiting(read) : asked;
+      refuseSplitFluidRange(read.changes, listed);
+      const conflicts = designChangeConflicts(
+        read.sections,
+        read.changes,
+        listed,
+        "publish"
+      );
       if (conflicts.length > 0) {
         throw await changedSinceRefusal(
           conflicts,
@@ -397,12 +497,16 @@ export async function publishDesignChanges(
         ...(setup.by === undefined ? {} : { by: setup.by }),
         at: (setup.now ?? (() => new Date()))().toISOString(),
       });
-      // The design as it would go live must still resolve.
+      // The design as it would go live must still resolve, and nothing a
+      // stored document uses may be taken away from it.
+      const liveNow = publishedSections(read.sections, read.changes);
+      const liveNext = publishedSections(read.sections, next);
       refuseNewlyUnresolved(setup.defaults, {
-        now: publishedSections(read.sections, read.changes),
-        next: publishedSections(read.sections, next),
+        now: liveNow,
+        next: liveNext,
         edited: read.sections,
       });
+      await refuseStoredUsesTakenAway(setup, liveNow, liveNext);
       await setup.store.write({ [DESIGN_CHANGES_FIELD]: next }, read);
       return respondMutation(
         keys.length === 1
@@ -419,14 +523,18 @@ export async function discardDesignChanges(
   req: Request,
   setup: DesignChangesSetup
 ): Promise<Response> {
-  const listed: DesignChangesDiscardRequest["changes"] = await listedOf(req);
+  const asked = await listedOf(req);
   return retryOnStale(
     () => setup.store.read(),
     async read => {
+      const listed: DesignChangesDiscardRequest["changes"] =
+        asked === "all" ? everyWaiting(read) : asked;
+      refuseSplitFluidRange(read.changes, listed);
       const conflicts = designChangeConflicts(
+        read.sections,
         read.changes,
         listed,
-        "discarded"
+        "discard"
       );
       if (conflicts.length > 0) {
         throw await changedSinceRefusal(
@@ -543,29 +651,33 @@ function accountNames(ctx: ChangesRouteContext): AccountNames {
 }
 
 /** The two routes, each needing Design's update. */
-export function designChangesRoutes(setup: {
+export function designChangesRoutes<Ctx extends ChangesRouteContext>(setup: {
   readonly defaults: SiteStyleData | undefined;
   readonly nextly: () => Promise<DesignChangesDirectApi>;
+  /** What still uses a variable or shared style, for the caller's request. */
+  readonly inUse?: (ctx: Ctx) => DesignChangesSetup["inUse"];
 }): {
   method: "POST";
   path: string;
   requiredPermission: (scope: PluginRoutePermissionScope) => string;
-  handler: (req: Request, ctx: ChangesRouteContext) => Promise<Response>;
+  handler: (req: Request, ctx: Ctx) => Promise<Response>;
 }[] {
   const permission = ({ single }: PluginRoutePermissionScope) =>
     single(SITE_STYLE_SLUG, "update");
-  const setupFor = async (
-    ctx: ChangesRouteContext
-  ): Promise<DesignChangesSetup> => ({
-    store: designChangesStore(
-      ctx.self.singles[SITE_STYLE_SLUG] ?? SITE_STYLE_SLUG,
-      ctx.user,
-      await setup.nextly()
-    ),
-    by: ctx.user?.id,
-    names: accountNames(ctx),
-    defaults: setup.defaults,
-  });
+  const setupFor = async (ctx: Ctx): Promise<DesignChangesSetup> => {
+    const inUse = setup.inUse?.(ctx);
+    return {
+      store: designChangesStore(
+        ctx.self.singles[SITE_STYLE_SLUG] ?? SITE_STYLE_SLUG,
+        ctx.user,
+        await setup.nextly()
+      ),
+      by: ctx.user?.id,
+      names: accountNames(ctx),
+      defaults: setup.defaults,
+      ...(inUse === undefined ? {} : { inUse }),
+    };
+  };
   return [
     {
       method: "POST",

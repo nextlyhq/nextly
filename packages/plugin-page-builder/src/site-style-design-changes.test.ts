@@ -306,7 +306,7 @@ describe("a screen size removed or put back in Settings while a style's change w
 });
 
 describe("a write that does not wait, of a value that does", () => {
-  it("moves the value's mark, so a publish of the list showing the old value is refused", async () => {
+  it("settles the value live as written, so a list showing the earlier value is refused", async () => {
     const waiting = {
       ...stored,
       tokens: { tokens: [brand("#BBBBBB")], prefix: "--nx-" },
@@ -327,9 +327,13 @@ describe("a write that does not wait, of a value that does", () => {
       data: { tokens: { tokens: [brand("#CCCCCC")], prefix: "--nx-" } },
       originalData: waiting,
     });
-    const after = readDesignChanges(data.designChanges).pending["token:brand"];
-    expect(after?.before).toEqual(brand("#2563EB"));
-    expect(after?.at).not.toBe("2026-12-15T05:00:00.000Z");
-    expect(after?.by).toBeUndefined();
+    const changes = readDesignChanges(data.designChanges);
+    expect(changes.pending).toEqual({});
+    // What visitors get is what the server wrote.
+    const live = publishedStoredSiteStyle(
+      { ...stored, tokens: data.tokens },
+      changes
+    );
+    expect(live.tokens).toMatchObject({ tokens: [brand("#CCCCCC")] });
   });
 });

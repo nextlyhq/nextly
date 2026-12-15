@@ -89,7 +89,7 @@ function waiting() {
 }
 
 describe("the editor's design changes", () => {
-  it("publishes by the marks the list showed, never the values", async () => {
+  it("publishes by the marks the list showed: digests of its values, never the values", async () => {
     calls.data = waiting();
     const { result } = renderHook(() => useDesignChanges(undefined));
     await act(() => result.current.publish(result.current.items));
@@ -98,7 +98,11 @@ describe("the editor's design changes", () => {
         path: "/site/style/changes/publish",
         body: {
           changes: [
-            { key: "token:brand", at: "2026-12-15T05:00:00.000Z", by: "ana" },
+            {
+              key: "token:brand",
+              before: expect.stringMatching(/^[0-9a-z]+\.[0-9a-z]+$/),
+              after: expect.stringMatching(/^[0-9a-z]+\.[0-9a-z]+$/),
+            },
           ],
         },
       },
