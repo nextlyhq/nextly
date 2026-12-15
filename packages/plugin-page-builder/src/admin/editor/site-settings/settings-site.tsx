@@ -68,10 +68,10 @@ import { GeneralTab } from "../../settings/general-tab";
 import {
   EDITOR_PREFERENCES_TITLE,
   FOR_DEVELOPERS,
-  SETTINGS_INTRO,
   SETTINGS_NOT_YOURS,
   SETTINGS_TABS,
   SETTINGS_TITLE,
+  settingsIntro,
   type SettingsTab,
 } from "../../settings/settings-words";
 
@@ -231,6 +231,7 @@ export function SiteSettingsDialog({
 }: SiteSettingsDialogProps): JSX.Element {
   const leave = useLeaveGuard(onOpenChange, open);
   const overlays = useRaisedOverlays(open);
+  const [shownTab, setShownTab] = useState<SettingsTab>(initialTab);
   return (
     <>
       {overlays.host}
@@ -262,7 +263,7 @@ export function SiteSettingsDialog({
           <DialogHeader className="nx-pb-site-settings__header">
             <DialogTitle>{SETTINGS_TITLE}</DialogTitle>
             <DialogDescription className="nx-pb-setting__note">
-              {SETTINGS_INTRO}
+              {settingsIntro(shownTab)}
             </DialogDescription>
           </DialogHeader>
           <PortalProvider container={overlays.container}>
@@ -271,6 +272,7 @@ export function SiteSettingsDialog({
                 site={site}
                 breakpoints={breakpoints}
                 initialTab={initialTab}
+                onShown={setShownTab}
                 guard={leave}
                 onClose={() => leave.request({ kind: "close" })}
               />
@@ -426,12 +428,15 @@ export function SiteSettingsTabs({
   site,
   breakpoints,
   initialTab = "general",
+  onShown,
   guard,
   onClose,
 }: {
   site: SiteSettingsQuery;
   breakpoints: SettingsBreakpoints;
   initialTab?: SettingsTab;
+  /** Told the tab shown, at first and on each change, for the screen's intro. */
+  onShown: (tab: SettingsTab) => void;
   guard: SettingsGuard;
   /** Closes the screen, where it can be closed (the builder's dialog). */
   onClose: () => void;
@@ -461,6 +466,19 @@ export function SiteSettingsTabs({
       clear(false);
     }
   }, [showsTabs, guard]);
+  const shown =
+    site.data === undefined
+      ? []
+      : settingsTabsShown({
+          manageSite: site.data.mayManageSite,
+          changeDesign: mayChangeDesign,
+        });
+  // The tab asked for where it is shown, else the first one shown: a link
+  // to a tab this person may not see lands on one they may.
+  const tab = shown.includes(asked) ? asked : shown[0];
+  useEffect(() => {
+    if (tab !== undefined) onShown(tab);
+  }, [tab, onShown]);
   if (site.data === undefined) {
     return site.error === null ? null : (
       <div className="nx-pb-site-tab__failed">
@@ -481,19 +499,11 @@ export function SiteSettingsTabs({
     );
   }
   const read = site.data;
-  const shown = settingsTabsShown({
-    manageSite: read.mayManageSite,
-    changeDesign: mayChangeDesign,
-  });
   // Someone who may change none of them is told so, rather than meeting a
   // gear that does nothing.
-  const first = shown[0];
-  if (first === undefined) {
+  if (tab === undefined) {
     return <p className="nx-pb-setting__note">{SETTINGS_NOT_YOURS}</p>;
   }
-  // The tab asked for where it is shown, else the first one shown: a link
-  // to a tab this person may not see lands on one they may.
-  const tab = shown.includes(asked) ? asked : first;
   // Set while drawing, as React allows for state that follows what it is
   // given (see `fontsOpened` above).
   if (tab === "fonts" && !fontsOpened) setFontsOpened(true);
@@ -588,7 +598,7 @@ const SETTINGS_TAB_ORDER: readonly SettingsTab[] = [
  * @param may - The two rights the tabs are shown by
  * @returns The tabs shown, none for someone with neither
  */
-export function settingsTabsShown(may: {
+function settingsTabsShown(may: {
   manageSite: boolean;
   changeDesign: boolean;
 }): SettingsTab[] {

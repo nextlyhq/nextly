@@ -11,9 +11,21 @@
 /** The screen's name: its heading, the menu item and the dialog's title. */
 export const SETTINGS_TITLE = "Settings";
 
-/** What the screen holds, said under its heading. */
-export const SETTINGS_INTRO =
-  "Settings for the whole site. Changes apply to the live site when you save them.";
+/**
+ * What the screen holds, said under its heading, and when a change on the tab
+ * shown reaches the live site: once saved, but a font's only once the design
+ * changes are published.
+ *
+ * @param tab - The tab shown
+ * @returns The sentences under the heading
+ */
+export function settingsIntro(tab: SettingsTab): string {
+  return `Settings for the whole site. ${
+    tab === "fonts"
+      ? "Font changes wait until you publish design changes."
+      : "Changes apply to the live site when you save them."
+  }`;
+}
 
 /** What someone who may not change the site's settings is told. */
 export const SETTINGS_NOT_YOURS =

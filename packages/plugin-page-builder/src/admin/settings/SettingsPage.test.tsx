@@ -5,11 +5,13 @@
  * while any tab says it holds a draft. The Fonts page is the same page, open
  * on Fonts.
  */
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { useContext, useState, type JSX, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { SettingsGuard } from "../editor/site-settings/settings-site";
+
+import type { SettingsTab } from "./settings-words";
 
 const dirty: boolean[] = [];
 const held: boolean[] = [];
@@ -44,6 +46,8 @@ vi.mock("../editor/design/site-style-breakpoints", () => ({
 vi.mock("../page-breadcrumb", () => ({ PageBuilderBreadcrumb: () => null }));
 
 let guard: SettingsGuard | undefined;
+// Says which tab is shown, as the tabs do.
+let shows: ((tab: SettingsTab) => void) | undefined;
 // The tab each render asks the tabs to open on; which tabs a person sees, and
 // the one shown when the asked one isn't, is `settings-tabs.test`'s.
 const opensOn: (string | undefined)[] = [];
@@ -56,8 +60,10 @@ vi.mock("../editor/site-settings/settings-site", () => ({
   SiteSettingsTabs: function Tabs(props: {
     guard: SettingsGuard;
     initialTab?: string;
+    onShown: (tab: SettingsTab) => void;
   }): JSX.Element {
     guard = props.guard;
+    shows = props.onShown;
     opensOn.push(props.initialTab);
     discarded = useContext(StyleRevisionContext).rewritten;
     return (
@@ -133,5 +139,18 @@ describe("the admin's Settings page", () => {
   it("opens on Fonts from the Fonts menu item and a /fonts link", () => {
     render(<FontsPage />);
     expect(opensOn.at(-1)).toBe("fonts");
+  });
+
+  it("says when a change reaches the live site, by the tab shown", () => {
+    const SAVED = /Changes apply to the live site when you save them\./;
+    const PUBLISHED = /Font changes wait until you publish design changes\./;
+    render(<FontsPage />);
+    // True from the first draw, before the tabs have answered.
+    expect(screen.getByText(PUBLISHED)).toBeTruthy();
+    act(() => shows?.("general"));
+    expect(screen.getByText(SAVED)).toBeTruthy();
+    expect(screen.queryByText(PUBLISHED)).toBeNull();
+    act(() => shows?.("fonts"));
+    expect(screen.getByText(PUBLISHED)).toBeTruthy();
   });
 });

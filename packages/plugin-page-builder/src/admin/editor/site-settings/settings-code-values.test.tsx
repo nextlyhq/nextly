@@ -97,6 +97,7 @@ function draw(tab: "screenSizes" | "code"): void {
         refresh: () => {},
       }}
       initialTab={tab}
+      onShown={() => {}}
       guard={NO_GUARD}
       onClose={() => {}}
     />

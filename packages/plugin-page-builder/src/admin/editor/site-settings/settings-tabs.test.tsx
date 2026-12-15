@@ -144,6 +144,7 @@ function Tabs(): JSX.Element {
     <SiteSettingsTabs
       site={site}
       breakpoints={breakpoints}
+      onShown={() => {}}
       guard={NO_GUARD}
       onClose={() => {}}
     />
@@ -440,6 +441,39 @@ describe("Settings in the builder", () => {
       "ariaSelected",
       "true"
     );
+  });
+
+  it("says when a change reaches the live site, by the tab shown", async () => {
+    const SAVED = /Changes apply to the live site when you save them\./;
+    const PUBLISHED = /Font changes wait until you publish design changes\./;
+    function Host(): JSX.Element {
+      const site = usePluginRoute<SiteSettingsRead>({
+        plugin: "@nextlyhq/plugin-page-builder",
+        path: "/site/settings",
+      });
+      return (
+        <SiteSettingsDialog
+          open
+          onOpenChange={() => {}}
+          site={site}
+          breakpoints={breakpoints}
+        />
+      );
+    }
+    const user = userEvent.setup();
+    const { unmount } = render(<Host />);
+    expect(screen.getByText(SAVED)).toBeTruthy();
+    expect(screen.queryByText(PUBLISHED)).toBeNull();
+    await user.click(screen.getByRole("tab", { name: "Fonts" }));
+    expect(screen.getByText(PUBLISHED)).toBeTruthy();
+    expect(screen.queryByText(SAVED)).toBeNull();
+    await user.click(screen.getByRole("tab", { name: "Code" }));
+    expect(screen.getByText(SAVED)).toBeTruthy();
+    unmount();
+    // Someone shown only Fonts, though General was asked for.
+    read = { ...READ, mayManageSite: false, breakpoints: null };
+    render(<Host />);
+    expect(screen.getByText(PUBLISHED)).toBeTruthy();
   });
 
   it("draws the editor's own preferences apart from the site's, on every tab and for anyone", async () => {

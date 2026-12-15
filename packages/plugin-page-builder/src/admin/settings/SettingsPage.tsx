@@ -42,8 +42,8 @@ import {
 import { PageBuilderBreadcrumb } from "../page-breadcrumb";
 
 import {
-  SETTINGS_INTRO,
   SETTINGS_TITLE,
+  settingsIntro,
   type SettingsTab,
 } from "./settings-words";
 
@@ -121,6 +121,9 @@ export function PageBuilderSettingsPage({
   const saveBreakpoints = useBreakpointWriter(configSiteStyle);
   const { unsaved, saving, guard } = useUnsavedTabs();
   const discards = useDiscardsHere();
+  const [shownTab, setShownTab] = useState<SettingsTab>(
+    initialTab ?? "general"
+  );
   return (
     // A link inside the admin, Back or Forward, or closing the tab asks the
     // admin's own unsaved-changes question while a tab holds a draft.
@@ -134,7 +137,7 @@ export function PageBuilderSettingsPage({
             {SETTINGS_TITLE}
           </h1>
           <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-            {SETTINGS_INTRO}
+            {settingsIntro(shownTab)}
           </p>
         </div>
         {/* The builder's own tokens, so the tabs draw as they do there. */}
@@ -150,6 +153,7 @@ export function PageBuilderSettingsPage({
                 // No canvas here to follow a change: the read is asked again.
                 refresh: site.refetch,
               }}
+              onShown={setShownTab}
               guard={guard}
               {...(initialTab === undefined ? {} : { initialTab })}
               // A page has nothing to close; a step's "Close" leaves it as it is.
