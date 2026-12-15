@@ -39,3 +39,16 @@ export function documentViewMount(
     ...("fieldType" in routed ? { fieldType: routed.fieldType } : {}),
   };
 }
+
+/**
+ * The fields a document view's copy of the form body draws: all of them but
+ * the view's own (`omitted`, a top-level name), which the view draws itself.
+ */
+export function withoutViewField<F extends object>(
+  fields: readonly F[],
+  omitted: string | undefined
+): F[] {
+  return omitted === undefined
+    ? [...fields]
+    : fields.filter(field => !("name" in field && field.name === omitted));
+}

@@ -26,11 +26,20 @@
  *
  * @module components/entries/EntryForm/DocumentPlaceTabs
  */
-import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  type ReactNode,
+} from "react";
 import type { FieldValues, UseFormReturn } from "react-hook-form";
 
 import {
   PlaceTabs,
+  type PlaceTabEntry,
   type PlaceTabProps,
 } from "@admin/components/shared/target-slot";
 import { useT } from "@admin/lib/i18n/I18nProvider";
@@ -96,6 +105,15 @@ function useContentFieldsCatchUp(
   );
 }
 
+/**
+ * Tabs of another place to draw after the edit page's own, in the same strip:
+ * what a document view hands the form's body it shows in place of its own
+ * surface, so the tabs of the view's own place sit beside the form's.
+ */
+export const DocumentPlaceExtraTabs = createContext<
+  readonly PlaceTabEntry[] | undefined
+>(undefined);
+
 export function DocumentPlaceTabs({
   place,
   form,
@@ -128,6 +146,7 @@ export function DocumentPlaceTabs({
   const { control } = form;
   const { readOnly, actionsDisabled } = documentLock;
   const shownTabChange = useContentFieldsCatchUp(form);
+  const extraTabs = useContext(DocumentPlaceExtraTabs);
   // One object while nothing in it changes, so a tab is not drawn again on
   // every render of the editor around it. Checked against what a document's
   // tab is promised, besides what every place's tab is handed.
@@ -148,6 +167,7 @@ export function DocumentPlaceTabs({
       onShownTabChange={shownTabChange}
       fieldNames={fieldNames}
       withheld={viewingPastVersion}
+      {...(extraTabs === undefined ? {} : { extraTabs })}
       contentLabel={t("nextly.places.document.content")}
       className={`pt-6 @4xl/content:pt-8 ${DOCUMENT_COLUMN_INSET}`}
     >

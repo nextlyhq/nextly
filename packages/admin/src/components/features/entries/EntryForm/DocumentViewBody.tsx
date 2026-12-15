@@ -25,18 +25,30 @@
 
 import type { FieldConfig } from "nextly/config";
 import type { JSX, ReactNode } from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { FormProvider, useWatch, type UseFormReturn } from "react-hook-form";
 
 import type { ViewedVersion } from "@admin/components/features/versions/document-history-context";
 import { useSuppressAdminChrome } from "@admin/components/layout/ChromeSuppression";
 import { PluginSlot } from "@admin/components/shared/plugin-slot";
+import type { PlaceTabEntry } from "@admin/components/shared/target-slot";
 import { useRoutedPathname } from "@admin/context/RoutedPathnameContext";
 import type { UseAutosaveRecoveryResult } from "@admin/hooks/useAutosaveRecovery";
 import { useSearchParams } from "@admin/hooks/useSearchParams";
-import { setSearchParam } from "@admin/lib/navigation";
+import { scrollToField } from "@admin/lib/errors/error-mapping";
+import { setSearchParam, setSearchParams } from "@admin/lib/navigation";
 import type { DocumentViewProps } from "@admin/lib/plugins/component-registry";
 import {
+  DOCUMENT_DETAILS_VIEW,
+  DOCUMENT_VIEW_PARAM,
   resolveViewField,
   rowContainerRoots,
   viewFieldCandidates,
@@ -45,17 +57,24 @@ import {
   type ViewFieldValues,
 } from "@admin/lib/plugins/document-view-registry";
 
+import { CopyFromLanguageScope } from "../CopyFromLanguageScope";
+
 import {
   liveRecoveryOffer,
   LiveDocumentRecoveryOffer,
 } from "./AutosaveRecoveryBanner";
+import { DOCUMENT_TAB_PARAM } from "./document-tab-address";
 import { useConditionValues } from "./document-view-field-gate";
 import {
   viewFieldRefusal,
   type ViewFieldRefusal,
 } from "./document-view-field-refusal";
-import { useOfferPendingRecovery } from "./DocumentActionsContext";
+import {
+  SaveActionFormProvider,
+  useOfferPendingRecovery,
+} from "./DocumentActionsContext";
 import { DocumentLockBanner } from "./DocumentLockBanner";
+import { DocumentPlaceExtraTabs } from "./DocumentPlaceTabs";
 import {
   DocumentRestoreProvider,
   type DocumentRestoreHandler,
@@ -63,7 +82,8 @@ import {
 } from "./DocumentRestoreContext";
 import { DocumentViewFieldChooser } from "./DocumentViewFieldChooser";
 import { DocumentViewFieldRefused } from "./DocumentViewFieldRefused";
-import { FieldRevealScope } from "./field-reveal";
+import { useEntryFieldsLayout } from "./EntryFormContext";
+import { FieldRevealScope, type FieldReveal } from "./field-reveal";
 import { FormErrorSummary } from "./FormErrorSummary";
 import { MissingDocumentViewComponent } from "./MissingDocumentViewComponent";
 import {
@@ -82,6 +102,14 @@ export interface DocumentViewMount {
   onExit: () => void;
   /** For a view offered on a field type: that type, whose field it edits. */
   fieldType?: string;
+  /**
+   * The document's own form body (its tabs, plugins' among them, and its
+   * fields), for the view to show in place of its own surface: what the
+   * editor draws on its edit screen, built for the field the view edits,
+   * which it leaves out where that field is a top-level one (`omitted`), as
+   * the view draws it. Absent, the view has no second view to show.
+   */
+  details?: (omitted: string | undefined) => ReactNode;
 }
 
 /** Which document the view is of, in the props the view receives. */
@@ -115,6 +143,183 @@ export interface DocumentViewBodyProps {
    * between them and the view, so the view keeps the rest of the height.
    */
   banner?: ReactNode;
+}
+
+/**
+ * A document view's second view: the document's own form body, shown in
+ * place of the view's own surface while the address says so
+ * (`?view=details`), so Back, a reload and a shared link open the same one.
+ */
+export interface DocumentDetails {
+  /** Whether the form's body shows rather than the view's own surface. */
+  readonly shown: boolean;
+  /**
+   * Show the form's body, or the view's own surface again, as a new entry in
+   * the browser's history. It moves within the document: nothing is saved,
+   * and the unsaved-work question is not asked. `tab` opens the body at one
+   * of its tabs (a tab's id, or null for the form's own fields).
+   */
+  readonly show: (shown: boolean, at?: { tab?: string | null }) => void;
+}
+
+/** The second view's state, for every part of the view that offers it. */
+const DocumentDetailsContext = createContext<DocumentDetails | null>(null);
+
+/** The form's body, drawn where the view places it. */
+const DocumentDetailsBodyContext = createContext<ReactNode>(null);
+
+/**
+ * The view's second view, the document's own form body, or null where the
+ * editor gives the view none (an editor that draws the view without its
+ * form, or outside a document view).
+ */
+export function useDocumentDetails(): DocumentDetails | null {
+  return useContext(DocumentDetailsContext);
+}
+
+/**
+ * The document's own form body, for a view to draw where its own surface
+ * is. Keep it drawn while the surface shows (hidden, never unmounted), so
+ * the form keeps its place, its open tab and whatever its fields hold.
+ * `tabs` are the view's own place's tabs (`usePlaceTabs`), drawn after the
+ * form's in the same row; one the form's place already has is drawn once.
+ * Draws nothing outside a view given a body.
+ */
+export function DocumentDetailsBody({
+  tabs,
+}: {
+  tabs?: readonly PlaceTabEntry[];
+}): ReactNode {
+  const body = useContext(DocumentDetailsBodyContext);
+  return (
+    <DocumentPlaceExtraTabs.Provider value={tabs}>
+      {body}
+    </DocumentPlaceExtraTabs.Provider>
+  );
+}
+
+/**
+ * Whether the address shows the form's body, and the way to change that:
+ * pushed, so Back returns to the other view. A view given no body reads the
+ * key as absent, so a stale address never hides its surface.
+ */
+function useDetailsAddress(available: boolean): DocumentDetails | null {
+  const params = useSearchParams();
+  const shown =
+    available && params[DOCUMENT_VIEW_PARAM] === DOCUMENT_DETAILS_VIEW;
+  const show = useCallback((next: boolean, at?: { tab?: string | null }) => {
+    setSearchParams({
+      [DOCUMENT_VIEW_PARAM]: next ? DOCUMENT_DETAILS_VIEW : null,
+      ...(at?.tab === undefined ? {} : { [DOCUMENT_TAB_PARAM]: at.tab }),
+    });
+  }, []);
+  return useMemo(
+    () => (available ? { shown, show } : null),
+    [available, shown, show]
+  );
+}
+
+/**
+ * The view's own field, as the form's body leaves it out: a top-level field
+ * only, since one inside a group or a row is drawn among others the body
+ * keeps. `undefined` where the view edits no field or one below the top.
+ */
+function omittedField(
+  editing: ViewFieldResolution<FieldConfig>
+): string | undefined {
+  if (editing.kind !== "field" || editing.formPath !== undefined) {
+    return undefined;
+  }
+  return editing.name.includes(".") ? undefined : editing.name;
+}
+
+/**
+ * The view's second view, where the editor gives one: its state, the form's
+ * body built without the view's own field, and "Show me" for the fields the
+ * body draws.
+ */
+function useSecondView(
+  details: DocumentViewMount["details"],
+  editing: ViewFieldResolution<FieldConfig>
+): {
+  state: DocumentDetails | null;
+  body: ReactNode;
+  reveal: FieldReveal | undefined;
+} {
+  const state = useDetailsAddress(details !== undefined);
+  const omitted = omittedField(editing);
+  const reveal = useDetailsReveal(state, omitted);
+  return { state, body: details?.(omitted), reveal };
+}
+
+/**
+ * The second view's state and the form's body, for the view below: the body
+ * inside its own Save form, so Enter in a field saves as it does on the edit
+ * screen. The view's own forms are not inside that element, so none of them
+ * saves the document.
+ */
+function DetailsProviders({
+  state,
+  body,
+  form,
+  recovering,
+  children,
+}: {
+  state: DocumentDetails | null;
+  body: ReactNode;
+  form: UseFormReturn<Record<string, unknown>>;
+  recovering: boolean;
+  children: ReactNode;
+}): JSX.Element {
+  return (
+    <DocumentDetailsContext.Provider value={state}>
+      <DocumentDetailsBodyContext.Provider
+        value={
+          state === null ? null : (
+            <SaveActionFormProvider form={form} recovering={recovering}>
+              <CopyFromLanguageScope>{body}</CopyFromLanguageScope>
+            </SaveActionFormProvider>
+          )
+        }
+      >
+        {children}
+      </DocumentDetailsBodyContext.Provider>
+    </DocumentDetailsContext.Provider>
+  );
+}
+
+/**
+ * "Show me" for a field the form's body draws: the body is shown, at the tab
+ * holding the field, and the field is brought into view and focused once it
+ * is drawn there. The view's own field, which the body leaves out, and a
+ * field the form does not draw, are not answered here.
+ */
+function useDetailsReveal(
+  details: DocumentDetails | null,
+  omitted: string | undefined
+): FieldReveal | undefined {
+  const layout = useEntryFieldsLayout();
+  const [pending, setPending] = useState<string | null>(null);
+  const shown = details?.shown === true;
+  useEffect(() => {
+    if (!shown || pending === null) return;
+    const frame = requestAnimationFrame(() => {
+      scrollToField(pending);
+      setPending(null);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [shown, pending]);
+  if (details === null) return undefined;
+  return path => {
+    const first = path.split(".")[0] ?? path;
+    if (omitted !== undefined && first === omitted) return null;
+    const where = layout?.tabOf(path) ?? null;
+    if (where === null) return null;
+    return () => {
+      setPending(path);
+      details.show(true, { tab: where.kind === "tab" ? where.id : null });
+    };
+  };
 }
 
 /**
@@ -369,7 +574,8 @@ function useChipRecoveryOffer(
  * Which field the view edits, from the address, and whether it may.
  *
  * Read here rather than by the view, so the rule the admin applies to the
- * address is the one answer. The gates are the field's own and those of the
+ * address is the one answer. With it, the view's second view, built for the
+ * field the view edits. The gates are the field's own and those of the
  * groups around it, as the form applies them: an address reaches a field the
  * form would not let the author edit, and the view is refused rather than
  * trusted to refuse.
@@ -377,7 +583,8 @@ function useChipRecoveryOffer(
 function useViewField(
   fieldType: string | undefined,
   fields: readonly FieldConfig[] | undefined,
-  form: UseFormReturn<Record<string, unknown>>
+  form: UseFormReturn<Record<string, unknown>>,
+  details: DocumentViewMount["details"]
 ) {
   const requested = useSearchParams().field;
   const values = useRowValues(fieldType, fields, form);
@@ -410,7 +617,8 @@ function useViewField(
     return snapshot =>
       viewFieldPathIn(fieldType, fields, address, snapshot ?? form.getValues());
   }, [address, inRow, fieldType, fields, form]);
-  return { editing, refusal, pathIn };
+  const second = useSecondView(details, editing);
+  return { editing, refusal, pathIn, second };
 }
 
 /**
@@ -550,10 +758,12 @@ export function DocumentViewBody({
    * through whatever navigation came next, with the work still unsaved.
    */
   const exit = view.onExit;
-  const { editing, refusal, pathIn } = useViewField(
+  // The view's field, and the form's body as the view's second view.
+  const { editing, refusal, pathIn, second } = useViewField(
     view.fieldType,
     fields,
-    form
+    form,
+    view.details
   );
   const { restoreRegistry, ...offered } = useViewRestore(
     recovery,
@@ -590,7 +800,7 @@ export function DocumentViewBody({
     <FormProvider {...form}>
       {/* The view draws some fields out of sight (a closed dialog): it says
           here how to show one, so a refused save's message offers "Show me". */}
-      <FieldRevealScope>
+      <FieldRevealScope fallback={second.reveal}>
         <div
           data-testid="document-view-frame"
           // The content area's height, handed down by the split around the
@@ -631,15 +841,22 @@ export function DocumentViewBody({
           <div className="min-h-0 flex-1" aria-busy={recovering || undefined}>
             <RecoveryOfferProvider value={recoveryOffer.value}>
               <DocumentRestoreProvider registry={restoreRegistry}>
-                <ViewArea
-                  editing={editing}
-                  refusal={refusal}
-                  withdrawn={offered.withdrawn}
-                  generation={offered.generation}
-                  reloads={lock.reloads}
-                  component={view.component}
-                  viewProps={viewProps}
-                />
+                <DetailsProviders
+                  state={second.state}
+                  body={second.body}
+                  form={form}
+                  recovering={recovering}
+                >
+                  <ViewArea
+                    editing={editing}
+                    refusal={refusal}
+                    withdrawn={offered.withdrawn}
+                    generation={offered.generation}
+                    reloads={lock.reloads}
+                    component={view.component}
+                    viewProps={viewProps}
+                  />
+                </DetailsProviders>
               </DocumentRestoreProvider>
             </RecoveryOfferProvider>
           </div>
