@@ -229,7 +229,7 @@ function besideOf(
  * with no keys of its own may still hold text, and every container stays. The language table is
  * not asked which of them do: another file of the same run, or a later save, may have taken the
  * group's column from it, and a statement naming it would then stop the way back. An entry that
- * had no group value is left with an empty one, which holds nothing.
+ * had no group value is left with an empty one, which shows any text a language still keeps for it.
  *
  * Asked of the fields as declared, as the language table is built: a group inside one with no
  * name keeps its text in its own structure.
