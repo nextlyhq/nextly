@@ -207,7 +207,7 @@ defineCollection({
 });
 ```
 
-`slugLetters: "latin"` keeps the rule addresses had before: `Café & menu` becomes `cafe-menu`, and a title with no Latin letter gets the fallback. `slugFallback` must itself be an address by the collection's rule (`"page"`, `"post"`, `"صفحہ"`); without it, an entry with nothing to make an address from gets a unique `entry-<time>-<random>` address. The Page Builder's pages use `page`. Both options change only new addresses.
+`slugLetters: "latin"` keeps the rule addresses had before: `Café & menu` becomes `cafe-menu`, and a title with no Latin letter gets the fallback. `slugFallback` must itself be an address by the collection's rule (`"page"`, `"post"`, `"صفحہ"`); without it, an entry with nothing to make an address from gets a unique `entry-<time>-<random>` address. A draft saved with no title at all gets none until its first title makes one (see [A draft's address waits for its title](/docs/guides/draft-published-status#a-drafts-address-waits-for-its-title)). The Page Builder's pages use `page`. Both options change only new addresses.
 
 ## Collection options
 

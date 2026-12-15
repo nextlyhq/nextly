@@ -113,7 +113,7 @@ export function TransferImport(): React.JSX.Element {
       const parsed: unknown = JSON.parse(await chosen.text());
       if (!looksExported(parsed)) {
         toast.error(
-          `"${chosen.name}" is not a page builder export. Choose a file exported from the Components, Sections or Header & footer list.`
+          `"${chosen.name}" is not a page builder export. Choose a file exported from the Components or Sections list.`
         );
         return;
       }
@@ -128,8 +128,7 @@ export function TransferImport(): React.JSX.Element {
   return (
     <div className="nx-pb-transfer-bar">
       <p className="nx-pb-transfer-bar__hint">
-        Bring in a section, component or header & footer exported from another
-        site.
+        Bring in a section or component exported from another site.
       </p>
       <Button
         ref={opener}

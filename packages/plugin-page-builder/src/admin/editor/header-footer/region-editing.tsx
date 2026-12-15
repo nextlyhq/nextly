@@ -68,7 +68,7 @@ import {
 } from "react";
 
 import { FACTS_PENDING, useComponentFacts } from "../../component-facts-client";
-import { sayFillNotices, type BuilderSets } from "../../filled-default-notice";
+import { sayFillNotices } from "../../filled-default-notice";
 import { siteRegionName, type RegionCardFacts } from "../../page-layout";
 import { useComponentEditing } from "../../pattern-capability-client";
 import { usePublishQuestion, type PublishQuestion } from "../../publish-offer";
@@ -659,7 +659,6 @@ function useRegionStore({
   removal,
   stored,
   rereadRegions,
-  sets,
   writeHeldSettings,
 }: {
   area: RegionArea | undefined;
@@ -671,7 +670,6 @@ function useRegionStore({
   session: DocumentSession;
   stored: (sent: BlockDocument) => void;
   rereadRegions: () => void;
-  sets: BuilderSets;
   /**
    * The held component settings' write: a setting made on a placement in the
    * header is made by the header's Save, as the page's is by the page's.
@@ -788,7 +786,7 @@ function useRegionStore({
       // The regions are drawn from the published set and components: a
       // publish changes them, and a draft adds "Draft changes not live".
       rereadRegions();
-      if (intent === "publish") void sayFillNotices(sets);
+      if (intent === "publish") void sayFillNotices();
       return true;
     },
     [
@@ -800,7 +798,6 @@ function useRegionStore({
       removal,
       stored,
       rereadRegions,
-      sets,
       writeHeldSettings,
       setBusy,
     ]
@@ -1301,7 +1298,6 @@ export function useRegionEditing({
   selection,
   canvas,
   requestLayers,
-  sets,
   page,
 }: {
   editing: EditingTargetState;
@@ -1316,8 +1312,6 @@ export function useRegionEditing({
   canvas: HTMLElement | null;
   /** Open Layers, where focus moves on entering. */
   requestLayers: () => void;
-  /** The builder's way to its sets, for the toast a filling publish says. */
-  sets: BuilderSets;
   /** What the page around the region does for it. */
   page: {
     /** Read the regions drawn around the page again. */
@@ -1374,7 +1368,6 @@ export function useRegionEditing({
     removal,
     stored: savePoint.stored,
     rereadRegions,
-    sets,
     writeHeldSettings,
   });
   const release = useCallback(() => setOpening(null), []);

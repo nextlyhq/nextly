@@ -50,8 +50,7 @@ export function siteFluidRange(
   /** Whether the site's code locks the range: then its own is not read. */
   locked = false
 ): FluidRangeWidths | undefined {
-  const own =
-    !locked && isPlainRecord(tokens) ? tokens.fluidRange : undefined;
+  const own = !locked && isPlainRecord(tokens) ? tokens.fluidRange : undefined;
   if (own !== undefined) return isFluidRange(own) ? own : undefined;
   const coded = code?.fluidRange;
   return coded !== undefined && isFluidRange(coded)

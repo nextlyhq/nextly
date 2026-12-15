@@ -2,7 +2,8 @@
 /**
  * The notice an author gets when the header (or footer) they published now
  * fills the site default, as the admin draws it: both lines, word for word,
- * and "Change in Header & footer" opening the list of sets. And when the
+ * and "Change in Settings" opening the site's Settings, where the default
+ * header and footer are chosen. And when the
  * screen asks for it: once the component is live with nothing unpublished,
  * never for any other document.
  */
@@ -53,14 +54,13 @@ const { showFillNotices, useFilledDefaultNotice } = await import(
   "./filled-default-notice"
 );
 
-const SETS = "/admin/collections/layouts";
+const SETTINGS = "/admin/plugins/nextlyhq-plugin-page-builder/settings";
 
 const filled = (
   area: "header" | "footer",
   title: string
 ): FillNoticesResult => ({
   fills: [{ area, component: { id: `${area}-1`, title } }],
-  setsAddress: SETS,
 });
 
 function Screen({ isComponent }: { isComponent: boolean }) {
@@ -90,7 +90,7 @@ afterEach(async () => {
 });
 
 describe("the notice that a first header now fills the default", () => {
-  it("says the header now shows on every page, that pages with their own keep theirs, and links to the admin's list of sets on the form", async () => {
+  it("says the header now shows on every page, that pages with their own keep theirs, and links to the site's Settings", async () => {
     render(<Toaster />);
     act(() => showFillNotices(filled("header", "Acme header")));
     expect(
@@ -101,28 +101,12 @@ describe("the notice that a first header now fills the default", () => {
     ).toBeTruthy();
     // A click alone: the toast's swipe handling asks for pointer capture,
     // which jsdom does not have.
-    fireEvent.click(
-      screen.getByRole("button", { name: "Change in Header & footer" })
-    );
-    expect(navigateTo).toHaveBeenCalledWith(SETS);
-  });
-
-  it("opens the Pages panel at its Header & footer group, in the builder", async () => {
-    const requestPanel = vi.fn();
-    const revealSets = vi.fn();
-    render(<Toaster />);
-    act(() =>
-      showFillNotices(filled("header", "Acme header"), {
-        requestPanel,
-        pages: { revealSets },
-      })
-    );
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Change in Header & footer" })
-    );
-    expect(requestPanel).toHaveBeenCalledWith("pages");
-    expect(revealSets).toHaveBeenCalled();
-    expect(navigateTo).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Change in Settings" }));
+    expect(navigateTo).toHaveBeenCalledWith(SETTINGS);
+    // No list of headers and footers of its own is named.
+    expect(
+      screen.queryByRole("button", { name: /Header & footer/ })
+    ).toBeNull();
   });
 
   it("says footer for a footer", async () => {
@@ -164,7 +148,7 @@ describe("the notice that a first header now fills the default", () => {
 
     // An edit not yet published, then its publish: asked again, told
     // nothing new.
-    answer = { item: { fills: [], setsAddress: SETS } };
+    answer = { item: { fills: [] } };
     status = { status: "published", hasWorkingDraft: true };
     view.rerender(
       <>

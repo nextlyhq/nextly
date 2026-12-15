@@ -32,6 +32,7 @@ import {
   BUILDER_VIEW_COMPONENT,
   COMPONENT_STORE_DELETE_HOST_COMPONENT,
   COMPONENT_LIST_TOOLS_COMPONENT,
+  COMPONENT_USE_AS_TABS_COMPONENT,
   COPY_MARK_CELL_COMPONENT,
   DELETE_COMPONENT_REPLACEMENT_COMPONENT,
   ENTRY_DESIGN_SECTION_COMPONENT,
@@ -46,6 +47,7 @@ import {
   REMOVE_LAYOUT_ACTION_COMPONENT,
   SET_BUILDER_VIEW_COMPONENT,
   SET_HOMEPAGE_ROW_ACTION_COMPONENT,
+  SITE_DEFAULT_MARK_CELL_COMPONENT,
   TEMPLATE_DELETE_COMPONENT,
   TEMPLATE_DESIGN_DETAILS_COMPONENT,
   TEMPLATE_OWN_DESIGNS_COMPONENT,
@@ -57,6 +59,9 @@ import type { BindingsToFixCard as BindingsToFixCardPart } from "./bindings-repo
 import type { BindingsToFixPage as BindingsToFixPagePart } from "./bindings-report/BindingsToFixPage";
 import type { BlocksField as BlocksFieldPart } from "./BlocksField";
 import { startBuilderOpen } from "./builder-open-start";
+import type { ComponentUseAsTabs as ComponentUseAsTabsPart } from "./components-list/ComponentUseAsTabs";
+import type { SiteDefaultMark as SiteDefaultMarkPart } from "./components-list/SiteDefaultMark";
+import type { UseAsField as UseAsFieldPart } from "./components-list/UseAsField";
 import type {
   ComponentListTools as ComponentListToolsPart,
   ComponentStoreDeleteHost as ComponentStoreDeleteHostPart,
@@ -216,6 +221,17 @@ const HomepageBadgeCell: typeof HomepageBadgeCellPart = lazyPart(() =>
 const SetHomepageRowAction: typeof SetHomepageRowActionPart = lazyPart(() =>
   import("./home-page-list").then(m => m.SetHomepageRowAction)
 );
+// The Components list: its All, Headers, Footers and Other tabs, the
+// "Site default" mark, and a component's "Use as" control.
+const ComponentUseAsTabs: typeof ComponentUseAsTabsPart = lazyPart(() =>
+  import("./components-list/ComponentUseAsTabs").then(m => m.ComponentUseAsTabs)
+);
+const SiteDefaultMark: typeof SiteDefaultMarkPart = lazyPart(() =>
+  import("./components-list/SiteDefaultMark").then(m => m.SiteDefaultMark)
+);
+const UseAsField: typeof UseAsFieldPart = lazyPart(() =>
+  import("./components-list/UseAsField").then(m => m.UseAsField)
+);
 
 /**
  * The blocks field's editor-form control.
@@ -250,6 +266,12 @@ const LAYOUT_AREAS_FIELD_PATH =
  */
 const SAVED_SECTION_SIZE_FIELD_PATH =
   "@nextlyhq/plugin-page-builder/admin#SavedSectionSizeField";
+
+/**
+ * A component's "Use as" in its admin form. Must match
+ * `USE_AS_FIELD_COMPONENT`, for the reason `BLOCKS_FIELD_PATH` gives.
+ */
+const USE_AS_FIELD_PATH = "@nextlyhq/plugin-page-builder/admin#UseAsField";
 
 /**
  * The template form's collection control. Must match
@@ -311,6 +333,11 @@ const COMPONENTS = {
   // Each row's family on the libraries' lists: Linked, or Copy.
   [LINKED_MARK_CELL_COMPONENT]: LinkedMarkCell,
   [COPY_MARK_CELL_COMPONENT]: CopyMarkCell,
+  // The Components list's tabs, its "Site default" mark, and a component's
+  // "Use as".
+  [COMPONENT_USE_AS_TABS_COMPONENT]: ComponentUseAsTabs,
+  [SITE_DEFAULT_MARK_CELL_COMPONENT]: SiteDefaultMark,
+  [USE_AS_FIELD_PATH]: UseAsField,
   // The Pages list's homepage badge and "Set as homepage…".
   [HOMEPAGE_BADGE_CELL_COMPONENT]: HomepageBadgeCell,
   [SET_HOMEPAGE_ROW_ACTION_COMPONENT]: SetHomepageRowAction,
@@ -352,6 +379,7 @@ export {
   BlocksField,
   ComponentListTools,
   ComponentStoreDeleteHost,
+  ComponentUseAsTabs,
   CopyMarkCell,
   DeleteComponentReplacement,
   EntryDesignSection,
@@ -369,12 +397,14 @@ export {
   SetBuilderView,
   SetHomepageRowAction,
   ShownOnSection,
+  SiteDefaultMark,
   TemplateAddressField,
   TemplateCollectionField,
   TemplateDeleteAction,
   TemplateDesignDetails,
   TemplateOwnDesigns,
   TransferImport,
+  UseAsField,
 };
 /**
  * Called by the app's generated component map to hand the editor the block
@@ -387,6 +417,12 @@ export { registerBlockEditorModules } from "./block-editor-modules";
 export type { BindingsToFixCardData } from "./bindings-report/BindingsToFixCard";
 export type { BlockEditorModules } from "./block-editor-modules";
 export type { BlocksFieldProps } from "./BlocksField";
+// The Components list's tabs, "Site default" mark and "Use as" props, named
+// so an app's generated component map, which holds them, can name them when
+// the app emits declarations.
+export type { ComponentUseAsTabsProps } from "./components-list/ComponentUseAsTabs";
+export type { SiteDefaultMarkProps } from "./components-list/SiteDefaultMark";
+export type { UseAsFieldProps } from "./components-list/UseAsField";
 // The Pages list's homepage cell and row action props, named so an app's
 // generated component map, which holds both registered parts, can name them
 // when the app emits declarations.

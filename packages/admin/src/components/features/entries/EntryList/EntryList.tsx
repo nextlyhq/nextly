@@ -347,12 +347,14 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
       value.startsWith(`${LANGUAGE_FILTER}:`)
     );
   // The page returns to the first whenever the choice changes, however it
-  // changed: a choice in the toolbar, or the back button restoring an older
-  // one. Kept on the page alone, a narrower choice would ask for a page past
-  // its last.
-  const pluginFilterChoice = JSON.stringify(
-    [...chosenPluginFilterOptions].sort(([a], [b]) => a.localeCompare(b))
-  );
+  // changed: a choice in the toolbar, the back button restoring an older one,
+  // or a link (a plugin's tabs above the list) moving the address to another
+  // `where`. Kept on the page alone, a narrower choice would ask for a page
+  // past its last.
+  const pluginFilterChoice = JSON.stringify([
+    [...chosenPluginFilterOptions].sort(([a], [b]) => a.localeCompare(b)),
+    whereParam ?? null,
+  ]);
   const [pagedPluginFilterChoice, setPagedPluginFilterChoice] =
     useState(pluginFilterChoice);
   if (pagedPluginFilterChoice !== pluginFilterChoice) {
