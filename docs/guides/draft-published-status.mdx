@@ -40,13 +40,13 @@ Both paths produce identical runtime behaviour -- the same column, the same admi
 
 ## What the system column does
 
-| Property | Value |
-|---|---|
-| Type | `varchar(20)` on Postgres / MySQL, `text` on SQLite |
-| Default | `'draft'` |
-| Nullable | No (NOT NULL) |
-| Indexed | Yes — `{collection}_status_idx` |
-| Allowed values | `'draft'`, `'published'` |
+| Property       | Value                                               |
+| -------------- | --------------------------------------------------- |
+| Type           | `varchar(20)` on Postgres / MySQL, `text` on SQLite |
+| Default        | `'draft'`                                           |
+| Nullable       | No (NOT NULL)                                       |
+| Indexed        | Yes — `{collection}_status_idx`                     |
+| Allowed values | `'draft'`, `'published'`                            |
 
 The Nextly runtime injects this column when `status: true` is set on the collection or single config. You never declare a `status` field yourself in `fields: [...]` -- and if a user-defined field with the same name exists, the system flag will conflict with it. Migrate any legacy `select({ name: "status" })` field off before toggling the system flag.
 
@@ -61,9 +61,7 @@ export const Homepage = defineSingle({
   slug: "homepage",
   status: true,
   label: { singular: "Homepage" },
-  fields: [
-    richText({ name: "hero" }),
-  ],
+  fields: [richText({ name: "hero" })],
 });
 ```
 
@@ -98,6 +96,11 @@ an empty required field is refused by the database, as before. Turning
 `status` on for a collection later relaxes its required columns the same way;
 turning it off makes them `NOT NULL` again, and the plan asks what to do about
 rows that hold no value, as it does when a field becomes required.
+
+The types `nextly generate:types` writes say the same: a read that can return a
+draft (`status: "draft"` or `"all"`, or `draft: true`) is typed so a required
+field may be empty, and a published read as always holding it. See
+[Reads that can return a draft](/docs/api-reference/direct-api#reads-that-can-return-a-draft).
 
 ## What a publish checks
 
