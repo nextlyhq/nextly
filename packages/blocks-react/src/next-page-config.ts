@@ -786,6 +786,15 @@ export interface ContentPageConfig {
       id: string,
       locale: string | undefined
     ) => Promise<ContentTemplate | null>;
+    /**
+     * Further collections whose writes change what {@link readFor} answers,
+     * such as where an entry's pick of one of its collection's templates is
+     * kept: the entry's cached design is tagged with each, beside
+     * `collection`, so a write to any of them refreshes it.
+     *
+     * @experimental Settles with entries' own designs.
+     */
+    readonly readForCollections?: readonly string[];
   };
   /**
    * The addresses collections' entries hold in `locale` under the path
