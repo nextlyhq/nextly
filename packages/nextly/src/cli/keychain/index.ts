@@ -49,6 +49,13 @@ export interface StoredSignIn {
   accessTokenExpiresAt: string;
   refreshToken: string;
   signInEndsAt: string;
+  /**
+   * The agent passes made from this sign-in, by agent, kept beside it so an agent's next runs use
+   * the same pass and count as one session. Read only through `door-client/agent-pass`, which
+   * drops an entry it cannot read; renewing the sign-in keeps them, and signing out removes them
+   * with it.
+   */
+  agentPasses?: Readonly<Record<string, unknown>>;
 }
 
 /** Where sign-ins are kept, and how to read, write and remove one. */
