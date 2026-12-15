@@ -466,7 +466,10 @@ describe("the record of the access approved", () => {
   it(
     "names the agent and the person after an add an agent ran",
     async () => {
-      const marker = { AI_AGENT: "codex" };
+      // A marker the usage-data detector reads and Next.js's build-time agent
+      // detector does not, so this file names no variable that would tell a
+      // build it is run by a coding agent.
+      const marker = { OPENCODE: "1" };
       const agent = detectAgent(marker).agent;
       expect(agent).toBeDefined();
       const site = await project();
