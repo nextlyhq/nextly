@@ -43,6 +43,7 @@ import { getFieldType } from "../../domains/schema/field-types/field-type-regist
 import { numberFieldStoresFractions } from "../../domains/schema/services/field-column-descriptor";
 import type { ValidationPublicData } from "../../errors/public-data";
 import type {
+  PluginDroppedValue,
   PluginFieldType,
   PluginFieldWrite,
   PluginFieldWriteCaller,
@@ -53,6 +54,11 @@ import type {
 import { addressableFields } from "../addressable-fields";
 
 import { detachedField } from "./detached-field";
+import {
+  droppedFields,
+  type StoredContainers,
+  watchedContainers,
+} from "./dropped-container-fields";
 import { applyFieldDefaults } from "./field-defaults";
 import {
   attachFieldValidators,
@@ -276,6 +282,18 @@ export interface EntryWriteContext {
     allowedType: string,
     target: PluginStoredValuesTarget
   ): Promise<ReadonlyMap<string, PluginStoredValue>>;
+  /**
+   * The entry's top-level repeaters and groups named, as its newest stored
+   * form holds them, in the write's language, read together on the write's
+   * own connection: what a write drops from them is judged against this
+   * (`dropped-container-fields`). `unreadable` where the read is refused.
+   * Absent on a write context that can't read them, which judges a drop as
+   * unreadable.
+   */
+  readStoredContainers?(
+    fields: readonly string[],
+    locale: string | undefined
+  ): Promise<StoredContainers>;
 }
 
 /**
@@ -1397,7 +1415,9 @@ async function validatePluginFieldType(
   label: string | undefined,
   write: WriteContext,
   options: ValidateEntryOptions,
-  issues: ValidationIssue[]
+  issues: ValidationIssue[],
+  /** Where the write drops the field with its container: what it held. */
+  dropped?: PluginDroppedValue
 ): Promise<void> {
   const refuse = (message: string): void => {
     issues.push({ path, code: "CUSTOM", message });
@@ -1417,6 +1437,7 @@ async function validatePluginFieldType(
       // entry itself is being created.
       mode: write.mode,
       ...pluginWriteArgs(options, field.type),
+      ...(dropped === undefined ? {} : { dropped }),
     });
 
     if (result === true) return;
@@ -1647,7 +1668,50 @@ export async function validateEntryData(
     options,
     issues
   );
+  await droppedFieldIssues(data, fields, options, issues);
   return withoutAddressWaitingForTitle(issues);
+}
+
+/**
+ * What an update drops with the repeater rows and groups holding it, judged
+ * by each field type that asked to judge its value being emptied: the stored
+ * containers the write sends are read once, on its own connection, and each
+ * dropped field is handed the empty value with what it held
+ * (`dropped-container-fields`). A field-group instance is judged at its own
+ * write, which reads nothing of its host's.
+ */
+async function droppedFieldIssues(
+  data: Record<string, unknown>,
+  fields: ValidatableField[],
+  options: ValidateEntryOptions,
+  issues: ValidationIssue[]
+): Promise<void> {
+  const entry = entryWriteOf(options);
+  if (options.mode !== "update" || entry === undefined) return;
+  if (entry.inFieldGroup === true) return;
+  const names = watchedContainers(data, fields);
+  if (names.length === 0) return;
+  const stored =
+    entry.readStoredContainers === undefined
+      ? "unreadable"
+      : await entry.readStoredContainers(names, writtenLanguage(entry));
+  const write = { data: entry.payload ?? data, mode: options.mode };
+  for (const { field, path, dropped } of droppedFields(data, fields, stored)) {
+    const validate = getFieldType(field.type)?.validate;
+    if (validate === undefined) continue;
+    const label = typeof field.label === "string" ? field.label : field.name;
+    await validatePluginFieldType(
+      validate,
+      field,
+      null,
+      path,
+      label,
+      write,
+      options,
+      issues,
+      dropped
+    );
+  }
 }
 
 /**

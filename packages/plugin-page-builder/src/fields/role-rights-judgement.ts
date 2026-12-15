@@ -35,7 +35,11 @@ import {
   type PageEditDefinitions,
   type PageEditKind,
 } from "@nextlyhq/blocks-engine";
-import type { PluginFieldIssue, PluginFieldWrite } from "@nextlyhq/plugin-sdk";
+import type {
+  PluginFieldIssue,
+  PluginFieldValidateArgs,
+  PluginFieldWrite,
+} from "@nextlyhq/plugin-sdk";
 
 import { asDocument } from "../component-store-source";
 
@@ -56,6 +60,8 @@ import { rowStoredForms } from "./row-stored-forms";
 /** The field judged, with the write's top-level payload (a row's id among it). */
 type JudgedWrite = JudgedField & {
   readonly data?: Record<string, unknown>;
+  /** Core's word that the write drops the field with its row or group. */
+  readonly dropped?: PluginFieldValidateArgs["dropped"];
   /** Core's word that no entry write is behind the value. */
   readonly notAnEntryWrite?: true;
 };
@@ -148,6 +154,20 @@ async function libraryDocuments(
   return documents;
 }
 
+/**
+ * What a dropped field held, as the stored forms it is judged against: one
+ * that can't be read, or isn't a document, is unreadable, so the drop is
+ * judged a removal of whatever it held.
+ */
+function droppedForms(
+  dropped: NonNullable<PluginFieldValidateArgs["dropped"]>
+): StoredForms {
+  const held = dropped.readable ? asDocument(dropped.stored) : null;
+  return held === null
+    ? { readable: false, forms: [] }
+    : { readable: true, forms: [held] };
+}
+
 /** The switches a set of kinds of change asks for, in the table's order. */
 function rightsFor(kinds: ReadonlySet<PageEditKind>): RoleRightName[] {
   const wanted = new Set([...kinds].map(kind => RIGHT_FOR_KIND[kind]));
@@ -176,8 +196,14 @@ async function kindsOfChange(
   const written = sent === null ? null : upgrade(sent);
   // A field in a repeater's row has no stored form core's read can name; it
   // is read from the entry instead, so an unchanged row asks nothing.
-  const asked = await stored();
-  const forms = asked.readable ? asked : await rowStoredForms(args);
+  // A field dropped with its row or group is judged against what core read
+  // it held; any other field in a row, against its row read from the entry.
+  const asked =
+    args.dropped === undefined ? await stored() : droppedForms(args.dropped);
+  const forms =
+    asked.readable || args.dropped !== undefined
+      ? asked
+      : await rowStoredForms(args);
   const baselines = forms.readable ? forms.forms.map(upgrade) : [];
   // Emptying a page that can't be read is a removal of whatever it held.
   if (written === null && !forms.readable) return [new Set(["structure"])];

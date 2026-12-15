@@ -61,6 +61,7 @@ import type {
   PluginStoredValueTarget,
 } from "../../../plugins/contributions";
 import { addressableFields } from "../../../shared/addressable-fields";
+import type { StoredContainers } from "../../../shared/lib/dropped-container-fields";
 import type { EntryWriteContext } from "../../../shared/lib/entry-validation";
 import type { LocalizedFieldRef } from "../../i18n/companion-join";
 import {
@@ -149,7 +150,62 @@ export function entryWriteContext(args: {
       readStoredField(args.connection, allowedType, target, records),
     readStoredOf: (allowedType, target) =>
       readStoredFieldOf(args.connection, allowedType, target, records),
+    readStoredContainers: (fields, locale) =>
+      readStoredContainers(args, fields, locale, records),
   };
+}
+
+/** Top-level repeaters and groups, which a container read may answer. */
+const CONTAINERS: FieldScope = {
+  only: "Only top-level repeaters and groups can be read here.",
+  admits: field => field.type === "repeater" || field.type === "group",
+};
+
+/**
+ * The entry's top-level containers `fields` as its newest stored form holds
+ * them, from one read of its row and its working draft, on the write's own
+ * connection. A read refused (a container kept per language whose store is
+ * not ready, one the path rule refuses) is `unreadable`, so what the write
+ * drops is refused rather than passed; any other failure fails the write.
+ */
+async function readStoredContainers(
+  write: {
+    kind: EntryWriteContext["kind"];
+    slug: string;
+    id?: string;
+    connection: StoredFieldConnection;
+  },
+  fields: readonly string[],
+  locale: string | undefined,
+  records: RegistryRecords
+): Promise<StoredContainers> {
+  if (write.kind === "collection" && write.id === undefined) return new Map();
+  const document =
+    write.kind === "single"
+      ? { single: write.slug }
+      : { collection: write.slug, id: write.id as string };
+  try {
+    const read = await readStoredFieldsOn(
+      write.connection,
+      CONTAINERS,
+      {
+        ...document,
+        fields: [...fields],
+        form: "draft",
+        ...(locale === undefined ? {} : { locale }),
+      },
+      { records }
+    );
+    return read.values;
+  } catch (error) {
+    if (
+      error instanceof NextlyError &&
+      (error.code === "INVALID_INPUT" || error.code === "SERVICE_UNAVAILABLE")
+    ) {
+      return "unreadable";
+    }
+    throw error;
+  }
 }
 
 /** What {@link storedReadsOn} answers. */

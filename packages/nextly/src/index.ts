@@ -688,6 +688,7 @@ export {
   type PluginFieldWrite,
   type PluginFieldWriteCaller,
   type PluginStoredValue,
+  type PluginDroppedValue,
   type PluginStoredValueTarget,
   type PluginStoredValuesTarget,
   type PluginFieldInstance,

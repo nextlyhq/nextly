@@ -37,6 +37,7 @@ import {
   openRemovalFor,
   type OpenRemovalReader,
 } from "../breakpoint-removal/lock-acceptance";
+import { asDocument } from "../component-store-source";
 
 import { storedFormsOnce } from "./added-undefined-ids";
 import { documentOf, type LayersLockUnjudged } from "./blocks-composition";
@@ -128,6 +129,10 @@ export async function layersLockIssues(
   migration?: MigrationSource
 ): Promise<PluginFieldIssue[]> {
   if (!judgesLayersLocks(args) || args.write === undefined) return [];
+  // Dropped with its row or group: judged against what core read it held.
+  if (args.dropped !== undefined) {
+    return droppedLockIssues(args, label, args.dropped, onUnjudged, migration);
+  }
   if (!isTopLevel(args.path)) {
     onUnjudged?.({
       field: args.path,
@@ -171,6 +176,37 @@ export async function layersLockIssues(
     return [];
   }
   return layersLockIssuesFor(changes, args.path, label);
+}
+
+/**
+ * A field dropped with its row or group, judged by the locks the stored
+ * value held: a locked block dropped that way is refused, as one removed
+ * from the field itself is. A stored value that can't be read is reported
+ * unjudged, as a language store not ready is at the top.
+ */
+function droppedLockIssues(
+  args: PluginFieldValidateArgs,
+  label: string,
+  dropped: NonNullable<PluginFieldValidateArgs["dropped"]>,
+  onUnjudged: ((found: LayersLockUnjudged) => void) | undefined,
+  migration: MigrationSource | undefined
+): PluginFieldIssue[] {
+  if (!dropped.readable) {
+    if (args.write !== undefined) {
+      onUnjudged?.({
+        field: args.path,
+        ...documentOf(args.write),
+        reason: "language-not-ready",
+      });
+    }
+    return [];
+  }
+  const held = asDocument(dropped.stored);
+  if (held === null) return [];
+  const changes = layersLockChanges(null, upgradedBy(migration)(held));
+  return changes.length === 0
+    ? []
+    : layersLockIssuesFor(changes, args.path, label);
 }
 
 /**
