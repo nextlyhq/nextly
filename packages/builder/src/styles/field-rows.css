@@ -255,7 +255,7 @@ fieldset.nx-inspector__fields {
 .nx-style-inspector__in-field-tag {
   display: flex;
   /*
-   * A word of it, 3.5rem, where the box has the room, and less where it
+   * "from site" whole, 4.5rem, where the box has the room, and less where it
    * hasn't: the tag gives its room up before the value, its unit and the
    * label beside the box do. A container, so its width is the room the box
    * gives it rather than its words: what the box needs at the least
@@ -264,14 +264,19 @@ fieldset.nx-inspector__fields {
    * what its value needs, and at the panel's narrowest and default widths
    * the label beside it was cut to "He…" for Height.
    */
-  flex: 0 1 3.5rem;
+  flex: 0 1 4.5rem;
   min-width: 0;
   container-type: inline-size;
   padding-inline-end: 0.25rem;
 }
 
-/* Under a word's room the tag is not drawn at all: never a lone letter. */
-@container (max-width: 3.4rem) {
+/*
+ * Under "from" and a letter or two the tag is not drawn at all: never a lone
+ * letter. Well under the room it asks for above, less its padding: the label's
+ * own tag is out of sight while this one is here, so wherever the box has the
+ * room, this one must be seen.
+ */
+@container (max-width: 2.4rem) {
   .nx-style-inspector__in-field-tag > * {
     display: none;
   }
@@ -288,8 +293,16 @@ fieldset.nx-inspector__fields {
   line-height: 1.4;
 }
 
-/* Its place kept while the field's own value is typed over it. */
-.nx-style-inspector__in-field-tag[data-held] {
+/*
+ * Its place kept while the field's own value is typed over it: a size field
+ * says so itself, and a field whose input shows the value in force as its
+ * placeholder has one typed once the placeholder is gone.
+ */
+.nx-style-inspector__in-field-tag[data-held],
+:is(.nx-style-inspector__numeric, .nx-colour-suggest):has(
+    > input:not(:placeholder-shown)
+  )
+  > .nx-style-inspector__in-field-tag[data-after-placeholder] {
   visibility: hidden;
 }
 
@@ -320,11 +333,15 @@ fieldset.nx-inspector__fields {
 }
 
 /*
- * Room for "from Desktop" whole where the box has it, given up long before
- * the value's: the value is what the box is for.
+ * As wide as its words, and given up long before the value's, down to
+ * "from site": a value never hides where it comes from, since the label's own
+ * tag is out of sight. No container here: the pair already counts none of its
+ * words in what the row needs, and the tag takes its width from them.
  */
 .nx-style-inspector__with-source > .nx-style-inspector__in-field-tag {
-  flex: 0 100 6rem;
+  flex: 0 100 auto;
+  min-width: 3rem;
+  container-type: normal;
   padding-inline-end: 0;
 }
 
@@ -370,6 +387,17 @@ fieldset.nx-inspector__fields {
   border: 0;
   box-shadow: none;
   background: transparent;
+}
+
+/*
+ * The colour's name and its source share the box: from its full width (its
+ * `w-full`) the field would shrink the source to nothing beside it.
+ */
+.nx-colour-suggest:has(> .nx-style-inspector__in-field-tag) > input {
+  flex: 1 1 5rem;
+  min-width: 0;
+  width: auto;
+  padding-inline-end: 0.25rem;
 }
 
 .nx-inspector__field:has(.nx-style-inspector__in-field-tag)

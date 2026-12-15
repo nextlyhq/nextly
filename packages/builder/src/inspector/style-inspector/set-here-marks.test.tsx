@@ -20,6 +20,7 @@ import {
   BASE_BREAKPOINT,
   clearBlocks,
   defaultSiteTokens,
+  PREVIEW_VIEWPORT_CONTAINER,
   registerBlocks,
   type BlockDocument,
   type BlockNode,
@@ -92,7 +93,7 @@ const PAGE: BlockDocument = {
       props: { text: "Hello", level: "h2" },
       styles: {
         base: {
-          [BASE_BREAKPOINT]: { fontSize: "18px", fontWeight: "700" },
+          [BASE_BREAKPOINT]: { fontSize: "18px", fontWeight: 700 },
           [TABLET]: { color: "#1d4ed8" },
         },
       },
@@ -125,11 +126,22 @@ function Host({ breakpoint }: { breakpoint: string }): React.JSX.Element {
       tokens={{ tokens: defaultSiteTokens() }}
       breakpoints={BREAKPOINTS}
       breakpoint={breakpoint}
+      // Previewed at that device, as the builder's canvas is, and what it
+      // shows there: the device's own tier over Desktop's.
+      previewContainer={PREVIEW_VIEWPORT_CONTAINER}
+      liveBreakpoints={
+        breakpoint === BASE_BREAKPOINT
+          ? [BASE_BREAKPOINT]
+          : [BASE_BREAKPOINT, breakpoint]
+      }
       // The compiler's cascade for the document as it is now, as the canvas
       // hands the panel one, so a reset is answered by what the page draws.
       cascade={pageStyleTrace({
         document: state.document,
-        styleContext: { breakpoints: BREAKPOINTS },
+        styleContext: {
+          breakpoints: BREAKPOINTS,
+          previewContainer: PREVIEW_VIEWPORT_CONTAINER,
+        },
         site: undefined,
         blocks: createBlockResolver(coreBlocks as never),
       })}
@@ -218,9 +230,9 @@ describe("a value set on this block", () => {
     expect(editor().document).toBe(before);
     expect(headingStyles()?.[BASE_BREAKPOINT]?.fontSize).toBe("18px");
     expect(setDot(row("fontSize"))).not.toBeNull();
-    // CONTROL: the click reached the label, which puts the author in its
-    // field.
-    expect(document.activeElement).toBe(row("fontSize").querySelector("input"));
+    // CONTROL: the label is the field's own, so a click on it puts the author
+    // in the field (jsdom moves no focus for one).
+    expect(label.control).toBe(row("fontSize").querySelector("input"));
   });
 });
 

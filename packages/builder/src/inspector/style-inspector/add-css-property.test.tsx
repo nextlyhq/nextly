@@ -396,8 +396,8 @@ describe("removing an added property", () => {
   });
 
   it("stays open, at + Add CSS property, once the last value it held is removed", () => {
-    // Opened because it holds a value, with no fold of the author's: removing
-    // that value must not close the section being worked in.
+    // Removing the last value the section held must not close it while it is
+    // being worked in.
     mount(pageOf(at({ display: "block", mixBlendMode: "multiply" }), STACK));
     const section = screen.getByRole("button", { name: /^CSS properties/ });
     expect(section.getAttribute("aria-expanded")).toBe("true");

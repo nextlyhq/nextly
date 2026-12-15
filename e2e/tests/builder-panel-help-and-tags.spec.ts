@@ -521,12 +521,20 @@ test.describe("the block panel's rows", () => {
         Math.abs((await setInspectorWidth(page, inspector, 320)) - 320)
       ).toBeLessThanOrEqual(1);
       const group = inspector.locator('[data-section="typography"]');
-      // The tag the text style gives its values, in its few words.
-      await expect(
-        group
-          .locator("[data-source-tag]", { hasText: /^from Text style$/ })
-          .first()
-      ).toBeVisible();
+      // Where each value comes from, seen in the field's own box: a number
+      // with a unit, one without, and a list. The label's own tag is out of
+      // sight then, so a tag hidden here would be seen nowhere.
+      for (const property of ["fontSize", "lineHeight", "fontWeight"]) {
+        const tag = group.locator(
+          `[data-property="${property}"] .nx-style-inspector__in-field-tag [data-source-tag]`
+        );
+        await expect(tag, property).toHaveText("from Text style");
+        await expect(tag, property).toBeVisible();
+        expect(
+          (await tag.boundingBox())?.width ?? 0,
+          `${property}'s source is wide enough to read`
+        ).toBeGreaterThan(30);
+      }
       const wrapped = await group.evaluate(section =>
         [
           ...section.querySelectorAll<HTMLElement>(

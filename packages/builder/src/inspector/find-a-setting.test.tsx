@@ -280,6 +280,10 @@ describe("Set here", () => {
   it("offers Show all settings while it is on, which turns it off", () => {
     mount();
     openTab("Style");
+    // A section the author has open, which the filter narrows.
+    fireEvent.click(screen.getByRole("button", { name: /^Background/ }));
+    const all = shownProperties();
+    expect(all.length).toBeGreaterThan(1);
     // Off: every setting is shown, so there is nothing to offer.
     expect(showAll()).toBeNull();
     fireEvent.click(toggle());
@@ -288,8 +292,8 @@ describe("Set here", () => {
     if (back === null) throw new Error("no Show all settings");
     fireEvent.click(back);
     expect(toggle().getAttribute("aria-pressed")).toBe("false");
-    // The rest of the open sections' settings are back.
-    expect(shownProperties().length).toBeGreaterThan(1);
+    // The rest of the open section's settings are back.
+    expect(shownProperties()).toEqual(all);
     expect(showAll()).toBeNull();
     // The line goes with the filter, so focus goes to the toggle.
     expect(document.activeElement).toBe(toggle());

@@ -51,6 +51,14 @@ function ruleOf(selector: string): Map<string, string> {
   return last.body;
 }
 
+/** What the sheet gives `name` on `selector`, the last rule saying it winning. */
+function valueOf(selector: string, name: string): string | undefined {
+  return rules()
+    .filter(rule => rule.selectors.includes(selector) && rule.body.has(name))
+    .at(-1)
+    ?.body.get(name);
+}
+
 const SET_DOT = '.nx-style-inspector__provenance[data-provenance="authored"]';
 
 describe("a value set on this block", () => {
@@ -130,8 +138,28 @@ describe("a value from elsewhere, in its field's box", () => {
       ".nx-colour-suggest:has(> .nx-style-inspector__in-field-tag)",
     ]) {
       expect(ruleOf(box).get("border")).toBe("1px solid var(--nx-input)");
-      expect(ruleOf(`${box} > input`).get("border")).toBe("0");
+      expect(valueOf(`${box} > input`, "border")).toBe("0");
     }
+  });
+
+  it("has room to be seen: hidden only well under the room it asks for", () => {
+    // The label's own tag is out of sight while this one is in the box, so a
+    // tag hidden at the width it asks for would leave the source nowhere.
+    const tag = ruleOf(".nx-style-inspector__in-field-tag");
+    const asked = /^0 1 ([\d.]+)rem$/.exec(tag.get("flex") ?? "")?.[1];
+    const padding = Number.parseFloat(tag.get("padding-inline-end") ?? "");
+    const hiddenAt =
+      /@container \(max-width: ([\d.]+)rem\) \{\s*\.nx-style-inspector__in-field-tag > \*/.exec(
+        CHROME
+      )?.[1];
+    // What is measured is the room inside the tag's padding.
+    expect(Number(asked) - padding).toBeGreaterThan(Number(hiddenAt) + 1);
+    // In a list it is never narrower than "from site", and never hidden.
+    const listed = ruleOf(
+      ".nx-style-inspector__with-source > .nx-style-inspector__in-field-tag"
+    );
+    expect(listed.get("min-width")).toBe("3rem");
+    expect(listed.get("container-type")).toBe("normal");
   });
 
   it("is in small quiet words", () => {

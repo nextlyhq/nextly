@@ -24,6 +24,7 @@ import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
 import { pressSave } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
+import { openPanelSection } from "./support/builder-chrome";
 import { LOCK } from "./support/locks";
 import { storedPageNodes } from "./support/stored-page";
 import { test } from "./support/test";
@@ -172,10 +173,11 @@ async function saveDraft(page: Page): Promise<void> {
   await saved;
 }
 
-/** The Style tab's section labels, in order, without the "has values" words. */
+/** The Style tab's section labels, in order, without what they hold. */
 async function sectionLabels(page: Page): Promise<string[]> {
-  // The dot sits inside the label, beside the name, and carries its own
-  // words for a screen reader; the name is the label without it.
+  // How many values are set and the dot sit inside the label, beside the
+  // name, the dot with words of its own for a screen reader; the name is the
+  // label without them.
   return page
     .locator(
       ".nx-style-inspector [data-section] .nx-style-inspector__section-label"
@@ -183,6 +185,7 @@ async function sectionLabels(page: Page): Promise<string[]> {
     .evaluateAll(labels =>
       labels.map(label => {
         const name = label.cloneNode(true) as HTMLElement;
+        name.querySelector(".nx-style-inspector__section-count")?.remove();
         name.querySelector(".nx-style-inspector__section-dot")?.remove();
         return name.textContent ?? "";
       })
@@ -298,8 +301,9 @@ async function openSections(page: Page): Promise<string[]> {
 
 /**
  * The Style tab on the section block, settled, with every section collapsed
- * from the panel's options menu, since a section holding a value starts open:
- * the headers then sit together in view, where a click can be aimed at one.
+ * from the panel's options menu, since the tab's first section can start
+ * open: the headers then sit together in view, where a click can be aimed at
+ * one.
  */
 async function sectionStyleTab(page: Page): Promise<void> {
   const id = await createPage(page.request);
@@ -478,6 +482,7 @@ test.describe("the inspector", () => {
     await select(page, HEADING);
 
     await page.getByRole("tab", { name: "Advanced" }).click();
+    await openPanelSection(page, "Advanced", "HTML");
     const cssId = page.getByRole("textbox", { name: "Anchor (ID)" });
     await expect(cssId).toHaveValue("intro");
     await expect(
@@ -521,6 +526,7 @@ test.describe("the inspector", () => {
     });
     await select(page, HEADING);
     await page.getByRole("tab", { name: "Advanced" }).click();
+    await openPanelSection(page, "Advanced", "HTML");
     await expect(
       page.getByRole("textbox", { name: "Anchor (ID)" })
     ).toHaveValue("intro-two");
@@ -541,6 +547,8 @@ test.describe("the inspector", () => {
     // Offered on a container, not on a heading.
     await select(page, HEADING);
     await page.getByRole("tab", { name: "Advanced" }).click();
+    // Opened once, it stays open for the section selected next.
+    await openPanelSection(page, "Advanced", "HTML");
     // The control: the Advanced tab is on screen, so the switch's absence
     // is the heading's, not a hidden tab's.
     await expect(

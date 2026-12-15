@@ -315,7 +315,7 @@ describe("the source tag in an empty field's box", () => {
 
   it("marks the value in force inside the box, where it shows", () => {
     render(<Live />);
-    expect(tagBox()?.textContent).toBe("Body · default text");
+    expect(tagBox()?.textContent).toBe("from Body · default text");
     expect(tagBox()?.hasAttribute("data-held")).toBe(false);
   });
 

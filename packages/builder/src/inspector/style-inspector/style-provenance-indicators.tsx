@@ -370,7 +370,7 @@ export function describeProvenance(
     full: `Comes from ${place}`,
     // A block's defaults reading one of the site's variables whole hand on
     // the site's value: a Divider's line is the site's border color, which
-    // the site sets in Design, so its tag says "Border · site".
+    // the site sets in Design, so its tag says "from site".
     fromSite:
       from.kind === "blockType" && readsSiteVariable(entry, tokenPrefix),
   };

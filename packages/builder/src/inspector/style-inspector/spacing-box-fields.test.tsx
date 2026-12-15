@@ -588,7 +588,7 @@ describe("the gap's value in force", () => {
     const row = gapRow(at({ display: "flex", flexDirection: "column" }));
     expect(hint(row)).toBe("16 → 20 px");
     expect(row.querySelector("[data-source-tag]")?.textContent).toBe(
-      "Default gap · site"
+      "from site"
     );
   });
 

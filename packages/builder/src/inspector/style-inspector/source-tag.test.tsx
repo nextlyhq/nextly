@@ -458,6 +458,9 @@ describe("a value that comes from a variable", () => {
     const tag = field.querySelector("[data-source-tag]");
     expect(tag?.textContent).toBe("from Hero style");
     expect(field.querySelector("input")?.placeholder).toBe("Surface");
+    // In the box too, after the variable's name: named once, not twice.
+    const inBox = field.querySelector(".nx-style-inspector__in-field-tag");
+    expect(inBox?.textContent).toBe("from Hero style");
     expect(tag?.getAttribute("aria-label")).toBe(
       "Comes from Hero block style, as the Surface variable"
     );

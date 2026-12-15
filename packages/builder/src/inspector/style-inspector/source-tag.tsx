@@ -68,10 +68,16 @@ export function SourceTag({ tag, full }: SourceTagWords): React.JSX.Element {
 export function InFieldTag({
   words,
   held,
+  afterPlaceholder = false,
 }: {
   words: SourceTagWords | undefined;
   /** Whether it only holds its place, the field having a value now. */
   held: boolean;
+  /**
+   * Whether the value it marks is the input's placeholder, so the tag goes
+   * out of sight with it once something is typed (`field-rows.css`).
+   */
+  afterPlaceholder?: boolean;
 }): React.JSX.Element | null {
   if (words === undefined) return null;
   return (
@@ -79,6 +85,7 @@ export function InFieldTag({
       className="nx-style-inspector__in-field-tag"
       aria-hidden="true"
       data-held={held ? "" : undefined}
+      data-after-placeholder={afterPlaceholder ? "" : undefined}
     >
       <SourceTag {...words} />
     </span>
@@ -86,12 +93,19 @@ export function InFieldTag({
 }
 
 /**
- * The tag in a field's box, from what the field shell says reaches the
- * field: nothing while the field holds a value of its own, or while its row
- * offers a jump to the source instead.
+ * The tag after a typed field that shows the value in force as its
+ * placeholder, from what the field shell says reaches the field: nothing
+ * while the field holds a value of its own, or while its row offers a jump
+ * to the source instead, and out of sight while something is typed.
  */
 export function InFieldSource(): React.JSX.Element | null {
-  return <InFieldTag words={React.useContext(InheritedTag)} held={false} />;
+  return (
+    <InFieldTag
+      words={React.useContext(InheritedTag)}
+      held={false}
+      afterPlaceholder
+    />
+  );
 }
 
 /**

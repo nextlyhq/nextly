@@ -4,11 +4,12 @@
  *
  * - Design › Styles › Button › Primary: in Normal, Hover and Disabled, the
  *   Background color left empty shows the colour it inherits, named by its
- *   variable, grayed, its swatch painted, and tagged "Block defaults".
+ *   variable, grayed, its swatch painted, and tagged "from site", since the
+ *   block's default is one of the site's colours.
  * - A worn style (Secondary), edited at Hover, shows its own Normal value
- *   tagged "Normal".
+ *   tagged "from Normal".
  * - A placed Button wearing Secondary, at Hover and Disabled: its empty
- *   Background color says "Secondary style", named by its variable.
+ *   Background color says "from Secondary style", named by its variable.
  * - The variable's code name shows only while "Show CSS names" is on.
  *
  * Reads the site's styles and writes none, so it takes the site style's
@@ -152,7 +153,10 @@ async function inheritedBackground(page: Page) {
       (element as HTMLElement).style.getPropertyValue("--nx-swatch")
     ),
     inherited: (await swatch.getAttribute("data-inherited")) !== null,
-    tag: await row.locator("[data-source-tag]").textContent(),
+    // Drawn in the field's box, after the value it marks.
+    tag: await row
+      .locator(".nx-style-inspector__in-field-tag [data-source-tag]")
+      .textContent(),
   };
 }
 
@@ -177,7 +181,7 @@ test.describe("every state shows what it inherits", () => {
       expectNamed(shown.hint);
       expect(shown.painted, state).not.toBe("");
       expect(shown.inherited, state).toBe(true);
-      expect(shown.tag, state).toBe("from Block defaults");
+      expect(shown.tag, state).toBe("from site");
     }
   });
 
