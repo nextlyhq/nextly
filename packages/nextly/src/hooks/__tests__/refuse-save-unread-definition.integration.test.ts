@@ -276,8 +276,9 @@ describe.each(getConfiguredTestDialects())(
       const before = await count(app);
       const seen = failNthSave(2);
 
-      const answer = await app
-        .getService<CollectionsHandler>("collectionsHandler")
+      const answer = await (
+        app.getService("collectionsHandler") as CollectionsHandler
+      )
         .getEntryService()
         .createEntries({ collectionName: "rsu_posts", overrideAccess: true }, [
           dirty(),
@@ -306,8 +307,7 @@ describe.each(getConfiguredTestDialects())(
       }
       const seen = failNthSave(2);
 
-      await app
-        .getService<CollectionsHandler>("collectionsHandler")
+      await (app.getService("collectionsHandler") as CollectionsHandler)
         .getEntryService()
         .updateEntries(
           { collectionName: "rsu_posts", overrideAccess: true },
