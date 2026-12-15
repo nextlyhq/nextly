@@ -63,6 +63,12 @@ between blocks comes from the container holding them (see
 with it, so a row reads like "28 / 1.2". The built-in sizes are H1 to H6 and Small. They
 are in `rem`, so they grow with the text size a reader sets in their browser.
 
+A new site makes H1 to H3 its own [fluid sizes](#fluid-sizes), so headings grow with the
+screen: H1 from 32px to 48px, H2 from 28px to 36px and H3 from 24px to 28px, across the
+fluid range. H4 to H6 and Small stay fixed. They are written once, when the site is made:
+a site made before keeps the sizes it has, and a site whose code supplies type sizes of
+its own gets none.
+
 Choose a row to change its **Size** and **Line height**. Everything that uses it
 follows: a Default text row, a text style or a block. **+ Add type size** adds a size of
 your own.
@@ -87,6 +93,11 @@ range: **Smallest screen** and **Largest screen**, 360px and 1280px to start wit
 them under **Default text**, or from **Change range** inside **Fluid…**. Changing the range
 remakes every size made with **Fluid…**, as one step that a single undo takes back. A
 size you typed yourself, a `clamp()` for example, is left as it is.
+
+To stop a size growing, choose **Fixed** above it. Before anything changes, the editor
+says the one size it will keep, the size on large screens: "Fixed keeps 48px on every
+screen." Choose **Keep 48px** to apply it, or **Cancel** to leave it fluid. While the
+editor is still open, choosing **Fluid** again brings back the two sizes it had.
 
 ## Text styles
 

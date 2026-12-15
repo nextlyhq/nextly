@@ -28,7 +28,7 @@ import {
   type LocaleTranslationMeta,
 } from "../translation-meta";
 
-import { EntryTableCell } from "./EntryTableCell";
+import { DateTimeText, EntryTableCell } from "./EntryTableCell";
 import { LanguageChips } from "./LanguageChips";
 import { ReviewCell, rowReviewParts } from "./ReviewCell";
 import type { TitleLanguage } from "./TitleLanguageSelect";
@@ -719,9 +719,13 @@ export function buildEntryColumns(
                 ? row.created_at
                 : row.updated_at) as string | undefined);
             if (!raw) return <span className="text-muted-foreground">-</span>;
+            // Broken between its date and its time where the list is short
+            // of room, so the column gives way rather than the list
+            // scrolling across.
             return (
-              <span className="whitespace-nowrap text-sm text-muted-foreground">
-                {formatDateWithAdminTimezone(
+              <DateTimeText
+                className="text-sm text-muted-foreground"
+                text={formatDateWithAdminTimezone(
                   raw,
                   {
                     year: "numeric",
@@ -733,7 +737,12 @@ export function buildEntryColumns(
                   },
                   "-"
                 )}
-              </span>
+                date={formatDateWithAdminTimezone(
+                  raw,
+                  { year: "numeric", month: "short", day: "numeric" },
+                  "-"
+                )}
+              />
             );
           },
         });
