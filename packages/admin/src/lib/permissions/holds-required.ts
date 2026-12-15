@@ -11,15 +11,22 @@
 export type RequiredPermission = string | string[];
 
 /**
- * Nothing required is open to everyone. An empty list is not that: it is any
- * one of no permissions, so it is closed, as the guard reads it.
+ * Whether the reader holds the permission named, or any one of those listed.
+ * An empty list is any one of no permissions, so nobody holds it.
  */
+export function holdsAnyOf(
+  required: RequiredPermission,
+  can: (permission: string) => boolean
+): boolean {
+  return typeof required === "string"
+    ? can(required)
+    : required.some(permission => can(permission));
+}
+
+/** The same, where nothing required is open to everyone. */
 export function holdsRequired(
   required: RequiredPermission | undefined,
   can: (permission: string) => boolean
 ): boolean {
-  if (!required) return true;
-  return typeof required === "string"
-    ? can(required)
-    : required.some(permission => can(permission));
+  return !required || holdsAnyOf(required, can);
 }

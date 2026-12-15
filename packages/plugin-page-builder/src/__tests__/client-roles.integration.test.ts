@@ -47,7 +47,6 @@ import { TEMPLATES_SLUG } from "../collections/templates";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
 import { ROLE_RIGHTS } from "../fields/role-rights";
 import { PAGE_BUILDER_MENU, PAGE_BUILDER_PAGES } from "../overview/admin-panel";
-import { OVERVIEW_ROUTE_PATH } from "../overview/contract";
 import { pageBuilder } from "../plugin";
 import { SITE_CODE_SLUG } from "../site-code/storage";
 import { STARTER_DESIGN_VALUES } from "../site-style-starter";
@@ -482,37 +481,34 @@ describe.each(getConfiguredTestDialects())(
         }
       });
 
-      it("is listed the libraries and Missing fields in the Page Builder's panel, and opens neither Settings nor Fonts", async () => {
+      it("holds, of what the panel's items and pages ask, reading the libraries and editing pages, and nothing Settings or Fonts is for", async () => {
         const services = new ServiceContainer(t.adapter);
         const role = await services.roles.findRoleIdBySlug(slug);
-        const permissions = await services.rolePermissions.listRolePermissions(
-          String(role!.id)
-        );
-        const held = new Set(
-          permissions.map(({ action, resource }) => `${action}-${resource}`)
-        );
-        // As the admin decides it: a library for whoever may read its
-        // collection, anything else for a holder of any permission it names.
-        const isFor = (required: string | readonly string[] | undefined) =>
-          required === undefined ||
-          [required].flat().some(permission => held.has(permission));
-        const listed = PAGE_BUILDER_MENU.filter(
-          item =>
-            isFor(item.collection && `read-${item.collection}`) &&
-            isFor(item.requiredPermission)
-        );
-        expect(listed.map(item => item.label)).toEqual([
-          "Components",
-          "Sections",
-          "Collection templates",
-          "Missing fields",
-        ]);
-        const opened = PAGE_BUILDER_PAGES.filter(page =>
-          isFor(page.requiredPermission)
-        );
-        expect(opened.map(page => page.path)).toEqual([
-          OVERVIEW_ROUTE_PATH,
-          "/bindings-to-fix",
+        const held = (
+          await services.rolePermissions.listRolePermissions(String(role!.id))
+        ).map(({ action, resource }) => `${action}-${resource}`);
+        const asked = [
+          ...PAGE_BUILDER_MENU.flatMap(item => [
+            ...(item.collection === undefined
+              ? []
+              : [`read-${item.collection}`]),
+            ...[item.requiredPermission ?? []].flat(),
+          ]),
+          ...PAGE_BUILDER_PAGES.flatMap(page =>
+            [page.requiredPermission ?? []].flat()
+          ),
+        ];
+        // What the role holds. What that shows and opens is the admin's
+        // answer, asked of its own menu and guard for these four in its
+        // plugin-pages-by-role.test.tsx, and of the whole admin in the
+        // browser by page-builder-settings.spec.ts.
+        expect(
+          [...new Set(asked)].filter(permission => held.includes(permission))
+        ).toEqual([
+          `read-${COMPONENTS_SLUG}`,
+          `read-${PATTERNS_SLUG}`,
+          `read-${TEMPLATES_SLUG}`,
+          `update-${PAGES_SLUG}`,
         ]);
       });
 

@@ -14,6 +14,7 @@ import { gotoAdmin } from "./support/admin";
 import {
   PAGE_EDITOR_PERMISSIONS,
   signInAsLimitedUser,
+  signInWithSiteRole,
 } from "./support/limited-user";
 import { LOCK } from "./support/locks";
 import { openSiteSettings } from "./support/settings-doors";
@@ -26,6 +27,7 @@ test.describe.configure({ lock: [LOCK.siteStyle], timeout: 180_000 });
 
 const ENTRIES = "/admin/api/collections/pages/entries";
 const SETTINGS_PAGE = "/plugins/nextlyhq-plugin-page-builder/settings";
+const FONTS_PAGE = "/plugins/nextlyhq-plugin-page-builder/fonts";
 const STAMP = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
 /** A breakpoint only this run names, so both doors are seen reading it. */
@@ -154,3 +156,48 @@ test("someone who may change only the design reaches Settings from the menu, see
     await designer.context.close();
   }
 });
+
+for (const role of ["content-editor", "page-builder"]) {
+  test(`someone with the ready-made ${role} role is listed the libraries and no Settings, and is refused its page`, async ({
+    browser,
+    page,
+  }) => {
+    const baseURL = test.info().project.use.baseURL ?? "";
+    const client = await signInWithSiteRole(
+      browser,
+      page.request,
+      baseURL,
+      role
+    );
+    try {
+      const view = await client.context.newPage();
+      await view.setViewportSize({ width: 1440, height: 900 });
+      await gotoAdmin(view, "/plugins/nextlyhq-plugin-page-builder/overview");
+      const panel = view.getByTestId("sub-sidebar");
+      // The control: the panel has drawn, with what this role may open.
+      for (const library of [
+        "Components",
+        "Sections",
+        "Collection templates",
+      ]) {
+        await expect(
+          panel.getByRole("link", { name: new RegExp(`^${library}\\b`) })
+        ).toBeVisible();
+      }
+      await expect(panel.getByRole("group", { name: "Site" })).toHaveCount(0);
+      await expect(
+        panel.getByRole("link", { name: /^(Settings|Fonts)$/ })
+      ).toHaveCount(0);
+      for (const address of [SETTINGS_PAGE, FONTS_PAGE]) {
+        await gotoAdmin(view, address);
+        await expect(
+          view.getByRole("heading", {
+            name: "You don't have access to this page",
+          })
+        ).toBeVisible();
+      }
+    } finally {
+      await client.context.close();
+    }
+  });
+}
