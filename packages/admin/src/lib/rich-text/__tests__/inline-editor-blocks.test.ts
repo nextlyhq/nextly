@@ -229,3 +229,43 @@ describe("what a whole passage's selection holds", () => {
     session.detach();
   });
 });
+
+describe("putting the caret in a block of the passage", () => {
+  it("puts it in the block named, even an empty one after a heading", async () => {
+    const { session } = await attach(
+      passage(
+        { type: "heading", tag: "h2", children: [words("Title")] },
+        { type: "paragraph", children: [] },
+        { type: "heading", tag: "h3", children: [words("Next")] }
+      )
+    );
+
+    session.focus({ block: 1, offset: 0 });
+    await settle();
+
+    // The empty paragraph: not the end of the heading before it, which a
+    // character offset alone cannot tell apart, nor the passage's end.
+    expect(session.selection()?.block).toBe("paragraph");
+    session.detach();
+  });
+
+  it("puts it that many characters into the block's words", async () => {
+    const { session } = await attach(
+      passage(
+        { type: "heading", tag: "h2", children: [words("One")] },
+        { type: "heading", tag: "h3", children: [words("Two")] }
+      )
+    );
+
+    session.focus({ block: 0, offset: 1 });
+    await settle();
+
+    expect(session.selection()?.block).toBe("h2");
+    // Between "O" and "ne": neither the block's start nor its end.
+    const caret = document.getSelection();
+    expect(caret?.isCollapsed).toBe(true);
+    expect(caret?.focusNode?.textContent).toBe("One");
+    expect(caret?.focusOffset).toBe(1);
+    session.detach();
+  });
+});
