@@ -277,9 +277,7 @@ function VersionPicker({
           disabled={disabled}
           className={triggerClass}
         >
-          <span className="min-w-0 truncate">
-            {chosen?.label ?? "Choose…"}
-          </span>
+          <span className="min-w-0 truncate">{chosen?.label ?? "Choose…"}</span>
           <ChevronDown
             className="size-4 shrink-0 text-muted-foreground"
             aria-hidden="true"
@@ -291,7 +289,10 @@ function VersionPicker({
         className="w-[var(--radix-popover-trigger-width)] min-w-[18rem] max-w-[calc(100vw-2rem)] p-0"
       >
         <Command>
-          <CommandInput placeholder="Search versions" aria-label="Search versions" />
+          <CommandInput
+            placeholder="Search versions"
+            aria-label="Search versions"
+          />
           <CommandList className="max-h-72">
             <CommandEmpty>No version matches.</CommandEmpty>
             {groups.map(group =>

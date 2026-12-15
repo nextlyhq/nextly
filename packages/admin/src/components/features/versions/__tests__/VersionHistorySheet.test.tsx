@@ -947,9 +947,7 @@ describe("VersionHistorySheet", () => {
     act(() => published()!.request());
 
     expect(apply).not.toHaveBeenCalled();
-    expect(
-      await screen.findByText(/^Restore from /)
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/^Restore from /)).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: /Title/ })).toBeChecked();
   });
 
@@ -971,9 +969,7 @@ describe("VersionHistorySheet", () => {
 
     renderPublishing({ canRestore: true }, editor);
 
-    expect(
-      await screen.findByText(/^Restore from /)
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/^Restore from /)).toBeInTheDocument();
     // Asked once: the address no longer says to restore.
     expect(window.location.search).not.toContain("restore=");
     expect(apply).not.toHaveBeenCalled();
@@ -1222,7 +1218,9 @@ describe("VersionHistorySheet", () => {
     expect(within(foot!).queryByRole("button", { name: "Undo" })).toBeNull();
     // Focus stays in the notice, its Undo gone.
     await waitFor(() =>
-      expect(within(foot!).getByRole("button", { name: "Dismiss" })).toHaveFocus()
+      expect(
+        within(foot!).getByRole("button", { name: "Dismiss" })
+      ).toHaveFocus()
     );
   });
 

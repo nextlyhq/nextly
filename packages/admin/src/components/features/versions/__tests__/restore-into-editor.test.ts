@@ -123,11 +123,19 @@ describe("restoreIntoEditor", () => {
     const { editor, apply } = editorWith();
     const at = "2026-10-02T14:02:00";
 
-    restoreIntoEditor({ editor, rows, names: ["bio"], versionNo: 3, savedAt: at });
+    restoreIntoEditor({
+      editor,
+      rows,
+      names: ["bio"],
+      versionNo: 3,
+      savedAt: at,
+    });
 
     expect(apply.mock.calls[0]?.[3]).toBe(versionTime(at));
     const message = toastSuccess.mock.calls[0]?.[0] as string;
-    expect(message).toBe(`1 field restored from ${versionTime(at)}. Not saved yet.`);
+    expect(message).toBe(
+      `1 field restored from ${versionTime(at)}. Not saved yet.`
+    );
     expect(message).not.toMatch(/version/);
   });
 

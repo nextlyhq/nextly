@@ -99,9 +99,9 @@ test.describe("the comparison page", () => {
     await expect(
       dialog.getByRole("heading", { name: /^Restore from .+\?$/ })
     ).toBeVisible({ timeout: 30_000 });
-    await expect(
-      dialog.getByRole("heading", { name: /version/i })
-    ).toHaveCount(0);
+    await expect(dialog.getByRole("heading", { name: /version/i })).toHaveCount(
+      0
+    );
     await expect(dialog.getByText(`Version ${second}`)).toBeVisible();
     await dialog.getByRole("button", { name: /^Restore \d+ fields?$/ }).click();
     await expect(
@@ -205,9 +205,9 @@ test.describe("the comparison page", () => {
       page,
       `/collections/history-notes/${id}/versions?from=1&to=2`
     );
-    await expect(page.getByRole("region", { name: "Comparison" })).toBeVisible(
-      { timeout: 30_000 }
-    );
+    await expect(page.getByRole("region", { name: "Comparison" })).toBeVisible({
+      timeout: 30_000,
+    });
 
     // "with": opened from the keyboard, the next version chosen with the
     // arrows and Enter.

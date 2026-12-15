@@ -179,7 +179,9 @@ export function createEditorRestore(form: RestorableForm): EditorRestore {
     markOf(name) {
       const entry = restored.get(name);
       if (entry?.source === undefined) return undefined;
-      return stillHolds(entry, form.getValues()[name]) ? entry.source : undefined;
+      return stillHolds(entry, form.getValues()[name])
+        ? entry.source
+        : undefined;
     },
 
     subscribe(listener) {

@@ -440,7 +440,8 @@ export function RestoreFieldsDialog({
     createdAt: version?.createdAt ?? null,
   });
   const named = Boolean(version?.label || version?.createdAt);
-  const confirmText = count === 1 ? "Restore 1 field" : `Restore ${count} fields`;
+  const confirmText =
+    count === 1 ? "Restore 1 field" : `Restore ${count} fields`;
   const confirmContextId = useId();
 
   return (
@@ -452,9 +453,7 @@ export function RestoreFieldsDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>Restore from {name}?</AlertDialogTitle>
           {named ? (
-            <p className="text-xs text-muted-foreground">
-              Version {versionNo}
-            </p>
+            <p className="text-xs text-muted-foreground">Version {versionNo}</p>
           ) : null}
           <AlertDialogDescription>
             {chooseLine(restoreInDocument !== null, language)} They arrive as

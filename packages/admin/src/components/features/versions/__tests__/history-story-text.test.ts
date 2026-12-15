@@ -254,7 +254,11 @@ describe("versionName", () => {
   it("names a named version by its name, quoted", () => {
     expect(
       versionName(
-        { versionNo: 3, label: "Launch copy", createdAt: "2026-10-02T14:02:00" },
+        {
+          versionNo: 3,
+          label: "Launch copy",
+          createdAt: "2026-10-02T14:02:00",
+        },
         now
       )
     ).toBe("“Launch copy”");

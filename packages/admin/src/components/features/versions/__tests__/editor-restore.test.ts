@@ -252,7 +252,12 @@ describe("a restored field's mark", () => {
     let told = 0;
     restore.subscribe?.(() => (told += 1));
 
-    const applied = restore.apply({ title: "Then" }, 3, undefined, "2 Oct, 14:02");
+    const applied = restore.apply(
+      { title: "Then" },
+      3,
+      undefined,
+      "2 Oct, 14:02"
+    );
     applied.undo();
 
     expect(restore.markOf?.("title")).toBeUndefined();
@@ -263,7 +268,12 @@ describe("a restored field's mark", () => {
     const { values, form } = fakeForm({ title: "Now", excerpt: "Now" });
     const restore = createEditorRestore(form);
 
-    restore.apply({ title: "Then", excerpt: "Then" }, 3, undefined, "“Launch copy”");
+    restore.apply(
+      { title: "Then", excerpt: "Then" },
+      3,
+      undefined,
+      "“Launch copy”"
+    );
     values.title = "Then, edited";
 
     expect(restore.markOf?.("title")).toBeUndefined();
