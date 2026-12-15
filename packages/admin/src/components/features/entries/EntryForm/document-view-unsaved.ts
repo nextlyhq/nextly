@@ -11,7 +11,7 @@
  * @module components/features/entries/EntryForm/document-view-unsaved
  */
 
-import { createContext, useContext } from "react";
+import { createContext, useContext, type Context } from "react";
 
 /** A document view's own field as the view holds it, at its form path. */
 export interface DocumentViewUnsaved {
@@ -20,7 +20,7 @@ export interface DocumentViewUnsaved {
 }
 
 /** The view's unsaved field, for the form body it shows. */
-export const DocumentViewUnsavedContext =
+export const DocumentViewUnsavedContext: Context<DocumentViewUnsaved | null> =
   createContext<DocumentViewUnsaved | null>(null);
 
 /**
