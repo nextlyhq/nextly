@@ -3178,6 +3178,75 @@ describe("an operation's own code going wrong", () => {
     }
   );
 
+  it.each([
+    [
+      "says whether it removes data for good with something not true or false",
+      { removesForGood: "no" },
+    ],
+    [
+      "counts a summary in part of an item",
+      { summary: { action: "Publish", count: 1.5, unit: "posts" } },
+    ],
+    [
+      "counts a summary below zero",
+      { summary: { action: "Publish", count: -1, unit: "posts" } },
+    ],
+    ["gives a summary no unit", { summary: { action: "Publish", count: 1 } }],
+  ])(
+    "ends a plan that %s with exit 1, and runs nothing",
+    async (_what, extra) => {
+      spiesOf(fixtures.publish).plan?.mockImplementationOnce(() =>
+        Promise.resolve({ steps: [], triggers: [], target: {}, ...extra })
+      );
+      const outcome = await list.run(
+        {
+          operation: "posts.publish",
+          input: { id: "128" },
+          door: "local",
+          caller: personCaller(world, ALL_PERMISSIONS),
+        },
+        { activity: NO_ROWS, approval: recordingRules(world) }
+      );
+      expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
+      expect(spiesOf(fixtures.publish).run).not.toHaveBeenCalled();
+    }
+  );
+
+  it("asks the approval rules with the plan's count and whether it removes data for good, as the plan says them", async () => {
+    const ask = async (extra: Record<string, unknown>) => {
+      spiesOf(fixtures.publish).plan?.mockImplementationOnce(() =>
+        Promise.resolve({
+          steps: ["Publish"],
+          triggers: [],
+          target: {},
+          ...extra,
+        })
+      );
+      const rules = recordingRules(world);
+      await list.run(
+        {
+          operation: "posts.publish",
+          input: { id: "128" },
+          door: "local",
+          caller: personCaller(world, ALL_PERMISSIONS),
+        },
+        { activity: NO_ROWS, approval: rules }
+      );
+      return rules.questions.map(question => question.plan);
+    };
+    expect(
+      await ask({
+        summary: { action: "Publish", count: 40, unit: "posts" },
+        removesForGood: false,
+      })
+    ).toEqual([{ items: 40, removesForGood: false }]);
+    expect(await ask({ removesForGood: true })).toEqual([
+      { items: null, removesForGood: true },
+    ]);
+    // Neither said: no count, and whether it removes data for good is unknown.
+    expect(await ask({})).toEqual([{ items: null }]);
+  });
+
   it("keeps the plan as it was read, though the operation's code changes the object the plan handed back", async () => {
     const post = world.posts.get("128");
     if (post === undefined) throw new Error("no post");
