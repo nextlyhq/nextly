@@ -165,7 +165,10 @@ function refusePresetSlugKeptInStep(role: PluginRole, owner: string): void {
   if (role.basedOn === undefined) return;
   const slug = role.slug.toLowerCase();
   if (!(PRESET_ROLE_SLUGS as readonly string[]).includes(slug)) return;
-  throw new Error(
-    `NEXTLY_ROLE_COLLISION: "${owner}" declares role slug "${role.slug}", which is reserved for a built-in system role.`
-  );
+  const declaredBy = owner === "app" ? "the Nextly config" : `"${owner}"`;
+  throw new NextlyError({
+    code: "CONFIGURATION_ERROR",
+    publicMessage: `Role "${role.slug}", declared by ${declaredBy}, is kept in step with a preset under a slug reserved for a built-in system role. Give it a slug of its own.`,
+    logContext: { role: role.slug, owner },
+  });
 }
