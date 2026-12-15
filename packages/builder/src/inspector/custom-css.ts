@@ -44,7 +44,7 @@ export const HAS_CUSTOM_CSS = "Has custom CSS";
 /**
  * Whether a block holds custom CSS: a stored value with more than white
  * space in it. One answer for the Layers mark, the Style tab's line, the
- * section's value dot and "Only changed".
+ * section's value dot and "Set here".
  */
 export function holdsCustomCss(
   node: Pick<BlockNode, "customCss"> | undefined

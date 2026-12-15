@@ -82,7 +82,6 @@ export function customCssSections({
       key: CUSTOM_CSS_KEY,
       label: CUSTOM_CSS_SECTION,
       holdsValue: block.hasCustomCss,
-      opensWithValue: false,
       body: (
         <SettingSlot ids={[CUSTOM_CSS_SETTING]}>
           <HeldByLock reasonId={heldBy}>

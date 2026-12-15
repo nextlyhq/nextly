@@ -354,12 +354,12 @@ describe("the width field, found by Find a setting where it is drawn", () => {
   ];
 
   for (const [name, page, expected] of cases) {
-    it(`keeps ${name} in view through a search for it and through Only changed`, () => {
+    it(`keeps ${name} in view through a search for it and through Set here`, () => {
       mountPage(page());
       fireEvent.change(search(), { target: { value: "width" } });
       expect(drawnWidths()).toEqual(expected);
       fireEvent.change(search(), { target: { value: "" } });
-      fireEvent.click(screen.getByRole("button", { name: "Only changed" }));
+      fireEvent.click(screen.getByRole("button", { name: "Set here" }));
       expect(drawnWidths()).toEqual(expected);
     });
   }
@@ -601,15 +601,15 @@ describe("a Button's Full width", () => {
     expect(on()).toBe(true);
   });
 
-  it("stays in view under Only changed once turned on, as Width's Fill it writes", () => {
+  it("stays in view under Set here once turned on, as Width's Fill it writes", () => {
     for (const parent of [STACK, ROW, GRID]) {
       mountPage(button(parent));
       choose("Width", "Fit");
       fireEvent.click(fullWidth());
-      fireEvent.click(screen.getByRole("button", { name: "Only changed" }));
+      fireEvent.click(screen.getByRole("button", { name: "Set here" }));
       expect(anyFullWidth().closest("[hidden]")).toBeNull();
       // Found by the CSS it writes in this parent too.
-      fireEvent.click(screen.getByRole("button", { name: "Only changed" }));
+      fireEvent.click(screen.getByRole("button", { name: "Set here" }));
       fireEvent.change(
         screen.getByRole("searchbox", { name: "Find a setting" }),
         { target: { value: parent === ROW ? "flex-grow" : "width" } }

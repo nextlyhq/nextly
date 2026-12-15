@@ -69,7 +69,8 @@ export function PanelFoldsProvider({
 /**
  * Whether a section drawn above this list is the tab's first, as the Style
  * tab's Block style is above the editing bar: the list's own first section
- * then opens only when it holds a value, so the tab opens on one section.
+ * then stays closed until the author opens it, so the tab opens on one
+ * section.
  */
 export const FirstSectionAbove: React.Context<boolean> =
   React.createContext(false);
@@ -80,13 +81,6 @@ export interface FoldedSection {
   readonly key: string;
   /** What it is called, which its fold is remembered by. */
   readonly label: string;
-  readonly holdsValue: boolean;
-  /**
-   * `false` for a section that stays folded until the author opens it even
-   * while it holds a value, as Custom CSS does: its dot still shows, but its
-   * value is no reason to open it.
-   */
-  readonly opensWithValue?: false;
 }
 
 /**
@@ -107,12 +101,7 @@ export function useTabFolds(
   if (match.active) return searchedFolds(tab, sections, match, searchFolds);
   const open = sections
     .filter((section, index) =>
-      sectionOpens(folds, tab, section.label, {
-        // A section that opts out opens only as the author leaves it; its
-        // heading's dot reads `holdsValue` on its own.
-        holdsValue: section.holdsValue && section.opensWithValue !== false,
-        first: index === 0 && !firstAbove,
-      })
+      sectionOpens(folds, tab, section.label, index === 0 && !firstAbove)
     )
     .map(section => section.key);
   const onOpenChange = (next: string[]) => {

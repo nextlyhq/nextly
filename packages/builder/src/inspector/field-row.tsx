@@ -19,7 +19,10 @@
  * whether or not the row fills it, so every control in a group ends at one
  * edge. A row keeps its type at every width the panel takes: a label never
  * moves above its control because the panel is narrow, and a long label
- * takes a second line instead of being cut.
+ * takes a second line instead of being cut. The set mark always follows the
+ * label's words in the document, so the label is read as its name first;
+ * the look may draw it before them, as a Style row does for a value set
+ * here (`field-rows.css`).
  *
  * The layout is the stylesheet's (`inspector-fields.css`, keyed on
  * `data-row`); these parts only say which type a row is and put its pieces

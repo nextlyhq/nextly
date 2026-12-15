@@ -195,6 +195,27 @@ export const STYLE_FOLD_WORDS = {
 } as const;
 
 /**
+ * The block panel's marks for what is set on the block: the filter that
+ * keeps only those values, the way back to every setting while it is on, how
+ * many a section holds ("Spacing · 2 set"), and where a value set elsewhere
+ * comes from ("from Hero style", "from site").
+ */
+export const SET_HERE_WORDS = {
+  /** The filter's name, and the dot beside a value set where it is edited. */
+  setHere: "Set here",
+  /** Offered while the filter is on: turns it off. */
+  showAllSettings: "Show all settings",
+  /** While it is on, where the block holds nothing of its own here. */
+  nothingSetHere: "Nothing set here yet.",
+  /** While it is on, before the devices and states holding values. */
+  alsoSetOn: "Also set on",
+  /** A section heading's count of the values set in it. */
+  sectionCount: (count: number): string => `· ${String(count)} set`,
+  /** A value from elsewhere, by where it comes from. */
+  from: (source: string): string => `from ${source}`,
+} as const;
+
+/**
  * Design's previews of text: the Body row's sample, and what a Default text
  * row that writes nothing says beside the size the canvas measures for it
  * ("16 / 1.5 · site's own"), with its tooltip.

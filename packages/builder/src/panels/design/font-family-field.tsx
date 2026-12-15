@@ -45,6 +45,7 @@ import {
   fontRoleNamed,
 } from "../../glossary/editor-words";
 import { InheritedValue } from "../../inspector/style-inspector/inherited-value";
+import { ValueWithSource } from "../../inspector/style-inspector/source-tag";
 import { BuilderPopoverContent } from "../../popups/builder-popover";
 import { variableFor, type SiteVariable } from "../../styles/style-colour";
 
@@ -503,13 +504,17 @@ function FontTrigger({
       // would replace it.
       aria-describedby={describedBy(trigger["aria-describedby"], labelledBy)}
     >
-      <span
-        className="nx-font-pick__value"
-        data-placeholder={placeholder ? "" : undefined}
-        style={family === undefined ? undefined : { fontFamily: family }}
-      >
-        {shownValue}
-      </span>
+      {/* Where an inherited family comes from, after it in the box:
+          "Inter from site ⌄". */}
+      <ValueWithSource>
+        <span
+          className="nx-font-pick__value"
+          data-placeholder={placeholder ? "" : undefined}
+          style={family === undefined ? undefined : { fontFamily: family }}
+        >
+          {shownValue}
+        </span>
+      </ValueWithSource>
       <ChevronDown aria-hidden="true" size={14} />
     </button>
   );
