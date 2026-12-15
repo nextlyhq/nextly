@@ -74,6 +74,10 @@ import {
   type ViewFieldRefusal,
 } from "./document-view-field-refusal";
 import {
+  DocumentViewUnsavedContext,
+  type DocumentViewUnsaved,
+} from "./document-view-unsaved";
+import {
   SaveActionFormProvider,
   useOfferPendingRecovery,
 } from "./DocumentActionsContext";
@@ -98,6 +102,11 @@ import {
 import type { KeepOutcome, PendingRecovery } from "./useDocumentActionBindings";
 import type { DocumentLockSurface } from "./useDocumentLockSurface";
 import { useDocumentViewRestore } from "./view-version-restore";
+
+export {
+  useDocumentViewUnsaved,
+  type DocumentViewUnsaved,
+} from "./document-view-unsaved";
 
 /** How the form's body, shown by a view, treats the field the view edits. */
 export interface ViewFieldInDetails {
@@ -273,27 +282,6 @@ export function DocumentDetailsBody({
       </DocumentViewUnsavedContext.Provider>
     </DocumentPlaceExtraTabs.Provider>
   );
-}
-
-/** A document view's own field as the view holds it, at its form path. */
-export interface DocumentViewUnsaved {
-  readonly path: string;
-  readonly value: unknown;
-}
-
-/** The view's unsaved field, for the form body it shows. */
-const DocumentViewUnsavedContext = createContext<DocumentViewUnsaved | null>(
-  null
-);
-
-/**
- * Inside the form body a document view shows, the view's own field as the
- * view holds it and the form does not yet: a tab working something out from
- * the document (a preview from its content) reads it in place of the form's
- * value. Null elsewhere, and where the view hands none.
- */
-export function useDocumentViewUnsaved(): DocumentViewUnsaved | null {
-  return useContext(DocumentViewUnsavedContext);
 }
 
 /**

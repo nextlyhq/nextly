@@ -49,6 +49,7 @@ import { FormProvider, useForm } from "react-hook-form";
 
 import { FieldIdScopeContext } from "@admin/components/features/entries/fields/field-id-scope";
 
+import { DocumentViewUnsavedContext } from "./document-view-unsaved";
 import { EntryFormContent } from "./EntryFormContent";
 
 export interface ReadOnlyDocumentFormProps {
@@ -100,14 +101,18 @@ export function ReadOnlyDocumentForm({
 
   return (
     <FieldIdScopeContext.Provider value={idScope}>
-      <FormProvider {...form}>
-        <EntryFormContent
-          fields={fields}
-          readOnly
-          mode={mode}
-          {...(className === undefined ? {} : { className })}
-        />
-      </FormProvider>
+      {/* Not the live document, so what a document view holds of it, unsaved,
+          is not this one's value: its fields read the values given here. */}
+      <DocumentViewUnsavedContext.Provider value={null}>
+        <FormProvider {...form}>
+          <EntryFormContent
+            fields={fields}
+            readOnly
+            mode={mode}
+            {...(className === undefined ? {} : { className })}
+          />
+        </FormProvider>
+      </DocumentViewUnsavedContext.Provider>
     </FieldIdScopeContext.Provider>
   );
 }

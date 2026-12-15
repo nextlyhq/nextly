@@ -120,6 +120,27 @@ const collection = {
     { name: "summary", type: "text", label: "Summary" },
   ],
 } as never;
+/** The same collection with the view's own field inside a group. */
+const grouped = {
+  ...(collection as object),
+  fields: [
+    { name: "title", type: "text", label: "Title" },
+    {
+      name: "hero",
+      type: "group",
+      label: "Hero",
+      fields: [
+        {
+          name: "body",
+          type: "blocks",
+          label: "Body",
+          admin: { component: FIELD },
+        },
+      ],
+    },
+    { name: "summary", type: "text", label: "Summary" },
+  ],
+} as never;
 const entry = {
   id: "e1",
   title: "Hello",
@@ -128,10 +149,23 @@ const entry = {
 } as never;
 
 /** Whether the view has its own field drawn in the form's body. */
-const drawing = { field: false };
+const drawing = { field: false, path: "layout" };
 
 /** The past version the history has on screen, if any. */
 const past: { version: ViewedVersion | null } = { version: null };
+
+/** A past version of the entry holding `snapshot`. */
+const versionHolding = (snapshot: Record<string, unknown>): ViewedVersion => ({
+  versionNo: 3,
+  snapshot,
+  locale: null,
+  withheld: [],
+  isLoading: false,
+  error: null,
+  scope: { kind: "collection", slug: "pages", entryId: "e1" },
+  comparedWith: { kind: "first" },
+  about: null,
+});
 
 /** A view showing the form's body, and the title as its own bar reads it. */
 function Builder({ control }: DocumentViewProps): ReactElement {
@@ -144,7 +178,7 @@ function Builder({ control }: DocumentViewProps): ReactElement {
       <output data-testid="bar-title">{String(title)}</output>
       <div data-testid="details">
         <DocumentDetailsBody
-          unsaved={{ path: "layout", value: ["from the canvas"] }}
+          unsaved={{ path: drawing.path, value: ["from the canvas"] }}
           drawsField={drawing.field}
         />
       </div>
@@ -160,7 +194,7 @@ function Providers({ children }: { children: ReactNode }): ReactElement {
   );
 }
 
-function renderDetails(): void {
+function renderDetails(shown = collection): void {
   window.history.pushState(
     null,
     "",
@@ -168,7 +202,7 @@ function renderDetails(): void {
   );
   render(
     <EntryForm
-      collection={collection}
+      collection={shown}
       entry={entry}
       mode="edit"
       documentView={{ component: VIEW, onExit: () => {}, fieldType: "blocks" }}
@@ -190,6 +224,7 @@ const sections = () =>
 beforeEach(() => {
   window.localStorage.clear();
   drawing.field = false;
+  drawing.path = "layout";
   past.version = null;
   registerComponent(VIEW, Builder);
   registerComponent(FIELD, (() => (
@@ -311,17 +346,11 @@ describe("the document panel in a document view's Details", () => {
 
   it("shows a past version's fields without the view's own field", async () => {
     drawing.field = true;
-    past.version = {
-      versionNo: 3,
-      snapshot: { title: "Then", summary: "As it was", layout: ["then"] },
-      locale: null,
-      withheld: [],
-      isLoading: false,
-      error: null,
-      scope: { kind: "collection", slug: "pages", entryId: "e1" },
-      comparedWith: { kind: "first" },
-      about: null,
-    };
+    past.version = versionHolding({
+      title: "Then",
+      summary: "As it was",
+      layout: ["then"],
+    });
     renderDetails();
 
     expect(await details().findByDisplayValue("As it was")).toBeInTheDocument();
@@ -329,5 +358,30 @@ describe("the document panel in a document view's Details", () => {
     const lines = details().getAllByTestId("own-field");
     expect(lines).toHaveLength(1);
     expect(lines[0]?.closest('[aria-hidden="true"]')).not.toBeNull();
+  });
+
+  it("tells a past version's field in a group nothing of what the view holds now", async () => {
+    drawing.field = true;
+    drawing.path = "hero.body";
+    past.version = versionHolding({
+      title: "Then",
+      summary: "As it was",
+      hero: { body: ["then"] },
+    });
+    renderDetails(grouped);
+
+    expect(await details().findByDisplayValue("As it was")).toBeInTheDocument();
+    const told = (field: HTMLElement): unknown =>
+      JSON.parse(field.textContent ?? "");
+    const fields = details().getAllByTestId("own-field");
+    const live = fields.filter(
+      field => field.closest('[aria-hidden="true"]') !== null
+    );
+    const then = fields.filter(field => !live.includes(field));
+    // The live field, put away under the version, is still told.
+    expect(live.map(told)).toEqual([
+      { path: "hero.body", value: ["from the canvas"] },
+    ]);
+    expect(then.map(told)).toEqual([null]);
   });
 });
