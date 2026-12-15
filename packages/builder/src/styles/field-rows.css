@@ -343,9 +343,25 @@ fieldset.nx-inspector__fields {
  * a second line rather than being cut, and the end slot for its reset, kept
  * whether or not the row has one, so every control ends at one edge and none
  * changes width when a value is set or reset. What follows is only what a
- * style row adds: the reset's button in that slot, and the jump to the tier
- * a value comes from.
+ * style row adds: room for a control that cannot shrink, the reset's button
+ * in that slot, and the jump to the tier a value comes from.
  */
+
+/*
+ * A control that cannot shrink keeps its whole width: an icon strip's
+ * targets are 24px each (WCAG 2.2's minimum), and five icons and More, or
+ * More showing a value's own spelling, are wider than the control column at
+ * the panel's narrowest. There the label column gives up what the control
+ * needs, rather than the strip running over the reset; at every width where
+ * the control fits, which is every row at the panel's default width, the
+ * label column is the shared one.
+ */
+.nx-style-inspector .nx-inspector__field[data-row="beside"] {
+  grid-template-columns:
+    minmax(0, var(--nx-field-label-column)) minmax(min-content, 1fr)
+    var(--nx-field-end-slot);
+}
+
 .nx-style-inspector .nx-inspector__field-end > [data-action="reset"] {
   display: inline-grid;
   place-items: center;

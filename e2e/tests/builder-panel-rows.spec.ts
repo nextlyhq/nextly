@@ -212,6 +212,51 @@ async function drawnRows(inspector: Locator): Promise<Record<string, string>> {
 const TABS = ["Content", "Style", "Advanced"] as const;
 
 /**
+ * The visible rows of the tab shown whose control reaches past its column,
+ * into the end slot or out of the row: each by its label words and by how
+ * many pixels it reaches over. The column ends the end slot and the gap
+ * before it short of the row's end, whatever the row's type.
+ */
+async function overreaching(inspector: Locator): Promise<string[]> {
+  return inspector.evaluate(root => {
+    const over: string[] = [];
+    const rows = root.querySelectorAll<HTMLElement>(
+      "[role=tabpanel] .nx-inspector__field:is([data-row=beside], [data-row=above])"
+    );
+    rows.forEach(row => {
+      if (row.getClientRects().length === 0) return;
+      const style = getComputedStyle(row);
+      const slot = parseFloat(style.getPropertyValue("--nx-field-end-slot"));
+      const rem = parseFloat(
+        getComputedStyle(document.documentElement).fontSize
+      );
+      const gap = parseFloat(style.columnGap) || 0;
+      const limit = row.getBoundingClientRect().right - slot * rem - gap;
+      const label = row.querySelector<HTMLElement>(
+        ":scope > label, :scope > .nx-inspector__field-name"
+      );
+      const control = [...row.children].find(
+        child =>
+          child !== label &&
+          child.getClientRects().length > 0 &&
+          !child.matches(".nx-inspector__note, .nx-inspector__field-end")
+      );
+      if (control === undefined) return;
+      const right = Math.max(
+        ...[control, ...control.querySelectorAll("*")]
+          .filter(each => each.getClientRects().length > 0)
+          .map(each => each.getBoundingClientRect().right)
+      );
+      if (right > limit + 1) {
+        const words = (label?.textContent ?? "").trim();
+        over.push(`${words}: ${Math.round(right - limit)}px`);
+      }
+    });
+    return over;
+  });
+}
+
+/**
  * Where each visible beside row of the tab shown starts its control,
  * measured from the row's own start, so a row in an indented group reads
  * the same as any: the label column and the gap after it. Keyed by the
@@ -281,11 +326,13 @@ test.describe("the block panel's rows", () => {
     }
   });
 
-  test("start the Style tab's controls in the other tabs' label column, at the narrowest and widest", async ({
+  test("start the Style tab's controls in the other tabs' label column, at the default width and the widest", async ({
     page,
   }) => {
     const inspector = await openBuilder(page);
-    for (const width of [300, 520]) {
+    // At the narrowest, a label gives way to a strip of icons that cannot
+    // shrink (the test above holds that it then stays clear of the end slot).
+    for (const width of [320, 520]) {
       await setInspectorWidth(page, inspector, width);
       for (const name of ["section", "button", "heading"] as const) {
         await select(page, inspector, name);
@@ -312,6 +359,20 @@ test.describe("the block panel's rows", () => {
         );
         expect(elsewhere, `${name} at ${width}`).toEqual([]);
       }
+    }
+  });
+
+  test("keep every Style control in its column, clear of the end slot, at the panel's narrowest", async ({
+    page,
+  }) => {
+    const inspector = await openBuilder(page);
+    const narrow = await setInspectorWidth(page, inspector, 300);
+    expect(narrow).toBeGreaterThan(300);
+    for (const name of Object.keys(BLOCKS) as BlockName[]) {
+      await select(page, inspector, name);
+      await inspector.getByRole("tab", { name: "Style", exact: true }).click();
+      await openSections(inspector);
+      expect(await overreaching(inspector), name).toEqual([]);
     }
   });
 

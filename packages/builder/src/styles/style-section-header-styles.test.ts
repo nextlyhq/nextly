@@ -257,6 +257,13 @@ describe("a style field's row", () => {
     expect(FLAT).not.toMatch(
       /\.nx-style-inspector \.nx-inspector__field \{[^}]*grid-template-columns/
     );
+    // A beside row's label column is the shared one, giving way only to a
+    // control that cannot shrink (an icon strip), never wider.
+    expect(
+      ruleBody('.nx-style-inspector .nx-inspector__field[data-row="beside"]')
+    ).toContain(
+      "grid-template-columns: minmax(0, var(--nx-field-label-column)) minmax(min-content, 1fr) var(--nx-field-end-slot)"
+    );
     expect(FLAT).not.toContain(
       ".nx-style-inspector .nx-inspector__field > * { grid-column: 2; }"
     );
