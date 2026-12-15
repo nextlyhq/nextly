@@ -1,0 +1,297 @@
+/**
+ * Publishing and discarding the waiting design changes: what each request is
+ * judged by, value by value, and what it writes.
+ */
+import { describe, expect, it } from "vitest";
+
+import {
+  discardDesignChanges,
+  publishDesignChanges,
+  type DesignChangesRead,
+  type DesignChangesSetup,
+} from "./site-style-changes-route";
+import {
+  designChangeList,
+  draftedChanges,
+  NO_DESIGN_CHANGES,
+  readDesignChanges,
+  type DesignSections,
+} from "./site-style-drafts";
+
+const brand = (light: string) => ({
+  id: "brand",
+  name: "color.brand",
+  label: "Brand color",
+  kind: "color",
+  values: { light },
+});
+
+const at = "2026-12-15T05:00:00.000Z";
+
+const published: DesignSections = {
+  tokens: { tokens: [brand("#2563EB")] },
+  fonts: null,
+  classes: null,
+};
+
+/** A Single in memory: one record, its version bumped on every write. */
+function memoryStore(record: DesignChangesRead) {
+  let current = record;
+  const writes: Record<string, unknown>[] = [];
+  return {
+    writes,
+    current: () => current,
+    store: {
+      read: async () => current,
+      write: async (data: Record<string, unknown>, from: DesignChangesRead) => {
+        if (from.rev !== current.rev) throw new Error("stale");
+        writes.push(data);
+        current = {
+          sections: {
+            tokens: "tokens" in data ? data.tokens : current.sections.tokens,
+            fonts: "fonts" in data ? data.fonts : current.sections.fonts,
+            classes:
+              "classes" in data ? data.classes : current.sections.classes,
+          },
+          changes: readDesignChanges(data.designChanges),
+          rev: String(Number(current.rev ?? "0") + 1),
+        };
+      },
+    },
+  };
+}
+
+/** A site where `by` drafted the brand color as `light`. */
+function drafted(light: string, by: string): DesignChangesRead {
+  const sections = { ...published, tokens: { tokens: [brand(light)] } };
+  return {
+    sections,
+    changes: draftedChanges(NO_DESIGN_CHANGES, {
+      before: published,
+      after: sections,
+      by,
+      at,
+    }),
+    rev: "1",
+  };
+}
+
+function setupOf(
+  store: DesignChangesSetup["store"],
+  by: string,
+  names: Record<string, string> = { ana: "Ana Ruiz", ben: "Ben Ito" }
+): DesignChangesSetup {
+  return {
+    store,
+    by,
+    names: async ids =>
+      new Map(ids.flatMap(id => (names[id] ? [[id, names[id]] as const] : []))),
+    defaults: undefined,
+    now: () => new Date("2026-12-15T06:00:00.000Z"),
+  };
+}
+
+/** A list as the editor sends it: each change's key and its two sides. */
+const sent = (list: ReturnType<typeof designChangeList>) =>
+  list.map(({ key, before, after }) => ({ key, before, after }));
+
+const post = (body: unknown) =>
+  new Request("http://site.test/x", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+
+describe("publishing design changes", () => {
+  it("publishes what the list showed, and the waiting change is gone", async () => {
+    const site = memoryStore(drafted("#1D4ED8", "ana"));
+    const listed = designChangeList(
+      site.current().sections,
+      site.current().changes
+    );
+    const response = await publishDesignChanges(
+      post({ changes: sent(listed) }),
+      setupOf(site.store, "ana")
+    );
+    expect(response.status).toBe(200);
+    expect(site.current().changes.pending).toEqual({});
+    expect(site.current().changes.published["token:brand"]).toEqual({
+      by: "ana",
+      at: "2026-12-15T06:00:00.000Z",
+    });
+    // Only what waits is written: the sections are as the author left them.
+    expect(Object.keys(site.writes[0] ?? {})).toEqual(["designChanges"]);
+  });
+
+  it("refuses the later publish of a value someone else published since, saying who", async () => {
+    // Ben drafted his color and opened the list.
+    const site = memoryStore(drafted("#BBBBBB", "ben"));
+    const bensList = designChangeList(
+      site.current().sections,
+      site.current().changes
+    );
+    // Ana changed the same color to hers and published it.
+    const anas = { ...published, tokens: { tokens: [brand("#AAAAAA")] } };
+    const read = site.current();
+    const changes = draftedChanges(read.changes, {
+      before: read.sections,
+      after: anas,
+      by: "ana",
+      at,
+    });
+    await site.store.write(
+      { tokens: anas.tokens, designChanges: changes },
+      read
+    );
+    await publishDesignChanges(
+      post({
+        changes: sent(
+          designChangeList(site.current().sections, site.current().changes)
+        ),
+      }),
+      setupOf(site.store, "ana")
+    );
+    const before = site.writes.length;
+    // Ben publishes from his list: refused, naming Ana, and nothing is written.
+    await expect(
+      publishDesignChanges(
+        post({ changes: sent(bensList) }),
+        setupOf(site.store, "ben")
+      )
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      publicMessage:
+        "Brand color was changed by Ana Ruiz after you opened this list, so nothing was published. Open the list again to see the change.",
+    });
+    expect(site.writes.length).toBe(before);
+    expect(site.current().sections.tokens).toEqual({
+      tokens: [brand("#AAAAAA")],
+    });
+  });
+
+  it("names someone else where the account has no name to show", async () => {
+    const site = memoryStore(drafted("#BBBBBB", "ben"));
+    const listed = designChangeList(
+      site.current().sections,
+      site.current().changes
+    );
+    const read = site.current();
+    const theirs = { ...published, tokens: { tokens: [brand("#CCCCCC")] } };
+    await site.store.write(
+      {
+        tokens: theirs.tokens,
+        designChanges: draftedChanges(read.changes, {
+          before: read.sections,
+          after: theirs,
+          by: "zed",
+          at,
+        }),
+      },
+      read
+    );
+    await expect(
+      publishDesignChanges(
+        post({ changes: sent(listed) }),
+        setupOf(site.store, "ben")
+      )
+    ).rejects.toMatchObject({
+      publicMessage: expect.stringContaining(
+        "was changed by someone else after you opened this list"
+      ),
+    });
+  });
+
+  it("refuses a request naming no change", async () => {
+    const site = memoryStore(drafted("#1D4ED8", "ana"));
+    await expect(
+      publishDesignChanges(post({ changes: [] }), setupOf(site.store, "ana"))
+    ).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+    });
+  });
+});
+
+describe("discarding design changes", () => {
+  it("puts one value back to the live one and leaves the others waiting", async () => {
+    const sections = {
+      ...published,
+      tokens: {
+        tokens: [
+          brand("#1D4ED8"),
+          {
+            id: "accent",
+            name: "color.accent",
+            kind: "color",
+            values: { light: "#f00" },
+          },
+        ],
+      },
+    };
+    const site = memoryStore({
+      sections,
+      changes: draftedChanges(NO_DESIGN_CHANGES, {
+        before: published,
+        after: sections,
+        by: "ana",
+        at,
+      }),
+      rev: "1",
+    });
+    const brandChange = designChangeList(sections, site.current().changes).find(
+      change => change.key === "token:brand"
+    );
+    await discardDesignChanges(
+      post({ changes: [{ key: "token:brand", after: brandChange?.after }] }),
+      setupOf(site.store, "ana")
+    );
+    expect(site.current().sections.tokens).toEqual({
+      tokens: [
+        brand("#2563EB"),
+        {
+          id: "accent",
+          name: "color.accent",
+          kind: "color",
+          values: { light: "#f00" },
+        },
+      ],
+    });
+    expect(Object.keys(site.current().changes.pending)).toEqual([
+      "token:accent",
+    ]);
+  });
+
+  it("refuses to discard a value someone changed since the list was opened", async () => {
+    const site = memoryStore(drafted("#1D4ED8", "ana"));
+    const listed = designChangeList(
+      site.current().sections,
+      site.current().changes
+    );
+    const read = site.current();
+    const bens = { ...published, tokens: { tokens: [brand("#BBBBBB")] } };
+    await site.store.write(
+      {
+        tokens: bens.tokens,
+        designChanges: draftedChanges(read.changes, {
+          before: read.sections,
+          after: bens,
+          by: "ben",
+          at,
+        }),
+      },
+      read
+    );
+    await expect(
+      discardDesignChanges(
+        post({ changes: listed.map(({ key, after }) => ({ key, after })) }),
+        setupOf(site.store, "ana")
+      )
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      publicMessage: expect.stringContaining(
+        "Brand color was changed by Ben Ito"
+      ),
+    });
+    expect(site.current().sections.tokens).toEqual({
+      tokens: [brand("#BBBBBB")],
+    });
+  });
+});

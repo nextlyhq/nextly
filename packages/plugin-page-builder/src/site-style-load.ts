@@ -6,6 +6,10 @@
  * server-only entry the published render loads through; browser entries
  * reach `site-style-storage` directly.
  *
+ * Design changes still waiting to be published are left out: a published
+ * page draws the design as it was last published. A route serving the
+ * builder's Preview asks for them with `draft: "preview"`.
+ *
  * The defaults a host hands it are its own config, which names none of the
  * looks its blocks supply (a Section's Hero, an Image's Circle). The canvas
  * adds those to its class library, so this load adds the same set, from the
@@ -21,9 +25,34 @@ import { withRegisteredLooks } from "./core-looks";
 import { codeSiteStyle, type SiteStyleData } from "./site-style";
 import {
   type loadSiteStyle as loadStoredSiteStyle,
+  readPublishedSiteStyle,
   readStoredSiteStyle,
   resolvedSiteStyleOf,
 } from "./site-style-storage";
+
+/**
+ * Whether a render draws the design changes still waiting to be published.
+ *
+ * - `"preview"`: only on a render a preview link opened that asks for the
+ *   drafts of what its page embeds, as the builder's Preview does; every
+ *   other request, a visitor's included, gets the published design. Reads
+ *   the request's preview cookie, so it is for a route rendered per request,
+ *   never one whose read is cached for everyone.
+ * - `true`: always, for a route only authors reach.
+ * - `false` or absent: never.
+ */
+export type SiteStyleDrafts = boolean | "preview";
+
+/** Whether this render draws the waiting design changes. */
+async function draftsDrawn(
+  drafts: SiteStyleDrafts | undefined
+): Promise<boolean> {
+  if (drafts !== "preview") return drafts === true;
+  // Imported when asked: the preview session reads the request's cookies,
+  // which only a per-request render has.
+  const { readPreviewSession } = await import("nextly/runtime");
+  return (await readPreviewSession())?.embeddedDrafts === true;
+}
 
 /**
  * Config defaults, with every registered block's looks, and the stored
@@ -36,6 +65,11 @@ import {
 export async function loadSiteStyle(
   args: Parameters<typeof loadStoredSiteStyle>[0] & {
     readonly blocks?: Pick<BlockRegistryReader, "all">;
+    /**
+     * Whether the design changes still waiting to be published are drawn
+     * ({@link SiteStyleDrafts}). Absent: the published design only.
+     */
+    readonly draft?: SiteStyleDrafts;
   }
 ): Promise<SiteStyleData> {
   // Read as the server, whoever the page is drawn for: this returns only the
@@ -44,11 +78,14 @@ export async function loadSiteStyle(
   // the Single's read permission guards (its version list, a version, a diff
   // or the autosave) is read here. The trust stays inside this loader; a
   // caller has no option to change it.
-  const stored = await readStoredSiteStyle({
-    nextly: args.nextly,
-    overrideAccess: true,
-    ...(args.slug === undefined ? {} : { slug: args.slug }),
-  });
+  const slug = args.slug === undefined ? {} : { slug: args.slug };
+  const stored = (await draftsDrawn(args.draft))
+    ? await readStoredSiteStyle({
+        nextly: args.nextly,
+        overrideAccess: true,
+        ...slug,
+      })
+    : await readPublishedSiteStyle({ nextly: args.nextly, ...slug });
   // The looks are taken after the read, not before it: a host's reader may
   // start the site on its first read, and the site's plugins register their
   // blocks as it starts.

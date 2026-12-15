@@ -1,0 +1,839 @@
+/**
+ * Design changes that wait for Publish.
+ *
+ * The Site Style Single's three design sections (variables, font faces and
+ * shared styles) hold the site's design as authors are shaping it: what the
+ * builder, its canvas and Preview draw. Beside them the Single keeps one more
+ * field, the design changes still waiting to be published: for each design
+ * value an author changed, the value the live site still uses, who changed it
+ * and when. A published page reads the sections with those values put back
+ * ({@link publishedSections}), so a change reaches visitors only once it is
+ * published, and a site upgrading from before this field existed has none
+ * waiting: its stored values are what it publishes.
+ *
+ * One design value is one entry an author edits as a whole: a variable (by
+ * its identity), a Default text row, a font face, a shared style (by id), and
+ * each other design setting of the variables section (the order in Design,
+ * the built-in colors setting). The site's settings (the screen sizes, the
+ * CSS variable prefix, the fluid text range and dark mode) are not design
+ * values: they are changed in Settings and reach the site at once, as the
+ * code's locks over them require. A shared style's lock is not one either:
+ * locking holds a style as it is and changes nothing a page draws.
+ *
+ * Why the values the live site uses are kept, rather than a whole published
+ * copy: everything that is not waiting stays one stored value, so a setting
+ * changed in Settings, a write made by the server's own code, and every guard
+ * the Single runs over its sections keep working on one copy; and publishing
+ * or discarding one value touches that value alone.
+ *
+ * Pure: no database, no React. The Single's write hook, the routes that
+ * publish and discard, the published read and the editor's list all derive
+ * from these functions, so they cannot disagree on what a value is.
+ *
+ * @module site-style-drafts
+ */
+import {
+  isPlainRecord,
+  resolveSiteTokens,
+  SITE_TEXT_LABELS,
+  tokenDisplayLabel,
+  tokenIdentity,
+  type SiteToken,
+  type SiteTokenSet,
+} from "@nextlyhq/blocks-engine";
+
+import { faceIdentity, type SiteStyleData } from "./site-style";
+import { readStoredJson, sameStoredValue } from "./stored-json";
+
+/** The Single's field the waiting design changes are stored in. */
+export const DESIGN_CHANGES_FIELD = "designChanges";
+
+/** Where "Publish design changes" publishes the changes its list shows. */
+export const DESIGN_CHANGES_PUBLISH_ROUTE_PATH = "/site/style/changes/publish";
+
+/** Where "Publish design changes" discards one change, or all of them. */
+export const DESIGN_CHANGES_DISCARD_ROUTE_PATH = "/site/style/changes/discard";
+
+/** The most changes one publish or discard names. */
+export const DESIGN_CHANGES_MAX = 500;
+
+/** The three sections a design change is made in, as stored or as written. */
+export interface DesignSections {
+  readonly tokens: unknown;
+  readonly fonts: unknown;
+  readonly classes: unknown;
+}
+
+/** One design value waiting to be published. */
+export interface PendingDesignChange {
+  /** Whether the live site stored a value of its own for it. */
+  readonly had: boolean;
+  /** That value, where `had`; otherwise absent, and the code's value is live. */
+  readonly before?: unknown;
+  /** The account that last changed it, where a person did. */
+  readonly by?: string;
+  /** When it was last changed, as an ISO time. */
+  readonly at: string;
+}
+
+/** Who last published a design value, and when. */
+export interface PublishedDesignValue {
+  readonly by?: string;
+  readonly at: string;
+}
+
+/** The stored field: what waits, and who last published each value. */
+export interface StoredDesignChanges {
+  readonly pending: Readonly<Record<string, PendingDesignChange>>;
+  readonly published: Readonly<Record<string, PublishedDesignValue>>;
+}
+
+/**
+ * The site style as the editor reads it: the stored sections as the builder
+ * draws them, the version, and the design changes waiting to be published.
+ * `designChanges` is absent from an answer of a server without it, which
+ * reads as nothing waiting.
+ */
+export interface EditorSiteStyle {
+  readonly tokens: unknown;
+  readonly fonts: unknown;
+  readonly classes: unknown;
+  readonly breakpoints: unknown;
+  readonly _rev?: string;
+  readonly designChanges?: StoredDesignChanges;
+}
+
+/** Nothing waiting and nothing recorded: a site that has published nothing since. */
+export const NO_DESIGN_CHANGES: StoredDesignChanges = {
+  pending: {},
+  published: {},
+};
+
+/**
+ * The keys of the variables section that are not design values: the site's
+ * settings, which Settings changes at once, and the two lists the section
+ * holds entries in, whose entries are values of their own.
+ */
+const NOT_DESIGN_TOKEN_KEYS: ReadonlySet<string> = new Set([
+  "tokens",
+  "siteText",
+  "prefix",
+  "darkMode",
+  "fluidRange",
+]);
+
+/**
+ * Whether `key` names a design value: one of the kinds below, and for the
+ * variables section's own keys, a design setting rather than a site setting.
+ */
+export function isDesignValueKey(key: string): boolean {
+  const split = key.indexOf(":");
+  if (split <= 0 || split === key.length - 1) return false;
+  const kind = key.slice(0, split);
+  if (kind === "tokens")
+    return !NOT_DESIGN_TOKEN_KEYS.has(key.slice(split + 1));
+  return ["token", "text", "font", "style"].includes(kind);
+}
+
+/** What `withValue` writes for a value the target is to hold none of. */
+const NONE: unique symbol = Symbol("no design value");
+type ValueOrNone = unknown;
+
+/** A section as stored or as written, read as its value; SQLite hands back text. */
+function sectionValue(raw: unknown): unknown {
+  return readStoredJson(raw) ?? null;
+}
+
+/** The identity a stored variable entry is known by, or `undefined`. */
+function variableKey(entry: unknown): string | undefined {
+  if (!isPlainRecord(entry) || typeof entry.name !== "string") return undefined;
+  if (entry.id !== undefined && typeof entry.id !== "string") return undefined;
+  return tokenIdentity(entry as unknown as SiteToken);
+}
+
+/** The identity a stored font face is known by, or `undefined`. */
+function faceKey(entry: unknown): string | undefined {
+  if (!isPlainRecord(entry) || typeof entry.family !== "string") {
+    return undefined;
+  }
+  return faceIdentity({
+    family: entry.family,
+    ...(typeof entry.weight === "string" || typeof entry.weight === "number"
+      ? { weight: entry.weight as never }
+      : {}),
+    ...(typeof entry.style === "string" ? { style: entry.style } : {}),
+    ...(typeof entry.unicodeRange === "string"
+      ? { unicodeRange: entry.unicodeRange }
+      : {}),
+  });
+}
+
+/** The id a stored shared style is known by, or `undefined`. */
+function styleKey(entry: unknown): string | undefined {
+  return isPlainRecord(entry) && typeof entry.id === "string" && entry.id !== ""
+    ? entry.id
+    : undefined;
+}
+
+/** A shared style as a design value: everything but its lock. */
+function styleValue(entry: Record<string, unknown>): Record<string, unknown> {
+  const { locked: _locked, ...value } = entry;
+  return value;
+}
+
+/**
+ * Every design value the sections hold, by key: `token:<identity>`,
+ * `text:<row>`, `tokens:<setting>`, `font:<face>` and `style:<id>`. The first
+ * entry of a list with a given identity is the one taken, as the compiler and
+ * the Single's guards take it.
+ */
+export function designValues(sections: DesignSections): Map<string, unknown> {
+  const values = new Map<string, unknown>();
+  const add = (key: string, value: unknown) => {
+    if (!values.has(key)) values.set(key, value);
+  };
+  const tokens = sectionValue(sections.tokens);
+  if (isPlainRecord(tokens)) {
+    if (Array.isArray(tokens.tokens)) {
+      for (const entry of tokens.tokens) {
+        const id = variableKey(entry);
+        if (id !== undefined) add(`token:${id}`, entry);
+      }
+    }
+    if (isPlainRecord(tokens.siteText)) {
+      for (const [row, value] of Object.entries(tokens.siteText)) {
+        if (value !== undefined) add(`text:${row}`, value);
+      }
+    }
+    for (const [key, value] of Object.entries(tokens)) {
+      if (!NOT_DESIGN_TOKEN_KEYS.has(key) && value !== undefined) {
+        add(`tokens:${key}`, value);
+      }
+    }
+  }
+  const fonts = sectionValue(sections.fonts);
+  if (Array.isArray(fonts)) {
+    for (const entry of fonts) {
+      const id = faceKey(entry);
+      if (id !== undefined) add(`font:${id}`, entry);
+    }
+  }
+  const classes = sectionValue(sections.classes);
+  if (Array.isArray(classes)) {
+    for (const entry of classes) {
+      const id = styleKey(entry);
+      if (id !== undefined && isPlainRecord(entry)) {
+        add(`style:${id}`, styleValue(entry));
+      }
+    }
+  }
+  return values;
+}
+
+/** Whether two readings of one value say the same: both absent, or equal. */
+function sameValue(
+  a: { has: boolean; value?: unknown },
+  b: { has: boolean; value?: unknown }
+): boolean {
+  if (a.has !== b.has) return false;
+  return !a.has || sameStoredValue(a.value, b.value);
+}
+
+/** One value of a reading by key, with whether it is there. */
+function valueAt(
+  values: ReadonlyMap<string, unknown>,
+  key: string
+): { has: boolean; value?: unknown } {
+  return values.has(key)
+    ? { has: true, value: values.get(key) }
+    : { has: false };
+}
+
+/** The design values two readings hold differently, by key. */
+export function changedDesignKeys(
+  before: DesignSections,
+  after: DesignSections
+): string[] {
+  const was = designValues(before);
+  const now = designValues(after);
+  const keys = new Set([...was.keys(), ...now.keys()]);
+  return [...keys].filter(
+    key => !sameValue(valueAt(was, key), valueAt(now, key))
+  );
+}
+
+/** A list with the entry `keyOf` names `id` replaced, removed or appended. */
+function listWith(
+  list: unknown,
+  id: string,
+  keyOf: (entry: unknown) => string | undefined,
+  value: ValueOrNone,
+  shape: (next: unknown, current: unknown) => unknown = next => next
+): unknown[] {
+  const entries = Array.isArray(list) ? list : [];
+  const at = entries.findIndex(entry => keyOf(entry) === id);
+  if (value === NONE) return entries.filter(entry => keyOf(entry) !== id);
+  if (at === -1) return [...entries, shape(value, undefined)];
+  return entries.map((entry, index) =>
+    index === at ? shape(value, entry) : entry
+  );
+}
+
+/** A record with `key` set to `value`, or taken out for `NONE`. */
+function recordWith(
+  record: unknown,
+  key: string,
+  value: ValueOrNone
+): Record<string, unknown> {
+  const held = isPlainRecord(record) ? record : {};
+  if (value === NONE) {
+    const { [key]: _gone, ...rest } = held;
+    return rest;
+  }
+  return { ...held, [key]: value };
+}
+
+/**
+ * The sections with one design value set to `value`, or taken out for
+ * `NONE`: the one way a value is put back for the live site, discarded, or
+ * carried. A shared style keeps the lock it has in these sections, since a
+ * lock is not a design value.
+ */
+function withValue(
+  sections: DesignSections,
+  key: string,
+  value: ValueOrNone
+): DesignSections {
+  const split = key.indexOf(":");
+  const kind = key.slice(0, split);
+  const id = key.slice(split + 1);
+  if (kind === "token" || kind === "text" || kind === "tokens") {
+    const tokens = sectionValue(sections.tokens);
+    const held = isPlainRecord(tokens) ? tokens : {};
+    let next: Record<string, unknown>;
+    if (kind === "token") {
+      next = { ...held, tokens: listWith(held.tokens, id, variableKey, value) };
+    } else if (kind === "text") {
+      const rows = recordWith(held.siteText, id, value);
+      const { siteText: _rows, ...rest } = held;
+      next =
+        Object.keys(rows).length === 0 ? rest : { ...rest, siteText: rows };
+    } else {
+      next = recordWith(held, id, value);
+    }
+    if (!Array.isArray(next.tokens)) next = { ...next, tokens: [] };
+    return { ...sections, tokens: next };
+  }
+  if (kind === "font") {
+    return {
+      ...sections,
+      fonts: listWith(sectionValue(sections.fonts), id, faceKey, value),
+    };
+  }
+  return {
+    ...sections,
+    classes: listWith(
+      sectionValue(sections.classes),
+      id,
+      styleKey,
+      value,
+      (next, current) =>
+        isPlainRecord(current) && current.locked === true && isPlainRecord(next)
+          ? { ...next, locked: true }
+          : next
+    ),
+  };
+}
+
+/** A waiting change's value for the live site, or `NONE`. */
+function liveValueOf(change: PendingDesignChange): ValueOrNone {
+  return change.had ? change.before : NONE;
+}
+
+/** The stored field read as the waiting changes, empty where none is stored. */
+export function readDesignChanges(raw: unknown): StoredDesignChanges {
+  const held = readStoredJson(raw);
+  if (!isPlainRecord(held)) return NO_DESIGN_CHANGES;
+  const pending: Record<string, PendingDesignChange> = {};
+  if (isPlainRecord(held.pending)) {
+    for (const [key, entry] of Object.entries(held.pending)) {
+      // A key naming no design value is never put back: a site setting
+      // reaches the site at once, whatever a stored field says.
+      if (!isDesignValueKey(key)) continue;
+      if (!isPlainRecord(entry) || typeof entry.had !== "boolean") continue;
+      if (typeof entry.at !== "string") continue;
+      pending[key] = {
+        had: entry.had,
+        ...(entry.had ? { before: entry.before } : {}),
+        ...(typeof entry.by === "string" ? { by: entry.by } : {}),
+        at: entry.at,
+      };
+    }
+  }
+  const published: Record<string, PublishedDesignValue> = {};
+  if (isPlainRecord(held.published)) {
+    for (const [key, entry] of Object.entries(held.published)) {
+      if (!isPlainRecord(entry) || typeof entry.at !== "string") continue;
+      published[key] = {
+        ...(typeof entry.by === "string" ? { by: entry.by } : {}),
+        at: entry.at,
+      };
+    }
+  }
+  return { pending, published };
+}
+
+/**
+ * Why a stored or sent field is not one this module writes, each issue a
+ * sentence; empty where it is. The field's own validation, so nothing the
+ * published read would misread can be stored.
+ */
+export function designChangesIssues(raw: unknown): string[] {
+  const held = readStoredJson(raw);
+  if (held === null || held === undefined) return [];
+  if (!isPlainRecord(held)) return ["Design changes must be an object."];
+  const issues: string[] = [];
+  for (const part of ["pending", "published"] as const) {
+    const entries = held[part];
+    if (entries === undefined) continue;
+    if (!isPlainRecord(entries)) {
+      issues.push(`Design changes' ${part} must be an object.`);
+      continue;
+    }
+    for (const [key, entry] of Object.entries(entries)) {
+      if (!isDesignValueKey(key)) {
+        issues.push(`"${key}" is not a design value.`);
+      } else if (
+        !isPlainRecord(entry) ||
+        typeof entry.at !== "string" ||
+        (part === "pending" && typeof entry.had !== "boolean")
+      ) {
+        issues.push(`The design change of "${key}" is not readable.`);
+      }
+    }
+  }
+  return issues;
+}
+
+/**
+ * The sections as the live site uses them: every waiting change put back to
+ * the value the site published. The sections as they are where nothing waits,
+ * which is every site that has not changed its design since.
+ */
+export function publishedSections(
+  sections: DesignSections,
+  changes: StoredDesignChanges
+): DesignSections {
+  let live = sections;
+  for (const [key, change] of Object.entries(changes.pending)) {
+    live = withValue(live, key, liveValueOf(change));
+  }
+  return live;
+}
+
+/** How a write to the design sections is recorded. */
+export interface DesignWrite {
+  /** The sections as stored before the write. */
+  readonly before: DesignSections;
+  /** The sections as the write leaves them. */
+  readonly after: DesignSections;
+  /** Who wrote it, where a person did. */
+  readonly by?: string;
+  /** When, as an ISO time. */
+  readonly at: string;
+}
+
+/**
+ * The waiting changes after an author's write of the design sections: each
+ * value the write changes waits, with the value the live site uses kept from
+ * the first change; a value changed back to that one waits no longer.
+ */
+export function draftedChanges(
+  changes: StoredDesignChanges,
+  write: DesignWrite
+): StoredDesignChanges {
+  const was = designValues(write.before);
+  const now = designValues(write.after);
+  const pending: Record<string, PendingDesignChange> = { ...changes.pending };
+  for (const key of changedDesignKeys(write.before, write.after)) {
+    const waiting = pending[key];
+    const live = waiting ?? {
+      had: was.has(key),
+      ...(was.has(key) ? { before: was.get(key) } : {}),
+      at: write.at,
+    };
+    const after = valueAt(now, key);
+    const liveValue = live.had
+      ? { has: true, value: live.before }
+      : { has: false };
+    if (sameValue(after, liveValue)) {
+      delete pending[key];
+      continue;
+    }
+    pending[key] = {
+      had: live.had,
+      ...(live.had ? { before: live.before } : {}),
+      ...(write.by === undefined ? {} : { by: write.by }),
+      at: write.at,
+    };
+  }
+  return { ...changes, pending };
+}
+
+/** What publishing or discarding names: the design values, by key. */
+export type DesignChangeKeys = readonly string[];
+
+/**
+ * The waiting changes once `keys` are published: they wait no longer, and
+ * each is recorded as published by `by` at `at`. What the published record
+ * keeps is bounded by the values the site holds: a value no longer held by
+ * either reading is dropped from it.
+ */
+export function publishedChanges(
+  changes: StoredDesignChanges,
+  keys: DesignChangeKeys,
+  sections: DesignSections,
+  stamp: { readonly by?: string; readonly at: string }
+): StoredDesignChanges {
+  const pending = { ...changes.pending };
+  const published: Record<string, PublishedDesignValue> = {
+    ...changes.published,
+  };
+  for (const key of keys) {
+    delete pending[key];
+    published[key] = {
+      ...(stamp.by === undefined ? {} : { by: stamp.by }),
+      at: stamp.at,
+    };
+  }
+  const held = designValues(sections);
+  for (const key of Object.keys(published)) {
+    if (!held.has(key) && !(key in pending) && !keys.includes(key)) {
+      delete published[key];
+    }
+  }
+  return { pending, published };
+}
+
+/**
+ * The sections and the waiting changes once `keys` are discarded: each value
+ * is put back to the one the live site uses, and waits no longer. A key that
+ * is not waiting is left alone.
+ */
+export function discardedChanges(
+  sections: DesignSections,
+  changes: StoredDesignChanges,
+  keys: DesignChangeKeys
+): { sections: DesignSections; changes: StoredDesignChanges } {
+  const pending = { ...changes.pending };
+  let next = sections;
+  for (const key of keys) {
+    const change = pending[key];
+    if (change === undefined) continue;
+    next = withValue(next, key, liveValueOf(change));
+    delete pending[key];
+  }
+  return { sections: next, changes: { ...changes, pending } };
+}
+
+/** One side of a listed change: the value stored, where one is. */
+export interface DesignValueSide {
+  readonly had: boolean;
+  readonly value?: unknown;
+}
+
+/** One design change as the list shows it and a publish names it. */
+export interface DesignChange {
+  readonly key: string;
+  /** The value the live site uses now. */
+  readonly before: DesignValueSide;
+  /** The value waiting to be published. */
+  readonly after: DesignValueSide;
+  /** The account that last changed it, where a person did. */
+  readonly by?: string;
+  readonly at: string;
+}
+
+/** Every waiting change, oldest first, read against the sections as stored. */
+export function designChangeList(
+  sections: DesignSections,
+  changes: StoredDesignChanges
+): DesignChange[] {
+  const now = designValues(sections);
+  return Object.entries(changes.pending)
+    .map(([key, change]) => ({
+      key,
+      before: change.had ? { had: true, value: change.before } : { had: false },
+      after: now.has(key) ? { had: true, value: now.get(key) } : { had: false },
+      ...(change.by === undefined ? {} : { by: change.by }),
+      at: change.at,
+    }))
+    .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+}
+
+/** A publish: each change as the author's list showed it. */
+export interface DesignChangesPublishRequest {
+  readonly changes: readonly Pick<DesignChange, "key" | "before" | "after">[];
+}
+
+/** A discard: each change with the waiting value the list showed. */
+export interface DesignChangesDiscardRequest {
+  readonly changes: readonly Pick<DesignChange, "key" | "after">[];
+}
+
+/** Why a listed change cannot be published, and whom to name. */
+export interface DesignChangeConflict {
+  readonly key: string;
+  /** The account whose change came between, where one is known. */
+  readonly by?: string;
+}
+
+/**
+ * The listed changes that are no longer what the author was shown: the
+ * value someone published or drafted since, judged per value. A listed
+ * change already published exactly as listed is no conflict (there is nothing
+ * left to publish), and neither is one the list and the store agree on.
+ */
+export function designChangeConflicts(
+  sections: DesignSections,
+  changes: StoredDesignChanges,
+  listed: readonly Pick<DesignChange, "key" | "before" | "after">[]
+): DesignChangeConflict[] {
+  const now = designValues(sections);
+  const conflicts: DesignChangeConflict[] = [];
+  for (const change of listed) {
+    const current = valueAt(now, change.key);
+    const shown = { has: change.after.had, value: change.after.value };
+    const waiting = changes.pending[change.key];
+    const by = (who: string | undefined) =>
+      who === undefined ? {} : { by: who };
+    if (waiting === undefined) {
+      // Published since by someone: harmless only where it went live as shown.
+      if (!sameValue(current, shown)) {
+        conflicts.push({
+          key: change.key,
+          ...by(changes.published[change.key]?.by),
+        });
+      }
+      continue;
+    }
+    if (!sameValue(current, shown)) {
+      conflicts.push({ key: change.key, ...by(waiting.by) });
+      continue;
+    }
+    const live = waiting.had
+      ? { has: true, value: waiting.before }
+      : { has: false };
+    const shownLive = { has: change.before.had, value: change.before.value };
+    if (!sameValue(live, shownLive)) {
+      conflicts.push({
+        key: change.key,
+        ...by(changes.published[change.key]?.by ?? waiting.by),
+      });
+    }
+  }
+  return conflicts;
+}
+
+/** The waiting keys a list names that still wait, in its order. */
+export function stillWaiting(
+  changes: StoredDesignChanges,
+  keys: DesignChangeKeys
+): string[] {
+  return keys.filter(key => key in changes.pending);
+}
+
+/** The design sections of a stored record or a write's data. */
+export function designSectionsOf(
+  doc: Readonly<Record<string, unknown>> | undefined
+): DesignSections {
+  return {
+    tokens: doc?.tokens ?? null,
+    fonts: doc?.fonts ?? null,
+    classes: doc?.classes ?? null,
+  };
+}
+
+/**
+ * The sections a write leaves: the ones it sends, else the stored ones. A
+ * write names the sections it changes, so one it does not send is as stored.
+ */
+export function designSectionsAfter(
+  stored: Readonly<Record<string, unknown>> | undefined,
+  data: Readonly<Record<string, unknown>>
+): DesignSections {
+  const was = designSectionsOf(stored);
+  return {
+    tokens: Object.hasOwn(data, "tokens") ? data.tokens : was.tokens,
+    fonts: Object.hasOwn(data, "fonts") ? data.fonts : was.fonts,
+    classes: Object.hasOwn(data, "classes") ? data.classes : was.classes,
+  };
+}
+
+// --- How a design value is named and shown ---------------------------------
+
+/** The plain names of the variables section's own design settings. */
+const SETTING_NAMES: Readonly<Record<string, string>> = {
+  order: "Order in Design",
+  builtInColoursShown: "Built-in colors shown",
+};
+
+/** The values the site's code supplies, by key, the engine's defaults among them. */
+export function codeDesignValues(
+  defaults: SiteStyleData | undefined
+): Map<string, unknown> {
+  return designValues({
+    tokens: resolveSiteTokens(defaults?.tokens),
+    fonts: defaults?.fonts ?? null,
+    classes: defaults?.classes ?? null,
+  });
+}
+
+/** What a design value is called where an author meets it. */
+export function designValueName(
+  key: string,
+  values: readonly unknown[]
+): string {
+  const split = key.indexOf(":");
+  const kind = key.slice(0, split);
+  const id = key.slice(split + 1);
+  const entry = values.find(isPlainRecord);
+  if (kind === "token") {
+    return entry !== undefined && typeof entry.name === "string"
+      ? tokenDisplayLabel(entry as unknown as SiteToken)
+      : id;
+  }
+  if (kind === "text") {
+    const label = (SITE_TEXT_LABELS as Readonly<Record<string, string>>)[id];
+    return `${label ?? id} text`;
+  }
+  if (kind === "tokens") return SETTING_NAMES[id] ?? id;
+  if (kind === "font") {
+    const face = entry ?? {};
+    const weight = plain(face.weight ?? "normal");
+    const style = face.style === "italic" ? " italic" : "";
+    return `${typeof face.family === "string" ? face.family : id} ${weight}${style} font file`;
+  }
+  const label = entry?.label;
+  if (typeof label === "string" && label.trim() !== "") return label;
+  const slug = entry?.slug;
+  return typeof slug === "string" && slug !== "" ? slug : id;
+}
+
+/** A value as one short line: text as it is, a reference by name, a list joined. */
+function plain(value: unknown): string {
+  if (value === null || value === undefined) return "none";
+  if (typeof value === "string") return value === "" ? "empty" : value;
+  if (typeof value === "number" || typeof value === "boolean") {
+    return typeof value === "boolean" ? (value ? "Yes" : "No") : String(value);
+  }
+  if (isPlainRecord(value) && typeof value.$token === "string") {
+    return value.$token;
+  }
+  if (Array.isArray(value)) return value.map(plain).join(", ");
+  return JSON.stringify(value);
+}
+
+/** A value flattened to its leaves, by dotted path, each as one short line. */
+function leaves(value: unknown, path = "", out = new Map<string, string>()) {
+  if (isPlainRecord(value) && typeof value.$token !== "string") {
+    for (const [key, child] of Object.entries(value)) {
+      leaves(child, path === "" ? key : `${path}.${key}`, out);
+    }
+  } else {
+    out.set(path, plain(value));
+  }
+  return out;
+}
+
+/** The words the leaves of a value are named by, where a path alone is unclear. */
+function leafName(path: string): string {
+  const parts = path
+    .split(".")
+    .filter(part => part !== "values" && part !== "styles" && part !== "base");
+  if (parts.length === 0) return "";
+  const last = parts[parts.length - 1] ?? "";
+  const rest = parts.slice(0, -1);
+  return rest.length === 0 ? last : `${last} (${rest.join(", ")})`;
+}
+
+/** The leaves every kind of value is shown by, rather than every property. */
+const SHOWN_LEAVES: Readonly<Record<string, readonly string[]>> = {
+  token: ["values.light", "values.dark"],
+};
+
+/** How one changed value reads: its parts that differ, old and new. */
+export interface DesignChangeLine {
+  /** What differs, where the value has parts; empty for a value shown whole. */
+  readonly part: string;
+  readonly from: string;
+  readonly to: string;
+}
+
+/**
+ * The lines one change is shown by: for a variable its light and dark values,
+ * for a value of several parts each part that differs (a shared style's
+ * properties, a Default text row's font, size and line height), and a value
+ * added or removed whole as "Not set" or "Removed". Read against the code's
+ * values, so a value the site took from the code shows the code's.
+ */
+export function designChangeLines(
+  key: string,
+  from: { has: boolean; value?: unknown },
+  to: { has: boolean; value?: unknown },
+  /** The most lines shown before the rest are counted. */
+  most = 4
+): DesignChangeLine[] {
+  if (!to.has)
+    return [{ part: "", from: summary(key, from.value), to: "Removed" }];
+  if (!from.has)
+    return [{ part: "", from: "Not set", to: summary(key, to.value) }];
+  const was = leaves(from.value);
+  const now = leaves(to.value);
+  const kind = key.slice(0, key.indexOf(":"));
+  const shown = SHOWN_LEAVES[kind];
+  const paths = [...new Set([...was.keys(), ...now.keys()])].filter(
+    path =>
+      (shown === undefined || shown.includes(path)) &&
+      was.get(path) !== now.get(path)
+  );
+  // A change only to a part not shown (a variable's name, say) is still a
+  // change: said as the whole value changing.
+  if (paths.length === 0) {
+    return [
+      { part: "", from: summary(key, from.value), to: summary(key, to.value) },
+    ];
+  }
+  const lines = paths.map(path => ({
+    part:
+      paths.length === 1 && shown !== undefined && path === "values.light"
+        ? ""
+        : leafName(path),
+    from: was.get(path) ?? "Not set",
+    to: now.get(path) ?? "Not set",
+  }));
+  if (lines.length <= most) return lines;
+  return [
+    ...lines.slice(0, most - 1),
+    { part: `${lines.length - most + 1} more`, from: "", to: "" },
+  ];
+}
+
+/** A whole value in a few words: a variable's value, else its parts. */
+function summary(key: string, value: unknown): string {
+  if (key.startsWith("token:") && isPlainRecord(value)) {
+    const values = isPlainRecord(value.values) ? value.values : {};
+    const light = plain(values.light);
+    return values.dark === undefined
+      ? light
+      : `${light} · dark ${plain(values.dark)}`;
+  }
+  if (key.startsWith("font:") && isPlainRecord(value)) return "Font file";
+  if (key.startsWith("style:")) return "Shared style";
+  if (isPlainRecord(value)) {
+    return [...leaves(value)]
+      .map(([path, leaf]) => `${leafName(path)} ${leaf}`)
+      .join(", ");
+  }
+  return plain(value);
+}

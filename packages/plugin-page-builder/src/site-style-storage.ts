@@ -52,6 +52,16 @@ import {
   type SiteStyleData,
   type SiteStyleOptions,
 } from "./site-style";
+import {
+  DESIGN_CHANGES_FIELD,
+  designChangesIssues,
+  designSectionsAfter,
+  designSectionsOf,
+  draftedChanges,
+  publishedSections,
+  readDesignChanges,
+  type StoredDesignChanges,
+} from "./site-style-drafts";
 import { fluidClassesFollowRange } from "./site-style-fluid-classes";
 import {
   checkStoredBreakpoints,
@@ -219,7 +229,9 @@ function lockedSettingsGuard(
       if (!Object.hasOwn(data, section)) continue;
       const next = storedSetting(key, data[section]);
       if (next === undefined) continue;
-      if (sameSettingValue(key, next, siteSetting(key, defaults, undefined).code)) {
+      if (
+        sameSettingValue(key, next, siteSetting(key, defaults, undefined).code)
+      ) {
         continue;
       }
       const before = storedSetting(key, hook.originalData?.[section]);
@@ -892,6 +904,101 @@ function restoredTier(
   );
 }
 
+/** The mark the publish and discard routes put on their own writes. */
+const DESIGN_CHANGES_WRITE = "pageBuilder.designChangesWrite";
+
+/**
+ * The context the design changes routes write with: the one write that may
+ * set which design changes wait, and that is not itself a design change.
+ */
+export const DESIGN_CHANGES_WRITE_CONTEXT: Readonly<Record<string, unknown>> = {
+  [DESIGN_CHANGES_WRITE]: true,
+};
+
+/** What a write setting the waiting design changes outside their routes is told. */
+const DESIGN_CHANGES_OUTSIDE_THEIR_ROUTES =
+  "Design changes are published or discarded with Publish design changes.";
+
+/** A write's hook call, as the design changes judge it. */
+interface DesignWriteHook {
+  data?: Record<string, unknown>;
+  originalData?: Record<string, unknown>;
+  user?: { id: string };
+  principal?: unknown;
+  context?: Record<string, unknown>;
+}
+
+/** Whether a person (or a key acting for one) made the write. */
+function madeByCaller(hook: DesignWriteHook): boolean {
+  return hook.user !== undefined || hook.principal !== undefined;
+}
+
+/**
+ * Refuse a caller's write that sets the waiting design changes itself: what
+ * waits is recorded by the Single from the values a write changes, and moved
+ * only by the publish and discard routes, which judge who may and what the
+ * author was shown. Server code acting as nobody is trusted, as everywhere on
+ * this Single.
+ */
+function refuseDesignChangesOutsideTheirRoutes(hook: DesignWriteHook): void {
+  const data = hook.data;
+  if (data === undefined || !Object.hasOwn(data, DESIGN_CHANGES_FIELD)) return;
+  if (hook.context?.[DESIGN_CHANGES_WRITE] === true) return;
+  if (!madeByCaller(hook)) return;
+  throw new NextlyError({
+    code: "FORBIDDEN",
+    publicMessage: DESIGN_CHANGES_OUTSIDE_THEIR_ROUTES,
+    logContext: { reason: "design-changes-outside-their-routes" },
+  });
+}
+
+/**
+ * Whether a write's changes to the design values wait for Publish: a
+ * person's, made from the builder's Design panel or any other door, except
+ * the Settings routes (the site's settings reach the site at once), the
+ * shared-style lock route (a lock is not a design value) and the design
+ * changes routes themselves. Server code acting as nobody (an import's
+ * take-back, a new site's starting values) writes the live site, as before.
+ */
+function designWriteWaits(hook: DesignWriteHook): boolean {
+  if (!madeByCaller(hook)) return false;
+  const context = hook.context ?? {};
+  return (
+    context[SITE_SETTINGS_WRITE] !== true &&
+    context[SHARED_STYLE_LOCK_WRITE] !== true &&
+    context[DESIGN_CHANGES_WRITE] !== true
+  );
+}
+
+/**
+ * The Single's last step before a write is stored: each design value an
+ * author's write changes is recorded as waiting for Publish, with the value
+ * the live site keeps using (`site-style-drafts`). After validation, so every
+ * guard and validator has judged the sections as the builder will draw them.
+ * A write that changes no design value stores nothing more.
+ */
+function recordDesignChanges(
+  now: () => Date = () => new Date()
+): (hook: DesignWriteHook) => Record<string, unknown> | undefined {
+  return hook => {
+    const data = hook.data;
+    if (data === undefined || !designWriteWaits(hook)) return undefined;
+    const touches = ["tokens", "fonts", "classes"].some(section =>
+      Object.hasOwn(data, section)
+    );
+    if (!touches) return undefined;
+    const stored = readDesignChanges(hook.originalData?.[DESIGN_CHANGES_FIELD]);
+    const next = draftedChanges(stored, {
+      before: designSectionsOf(hook.originalData),
+      after: designSectionsAfter(hook.originalData, data),
+      ...(hook.user === undefined ? {} : { by: hook.user.id }),
+      at: now().toISOString(),
+    });
+    if (sameStoredValue(next, stored)) return undefined;
+    return { ...data, [DESIGN_CHANGES_FIELD]: next };
+  };
+}
+
 /**
  * The Site Style single: the one global, versioned, access-controlled
  * document a site's stored style edits live in.
@@ -947,7 +1054,12 @@ export function siteStyleSingle(
         sharedStyleGuard(openRemoval, policy.defaults),
         variableRemovalGuard(variablesInUse, policy.defaults),
         sharedStyleVariableGuard(policy.defaults),
+        // What waits for Publish moves only through its routes.
+        refuseDesignChangesOutsideTheirRoutes,
       ],
+      // Last, on the sections every guard above has judged: an author's
+      // change of a design value waits for Publish.
+      beforeChange: [recordDesignChanges()],
     },
     // No `access` block, deliberately: read and update both fall through to
     // the `read-site-style` / `update-site-style` permissions seeded with the
@@ -1016,6 +1128,18 @@ export function siteStyleSingle(
         admin: {
           description:
             "Reusable style presets: [{ id, slug, label?, orderIndex, styles, locked? }]. Documents reference a class by id; a later orderIndex overrides an earlier one. `label` is the name authors see; `locked: true` holds the class as it is until it is unlocked.",
+        },
+      }),
+      json({
+        name: DESIGN_CHANGES_FIELD,
+        label: "Design changes waiting to be published",
+        validate: (value: unknown): string | true => {
+          const issues = designChangesIssues(value);
+          return issues.length === 0 ? true : issues.join(" ");
+        },
+        admin: {
+          description:
+            'The design changes waiting to be published: { pending: { [value]: { had, before?, by?, at } }, published: { [value]: { by?, at } } }. A value is "token:<identity>", "text:<row>", "tokens:<setting>", "font:<face>" or "style:<id>". A published page reads the sections above with each waiting value put back to `before` (absent where `had` is false). Written by the Single itself and by the publish and discard routes; empty on a site with nothing waiting.',
         },
       }),
       json({
@@ -1090,12 +1214,57 @@ export async function readStoredSiteStyle(args: {
  */
 export async function readStoredSiteStyleVersioned(
   args: Parameters<typeof readStoredSiteStyle>[0]
-): Promise<{ stored: StoredSiteStyle; rev: string | undefined }> {
+): Promise<{
+  stored: StoredSiteStyle;
+  rev: string | undefined;
+  /** The design changes waiting to be published, as the same read gave them. */
+  changes: StoredDesignChanges;
+}> {
   const doc = await args.nextly.findSingle({
     slug: args.slug ?? SITE_STYLE_SLUG,
     ...(args.overrideAccess === true ? { overrideAccess: true } : {}),
   });
-  return { stored: storedSiteStyleOf(doc), rev: documentVersionOf(doc) };
+  return {
+    stored: storedSiteStyleOf(doc),
+    rev: documentVersionOf(doc),
+    changes: readDesignChanges(
+      typeof doc === "object" && doc !== null
+        ? (doc as Record<string, unknown>)[DESIGN_CHANGES_FIELD]
+        : undefined
+    ),
+  };
+}
+
+/**
+ * The stored site style as the live site uses it: each design change still
+ * waiting put back to the value the site published. The stored record as it
+ * is where nothing waits, so a site with no unpublished design change pays
+ * nothing for this, and nothing an author is still trying reaches a visitor.
+ */
+export function publishedStoredSiteStyle(
+  stored: StoredSiteStyle,
+  changes: StoredDesignChanges
+): StoredSiteStyle {
+  if (Object.keys(changes.pending).length === 0) return stored;
+  return { ...stored, ...publishedSections(stored, changes) };
+}
+
+/**
+ * The stored site style a published page is drawn with: one read of the
+ * Single, past its own read permission for the reason {@link loadSiteStyle}
+ * gives, with the design changes still waiting left out.
+ */
+export async function readPublishedSiteStyle(args: {
+  nextly: SiteStyleReader;
+  /** The Single's RESOLVED slug, where a host renamed it. */
+  slug?: string;
+}): Promise<StoredSiteStyle> {
+  const { stored, changes } = await readStoredSiteStyleVersioned({
+    nextly: args.nextly,
+    overrideAccess: true,
+    ...(args.slug === undefined ? {} : { slug: args.slug }),
+  });
+  return publishedStoredSiteStyle(stored, changes);
 }
 
 /**
