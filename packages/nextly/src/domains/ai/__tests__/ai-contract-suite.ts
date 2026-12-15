@@ -451,10 +451,16 @@ export function describeAIContract(dialect: TestDialect): void {
             permissions: ["read-posts"],
             roles: [],
           };
+          // A run with a key scope names its key, so one naming none is
+          // refused before anything is judged; the status below is judged on
+          // the key's own grants.
           const error = await refusal(
             t.nextly.ai.run({ ...altText(ownerOf(t)), actor: keyScope })
           );
-          expect(error.code).toBe("FORBIDDEN");
+          expect(error.code).toBe("VALIDATION_ERROR");
+          expect(error.publicData).toMatchObject({
+            errors: [{ path: "apiKeyId", code: "API_KEY_ID_REQUIRED" }],
+          });
           const status = await t.nextly.ai.status({
             user: { id: ownerOf(t) },
             actor: keyScope,

@@ -20,7 +20,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { buildClaims } from "../../../auth/jwt/claims";
 import { signAccessToken } from "../../../auth/jwt/sign";
-import { apiKeyScopeFrom } from "../../../auth/authenticated-scope";
+import {
+  apiKeyScope,
+  apiKeyScopeFrom,
+} from "../../../auth/authenticated-scope";
 import { runWithCallerScope } from "../../../auth/caller-scope";
 import {
   type AuthContext,
@@ -1033,6 +1036,102 @@ export function describeAIRunReads(dialect: TestDialect): void {
           expect(ended.ok).toBe(false);
           const error = (ended as { error: unknown }).error;
           expect(NextlyError.is(error) && error.code).toBe("FORBIDDEN");
+        });
+
+        describe("a Direct API run made for an API key, named by apiKeyId", () => {
+          const task = { owner: READ.owner, name: READ.name };
+
+          /** Run through the Direct API as the owner with `actor`, reading twice. */
+          async function directRun(
+            actor: ReturnType<typeof apiKeyScope>,
+            apiKeyId: string | undefined,
+            between: () => Promise<unknown> = async () => undefined
+          ) {
+            const asked = ai.state.kept.length;
+            const reads: Attempt[] = [];
+            ai.state.reading = async request => {
+              const read = () =>
+                attempt(
+                  request.content?.findEntryById("aiw_notes", ids.note ?? "") ??
+                    Promise.reject(new Error("no reader"))
+                );
+              reads.push(await read());
+              await between();
+              reads.push(await read());
+              return {};
+            };
+            const run = await attempt(
+              t.nextly.ai.run({
+                user: { id: ids.owner ?? "" },
+                actor,
+                ...(apiKeyId === undefined ? {} : { apiKeyId }),
+                task,
+                input: {},
+              })
+            );
+            return { run, reads, providerAsked: ai.state.kept.length > asked };
+          }
+
+          it("refuses a run whose key scope names no key, in plain words naming apiKeyId, before the provider is asked", async () => {
+            const key = await freshKey("direct, unnamed");
+            const scope = apiKeyScopeFrom(await authenticated(key.headers));
+            const { run, providerAsked } = await directRun(scope, undefined);
+            expect(run.ok).toBe(false);
+            const error = (run as { error: unknown }).error;
+            if (!NextlyError.is(error)) throw error;
+            expect(error.code).toBe("VALIDATION_ERROR");
+            expect(error.publicData).toMatchObject({
+              errors: [{ path: "apiKeyId", code: "API_KEY_ID_REQUIRED" }],
+            });
+            expect(providerAsked).toBe(false);
+          });
+
+          it("refuses a key id that is another person's key, or a key whose grants differ from the scope given", async () => {
+            const own = await freshKey("direct, own");
+            const scope = apiKeyScopeFrom(await authenticated(own.headers));
+            const other = await personIn(t, "otherkey", ids.ownerRole ?? "");
+            const theirs = await t
+              .getService("apiKeyService")
+              .createApiKey(other, {
+                name: "someone else's key",
+                tokenType: "role-based",
+                roleId: ids.narrowRole ?? "",
+                expiresIn: "unlimited",
+              });
+            const anotherPersons = await directRun(
+              scope,
+              String(theirs.meta.id)
+            );
+            expect(anotherPersons.providerAsked).toBe(false);
+            expectRefused(anotherPersons.run, "key-changed", [
+              String(theirs.meta.id),
+              other,
+            ]);
+
+            // The owner's own key, named with a scope narrower than its grants.
+            const narrower = apiKeyScope([
+              { slug: "use-ai", action: "use", resource: "ai" },
+              { slug: "read-aiw_notes", action: "read", resource: "aiw_notes" },
+            ]);
+            const mismatched = await directRun(narrower, own.id);
+            expect(mismatched.providerAsked).toBe(false);
+            expectRefused(mismatched.run, "key-changed", [own.id]);
+          });
+
+          it("runs a key that matches its scope, then asks again by its id: revoked mid-run, the next read refuses", async () => {
+            const key = await freshKey("direct, matching");
+            const scope = apiKeyScopeFrom(await authenticated(key.headers));
+            const { run, reads } = await directRun(scope, key.id, () =>
+              revoke(key.id)
+            );
+            expect(run.ok).toBe(true);
+            expect(reads[0]?.ok).toBe(true);
+            expectRefused(
+              reads[1] ?? { ok: true, value: null },
+              "key-revoked",
+              [key.id]
+            );
+          });
         });
       });
     }

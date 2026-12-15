@@ -326,6 +326,15 @@ export interface AIService {
   embed(caller: AICaller, args: AIEmbedArgs): Promise<AIEmbedOutput>;
   /** Refuse a caller who may not start, cancel or resume a bulk job. */
   checkBulkJob(caller: AICaller): Promise<void>;
+  /**
+   * @experimental Refuse a caller who doesn't stand as authentication would
+   * judge them now: the check a run's reads and `recheckCaller` ask. For a
+   * key caller, its key by its id must be active, made by the same person,
+   * and act with exactly the roles and grants the caller carries. Asked
+   * where a caller is put together rather than authenticated, as the Direct
+   * API's from a key scope and the key's id, before a run is made as them.
+   */
+  confirmCaller(caller: AuthContext): Promise<void>;
 }
 
 const NO_USAGE: AIRunUsage = {
@@ -1472,6 +1481,8 @@ export function createAIService(deps: AIServiceDeps): AIService {
         }
       );
     },
+
+    confirmCaller: recheck,
 
     async checkBulkJob(caller) {
       const provider = requireProvider();

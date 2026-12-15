@@ -34,6 +34,7 @@ import type {
 } from "../../domains/ai/ai-service";
 import { onAIUsage } from "../../domains/ai/ai-usage-events";
 import { aiService } from "../../domains/ai/ai-wiring";
+import { NextlyError } from "../../errors/nextly-error";
 import type { DirectAPIConfig, UserContext } from "../types/shared";
 
 import type { NextlyContext } from "./context";
@@ -87,6 +88,13 @@ export interface AICallerArgs {
    * the person's, never more.
    */
   agent?: AIAgent | null;
+  /**
+   * The API key a run is made for, by its id, where `actor` is that key's
+   * scope. Required for a run or a stream with a key scope: the key is
+   * confirmed to stand and to match the scope before the run, and asked
+   * about again by this id before each of the run's reads and model calls.
+   */
+  apiKeyId?: string;
 }
 
 /** @experimental What a status is asked about: who, and optionally which content. */
@@ -146,6 +154,36 @@ export function createAINamespace(ctx: NextlyContext): AINamespace {
     return withPersonOf(caller, user);
   }
 
+  /**
+   * The caller a run or a stream is made as. A key scope's caller names its
+   * key by `apiKeyId`, and the key is confirmed before the run: active, made
+   * by the person the call names, with the roles and grants of the scope
+   * given, so a run never reads on a scope no key stands behind. The caller
+   * then carries the key's id, which every read and `recheckCaller` of the
+   * run asks about again.
+   *
+   * @throws NextlyError (`VALIDATION_ERROR`, `API_KEY_ID_REQUIRED`) for a key
+   *   scope that names no key.
+   */
+  async function runCallerOf(args: AICallerArgs): Promise<AICaller> {
+    const caller = callerOf(args);
+    if (caller === null || caller.authMethod !== "api-key") return caller;
+    if (!args.apiKeyId) {
+      throw NextlyError.validation({
+        errors: [
+          {
+            path: "apiKeyId",
+            code: "API_KEY_ID_REQUIRED",
+            message: "An AI run made for an API key names the key, by its id.",
+          },
+        ],
+      });
+    }
+    const keyed = { ...caller, apiKeyId: args.apiKeyId };
+    await aiService().confirmCaller(keyed);
+    return keyed;
+  }
+
   return {
     status: async args =>
       aiService().status(callerOf(args), { target: args?.target }),
@@ -153,14 +191,14 @@ export function createAINamespace(ctx: NextlyContext): AINamespace {
       (await aiService().status(callerOf(args), { target: args?.target }))
         .tasks,
     run: async args =>
-      aiService().run(callerOf(args), {
+      aiService().run(await runCallerOf(args), {
         task: args.task,
         input: args.input,
         target: args.target ?? null,
         agent: args.agent ?? null,
       }),
     stream: async args =>
-      aiService().stream(callerOf(args), {
+      aiService().stream(await runCallerOf(args), {
         task: args.task,
         input: args.input,
         target: args.target ?? null,
