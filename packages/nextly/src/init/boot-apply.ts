@@ -70,9 +70,28 @@ export function bootApplyEnabled(): boolean {
   );
 }
 
+/**
+ * The development start's schema apply, then the plugins' `onReady` pass the
+ * start held for it (`readyAfterBootApply`), so an `onReady` reading a field
+ * this start adds finds its column. The pass runs whatever the apply did,
+ * applied, failed or turned off, since the plugins have not finished starting
+ * until it has; nothing is held where nothing passed the option.
+ */
 export async function runBootTimeApplyIfDev(opts?: {
   caller?: string;
 }): Promise<void> {
+  try {
+    await applyAtStartIfDev(opts);
+  } finally {
+    // Loaded here, as the container is below: the registration imports this
+    // module.
+    const { readyPluginsAfterBootApply } = await import("../di/register");
+    await readyPluginsAfterBootApply();
+  }
+}
+
+/** The apply itself: development only, and not opted out. */
+async function applyAtStartIfDev(opts?: { caller?: string }): Promise<void> {
   if (!bootApplyEnabled()) return;
 
   const label = callerLabel(opts?.caller);
