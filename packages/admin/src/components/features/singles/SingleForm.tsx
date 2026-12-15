@@ -1656,6 +1656,9 @@ export function SingleForm({
   // A removed Single keeps it: the preview follows access alone, as
   // previewing writes nothing.
   const previewOnScreen = previewPane.open && !documentView && !previewHeld;
+  // The document a shared link names, withheld from a reader as the header
+  // withholds it: one answer for the header and a document view alike.
+  const sharedDocument = previewHeld ? undefined : previewLink.shareDocument;
 
   // The document panel, as the entry editor decides it (`useDocumentPanel`):
   // the collapse choice shared with it, history taking its place, and the
@@ -2074,7 +2077,7 @@ export function SingleForm({
           // So a field recording its own state stays quiet where this does.
           keepsRecoveryPoints={keepsRecoveryPoints}
           // The share link's document, for a view's own share.
-          share={previewLink.shareDocument}
+          share={sharedDocument}
         >
           <EntryLocaleProvider value={localeCtx}>
             {/* Above the header — which mounts the history panel — and above
@@ -2218,13 +2221,9 @@ export function SingleForm({
                                     }
                                     // Withheld from a reader, so the share
                                     // popover cannot stay mounted for them.
-                                    {...(previewLink.shareDocument ===
-                                      undefined || previewHeld
+                                    {...(sharedDocument === undefined
                                       ? {}
-                                      : {
-                                          shareDocument:
-                                            previewLink.shareDocument,
-                                        })}
+                                      : { shareDocument: sharedDocument })}
                                     /* The pane is offered on exactly the terms the
                            shareable link is: a Single with a draft lifecycle
                            and a resolvable language. Withheld in translation

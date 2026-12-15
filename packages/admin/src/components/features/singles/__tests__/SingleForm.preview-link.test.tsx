@@ -141,6 +141,15 @@ describe("SingleForm wires the shareable link into its header", () => {
     expect(handed.share).toEqual({ single: "landing-page", locale: "en" });
   });
 
+  it("withholds the document from a view for a user who may only read the Single, as from its header", () => {
+    reader.current = true;
+    renderForm();
+    const calls = contextProps.mock.calls;
+    const handed = calls[calls.length - 1]?.[0] as { share?: unknown };
+    expect(handed.share).toBeUndefined();
+    expect(lastHeaderProps()).not.toHaveProperty("shareDocument");
+  });
+
   it("offers the link once the language resolves", () => {
     renderForm();
 
