@@ -90,6 +90,7 @@ import {
 } from "../collections/templates";
 import { readOrNull } from "../composition-route-kit";
 import { readingAsUser } from "../library-route";
+import type { PageBuilderContentDirectApi } from "../page-content";
 import { parseRouteQuery } from "../route-query";
 
 import {
@@ -106,9 +107,11 @@ import {
   ENTRY_DESIGNS_ROUTE_PATH,
   type CollectionTemplate,
   type EntryDesignItem,
+  type EntryFrame,
   type EntryDesignsResponse,
   type TemplateState,
 } from "./entry-designs-contract";
+import { readEntryFrame } from "./entry-frame-read";
 import { addressSegments } from "./template-addresses";
 import {
   COLLECTION_TEMPLATES_PAGE,
@@ -174,6 +177,8 @@ export interface EntryDesignsQuery {
   readonly entry?: string;
   readonly entries?: string[];
   readonly template?: string;
+  /** `"1"`: answer the entry's frame too (`meta.frame`). */
+  readonly frame?: "1";
 }
 
 const ENTRY_DESIGNS_QUERY: z.ZodType<
@@ -185,6 +190,7 @@ const ENTRY_DESIGNS_QUERY: z.ZodType<
     [ENTRY_DESIGNS_PARAMS.entry]: QUERY_ID.optional(),
     [ENTRY_DESIGNS_PARAMS.entries]: QUERY_IDS.optional(),
     [ENTRY_DESIGNS_PARAMS.template]: QUERY_ID.optional(),
+    [ENTRY_DESIGNS_PARAMS.frame]: z.literal("1").optional(),
   })
   .refine(
     query =>
@@ -204,6 +210,12 @@ const ENTRY_DESIGNS_QUERY: z.ZodType<
       (query[ENTRY_DESIGNS_PARAMS.collection] !== undefined &&
         query[ENTRY_DESIGNS_PARAMS.entry] === undefined),
     { message: "Name entries only with their collection, and not an entry." }
+  )
+  .refine(
+    query =>
+      query[ENTRY_DESIGNS_PARAMS.frame] === undefined ||
+      query[ENTRY_DESIGNS_PARAMS.entry] !== undefined,
+    { message: "Ask for a frame only with one entry." }
   );
 
 /** The route's query, read from `url`, or a validation error naming it. */
@@ -237,6 +249,11 @@ export interface EntryDesignsAsk {
    * never beside `entry`. The collection's list when absent.
    */
   readonly entries?: readonly string[];
+  /**
+   * Answer `entry`'s frame too: the published design the site draws it
+   * with (`meta.frame`). Only with `entry`.
+   */
+  readonly frame?: boolean;
 }
 
 /** What the read needs to find templates, injected so it is tested alone. */
@@ -301,6 +318,12 @@ export interface EntryDesignsReads {
    * from the address store the content route serves by, or null for none.
    */
   addressHolder(path: string): Promise<Holder | null>;
+  /**
+   * The published design the site draws `entry` of `collection` with, read
+   * as a visitor reads it (`readEntryFrame`), or null for none. Asked only
+   * once the caller is known to read the entry. Absent, no frame is read.
+   */
+  frame?(collection: string, entry: string): Promise<EntryFrame | null>;
 }
 
 /** A row's id as text, or undefined. */
@@ -686,6 +709,44 @@ async function readableDesigns(
   }
 }
 
+/**
+ * {@link readEntryDesigns}, with the asked entry's frame (`meta.frame`) where
+ * `ask.frame` asks for it: what the route answers.
+ */
+export async function readEntryDesignsWithFrame(
+  ask: EntryDesignsAsk,
+  guard: TemplateGuardSetup,
+  reads: EntryDesignsReads
+): Promise<EntryDesignsResponse> {
+  const answer = await readEntryDesigns(ask, guard, reads);
+  if (ask.frame !== true) return answer;
+  // Asked after the rest, behind the same first gate: nothing of the frame
+  // is read for a caller the read withheld the collection from.
+  const frame =
+    answer.meta.collection === "" || ask.entry === undefined
+      ? null
+      : await frameFor(ask.collection, ask.entry, reads);
+  return { ...answer, meta: { ...answer.meta, frame } };
+}
+
+/**
+ * The frame of `entry`, for a caller who may read that entry, its row filter
+ * included, and null for anyone else, so the answer says nothing of which
+ * design draws an entry the caller cannot open. The frame itself is the
+ * published design, which the site shows to anyone.
+ */
+async function frameFor(
+  collection: string,
+  entry: string,
+  reads: EntryDesignsReads
+): Promise<EntryFrame | null> {
+  if (reads.frame === undefined) return null;
+  if (!(await reads.can("read", collection))) return null;
+  const readable = await reads.readableEntries(collection, [entry]);
+  if (!readable.has(entry)) return null;
+  return reads.frame(collection, entry);
+}
+
 /** Answer one read for `ask`, as the module docblock describes. */
 export async function readEntryDesigns(
   ask: EntryDesignsAsk,
@@ -1043,6 +1104,13 @@ function directEntryDesignsReads(
       );
       return rows[0]?.holder ?? null;
     },
+    // The design the site draws the entry with, read as the site reads it.
+    frame: async (collection, entry) =>
+      readEntryFrame(
+        (await getCachedNextly()) as unknown as PageBuilderContentDirectApi,
+        { templates, picks },
+        { collection, id: entry }
+      ),
   };
 }
 
@@ -1073,17 +1141,19 @@ export function entryDesignsRoute(setup: EntryDesignsSetup): {
       const entry = query[ENTRY_DESIGNS_PARAMS.entry];
       const entries = query[ENTRY_DESIGNS_PARAMS.entries];
       const template = query[ENTRY_DESIGNS_PARAMS.template];
+      const frame = query[ENTRY_DESIGNS_PARAMS.frame] === "1";
       const ask: EntryDesignsAsk =
         collection !== undefined
           ? {
               collection,
               ...(entry === undefined ? {} : { entry }),
               ...(entries === undefined ? {} : { entries }),
+              ...(frame ? { frame } : {}),
             }
           : template === undefined
             ? { collection: "" }
             : await askOfTemplate(template, reads);
-      const answer = await readEntryDesigns(ask, guard, reads);
+      const answer = await readEntryDesignsWithFrame(ask, guard, reads);
       return respondList([...answer.items], answer.meta);
     },
   };
