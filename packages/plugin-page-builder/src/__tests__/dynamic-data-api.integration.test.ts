@@ -680,13 +680,17 @@ describe.each(getConfiguredTestDialects())(
       expect(noItem.status).toBe(422);
       expect(JSON.stringify(noItem.body)).toContain("name the item");
 
-      // A collection has one template, and the refusal names it.
+      // A collection's further template is an alternate under a name of its
+      // own: one under the name its default already has is refused, naming
+      // it.
       const second = await templateAction(cookie, {
         kind: "create-template",
         collection: STORIES,
       });
-      expect(second.status).toBe(409);
-      expect(JSON.stringify(second.body)).toContain(template);
+      expect(second.status).toBe(422);
+      expect(JSON.stringify(second.body)).toContain(
+        "already has a template named"
+      );
 
       // Where a collection's entries are served needs its own permission,
       // asked before anything else.

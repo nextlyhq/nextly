@@ -92,8 +92,9 @@ const RENAMED_TEMPLATES = "site-templates";
  * May reach every action route the manifest lists past its declared right,
  * and take every action on the fixtures the probe sets up: the definition
  * route asks `update-components` before it reads the body, and the address
- * action the routing permission, so a caller without them would never have
- * the action judged.
+ * action the routing permission, and picking an entry's template the right to
+ * update that entry, so a caller without them would never have the action
+ * judged.
  */
 const EVERY_ROUTE = [
   ...AUTHOR,
@@ -105,6 +106,7 @@ const EVERY_ROUTE = [
   "delete-templates",
   "manage-template-routing",
   `read-${STORIES}`,
+  `update-${STORIES}`,
   `read-${NOTICES}`,
   `read-${EVENTS}`,
 ];
@@ -570,18 +572,15 @@ describe.each(getConfiguredTestDialects())(
           slots: { body: { label: "Body", nodeId: "b", slot: "children" } },
         },
       });
-      return { page, first, second, stories, notices, panel };
+      return { page, first, second, stories, notices, panel, featured };
     }
 
     it("answers every kind it lists: a valid dry run of each is judged by its handler", async () => {
       const t = await boot();
       const { pattern, card, main } = await site(t);
       const { cookie } = await holding(t, EVERY_ROUTE);
-      const { page, first, second, stories, notices, panel } = await probed(
-        t,
-        card,
-        cookie
-      );
+      const { page, first, second, stories, notices, panel, featured } =
+        await probed(t, card, cookie);
       const manifest = await manifestOf(cookie);
       const templates = manifest.collections.templates ?? TEMPLATES_SLUG;
       const onPage = { collection: manifest.collections.pages, id: page };
