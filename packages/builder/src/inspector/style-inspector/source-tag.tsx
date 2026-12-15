@@ -7,11 +7,11 @@
  * name ("Comes from Default text: Heading 1").
  *
  * One component wherever a field says where its value comes from. A field
- * that shows the value in force in a box of its own (a number, a list, a
- * colour, a font) draws the tag there, after the value: "Inter from site".
- * The field shell also draws it on the label's line, where it names the
- * field for assistive technology, and where it is seen only for a control
- * with no box to hold it (a group of icons or choices).
+ * whose box shows the value alone (a list, a font, a short plain number)
+ * draws the tag there, after the value: "Inter from site". The field shell
+ * also draws it with the label, where it names the field for assistive
+ * technology, and where it is seen for every other control: a number with
+ * its unit, a colour beside its swatch, a group of icons or choices.
  *
  * @module source-tag
  */
@@ -21,7 +21,7 @@ import * as React from "react";
 import { SET_HERE_WORDS } from "../../glossary/editor-words";
 import { ChromeTooltip } from "../../shared/chrome-tooltip";
 
-import { InheritedTag } from "./inherited-value";
+import { InheritedTag, InheritedValue } from "./inherited-value";
 
 /** A source in the tag's few words and in full. */
 export interface SourceTagWords {
@@ -60,52 +60,39 @@ export function SourceTag({ tag, full }: SourceTagWords): React.JSX.Element {
 
 /**
  * The source tag of the value in force, in a field's box after the value it
- * marks, while the field holds no value of its own. Hidden from assistive
- * technology, which hears the source in the field's name from the label's
- * own tag; the label's is drawn out of sight while this one shows
- * (`field-rows.css`).
+ * marks. Hidden from assistive technology, which hears the source in the
+ * field's name from the label's own tag; the label's is drawn out of sight
+ * while this one shows (`field-rows.css`).
  */
-export function InFieldTag({
-  words,
-  held,
-  afterPlaceholder = false,
-}: {
-  words: SourceTagWords | undefined;
-  /** Whether it only holds its place, the field having a value now. */
-  held: boolean;
-  /**
-   * Whether the value it marks is the input's placeholder, so the tag goes
-   * out of sight with it once something is typed (`field-rows.css`).
-   */
-  afterPlaceholder?: boolean;
-}): React.JSX.Element | null {
-  if (words === undefined) return null;
+function InFieldTag(words: SourceTagWords): React.JSX.Element {
   return (
-    <span
-      className="nx-style-inspector__in-field-tag"
-      aria-hidden="true"
-      data-held={held ? "" : undefined}
-      data-after-placeholder={afterPlaceholder ? "" : undefined}
-    >
+    <span className="nx-style-inspector__in-field-tag" aria-hidden="true">
       <SourceTag {...words} />
     </span>
   );
 }
 
 /**
+ * The most characters a typed field's value has while its source follows it
+ * in the box ("1.5 from Body", "Auto from site"): with a longer one
+ * ("16 → 20 px") the box has no room for the source at the panel's default
+ * width. The room `field-rows.css` gives the value is this many characters.
+ */
+const SHORT_VALUE = 5;
+
+/**
  * The tag after a typed field that shows the value in force as its
- * placeholder, from what the field shell says reaches the field: nothing
- * while the field holds a value of its own, or while its row offers a jump
- * to the source instead, and out of sight while something is typed.
+ * placeholder: only where that value is short, the box then having room for
+ * both. Nothing otherwise, nor while the field holds a value of its own or
+ * its row offers a jump to the source instead; the label says the source
+ * wherever this does not. Drawn only where the box holds the value alone: a
+ * field showing a unit beside it leaves the source to its label.
  */
 export function InFieldSource(): React.JSX.Element | null {
-  return (
-    <InFieldTag
-      words={React.useContext(InheritedTag)}
-      held={false}
-      afterPlaceholder
-    />
-  );
+  const words = React.useContext(InheritedTag);
+  const value = React.useContext(InheritedValue);
+  if (words === undefined || value === undefined) return null;
+  return value.length > SHORT_VALUE ? null : <InFieldTag {...words} />;
 }
 
 /**
@@ -124,7 +111,7 @@ export function ValueWithSource({
   return (
     <span className="nx-style-inspector__with-source">
       {children}
-      <InFieldTag words={words} held={false} />
+      <InFieldTag {...words} />
     </span>
   );
 }

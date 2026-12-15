@@ -42,13 +42,9 @@ import {
 } from "../../styles/style-numeric";
 import { useFieldDescription } from "../css-hint";
 
-import {
-  InheritedNoteId,
-  InheritedTag,
-  InheritedValue,
-} from "./inherited-value";
+import { InheritedNoteId, InheritedValue } from "./inherited-value";
 import { useLabelScrub } from "./label-scrub";
-import { InFieldTag, type SourceTagWords } from "./source-tag";
+import { InFieldSource } from "./source-tag";
 import type { CommitOutcome } from "./style-field-surroundings";
 import { keywordLabel } from "./style-keyword-labels";
 import {
@@ -220,7 +216,6 @@ export function NumericField({
   const { unit, keywords } = unitMenu;
   const showUnits = unitMenu.acts;
   const hold = useHeldBlur(storedText(stored));
-  const shownTag = useInFieldTag(stored, inheritedHint, typing);
   const suffix = suffixState(unitMenu, typing, measurement);
   const menu = useValueMenu({
     showUnits,
@@ -306,7 +301,9 @@ export function NumericField({
           unit={unit}
         />
       ) : null}
-      <InFieldTag {...shownTag} />
+      {/* Where an inherited value comes from, after it in the box; beside a
+          unit the box has no room, and the label says it. */}
+      {showUnits ? null : <InFieldSource />}
       {/* After the value and its px readout, so "2.25 rem · 36 px" reads as
           one, the saved values that fit the field, where any do: "◇ 4".
           None where the caller lists them itself. */}
@@ -321,26 +318,6 @@ export function NumericField({
       ) : null}
     </div>
   );
-}
-
-/**
- * The source tag the box shows: where the value in force comes from, while
- * the field holds no value of its own. While one is being typed, the tag the
- * empty field showed keeps its place out of sight: the panel writes the
- * first keystroke, which ends what reached the field, and the box must not
- * shift beside the value being typed. Gone once the typing ends.
- */
-function useInFieldTag(
-  stored: StyleValue | undefined,
-  inherited: string | undefined,
-  typing: boolean
-): { words: SourceTagWords | undefined; held: boolean } {
-  const words = React.useContext(InheritedTag);
-  const shown = stored === undefined && inherited !== undefined;
-  const last = React.useRef<SourceTagWords | undefined>(undefined);
-  if (shown) last.current = words;
-  else if (!typing) last.current = undefined;
-  return shown ? { words, held: false } : { words: last.current, held: true };
 }
 
 /**

@@ -153,10 +153,8 @@ async function inheritedBackground(page: Page) {
       (element as HTMLElement).style.getPropertyValue("--nx-swatch")
     ),
     inherited: (await swatch.getAttribute("data-inherited")) !== null,
-    // Drawn in the field's box, after the value it marks.
-    tag: await row
-      .locator(".nx-style-inspector__in-field-tag [data-source-tag]")
-      .textContent(),
+    // With the label: the box holds the swatch and the colour's name.
+    tag: await row.locator("label [data-source-tag]").textContent(),
   };
 }
 

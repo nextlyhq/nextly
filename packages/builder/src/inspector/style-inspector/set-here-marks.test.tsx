@@ -249,11 +249,6 @@ describe("a value from elsewhere", () => {
 
   it("names where it comes from inside the field's box, after the value", () => {
     mount("heading", TABLET);
-    // A typed field: the tag in the box the value is drawn in.
-    const inSize = row("fontSize").querySelector(
-      ".nx-style-inspector__numeric [data-source-tag]"
-    );
-    expect(inSize?.textContent).toBe("from Desktop");
     // A list: the tag after the value it marks, inside the list's button.
     const weight = row("fontWeight");
     const pair = weight.querySelector(
@@ -269,6 +264,20 @@ describe("a value from elsewhere", () => {
     expect(weight.querySelector("label [data-source-tag]")?.textContent).toBe(
       "from Desktop"
     );
+  });
+});
+
+describe("a value from elsewhere with a unit in its box", () => {
+  it("names where it comes from with the label, never hidden in a full box", () => {
+    mount("heading", TABLET);
+    const size = row("fontSize");
+    // CONTROL: the unit is drawn in the box, beside the value in force.
+    expect(size.querySelector(".nx-style-inspector__unit")).not.toBeNull();
+    expect(size.querySelector("label [data-source-tag]")?.textContent).toBe(
+      "from Desktop"
+    );
+    // The label's tag is seen only while the box holds none.
+    expect(size.querySelector(".nx-style-inspector__in-field-tag")).toBeNull();
   });
 });
 
