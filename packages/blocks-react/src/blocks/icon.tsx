@@ -233,7 +233,9 @@ export const icon: BlockDefinition<IconProps, PageContext> = defineBlock({
       label: "Decorative",
       role: "content",
       type: "checkbox",
+      // On, how to name it instead; off, how it is read, never "turn off".
       hint: "Hidden from screen readers. Turn off to name it for what it means.",
+      hintOff: "Screen readers read it out by the label below.",
       onlyWithout: ICON_LINK_PROPS,
     },
     // Offered while the icon is named, while its label holds words or a

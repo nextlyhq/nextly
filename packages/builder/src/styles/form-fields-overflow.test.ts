@@ -13,6 +13,12 @@ import { describe, expect, it } from "vitest";
  * (`minmax(0, 1fr)`) and each row may shrink below its content, so the label
  * is cut with "…" inside its row instead.
  *
+ * The row's own controls keep their size: the label takes all of the room a
+ * long label lacks, so a row with a 300-letter label has its handle and
+ * Remove exactly where every other row has them. A flex item shrinks by its
+ * share of its basis, and a long label's share was so large that the handle
+ * and Remove shrank too, a few pixels further out than in a short row.
+ *
  * jsdom lays nothing out, so this reads the rules as written; the browser
  * spec `builder-form-long-words` measures the rows in the panel.
  *
@@ -59,5 +65,14 @@ describe("a Form's field list in the panel", () => {
     expect(label.get("overflow")).toBe("hidden");
     expect(label.get("text-overflow")).toBe("ellipsis");
     expect(label.get("white-space")).toBe("nowrap");
+  });
+
+  it("keeps the handle and Remove at their size beside a long label", () => {
+    expect(ruleOf(".nx-form-fields__grip").get("flex-shrink")).toBe("0");
+    expect(ruleOf(".nx-form-fields__remove").get("flex-shrink")).toBe("0");
+    // The label's button takes the row's room from nothing, not from its
+    // label's whole width, so it alone gives way.
+    expect(ruleOf(".nx-form-fields__title").get("flex")).toBe("1 1 0");
+    expect(ruleOf(".nx-form-fields__title").get("min-inline-size")).toBe("0");
   });
 });

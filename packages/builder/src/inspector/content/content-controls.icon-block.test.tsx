@@ -165,6 +165,24 @@ describe("the Icon's Content tab", () => {
     expect(written(editor).decorative).toBe(false);
   });
 
+  it("describes Decorative as it is: how to name the icon while on, how it is read while off", () => {
+    const describedBy = (): string => {
+      const id = decorativeSwitch()?.getAttribute("aria-describedby") ?? "";
+      return document.getElementById(id)?.textContent ?? "";
+    };
+    mount({ icon: "lucide:star", label: "", decorative: true });
+    expect(describedBy()).toBe(
+      "Hidden from screen readers. Turn off to name it for what it means."
+    );
+    cleanup();
+    clearBlocks();
+    mount({ icon: "lucide:star", label: "Rated", decorative: false });
+    // Already off, so it never asks to be turned off.
+    expect(describedBy()).toBe(
+      "Screen readers read it out by the label below."
+    );
+  });
+
   it("gives a named icon its name", () => {
     const editor = mount({
       icon: "lucide:star",

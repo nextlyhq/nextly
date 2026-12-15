@@ -560,6 +560,7 @@ export function FormFieldsControl({
                   type="button"
                   size="icon-sm"
                   variant="ghost"
+                  className="nx-form-fields__remove"
                   disabled={disabled}
                   aria-label={`Remove ${title}`}
                   onClick={() => {
