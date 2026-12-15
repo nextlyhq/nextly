@@ -22,6 +22,7 @@ import { restoreIntoEditor } from "@admin/components/features/versions/restore-i
 import { useFormRestore } from "@admin/components/features/versions/useEditorRestoreSurface";
 
 import { FieldRow } from "../FieldRow";
+import { ReadOnlyDocumentForm } from "../ReadOnlyDocumentForm";
 
 vi.mock("@admin/components/ui", async importActual => ({
   ...(await importActual<typeof import("@admin/components/ui")>()),
@@ -47,8 +48,15 @@ const LAUNCH_COPY = "Restored from “Launch copy” · not saved";
 
 afterEach(cleanup);
 
-/** The document's form, its restore, and its fields drawn in one row. */
-function renderForm(viewing: ViewedVersion | null = null) {
+/**
+ * The document's form, its restore, and its fields drawn in one row; with
+ * `sourcePane`, a read-only copy of the document drawn first under the same
+ * history, as translation mode draws its source.
+ */
+function renderForm(
+  viewing: ViewedVersion | null = null,
+  { sourcePane = false }: { sourcePane?: boolean } = {}
+) {
   const handle: { restore?: EditorRestore } = {};
   function Harness() {
     const form = useForm({
@@ -78,9 +86,19 @@ function renderForm(viewing: ViewedVersion | null = null) {
           editor,
         }}
       >
-        <FormProvider {...form}>
-          <FieldRow fields={fields} />
-        </FormProvider>
+        {sourcePane ? (
+          <div data-testid="source-pane">
+            <ReadOnlyDocumentForm
+              fields={fields}
+              values={{ title: "Then", excerpt: "Then", body: "Now" }}
+            />
+          </div>
+        ) : null}
+        <div data-testid="editor">
+          <FormProvider {...form}>
+            <FieldRow fields={fields} />
+          </FormProvider>
+        </div>
       </DocumentHistoryContext.Provider>
     );
   }
@@ -107,6 +125,22 @@ function restoreLaunchCopy(restore: EditorRestore) {
 }
 
 describe("a restored field's mark", () => {
+  it("is drawn only in the editor's own form, never in a read-only source pane", () => {
+    const { restore } = renderForm(null, { sourcePane: true });
+
+    restoreLaunchCopy(restore());
+
+    const source = screen.getByTestId("source-pane");
+    expect(source).not.toHaveTextContent(/Restored from/);
+    expect(source.querySelector("[data-restored-field]")).toBeNull();
+    // The editor's own fields carry their marks.
+    expect(
+      screen
+        .getByTestId("editor")
+        .querySelector('[data-restored-field="excerpt"]')
+    ).toHaveTextContent(LAUNCH_COPY);
+  });
+
   it("keeps a restored field group's editors through the keystroke that clears its mark", async () => {
     const { restore } = renderForm();
     act(() => {

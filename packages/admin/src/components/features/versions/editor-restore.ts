@@ -32,6 +32,12 @@ export interface RestorableForm {
    * the restore's own changes.
    */
   watch?: (listener: () => void) => () => void;
+  /**
+   * What tells this form from another on the page (react-hook-form's
+   * `control`), so a field drawn in another form, a read-only source pane
+   * say, is never marked as restored. Absent, every form is taken as this one.
+   */
+  control?: unknown;
 }
 
 /** One restore, which can be undone. */
@@ -78,6 +84,11 @@ export interface EditorRestore {
    * while the field still holds that value unsaved; undefined otherwise.
    */
   markOf?: (name: string) => string | undefined;
+  /**
+   * Whether `control` is this restore's own form's: only a field drawn in
+   * the form the values went into is marked.
+   */
+  ownsForm?: (control: unknown) => boolean;
   /**
    * Called whenever what is restored changes: a restore, its Undo, a save or
    * a reset, and an edit where the form tells of one (`watch`), so a field
@@ -181,6 +192,10 @@ export function createEditorRestore(form: RestorableForm): EditorRestore {
     holds(name) {
       const entry = restored.get(name);
       return entry !== undefined && stillHolds(entry, form.getValues()[name]);
+    },
+
+    ownsForm(control) {
+      return form.control === undefined || form.control === control;
     },
 
     markOf(name) {

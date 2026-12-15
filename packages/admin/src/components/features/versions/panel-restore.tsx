@@ -33,6 +33,26 @@ const RESTORE_UNDONE = "Restore undone. Your earlier values are back.";
 const FIELD_CONTROL =
   'input:not([type="hidden"]), textarea, select, [contenteditable="true"], button, [tabindex]:not([tabindex="-1"])';
 
+/** A control that cannot take the person's edit, which focus passes over. */
+const NOT_EDITABLE = ':disabled, [readonly], [aria-disabled="true"]';
+
+/**
+ * The first restored field's control the person can edit: a copy of the field
+ * in a read-only pane, or a control that is disabled, is passed over.
+ */
+function editableControlOf(name: string | undefined): HTMLElement | undefined {
+  for (const field of document.querySelectorAll<HTMLElement>(
+    "[data-restored-field]"
+  )) {
+    if (field.dataset.restoredField !== name) continue;
+    const control = [
+      ...field.querySelectorAll<HTMLElement>(FIELD_CONTROL),
+    ].find(node => !node.matches(NOT_EDITABLE));
+    if (control) return control;
+  }
+  return undefined;
+}
+
 /** A restore's notice at the panel's foot, and whether it was undone. */
 interface PanelRestoreNotice extends RestoreNotice {
   /** Told apart from the one before, so each is said and focused once. */
@@ -147,11 +167,7 @@ export function useRestoreNotice(restore: EditorRestore | undefined): {
   useEffect(() => {
     if (shownId === null) return;
     const timer = window.setTimeout(() => {
-      const field = [
-        ...document.querySelectorAll<HTMLElement>("[data-restored-field]"),
-      ].find(node => node.dataset.restoredField === firstRestored);
-      const control = field?.querySelector<HTMLElement>(FIELD_CONTROL);
-      (control ?? undoRef.current)?.focus();
+      (editableControlOf(firstRestored) ?? undoRef.current)?.focus();
     }, 0);
     return () => window.clearTimeout(timer);
   }, [shownId, firstRestored]);

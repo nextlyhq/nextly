@@ -98,13 +98,19 @@ export function useDocumentRestore(restore: DocumentRestoreHandler): void {
  * restored, and whenever the field's value changes, so editing the field
  * takes its mark away.
  *
+ * Only a field drawn in the form the restore put values into is marked: not
+ * one in another form under the same history, such as translation mode's
+ * read-only source pane.
+ *
  * @param name - the field's name in the document, top level
  */
 export function useRestoredFieldMark(name: string | undefined): string | null {
   const { editor, viewing } = useDocumentHistory();
   // Outside a form, nothing is restored into it.
   const form = useFormContext() as ReturnType<typeof useFormContext> | null;
-  const restore = viewing === null ? editor?.restore : undefined;
+  const own =
+    form !== null && editor?.restore.ownsForm?.(form.control) !== false;
+  const restore = viewing === null && own ? editor?.restore : undefined;
   const subscribe = useCallback(
     (listener: () => void) => {
       if (!restore || name === undefined) return () => undefined;
