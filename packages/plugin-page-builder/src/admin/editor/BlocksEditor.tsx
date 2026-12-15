@@ -777,8 +777,9 @@ function EditorBody<TFieldValues extends FieldValues>({
   } = view;
   // Page settings opened at a plugin check's tab, and heard closing.
   const settingsTabs = useSettingsTabRequestState(view.pages.openSettings);
-  // The command search's "Go to" places, Site settings among them where
-  // the editor draws Settings: a set's own screen draws none (below).
+  // The command search's "Go to" places, the site's Settings on Screen
+  // sizes among them where the editor draws Settings: a set's own screen
+  // draws none (below).
   const goTo = useGoToPlaces(
     view,
     set === undefined ? settingsTabs.askSite : undefined
