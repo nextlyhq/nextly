@@ -25,6 +25,8 @@ import { Button, Popover, PopoverContent, PopoverTrigger } from "@nextlyhq/ui";
 import { ArrowRight } from "lucide-react";
 import * as React from "react";
 
+import type { SiteStyleData } from "../../../site-style";
+
 import {
   useDesignChanges,
   type DesignChangeItem,
@@ -51,9 +53,13 @@ export const DESIGN_CHANGES_WORDS = {
   working: "Working…",
 } as const;
 
-/** The control, reading the editor's site style. */
-export function PublishDesignChanges(): React.JSX.Element | null {
-  return <PublishDesignChangesView changes={useDesignChanges()} />;
+/** The control, reading the editor's site style, over the code's tier. */
+export function PublishDesignChanges({
+  defaults,
+}: {
+  defaults: SiteStyleData | undefined;
+}): React.JSX.Element | null {
+  return <PublishDesignChangesView changes={useDesignChanges(defaults)} />;
 }
 
 /** What is in flight: a publish, a discard of all, or of one by key. */

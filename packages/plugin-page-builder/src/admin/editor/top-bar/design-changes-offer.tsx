@@ -18,7 +18,10 @@
  *
  * @module admin/editor/top-bar/design-changes-offer
  */
-import { useBeforeDocumentAction } from "@nextlyhq/plugin-sdk/admin";
+import {
+  useBeforeDocumentAction,
+  usePluginClientConfig,
+} from "@nextlyhq/plugin-sdk/admin";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -31,6 +34,8 @@ import {
 } from "@nextlyhq/ui";
 import * as React from "react";
 
+import { PAGE_BUILDER_PLUGIN_NAME } from "../../../library-contract";
+import { readSiteStyleRecord } from "../../../site-style-record";
 import { PUBLISHING_ACTIONS } from "../../publishing-actions";
 import {
   useDesignChanges,
@@ -153,7 +158,12 @@ export function DesignChangesOfferFor({
   );
 }
 
-/** The offer, over the editor's read of the site style. */
+/** The offer, over the editor's read of the site style and the code's tier. */
 export function DesignChangesOffer(): React.JSX.Element {
-  return <DesignChangesOfferFor changes={useDesignChanges()} />;
+  const clientConfig = usePluginClientConfig(PAGE_BUILDER_PLUGIN_NAME);
+  const defaults = React.useMemo(
+    () => readSiteStyleRecord(clientConfig?.siteStyle),
+    [clientConfig]
+  );
+  return <DesignChangesOfferFor changes={useDesignChanges(defaults)} />;
 }

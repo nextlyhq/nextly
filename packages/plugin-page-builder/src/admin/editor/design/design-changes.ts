@@ -10,11 +10,7 @@
  *
  * @module admin/editor/design/design-changes
  */
-import {
-  apiErrorMessage,
-  usePluginClientConfig,
-  writePluginRoute,
-} from "@nextlyhq/plugin-sdk/admin";
+import { apiErrorMessage, writePluginRoute } from "@nextlyhq/plugin-sdk/admin";
 import { useCan } from "@nextlyhq/plugin-sdk/client";
 import { useCallback, useMemo } from "react";
 
@@ -34,7 +30,6 @@ import {
   type DesignChangesPublishRequest,
   type EditorSiteStyle,
 } from "../../../site-style-drafts";
-import { readSiteStyleRecord } from "../../../site-style-record";
 import { useHeldSiteStyle } from "../../site-style-client";
 import { useStoredSiteStyle } from "../../site-style-read";
 
@@ -106,13 +101,13 @@ function shownError(error: unknown, fallback: string): Error {
   return new Error(apiErrorMessage(error, fallback));
 }
 
-/** The waiting design changes, and publishing and discarding them. */
-export function useDesignChanges(): DesignChanges {
-  const clientConfig = usePluginClientConfig(PAGE_BUILDER_PLUGIN_NAME);
-  const defaults = useMemo(
-    () => readSiteStyleRecord(clientConfig?.siteStyle),
-    [clientConfig]
-  );
+/**
+ * The waiting design changes, and publishing and discarding them, shown
+ * against `defaults`, the site's code tier as the editor reads it.
+ */
+export function useDesignChanges(
+  defaults: SiteStyleData | undefined
+): DesignChanges {
   const { data, refetch, readFresh } = useStoredSiteStyle();
   const held = useHeldSiteStyle();
   const mayChange = useCan("update-site-style");

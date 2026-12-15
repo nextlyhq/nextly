@@ -275,7 +275,7 @@ export function TokensStudio({
       <InHeaderSlot slot={headerSlot}>{header.controls}</InHeaderSlot>
       {/* "Publish design changes", under the title, whichever tab is open. */}
       <InHeaderSlot slot={changesSlot}>
-        <PublishDesignChanges />
+        <PublishDesignChanges defaults={code} />
       </InHeaderSlot>
       {/* The import preview and "What wasn't exported": dialogs over the
           editor, so they take no room above the tab. An export or import says
