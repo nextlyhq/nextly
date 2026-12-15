@@ -300,11 +300,18 @@ test.describe("the zoom", () => {
     ).evaluate(element => {
       element.scrollIntoView({ block: "center", behavior: "instant" });
     });
-    await clickBlock(page, MIDDLE);
-    await expect.poll(() => selection(page)).toEqual([MIDDLE]);
-    const before = await boxOf(page, MIDDLE);
     const region = await page.locator(".nx-canvas-scroller").boundingBox();
     if (region === null) throw new Error("[e2e] no canvas region");
+    // At 100% Desktop's 1280px page is wider than the canvas, so the block's
+    // right edge, where `clickBlock` presses, is scrolled off to the side:
+    // pressed instead just inside the canvas's right edge, on the block.
+    const target = await boxOf(page, MIDDLE);
+    await page.mouse.click(
+      Math.min(target.x + target.width, region.x + region.width) - 24,
+      target.y + target.height / 2
+    );
+    await expect.poll(() => selection(page)).toEqual([MIDDLE]);
+    const before = await boxOf(page, MIDDLE);
 
     for (const device of [/^Tablet/, /^Desktop/]) {
       await devices(page).getByRole("radio", { name: device }).click();
