@@ -124,14 +124,13 @@ function flowGapAt(values: unknown, tokenPrefix: string): string | undefined {
   if (display !== undefined && spacesWithGap(display)) return undefined;
   const spaced = compileStyleValues({ gap: values.gap }, "/gap", tokenPrefix);
   if (spaced.declarations.length === 0) return undefined;
-  if (
-    typeof values.gap === "string" &&
-    asciiLower(values.gap.trim()) === "normal"
-  ) {
+  // The row first, then what it means: `normal 16px` is no row space.
+  const row = rowOf(values.gap);
+  if (typeof row === "string" && asciiLower(row.trim()) === "normal") {
     return "0";
   }
   return compileStyleValues(
-    childGapForms(rowOf(values.gap)).flow,
+    childGapForms(row).flow,
     "/gap",
     tokenPrefix
   ).declarations.find(
