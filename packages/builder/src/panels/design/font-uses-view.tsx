@@ -22,8 +22,6 @@ import { roleStack, type SiteFamily } from "./font-library";
 import {
   familyUses,
   followedStyleWords,
-  roleLabel,
-  roleRefusal,
   nowYourFontWords,
   type FamilyUses,
 } from "./font-uses";
@@ -98,131 +96,31 @@ export function useFamiliesUses(
   };
 }
 
-/** The places a font's variables reach, when any do. */
-function placesUsed(reach: VariableReach | undefined): string | undefined {
+/**
+ * The places a font's variables reach, when any do: "Used in 4 places", the
+ * words the Colours rows use, so the Fonts table and they say the same.
+ */
+export function placesUsed(
+  reach: VariableReach | undefined
+): string | undefined {
   return variableRemoval(reach) === "in-use"
     ? variableStatus(reach)
     : undefined;
 }
 
 /**
- * Where a font is used, in a family's details: "Body font", "Headings font"
- * and "Used in N places", each a link where the host can open it. Nothing
- * while nothing is known to use it.
- */
-export function WhereUsed({
-  here,
-  onOpenRole,
-  onOpenTokens,
-}: {
-  here: FamilyUsesHere;
-  onOpenRole: ((role: FontRole) => void) | undefined;
-  onOpenTokens: (() => void) | undefined;
-}): React.JSX.Element | null {
-  const places = placesUsed(here.reach);
-  if (here.uses.roles.length === 0 && places === undefined) return null;
-  const label = "Where it’s used";
-  return (
-    <div className="nx-vars-editor__field">
-      <span className="nx-vars-editor__label" aria-hidden="true">
-        {label}
-      </span>
-      <ul className="nx-fonts__uses" aria-label={label}>
-        {here.uses.roles.map(role => (
-          <li key={role}>
-            <Linked
-              words={roleLabel(role)}
-              onOpen={
-                onOpenRole === undefined ? undefined : () => onOpenRole(role)
-              }
-            />
-          </li>
-        ))}
-        {places === undefined ? null : (
-          <li>
-            <Linked words={places} onOpen={onOpenTokens} />
-          </li>
-        )}
-      </ul>
-    </div>
-  );
-}
-
-/** Words that open what they name where the host can, and are said otherwise. */
-function Linked({
-  words,
-  onOpen,
-}: {
-  words: string;
-  onOpen: (() => void) | undefined;
-}): React.JSX.Element {
-  if (onOpen === undefined) return <>{words}</>;
-  return (
-    <button type="button" className="nx-vars__link" onClick={onOpen}>
-      {words}
-    </button>
-  );
-}
-
-/**
- * Why Remove does not go ahead for the Body or Headings font, in place of
- * its confirmation, with the way to choose another where the host has one.
- */
-export function RoleRefusal({
-  family,
-  roles,
-  onOpenRole,
-  onBack,
-}: {
-  family: string;
-  roles: readonly FontRole[];
-  onOpenRole: ((role: FontRole) => void) | undefined;
-  onBack: () => void;
-}): React.JSX.Element {
-  const [first] = roles;
-  return (
-    <div
-      className="nx-vars-editor__confirm"
-      role="group"
-      aria-label={`${family} can’t be removed`}
-    >
-      <p>{roleRefusal(family, roles)}</p>
-      <div className="nx-vars-editor__actions">
-        <button type="button" className="nx-vars__link" onClick={onBack}>
-          Keep
-        </button>
-        {onOpenRole === undefined || first === undefined ? null : (
-          <button
-            type="button"
-            className="nx-vars__link"
-            onClick={() => onOpenRole(first)}
-          >
-            Choose another font
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
-
-/**
- * What a removal says of the font variables that lose the font: how many
- * places use them, then each variable with what its text falls back to.
+ * What a removal says of the font variables that lose the font: each one,
+ * with what its text falls back to.
  */
 export function FallbackList({
-  family,
   here,
 }: {
-  family: string;
   here: FamilyUsesHere;
-}): React.JSX.Element {
-  const places = placesUsed(here.reach);
-  const reach = places === undefined ? "" : ` It’s ${lowerFirst(places)}.`;
+}): React.JSX.Element | null {
+  if (here.uses.variables.length === 0) return null;
   return (
     <>
-      <p>
-        Remove <strong>{family}</strong>?{reach} These variables will fall back:
-      </p>
+      <p>These variables will fall back:</p>
       <ul className="nx-fonts__fallbacks">
         {here.uses.variables.map(variable => (
           <li key={variable.identity}>
@@ -230,14 +128,8 @@ export function FallbackList({
           </li>
         ))}
       </ul>
-      <p>The files stay in your media library.</p>
     </>
   );
-}
-
-/** "Used in 4 places" as the middle of a sentence. */
-function lowerFirst(words: string): string {
-  return `${words.charAt(0).toLowerCase()}${words.slice(1)}`;
 }
 
 /** A font that finished adding, waiting for the author to say how to use it. */

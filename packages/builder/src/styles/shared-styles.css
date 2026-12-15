@@ -198,28 +198,6 @@
    these rules add only what is particular to fonts. Every colour is an
    `--nx-*` property, so light and dark need nothing more. */
 
-.nx-fonts__lead {
-  font-size: var(--text-sm);
-}
-
-/* A font variable row with nowhere to send the author: drawn, not pressed. */
-.nx-fonts__static-row {
-  cursor: default;
-}
-
-.nx-fonts__static-row:hover {
-  background: transparent;
-}
-
-.nx-fonts__attention {
-  margin: 0;
-  padding: 4px 0 6px 0.5rem;
-  border-inline-start: 2px solid var(--nx-warning);
-  font-size: 11px;
-  line-height: 1.5;
-  color: var(--nx-foreground);
-}
-
 .nx-fonts__privacy {
   padding-top: 0.25rem;
 }

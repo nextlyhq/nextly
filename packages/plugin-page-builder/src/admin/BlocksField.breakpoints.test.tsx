@@ -91,6 +91,11 @@ const TABLET_ONLY = {
 vi.mock("@nextlyhq/plugin-sdk/client", () => ({
   useCan: (permission: string) => permission === "update-site-style",
 }));
+// Settings' Fonts tab reads the site's fonts through its own client and is
+// tested on its own (`fonts-tab.test`); these cases are about screen sizes.
+vi.mock("./fonts/fonts-tab", () => ({
+  SiteFontsTab: () => null,
+}));
 
 vi.mock("@nextlyhq/builder/shell", async importOriginal => {
   /*
