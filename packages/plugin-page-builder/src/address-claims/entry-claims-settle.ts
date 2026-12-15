@@ -50,6 +50,7 @@ import {
   templateUnderLock,
   type DrawingDesigns,
   drawingDesigns,
+  once,
   listSpaces,
   collectionServing,
 } from "./entry-claims-serving";
@@ -150,12 +151,13 @@ function alternateCollectionOf(row: Row | null): string | null {
 }
 
 /**
- * Settle the entries that picked an alternate whose write starts or stops
- * it drawing a list split into pages: its publish or unpublish, a repaging
- * while published, or its delete. An alternate moves no address: the
- * entries keep being served where their collection serves them, and only
- * their later pages follow the design drawing them. A write that changes
- * neither changes no entry.
+ * Settle the entries that picked an alternate whose write changes whether
+ * the design drawing them splits a list into pages: while it is published,
+ * the alternate draws them; while it is not, or once it is deleted, the
+ * collection's default does. So its publish, unpublish, repaging while
+ * published, or delete moves their later pages wherever the design before
+ * and the design after page differently. An alternate moves no address: the
+ * entries keep being served where their collection serves them.
  */
 async function settleAlternateClaims(
   deps: EntryClaimsDeps,
@@ -163,17 +165,18 @@ async function settleAlternateClaims(
   collection: string,
   rows: { readonly data: Row; readonly before: Row | null }
 ): Promise<void> {
-  const paged = (row: Row | null, live: boolean) =>
-    live && row?.status === "published" && splitsList(row?.content);
-  const was = paged(rows.before, write.operation !== "create");
-  const now = paged(rows.data, write.operation !== "delete");
-  if (
-    was === now ||
-    (typeof write.id !== "string" && typeof write.id !== "number")
-  ) {
-    return;
-  }
+  if (typeof write.id !== "string" && typeof write.id !== "number") return;
   const tx = write.transaction;
+  const fallback = once(() => deps.templatePaginates(collection, tx));
+  // What draws a picking entry: the alternate while it is published, else
+  // the default.
+  const paged = async (row: Row | null, live: boolean) =>
+    live && row?.status === "published"
+      ? splitsList(row.content)
+      : await fallback();
+  const was = await paged(rows.before, write.operation !== "create");
+  const now = await paged(rows.data, write.operation !== "delete");
+  if (was === now) return;
   await settlePickedEntries(
     deps,
     tx,

@@ -1003,6 +1003,21 @@ describe("an entry drawn with the alternate template it picked", () => {
     expect(h.held()).not.toContain("space /blog/hello posts:hello");
   });
 
+  it("follows the paging default again when a picked alternate that pages none is published, then unpublished", async () => {
+    const h = designHarness({ declared: true, templatePaged: true });
+    await h.save("hello");
+    await h.alternate("a1", false, false);
+    await h.pick("hello", "a1");
+    // A draft alternate draws nothing: the paging default does.
+    expect(h.held()).toContain("space /blog/hello posts:hello");
+
+    await h.alternate("a1", true, false);
+    expect(h.held()).toEqual(["address /blog/hello posts:hello"]);
+
+    await h.alternate("a1", false, false);
+    expect(h.held()).toContain("space /blog/hello posts:hello");
+  });
+
   it("keeps an entry's own published design over its pick", async () => {
     const h = designHarness({ declared: true, templatePaged: false });
     await h.save("hello");

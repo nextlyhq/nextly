@@ -168,11 +168,12 @@ export async function readTemplatesPanel(
     labels
   );
   const published = rows.filter(row => row.status === "published");
+  const counts = collectionCounts(reads);
   const [documents, uses] = await Promise.all([
     published.length === 0
       ? Promise.resolve(new Map<string, BlockDocument>())
       : reads.publishedDocuments(published.map(row => row.id)),
-    Promise.all(rows.map(row => useOf(reads, row, rows))),
+    Promise.all(rows.map(row => useOf(counts, row, rows))),
   ]);
   // An alternate is served where its collection is: the address its
   // default stores, read in the same templates read.
@@ -222,24 +223,52 @@ function panelOrder(
 }
 
 /**
+ * The collection-wide counts the panel's "Used by" is made of, each read at
+ * most once per collection however many templates it has, and the picks'
+ * count, read per template.
+ */
+interface CollectionCounts {
+  entries(collection: string): Promise<number>;
+  own(collection: string): Promise<number>;
+  picks(templates: readonly string[]): Promise<number>;
+}
+
+/** {@link CollectionCounts} over `reads`, each collection's counts shared. */
+function collectionCounts(reads: TemplatesPanelReads): CollectionCounts {
+  const shared = (read: (collection: string) => Promise<number>) => {
+    const asked = new Map<string, Promise<number>>();
+    return (collection: string) => {
+      let answer = asked.get(collection);
+      if (answer === undefined) {
+        answer = read(collection);
+        asked.set(collection, answer);
+      }
+      return answer;
+    };
+  };
+  return {
+    entries: shared(collection => reads.entryCount(collection)),
+    own: shared(collection => reads.ownDesignCount(collection)),
+    picks: templates => reads.pickCount(templates),
+  };
+}
+
+/**
  * How many entries `row` draws: an alternate, those that picked it; a
  * default, its collection's entries less own designs and less those that
  * picked one of its published alternates, which draw them instead.
  */
 async function useOf(
-  reads: TemplatesPanelReads,
+  counts: CollectionCounts,
   row: TemplateRow,
   rows: readonly TemplateRow[]
 ): Promise<PanelTemplate["use"]> {
-  const [total, own] = await Promise.all([
-    reads.entryCount(row.collection),
-    reads.ownDesignCount(row.collection),
-  ]);
+  const total = await counts.entries(row.collection);
   if (row.alternate) {
     // Only the entries that picked it: the collection's own designs and
     // other picks are the default's story, not this template's.
     return {
-      entries: await reads.pickCount([row.id]),
+      entries: await counts.picks([row.id]),
       total,
       own: 0,
       picked: 0,
@@ -253,7 +282,10 @@ async function useOf(
         each.status === "published"
     )
     .map(each => each.id);
-  const picked = live.length === 0 ? 0 : await reads.pickCount(live);
+  const [own, picked] = await Promise.all([
+    counts.own(row.collection),
+    live.length === 0 ? Promise.resolve(0) : counts.picks(live),
+  ]);
   return { entries: Math.max(0, total - own - picked), total, own, picked };
 }
 

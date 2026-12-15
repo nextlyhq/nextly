@@ -108,37 +108,36 @@ describe("the Pages panel's templates read", () => {
     const pickCount = vi.fn(async (ids: readonly string[]) =>
       ids.includes("a1") ? 3 : ids.includes("a2") ? 1 : 0
     );
-    const answer = await readTemplatesPanel(
-      reads({
-        templates: vi.fn(async () => [
-          {
-            id: "a2",
-            title: "Jobs · Internship",
-            collection: "posts",
-            status: "draft",
-            address: null,
-            alternate: true,
-          },
-          {
-            id: "a1",
-            title: "Jobs · Featured",
-            collection: "posts",
-            status: "published",
-            address: null,
-            alternate: true,
-          },
-          {
-            id: "t1",
-            title: "Jobs",
-            collection: "posts",
-            status: "published",
-            address: "/jobs",
-            alternate: false,
-          },
-        ]),
-        pickCount,
-      })
-    );
+    const given = reads({
+      templates: vi.fn(async () => [
+        {
+          id: "a2",
+          title: "Jobs · Internship",
+          collection: "posts",
+          status: "draft",
+          address: null,
+          alternate: true,
+        },
+        {
+          id: "a1",
+          title: "Jobs · Featured",
+          collection: "posts",
+          status: "published",
+          address: null,
+          alternate: true,
+        },
+        {
+          id: "t1",
+          title: "Jobs",
+          collection: "posts",
+          status: "published",
+          address: "/jobs",
+          alternate: false,
+        },
+      ]),
+      pickCount,
+    });
+    const answer = await readTemplatesPanel(given);
     expect(
       answer.items.map(item => [item.id, item.alternate, item.use])
     ).toEqual([
@@ -149,6 +148,10 @@ describe("the Pages panel's templates read", () => {
       ["a2", true, { entries: 1, total: 12, own: 0, picked: 0 }],
     ]);
     expect(pickCount).toHaveBeenCalledWith(["a1"]);
+    // The collection-wide counts are read once per collection, however many
+    // templates it has.
+    expect(given.entryCount).toHaveBeenCalledTimes(1);
+    expect(given.ownDesignCount).toHaveBeenCalledTimes(1);
     // The address is the default's: an alternate stores none.
     expect(answer.meta.withPages).toContainEqual({
       collection: "posts",
