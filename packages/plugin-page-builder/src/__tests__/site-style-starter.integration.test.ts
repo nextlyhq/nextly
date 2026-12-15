@@ -30,7 +30,7 @@ import { compileSiteSheet, resolveSiteTokens } from "@nextlyhq/blocks-engine";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { pageBuilder } from "../plugin";
-import { siteSheet } from "../site-style";
+import { siteSheet, type SiteStyleData } from "../site-style";
 import { loadSiteStyle } from "../site-style-load";
 import {
   STARTER_DESIGN_VALUES,
@@ -133,11 +133,21 @@ describe.each(getConfiguredTestDialects())(
         data: { name: "Owner", isActive: true },
       });
 
-    /** The sheet the site's published pages compile, as CSS. */
-    async function publishedCss(t: TestNextly): Promise<string> {
+    /**
+     * The sheet the site's published pages compile, as CSS. A host whose code
+     * supplies a site style hands the same object to the published route's
+     * `loadSiteStyle` as `defaults`, so it is passed here as it is there.
+     */
+    async function publishedCss(
+      t: TestNextly,
+      defaults?: SiteStyleData
+    ): Promise<string> {
       // Over the engine's own variables, as the page renderer layers them.
       const sheet = siteSheet(
-        await loadSiteStyle({ nextly: t.nextly as never })
+        await loadSiteStyle({
+          nextly: t.nextly as never,
+          ...(defaults === undefined ? {} : { defaults }),
+        })
       );
       return compileSiteSheet(
         { ...sheet, tokens: resolveSiteTokens(sheet.tokens) },
@@ -311,19 +321,21 @@ describe.each(getConfiguredTestDialects())(
     });
 
     /** A host's code tier supplying `tokens`. */
+    /** A host's site style that its code supplies, with these values. */
+    const codedStyle = (
+      tokens: { name: string; values: { light: string } }[]
+    ): SiteStyleData => ({
+      tokens: {
+        tokens: tokens.map(token => ({
+          ...token,
+          kind: "dimension" as const,
+        })),
+      },
+    });
     const coded = (
       tokens: { name: string; values: { light: string } }[]
     ): ReturnType<typeof pageBuilder> =>
-      pageBuilder({
-        siteStyle: {
-          tokens: {
-            tokens: tokens.map(token => ({
-              ...token,
-              kind: "dimension" as const,
-            })),
-          },
-        },
-      });
+      pageBuilder({ siteStyle: codedStyle(tokens) });
 
     it("seeds no spacing or radius where the host's code supplies radius values, and still grows H1 to H3", async () => {
       const t = await startOn([
@@ -339,16 +351,22 @@ describe.each(getConfiguredTestDialects())(
     });
 
     it("seeds no heading sizes where the host's code supplies type sizes", async () => {
-      const t = await startOn([
-        coded([{ name: "font-size.h1", values: { light: "40px" } }]),
+      const host = codedStyle([
+        { name: "font-size.h1", values: { light: "40px" } },
       ]);
+      const t = await startOn([pageBuilder({ siteStyle: host })]);
 
       const doc = await recordOnceStored(t);
       expect(tokensOf(doc).map(token => token.name)).toEqual(
         STARTER_DESIGN_VALUES.map(token => token.name)
       );
-      // The host's own H1 is what its pages publish.
-      expect(await publishedCss(t)).toContain(typeSizeWritten("h1", "40px"));
+      // The host's own H1 is what its pages publish, with no growing H1
+      // seeded over it.
+      const css = await publishedCss(t, host);
+      expect(css).toContain(typeSizeWritten("h1", "40px"));
+      expect(css).not.toContain(
+        typeSizeWritten("h1", "clamp(2rem, 1.6087rem + 1.7391vw, 3rem)")
+      );
     });
 
     it("seeds nothing where the host's code supplies radius values and type sizes", async () => {
