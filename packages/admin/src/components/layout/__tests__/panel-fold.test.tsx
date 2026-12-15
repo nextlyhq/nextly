@@ -3,13 +3,22 @@
  * A page may ask for its panel to start folded away (a builder that needs the
  * width). Folded, the panel is released through chrome suppression, so it
  * takes no width; the bar shows a toggle at its left end; and the reader's
- * choice is remembered for that page, so the next visit starts the same way.
+ * choice is remembered for that page on this device, so the next visit starts
+ * the same way; it is never sent to the person's preferences on the server.
  * A page that asks nothing keeps its panel and gets no toggle.
+ *
+ * The provider reads the person's preferences (for an editor's panel), so the
+ * preferences read is stood in and answers the defaults.
  */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import type React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  MY_PREFERENCES_PATH,
+  type MyPreferences,
+} from "@admin/hooks/queries/useMyPreferences";
 import type { PluginMetadata } from "@admin/types/branding";
 
 import {
@@ -22,6 +31,26 @@ import {
   useFoldedPanel,
   usePanelFold,
 } from "../PanelFold";
+
+/** The preferences read and the change sent, as the server answers them. */
+const api = vi.hoisted(() => ({
+  get: vi.fn<(path: string) => Promise<unknown>>(),
+  patch: vi.fn<(path: string, body: unknown) => Promise<unknown>>(),
+}));
+vi.mock("@admin/lib/api/protectedApi", () => ({ protectedApi: api }));
+
+/** The preferences of a person who has chosen none. */
+const DEFAULTS: MyPreferences = {
+  contentFolds: [],
+  contentLastList: null,
+  editorPanel: "open",
+};
+
+/** The device storage key a page's fold is kept under. */
+const deviceKey = (key: string) => `nextly:panel-open:${key}`;
+
+/** The page's query client, fresh for each test. */
+let client: QueryClient;
 
 /** The plugins the admin metadata answered with, or none while it has not. */
 let answered: PluginMetadata[] | undefined;
@@ -61,12 +90,14 @@ function Probe(): React.JSX.Element {
 
 function Shell({ children }: { children?: React.ReactNode }) {
   return (
-    <ChromeSuppressionProvider>
-      <PanelFoldProvider>
-        <Probe />
-        {children}
-      </PanelFoldProvider>
-    </ChromeSuppressionProvider>
+    <QueryClientProvider client={client}>
+      <ChromeSuppressionProvider>
+        <PanelFoldProvider>
+          <Probe />
+          {children}
+        </PanelFoldProvider>
+      </ChromeSuppressionProvider>
+    </QueryClientProvider>
   );
 }
 
@@ -76,6 +107,16 @@ beforeEach(() => {
   window.localStorage.clear();
   answered = undefined;
   elsewhere = undefined;
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  api.get.mockReset();
+  api.patch.mockReset();
+  api.get.mockImplementation(path =>
+    path === MY_PREFERENCES_PATH
+      ? Promise.resolve(DEFAULTS)
+      : Promise.reject(new Error(`unexpected ${path}`))
+  );
+  // A plugin page's fold sends nothing; were it sent, the answer never comes.
+  api.patch.mockReturnValue(new Promise(() => {}));
 });
 afterEach(cleanup);
 
@@ -98,6 +139,9 @@ describe("a folding panel", () => {
     );
     act(() => screen.getByRole("button", { name: "toggle" }).click());
     expect(released()).toBe("false");
+    // Kept on this device, not with the person's preferences.
+    expect(window.localStorage.getItem(deviceKey("forms.builder"))).toBe("1");
+    expect(api.patch).not.toHaveBeenCalled();
     unmount();
 
     // The next visit to the same page starts open.
@@ -223,6 +267,10 @@ describe("a collection whose plugin declares its screens folded", () => {
       </Shell>
     );
     act(() => screen.getByRole("button", { name: "toggle" }).click());
+    expect(window.localStorage.getItem(deviceKey("collections/forms"))).toBe(
+      "1"
+    );
+    expect(api.patch).not.toHaveBeenCalled();
     unmount();
 
     render(
