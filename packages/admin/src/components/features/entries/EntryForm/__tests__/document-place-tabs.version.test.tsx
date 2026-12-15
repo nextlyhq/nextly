@@ -18,6 +18,7 @@
 import { ShortcutProvider } from "@nextlyhq/ui";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { AdminContributionsMeta } from "nextly/config";
 import type { ReactElement, ReactNode } from "react";
 import { useEffect } from "react";
@@ -196,6 +197,7 @@ vi.mock(
       return (
         <>
           {bannerSlot ? createPortal(banner, bannerSlot) : banner}
+          <p>version content</p>
           {children}
         </>
       );
@@ -609,6 +611,26 @@ describe("the place tabs on a past version of a document", () => {
     const seo = screen.getByRole("tab", { name: /^SEO/ });
     expect(seo).toHaveAccessibleName("SEO 4, 4 things to fix");
     expect(pillOf(seo)).toHaveTextContent("4");
+  });
+
+  it("keeps the version's comparison bar on screen while a plugin's tab is open, and hides the content", async () => {
+    renderOnVersion();
+    expect(screen.getByText("version banner")).toBeVisible();
+    // Something of the content's own, shown while the content tab is.
+    const content = screen.getByText("version content");
+    expect(content).toBeVisible();
+
+    await userEvent.click(screen.getByRole("tab", { name: /^SEO/ }));
+
+    expect(screen.getByTestId("seo-tab")).toBeVisible();
+    // The bar is drawn above the column, from inside the content: still
+    // there to choose another comparison from the plugin's tab.
+    expect(screen.getByText("version banner")).toBeVisible();
+    expect(content).not.toBeVisible();
+
+    await userEvent.click(screen.getByRole("tab", { name: /^Content/ }));
+    expect(content).toBeVisible();
+    expect(screen.getByText("version banner")).toBeVisible();
   });
 
   it("a count the page names stands, whatever the tab set itself", async () => {

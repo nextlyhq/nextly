@@ -21,6 +21,13 @@
  * It is hidden with the panel's `hidden` attribute rather than `Activity`,
  * which would stop its effects, and with them the count.
  *
+ * A page whose content draws something outside the column through a portal
+ * that must stay on screen whichever tab is open — a past version's
+ * comparison bar, above the column — keeps the content rendered instead
+ * (`contentStaysRendered`): `Activity` would hide the portal's content too.
+ * The page then hides its content itself, by whether it is shown
+ * (`usePlaceContentShown`).
+ *
  * Where the page knows better what a count should say — while it shows
  * something a tab does not read, such as a past version — it decides the
  * badges itself, with `counts` and `contentCount`: its answer names the
@@ -40,7 +47,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@nextlyhq/ui";
 import type { AdminPlaceId } from "nextly/config";
 import {
   Activity,
+  createContext,
   useCallback,
+  useContext,
   useEffect,
   useRef,
   useState,
@@ -59,6 +68,18 @@ import { usePlaceContributions } from "./usePlaceContributions";
 
 /** The value the page's own content takes in the strip; ids always hold a dot. */
 const CONTENT_TAB = "content";
+
+/** Whether the page's own content is the tab shown; see `PlaceTabs`. */
+const PlaceContentShownContext = createContext(true);
+
+/**
+ * Whether the page's own content is the tab on screen, for content kept
+ * rendered while a contributed tab is shown (`contentStaysRendered`), which
+ * hides itself by it. True outside a place's tabs.
+ */
+export function usePlaceContentShown(): boolean {
+  return useContext(PlaceContentShownContext);
+}
 
 /** The highest count drawn in full; a larger one reads "99+". */
 const LARGEST_DRAWN_COUNT = 99;
@@ -162,6 +183,13 @@ export interface PlaceTabsProps<P extends AdminPlaceId> extends PlaceProps<P> {
    * never drawn inside it.
    */
   panelFrame?: (panel: ReactNode) => ReactNode;
+  /**
+   * Keep the page's own content rendered while a contributed tab is shown,
+   * rather than behind the hidden boundary, which would hide what it draws
+   * elsewhere through a portal too: the page hides it itself then, by
+   * `usePlaceContentShown`.
+   */
+  contentStaysRendered?: boolean;
   /** Told the tab the reader opens, by the same values `openTab` takes. */
   onOpenTabChange?: (tab: string | null) => void;
   /**
@@ -476,6 +504,7 @@ export function PlaceTabs<P extends AdminPlaceId>({
   counts,
   contentCount,
   panelFrame,
+  contentStaysRendered = false,
   children,
 }: PlaceTabsProps<P>): ReactNode {
   const tabs = usePlaceTabs({
@@ -507,8 +536,14 @@ export function PlaceTabs<P extends AdminPlaceId>({
           className={className}
         />
       )}
-      <Activity mode={shown === CONTENT_TAB ? "visible" : "hidden"}>
-        {children}
+      <Activity
+        mode={
+          shown === CONTENT_TAB || contentStaysRendered ? "visible" : "hidden"
+        }
+      >
+        <PlaceContentShownContext.Provider value={shown === CONTENT_TAB}>
+          {children}
+        </PlaceContentShownContext.Provider>
       </Activity>
     </>
   );

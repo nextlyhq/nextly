@@ -19,6 +19,13 @@
  * chose ("Compared with" above the version). The open tab is kept in the
  * address (`document-tab-address`).
  *
+ * While a past version is on screen its comparison bar, drawn above the
+ * column from inside the content, stays on screen whichever tab is open, so
+ * the reader can choose another comparison from a plugin's tab too: the
+ * content is kept rendered then, and hidden by its own wrapper
+ * (`DocumentColumnContent`) rather than behind the hidden boundary, which
+ * would hide the bar with it.
+ *
  * The column's own content is hidden while a plugin's tab is open, and a
  * hidden field stops listening to the form, so what the tab wrote would show
  * stale when the content came back, though Save would store it. What changes
@@ -52,6 +59,7 @@ import {
   type PlaceTabBadge,
   type PlaceTabProps,
 } from "@admin/components/shared/target-slot";
+import { usePlaceContentShown } from "@admin/components/shared/target-slot/PlaceTabs";
 import { usePlaceContributions } from "@admin/components/shared/target-slot/usePlaceContributions";
 import { useLocalization } from "@admin/hooks/useLocalization";
 import { useT } from "@admin/lib/i18n/I18nProvider";
@@ -195,6 +203,24 @@ function usePastVersionFrame(
       localized,
     ]
   );
+}
+
+/**
+ * The column's own content, hidden while a plugin's tab is shown. Always the
+ * same wrapper, laid out as if it were not there (`display: contents`), so
+ * the content keeps its place in the tree, and its fields what was typed,
+ * whether or not a version is on screen. While the live document shows the
+ * hidden boundary hides the content as well; while a version does, this is
+ * all that hides it, so the comparison bar the version draws above the
+ * column through a portal stays on screen.
+ */
+function DocumentColumnContent({
+  children,
+}: {
+  children: ReactNode;
+}): ReactNode {
+  const shown = usePlaceContentShown();
+  return <div style={{ display: shown ? "contents" : "none" }}>{children}</div>;
 }
 
 /**
@@ -439,6 +465,9 @@ export function DocumentPlaceTabs({
       onOpenTabChange={openTabChange}
       onShownTabChange={shownTabChange}
       fieldNames={fieldNames}
+      // A past version's comparison bar is drawn from inside the content;
+      // kept rendered, the content hides itself (`DocumentColumnContent`).
+      contentStaysRendered={viewingPastVersion}
       {...(viewingPastVersion
         ? {
             counts: versionCounts.counts,
@@ -450,7 +479,7 @@ export function DocumentPlaceTabs({
       contentLabel={t("nextly.places.document.content")}
       className={`pt-6 @4xl/content:pt-8 ${DOCUMENT_COLUMN_INSET}`}
     >
-      {children}
+      <DocumentColumnContent>{children}</DocumentColumnContent>
     </PlaceTabs>
   );
 }
