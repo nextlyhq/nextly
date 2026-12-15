@@ -93,6 +93,7 @@ export const CORE_TABLE_NAMES: readonly string[] = [
   "nextly_translation_provenance",
   "nextly_translation_sources",
   "nextly_translation_suggestions",
+  "nextly_trash",
   "nextly_schedule_windows",
   "nextly_content_events",
   "nextly_content_event_parts",

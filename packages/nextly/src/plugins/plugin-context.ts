@@ -142,6 +142,7 @@ import {
   type PluginTransactionHandles,
 } from "./database/plugin-database";
 import { linkedTransaction } from "./database/plugin-transaction-link";
+import type { PluginTileTint } from "./declaration/tints";
 import type {
   HookPointContext,
   HookPointNameOf,
@@ -1394,12 +1395,44 @@ export interface PluginAdminAppearance {
    * surface on its own.
    */
   iconAsset?: string;
+  /**
+   * @experimental The tint of the plugin's tile on the Plugins screen, where
+   * its icon sits on a solid tile: one of eight names (`PLUGIN_TILE_TINTS`),
+   * each defined for light and dark by the admin's theme, never a colour
+   * value. Without one, or with a name outside the eight, the tile is slate.
+   * The rail's icons stay one colour whatever this says. Mirrored by the
+   * declaration's `admin.tint`.
+   */
+  tint?: PluginTileTint;
   /** Custom label override (defaults to plugin name) */
   label?: string;
   /** Badge text shown next to the plugin name (e.g., "Beta", "New") */
   badge?: string;
   /** Badge variant for styling */
   badgeVariant?: "default" | "secondary" | "destructive" | "outline";
+}
+
+/**
+ * @experimental Where a plugin's setup lives (`PluginAdminConfig.setup`).
+ */
+export interface PluginAdminSetup {
+  /**
+   * The page that holds the plugin's setup: one of its own pages, written as
+   * `/admin/plugins/<slug>/<path>`, where `<path>` is a
+   * `contributes.admin.pages` entry's `path`. A value naming anything else is
+   * ignored, as if the plugin named no setup page.
+   */
+  page: string;
+  /**
+   * The path of one of the plugin's own `GET` routes (`contributes.routes`)
+   * that answers how many of its setup steps are done and how many there are,
+   * as `{ done, total }` (`pluginSetupProgress` in the plugin SDK builds it).
+   * The count is read from the route when the Plugins screen is drawn, with
+   * the route's own permission, rather than carried in the admin's start-up
+   * data, so starting the admin reads no plugin's state. Without it the
+   * screen shows no progress. A path naming no such route is ignored.
+   */
+  progress?: string;
 }
 
 /**
@@ -1552,6 +1585,24 @@ export interface PluginAdminConfig {
    * ```
    */
   settingsPage?: string;
+
+  /**
+   * @experimental Where the plugin's setup lives, and how the running plugin
+   * reports how far along it is. The Plugins screen points to `page` while
+   * setup is unfinished, and lists no steps of its own: they stay on the
+   * plugin's page. Mirrored by the declaration's `admin.setup`.
+   *
+   * @example
+   * ```ts
+   * admin: {
+   *   setup: {
+   *     page: "/admin/plugins/analytics/overview",
+   *     progress: "/setup-progress",
+   *   },
+   * }
+   * ```
+   */
+  setup?: PluginAdminSetup;
 
   /** Plugin description shown on the plugin settings page */
   description?: string;
@@ -2412,8 +2463,12 @@ export interface PluginCapabilities {
   /**
    * Hosts `ctx.fetch` may reach: an exact hostname or one leading `*.`
    * wildcard. Absent means `ctx.fetch` is not available at all.
+   *
+   * `timeoutSeconds` is how long one request may take, redirects included: a
+   * whole number from 1 to 300, 30 when left out. The host's own function
+   * limit still applies, so a long model call belongs in a background job.
    */
-  net?: { outbound: string[] };
+  net?: { outbound: string[]; timeoutSeconds?: number };
   /**
    * Declares that the plugin runs raw SQL. Default false. Without it,
    * `ctx.db.raw` has no `execute` or `run`; with it, `ctx.db.raw` is the live

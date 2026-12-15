@@ -41,9 +41,13 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
 
 import {
   checklistStoreFor,
+  designFoldsStoreFor,
   fontPreviewsStoreFor,
+  insertCountsStoreFor,
+  pagesFoldsStoreFor,
   repeatedTextHintStoreFor,
   shellPreferenceStore,
+  twoRegionsStoreFor,
 } from "./editor-preference-stores";
 import { recentPagesStore } from "../top-bar/recent-pages";
 import { templatePreviewStore } from "../templates/template-preview-memory";
@@ -96,10 +100,11 @@ describe("the editor's kept choices", () => {
 
   it("keeps the author's choice to show font previews through the admin's store, per author", () => {
     fontPreviewsStoreFor("u1")?.write("shown");
-    expect(port.held.get("nx-pb-font-previews:u1")).toBe("shown");
-    expect(port.opened).toEqual([
-      { key: "nx-pb-font-previews:u1", lifetime: "device" },
-    ]);
+    expect(port.held.get("nextly:page-builder:font-previews:u1")).toBe("shown");
+    expect(port.opened).toContainEqual({
+      key: "nextly:page-builder:font-previews:u1",
+      lifetime: "device",
+    });
     expect(browserKeys()).toEqual([]);
     // Nobody known, nothing kept: the author is asked on every visit.
     expect(fontPreviewsStoreFor(null)).toBeUndefined();
@@ -107,10 +112,13 @@ describe("the editor's kept choices", () => {
 
   it("keeps that the author has seen the repeated-text hint on this device, per author", () => {
     repeatedTextHintStoreFor("u1")?.write("seen");
-    expect(port.held.get("nx-pb-repeated-text-hint:u1")).toBe("seen");
-    expect(port.opened).toEqual([
-      { key: "nx-pb-repeated-text-hint:u1", lifetime: "device" },
-    ]);
+    expect(port.held.get("nextly:page-builder:repeated-text-hint:u1")).toBe(
+      "seen"
+    );
+    expect(port.opened).toContainEqual({
+      key: "nextly:page-builder:repeated-text-hint:u1",
+      lifetime: "device",
+    });
     expect(browserKeys()).toEqual([]);
     // Another author of this browser has not seen it.
     expect(repeatedTextHintStoreFor("u2")?.read()).toBeNull();
@@ -128,4 +136,67 @@ describe("the editor's kept choices", () => {
     expect(port.held.size).toBe(0);
     expect(browserKeys()).toEqual([]);
   });
+});
+
+/**
+ * The six choices the builder kept under `nx-pb-<name>:<id>`, a spelling
+ * the admin's sign-out does not clear on a page that never opened the
+ * editor, by the store that opens each.
+ */
+const MOVED = [
+  ["design-folds", designFoldsStoreFor],
+  ["font-previews", fontPreviewsStoreFor],
+  ["pages-folds", pagesFoldsStoreFor],
+  ["two-regions", twoRegionsStoreFor],
+  ["insert-counts", insertCountsStoreFor],
+  ["repeated-text-hint", repeatedTextHintStoreFor],
+] as const;
+
+describe("the builder's choices kept under the admin's prefix", () => {
+  it.each(MOVED)(
+    "keeps %s under nextly:page-builder:, which sign-out clears",
+    (name, storeFor) => {
+      storeFor("u1")?.write("kept");
+      expect([...port.held.keys()]).toEqual([`nextly:page-builder:${name}:u1`]);
+      expect(storeFor(null)).toBeUndefined();
+    }
+  );
+
+  it.each(MOVED)(
+    "reads %s saved under the old key, then moves it and removes the old key",
+    (name, storeFor) => {
+      port.held.set(`nx-pb-${name}:u1`, "chosen before");
+      expect(storeFor("u1")?.read()).toBe("chosen before");
+      expect([...port.held.entries()]).toEqual([
+        [`nextly:page-builder:${name}:u1`, "chosen before"],
+      ]);
+      // Opened again, it reads the moved value and moves nothing more.
+      expect(storeFor("u1")?.read()).toBe("chosen before");
+      // Another author's old value is theirs, moved only for them.
+      port.held.set(`nx-pb-${name}:u2`, "theirs");
+      expect(storeFor("u1")?.read()).toBe("chosen before");
+      expect(port.held.get(`nx-pb-${name}:u2`)).toBe("theirs");
+    }
+  );
+
+  it("moves every old choice as the editor mounts, before the screen that reads it is drawn", () => {
+    for (const [name] of MOVED) port.held.set(`nx-pb-${name}:u1`, name);
+    shellPreferenceStore("u1");
+    expect(
+      [...port.held.keys()].filter(key => key.startsWith("nx-pb-"))
+    ).toEqual([]);
+    for (const [name] of MOVED) {
+      expect(port.held.get(`nextly:page-builder:${name}:u1`)).toBe(name);
+    }
+  });
+
+  it.each(MOVED)(
+    "keeps the %s value already under the new key over an old one",
+    (name, storeFor) => {
+      port.held.set(`nextly:page-builder:${name}:u1`, "newer");
+      port.held.set(`nx-pb-${name}:u1`, "older");
+      expect(storeFor("u1")?.read()).toBe("newer");
+      expect(port.held.has(`nx-pb-${name}:u1`)).toBe(false);
+    }
+  );
 });

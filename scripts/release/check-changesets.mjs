@@ -31,7 +31,7 @@
 // to cover a group it predates (`onlyDropsDeparted`).
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -360,15 +360,16 @@ export function departureEdits(paths, readFile, readBase, workspaceNames) {
  * because the PR that adds a package is often exactly that one — and a stale
  * group makes every later changeset wrong while each of them passes.
  *
- * `departures` are paths whose edit only took out a departed package
- * ({@link departureEdits}); they keep every check but coverage.
+ * `notHeldToCoverage` are paths that keep every check but coverage: those
+ * whose edit only took out a departed package ({@link departureEdits}), and
+ * those a prerelease has already used ({@link releasedIn}).
  */
 export function checkChangesets(
   paths,
   readFile,
   configText,
   workspace,
-  departures = new Set()
+  notHeldToCoverage = new Set()
 ) {
   // Expanded against the WHOLE workspace, which is what Changesets expands
   // against. Narrowing it here to the packages the group is supposed to contain
@@ -391,7 +392,7 @@ export function checkChangesets(
     ...groupMatchesWorkspace(packages, workspace),
     ...paths.flatMap(path =>
       problemsWith(path, readFile(path), packages, {
-        coverage: !departures.has(path),
+        coverage: !notHeldToCoverage.has(path),
       })
     ),
   ];
@@ -514,6 +515,44 @@ export function pathsToCheck(argv, stdinText) {
 }
 
 /**
+ * The paths among `paths` naming a changeset a prerelease has already used,
+ * given `.changeset/pre.json`'s text, or null where there is none.
+ *
+ * In pre mode `changeset version` keeps each changeset it applies and lists its
+ * id in `pre.json`; the next prerelease reads only those not listed, so a
+ * listed one's bumps decide nothing any more and its changelog entries are
+ * already written. Such a file is still READ by every release, though:
+ * Changesets checks each file's packages against the workspace before it sets
+ * the used ones aside. So a used changeset keeps every check but one, coverage
+ * (`checkChangesets`): a branch that merges the default branch after the
+ * backlog was edited stages hundreds of them, and the group has often grown
+ * since they were written.
+ *
+ * The same set `@changesets/assemble-release-plan` sets aside when it picks the
+ * changesets a release reads: the ids `pre.json` lists, except while leaving
+ * pre mode (`exit`), when the stable release is built from every changeset,
+ * listed or not, so there each one is held to coverage as before.
+ */
+export function releasedIn(paths, preText) {
+  if (preText === null) return new Set();
+  const pre = JSON.parse(preText);
+  if (pre.mode === "exit" || !Array.isArray(pre.changesets)) return new Set();
+  const used = new Set(pre.changesets);
+  return new Set(
+    paths.filter(path => {
+      const name = path.slice(path.lastIndexOf("/") + 1);
+      return used.has(name.slice(0, -".md".length));
+    })
+  );
+}
+
+/** `.changeset/pre.json`'s text, or null outside pre mode, where it is absent. */
+function readPreState() {
+  const file = resolve(REPO_ROOT, ".changeset", "pre.json");
+  return existsSync(file) ? readFileSync(file, "utf8") : null;
+}
+
+/**
  * Everything piped in, as text.
  *
  * Streamed rather than read with `readFileSync(0)`. A pipe can be open and
@@ -534,7 +573,13 @@ async function readStdin() {
 
 async function main(argv) {
   const { base, rest } = baseOption(argv);
-  const paths = pathsToCheck(rest, await readStdin());
+  // Stdin is read only when no argument names a file. A caller passing files
+  // (the commit hook does) may leave stdin open and never write to it, as a
+  // background shell does, and waiting for its end there never returns.
+  const paths =
+    rest.length > 0
+      ? pathsToCheck(rest, "")
+      : pathsToCheck([], await readStdin());
   const readFile = path => readFileSync(resolve(REPO_ROOT, path), "utf8");
   const workspace = getWorkspacePackages();
   // Read at the base only when one is given: without it every changeset is
@@ -546,6 +591,7 @@ async function main(argv) {
     path => atBase.get(path),
     workspace.all
   );
+  const released = releasedIn(paths, readPreState());
   // No early return on an empty list. The group's own integrity still has to be
   // checked, and the pull request that adds a package is often the one that
   // touches no changeset at all.
@@ -554,17 +600,30 @@ async function main(argv) {
     readFile,
     readFileSync(resolve(REPO_ROOT, ".changeset", "config.json"), "utf8"),
     workspace,
-    departures
+    new Set([...departures, ...released])
   );
   if (problems.length === 0) {
-    // Departure edits counted apart, so a clean run says how many files were
-    // held to coverage and how many were not.
+    // Departure edits and released changesets counted apart, so a clean run
+    // says how many files were held to coverage and how many were not.
+    const covered = paths.filter(
+      path => !departures.has(path) && !released.has(path)
+    ).length;
+    const apart = [
+      ...(departures.size > 0
+        ? [
+            `${departures.size} only stopped naming a package that left the workspace`,
+          ]
+        : []),
+      ...(released.size > 0
+        ? [`${released.size} a prerelease already used`]
+        : []),
+    ];
     console.log(
       paths.length === 0
         ? "No changesets added or edited; the lockstep group matches the workspace."
-        : departures.size === 0
+        : apart.length === 0
           ? `Checked ${paths.length} changeset(s): all cover the group.`
-          : `Checked ${paths.length} changeset(s): ${paths.length - departures.size} cover the group, and ${departures.size} only stopped naming a package that left the workspace.`
+          : `Checked ${paths.length} changeset(s): ${covered} cover the group, and ${apart.join(", and ")}.`
     );
     return 0;
   }

@@ -37,7 +37,18 @@ import {
   pluginRegistrationUnknown,
   pluginNameUnreadable,
   pluginShortNameUnknown,
+  pluginNotANextlyPlugin,
+  pluginArchived,
+  pluginDoesNotFit,
+  pluginNotOnRegistry,
+  pluginRegistryUnreachable,
+  pluginAddOnSite,
+  pluginAddNeedsApproval,
+  pluginHasInstallScript,
+  pluginDeclarationDisagrees,
+  pluginAddFailed,
 } from "../../errors/areas/plugins";
+import { CliError } from "../../errors/cli-error";
 
 import type { CliErrorCode } from "../../errors";
 
@@ -156,6 +167,57 @@ export const PLUGIN_CASES = {
   PLUGIN_SHORT_NAME_UNKNOWN: () => pluginShortNameUnknown("sitemap"),
   // A name that is neither one to look up nor a location: an npm alias.
   PLUGIN_NAME_UNREADABLE: () => pluginNameUnreadable("seo@npm:other"),
+  // A package with neither the keyword nor a `nextly` peer dependency.
+  PLUGIN_NOT_A_NEXTLY_PLUGIN: () => pluginNotANextlyPlugin(PLUGIN, "1.2.0"),
+  PLUGIN_ARCHIVED: () =>
+    pluginArchived(
+      "@nextly-labs/charts",
+      "Nextly's own charts now do what it did."
+    ),
+  // The newest version needs a later Nextly, and an earlier one fits.
+  PLUGIN_DOES_NOT_FIT: () =>
+    pluginDoesNotFit({
+      name: PLUGIN,
+      version: "2.0.0",
+      reasons: ["It needs Nextly >=0.1.0, and this site has 0.0.2-alpha.88."],
+      earlier: "1.4.0",
+    }),
+  PLUGIN_NOT_ON_REGISTRY: () => pluginNotOnRegistry(PLUGIN),
+  PLUGIN_REGISTRY_UNREACHABLE: () =>
+    pluginRegistryUnreachable(
+      PLUGIN,
+      "https://registry.npmjs.org/",
+      "fetch failed"
+    ),
+  PLUGIN_ADD_ON_SITE: () => pluginAddOnSite("production"),
+  // Retired: `--json` now applies the plan with `--yes`. As the last release
+  // that raised it printed it.
+  PLUGIN_ADD_JSON_NEEDS_PLAN: () =>
+    new CliError("PLUGIN_ADD_JSON_NEEDS_PLAN", {
+      what: "`nextly plugins add --json` gives the plan and changes nothing, so it needs `--plan`.",
+      why: "With `--json` the command writes one document, and adding the plugin starts a package manager whose output would mix with it. Nothing was changed.",
+      next: "Run `nextly plugins add seo --plan --json` to read the plan, then `nextly plugins add seo` without `--json` to add it.",
+    }),
+  PLUGIN_ADD_NEEDS_APPROVAL: () =>
+    pluginAddNeedsApproval(
+      "@nextlyhq/plugin-seo",
+      "nextly plugins add seo --yes",
+      "no-terminal"
+    ),
+  PLUGIN_HAS_INSTALL_SCRIPT: () =>
+    pluginHasInstallScript("@acme/seo", "1.0.0", ["postinstall"]),
+  PLUGIN_DECLARATION_DISAGREES: () =>
+    pluginDeclarationDisagrees("@acme/seo", [
+      'The declaration says the plugin works with Nextly ">=0.0.2", and its definition says ">=0.1.0".',
+    ]),
+  PLUGIN_ADD_FAILED: () =>
+    pluginAddFailed({
+      name: "@acme/seo",
+      step: "types",
+      reason: "It ended with exit code 1, after the error printed above.",
+      restored: ["nextly.config.ts", "package.json", "pnpm-lock.yaml"],
+      reinstalled: true,
+    }),
   PLUGIN_DECLARATION_MALFORMED: () =>
     pluginDeclarationMalformed(PLUGIN, [
       "nextly.databases: must name at least one database",

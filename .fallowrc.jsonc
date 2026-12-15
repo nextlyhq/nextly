@@ -239,6 +239,15 @@
     "healthBaseline": "fallow-health-baseline.json",
   },
 
+  // Complexity is the live module's to answer for. The frozen chained-zod
+  // schemas in `packages/admin/src/test-utils/classic-zod/` (see
+  // `duplicates.ignore`) carry the complexity of the code they were copied
+  // from, which `lib/field-validation.ts` and the user field form still
+  // report; refactoring the copies would defeat their purpose.
+  "health": {
+    "ignore": ["packages/admin/src/test-utils/classic-zod/**"],
+  },
+
   "duplicates": {
     // Generated plugin migration modules. `nextly migrate:create --plugin`
     // writes each with the whole schema snapshotted per dialect, so every
@@ -248,7 +257,17 @@
     // shared code to extract, and a clone key would change with every module
     // generated. A glob is the honest form here, scoped to exactly these
     // generated directories.
-    "ignore": ["packages/*/src/schema/migrations/*.ts"],
+    //
+    // The admin's chained-zod schemas, kept as they were written before the
+    // move to `zod/mini` so its equivalence tests run old and new on the same
+    // inputs (`packages/admin/src/test-utils/same-outcome.ts`). A frozen copy
+    // repeats the live module by definition, and is never edited to follow it:
+    // an edit would make the test compare the replacement with itself. Same
+    // reasoning, same scope: exactly that directory.
+    "ignore": [
+      "packages/*/src/schema/migrations/*.ts",
+      "packages/admin/src/test-utils/classic-zod/**",
+    ],
     "ignoredClones": [
       // collections/services/collection-mutation-service.ts — 17 lines shared
       // by `createEntryWrite` and `updateEntryWrite`: the closing lines of the

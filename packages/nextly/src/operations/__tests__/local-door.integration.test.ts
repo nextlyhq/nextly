@@ -21,6 +21,9 @@
  * runs an operation its own way (its checks differ from the local door's).
  */
 import { AsyncResource } from "node:async_hooks";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -44,6 +47,10 @@ import {
   type TestNextly,
 } from "../../plugins/test-nextly";
 import { recordStatements } from "../../__tests__/helpers/record-statements";
+import {
+  FIXTURE_KIND,
+  fixtureRunKind,
+} from "../../domains/data/runs/__tests__/helpers/fixture-run-kind";
 import { CORE_OPERATIONS } from "../core";
 import { levelRank } from "../levels";
 import { assembleOperationList, type OperationList } from "../list";
@@ -72,9 +79,22 @@ const WRITES =
 
 let t: TestNextly | undefined;
 
+/** Folders a test made on this machine, removed after it. */
+const scratch: string[] = [];
+
+/** A new empty folder, removed once the test ends. */
+function scratchFolder(prefix: string): string {
+  const folder = mkdtempSync(join(tmpdir(), prefix));
+  scratch.push(folder);
+  return folder;
+}
+
 afterEach(async () => {
   await t?.destroy();
   t = undefined;
+  for (const folder of scratch.splice(0)) {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 /** A person as the gate resolves one: the account, by its id and name. */
@@ -157,14 +177,60 @@ function local(
     boundTo?: { planId: string; fingerprint: string };
   } = {}
 ) {
+  if (t === undefined) throw new Error("install() runs first");
   return list.run(
     { operation, input, door: "local", caller, ...extra },
     {
       activity: NO_ROWS,
       approval: LOCAL_AND_DEPLOY_APPROVALS,
       site: LOCAL_SITE,
+      // The site's one run record, as the command line hands it: a long
+      // operation, and one judged on a background run, runs only where runs
+      // are kept.
+      runs: { record: t.getService("dataRuns"), operations: list.operations },
     }
   );
+}
+
+/**
+ * A background run recorded on the site, queued for the command line so no
+ * jobs pass is queued with it: the fixture kind's, registered for this site.
+ */
+async function backgroundRun(n: TestNextly): Promise<string> {
+  n.getService("dataRunKinds").register(fixtureRunKind());
+  const started = await n.getService("dataRuns").start({
+    kind: FIXTURE_KIND,
+    runsIn: "local",
+    input: {
+      table: "unused",
+      dir: scratchFolder("nextly-local-door-run-"),
+      entries: 1,
+      files: 0,
+      fileBytes: 0,
+      entriesPerStep: 1,
+      filesPerStep: 1,
+      seed: "local-door",
+    },
+  });
+  return started.id;
+}
+
+/** A project folder whose saved-sites file saves one site, as `name`. */
+function projectSaving(name: string): string {
+  const project = scratchFolder("nextly-local-door-sites-");
+  writeFileSync(
+    join(project, "nextly.sites.json"),
+    JSON.stringify({
+      version: 2,
+      sites: {
+        [name]: {
+          url: "https://live.example.test",
+          issuer: "https://live.example.test",
+        },
+      },
+    })
+  );
+  return project;
 }
 
 /** The post's stored state and title, read as trusted test code. */
@@ -257,8 +323,14 @@ describe.each(getConfiguredTestDialects())("the local door (%s)", dialect => {
 
   it("makes a dry run of every writing operation without one statement that writes", async () => {
     const { n, adapter, list, postId, ada } = await install(dialect);
+    // A background run for the operations that steer one to plan against:
+    // their plans read the run an ID names, and an example's ID names none.
+    const run = await backgroundRun(n);
+    const sitesProject = projectSaving("live");
     const inputs: Record<string, unknown> = {
       [`${FIXTURE_POSTS}.feature`]: { id: postId },
+      "jobs.cancel": { id: run },
+      "jobs.resume": { id: run },
     };
     // A dry run of the locked create is refused at the access step for Ed,
     // not Ada; the sweep runs as Ada, so it is planned like the rest.
@@ -270,6 +342,11 @@ describe.each(getConfiguredTestDialects())("the local door (%s)", dialect => {
     for (const op of writing) {
       const recorder = await recordStatements(adapter, dialect);
       let outcome: OperationRunOutcome;
+      // The saved-sites commands work in the run's folder: removing a site
+      // runs in one that saves the site its example names (adding one, in
+      // one that does not).
+      const startedIn = process.cwd();
+      if (op.id === "sites.remove") process.chdir(sitesProject);
       try {
         outcome = await local(
           list,
@@ -279,6 +356,7 @@ describe.each(getConfiguredTestDialects())("the local door (%s)", dialect => {
           { dryRun: true }
         );
       } finally {
+        process.chdir(startedIn);
         recorder.uninstall();
       }
       expect(outcome, op.id).toMatchObject({ status: "planned", exitCode: 0 });

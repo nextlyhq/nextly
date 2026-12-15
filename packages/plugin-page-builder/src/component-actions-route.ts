@@ -539,7 +539,7 @@ export async function updatePatternFromSelection(
     asCaller(ctx)
   );
   return respondMutation<UpdatePatternResult>(
-    "The saved section was updated.",
+    "The section was updated.",
     result(false)
   );
 }

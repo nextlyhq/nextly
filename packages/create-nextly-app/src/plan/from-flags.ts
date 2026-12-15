@@ -395,7 +395,7 @@ function onPath(
 }
 
 /** Whether `folder`, which may not exist yet, sits inside a git repository. */
-function insideGitRepository(folder: string): boolean {
+export function insideGitRepository(folder: string): boolean {
   let dir = path.resolve(folder);
   for (;;) {
     if (existsSync(path.join(dir, ".git"))) return true;

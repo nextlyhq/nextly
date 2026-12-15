@@ -43,7 +43,7 @@
 import { createHash, randomBytes, randomUUID } from "crypto";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
-import { and, desc, eq, inArray, isNull, lt, or } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, or, type SQL } from "drizzle-orm";
 
 import {
   keyCallerHoldsSuperAdmin,
@@ -130,6 +130,48 @@ export type ApiKeyRefusalCause =
   | "revoked"
   | "expired"
   | "creator-inactive";
+
+/**
+ * @experimental A key's standing now, read by its id: refused for the same
+ * cause authentication would refuse it presented raw, or active with the
+ * role and the grants it acts with today, so a caller captured from the key
+ * can tell whether anything it carries has changed since.
+ */
+export type ApiKeyStanding =
+  | { verdict: ApiKeyRefusalCause }
+  | {
+      verdict: "active";
+      /** The key's creator, whose authority it acts with. */
+      userId: string;
+      tokenType: ApiKeyTokenType;
+      /** The key's own role column: set only for a role-based key. */
+      roleId: string | null;
+      /** The role slugs a request on the key is judged with, as authentication resolves them. */
+      roles: readonly string[];
+      /** The key's grants, as authentication resolves them. */
+      grants: readonly GrantedPermission[];
+    };
+
+/** The columns a key is judged by, as both of its lookups read them. */
+interface KeyStandingRow {
+  id: string;
+  userId: string;
+  tokenType: string;
+  roleId: string | null;
+  expiresAt: Date | number | null;
+  lastUsedAt: Date | number | null;
+  isActive: boolean | number;
+}
+
+/** A key's row as judged: refused with its cause, or active. */
+type JudgedKey =
+  | { verdict: ApiKeyRefusalCause }
+  | {
+      verdict: "active";
+      row: KeyStandingRow;
+      expiresAt: Date | null;
+      standingAskedAt: number;
+    };
 
 /** The key value returned by generateApiKey(). fullKey is shown once and never stored. */
 export interface GeneratedApiKey {
@@ -1507,9 +1549,73 @@ export class ApiKeyService extends BaseService {
      */
     expiresAt: number | null;
   } | null> {
-    const keyHash = hashApiKey(rawKey);
+    const judged = await this.judgedKey(
+      eq(this.apiKeysTable.keyHash, hashApiKey(rawKey))
+    );
+    if (judged.verdict !== "active") {
+      onRefused?.(judged.verdict);
+      return null;
+    }
+    const { row, expiresAt, standingAskedAt } = judged;
 
-    const rows = await this.db
+    await this.recordLastUse(row.id, row.lastUsedAt);
+
+    return {
+      id: row.id,
+      userId: row.userId,
+      tokenType: row.tokenType as ApiKeyTokenType,
+      roleId: row.roleId ?? null,
+      standingAskedAt,
+      expiresAt: expiresAt === null ? null : expiresAt.getTime(),
+    };
+  }
+
+  /**
+   * @experimental The standing of the key `keyId` now, judged as
+   * {@link authenticateApiKey} judges a raw key, by the same checks in the
+   * same order, so a key it refuses is refused here for the same cause.
+   *
+   * For a caller captured from a key and acted on later, such as an AI run
+   * still reading or a job replayed after a restart, which must stop when the
+   * key would stop authenticating. An active key comes with the role and the
+   * grants it acts with today, resolved as authentication resolves them, so
+   * the caller can see whether they differ from what it captured.
+   *
+   * Reads the key's row every time, as authentication does, and the creator's
+   * standing through the same account-standing cache. Records no use: nothing
+   * was presented. A failed read throws.
+   */
+  async keyStandingById(keyId: string): Promise<ApiKeyStanding> {
+    const judged = await this.judgedKey(eq(this.apiKeysTable.id, keyId));
+    if (judged.verdict !== "active") return { verdict: judged.verdict };
+    const { row } = judged;
+    const tokenType = row.tokenType as ApiKeyTokenType;
+    const roleId = row.roleId ?? null;
+    const [grants, roles] = await Promise.all([
+      this.resolveApiKeyGrants(tokenType, roleId, row.userId, row.id),
+      this.resolveApiKeyRoles(tokenType, roleId, row.userId),
+    ]);
+    return {
+      verdict: "active",
+      userId: row.userId,
+      tokenType,
+      roleId,
+      roles,
+      grants,
+    };
+  }
+
+  /**
+   * The one judgement of a key, for both of its lookups: the key `where`
+   * finds, refused when there is none, when it is revoked, when it has
+   * expired, or when its creator's account is not active, in that order.
+   *
+   * Shared, so the key a raw-key authentication refuses is the key a lookup
+   * by id refuses, for the same cause; two copies of these checks would agree
+   * on the day they were written and drift after.
+   */
+  private async judgedKey(where: SQL): Promise<JudgedKey> {
+    const rows = (await this.db
       .select({
         id: this.apiKeysTable.id,
         userId: this.apiKeysTable.userId,
@@ -1522,26 +1628,13 @@ export class ApiKeyService extends BaseService {
         isActive: this.apiKeysTable.isActive,
       })
       .from(this.apiKeysTable)
-      .where(eq(this.apiKeysTable.keyHash, keyHash))
-      .limit(1);
+      .where(where)
+      .limit(1)) as KeyStandingRow[];
 
-    type AuthRow = {
-      id: string;
-      userId: string;
-      tokenType: string;
-      roleId: string | null;
-      expiresAt: Date | number | null;
-      lastUsedAt: Date | number | null;
-      isActive: boolean | number;
-    };
-    const refused = (cause: ApiKeyRefusalCause): null => {
-      onRefused?.(cause);
-      return null;
-    };
-    if ((rows as AuthRow[]).length === 0) return refused("unknown");
+    if (rows.length === 0) return { verdict: "unknown" };
 
-    const row = (rows as AuthRow[])[0];
-    if (!row.isActive) return refused("revoked");
+    const row = rows[0];
+    if (!row.isActive) return { verdict: "revoked" };
 
     // Normalise expiresAt — SQLite returns numeric timestamps, PG/MySQL return Date objects
     const expiresAt: Date | null =
@@ -1551,7 +1644,7 @@ export class ApiKeyService extends BaseService {
           ? new Date(row.expiresAt)
           : null;
 
-    if (isKeyExpired(expiresAt)) return refused("expired");
+    if (isKeyExpired(expiresAt)) return { verdict: "expired" };
 
     // A key acts with its creator's authority, so it is refused while the
     // creator is deactivated and works again once they are reactivated. Read
@@ -1560,19 +1653,9 @@ export class ApiKeyService extends BaseService {
     // lifetime elsewhere. A failed read throws rather than admitting the key.
     const standingAskedAt = performance.now();
     if (!(await accountIsActive(row.userId))) {
-      return refused("creator-inactive");
+      return { verdict: "creator-inactive" };
     }
-
-    await this.recordLastUse(row.id, row.lastUsedAt);
-
-    return {
-      id: row.id,
-      userId: row.userId,
-      tokenType: row.tokenType as ApiKeyTokenType,
-      roleId: row.roleId ?? null,
-      standingAskedAt,
-      expiresAt: expiresAt === null ? null : expiresAt.getTime(),
-    };
+    return { verdict: "active", row, expiresAt, standingAskedAt };
   }
 
   /**

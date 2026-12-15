@@ -105,6 +105,15 @@ export { option, setting } from "nextly";
  */
 export { currentSiteOrigin } from "nextly";
 /**
+ * @experimental `slugLettersOf(collection)`: which letters a collection's new
+ * addresses keep, `"any"` (every script's) or `"latin"` where its
+ * `db.slugLetters` says so, so a plugin making an address from a title makes
+ * it by the collection's own rule, as core does. Server-side: it reads the
+ * collections the site started with. Intended to be stable once addresses in
+ * every script are.
+ */
+export { slugLettersOf } from "nextly";
+/**
  * @experimental `SettingEditorProps`: what a setting's own editor is handed,
  * the component its `editor: { component }` names, drawn in the card's
  * settings sheet in place of the setting's own field.
@@ -315,6 +324,23 @@ export {
   type PluginPackageInstallOption,
   type PluginPackageRegistration,
 } from "nextly";
+
+/**
+ * Where a plugin's setup lives, and how the running plugin reports how far
+ * along it is: `admin.setup` names its setup page and one of its own `GET`
+ * routes, and that route answers `pluginSetupProgress(steps)`, `{ done,
+ * total }`. The Plugins screen reads the route with its own permission and
+ * points to the setup page while setup is unfinished.
+ *
+ * @experimental New with plugin installs; intended to be stable once the
+ *   Plugins screen draws it in a release.
+ */
+export {
+  pluginSetupProgress,
+  type PluginAdminSetup,
+  type PluginSetupProgress,
+  type PluginSetupStep,
+} from "./setup-progress";
 
 /**
  * Which `locale` values are instructions rather than languages.

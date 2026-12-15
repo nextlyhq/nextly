@@ -105,8 +105,14 @@ export const OPERATIONS_WITHOUT_PERMISSION: Readonly<
   "repair.plaintext-passwords": "maintenance",
   "repair.zoned-dates": "maintenance",
   "schema.prune": "maintenance",
+  // The discovery commands: they read the project's configuration and Nextly's own declarations,
+  // never a site's data, and write nothing.
+  "commands.list": "project",
+  info: "project",
   "migrations.create": "project",
   "plugins.add": "project",
+  // Reads the plugin catalogue shipped with Nextly and the project's configuration, no site data.
+  "plugins.search": "project",
   "schema.pull": "project",
   // The project's saved-sites file: read or changed with no site data reached.
   "sites.add": "project",
@@ -197,16 +203,39 @@ function isObject(value: unknown): value is object {
 }
 
 /**
- * Whether a run of `op` may change anything: a level above `read`, or a rule that raises its level.
- * A plain read changes nothing, so it has no plan and no dry run of its own, and the command line
- * opens its database read-only. The one answer the list's checks and the command line's runner
- * both read.
+ * Whether a run of `op` may change anything: a level above `read`, a rule that raises its level,
+ * or a long operation, whose every run records a background run. A plain read changes nothing, so
+ * it has no plan and no dry run of its own, and the command line opens its database read-only.
+ * The one answer the list's checks and the command line's runner both read.
  */
 export function mayWrite(
-  op: Pick<OperationDefinition, "level" | "raise">
+  op: Pick<OperationDefinition, "level" | "raise" | "long">
 ): boolean {
   return (
-    op.level !== "read" || (Array.isArray(op.raise) && op.raise.some(isObject))
+    op.long === true ||
+    op.level !== "read" ||
+    (Array.isArray(op.raise) && op.raise.some(isObject))
+  );
+}
+
+/**
+ * The start of the ID every operation that may declare the `background-run` permission has: core's
+ * own operations that read and steer background runs, and no other.
+ */
+const BACKGROUND_RUN_OPERATIONS_PREFIX = "jobs.";
+
+/**
+ * Whether `op` may be judged on the background run it reads or steers (`background-run`): core's
+ * own `jobs.` operations alone, which read and steer the one run record. The one answer both the
+ * list's check and the run path ask.
+ */
+export function mayFollowBackgroundRuns(
+  op: Pick<OperationDefinition, "id" | "source">
+): boolean {
+  return (
+    op.source?.kind === "core" &&
+    typeof op.id === "string" &&
+    op.id.startsWith(BACKGROUND_RUN_OPERATIONS_PREFIX)
   );
 }
 
@@ -452,6 +481,17 @@ function ownDataProblems(op: OperationDefinition): string[] {
   return problems;
 }
 
+/**
+ * An operation judged on the run it reads or steers: only core's own `jobs.` operations, which
+ * read and steer the one run record, are judged that way.
+ */
+function backgroundRunProblems(op: OperationDefinition): string[] {
+  if (mayFollowBackgroundRuns(op)) return [];
+  return [
+    `it is judged on the background run it reads or steers (background-run), which only core's own ${BACKGROUND_RUN_OPERATIONS_PREFIX}* operations may be`,
+  ];
+}
+
 /** A project or maintenance operation stays on the doors it is safe on. */
 function unpermittedDoorProblems(
   op: OperationDefinition,
@@ -487,7 +527,8 @@ const permissionProblems: DefinitionCheck = op => {
   if (
     permission.kind !== "project" &&
     permission.kind !== "maintenance" &&
-    permission.kind !== "own-data"
+    permission.kind !== "own-data" &&
+    permission.kind !== "background-run"
   ) {
     return ["it does not say which permission it needs, or why it needs none"];
   }
@@ -496,6 +537,9 @@ const permissionProblems: DefinitionCheck = op => {
     : [`it needs no permission (${permission.kind}) but gives no reason`];
   if (permission.kind === "own-data") {
     return problems.concat(ownDataProblems(op));
+  }
+  if (permission.kind === "background-run") {
+    return problems.concat(backgroundRunProblems(op));
   }
   if (!mayRunWithoutPermission(op, permission.kind)) {
     problems.push(
@@ -746,6 +790,14 @@ const secretMarkProblems: DefinitionCheck = op =>
         `its secret mark is ${quoted(op.printsSecret)}; it may only be true, or left out`,
       ];
 
+/** The mark of an act kept for a person: yes, or left out. */
+const personOnlyMarkProblems: DefinitionCheck = op =>
+  op.personOnly === undefined || op.personOnly === true
+    ? []
+    : [
+        `its person-only mark is ${quoted(op.personOnly)}; it may only be true, or left out`,
+      ];
+
 /**
  * What it does to content: reads it, at the read level, or writes it, above it; or left out. A
  * write declared at the read level would let an agent change content under a read's approval.
@@ -787,15 +839,18 @@ const positionalProblems: DefinitionCheck = op => {
   const examples: readonly unknown[] = Array.isArray(op.examples)
     ? op.examples
     : [];
+  const last = op.positional.at(-1);
   return op.positional
     .filter(field =>
       examples.some(example => {
         const input = (example as { input?: unknown } | null)?.input;
-        return (
-          typeof input !== "object" ||
-          input === null ||
-          typeof (input as Record<string, unknown>)[field] !== "string"
-        );
+        if (typeof input !== "object" || input === null) return true;
+        const value = (input as Record<string, unknown>)[field];
+        // The last may take every word left: a list of text, or none given.
+        if (field === last && (value === undefined || isTextList(value))) {
+          return false;
+        }
+        return typeof value !== "string";
       })
     )
     .map(
@@ -803,6 +858,13 @@ const positionalProblems: DefinitionCheck = op => {
         `it takes ${quoted(field)} as a word, and an example does not give it as text`
     );
 };
+
+/** Whether `value` is a list of text. */
+function isTextList(value: unknown): boolean {
+  return (
+    Array.isArray(value) && value.every(entry => typeof entry === "string")
+  );
+}
 
 /** Every rule a declaration keeps on its own, in the order a refusal lists them. */
 const DEFINITION_CHECKS: readonly DefinitionCheck[] = [
@@ -820,6 +882,7 @@ const DEFINITION_CHECKS: readonly DefinitionCheck[] = [
   handlerProblems,
   longProblems,
   secretMarkProblems,
+  personOnlyMarkProblems,
   contentMarkProblems,
   positionalProblems,
   exampleShapeProblems,

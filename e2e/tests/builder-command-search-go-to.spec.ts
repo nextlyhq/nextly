@@ -3,7 +3,7 @@
  * place by its plain name, Enter opens it, focus lands in it, and Escape
  * leads back out. "navigator" finds Layers, "token" Variables, "class"
  * Shared styles, "template" Collection templates and "breakpoint" Screen
- * sizes, in Site settings, whose closing hands focus to the rail's Settings.
+ * sizes, in Settings, whose closing hands focus to the rail's Settings.
  * And a Section's padding side, hovered, says what padding does before
  * where its value comes from, in one tooltip.
  *
@@ -178,25 +178,25 @@ test.describe("the command search's places", () => {
     await escapeToCanvas(page);
   });
 
-  test("opens Screen sizes in Site settings, on Edit screen sizes, and Escape walks back out", async ({
+  test("opens Screen sizes in Settings, on Edit screen sizes, and Escape closes it", async ({
     page,
   }) => {
     await openBuilder(page, await createPage(page));
 
     await goTo(page, "breakpoint", "Screen sizes");
-    const site = page.getByRole("dialog", { name: "Site settings" });
+    const site = page.getByRole("dialog", { name: "Settings", exact: true });
     await expect(site).toBeVisible();
+    await expect(
+      site.getByRole("tab", { name: "Screen sizes" })
+    ).toHaveAttribute("aria-selected", "true");
     await expect(
       site.getByRole("button", { name: "Edit screen sizes" })
     ).toBeFocused();
 
-    // Back to Page settings, then out of it.
+    // Out of it, with no Page settings left under it.
     await page.keyboard.press("Escape");
     await expect(site).toBeHidden();
-    const pageSettings = page.locator("[data-page-settings]");
-    await expect(pageSettings).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(pageSettings).toBeHidden();
+    await expect(page.locator("[data-page-settings]")).toHaveCount(0);
     // Nothing on the rail opened it, so focus goes where Settings lives.
     await expect(
       page
@@ -206,7 +206,7 @@ test.describe("the command search's places", () => {
   });
 });
 
-test.describe("a spacing side's hover text", () => {
+test.describe("a padding row's hover text", () => {
   test.describe.configure({ timeout: 180_000 });
 
   test("leads with what padding does, then where a Section's padding comes from, in one tooltip", async ({
@@ -222,12 +222,16 @@ test.describe("a spacing side's hover text", () => {
     if ((await spacing.getAttribute("aria-expanded")) !== "true") {
       await spacing.click();
     }
-    await inspector.getByRole("button", { name: /^Padding top/ }).hover();
+    await inspector
+      .getByRole("group", { name: "Padding" })
+      .locator(".nx-spacing-row", { hasText: "Top & bottom" })
+      .hover();
     const tip = page.getByRole("tooltip");
     await expect(tip).toHaveCount(1);
     const lines = await tip.locator(".nx-css-hint > *").allTextContents();
     expect(lines[0]).toBe("Space inside the block's edges.");
     expect(lines.some(line => line.startsWith("Comes from"))).toBe(true);
-    expect(lines.at(-1)).toMatch(/^padding-/);
+    // No CSS while "Show CSS names" is off.
+    expect(lines.join(" ")).not.toMatch(/padding-/);
   });
 });

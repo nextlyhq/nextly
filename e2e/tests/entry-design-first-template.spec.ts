@@ -6,9 +6,10 @@
  *    dialog with the address Posts' code sets, read-only, and "Create and
  *    open builder" makes a draft template and opens it previewing that post,
  *    not the most recent one.
- * 2. From the builder's Pages panel, "+ New collection template" opens the
- *    same dialog for Posts, and the template opens previewing the most
- *    recent post.
+ * 2. From the builder's Pages panel, "+ Design how each post looks" (or,
+ *    beside other templates, "+ New collection template") opens the same
+ *    dialog for Posts, and the template opens previewing the most recent
+ *    post.
  *
  * Posts has one template, so this file holds the lock that guards it, starts
  * each test with none, and leaves none behind: a template made here is a
@@ -182,8 +183,20 @@ test("from the Pages panel, a first template previews the most recent post", asy
   if ((await pagesItem.getAttribute("aria-pressed")) !== "true") {
     await pagesItem.click();
   }
-  await page.getByRole("button", { name: "New collection template" }).click();
-  await page.getByRole("menuitem", { name: "Posts", exact: true }).click();
+  // With no template at all the group offers each collection by its own
+  // button; beside other files' templates, from its New collection template
+  // menu. Either opens the same dialog.
+  const offer = page.getByRole("button", {
+    name: "Design how each post looks",
+  });
+  const menu = page.getByRole("button", { name: "New collection template" });
+  await expect(offer.or(menu).first()).toBeVisible({ timeout: 30_000 });
+  if (await offer.isVisible()) {
+    await offer.click();
+  } else {
+    await menu.click();
+    await page.getByRole("menuitem", { name: "Posts", exact: true }).click();
+  }
 
   const dialog = dialogOf(page);
   await expect(dialog).toBeVisible();

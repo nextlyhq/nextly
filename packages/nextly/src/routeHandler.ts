@@ -132,6 +132,11 @@ import { getSchemaJournal } from "./api/schema-journal";
 import { getTranslationQueue } from "./api/translation-queue";
 import { getTranslationWorklist } from "./api/translations";
 import {
+  emptyTrashRoute,
+  listTrashRoute,
+  restoreFromTrashRoute,
+} from "./api/trash/trash-routes";
+import {
   dismissUsageNotice,
   getUsageData,
   getUsageNotice,
@@ -290,6 +295,7 @@ import { consoleLogger } from "./shared/types";
 import {
   hexToCssColor,
   getForegroundForBackground,
+  getHoverForBackground,
   isValidHex,
 } from "./utils/color-utils";
 
@@ -495,6 +501,8 @@ export const DIRECT_DISPATCH_SERVICES: ReadonlySet<string> = new Set<string>([
   "scheduledWork",
   "activityLogRead",
   "rolesScreen",
+  // Deleted entries; its handler authenticates, the service decides access.
+  "trash",
   // The Email hub's Activity reads (`/api/email-deliveries`).
   "email",
 ]);
@@ -1931,6 +1939,19 @@ async function serveServiceRequest(
     return handleActivityLogRequest(req, method ?? "", routeParams ?? {});
   }
 
+  // ==================== TRASH ====================
+  // Deleted entries. Matched by method name both ways, so a name the parser
+  // gets wrong fails rather than falling into the removal.
+  if (service === "trash") {
+    if (method === "listTrash") return listTrashRoute(req);
+    if (method === "restoreFromTrash") return restoreFromTrashRoute(req);
+    if (method === "emptyTrash") return emptyTrashRoute(req);
+    throw NextlyError.notFound({
+      message: `Unknown trash operation: ${method}`,
+      logContext: { service: "trash", method },
+    });
+  }
+
   // ==================== JOBS DIRECT DISPATCH ====================
   // Beside the webhook drain and for the same reason: the handler owns its own
   // authorization, and it must stay above the shared body read below.
@@ -2502,6 +2523,7 @@ async function buildAdminMeta(
     if (colors.primary && isValidHex(colors.primary)) {
       resolved.primary = hexToCssColor(colors.primary);
       resolved.primaryForeground = getForegroundForBackground(colors.primary);
+      resolved.primaryHover = getHoverForBackground(colors.primary);
     }
     if (colors.accent && isValidHex(colors.accent)) {
       resolved.accent = hexToCssColor(colors.accent);
