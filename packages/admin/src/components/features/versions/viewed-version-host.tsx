@@ -335,9 +335,11 @@ export function useViewedVersion(
   // One normalization of the version's snapshot, over EVERY declared field.
   // The layout below renders a filtered subset of it; the form and the held
   // toolbar read the whole map, so condition controllers the layout omits
-  // still hold the values the version stored.
+  // still hold the values the version stored. A failed read's leftover
+  // snapshot (a refetch keeps the previous answer beside its error) is not
+  // the version's values, so a failed read hands over none.
   const historicalValues = useMemo(() => {
-    if (!viewingVersion) return null;
+    if (!viewingVersion || viewingVersion.error) return null;
     return snapshotToFormValues(valueFields, viewingVersion.snapshot);
   }, [viewingVersion, valueFields]);
 

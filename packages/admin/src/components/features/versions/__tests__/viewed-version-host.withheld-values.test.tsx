@@ -74,4 +74,21 @@ describe("useViewedVersion — values over every declared field", () => {
       "title",
     ]);
   });
+
+  it("hands over no values for a failed read that kept its earlier snapshot", () => {
+    // A refetch that fails keeps the last answer beside its error, so the
+    // version still carries a snapshot: the leftover answer is not what the
+    // version holds, and the document must not show it as its values.
+    const failed = { ...version, error: new Error("the read failed") };
+    const drawn = [title, banner];
+    const declared = [title, featured, banner];
+    const { result } = renderHook(
+      () => useViewedVersion(drawn, [], undefined, undefined, declared),
+      { wrapper: withQueries }
+    );
+    act(() => result.current.documentHistory.setViewing(failed));
+
+    expect(result.current.historicalValues).toBeNull();
+    expect(result.current.historicalFields).toBeNull();
+  });
 });
