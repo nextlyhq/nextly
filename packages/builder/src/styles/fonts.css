@@ -682,9 +682,11 @@ button.nx-font-roles__row:focus-visible {
   white-space: nowrap;
 }
 
-/* The installed fonts' table: each name drawn in itself. */
+/* The installed fonts' table: each name drawn in itself, wrapping within its
+   column, even a name with no space to break at. */
 .nx-font-table__name {
   font-size: var(--text-base);
+  overflow-wrap: anywhere;
 }
 
 /* Remove's question, above the table it asks about. */

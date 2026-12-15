@@ -89,21 +89,34 @@ export function FontTable({
   const removing = rows.find(family => family.key === asking);
   const removes = (family: SiteFamily): boolean =>
     !readOnly && family.removable && onRemoveFamily !== undefined;
+  // Every column declares its width, so the table is laid out by them and
+  // not by its rows: a long font name wraps in its own column instead of
+  // pushing Used and the row's actions out of sight. Together with the
+  // details and actions columns they fit the builder's Settings, at its
+  // narrowest; a wider screen shares the extra room among them.
   const columns: NextlyColumn<SiteFamily>[] = [
     {
       name: "family",
       header: "Font",
+      width: 192,
       cell: ({ row }) => <FontName family={row} />,
     },
     {
       name: "origin",
       header: "From",
+      width: 96,
       cell: ({ row }) => FAMILY_FROM_WORDS[row.origin],
     },
-    { name: "styles", header: "Styles", cell: ({ row }) => row.styles },
+    {
+      name: "styles",
+      header: "Styles",
+      width: 80,
+      cell: ({ row }) => row.styles,
+    },
     {
       name: "used",
       header: "Used",
+      width: 104,
       cell: ({ row }) => (
         <UsedCell here={usesOf(row.key)} onOpenTokens={onOpenTokens} />
       ),
