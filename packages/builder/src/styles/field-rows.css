@@ -211,15 +211,15 @@ fieldset.nx-inspector__fields {
 
 /*
  * Where an inherited value comes from, always in sight: "from Hero style",
- * "from site default". The value the control shows is half an answer without
- * it. Quiet words in small type, in the panel's muted text colour, which
- * reads at 4.5:1 on the panel in both themes: a value from elsewhere is a
- * value in force, never drawn as if disabled. Inside the field's box, after
- * the value it marks, wherever the control has a box (below); on the label's
- * line, after the label's words, for a control without one (a row of icons,
- * a switch). One line, so the row stays one line: on the label's line it
- * gives way before the label does (its shrink a hundred times the label's),
- * ending in an ellipsis, its whole source in its tooltip and its name.
+ * "from site". The value the control shows is half an answer without it.
+ * Quiet words in small type, in the panel's muted text colour, which reads at
+ * 4.5:1 on the panel in both themes: a value from elsewhere is a value in
+ * force, never drawn as if disabled. Inside the field's box, after the value
+ * it marks, wherever the control has a box (below); on the label's line,
+ * after the label's words, for a control without one (a row of icons, a
+ * switch). One line, so the row stays one line: on the label's line it gives
+ * way before the label does (its shrink a hundred times the label's), ending
+ * in an ellipsis, its whole source in its tooltip and its name.
  */
 .nx-style-inspector__source-tag {
   flex: 0 100 auto;
