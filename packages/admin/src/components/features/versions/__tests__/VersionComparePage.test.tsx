@@ -113,6 +113,13 @@ vi.mock("@admin/lib/navigation", () => ({
 import { VersionComparePage } from "../VersionComparePage";
 import { versionsHref } from "../versions-href";
 
+import {
+  choose,
+  offersVersion,
+  pickedValue,
+  pickerOptions,
+} from "./version-picker";
+
 const row = (versionNo: number, locale: string | null = null) => ({
   id: `v${versionNo}`,
   versionNo,
@@ -420,14 +427,8 @@ describe("VersionComparePage — choosing the two versions", () => {
       />
     );
 
-    await userEvent.selectOptions(
-      screen.getByRole("combobox", { name: "with" }),
-      "9"
-    );
-    await userEvent.selectOptions(
-      screen.getByRole("combobox", { name: "Compare" }),
-      "8"
-    );
+    await choose("with", 9);
+    await choose("Compare", 8);
     expect(navigateMock).not.toHaveBeenCalled();
   });
 
@@ -447,10 +448,7 @@ describe("VersionComparePage — choosing the two versions", () => {
       />
     );
 
-    await userEvent.selectOptions(
-      screen.getByRole("combobox", { name: "Compare" }),
-      "7"
-    );
+    await choose("Compare", 7);
     expect(navigateMock).toHaveBeenCalledWith(
       versionsHref(collection("e1"), { from: 7, to: 9 })
     );
@@ -467,10 +465,7 @@ describe("VersionComparePage — choosing the two versions", () => {
       />
     );
 
-    await userEvent.selectOptions(
-      screen.getByRole("combobox", { name: "with" }),
-      "9"
-    );
+    await choose("with", 9);
     expect(navigateMock).toHaveBeenCalledWith(
       versionsHref(collection("e1"), { from: 7, to: 9 })
     );
@@ -488,12 +483,9 @@ describe("VersionComparePage — choosing the two versions", () => {
         readOnlyHref="/admin/collections/posts"
       />
     );
-    expect(screen.getByRole("combobox", { name: "Compare" })).toHaveValue("9");
+    expect(pickedValue("Compare")).toBe("9");
 
-    await userEvent.selectOptions(
-      screen.getByRole("combobox", { name: "with" }),
-      "8"
-    );
+    await choose("with", 8);
     expect(navigateMock).toHaveBeenCalledWith(
       versionsHref(collection("e1"), { from: 9, to: 8 })
     );
@@ -510,10 +502,7 @@ describe("VersionComparePage — choosing the two versions", () => {
       />
     );
 
-    await userEvent.selectOptions(
-      screen.getByRole("combobox", { name: "with" }),
-      "9"
-    );
+    await choose("with", 9);
     expect(navigateMock).toHaveBeenCalledWith(
       versionsHref(collection("e1"), { from: "previous", to: 9 })
     );
@@ -559,7 +548,7 @@ describe("VersionComparePage — choosing the two versions", () => {
     );
   });
 
-  it("does not offer the version on the other side as the older one", () => {
+  it("does not offer the version on the other side as the older one", async () => {
     render(
       <VersionComparePage
         scope={collection("e1")}
@@ -570,12 +559,10 @@ describe("VersionComparePage — choosing the two versions", () => {
       />
     );
 
-    const older = within(screen.getByRole("combobox", { name: "Compare" }));
+    const older = await pickerOptions("Compare");
     // A version compared with itself says nothing.
-    expect(older.queryByRole("option", { name: /^Version 9/ })).toBeNull();
-    expect(
-      older.getByRole("option", { name: /^Version 7/ })
-    ).toBeInTheDocument();
+    expect(offersVersion(older, 9)).toBe(false);
+    expect(offersVersion(older, 7)).toBe(true);
   });
 
   it("drops the address's language when the version chosen holds none", async () => {
@@ -593,10 +580,7 @@ describe("VersionComparePage — choosing the two versions", () => {
       />
     );
 
-    await userEvent.selectOptions(
-      screen.getByRole("combobox", { name: "with" }),
-      "9"
-    );
+    await choose("with", 9);
     // The choice navigates, to the version before 9 in its own (no)
     // language, and the address's earlier language goes with it.
     expect(navigateMock).toHaveBeenCalledTimes(1);
@@ -606,7 +590,7 @@ describe("VersionComparePage — choosing the two versions", () => {
     expect(String(navigateMock.mock.calls[0]?.[0])).not.toContain("locale=");
   });
 
-  it("offers no numbered older version until the newer one's language is known", () => {
+  it("offers no numbered older version until the newer one's language is known", async () => {
     // The newer version lies beyond the loaded page and no comparison has
     // been drawn yet: a number offered now could pair two languages.
     useVersionsMock.mockReturnValue(
@@ -633,16 +617,14 @@ describe("VersionComparePage — choosing the two versions", () => {
       />
     );
 
-    const older = within(screen.getByRole("combobox", { name: "Compare" }));
-    expect(older.queryByRole("option", { name: /^Version 9/ })).toBeNull();
-    expect(older.queryByRole("option", { name: /^Version 8/ })).toBeNull();
+    const older = await pickerOptions("Compare");
+    expect(offersVersion(older, 9)).toBe(false);
+    expect(offersVersion(older, 8)).toBe(false);
     // The baselines the server answers for stay, since it pairs them itself.
-    expect(
-      older.getByRole("option", { name: "Currently published" })
-    ).toBeInTheDocument();
+    expect(older).toContain("Currently published");
   });
 
-  it("offers older versions only in the newer one's language", () => {
+  it("offers older versions only in the newer one's language", async () => {
     useVersionsMock.mockReturnValue(
       listing([row(9, "fr"), row(8, "de"), row(7, "fr")])
     );
@@ -656,12 +638,10 @@ describe("VersionComparePage — choosing the two versions", () => {
       />
     );
 
-    const older = within(screen.getByRole("combobox", { name: "Compare" }));
-    expect(
-      older.getByRole("option", { name: /^Version 7/ })
-    ).toBeInTheDocument();
+    const older = await pickerOptions("Compare");
+    expect(offersVersion(older, 7)).toBe(true);
     // A pair across two languages is one the server refuses.
-    expect(older.queryByRole("option", { name: /^Version 8/ })).toBeNull();
+    expect(offersVersion(older, 8)).toBe(false);
   });
 });
 
@@ -677,7 +657,7 @@ describe("VersionComparePage — a failed next page", () => {
    * history failing would discard every version the reader already had for a
    * failure that lost nothing.
    */
-  it("keeps the versions it already has when another page fails to load", () => {
+  it("keeps the versions it already has when another page fails to load", async () => {
     useVersionsMock.mockReturnValue(
       listing([row(9), row(8)], {
         isError: true,
@@ -694,13 +674,9 @@ describe("VersionComparePage — a failed next page", () => {
       />
     );
 
-    const newer = within(screen.getByRole("combobox", { name: "with" }));
-    expect(
-      newer.getByRole("option", { name: /^Version 9/ })
-    ).toBeInTheDocument();
-    expect(
-      newer.getByRole("option", { name: /^Version 8/ })
-    ).toBeInTheDocument();
+    const newer = await pickerOptions("with");
+    expect(offersVersion(newer, 9)).toBe(true);
+    expect(offersVersion(newer, 8)).toBe(true);
     expect(screen.getByRole("alert")).toHaveTextContent(
       /Older versions could not be loaded/
     );
@@ -723,7 +699,7 @@ describe("VersionComparePage — a failed next page", () => {
     );
 
     expect(
-      screen.queryByRole("option", { name: /^Version/ })
+      screen.queryByRole("option", { name: /· v\d+$/ })
     ).not.toBeInTheDocument();
     expect(
       screen.getByText("This document's history could not be loaded.")
@@ -790,10 +766,7 @@ describe("VersionComparePage — choosing a version keeps its language", () => {
       />
     );
 
-    await userEvent.selectOptions(
-      screen.getByRole("combobox", { name: "with" }),
-      "8"
-    );
+    await choose("with", 8);
     expect(navigateMock).toHaveBeenCalledTimes(1);
     expect(navigateMock.mock.calls[0]?.[0]).toContain("locale=fr");
   });
@@ -815,10 +788,7 @@ describe("VersionComparePage — choosing a version keeps its language", () => {
       />
     );
 
-    await userEvent.selectOptions(
-      screen.getByRole("combobox", { name: "with" }),
-      "8"
-    );
+    await choose("with", 8);
     expect(navigateMock).toHaveBeenCalledTimes(1);
     expect(navigateMock.mock.calls[0]?.[0]).not.toContain("locale");
   });
