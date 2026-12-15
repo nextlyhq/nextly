@@ -54,7 +54,7 @@ import { childGapForms } from "./child-gap";
 import type { BreakpointContext } from "./compile-page-breakpoints";
 import { displayAt, spacesWithGap } from "./compile-page-nodes";
 import { asciiLower } from "./css-identifier";
-import { splitCssTokens } from "./css-value-syntax";
+import { parseValue } from "./css-value-syntax";
 import { compileStyleValues, type Declaration } from "./declarations";
 import { CHILD_GAP_CLASS } from "./node-class";
 import { flowChildren, type PartRoute } from "./part-routing";
@@ -85,14 +85,19 @@ export function flowReadingOwnGap(flow: readonly Declaration[]): Declaration[] {
 }
 
 /**
- * The row of a gap: the first of a row and a column (`8px 16px`), else the
- * value. Blocks in flow stack as rows, so the row is what spaces them.
+ * The row of a gap: the first of a row and a column (`8px 16px`,
+ * `calc(8px + 1rem) var(--space)`), else the value. Blocks in flow stack as
+ * rows, so the row is what spaces them. Read from the parsed value's
+ * top-level components, so a function's own spaces never split it.
  */
 function rowOf(gap: unknown): unknown {
   if (typeof gap !== "string") return gap;
-  const parts = splitCssTokens(gap.trim());
-  return parts.length === 2 && !parts.some(part => part.includes("("))
-    ? parts[0]
+  const parsed = parseValue(gap, { positions: true });
+  if (parsed === null || parsed.type !== "Value") return gap;
+  const parts = [...parsed.children].filter(part => part.type !== "WhiteSpace");
+  const row = parts[0]?.loc;
+  return parts.length === 2 && row !== undefined
+    ? gap.slice(row.start.offset, row.end.offset)
     : gap;
 }
 

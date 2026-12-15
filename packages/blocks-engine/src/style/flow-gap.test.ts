@@ -243,6 +243,8 @@ describe("a block's own gap in block flow", () => {
     const cases: [string, string][] = [
       ["normal", "0"],
       ["8px 16px", "8px"],
+      ["calc(8px + 1rem) 16px", "calc(8px + 1rem)"],
+      ["8px var(--site-space-stack)", "8px"],
     ];
     for (const [gap, margin] of cases) {
       const out = css([holding("stack", at("base", { gap }))]);
