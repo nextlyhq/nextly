@@ -802,6 +802,7 @@ export {
   type PluginContentTarget,
   type PluginDatabaseKind,
   type PluginDeclarationDifference,
+  type PluginDeclarationDifferenceDirection,
   type PluginDeclarationDifferenceKind,
   type PluginPackageDeclaration,
   type PluginPackageDeclarationReading,

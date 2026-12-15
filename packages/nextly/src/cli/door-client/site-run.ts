@@ -30,6 +30,7 @@
 import { z } from "zod";
 
 import type { DiscoveryDocument } from "../../api/command-door/discovery/document";
+import { POLICY_REFUSAL_CODES } from "../../domains/agent-access/policy/policy";
 import { SITE_ENVIRONMENTS } from "../../domains/environments/environments";
 import { RISK_LEVELS } from "../../operations/definition";
 import { getCoreVersion } from "../../plugins/core-version";
@@ -552,7 +553,8 @@ export type SiteRunAnswer = z.output<typeof RunAnswerSchema>;
  * The exit code a refusal ending a run on a site ends with: 2 where
  * something named must be fixed or allowed first (a site not saved, not
  * signed in, AI access off, an operation not offered, no shared protocol
- * version, or the site's own refusal), 1 where the run could not run.
+ * version, or the site's own refusal, its approval policy's included), 1
+ * where the run could not run.
  *
  * @experimental
  */
@@ -568,6 +570,8 @@ export function siteRefusalExitCode(error: unknown): 1 | 2 {
     "AI_ACCESS_LEVEL_EXCEEDED",
     "ACTING_PERSON_NOT_PERMITTED",
     "APPROVALS_NOT_AVAILABLE",
+    // The approval policy's own refusals, each before anything changed, read from its one list.
+    ...POLICY_REFUSAL_CODES,
   ].includes(error.code)
     ? 2
     : 1;

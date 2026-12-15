@@ -106,6 +106,22 @@ export function changeForThis(blockName: string): string {
   return `Change for this ${blockName.toLowerCase()}`;
 }
 
+/**
+ * A setting the site's code sets that an admin can change too: the mark
+ * beside one changed here, the way back to the code's value, and what a
+ * setting the code locks says instead of offering a change.
+ */
+export const CODE_VALUE_WORDS = {
+  changedHere: "Changed here",
+  useCodeValue: "Use the code value",
+  setByDeveloper: "Set by your developer",
+} as const;
+
+/** "Your code says 1024px": the code's value beside the one changed here. */
+export function yourCodeSays(value: string): string {
+  return `Your code says ${value}`;
+}
+
 /** The width ranges a page is designed at. "Breakpoint" is a search word only. */
 export const SCREEN_SIZE_WORDS = {
   screenSizes: "Screen sizes",
