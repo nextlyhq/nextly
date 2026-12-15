@@ -92,10 +92,10 @@ describe("who a nextly.ai call is judged as", () => {
       userEmail: "ana@example.test",
       userName: "Ana",
       authMethod: "session",
-      // The identity and the roles travel in their own fields, never as a
-      // claim that could restate them.
-      claims: { tenant: "acme", plan: "suspended" },
     });
+    // Exactly the claims: the identity and the roles travel in their own
+    // fields, never as a claim that could restate them.
+    expect(caller?.claims).toEqual({ tenant: "acme", plan: "suspended" });
   });
 
   it("carries the instance's person's claims, where the call names none of its own", async () => {

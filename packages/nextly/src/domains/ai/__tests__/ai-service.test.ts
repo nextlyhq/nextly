@@ -8,7 +8,12 @@ import { z } from "zod";
 
 import { scopeHoldsSuperAdmin } from "../../../auth/authenticated-scope";
 import { runWithAccessMemo } from "../../../auth/access/request-memo";
-import { runWithRequestCaller } from "../../../auth/caller-scope";
+import {
+  currentCallerScope,
+  currentRequestCaller,
+  runWithCallerScope,
+  runWithRequestCaller,
+} from "../../../auth/caller-scope";
 import type { AuthContext } from "../../../auth/middleware";
 import { NextlyError } from "../../../errors/nextly-error";
 import type { PluginDefinition } from "../../../plugins/plugin-context";
@@ -30,7 +35,7 @@ import {
   type AIUsageEvent,
 } from "../ai-contract";
 import {
-  AI_STREAM_READER_MAX_MS,
+  AI_RUN_READER_MAX_MS,
   captureAICaller,
   createAIService,
   STREAM_USAGE_WAIT_MS,
@@ -2435,8 +2440,10 @@ describe("the answer check a provider is handed", () => {
   /** A provider that checks `answer` before it returns, as one that writes would. */
   function checkingProvider(
     answer: unknown,
-    check: (request: AIProviderRunRequest) => Promise<unknown> = request =>
-      request.checkAnswer?.(answer) ?? Promise.resolve(undefined)
+    check: (
+      request: AIProviderRunRequest
+    ) => Promise<unknown> = async request =>
+      (await request.checkAnswer?.(answer))?.value
   ) {
     const provider = stubProvider();
     const seen: Array<
@@ -2522,7 +2529,9 @@ describe("the answer check a provider is handed", () => {
     };
     provider.run.mockImplementation(async (request: AIProviderRunRequest) => {
       const answer: { alt: unknown } = { alt: "fine" };
-      const parsed = (await request.checkAnswer?.(answer)) as { alt: unknown };
+      const parsed = (await request.checkAnswer?.(answer))?.value as {
+        alt: unknown;
+      };
       // Changed after the check, and returned as the same object.
       answer.alt = 7;
       parsed.alt = 8;
@@ -2598,6 +2607,99 @@ describe("the answer check a provider is handed", () => {
   });
 });
 
+describe("the answer check, against a provider that changes what it checked", () => {
+  // Counts its calls, so a case sees whether core parsed an answer again.
+  const checked: unknown[] = [];
+  const output = z
+    .object({ alt: z.string(), extra: z.unknown().optional() })
+    .refine(async value => {
+      checked.push(structuredClone(value));
+      // Waits, as a refinement that looks something up does.
+      await Promise.resolve();
+      return value.alt !== "refused";
+    })
+    .transform(value => ({ ...value, alt: value.alt.toUpperCase() }));
+  const shapes = {
+    "plugin-seo/summary": declared(z.object({ text: z.string() }), output),
+  };
+  afterEach(() => {
+    checked.length = 0;
+  });
+
+  /** A provider whose run does `work` with its request, then returns what it gives. */
+  function providerDoing(
+    work: (request: AIProviderRunRequest) => Promise<unknown>
+  ) {
+    const provider = stubProvider();
+    provider.run.mockImplementation(async (request: AIProviderRunRequest) => ({
+      output: (await work(request)) as { alt: string },
+      usage: USAGE,
+    }));
+    return provider;
+  }
+
+  it("resolves the check with the parsed answer inside a wrapper, never treating a `then` on it as a promise", async () => {
+    const then = vi.fn();
+    const loose = {
+      "plugin-seo/summary": declared(
+        z.object({ text: z.string() }),
+        z.object({ alt: z.string() }).loose()
+      ),
+    };
+    let answered: unknown;
+    const provider = providerDoing(async request => {
+      answered = await request.checkAnswer?.({ alt: "x", then });
+      return { alt: "x" };
+    });
+    await setup({ provider, shapes: loose }).service.run(person(), summaryRun);
+    expect(then).not.toHaveBeenCalled();
+    expect(answered).toEqual({ value: { alt: "x", then } });
+  });
+
+  it("checks an answer changed after a good check and checked again, and a failed second check forgets the first", async () => {
+    const provider = providerDoing(async request => {
+      const answer: { alt: unknown } = { alt: "fine" };
+      await request.checkAnswer?.(answer);
+      answer.alt = 7;
+      await request.checkAnswer?.(answer).catch(() => undefined);
+      return answer;
+    });
+    const { service, events } = setup({ provider, shapes });
+    const error = await refusal(service.run(person(), summaryRun));
+    expect(error.code).toBe("EXTERNAL_SERVICE_ERROR");
+    expect(events.map(e => e.result)).toEqual(["failed"]);
+  });
+
+  it("takes the check's own result when the provider returns it, not parsing it again", async () => {
+    const provider = providerDoing(async request => {
+      const result = await request.checkAnswer?.({ alt: "fine" });
+      return result?.value;
+    });
+    const result = await setup({ provider, shapes }).service.run(
+      person(),
+      summaryRun
+    );
+    expect(result.output).toEqual({ alt: "FINE" });
+    expect(checked).toHaveLength(1);
+  });
+
+  it("checks a copy of the answer, so one changed while its check is running is kept as it was handed", async () => {
+    const provider = providerDoing(async request => {
+      const answer = { alt: "fine", extra: { n: 1 } };
+      const checking = request.checkAnswer?.(answer);
+      // Changed while the check waits, then returned as the same object.
+      answer.extra.n = 2;
+      await checking;
+      return answer;
+    });
+    const result = await setup({ provider, shapes }).service.run(
+      person(),
+      summaryRun
+    );
+    expect(result.output).toEqual({ alt: "FINE", extra: { n: 1 } });
+  });
+});
+
 describe("a run's reader over time", () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -2612,7 +2714,7 @@ describe("a run's reader over time", () => {
     const request = provider.asked[0];
     await request?.content?.count("posts");
     expect(content.reads).toHaveLength(1);
-    vi.advanceTimersByTime(AI_STREAM_READER_MAX_MS - 1);
+    vi.advanceTimersByTime(AI_RUN_READER_MAX_MS - 1);
     await request?.content?.count("posts");
     expect(content.reads).toHaveLength(2);
     vi.advanceTimersByTime(1);
@@ -2621,6 +2723,77 @@ describe("a run's reader over time", () => {
     );
     expect(error.logContext?.reason).toBe("ai-run-ended");
     expect(content.reads).toHaveLength(2);
+  });
+
+  it("closes a run's reader after the same longest life, though its provider never answers", async () => {
+    vi.useFakeTimers();
+    const content = contentSources();
+    const provider = stubProvider();
+    let release!: () => void;
+    const held = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    provider.run.mockImplementationOnce(
+      async (request: AIProviderRunRequest) => {
+        provider.asked.push(request);
+        await held;
+        return { output: { alt: "x" }, usage: USAGE };
+      }
+    );
+    const { service } = setup({ provider, content });
+    const running = service.run(person(), summaryRun);
+    // Let the admission run to the provider without moving the clock.
+    for (let turn = 0; turn < 50 && provider.asked.length === 0; turn++) {
+      await Promise.resolve();
+    }
+    expect(provider.asked).toHaveLength(1);
+    const request = provider.asked[0];
+    vi.advanceTimersByTime(AI_RUN_READER_MAX_MS - 1);
+    await request?.content?.count("posts");
+    expect(content.reads).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    const error = await refusal(
+      Promise.resolve().then(() => request?.content?.count("posts"))
+    );
+    expect(error.logContext?.reason).toBe("ai-run-ended");
+    release();
+    await running;
+  });
+
+  it("leaves the provider's own code between its reads in the request the run was made inside", async () => {
+    const content = contentSources();
+    const provider = stubProvider();
+    const between: unknown[] = [];
+    provider.run.mockImplementationOnce(
+      async (request: AIProviderRunRequest) => {
+        between.push([currentCallerScope(), currentRequestCaller()]);
+        await request.content?.count("posts");
+        between.push([currentCallerScope(), currentRequestCaller()]);
+        await request.content?.listEntries("posts");
+        between.push([currentCallerScope(), currentRequestCaller()]);
+        return { output: { alt: "x" }, usage: USAGE };
+      }
+    );
+    const { service } = setup({ provider, content });
+    const scope = Object.freeze({
+      actorType: "apiKey" as const,
+      permissions: Object.freeze(["read-posts"]),
+    });
+    const caller = Object.freeze({
+      userId: "request-caller",
+      actor: Object.freeze({ type: "user" as const, id: "request-caller" }),
+    });
+    await runWithCallerScope(scope as never, () =>
+      runWithRequestCaller(caller as never, () =>
+        service.run(person(), summaryRun)
+      )
+    );
+    expect(content.reads).toHaveLength(2);
+    expect(between).toEqual([
+      [scope, caller],
+      [scope, caller],
+      [scope, caller],
+    ]);
   });
 });
 
@@ -2665,6 +2838,33 @@ describe("the caller a key's run is captured as", () => {
     vi.advanceTimersByTime(60_000);
     vi.setSystemTime(Date.now() - 120_000);
     expect(await readWithAuthority(captured)).toBe(false);
+  });
+
+  it("gives a replay in a fresh process, whose clock reads the stamp as new, no authority past the captured wall-clock bound", async () => {
+    vi.useFakeTimers({ toFake: ["performance", "Date"] });
+    const captured = JSON.parse(
+      JSON.stringify(captureAICaller(superAdminKey()))
+    ) as AuthContext;
+    // A new process a minute later: its clock starts again where the stamp
+    // was taken, so only the wall-clock bound can tell the authority lapsed.
+    vi.useRealTimers();
+    vi.useFakeTimers({
+      toFake: ["performance", "Date"],
+      now: (captured.keyHoldsSuperAdminUntil ?? 0) + 60_000,
+    });
+    expect(performance.now()).toBeLessThanOrEqual(
+      captured.keyStandingAskedAt ?? 0
+    );
+    expect(await readWithAuthority(captured)).toBe(false);
+  });
+
+  it("copies and freezes the claims it captures", async () => {
+    const claims = { tenant: "acme", plan: { tier: "pro" } };
+    const captured = captureAICaller({ ...person(), claims });
+    claims.plan.tier = "free";
+    expect(captured.claims).toEqual({ tenant: "acme", plan: { tier: "pro" } });
+    expect(Object.isFrozen(captured.claims)).toBe(true);
+    expect(Object.isFrozen(captured.claims?.plan)).toBe(true);
   });
 
   it("gives a replay made by another process, whose clock stamp means nothing here, no super-admin authority", async () => {

@@ -407,11 +407,14 @@ describe("a key's super-admin authority as a wall-clock time", () => {
       "was stamped by a clock ahead of this process's",
       { keyHoldsSuperAdmin: true, keyStandingAskedAt: 1e12 },
     ],
+    // A role expiry alone would give a fresh lifetime at every ask.
+    [
+      "names a role expiry but no standing's stamp",
+      { keyHoldsSuperAdmin: true, keyHoldsSuperAdminUntil: 8.64e15 },
+    ],
   ])("is undefined for a caller that %s", (_what, caller) => {
     vi.useFakeTimers({ toFake: ["performance", "Date"] });
-    expect(
-      keyAuthorityLapsesAtWallClock(caller)
-    ).toBeUndefined();
+    expect(keyAuthorityLapsesAtWallClock(caller)).toBeUndefined();
   });
 });
 

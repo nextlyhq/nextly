@@ -286,9 +286,9 @@ function superAdminLapsesAt(caller: {
  * never hold the authority past it.
  *
  * `undefined` where the caller holds none, where its bound has passed, where
- * it names no bound at all (neither when its standing was asked nor a role
- * expiry: no bound is no authority, never a fresh lifetime), and where its
- * standing's stamp is later than this process's clock reads, as one taken by
+ * it carries no stamp of when its standing was asked (a role expiry alone
+ * would give a fresh lifetime at every ask: no stamp is no authority), and
+ * where that stamp is later than this process's clock reads, as one taken by
  * another process may be.
  */
 export function keyAuthorityLapsesAtWallClock(
@@ -298,11 +298,9 @@ export function keyAuthorityLapsesAtWallClock(
 ): number | undefined {
   if (caller.keyHoldsSuperAdmin !== true) return undefined;
   const asked = caller.keyStandingAskedAt;
-  if (asked === undefined && caller.keyHoldsSuperAdminUntil === undefined) {
-    return undefined;
-  }
+  if (asked === undefined) return undefined;
   const now = performance.now();
-  if (asked !== undefined && asked > now) return undefined;
+  if (asked > now) return undefined;
   const lapsesAt = superAdminLapsesAt(caller);
   return lapsesAt === undefined ? undefined : Date.now() + (lapsesAt - now);
 }

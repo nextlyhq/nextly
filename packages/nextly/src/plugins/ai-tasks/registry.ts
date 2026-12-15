@@ -450,25 +450,51 @@ export function createAITaskContext(sources: {
   // names none, so a session's read would be judged by that key's grants.
   // The key's own scope, where the caller has one, is named on the read.
   // Only the read: the code that follows it runs in the request as it was.
+  // The task's options are copied first, while still in the request, so no
+  // getter or proxy of the task's runs in the read's frame.
   const reader: AITaskContentReader = Object.freeze({
-    listEntries: (collection: string, options?: AITaskListOptions) =>
-      runDetachedFromRequest(() =>
-        content.listEntries(collection, options, asPerson)
-      ),
-    findEntryById: (collection: string, id: string) =>
+    listEntries: async (collection: string, options?: AITaskListOptions) => {
+      const copied = copiedOptions(options);
+      return runDetachedFromRequest(() =>
+        content.listEntries(collection, copied, asPerson)
+      );
+    },
+    findEntryById: async (collection: string, id: string) =>
       runDetachedFromRequest(() =>
         content.findEntryById(collection, id, asPerson)
       ),
-    count: (collection: string, options?: AITaskCountOptions) =>
-      runDetachedFromRequest(() =>
-        content.count(collection, options, asPerson)
-      ),
-    findSingle: (slug: string, options?: AITaskReadOptions) =>
-      runDetachedFromRequest(() =>
-        readSingleAs(singles, slug, depthOf(options), asPerson)
-      ),
+    count: async (collection: string, options?: AITaskCountOptions) => {
+      const copied = copiedOptions(options);
+      return runDetachedFromRequest(() =>
+        content.count(collection, copied, asPerson)
+      );
+    },
+    findSingle: async (slug: string, options?: AITaskReadOptions) => {
+      const depth = depthOf(options);
+      return runDetachedFromRequest(() =>
+        readSingleAs(singles, slug, depth, asPerson)
+      );
+    },
   });
   return Object.freeze({ content: reader });
+}
+
+/**
+ * A plain copy of a read's options, made where it is called: whatever a
+ * getter or a proxy in them does runs now, and the read is handed data.
+ *
+ * @throws NextlyError (`INVALID_INPUT`) for options that aren't plain data.
+ */
+function copiedOptions<T>(options: T): T {
+  if (options === undefined) return options;
+  try {
+    return structuredClone(options);
+  } catch {
+    throw NextlyError.invalidInput({
+      message: "A read's options must be plain data.",
+      logContext: { reason: "ai-task-read-options-not-data" },
+    });
+  }
 }
 
 /**

@@ -307,6 +307,15 @@ export interface AIRunContentReader {
   ): Promise<AIRunDocument>;
 }
 
+/**
+ * @experimental What core's answer check made of an answer. Inside an
+ * object, so a parsed answer that carries a `then` is handed back as it is,
+ * never taken for a promise and called.
+ */
+export interface AICheckedAnswer {
+  readonly value: unknown;
+}
+
 /** @experimental What core hands the provider for one run. */
 export interface AIProviderRunRequest {
   task: AITaskRef;
@@ -331,16 +340,22 @@ export interface AIProviderRunRequest {
   content?: AIRunContentReader;
   /**
    * @experimental Core's own check of an answer against this run's task's
-   * output shape: the parsed answer, or the refusal core gives an answer
-   * that doesn't match. The very check core runs on the run's output once
-   * the provider returns, so a provider calls it before it writes a result
-   * or keeps an answer to reuse, and nothing unchecked is written or kept.
-   * Bound to the task core registered when the run was asked for: it takes
-   * the answer alone, and nothing the provider changes or passes alters the
-   * shape it checks with. Refused once the run has ended. Absent on a stream
-   * and for a task core holds no declaration for.
+   * output shape: the parsed answer, as `value`, or the refusal core gives
+   * an answer that doesn't match. The very check core runs on the run's
+   * output once the provider returns, so a provider calls it before it
+   * writes a result or keeps an answer to reuse, and nothing unchecked is
+   * written or kept. Bound to the task core registered when the run was
+   * asked for: it takes the answer alone, and nothing the provider changes
+   * or passes alters the shape it checks with.
+   *
+   * It checks a copy of the answer taken when it is called, and keeps what
+   * it made of it: the provider returning that answer, or the `value` it was
+   * handed, is not parsed again at the end, so the shape's refinements and
+   * transforms run once; an answer checked again and refused is no longer
+   * kept. Refused once the run has ended. Absent on a stream and for a task
+   * core holds no declaration for.
    */
-  checkAnswer?(output: unknown): Promise<unknown>;
+  checkAnswer?(output: unknown): Promise<AICheckedAnswer>;
 }
 
 /** @experimental A finished run: the task's checked output and its usage. */

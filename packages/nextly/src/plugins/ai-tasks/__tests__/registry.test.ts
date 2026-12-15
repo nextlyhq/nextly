@@ -636,6 +636,60 @@ describe("the context a task's result function gets", () => {
     expect(asked[1]?.[1]).not.toHaveProperty("depth");
   });
 
+  it("reads a task's options before a read leaves the request, so none of its code runs outside it", async () => {
+    const keyScope = apiKeyScope([
+      { slug: "read-posts", action: "read", resource: "posts" },
+    ]);
+    // Options whose getters say which frame they ran in.
+    const ranIn: unknown[] = [];
+    const watched = <T>(value: T) => ({
+      get where() {
+        ranIn.push(currentCallerScope());
+        return value;
+      },
+    });
+    const singleOptions = {
+      get depth() {
+        ranIn.push(currentCallerScope());
+        return 0;
+      },
+    };
+    // The service reads every option it is handed, as the real one does.
+    const touch = (options: unknown) =>
+      JSON.parse(JSON.stringify(options ?? {})) as unknown;
+    const content = {
+      listEntries: async (_c: string, options: unknown) => {
+        touch(options);
+        return { data: [] };
+      },
+      findEntryById: async () => ({}),
+      count: async (_c: string, options: unknown) => {
+        touch(options);
+        return 0;
+      },
+    };
+    const singles = {
+      get: async () => ({ success: true, statusCode: 200, data: { id: "s" } }),
+    };
+    const ctx = createAITaskContext({
+      content: content as never,
+      singles: () => singles as never,
+      person,
+      scope: null,
+      claims: null,
+    });
+    await runWithCallerScope(keyScope, async () => {
+      await ctx.content.listEntries("posts", watched({ a: 1 }) as never);
+      await ctx.content.count("posts", watched({ a: 1 }) as never);
+      await ctx.content
+        .findSingle("site", singleOptions)
+        .catch(() => undefined);
+    });
+    // Every getter ran, each in the request's frame, never in the read's.
+    expect(ranIn.length).toBeGreaterThanOrEqual(3);
+    expect(ranIn.every(scope => scope === keyScope)).toBe(true);
+  });
+
   it("makes each read outside the request around it, which is left as it was for what follows", async () => {
     // A request pinned to an admin key's scope, with its own caller and actor.
     const keyScope = apiKeyScope([
