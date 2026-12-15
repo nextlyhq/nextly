@@ -72,6 +72,7 @@ Plan
   + commands     seo.audit · seo.redirects.import · seo.redirects.export
     access       reads every collection and single; adds /sitemap.xml and /robots.txt
   + build        nextly plugins install @nextlyhq/plugin-seo, after nextly migrate
+Agents: nextly plugins add @nextlyhq/plugin-seo@0.0.2-alpha.81 --yes applies exactly this plan.
 --plan shows this plan and changes nothing.
 ```
 
@@ -122,9 +123,14 @@ refused ([`PLUGIN_ADD_NEEDS_APPROVAL`](/docs/cli/errors/plugin-add-needs-approva
 code 2, nothing changed, and the command that applies it.
 
 ```bash
-npx nextly plugins add seo --plan --json   # an agent reads the plan
-npx nextly plugins add seo --yes --json    # then applies it on your machine
+npx nextly plugins add seo --plan --json                                   # an agent reads the plan
+npx nextly plugins add @nextlyhq/plugin-seo@0.0.2-alpha.81 --json --yes   # then applies exactly that plan
 ```
+
+The plan ends with the command that applies exactly it (`applyCommand` in the JSON document): the
+package at the exact version the plan shows. Applied later, it installs that version even when a
+newer one has been published since, and if that version can't be installed it is refused rather
+than another installed in its place.
 
 Once approved, the command takes a copy of every project file the plan may touch, then, in order:
 

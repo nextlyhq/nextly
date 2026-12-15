@@ -48,9 +48,20 @@ export type PluginDeclarationDifferenceKind =
   | "icon"
   | "tint";
 
+/**
+ * @experimental Which way the plugin's code differs from its declaration:
+ * `more` where the definition reaches or does something the declaration does
+ * not say (a host, a table, a step), `less` where the declaration says
+ * something the definition does not reach or do, and `other` where the two
+ * say different things neither of which holds the other (a range, a reason,
+ * a page's place).
+ */
+export type PluginDeclarationDifferenceDirection = "more" | "less" | "other";
+
 /** @experimental One way a declaration and a definition disagree, in plain words. */
 export interface PluginDeclarationDifference {
   kind: PluginDeclarationDifferenceKind;
+  direction: PluginDeclarationDifferenceDirection;
   message: string;
 }
 
@@ -92,12 +103,14 @@ function compareNames(
   if (missing.length > 0) {
     differences.push({
       kind,
+      direction: "more",
       message: `The plugin's definition has the ${noun} ${quotedList(missing)}, which the declaration does not list.`,
     });
   }
   if (extra.length > 0) {
     differences.push({
       kind,
+      direction: "less",
       message: `The declaration lists the ${noun} ${quotedList(extra)}, which the plugin's definition does not have.`,
     });
   }
@@ -143,6 +156,7 @@ function compareRanges(
     if (said !== undefined && said.trim() !== rangeText(range)) {
       differences.push({
         kind,
+        direction: "other",
         message: `The declaration's ${declaredUnder} gives "${name}" the range "${said}", and the definition's ${definedUnder} gives it ${quotedRange(range)}.`,
       });
     }
@@ -190,6 +204,7 @@ function compareFlag(
   return [
     {
       kind: "access",
+      direction: defined ? "more" : "less",
       message: defined
         ? `The plugin's definition ${what} (${where}), and the declaration's access does not say so.`
         : `The declaration's access says the plugin ${what}, and its definition does not (${where}).`,
@@ -217,6 +232,7 @@ function compareTimeout(
     return [
       {
         kind: "access",
+        direction: "less",
         message: `The declaration's access gives each outbound request ${declared} seconds, and the plugin's definition has no outbound access (capabilities.net).`,
       },
     ];
@@ -227,6 +243,8 @@ function compareTimeout(
   return [
     {
       kind: "access",
+      // A longer limit holds a request open longer: more reach.
+      direction: given > said ? "more" : "less",
       message: `The plugin's definition gives each outbound request ${given} seconds (capabilities.net.timeoutSeconds), and the declaration's access gives it ${said}.`,
     },
   ];
@@ -299,6 +317,7 @@ function compareSteps(
     if (declared === has) continue;
     differences.push({
       kind: "steps",
+      direction: has ? "more" : "less",
       message: has
         ? `The plugin's definition has an ${step} step (${hook}), and the declaration's steps.${step} does not say so.`
         : `The declaration's steps.${step} says the plugin has an ${step} step, and its definition has no ${hook}.`,
@@ -324,6 +343,7 @@ function compareSendsEmail(
     return [
       {
         kind: "sends-email",
+        direction: "more",
         message: `The plugin's definition says it sends email ("${defined}"), and the declaration does not say so.`,
       },
     ];
@@ -332,6 +352,7 @@ function compareSendsEmail(
     return [
       {
         kind: "sends-email",
+        direction: "less",
         message:
           "The declaration says the plugin sends email, and its definition does not say so.",
       },
@@ -340,6 +361,7 @@ function compareSendsEmail(
   return [
     {
       kind: "sends-email",
+      direction: "other",
       message: `The declaration says the plugin sends email because "${declared}", and its definition says "${defined}".`,
     },
   ];
@@ -388,6 +410,7 @@ function compareAdminPages(
     if (page.place === place) continue;
     differences.push({
       kind: "admin-pages",
+      direction: "other",
       message: `The declaration puts the admin page "${page.path}" in ${placeWords(page.place)}, and the plugin's definition puts it in ${placeWords(place)}.`,
     });
   }
@@ -448,6 +471,7 @@ function compareMark(
   return [
     {
       kind,
+      direction: "other",
       message: `For the plugin's ${what}, the declaration's admin.${declaredKey} names ${declared ?? "nothing"}, and its definition's ${definedKey} names ${defined ?? "nothing"}.`,
     },
   ];
@@ -470,6 +494,7 @@ function compareLook(
   return [
     {
       kind,
+      direction: "other",
       message: `The declaration's admin.${kind} is ${words(declared)}, and the plugin's definition's admin.appearance.${kind} is ${words(defined)}.`,
     },
   ];
@@ -537,6 +562,7 @@ export function comparePluginPackageDeclaration(
   if (declaration.core.trim() !== rangeText(definition.nextly)) {
     differences.push({
       kind: "core",
+      direction: "other",
       message: `The declaration says the plugin works with Nextly "${declaration.core}", and its definition says ${quotedRange(definition.nextly)}.`,
     });
   }

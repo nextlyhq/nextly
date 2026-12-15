@@ -255,6 +255,13 @@ export const PLUGIN_ADD_PLAN_SCHEMA = z.object({
   /** Which of the backup, the files and the env vars Nextly does itself, and which the person does. */
   byNextly: BY_NEXTLY,
   notes: z.array(z.string()),
+  /**
+   * The command that applies exactly this plan without a question: the
+   * package pinned to the exact version shown where it was read from the
+   * registry or the catalogue, so it installs that version or is refused; a
+   * folder, or a package read from node_modules, as it was given.
+   */
+  applyCommand: z.string().nullable(),
   /** What the apply did; absent from a plan that was only shown. */
   applied: APPLIED.optional(),
 });
@@ -386,6 +393,12 @@ export interface PluginAddPlanInput {
   alreadyAdded: string | undefined;
   newerVersion: string | undefined;
   notes: readonly string[];
+  /**
+   * The command that applies exactly this plan without a question: the
+   * package at the exact version shown, so a run that applies it later
+   * installs what was read, or is refused. None where no version is pinned.
+   */
+  applyCommand?: string;
 }
 
 /** The schema section: what the declaration creates and extends, and whether migrations make it. */
@@ -513,6 +526,7 @@ export function pluginAddPlan(
     build: input.build,
     byNextly: { ...BY_NEXTLY_TODAY },
     notes: [...input.notes],
+    applyCommand: input.applyCommand ?? null,
   };
 }
 
@@ -741,6 +755,9 @@ export function pluginAddPlanText(plan: PluginAddPlan): string[] {
       : []),
     buildLine(plan.build),
     ...plan.notes,
+    ...(plan.applyCommand === null
+      ? []
+      : [`Agents: ${plan.applyCommand} applies exactly this plan.`]),
     PLAN_CLOSING_LINE,
   ];
 }

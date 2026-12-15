@@ -73,11 +73,8 @@ import {
   type PluginDeclarationDifference,
 } from "../../plugins/declaration/compare";
 import type { PluginSiteFacts } from "../../plugins/declaration/fits-site";
-import type { PluginPackageDeclaration } from "../../plugins/declaration/format";
 import { readPluginPackageDeclaration } from "../../plugins/declaration/read";
 import type { PluginDefinition } from "../../plugins/plugin-context";
-import { manifestSummary } from "../../plugins/plugin-introspection";
-import { DEFAULT_TIMEOUT_SECONDS } from "../../plugins/runtime/outbound-timeout";
 import {
   generatedTypesFile,
   generatedZodDir,
@@ -789,6 +786,19 @@ async function dependencyBuildScripts(
   return found;
 }
 
+/**
+ * The name a command that applies this plan gives: the package at the exact
+ * version read from the registry (or the catalogue), so it installs that
+ * version or is refused; a folder, or a package read from `node_modules`, as
+ * it was given.
+ */
+function pinnedName(given: string, read: ReadPackage): string {
+  const pinned =
+    read.version !== undefined &&
+    (read.readFrom === "registry" || read.readFrom === "catalogue");
+  return pinned ? `${read.name}@${read.version}` : given;
+}
+
 /** The plan, and what the run needs of it to go on. */
 interface Planned {
   plan: PluginAddPlan;
@@ -857,6 +867,7 @@ async function planAdd(
         dependencyBuildScriptNote(detectPackageManager(cwd).manager, each)
       ),
     ],
+    applyCommand: applyCommand(pinnedName(given, read), options),
   });
   return { plan, read };
 }
@@ -872,39 +883,17 @@ interface Registered {
 
 /**
  * Whether `difference` is access the declaration grants and the plugin, as
- * registered, does not use: an outbound host, a secret or a yes-or-no access
- * it reaches only once configured, as the form builder reaches a bot check's
- * host only once its secret is set. The declaration is what the plugin may
- * reach at most, so reaching less is no disagreement; reaching more is.
- * Told apart by the comparison's own wording for that direction.
+ * registered, does not use: an outbound host, a secret, a longer time limit
+ * or a yes-or-no access it reaches only once configured, as the form builder
+ * reaches a bot check's host only once its secret is set. The declaration is
+ * what the plugin may reach at most, so reaching less is no disagreement;
+ * reaching more is, and so is any other kind of difference, since the plan
+ * was made from the declaration.
  */
 function reachesLessThanDeclared(
-  difference: PluginDeclarationDifference,
-  declaration: PluginPackageDeclaration,
-  definition: PluginDefinition
+  difference: PluginDeclarationDifference
 ): boolean {
-  if (difference.kind !== "access") return false;
-  // A shorter time limit on outbound requests is less reach; a longer one
-  // is more. Read as the comparison reads them, the default where none is set.
-  if (
-    difference.message.startsWith(
-      "The plugin's definition gives each outbound request "
-    )
-  ) {
-    const given =
-      manifestSummary(definition).timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS;
-    const said = declaration.access?.timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS;
-    return given <= said;
-  }
-  return (
-    difference.message.startsWith("The declaration lists the ") ||
-    difference.message.startsWith(
-      "The declaration's access says the plugin "
-    ) ||
-    difference.message.endsWith(
-      "and the plugin's definition has no outbound access (capabilities.net)."
-    )
-  );
+  return difference.kind === "access" && difference.direction === "less";
 }
 
 /**
@@ -943,14 +932,7 @@ async function planRegistration(
     const differences = comparePluginPackageDeclaration(
       reading.declaration,
       plugin as PluginDefinition
-    ).filter(
-      difference =>
-        !reachesLessThanDeclared(
-          difference,
-          reading.declaration,
-          plugin as PluginDefinition
-        )
-    );
+    ).filter(difference => !reachesLessThanDeclared(difference));
     if (differences.length > 0) {
       throw pluginDeclarationDisagrees(
         name,
@@ -1331,7 +1313,7 @@ async function approved(
   if (options.json === true || !canPrompt()) {
     throw pluginAddNeedsApproval(
       plan.plugin.package,
-      applyCommand(given, options),
+      plan.applyCommand ?? applyCommand(given, options),
       options.json === true ? "json" : "no-terminal"
     );
   }

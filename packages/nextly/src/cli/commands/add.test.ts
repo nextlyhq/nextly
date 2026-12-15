@@ -669,7 +669,7 @@ export default defineConfig({ plugins: [made.plugin] });
       expect(outcome.plan.plugin.package).toBe("@acme/p");
       expect(outcome.error).toMatchObject({
         code: "PLUGIN_ADD_NEEDS_APPROVAL",
-        next: `Read the plan, then run \`nextly plugins add @acme/p --cwd ${project} --yes\` to apply it.`,
+        next: `Read the plan, then run \`nextly plugins add @acme/p@1.0.0 --cwd ${project} --yes\` to apply it.`,
       });
       expect(install.runs).toEqual([]);
       expect(install.steps).toEqual([]);
@@ -692,7 +692,7 @@ export default defineConfig({ plugins: [made.plugin] });
       expect(outcome.plan.plugin.package).toBe("@acme/p");
       expect(outcome.error).toMatchObject({
         code: "PLUGIN_ADD_NEEDS_APPROVAL",
-        next: `Read the plan, then run \`nextly plugins add @acme/p --cwd ${project} --config ./site.config.ts --option 'a=b c' --json --yes\` to apply it.`,
+        next: `Read the plan, then run \`nextly plugins add @acme/p@1.0.0 --cwd ${project} --config ./site.config.ts --option 'a=b c' --json --yes\` to apply it.`,
       });
       expect(install.confirmed).toEqual([]);
       expect(install.runs).toEqual([]);
@@ -719,6 +719,52 @@ export default defineConfig({ plugins: [made.plugin] });
       expect(install.confirmed).toEqual([
         { message: "Apply this plan?", initialValue: true },
       ]);
+    });
+  });
+
+  describe("the plan's command for applying it later", () => {
+    /** The fixture registry holding `@acme/p` at `versions`, the last tagged latest. */
+    const holding = (...versions: string[]) =>
+      fixtureRegistry({
+        packages: {
+          "@acme/p": {
+            name: "@acme/p",
+            "dist-tags": { latest: versions[versions.length - 1] },
+            versions: Object.fromEntries(
+              versions.map(version => [version, { ...PLAIN.manifest, version }])
+            ),
+          },
+        },
+      });
+
+    it("names the package at the exact version the plan shows", async () => {
+      const { plan } = await run("@acme/p", { plan: true });
+      expect(plan.applyCommand).toBe(
+        `nextly plugins add @acme/p@1.0.0 --cwd ${project} --yes`
+      );
+      expect(printed.join("")).toContain(
+        `Agents: nextly plugins add @acme/p@1.0.0 --cwd ${project} --yes applies exactly this plan.`
+      );
+    });
+
+    it("installs the version the plan showed after a newer patch is published", async () => {
+      await installed(PLAIN);
+      registry = holding("1.0.0");
+      const { plan } = await run("@acme/p", { plan: true, json: true });
+      expect(plan.plugin.version).toBe("1.0.0");
+
+      registry = holding("1.0.0", "1.0.1");
+      expect(await add({}, "@acme/p@1.0.0")).toBeUndefined();
+      expect(install.runs).toEqual([["pnpm", "add", "@acme/p@1.0.0"]]);
+    });
+
+    it("refuses, rather than installs another, when that version can't be had", async () => {
+      registry = holding("1.0.1");
+      await expect(run("@acme/p@1.0.0")).rejects.toMatchObject({
+        code: "PLUGIN_NOT_ON_REGISTRY",
+      });
+      expect(install.runs).toEqual([]);
+      expect(await config()).toBe(CONFIG);
     });
   });
 
