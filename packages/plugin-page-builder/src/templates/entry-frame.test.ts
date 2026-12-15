@@ -132,6 +132,33 @@ describe("entryFrameParts", () => {
     }
   });
 
+  it("keeps the frame's own page settings on both parts, its styles and code among them", () => {
+    const settings = { customCss: ".strip { color: red; }", styles: {} };
+    const parts = entryFrameParts(
+      {
+        ...frame([block("strip"), entryContent("ec", "design"), block("b")]),
+        settings,
+      },
+      "design"
+    );
+    expect(parts.before?.settings).toEqual(settings);
+    expect(parts.after?.settings).toEqual(settings);
+  });
+
+  it("leaves out a stored block that is not a record rather than failing", () => {
+    const parts = entryFrameParts(
+      frame([
+        null as unknown as Node,
+        block("strip"),
+        entryContent("ec", "design"),
+        block("related"),
+      ]),
+      "design"
+    );
+    expect(ids(parts.before?.nodes)).toEqual(["strip"]);
+    expect(ids(parts.after?.nodes)).toEqual(["related"]);
+  });
+
   it("changes nothing in the stored frame", () => {
     const stored = frame([
       section("outer", [block("a"), entryContent("ec", "design"), block("b")]),

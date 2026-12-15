@@ -43,7 +43,7 @@ export interface CanvasEntryFrame {
   readonly before?: BlockDocument;
   /** The frame's blocks drawn below the page; absent for none. */
   readonly after?: BlockDocument;
-  /** The PUBLISHED definitions the frame's component placements are drawn from. */
+  /** The definitions the frame's component placements are drawn from. */
   readonly definitions?: DefinitionsById;
   /** What its bar shows: "Shared frame · Case study". */
   readonly tag: string;

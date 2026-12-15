@@ -427,7 +427,8 @@ for its entry alone. Add `&frame=1` beside `&entry=<id>` to also answer that ent
 **frame** in `meta.frame`: the published design the site draws the entry with (its
 `id`, `title` and block `document`), read as a visitor reads it, so a working draft of
 the template never shows. It is answered only to a caller who may read the entry, and is
-`null` for anyone else or where nothing published draws it. The page editor draws it
+`null` for anyone else or where nothing published draws it. Add `&locale=<code>` to read
+it in that language, as the site draws that language's page. The page editor draws it
 around an entry's own design.
 
 `meta` carries:

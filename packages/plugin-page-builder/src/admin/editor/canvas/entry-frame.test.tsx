@@ -19,11 +19,14 @@ const state = vi.hoisted(() => ({
   mayUpdateTemplates: true,
   paths: [] as string[],
   answer: undefined as unknown,
+  locale: undefined as string | undefined,
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
   ...(await importOriginal<typeof import("@nextlyhq/plugin-sdk/admin")>()),
   useDocumentIdentity: () => state.identity,
+  useDocumentLocale: () =>
+    state.locale === undefined ? null : { code: state.locale },
   usePluginRoute: (args: { path: string; enabled?: boolean }) => {
     if (args.enabled !== false) state.paths.push(args.path);
     return {
@@ -80,6 +83,7 @@ beforeEach(() => {
   state.mayUpdateTemplates = true;
   state.paths = [];
   state.answer = FRAMED;
+  state.locale = undefined;
 });
 
 afterEach(cleanup);
@@ -94,6 +98,14 @@ describe("the page editor's frame around an entry's design", () => {
     expect(frame?.after?.nodes.map(each => each.id)).toEqual(["related"]);
     expect(frame?.tag).toBe(ENTRY_FRAME_WORDS.tag("Case study"));
     expect(frame?.note).toBeUndefined();
+  });
+
+  it("asks for the frame in the language being edited", () => {
+    state.locale = "fr";
+    frameFor();
+    expect(state.paths).toEqual([
+      "/templates/entry-designs?collection=cases&entry=c1&frame=1&locale=fr",
+    ]);
   });
 
   it("offers Edit frame to someone who may update templates, opening the frame in a new tab", () => {

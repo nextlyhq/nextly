@@ -39,6 +39,7 @@ export const ENTRY_DESIGNS_PARAMS = {
   entries: "entries",
   template: "template",
   frame: "frame",
+  locale: "locale",
 } as const;
 
 /**
@@ -227,12 +228,20 @@ export function entryDesignPath(collection: string, entry: string): string {
 
 /**
  * The read's path for one entry with its frame (`meta.frame`): the published
- * design the site draws it with, which the page editor draws around it.
+ * design the site draws it with, in `locale` where given, which the page
+ * editor draws around it.
  *
  * @experimental Settles when collection templates ship.
  */
-export function entryFramePath(collection: string, entry: string): string {
-  return `${entryDesignPath(collection, entry)}&${ENTRY_DESIGNS_PARAMS.frame}=1`;
+export function entryFramePath(
+  collection: string,
+  entry: string,
+  locale?: string
+): string {
+  const frame = `${entryDesignPath(collection, entry)}&${ENTRY_DESIGNS_PARAMS.frame}=1`;
+  return locale === undefined
+    ? frame
+    : `${frame}&${ENTRY_DESIGNS_PARAMS.locale}=${encodeURIComponent(locale)}`;
 }
 
 /**

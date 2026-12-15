@@ -179,6 +179,8 @@ export interface EntryDesignsQuery {
   readonly template?: string;
   /** `"1"`: answer the entry's frame too (`meta.frame`). */
   readonly frame?: "1";
+  /** The language the frame is read in; only with `frame`. */
+  readonly locale?: string;
 }
 
 const ENTRY_DESIGNS_QUERY: z.ZodType<
@@ -191,6 +193,7 @@ const ENTRY_DESIGNS_QUERY: z.ZodType<
     [ENTRY_DESIGNS_PARAMS.entries]: QUERY_IDS.optional(),
     [ENTRY_DESIGNS_PARAMS.template]: QUERY_ID.optional(),
     [ENTRY_DESIGNS_PARAMS.frame]: z.literal("1").optional(),
+    [ENTRY_DESIGNS_PARAMS.locale]: QUERY_ID.optional(),
   })
   .refine(
     query =>
@@ -216,6 +219,12 @@ const ENTRY_DESIGNS_QUERY: z.ZodType<
       query[ENTRY_DESIGNS_PARAMS.frame] === undefined ||
       query[ENTRY_DESIGNS_PARAMS.entry] !== undefined,
     { message: "Ask for a frame only with one entry." }
+  )
+  .refine(
+    query =>
+      query[ENTRY_DESIGNS_PARAMS.locale] === undefined ||
+      query[ENTRY_DESIGNS_PARAMS.frame] !== undefined,
+    { message: "Name a language only with a frame." }
   );
 
 /** The route's query, read from `url`, or a validation error naming it. */
@@ -254,6 +263,8 @@ export interface EntryDesignsAsk {
    * with (`meta.frame`). Only with `entry`.
    */
   readonly frame?: boolean;
+  /** The language the frame is read in, the site's default where absent. */
+  readonly locale?: string;
 }
 
 /** What the read needs to find templates, injected so it is tested alone. */
@@ -323,7 +334,11 @@ export interface EntryDesignsReads {
    * as a visitor reads it (`readEntryFrame`), or null for none. Asked only
    * once the caller is known to read the entry. Absent, no frame is read.
    */
-  frame?(collection: string, entry: string): Promise<EntryFrame | null>;
+  frame?(
+    collection: string,
+    entry: string,
+    locale: string | undefined
+  ): Promise<EntryFrame | null>;
 }
 
 /** A row's id as text, or undefined. */
@@ -725,7 +740,7 @@ export async function readEntryDesignsWithFrame(
   const frame =
     answer.meta.collection === "" || ask.entry === undefined
       ? null
-      : await frameFor(ask.collection, ask.entry, reads);
+      : await frameFor(ask.collection, ask.entry, ask.locale, reads);
   return { ...answer, meta: { ...answer.meta, frame } };
 }
 
@@ -738,13 +753,14 @@ export async function readEntryDesignsWithFrame(
 async function frameFor(
   collection: string,
   entry: string,
+  locale: string | undefined,
   reads: EntryDesignsReads
 ): Promise<EntryFrame | null> {
   if (reads.frame === undefined) return null;
   if (!(await reads.can("read", collection))) return null;
   const readable = await reads.readableEntries(collection, [entry]);
   if (!readable.has(entry)) return null;
-  return reads.frame(collection, entry);
+  return reads.frame(collection, entry, locale);
 }
 
 /** Answer one read for `ask`, as the module docblock describes. */
@@ -1105,11 +1121,12 @@ function directEntryDesignsReads(
       return rows[0]?.holder ?? null;
     },
     // The design the site draws the entry with, read as the site reads it.
-    frame: async (collection, entry) =>
+    frame: async (collection, entry, locale) =>
       readEntryFrame(
         (await getCachedNextly()) as unknown as PageBuilderContentDirectApi,
         { templates, picks },
-        { collection, id: entry }
+        { collection, id: entry },
+        locale
       ),
   };
 }
@@ -1142,6 +1159,7 @@ export function entryDesignsRoute(setup: EntryDesignsSetup): {
       const entries = query[ENTRY_DESIGNS_PARAMS.entries];
       const template = query[ENTRY_DESIGNS_PARAMS.template];
       const frame = query[ENTRY_DESIGNS_PARAMS.frame] === "1";
+      const locale = query[ENTRY_DESIGNS_PARAMS.locale];
       const ask: EntryDesignsAsk =
         collection !== undefined
           ? {
@@ -1149,6 +1167,7 @@ export function entryDesignsRoute(setup: EntryDesignsSetup): {
               ...(entry === undefined ? {} : { entry }),
               ...(entries === undefined ? {} : { entries }),
               ...(frame ? { frame } : {}),
+              ...(locale === undefined ? {} : { locale }),
             }
           : template === undefined
             ? { collection: "" }

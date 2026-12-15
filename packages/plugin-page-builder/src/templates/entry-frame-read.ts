@@ -24,16 +24,18 @@ import type { EntryFrame } from "./entry-designs-contract";
 const TITLE_FIELD = "title";
 
 /**
- * The published design `entry` is drawn with on the site, with its title, or
- * null where none is published. The caller decides first whether the
+ * The published design `entry` is drawn with on the site, in `locale` (the
+ * site's default where undefined), with its title, or null where none is
+ * published. The caller decides first whether the
  * person asking may read the entry: this read is a visitor's.
  */
 export async function readEntryFrame(
   api: PageBuilderContentDirectApi,
   stores: { readonly templates: string; readonly picks: string },
-  entry: { readonly collection: string; readonly id: string }
+  entry: { readonly collection: string; readonly id: string },
+  locale: string | undefined
 ): Promise<EntryFrame | null> {
-  const design = await readEntryDesign(api, stores, entry, undefined);
+  const design = await readEntryDesign(api, stores, entry, locale);
   if (design === null) return null;
   const { items } = await api.find({
     collection: stores.templates,
@@ -43,6 +45,7 @@ export async function readEntryFrame(
     select: { id: true, [TITLE_FIELD]: true },
     limit: 1,
     depth: 0,
+    ...(locale === undefined ? {} : { locale }),
   });
   const row = items[0] as Record<string, unknown> | undefined;
   const title = row?.[TITLE_FIELD];

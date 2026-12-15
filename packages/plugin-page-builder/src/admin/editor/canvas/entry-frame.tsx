@@ -22,7 +22,7 @@ import {
   EntryFrameContext,
   type CanvasEntryFrame,
 } from "@nextlyhq/builder/shell";
-import { usePluginRoute } from "@nextlyhq/plugin-sdk/admin";
+import { useDocumentLocale, usePluginRoute } from "@nextlyhq/plugin-sdk/admin";
 import { useCan } from "@nextlyhq/plugin-sdk/client";
 import { useContext, useMemo, type ReactNode } from "react";
 
@@ -54,7 +54,10 @@ export const ENTRY_FRAME_WORDS = {
 export interface EntryFrameInputs {
   /** The open document's kind: only a page is an entry's own design. */
   readonly kind: DocumentKind;
-  /** The published component definitions the frame's placements draw. */
+  /**
+   * The component definitions the editor draws placements with, which the
+   * frame's placements are drawn from too.
+   */
   readonly definitions?: DefinitionsById;
 }
 
@@ -69,6 +72,9 @@ export function useEntryFrame({
 }: EntryFrameInputs): CanvasEntryFrame | undefined {
   const identity = useCanvasEntryIdentity();
   const field = useContext(UsageHereField);
+  // Read in the language being edited, as the site draws that language's
+  // page with that language's frame.
+  const locale = useDocumentLocale()?.code ?? undefined;
   const collection =
     identity?.kind === "collection" ? identity.slug : undefined;
   const entry = identity?.documentId;
@@ -80,7 +86,7 @@ export function useEntryFrame({
     field !== undefined;
   const read = usePluginRoute<EntryDesignsResponse>({
     plugin: PAGE_BUILDER_PLUGIN_NAME,
-    path: asked ? entryFramePath(collection, entry) : "",
+    path: asked ? entryFramePath(collection, entry, locale) : "",
     enabled: asked,
     staleTime: 0,
   });

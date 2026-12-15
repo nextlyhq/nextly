@@ -65,6 +65,9 @@ function cutAt(nodes: readonly BlockNode[], at: unknown): Cut {
   const after: BlockNode[] = [];
   let met = false;
   for (const node of nodes) {
+    // A stored document is whatever the database answered: a block that is
+    // not a record draws nothing, here as on the site.
+    if (!isRecord(node)) continue;
     if (met) {
       after.push(node);
       continue;
@@ -124,13 +127,9 @@ function partOf(
   frame: BlockDocument,
   nodes: readonly BlockNode[]
 ): BlockDocument | null {
-  return nodes.length === 0
-    ? null
-    : {
-        formatVersion: frame.formatVersion,
-        kind: frame.kind,
-        nodes: [...nodes],
-      };
+  // The frame's own settings kept, its page styles and code among them, as
+  // the site keeps them when it composes the entry into the frame.
+  return nodes.length === 0 ? null : { ...frame, nodes: [...nodes] };
 }
 
 /** The whole frame above the design, which the site does not draw in it. */

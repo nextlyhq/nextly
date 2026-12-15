@@ -82,7 +82,7 @@ describe("the entry designs lookup's frame", () => {
       const { injected, frame } = reads(rights, ["c1"]);
       const answer = await readEntryDesignsWithFrame(ASKED, guard, injected);
       expect(answer.meta.frame).toEqual(FRAME);
-      expect(frame).toHaveBeenCalledWith("cases", "c1");
+      expect(frame).toHaveBeenCalledWith("cases", "c1", undefined);
     }
   });
 
@@ -109,6 +109,24 @@ describe("the entry designs lookup's frame", () => {
     );
     expect("frame" in answer.meta).toBe(false);
     expect(frame).not.toHaveBeenCalled();
+  });
+
+  it("reads the frame in the language asked for", async () => {
+    const { injected, frame } = reads(["read-cases"], ["c1"]);
+    await readEntryDesignsWithFrame(
+      { ...ASKED, locale: "fr" },
+      guard,
+      injected
+    );
+    expect(frame).toHaveBeenCalledWith("cases", "c1", "fr");
+    expect(
+      parseEntryDesignsQuery(
+        "http://x/?collection=cases&entry=c1&frame=1&locale=fr"
+      )
+    ).toMatchObject({ frame: "1", locale: "fr" });
+    expect(() =>
+      parseEntryDesignsQuery("http://x/?collection=cases&entry=c1&locale=fr")
+    ).toThrow();
   });
 
   it("takes frame=1 only beside one entry", () => {
