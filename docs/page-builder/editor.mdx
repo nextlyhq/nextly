@@ -30,15 +30,13 @@ admin: {
 Startup is refused, naming the collection and both fields, when it names none,
 so the editor never guesses.
 
-The rest of the page is one step away, in the top bar's **⋯** menu at its far end:
-
-- **Open as form** opens the page's form, which holds its history, versions,
-  languages, scheduling, releases and other plugins' panels. Unsaved changes go
-  with you and nothing asks; the form's **Open in builder** brings you back with
-  them.
-- **Pin to dashboard** (or **Unpin from dashboard**) is the same pin as on the
-  form, with its message and **Undo**. Your pins show in the dashboard's
-  Continue card.
+The page's fields are its **Details** view, and the rest of what the form offers is in
+the top bar's **⋯** menu at its far end ([More actions](#more-actions), below), the same in
+both views. Its first row, **Open in the content editor**, opens the page's form, which
+still holds what Details doesn't show yet, such as the side panel's review assignments
+and other plugins' panels. Unsaved changes go with you and nothing asks. **Pin to
+dashboard** (or **Unpin from dashboard**) is the same pin as on the form, with its message
+and **Undo**; your pins show in the dashboard's Continue card.
 
 In the Pages list, a row's **⋯** menu offers **Edit details**, which opens the form.
 
@@ -215,23 +213,62 @@ can't save the page, it shows the saved version instead. Its arrow opens a menu:
 unsaved work; **Preview as visitor** hides the blocks whose conditions don't match, on
 the canvas ([Previewing as a visitor](#previewing-as-a-visitor), below).
 
+Preview's arrow also holds **Share preview link…** where you may share one (a saved page,
+for someone who may change it). It opens the same share popover as the entry's page:
+make a link to this version for someone without an account, and see or revoke the links
+that are live.
+
 **Publish** is the entry's own leading action: **Publish**, **Publish changes** or
 **Save**, as on the entry's page. Its arrow holds **Save draft**, **Schedule publish…**
 and **Unpublish**, each where the entry offers it. An action you can't use right now is
-greyed out and says why. Duplicating, discarding and deleting stay on the entry's page.
+greyed out and says why.
+
+Where a review workflow holds publishing, the workflow's next step takes Publish's place:
+**Submit for review** for an author, **Approve** for a reviewer, with **Request changes…**
+on its arrow. The stage the page is in (for example **In review**) shows just before
+**Save**, in both views. Where publishing is held and you have no step to take, **Publish**
+shows a lock, and choosing it opens **Ready to publish?** with what holds it, who can
+move it on and, if you may, **Publish without review…**.
+
+### More actions
+
+The **⋯** menu at the far end of the bar holds **Open in the content editor**, then the
+page's other actions, the same as the **⋯** menu on the entry's form, in both views:
+
+- **Duplicate** makes a copy of the page as a draft and opens it. The copy's address is
+  left empty for you to set.
+- **Copy ID** and **View API response**.
+- **Pin to dashboard** (or **Unpin from dashboard**).
+- **Discard changes** throws away what you haven't saved and leaves for the Pages list,
+  as on the form.
+- **Discard draft**, on a published page whose changes are saved as a draft, puts the
+  page back to its published version after asking.
+- **Delete page…** asks first, naming the page, then deletes it and opens the Pages list.
+
+Each one keeps the permissions, holds and questions it has on the form. An action you
+can't use right now is greyed out and says why under its name. For example, the
+homepage can't be deleted until another page is set as the homepage. **Unpublish** is on
+**Publish**'s arrow instead, or here where the bar draws no arrow (for someone who may
+unpublish the page but neither change nor publish it). In the Pages panel, the open
+page's **Delete…** is the same action.
 
 ### Page checks
 
 Beside **Publish**, a quiet count says how many things on the page need your attention:
-**2 checks**, or **Checks** with a tick when nothing does. Choose it for **Page checks**,
-the list grouped as **Accessibility**, **Content and data** and **Publishing**, and
-**Search** where a plugin adds checks of its own. Each item says what's wrong, on which
+**2 checks**, or **Checks** with a tick when nothing does. Its dot turns red while
+something holds back publishing. Choose it for **Page checks**. The list's heading says
+how many hold back publishing and how many are suggestions, for example **1 holds back
+publishing · 4 suggestions**. **Holds back publishing** comes first: the page's fields
+that Publish would refuse now, judged by the same rules Publish uses, such as a required
+field left empty in a draft. The groups **Accessibility**, **Content and data** and
+**Publishing** follow, then **Search** where a plugin adds checks of its own. Each item says what's wrong, on which
 block, why it matters and what to do. Arrow keys move between items, and Escape closes
 the list.
 
-Choose an item to fix it: the block is selected and brought into view, and the setting
-that fixes it opens in the inspector with the cursor in it (for an image with no alt text,
-**Alt text**). The list then gives way to a slim bar under the count, **Check 2 of 5**,
+Choose an item to fix it. For a field, the editor switches to **Details** with the field
+in focus. For a block, it switches to **Page** if Details is showing, then selects the
+block, brings it into view, and opens the setting that fixes it in the inspector with the
+cursor in it (for an image with no alt text, **Alt text**). The list then gives way to a slim bar under the count, **Check 2 of 5**,
 so the inspector stays clear: **‹** and **›** move to the previous and next item, and
 **All checks** opens the list again. The checks judge the page as it is on screen,
 unsaved changes included, so the count and the bar follow your fixes as you make them.
@@ -281,8 +318,9 @@ and its header & footer when that isn't, as [Publish asks about
 them](#publishing-a-page-whose-parts-arent-published). It's asked again after each save
 and each pause in editing.
 
-Checks never stop you saving or publishing. Automatic checks catch common problems; they
-don't replace an accessibility review.
+Checks never stop you saving. The only checks that hold back publishing are the fields
+Publish itself refuses; every other check is a suggestion. Automatic checks catch common
+problems; they don't replace an accessibility review.
 
 The checks are plain functions over a page's content, so a script or a route gets the same
 findings the editor lists: `runPageChecks` and `CORE_PAGE_CHECKS` from

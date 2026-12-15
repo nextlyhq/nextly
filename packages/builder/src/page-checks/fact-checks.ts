@@ -34,6 +34,28 @@ import { regionHolding } from "../shell/unread-places";
 import type { PageCheck, PageCheckResult, ResolvedPage } from "./page-checks";
 import type { UnpublishedPart } from "./page-facts";
 
+/** What to do about a field Publish would refuse, under why it would. */
+const PUBLISH_HOLD_TODO = "Fix it in Details to publish the page.";
+
+/**
+ * The page's fields its Publish would refuse now, as the editor judges them
+ * by its own publish rules: each holds publishing back, and its fix is the
+ * field, shown in Details. Nothing where the editor doesn't know them.
+ */
+export const PUBLISH_HOLDS_CHECK: PageCheck = {
+  id: "publish-holds",
+  group: "holds",
+  holdsPublishing: true,
+  run: page =>
+    (page.facts.publishHolds ?? []).map(hold => ({
+      part: hold.path,
+      field: hold.path,
+      what: hold.label,
+      why: hold.message,
+      todo: PUBLISH_HOLD_TODO,
+    })),
+};
+
 /** The page's bindings that no longer fit, as "Bindings to fix" lists them. */
 export const BINDINGS_TO_FIX_CHECK: PageCheck = {
   id: "bindings-to-fix",
