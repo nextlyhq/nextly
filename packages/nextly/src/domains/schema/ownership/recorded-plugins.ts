@@ -113,7 +113,7 @@ const LIFECYCLE_RECORDS_TABLE = "nextly_schema_events";
  * plugin, so nothing is decided from the others alone. A database without
  * the ledger, the owner registry or a registry holds none of that record.
  */
-export async function readRecordedPluginSources(
+async function readRecordedPluginSources(
   adapter: RecordedPluginsAdapter,
   dialect: SupportedDialect
 ): Promise<RecordedPluginSources | undefined> {

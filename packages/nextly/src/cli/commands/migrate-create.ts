@@ -382,15 +382,14 @@ function reachableDatabase(dialect: SupportedDialect): {
 }
 
 /**
- * The field-group names the database is on, for the first migration of a project
- * (`AppMigrationInputsArgs.firstFieldGroupNaming`): a site an earlier release set up by its
- * development starts holds its groups under the legacy names, and a migration that made them under
- * the current ones would be one its own database could not record. Undefined where the database
- * holds no registry or cannot be read.
+ * What `read` finds in the database this migration is for, opened and closed around it.
+ * Undefined where no database of this dialect can be reached or read: every such read is a fact a
+ * run may go without.
  */
-async function databaseFieldGroupNaming(
-  dialect: SupportedDialect
-): Promise<FieldGroupNaming | undefined> {
+async function readReachableDatabase<T>(
+  dialect: SupportedDialect,
+  read: (adapter: DrizzleAdapter) => Promise<T | undefined>
+): Promise<T | undefined> {
   // A URL whose scheme names another database is not the one this migration is for.
   const url = schemaDatabaseUrl(process.env)?.url;
   const named = url ? detectDialectFromUrl(url) : undefined;
@@ -399,10 +398,7 @@ async function databaseFieldGroupNaming(
   try {
     const adapter = await database.open();
     if (adapter === undefined) return undefined;
-    const { standingRegistryNaming } = await import(
-      "../../domains/field-groups/services/field-group-new-site"
-    );
-    return await standingRegistryNaming(adapter as unknown as DrizzleAdapter);
+    return await read(adapter as unknown as DrizzleAdapter);
   } catch {
     return undefined;
   } finally {
@@ -411,33 +407,38 @@ async function databaseFieldGroupNaming(
 }
 
 /**
+ * The field-group names the database is on, for the first migration of a project
+ * (`AppMigrationInputsArgs.firstFieldGroupNaming`): a site an earlier release set up by its
+ * development starts holds its groups under the legacy names, and a migration that made them under
+ * the current ones would be one its own database could not record. Undefined where the database
+ * holds no registry or cannot be read.
+ */
+function databaseFieldGroupNaming(
+  dialect: SupportedDialect
+): Promise<FieldGroupNaming | undefined> {
+  return readReachableDatabase(dialect, async adapter => {
+    const { standingRegistryNaming } = await import(
+      "../../domains/field-groups/services/field-group-new-site"
+    );
+    return standingRegistryNaming(adapter);
+  });
+}
+
+/**
  * Which plugin each entity the database's registries record belongs to
  * (`AppMigrationInputsArgs.entityProvenance`), asked only for an entity the newest snapshot records
- * without naming its plugin. Undefined where no database of this dialect can be reached or read:
- * the snapshot's own record is then all the run has.
+ * without naming its plugin. Undefined where the database cannot be reached or read: the
+ * snapshot's own record is then all the run has.
  */
-async function databaseEntityProvenance(
+function databaseEntityProvenance(
   dialect: SupportedDialect
 ): Promise<EntityProvenance | undefined> {
-  const url = schemaDatabaseUrl(process.env)?.url;
-  const named = url ? detectDialectFromUrl(url) : undefined;
-  if (named !== undefined && named !== dialect) return undefined;
-  const database = reachableDatabase(dialect);
-  try {
-    const adapter = await database.open();
-    if (adapter === undefined) return undefined;
+  return readReachableDatabase(dialect, async adapter => {
     const { readEntityProvenance } = await import(
       "../../domains/schema/migrate-create/departed-plugin-entities"
     );
-    return await readEntityProvenance(
-      (adapter as unknown as DrizzleAdapter).getDrizzle(),
-      dialect
-    );
-  } catch {
-    return undefined;
-  } finally {
-    await database.close();
-  }
+    return readEntityProvenance(adapter.getDrizzle(), dialect);
+  });
 }
 
 /**
