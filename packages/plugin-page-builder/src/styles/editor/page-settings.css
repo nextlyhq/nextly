@@ -48,6 +48,13 @@
   z-index: 52;
 }
 
+/* While Settings is open the page around it takes no pointer, the toasts
+   with it; a toast Settings raises (a new font's "Undo") is still pressed,
+   and pressing it leaves Settings open. */
+body:has(.nx-pb-site-settings[data-state="open"]) [data-sonner-toast] {
+  pointer-events: auto;
+}
+
 .nx-pb-page-settings__header,
 .nx-pb-site-settings__header {
   padding-inline: 1.5rem;

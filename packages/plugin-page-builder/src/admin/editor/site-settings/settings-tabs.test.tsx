@@ -9,7 +9,9 @@
  * The dialog asks before it closes over a tab's draft, General's included.
  */
 import {
+  act,
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -501,6 +503,43 @@ describe("Settings in the builder", () => {
     const button = screen.getByRole("button", { name: "Add font" });
     await waitFor(() => expect(document.activeElement).toBe(button));
     expect(screen.getByRole("dialog").contains(button)).toBe(true);
+  });
+
+  it("stays open when a toast's button is pressed, and closes for a press elsewhere outside it", async () => {
+    const onOpenChange = vi.fn();
+    function Host(): JSX.Element {
+      const site = usePluginRoute<SiteSettingsRead>({
+        plugin: "@nextlyhq/plugin-page-builder",
+        path: "/site/settings",
+      });
+      return (
+        <>
+          <SiteSettingsDialog
+            open
+            onOpenChange={onOpenChange}
+            site={site}
+            breakpoints={breakpoints}
+          />
+          {/* A toast's Undo, beside the dialog as the admin draws toasts. */}
+          <section data-sonner-toaster="">
+            <button type="button">Undo</button>
+          </section>
+          <p data-testid="elsewhere">Elsewhere</p>
+        </>
+      );
+    }
+    render(<Host />);
+    // The dialog listens for presses outside it from the next tick on.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    // The open dialog turns pointer events off around it; a press is made
+    // as a pointer makes one all the same.
+    const press = userEvent.setup({ pointerEventsCheck: 0 });
+    await press.click(screen.getByText("Undo"));
+    expect(onOpenChange).not.toHaveBeenCalled();
+    await press.click(screen.getByTestId("elsewhere"));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
   });
 
   it("opens on the tab it is asked for", () => {

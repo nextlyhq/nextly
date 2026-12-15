@@ -172,6 +172,17 @@ export interface SiteSettingsDialogProps {
 }
 
 /**
+ * Keeps Settings open for a press inside a toast: the toasts it raises (a new
+ * font's "Undo") are drawn beside it, and pressing one is not leaving it.
+ */
+function keepOpenForToasts(event: Event): void {
+  const { target } = event;
+  if (target instanceof Element && target.closest("[data-sonner-toaster]")) {
+    event.preventDefault();
+  }
+}
+
+/**
  * Where menus, tooltips and dialogs opened inside Settings are drawn: a layer
  * just above the dialog, beside it where the dialog itself is drawn. Menus and
  * tooltips sit on a layer below dialogs, so drawn beside the dialog as usual
@@ -234,6 +245,9 @@ export function SiteSettingsDialog({
           className="nx-builder-tokens nx-pb-site-settings"
           // The site's own fields (the breakpoints, the code).
           onKeyDown={keepEnterFromThePage}
+          // A toast's button (a new font's "Undo") is pressed beside the
+          // dialog, not outside it: Settings stays open.
+          onInteractOutside={keepOpenForToasts}
           {...(returnFocus === undefined
             ? {}
             : {
