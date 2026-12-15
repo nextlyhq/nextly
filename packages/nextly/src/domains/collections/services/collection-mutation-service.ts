@@ -676,6 +676,7 @@ import {
   generateSlug,
 } from "./collection-utils";
 import type { SourceReadCopy } from "./copied-from";
+import { declaresUniqueTitleIndex } from "./declared-collection-fields";
 import {
   entryStillReferenced,
   referrersHolding,
@@ -9760,17 +9761,21 @@ export class CollectionMutationService extends BaseService {
    * Whether a create stores an empty title empty rather than filling it from
    * the slug (`applyGeneratedSlugAndTitle`): where the collection has
    * Draft/Published, so publishing refuses the empty title, and its title is
-   * not declared unique, where every untitled draft would hold the same `""`.
+   * not unique, by its field or by a unique index the configuration declares
+   * (`declaresUniqueTitleIndex`), where every untitled draft would hold the
+   * same `""`.
    */
   private keepsEmptyTitle(
     // The registry row as each create path holds it, typed or not.
     collection: unknown,
-    fields: readonly { name?: unknown; unique?: unknown }[]
+    fields: readonly { name?: unknown; unique?: unknown }[],
+    collectionName: string
   ): boolean {
     const row = typeof collection === "object" ? collection : null;
     return (
       this.keepsStatus(row) &&
-      !fields.some(field => field.name === "title" && field.unique === true)
+      !fields.some(field => field.name === "title" && field.unique === true) &&
+      !declaresUniqueTitleIndex(collectionName)
     );
   }
 
@@ -10313,7 +10318,11 @@ export class CollectionMutationService extends BaseService {
             sharedContext,
             requestFacts,
             isSlugTaken,
-            keepsEmptyTitle: this.keepsEmptyTitle(collection, fields),
+            keepsEmptyTitle: this.keepsEmptyTitle(
+              collection,
+              fields,
+              params.collectionName
+            ),
           })
       );
       // Kept data, with its defaults as the definition has them now.
@@ -24940,7 +24949,7 @@ export class CollectionMutationService extends BaseService {
         finalData,
         isSlugTaken,
         params.collectionName,
-        this.keepsEmptyTitle(collection, fields)
+        this.keepsEmptyTitle(collection, fields, params.collectionName)
       );
 
       // Field-level write access: fields the caller may not create are

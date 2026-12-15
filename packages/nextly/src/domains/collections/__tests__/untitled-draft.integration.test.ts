@@ -48,6 +48,14 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
         status: true,
         fields: [text({ name: "title", unique: true })],
       }),
+      // Drafts, with the system title in a unique index the collection
+      // declares beside its fields.
+      defineCollection({
+        slug: "editions",
+        status: true,
+        fields: [text({ name: "category" })],
+        indexes: [{ fields: ["category", "title"], unique: true }],
+      }),
       // No drafts: every save is held to `required`, as before.
       defineCollection({
         slug: "notes",
@@ -210,6 +218,21 @@ describe.each(getConfiguredTestDialects())(
           await t.nextly.create({
             collection: "codes",
             data: { title: "" },
+            overrideAccess: true,
+          })
+        ).item as { title?: unknown; slug?: unknown };
+        expect(draft.slug).toMatch(GENERATED_SLUG);
+        expect(draft.title).toBe(draft.slug);
+      }
+    });
+
+    it("titles untitled drafts by their addresses where a declared unique index holds the title", async () => {
+      const t = await boot(dialect);
+      for (let made = 0; made < 2; made += 1) {
+        const draft = (
+          await t.nextly.create({
+            collection: "editions",
+            data: { title: "", category: "news" },
             overrideAccess: true,
           })
         ).item as { title?: unknown; slug?: unknown };
