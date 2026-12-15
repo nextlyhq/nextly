@@ -2715,11 +2715,26 @@ describe("the device being edited", () => {
     );
   });
 
-  it("goes back to fitting the canvas when the device changes", () => {
-    const { zooms, view, shell } = deviceShell(
+  it("keeps a chosen zoom when the device changes", () => {
+    // The zoom is the author's view of the page, changed only when they
+    // change it: 150% on Desktop is still 150% on Tablet.
+    const { store, devices, zooms, view, shell } = deviceShell(
       memoryStore(JSON.stringify({ ...DEFAULT_PREFERENCES, zoom: 1.5 }))
     );
     view.rerender(shell({ breakpoint: "tablet", count: 1 }));
+    // The control: the device did change, so this is a change of device.
+    expect(devices.at(-1)).toBe("tablet");
+    expect(zooms.at(-1)).toEqual({ kind: "fixed", scale: 1.5 });
+    expect(JSON.parse(store.value ?? "{}").zoom).toBe(1.5);
+  });
+
+  it("keeps fitting when the device changes, for the frame to fit the new width", () => {
+    const { devices, zooms, view, shell } = deviceShell(
+      memoryStore(JSON.stringify({ ...DEFAULT_PREFERENCES, zoom: "fit" }))
+    );
+    view.rerender(shell({ breakpoint: "tablet", count: 1 }));
+    view.rerender(shell({ breakpoint: null, count: 2 }));
+    expect(devices.slice(-2)).toEqual(["tablet", null]);
     expect(zooms.at(-1)).toEqual({ kind: "fit" });
   });
 
