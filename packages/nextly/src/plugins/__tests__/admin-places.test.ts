@@ -71,6 +71,7 @@ describe("the core admin places", () => {
       | "account"
       | "collection.edit"
       | "collection.list"
+      | "collection.list.actions"
       | "dashboard"
       | "entry.form"
       | "login"
