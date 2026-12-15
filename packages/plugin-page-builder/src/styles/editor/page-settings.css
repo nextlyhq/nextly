@@ -37,6 +37,24 @@
   padding: 0;
 }
 
+/* What Settings opens (menus, tooltips, its own dialogs) is drawn here, one
+   layer above the dialog (layer 51), so a menu opened inside it is never
+   behind it. No size of its own: what it holds positions itself on the
+   screen. */
+.nx-pb-site-settings__overlays {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 52;
+}
+
+/* While Settings is open the page around it takes no pointer, the toasts
+   with it; a toast Settings raises (a new font's "Undo") is still pressed,
+   and pressing it leaves Settings open. */
+body:has(.nx-pb-site-settings[data-state="open"]) [data-sonner-toast] {
+  pointer-events: auto;
+}
+
 .nx-pb-page-settings__header,
 .nx-pb-site-settings__header {
   padding-inline: 1.5rem;
