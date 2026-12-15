@@ -181,7 +181,7 @@ export function requestFor(
     // fixture site never reads through the reader, and the check passes
     // every answer.
     content: unreadable,
-    checkAnswer: output => Promise.resolve(output),
+    checkAnswer: output => Promise.resolve({ value: output }),
     input,
     target: { collection: "posts", id: "p1" },
     personId: "person-1",

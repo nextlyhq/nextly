@@ -96,8 +96,8 @@ export interface HandedAnswer {
 
 /**
  * What core's check said of the model's answer: it fits the task's output
- * shape (with the output as the shape parsed it), it doesn't, or there was
- * no check to call.
+ * shape (with the value core made of it), it doesn't, or there was no check
+ * to call.
  */
 export type AnswerCheck =
   | { readonly verdict: "passed"; readonly output: unknown }

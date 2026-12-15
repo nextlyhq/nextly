@@ -29,9 +29,9 @@ export interface PipelineSite {
   /**
    * What a run is about, read through the reader core hands the run, judged
    * as the run's caller (the person, their key's scope, their claims): one
-   * entry by its id, with its related entries as their ids (depth 0), or the
-   * Single `collection` names when there is no id. Null when there is no such
-   * entry. The one place a run reads content; a run with no reader (trusted
+   * entry by its id, or the Single `collection` names when there is no id,
+   * either with its related entries as their ids (depth 0). Null when there
+   * is no such entry. The one place a run reads content; a run with no reader (trusted
    * server code, which names no caller) reads nothing.
    */
   readTarget(
@@ -77,7 +77,10 @@ export function siteOf(ctx: PluginContext): PipelineSite {
       const content = request.content;
       if (content === undefined) throw runHasNoReader(request);
       if (id === undefined) {
-        const single: unknown = await content.findSingle(collection);
+        // Depth 0, as for an entry: a relationship goes as an id.
+        const single: unknown = await content.findSingle(collection, {
+          depth: 0,
+        });
         return isRecord(single) ? single : null;
       }
       // Depth 0, which the reader's list takes: a relationship goes as the

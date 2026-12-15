@@ -124,10 +124,12 @@ export async function runPipeline(
     usage = answer.usage;
     provider = answer.answeredBy.provider;
     const verdict = await steps.check(run, answer);
-    const handed = {
-      answer: answer.answer,
-      checked: verdict.verdict === "passed",
-    };
+    // What passed is handed on as the value core made of it, which core
+    // then recognises and doesn't check again.
+    const handed =
+      verdict.verdict === "passed"
+        ? { answer: verdict.output, checked: true }
+        : { answer: answer.answer, checked: false };
     if (verdict.verdict === "refused") {
       // Nothing is written or kept. The answer goes back with what it cost,
       // and core's own check of the output fails the run there, its cost on

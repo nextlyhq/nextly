@@ -229,7 +229,7 @@ function taskPlugin(): PluginDefinition {
         task("slow", "image", ["title"]),
         task("gone", "embedding", ["title"]),
         task("draft-note", "fast", ["title", "draftNote"]),
-        task("single-summary", "fast", ["motto"]),
+        task("single-summary", "fast", ["motto", "featured"]),
       ],
     },
   });
@@ -270,6 +270,7 @@ const SITE_SETTINGS = {
   fields: [
     { name: "motto", type: "text" as const },
     { name: "internalNote", type: "text" as const },
+    { name: "featured", type: "relationship" as const, relationTo: "posts" },
   ],
 };
 
@@ -657,7 +658,7 @@ describe.each(getConfiguredTestDialects())(
     );
 
     it(
-      "reads a Single named by its slug",
+      "reads a Single named by its slug, its relationships as ids",
       async () => {
         await site.nextly.updateSingle({
           overrideAccess: true,
@@ -665,6 +666,7 @@ describe.each(getConfiguredTestDialects())(
           data: {
             motto: "Ride every day",
             internalNote: "undeclared",
+            featured: postId,
             _overwrite: true,
           },
         } as never);
@@ -676,6 +678,11 @@ describe.each(getConfiguredTestDialects())(
         const sent = JSON.stringify(models.received.at(-1)?.body);
         expect(sent).toContain("Ride every day");
         expect(sent).not.toContain("undeclared");
+        // Its relationship goes as the related post's id, at depth 0: none
+        // of the post itself, its author's email least of all.
+        expect(sent).toContain(postId);
+        expect(sent).not.toContain("A red bicycle against a white wall.");
+        expect(sent).not.toContain(NEVER_SENT.email);
       },
       SLOW
     );

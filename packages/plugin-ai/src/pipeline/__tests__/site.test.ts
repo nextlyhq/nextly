@@ -75,7 +75,7 @@ describe("the site's read of a run's target", () => {
     ]);
   });
 
-  it("reads a Single through the reader's own read of Singles", async () => {
+  it("reads a Single through the reader's own read of Singles, its relationships as ids", async () => {
     const { reader, asked } = readerAnswering({ id: "s1", motto: "Ride on" });
     const single = await siteOf(contextOf()).readTarget(
       { ...requestFor(altTextTask()), content: reader },
@@ -83,7 +83,8 @@ describe("the site's read of a run's target", () => {
       undefined
     );
     expect(single).toEqual({ id: "s1", motto: "Ride on" });
-    expect(asked).toEqual([["findSingle", "site-settings"]]);
+    // Depth 0: its relationships go as ids, as an entry's do.
+    expect(asked).toEqual([["findSingle", "site-settings", { depth: 0 }]]);
   });
 
   it("reads nothing for a run with no reader", async () => {

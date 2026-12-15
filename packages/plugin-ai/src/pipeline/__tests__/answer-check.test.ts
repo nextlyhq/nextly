@@ -28,15 +28,17 @@ const TASK = altTextTask();
 /** A run answered with `answered`, its later steps watched. */
 async function runWith(
   answered: string,
-  checkAnswer: ((output: unknown) => Promise<unknown>) | undefined
+  checkAnswer: ((output: unknown) => Promise<{ value: unknown }>) | undefined,
+  onKeep: (handed: unknown) => void = () => undefined
 ) {
   const fetch = transport(() => Promise.resolve(completion(answered)));
   const reached: string[] = [];
   const records: RunRecord[] = [];
   const checked: unknown[] = [];
   const steps: Partial<PipelineSteps> = {
-    cacheKeep: () => {
+    cacheKeep: (_run, _prepared, handed) => {
       reached.push("cacheKeep");
+      onKeep(handed);
       return Promise.resolve();
     },
     result: (_run, handed) => {
@@ -107,14 +109,20 @@ describe("core's check of the answer", () => {
     expect(fetch.bodies).toHaveLength(1);
   });
 
-  it("passing it: the answer is kept and handed on", async () => {
+  it("passing it: the value core made of it is kept and handed back, so core doesn't check it again", async () => {
+    // What core's check made of the answer: its shape's own transforms run.
+    const value = { alt: "A RED BICYCLE." };
+    const kept: unknown[] = [];
     const { outcome, reached, records, checked } = await runWith(
       '{"alt":"A red bicycle."}',
-      output => Promise.resolve(output)
+      () => Promise.resolve({ value }),
+      handed => kept.push(handed)
     );
     expect(checked).toEqual([{ alt: "A red bicycle." }]);
     expect(reached).toEqual(["cacheKeep", "result"]);
-    expect(outcome.output).toEqual({ alt: "A red bicycle." });
+    expect(kept).toEqual([{ answer: value, checked: true }]);
+    // The very value core handed out, which it then reuses at the end.
+    expect(outcome.output).toBe(value);
     expect(records).toMatchObject([{ result: "answered" }]);
   });
 
