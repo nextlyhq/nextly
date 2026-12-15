@@ -77,6 +77,7 @@ import {
   resolveCompanionSchemaReadiness,
 } from "../../i18n/runtime/companion-readiness";
 import {
+  assembleSharedStructure,
   splitStoredValue,
   type SharedStructureShape,
 } from "../../i18n/shared-structure";
@@ -194,7 +195,7 @@ async function readStoredContainers(
         form: "draft",
         ...(locale === undefined ? {} : { locale }),
       },
-      { records }
+      { records, wholeInLanguage: true }
     );
     return read.values;
   } catch (error) {
@@ -519,6 +520,13 @@ interface StoredRowsOptions {
   records?: RegistryRecords;
   askDraft?: boolean;
   askState?: boolean;
+  /**
+   * Read a container shared by every language whole, as that language holds
+   * it: its structure with the language's text laid over it
+   * (`assembleSharedStructure`). Otherwise a whole one is read as its
+   * structure alone.
+   */
+  wholeInLanguage?: boolean;
 }
 
 /**
@@ -574,7 +582,13 @@ async function readStoredRows(
     const language = languages.get(id) ?? NO_LANGUAGE_ROW;
     reads.set(id, {
       found: true,
-      values: shownValues(placed, row, language.values, shownDraft(id)),
+      values: shownValues(
+        placed,
+        row,
+        language.values,
+        shownDraft(id),
+        options.wholeInLanguage === true
+      ),
       workingDraft: drafts.has(id),
       ...liveStateOf(state, row, language),
     });
@@ -712,7 +726,9 @@ function shownValues(
   placed: readonly PlacedField[],
   row: Record<string, unknown>,
   translated: ReadonlyMap<string, unknown>,
-  draft: PendingDraft | undefined
+  draft: PendingDraft | undefined,
+  /** See `StoredRowsOptions.wholeInLanguage`. */
+  wholeInLanguage = false
 ): Map<string, PluginStoredValue> {
   const values = new Map<string, PluginStoredValue>();
   for (const { field, path, perLanguage } of placed) {
@@ -735,6 +751,7 @@ function shownValues(
             overlays: drafted ? [drafted.overlay, live] : [live],
             shape,
             within: path.within,
+            wholeInLanguage,
           }),
           path
         )
@@ -769,7 +786,13 @@ function valueInSharedStructure(at: {
   readonly overlays: readonly unknown[];
   readonly shape: SharedStructureShape;
   readonly within: readonly string[];
+  readonly wholeInLanguage?: boolean;
 }): { value: unknown } | undefined {
+  if (at.wholeInLanguage === true && at.within.length === 0) {
+    return {
+      value: assembleSharedStructure(at.structure, at.overlays, at.shape),
+    };
+  }
   if (!translatedWithin(at.shape, at.within)) {
     return valueWithin(at.structure, at.within);
   }
