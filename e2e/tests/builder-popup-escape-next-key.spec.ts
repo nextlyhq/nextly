@@ -51,8 +51,8 @@ test("Enter pressed straight after Escape closes the Add color form opens it aga
   const name = form.getByLabel("Name", { exact: true });
 
   // For each key, where it lands as the browser sends it, and where the
-  // focus is once the browser has finished handling it (the last listener
-  // on the window): the moment a next key could come.
+  // focus is once the page has finished handling it: the moment a next key
+  // could come.
   await pinned.evaluate(button => {
     const where = (target: EventTarget | null): string =>
       target === button
@@ -70,7 +70,9 @@ test("Enter pressed straight after Escape closes the Add color form opens it aga
       event => keys.push(`${event.key} lands ${where(event.target)}`),
       true
     );
-    window.addEventListener("keydown", event =>
+    // On the document, after the page's own listener there: a handler that
+    // stops the key going further still leaves this one to run.
+    document.addEventListener("keydown", event =>
       keys.push(`after ${event.key}, focus ${where(document.activeElement)}`)
     );
   });
