@@ -299,12 +299,21 @@ export type WorkflowAsker = {
  * The asker an authenticated caller is: built with the shared reader constructor, so the read
  * checks judge them as every other read route does, a key by its own scope, never its owner's.
  * A key is named by `apiKeyId`, as the history of its moves names it.
+ *
+ * `person` is the user a Direct API call names, whole. Its `auth` is trimmed to what the
+ * permission checks ask (an id, a method, roles), so a user rebuilt from it has none of the call's
+ * claims, name or email, and a read hook deciding on one would answer for someone else than the
+ * call's own reads do. Given, it is the user every read check is asked as; the scope still comes
+ * from `auth`, so a key is judged by its own grants either way.
  */
 export async function workflowAskerOf(
   auth: AuthContext,
-  apiKeyId: string | undefined
+  apiKeyId: string | undefined,
+  person?: UserContext
 ): Promise<NonNullable<WorkflowAsker>> {
-  const { user, authenticatedScope: scope } = await readCaller(auth);
+  const read = await readCaller(auth);
+  const user = person ?? read.user;
+  const scope = read.authenticatedScope;
   if (scope === undefined) {
     return {
       user,

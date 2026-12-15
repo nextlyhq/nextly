@@ -237,7 +237,9 @@ async function asAsker<T>(
   return runAsPrincipal(null, () =>
     runWithCallerScope(resolved.authenticatedScope, async () => {
       const { workflowAskerOf } = await operations();
-      return work(await workflowAskerOf(auth, keyId));
+      // The read checks are asked as the person resolved, whole (its claims, name and email with
+      // it), as the plugin's collection reads for them are; `auth` answers the permission checks.
+      return work(await workflowAskerOf(auth, keyId, resolved.user));
     })
   );
 }
