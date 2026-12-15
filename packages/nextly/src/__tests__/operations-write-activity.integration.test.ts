@@ -785,7 +785,7 @@ const LEDGER: Record<string, Entry> = {
         collection: LEDGER_POSTS as never,
         data: { title: "Trashed", status: "draft" } as never,
       });
-      const id = String((made as { item: { id: unknown } }).item.id);
+      const id = String(made.item.id);
       await site.t.nextly.delete({ collection: LEDGER_POSTS as never, id });
       const [record] = await site.t.adapter.select<{ id: string }>(
         TRASH_TABLE,
