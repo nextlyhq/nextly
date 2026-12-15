@@ -98,11 +98,7 @@ export const BUDGETS = {
   // then that the shell draws or reaches: the editor's phone action bar, the address of the
   // notification settings, the toast clearance hook, translation addresses and the translation
   // units service; the rest is growth of modules already in it. 165 is held close to it, as before.
-  // Measured again at 165.83 KB on 2026-12-14, against 164.53 KB for `dev` the same day: the 1.3 KB
-  // is the person's Content panel folds and editor panel, read with the startup request and drawn
-  // in the first frame (`useMyPreferences`, about 1.1 KB). Sending a change, and reading which list
-  // a link opens, load with the first change (`my-preferences-sending`), not with the shell.
-  shellGzipKB: 166,
+  shellGzipKB: 165,
   // Spec R-3: each route's own code may grow this share above its pin...
   routeHeadroom: 0.1,
   // ...or this many KB, whichever is more, so a route that adds almost
