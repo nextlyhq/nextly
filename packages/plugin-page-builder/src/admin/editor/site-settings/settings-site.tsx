@@ -615,7 +615,7 @@ function ScreenSizesFromCode({
   const [refused, setRefused] = useState<string | null>(null);
   const code = fromCode?.code;
   if (fromCode === undefined || code === undefined) return null;
-  const useCode = async (): Promise<void> => {
+  const backToCode = async (): Promise<void> => {
     setRefused(null);
     const answer = await save(code);
     if (typeof answer === "string") setRefused(answer);
@@ -627,7 +627,7 @@ function ScreenSizesFromCode({
         codeValue={screenSizesSaid(code)}
         showTag={showTag}
         disabled={disabled}
-        onUseCode={() => void useCode()}
+        onUseCode={() => void backToCode()}
       />
       {refused === null ? null : (
         <p role="alert" className="nx-pb-setting__refusal">
