@@ -108,7 +108,11 @@ const HOLD: HoldRequest = {
       cannotBeUndone: true,
       group: "cannot-be-undone",
       steps: ["Purge 40 posts"],
-      summary: { action: "Purge", count: 40, unit: "posts" },
+      summary: {
+        action: "Purge",
+        count: 40,
+        unit: { one: "post", other: "posts" },
+      },
     },
   ],
 };

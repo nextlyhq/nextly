@@ -7,6 +7,7 @@ import type { JsonValue } from "../../../direct-api/types/jobs";
 import type {
   Door,
   OperationPlanSummary,
+  OperationPlanUnit,
   RiskLevel,
 } from "../../../operations/definition";
 import type { ApprovalRequestState } from "../../../schemas/approval-requests/types";
@@ -63,14 +64,15 @@ export interface ApprovalItem {
 }
 
 /**
- * A count of one kind of change: "delete" 40 "form submissions".
+ * A count of one kind of change: "delete" 40 "form submissions". `unit` is
+ * null for an item whose plan gave no summary, counted by its command alone.
  *
  * @experimental
  */
 export interface ApprovalCount {
   readonly action: string;
   readonly count: number;
-  readonly unit: string;
+  readonly unit: OperationPlanUnit | null;
 }
 
 /**

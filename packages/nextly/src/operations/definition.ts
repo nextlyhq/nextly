@@ -292,9 +292,25 @@ export interface OperationPlanSummary {
   readonly action: string;
   /** How many items the run would change. */
   readonly count: number;
-  /** What they are, as counted: "form submissions". */
-  readonly unit: string;
+  /**
+   * What they are, in the form each count takes: `{ one: "form submission",
+   * other: "form submissions" }`. Both forms, because a request adds up the
+   * counts of one kind and the total, not the plan, picks the form: "Delete 1
+   * post" and "Delete 4 posts" from the same unit. A collection's or Single's
+   * `labels.singular` and `labels.plural` are the usual source.
+   */
+  readonly unit: OperationPlanUnit;
   readonly detail?: string;
+}
+
+/**
+ * The words for what a plan counts, as one and as several.
+ *
+ * @experimental
+ */
+export interface OperationPlanUnit {
+  readonly one: string;
+  readonly other: string;
 }
 
 /**

@@ -10,7 +10,11 @@ import type { ApprovalCount, ApprovalItem, ApprovalSummary } from "./types";
 /** An item's own words: its plan's count, or the command it runs. */
 function countOf(item: ApprovalItem): ApprovalCount {
   return item.summary === null
-    ? { action: `Run \`nextly ${item.command.join(" ")}\``, count: 0, unit: "" }
+    ? {
+        action: `Run \`nextly ${item.command.join(" ")}\``,
+        count: 0,
+        unit: null,
+      }
     : {
         action: item.summary.action,
         count: item.summary.count,
@@ -18,12 +22,18 @@ function countOf(item: ApprovalItem): ApprovalCount {
       };
 }
 
-/** One kind's words: "Delete 40 form submissions", or the command alone. */
+/**
+ * One kind's words: "Delete 40 form submissions", "delete 1 form submission",
+ * or the command alone. The form follows the added-up count, so one unit
+ * reads right for one and for several.
+ */
 function wordsOf(count: ApprovalCount, first: boolean): string {
   const action = first
     ? count.action
     : count.action.charAt(0).toLowerCase() + count.action.slice(1);
-  return count.unit === "" ? action : `${action} ${count.count} ${count.unit}`;
+  if (count.unit === null) return action;
+  const unit = count.count === 1 ? count.unit.one : count.unit.other;
+  return `${action} ${count.count} ${unit}`;
 }
 
 /**
@@ -37,7 +47,13 @@ export function summaryOf(items: readonly ApprovalItem[]): ApprovalSummary {
   const counts = new Map<string, ApprovalCount>();
   for (const item of items) {
     const count = countOf(item);
-    const key = `${count.action}\u0000${count.unit}`;
+    // A kind is its action and its unit, both forms: two plans naming the same
+    // words count together.
+    const key = JSON.stringify([
+      count.action,
+      count.unit?.one ?? null,
+      count.unit?.other ?? null,
+    ]);
     const seen = counts.get(key);
     counts.set(
       key,

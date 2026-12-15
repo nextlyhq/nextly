@@ -159,7 +159,11 @@ const star = writeOperation({
       target: { id, title: entry.title ?? null, state: entry.state ?? null },
       version: { collection: FIXTURE_POSTS, id, rev: String(entry._rev) },
       // The unit as several are counted, so a plan of several adds up.
-      summary: { action: "Star", count: 1, unit: "posts" },
+      summary: {
+        action: "Star",
+        count: 1,
+        unit: { one: "post", other: "posts" },
+      },
     };
   },
   run: vi.fn(async (context: OperationRunContext, input: unknown) => {
@@ -309,7 +313,11 @@ for (const dialect of getConfiguredTestDialects()) {
         cannotBeUndone: false,
         group: null,
         steps: plan.steps,
-        summary: { action: "Star", count: 1, unit: "posts" },
+        summary: {
+          action: "Star",
+          count: 1,
+          unit: { one: "post", other: "posts" },
+        },
       };
     }
 
@@ -437,7 +445,7 @@ for (const dialect of getConfiguredTestDialects()) {
         agentName: "Build agent",
         door: "site",
         environment: "production",
-        summary: { title: "Star 1 posts", cannotBeUndone: false },
+        summary: { title: "Star 1 post", cannotBeUndone: false },
       });
       expect(stored?.items).toEqual([
         expect.objectContaining({

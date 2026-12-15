@@ -188,7 +188,11 @@ const sweep = writeOperation({
       steps: [`Sweep ${count} posts`],
       triggers: [],
       target: { count },
-      summary: { action: "Sweep", count, unit: "posts" },
+      summary: {
+        action: "Sweep",
+        count,
+        unit: { one: "post", other: "posts" },
+      },
       ...(removesForGood === undefined ? {} : { removesForGood }),
     });
   },

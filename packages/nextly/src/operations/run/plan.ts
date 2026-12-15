@@ -12,6 +12,7 @@ import type {
   OperationPlan,
   OperationPlanDraft,
   OperationPlanSummary,
+  OperationPlanUnit,
   OperationPlanVersion,
   OperationTrigger,
 } from "../definition";
@@ -89,7 +90,7 @@ function draftProblem(
     return "it says it removes data for good, and its operation declares that it destroys nothing";
   }
   if (draft.summary !== undefined && !isSummary(draft.summary)) {
-    return "its summary is not an action, a whole count, a unit and an optional detail, each as text but the count";
+    return "its summary is not an action, a whole count, a unit as one and as several, and an optional detail, each as text but the count";
   }
   return undefined;
 }
@@ -99,11 +100,21 @@ function isSummary(value: unknown): value is OperationPlanSummary {
   return (
     isObject(value) &&
     typeof value.action === "string" &&
-    typeof value.unit === "string" &&
+    isUnit(value.unit) &&
     typeof value.count === "number" &&
     Number.isInteger(value.count) &&
     value.count >= 0 &&
     (value.detail === undefined || typeof value.detail === "string")
+  );
+}
+
+/** Whether `value` is a unit's two forms, each as text, and nothing else. */
+function isUnit(value: unknown): value is OperationPlanUnit {
+  return (
+    isObject(value) &&
+    Object.keys(value).sort().join(",") === "one,other" &&
+    typeof value.one === "string" &&
+    typeof value.other === "string"
   );
 }
 
