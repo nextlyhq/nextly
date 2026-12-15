@@ -48,8 +48,13 @@ async function notePublishedThrice(
   return { id: item.id, second: 2 };
 }
 
-/** Moves through an open list with the arrows until `option` is the one on. */
+/**
+ * Moves through an open list with the arrows until `option` is the one on.
+ * The list opens on the option chosen, and the arrows do not wrap, so the
+ * walk starts from the top (Home) whichever option it opened on.
+ */
 async function arrowTo(page: Page, option: Locator): Promise<void> {
+  await page.keyboard.press("Home");
   for (let step = 0; step < 20; step += 1) {
     if (await option.evaluate(el => el === document.activeElement)) return;
     await page.keyboard.press("ArrowDown");
