@@ -268,6 +268,32 @@ describe.each(getConfiguredTestDialects())(
       expect(Number(kept?.n)).toBe(1);
     });
 
+    it("reads the keys of an entry's own table whose name has capitals", async () => {
+      const t = await boot(dialect);
+      // A table name with capitals, as a collection's own table name may be:
+      // PostgreSQL folds an unquoted name to lower case.
+      const renamed = "dc_TrashRef_Writers";
+      await statement(
+        t,
+        sql`ALTER TABLE ${sql.identifier(`dc_${AUTHORS}`)} RENAME TO ${sql.identifier(renamed)}`
+      );
+      await statement(
+        t,
+        sql`UPDATE ${sql.identifier("dynamic_collections")}
+            SET ${sql.identifier("table_name")} = ${renamed}
+            WHERE ${sql.identifier("slug")} = ${AUTHORS}`
+      );
+      const free = await make(t, AUTHORS, { name: "Free" });
+      const linked = await make(t, AUTHORS, { name: "Linked" });
+      await make(t, BOOKS, { title: "Held", writtenBy: linked });
+
+      expect(await deleteRefusal(t, AUTHORS, free)).toBeUndefined();
+      expect(await trashed(t, AUTHORS)).toEqual([free]);
+      expect((await deleteRefusal(t, AUTHORS, linked))?.message).toBe(
+        "This entry has 1 linked entry in Books that would be deleted with it. Delete or unlink them first."
+      );
+    });
+
     it("is refused for that entry alone in a bulk delete, which deletes the rest", async () => {
       const t = await boot(dialect);
       const linked = await make(t, AUTHORS, { name: "Kept" });

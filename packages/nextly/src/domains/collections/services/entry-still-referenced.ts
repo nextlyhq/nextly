@@ -40,6 +40,15 @@ interface ReferencingColumn {
   onDelete: "cascade" | "set null" | "set default" | "refuse";
 }
 
+/**
+ * `table` as PostgreSQL's catalogue lookup (`to_regclass`) reads a relation name: quoted, so a name
+ * with capitals is found as written rather than folded to lower case, and one with a hyphen is
+ * read whole.
+ */
+function quotedRelation(table: string): string {
+  return `"${table.replaceAll('"', '""')}"`;
+}
+
 /** A SQLite `on_delete` spelling as a key's action. */
 function sqliteAction(action: string): ReferencingColumn["onDelete"] {
   const upper = action.toUpperCase();
@@ -93,7 +102,9 @@ async function referencingColumns(
         : []
     );
   }
-  const keys = await readReferencingKeys(db, dialect, { table });
+  const keys = await readReferencingKeys(db, dialect, {
+    table: dialect === "postgresql" ? quotedRelation(table) : table,
+  });
   return keys.flatMap(key =>
     key.columns.length === 1
       ? [
