@@ -54,6 +54,11 @@ interface Layout {
   readonly hidden?: (width: number) => readonly number[];
   /** Read at each measure: a block above that grows once laid out. */
   readonly late?: () => number;
+  /**
+   * Blocks the render skips while still answering a rectangle, as a closed
+   * disclosure's contents do where they are `content-visibility: hidden`.
+   */
+  readonly skipped?: readonly number[];
 }
 
 /** One block per row, each as tall as the width makes it. */
@@ -201,6 +206,18 @@ function framedPage({
         const y = shown ? blockTop(index) : 0;
         return DOMRect.fromRect({ x: 0, y, width: shown ? width : 0, height });
       },
+    });
+    // A box for each fragment drawn: none for a block not drawn at all.
+    Object.defineProperty(element, "getClientRects", {
+      configurable: true,
+      value: () => {
+        const box = element.getBoundingClientRect();
+        return box.width > 0 || box.height > 0 ? [box] : [];
+      },
+    });
+    Object.defineProperty(element, "checkVisibility", {
+      configurable: true,
+      value: () => !(layout.skipped ?? []).includes(index),
     });
     // `nearest`, as a browser does: moved only as far as it must be.
     Object.defineProperty(element, "scrollIntoView", {
@@ -450,6 +467,20 @@ describe("the part of the page in view, across a change of width", () => {
     // The control: the drag did settle on another width.
     expect(settled).not.toBe(1280);
     expect(page.scroll()).toBe(450);
+  });
+
+  it("passes over a block the render skips, though it answers a rectangle", () => {
+    // b5, the first block starting in view, is inside a closed disclosure.
+    const page = framedPage({
+      scroll: 450,
+      layout: { ...NARROWER_IS_TALLER, skipped: [5] },
+    });
+    expect(page.blockTop(6)).toBe(150);
+
+    page.switchTo(1024);
+
+    // Holding b5 would put b6 at 200; the first block drawn, b6, is held.
+    expect(page.blockTop(6)).toBe(150);
   });
 
   it("moves nothing when only the zoom changes", () => {

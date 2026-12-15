@@ -52,6 +52,7 @@
 import * as React from "react";
 
 import { SELECTED_ATTRIBUTE } from "./canvas-block-marks";
+import { drawnBoxes } from "./geometry-dom";
 import { nodeElements } from "./rendered-nodes";
 
 /** How many blocks starting in view are kept behind the anchor. */
@@ -86,9 +87,16 @@ function scrollerOf(page: Document): Element {
   return page.scrollingElement ?? page.documentElement;
 }
 
-/** Whether an element is drawn at all: a block hidden on a device is not. */
-function drawn(box: DOMRect): boolean {
-  return box.width > 0 || box.height > 0;
+/**
+ * Where a block is drawn in the view, or `null` where it is not drawn at all:
+ * hidden on the device, or inside content the render skips (a closed
+ * disclosure), which still answers a rectangle. Asked of `drawnBoxes`, the
+ * canvas's one answer to whether an element is on the page; a block drawn
+ * only through its children (`display: contents`) answers by its first.
+ */
+function shownBox(element: Element): DOMRect | null {
+  const first = drawnBoxes(element)[0];
+  return first === undefined ? null : first.getBoundingClientRect();
 }
 
 /**
@@ -106,8 +114,10 @@ function selectedInView(
       Number(a.getAttribute(SELECTED_ATTRIBUTE) === "primary")
   );
   for (const element of marked) {
-    const box = element.getBoundingClientRect();
-    if (drawn(box) && box.top >= 0 && box.top < view) return { element, box };
+    const box = shownBox(element);
+    if (box !== null && box.top >= 0 && box.top < view) {
+      return { element, box };
+    }
   }
   return null;
 }
@@ -127,8 +137,9 @@ function blocksInView(
   let crossing: Held | null = null;
   for (const element of nodeElements(root)) {
     if (starting.length > FALLBACKS) break;
-    const box = element.getBoundingClientRect();
-    if (element === skip || !drawn(box) || box.bottom <= 0) continue;
+    if (element === skip) continue;
+    const box = shownBox(element);
+    if (box === null || box.bottom <= 0) continue;
     if (box.top >= view) continue;
     const held = { element, offset: box.top * scale };
     // Later in page order is deeper, or later on the page: either way the
@@ -194,14 +205,19 @@ function restoreFramePlace(
   const scroller = scrollerOf(page);
   for (const [index, held] of place.held.entries()) {
     if (!held.element.isConnected) continue;
-    const box = held.element.getBoundingClientRect();
-    if (!drawn(box)) continue;
+    const box = shownBox(held.element);
+    if (box === null) continue;
     const drift = box.top - held.offset / scale;
     if (drift !== 0) scrollFrameTo(scroller, scroller.scrollTop + drift);
-    // The selected block stays in view whole where it can: near the page's
-    // end the scroll stops short of the place, and the block may sit below.
+    // The selected block stays in view where it can: near the page's end the
+    // scroll stops short of the place, and the block may sit below.
     if (index === 0 && place.selected) keepInView(held.element);
-    return held;
+    // What the next frame keeps is where this left the block, so that look
+    // never undoes the step into view above.
+    const left = shownBox(held.element);
+    return left === null
+      ? held
+      : { element: held.element, offset: left.top * scale };
   }
   return null;
 }
@@ -212,8 +228,8 @@ function restoreFramePlace(
  */
 function keepInView(element: Element): void {
   const view = element.ownerDocument.documentElement.clientHeight;
-  const box = element.getBoundingClientRect();
-  if (box.top >= 0 && box.top < view) return;
+  const box = shownBox(element);
+  if (box === null || (box.top >= 0 && box.top < view)) return;
   if (typeof element.scrollIntoView !== "function") return;
   element.scrollIntoView({ block: "nearest", behavior: "instant" });
 }
@@ -298,9 +314,9 @@ export class FramePlaceKeeper extends React.Component<FramePlaceKeeperProps> {
     const id = view.requestAnimationFrame(() => {
       this.pending = null;
       if (scroller.scrollTop !== left || !kept.element.isConnected) return;
-      const drift =
-        kept.element.getBoundingClientRect().top -
-        kept.offset / this.props.scale;
+      const box = shownBox(kept.element);
+      if (box === null) return;
+      const drift = box.top - kept.offset / this.props.scale;
       if (Math.abs(drift) > 1) {
         scrollFrameTo(scroller, scroller.scrollTop + drift);
       }
