@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 /**
  * The builder's ⋯ menu. On a page: the entry form's own ⋯ rows, read from
- * the document's actions and run through them, Delete asking first. On any
+ * the document's actions and run through them, Delete asking first, and the
+ * way to the form only where the view is handed no history. On any
  * other document: "Open in the content editor", and the editor's own pin
  * action, run through the document's actions so its words, toast and Undo
  * are the entry page's.
@@ -16,6 +17,8 @@ type Action = { id: string; label: string; disabledReason?: string };
 
 let actions: { actions: Action[]; run: (id: string) => unknown } | null = null;
 let menu: { document: Action[]; danger: Action[] } | null = null;
+/** The history the view is handed: null where it is handed none. */
+let history: { offered: boolean } | null = null;
 const run = vi.fn(() => Promise.resolve({ ok: true }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
@@ -23,6 +26,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   PIN_TO_DASHBOARD_ACTION: "pin-to-dashboard",
   useDocumentActions: () => actions,
   useDocumentMenuActions: () => menu,
+  useDocumentViewHistory: () => history,
 }));
 
 const { EditorMoreMenu } = await import("./editor-more-menu");
@@ -52,6 +56,7 @@ const rows = (): string[] =>
 beforeEach(() => {
   actions = null;
   menu = null;
+  history = null;
   run.mockClear();
 });
 afterEach(cleanup);
@@ -149,7 +154,38 @@ function pageMenu(over: Partial<Record<string, Partial<Action>>> = {}): void {
 const PAGE = { title: "Pricing" };
 
 describe("a page's ⋯ menu", () => {
-  it("lists the way to the form, then the entry form's own rows, the destructive ones apart", async () => {
+  it.each([
+    ["with a history", true],
+    ["whose history is turned off", false],
+  ])(
+    "lists the entry form's own rows and no way to the form on a page %s",
+    async (_page, offered) => {
+      pageMenu();
+      history = { offered };
+      render(<EditorMoreMenu onOpenAsForm={vi.fn()} page={PAGE} />);
+      await openMenu();
+
+      expect(rows()).toEqual([
+        "Duplicate",
+        "Copy ID",
+        "View API response",
+        "Pin to dashboard",
+        "Discard changes",
+        "Discard draft",
+        "Delete page…",
+      ]);
+      // Between the two groups only: none above the first row.
+      expect(screen.getAllByRole("separator")).toHaveLength(1);
+    }
+  );
+
+  it("draws nothing on a page with a history and no rows", () => {
+    history = { offered: true };
+    render(<EditorMoreMenu onOpenAsForm={vi.fn()} page={PAGE} />);
+    expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
+  });
+
+  it("lists the way to the form first where the view is handed no history, then the form's own rows", async () => {
     pageMenu();
     render(<EditorMoreMenu onOpenAsForm={vi.fn()} page={PAGE} />);
     await openMenu();

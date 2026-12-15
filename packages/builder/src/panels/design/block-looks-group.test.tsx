@@ -154,17 +154,22 @@ async function menuOf(section: HTMLElement, name: string): Promise<string[]> {
 }
 
 describe("the Block styles section", () => {
-  it("is named Block styles and says what block styles are and what ★ means", () => {
+  it("is named Block styles and says what block styles are in one line, with what ★ means behind its ⓘ", async () => {
     const { section } = draw(LIBRARY);
     expect(
       within(section).getByRole("heading", { name: "Block styles" })
     ).toBeTruthy();
-    const line =
-      "Saved styles for one kind of block. ★ marks the default, the style a block has until you pick another.";
+    const line = "Saved styles for each kind of block.";
     expect(within(section).getByText(line)).toBeTruthy();
     // The line describes the section to a screen reader too.
     const describedBy = section.getAttribute("aria-describedby") ?? "";
     expect(document.getElementById(describedBy)?.textContent).toBe(line);
+    // What ★ means is one click away, not on the panel.
+    expect(screen.queryByText(/★ marks the default/)).toBeNull();
+    fireEvent.click(
+      within(section).getByRole("button", { name: "About Block styles" })
+    );
+    expect(await screen.findByText(/★ marks the default/)).toBeTruthy();
   });
 
   it("groups the styles by block type, each a card, each type ending with its New card", () => {

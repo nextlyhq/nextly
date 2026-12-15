@@ -8,6 +8,7 @@
 
 import * as React from "react";
 
+import { PANEL_EMPTY_WORDS } from "../../glossary/panel-help-words";
 import {
   SHARED_STYLE_COUNTING_NOTE,
   SHARED_STYLE_UNCOUNTABLE_NOTE,
@@ -15,6 +16,7 @@ import {
   SHARED_STYLES_WORD,
   type SharedStyleRow,
 } from "../../styles/shared-style-library";
+import { firstStepOf, PanelEmpty, type FirstStepHost } from "../panel-help";
 
 import type { Issue } from "./shared-styles-usage";
 import { FilterCount, UsageFilterPills } from "./usage-filter";
@@ -247,6 +249,7 @@ export function StyleList({
   query,
   withheld,
   covered,
+  teach,
   children,
 }: {
   rows: readonly SharedStyleRow[];
@@ -261,6 +264,12 @@ export function StyleList({
   withheld: boolean;
   /** Whether the top note already says why rows are held back. */
   covered: boolean;
+  /**
+   * How the empty list teaches its first use: to someone who may make a
+   * shared style, how one is made and the button that starts it; absent, it
+   * says only that there are none.
+   */
+  teach: FirstStepHost | undefined;
   children: React.ReactNode;
 }): React.JSX.Element {
   // Whenever Unused holds a row back it says so, beside the rows it lists.
@@ -272,10 +281,18 @@ export function StyleList({
     );
   }
   if (rows.length === 0) {
+    const words = PANEL_EMPTY_WORDS.sharedStyles;
     return (
-      <p className="nx-vars__empty">
-        {`No ${SHARED_STYLES_WORD} yet. Select a block and choose Save as shared style…`}
-      </p>
+      <PanelEmpty
+        kind="shared-styles"
+        title={words.title}
+        {...(teach === undefined
+          ? {}
+          : {
+              line: words.line,
+              action: firstStepOf(teach, "save-as-shared-style"),
+            })}
+      />
     );
   }
   if (found.length === 0) {

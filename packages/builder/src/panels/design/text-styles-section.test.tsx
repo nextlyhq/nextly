@@ -260,12 +260,19 @@ describe("the rows", () => {
     expect(screen.queryByRole("button", { name: /Card/ })).toBeNull();
   });
 
-  it("say there are none yet on a site with none", () => {
+  it("say there are none yet on a site with none, in one line over the + Add text style that makes the first", async () => {
     mount({ library: [card] });
-    expect(screen.getByText(/No text styles yet/)).toBeDefined();
+    const empty = document.querySelector<HTMLElement>(
+      '[data-empty="text-styles"]'
+    );
+    expect(empty?.textContent).toBe("No text styles yet.");
     expect(
       screen.getByRole("button", { name: "Add text style" })
     ).toBeDefined();
+    // What a text style is waits behind the section's ⓘ.
+    expect(screen.queryByText(/A text style sets/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "About Text styles" }));
+    expect(await screen.findByText(/A text style sets/)).toBeDefined();
   });
 });
 

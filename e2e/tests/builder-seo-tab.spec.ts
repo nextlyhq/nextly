@@ -87,6 +87,12 @@ test("where the SEO plugin edits the page's type, Details has one SEO tab, the e
   const details = await openDetails(page);
   // One SEO tab: the form's own, and not a second copy from the builder.
   await expect(seoTab(details)).toHaveCount(1);
+  // And the plugin's section in the form's side panel, once too.
+  await expect(
+    details
+      .getByRole("complementary", { name: "Document panel" })
+      .getByRole("region", { name: "Search", exact: true })
+  ).toHaveCount(1);
   await seoTab(details).click();
   await details.getByLabel("Title on Google").fill(typed);
   await expect(details.getByTestId("seo-search-title")).toHaveText(typed);

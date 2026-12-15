@@ -10,6 +10,7 @@ import { Popover, PopoverTrigger } from "@nextlyhq/ui";
 import * as React from "react";
 
 import { EDITOR_WORDS } from "../../glossary/editor-words";
+import { PANEL_HELP_WORDS } from "../../glossary/panel-help-words";
 import {
   isUnused,
   SHARED_STYLE_NOT_WHOLE_REMOVAL,
@@ -20,6 +21,7 @@ import {
   type BlocksOnThisPage,
   type SharedStyleRow,
 } from "../../styles/shared-style-library";
+import { PanelInfo } from "../panel-help";
 
 import { KeepOrRemove, Refusal, useRefusableWrite } from "./panel-actions";
 import { HoldReason, removeSharedStylesThrough } from "./shared-style-details";
@@ -92,9 +94,13 @@ export function RemoveUnusedHead({
           every Design editor does. */}
       <BesidePanelAnchor row={head} />
       <div className="nx-vars__group-head" ref={head}>
-        <h3 className="nx-vars__group-name" id="nx-shared-styles-all">
-          {EDITOR_WORDS.sharedStyles}
-        </h3>
+        {/* The heading and its ⓘ, which says what a shared style is. */}
+        <div className="nx-panel-head">
+          <h3 className="nx-vars__group-name" id="nx-shared-styles-all">
+            {EDITOR_WORDS.sharedStyles}
+          </h3>
+          <PanelInfo help={PANEL_HELP_WORDS.sharedStyles} />
+        </div>
         {shown ? (
           <PopoverTrigger asChild>
             <button

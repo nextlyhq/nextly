@@ -12,9 +12,10 @@
  * changes, Discard draft (where a published version has a draft over it)
  * and "Delete page…", which asks first, naming the page. A row that can't
  * run says why under its name. Unpublish is on Publish's arrow, so it is
- * not here too. First comes "Open in the content editor", the way to the
- * document's form, which still holds what Details doesn't draw yet: the side
- * panel's sections, review assignments and plugins' panels among them.
+ * not here too. Where the view is handed no history, "Open in the content
+ * editor" comes first, as the form is then the only way to the document's
+ * saved versions; otherwise Details draws all the form does, and there is no
+ * row for it.
  *
  * Elsewhere (a component's own view, a header & footer set's screen), it
  * keeps what it had: "Open in the content editor", which opens the
@@ -29,6 +30,7 @@ import {
   PIN_TO_DASHBOARD_ACTION,
   useDocumentActions,
   useDocumentMenuActions,
+  useDocumentViewHistory,
   type DocumentAction,
   type DocumentMenuActions,
 } from "@nextlyhq/plugin-sdk/admin";
@@ -64,8 +66,8 @@ export function EditorMoreMenu({
   /**
    * Leaves for the document's form, keeping the work; absent where the
    * editor offers no way out (a component's own view, whose banner leads
-   * back to the page first). Not offered on a page, whose fields are its
-   * Details.
+   * back to the page first). On a page it is offered only where the view is
+   * handed no history (`PageMenu`).
    */
   readonly onOpenAsForm: (() => void) | undefined;
   /** The page being edited, by its title, where the document is a page. */
@@ -139,8 +141,8 @@ function ActionRow({
 }
 
 /**
- * A page's ⋯: the way to the form, then the entry form's own rows, run
- * through the document's actions.
+ * A page's ⋯: the entry form's own rows, run through the document's actions,
+ * after the way to the form where the view has no history to show.
  */
 function PageMenu({
   title,
@@ -151,9 +153,11 @@ function PageMenu({
 }): React.JSX.Element | null {
   const actions = useDocumentActions();
   const menu = useDocumentMenuActions();
-  // The form, first, while it still holds what the page's Details don't yet
-  // draw: its side panel's sections (review assignments, plugins' panels).
-  const formWay = onOpenAsForm;
+  // Details holds the form's fields and panel, so the form is offered only
+  // for the saved versions, where the view is handed no history of its own.
+  // One handed a history that is turned off keeps no row: the form has no
+  // versions to show either.
+  const formWay = useDocumentViewHistory() === null ? onOpenAsForm : undefined;
   const [asking, setAsking] = React.useState(false);
   // Outside a document editor there are no rows, and only the way to the
   // form may be left.
