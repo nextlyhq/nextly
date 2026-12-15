@@ -46,18 +46,7 @@ import { InsertPicker, useInsertPicker } from "./insert-picker";
 import { elementAnchor } from "./insert-picker-anchor";
 import type { InsertPickerTarget } from "./insert-picker-types";
 import { InsertUsageContext, readInsertCounts } from "./insert-usage";
-
-/**
- * A press outside, down to the click that ends it. A Radix popover closes on
- * that click, not on the pointerdown that starts the press, so a pointerdown
- * alone leaves it open. Run inside an async `act`: the close lands on a
- * microtask after the click.
- */
-function pressOutside(target: Element = document.body): void {
-  fireEvent.pointerDown(target, { button: 0 });
-  fireEvent.pointerUp(target, { button: 0 });
-  fireEvent.click(target, { button: 0 });
-}
+import { pressOutside } from "../../shared/press-outside.fixture";
 
 beforeAll(() => {
   globalThis.ResizeObserver ??= class {

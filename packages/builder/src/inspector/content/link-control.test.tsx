@@ -46,18 +46,7 @@ import type { EditorState } from "../../store/editor-state";
 import { InspectorPanel } from "../inspector-panel";
 import { labelNotInName } from "../../shared/label-in-name.fixture";
 import { commitLinkChanges } from "./link-control";
-
-/**
- * A press outside, down to the click that ends it. A Radix popover closes on
- * that click, not on the pointerdown that starts the press, so a pointerdown
- * alone leaves it open. Run inside an async `act`: the close lands on a
- * microtask after the click.
- */
-function pressOutside(target: Element = document.body): void {
-  fireEvent.pointerDown(target, { button: 0 });
-  fireEvent.pointerUp(target, { button: 0 });
-  fireEvent.click(target, { button: 0 });
-}
+import { pressOutside } from "../../shared/press-outside.fixture";
 
 beforeAll(() => {
   const element = window.Element.prototype as unknown as Record<
@@ -594,6 +583,7 @@ describe("the link's popup, which keeps what is typed however it closes", () => 
     const editor = mount("acme/heading", { href: "example.com" }, undefined);
     await openAndSettle();
     await act(async () => pressOutside());
+    expect(screen.queryByRole("combobox")).toBeNull();
     expect(editor.apply).not.toHaveBeenCalled();
   });
 

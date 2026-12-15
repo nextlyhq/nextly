@@ -24,18 +24,7 @@ import {
 } from "./decoration-field";
 import { InheritedValue } from "./inherited-value";
 import { SectionHeld } from "./section-held";
-
-/**
- * A press outside, down to the click that ends it. A Radix popover closes on
- * that click, not on the pointerdown that starts the press, so a pointerdown
- * alone leaves it open. Run inside an async `act`: the close lands on a
- * microtask after the click.
- */
-function pressOutside(target: Element = document.body): void {
-  fireEvent.pointerDown(target, { button: 0 });
-  fireEvent.pointerUp(target, { button: 0 });
-  fireEvent.click(target, { button: 0 });
-}
+import { pressOutside } from "../../shared/press-outside.fixture";
 
 beforeAll(() => {
   // Radix's select and popover measure and scroll, which jsdom does not do.
