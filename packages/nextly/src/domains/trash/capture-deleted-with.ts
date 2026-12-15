@@ -27,7 +27,7 @@ import { querySqlRows } from "../schema/pipeline/classifier/count-helpers";
 import type { SupportedDialect } from "../schema/services/runtime-schema-generator";
 
 import { captureEntry, type CaptureEntryInput } from "./capture-entry";
-import { storedFields } from "./capture-incoming";
+import { currentReadLock, storedFields } from "./capture-incoming";
 
 /** The most entries one delete may take with it into the trash. */
 export const MAX_MEMBERS = 500;
@@ -104,8 +104,11 @@ export async function captureDeletedWith(
         const rows = await querySqlRows<{ id: string | number }>(
           reads.getDrizzle(),
           context.dialect,
+          // A current read, locked on MySQL as the rest of the capture is: a
+          // row moved under the parent since the transaction's snapshot is
+          // still one the cascade will delete, and must be found and kept.
           sql`SELECT ${sql.identifier("id")} FROM ${sql.identifier(key.table)}
-              WHERE ${sql.identifier(key.column)} = ${parent.entryId}`
+              WHERE ${sql.identifier(key.column)} = ${parent.entryId}${currentReadLock(reads)}`
         );
         for (const row of rows) {
           const entryId = String(row.id);
