@@ -283,7 +283,12 @@ describe("a Button's Label, up to 200 characters", () => {
 
 describe("an Icon's Screen reader label, up to 200 characters", () => {
   it("counts from 160 and refuses past 200, with no button advice", () => {
-    mount(icon, { icon: "lucide:star", label: letters(159) });
+    // A named icon, the one that has a label to read out.
+    mount(icon, {
+      icon: "lucide:star",
+      label: letters(159),
+      decorative: false,
+    });
     const field = screen.getByLabelText("Screen reader label");
     expect(screen.queryByText(/characters? left/)).toBeNull();
     fireEvent.change(field, { target: { value: letters(201) } });
