@@ -46,11 +46,20 @@ export interface ColourGroupHost {
   /** The group whose name is being edited in place. */
   readonly renaming: string | null;
   readonly setRenaming: (name: string | null) => void;
-  /** The group whose ⋯ takes focus back once its rename is ended by a key. */
-  readonly refocus: string | null;
-  readonly setRefocus: (name: string | null) => void;
+  /**
+   * The group whose ⋯ takes focus back once its rename is ended by a key, or
+   * "+ New group" itself, once the group it made goes unnamed.
+   */
+  readonly refocus: string | typeof NEW_GROUP | null;
+  readonly setRefocus: (name: string | typeof NEW_GROUP | null) => void;
   /** Adds a group to name, and says the name it starts with. */
   readonly addPending: () => string;
+  /**
+   * The group "+ New group" has just made, until its name field closes: one
+   * left without a name taken goes again rather than staying as "New group".
+   */
+  readonly unnamed: string | null;
+  readonly setUnnamed: (name: string | null) => void;
   readonly renamePending: (from: string, to: string) => void;
   readonly dropPending: (name: string) => void;
   /** The colour being dragged, by identity. */
@@ -70,6 +79,9 @@ export interface ColourGroupHost {
    */
   readonly onNamed?: (from: string | undefined, to: string) => void;
 }
+
+/** Where focus goes back to once a group "+ New group" made goes unnamed. */
+const NEW_GROUP: unique symbol = Symbol("New group");
 
 export const ColourGroupHostContext: React.Context<
   ColourGroupHost | undefined
@@ -92,7 +104,10 @@ export function useColourGroupHost(
 ): ColourGroupHost {
   const [drafts, setDrafts] = React.useState<readonly string[]>([]);
   const [renaming, setRenaming] = React.useState<string | null>(null);
-  const [refocus, setRefocus] = React.useState<string | null>(null);
+  const [refocus, setRefocus] = React.useState<
+    string | typeof NEW_GROUP | null
+  >(null);
+  const [unnamed, setUnnamed] = React.useState<string | null>(null);
   const [dragging, setDragging] = React.useState<string | null>(null);
   const real = colourGroups(tokens).map(group => group.name);
   // A draft a colour has moved into is a group like any other now, so it is
@@ -113,8 +128,11 @@ export function useColourGroupHost(
       const name = newGroupName([...real, ...pending]);
       setDrafts([...pending, name]);
       setRenaming(name);
+      setUnnamed(name);
       return name;
     },
+    unnamed,
+    setUnnamed,
     renamePending: (from, to) =>
       setDrafts(pending.map(name => (name === from ? to : name))),
     dropPending: name => setDrafts(pending.filter(draft => draft !== name)),
@@ -349,7 +367,9 @@ function keepName(host: ColourGroupHost, name: string, next: string): void {
 
 /**
  * The group's name in place: Enter or leaving keeps it, Escape keeps the old
- * one. An empty name, or one another group has, keeps the old one too.
+ * one. An empty name, or one another group has, keeps the old one too. A
+ * group "+ New group" has just made has no old name to keep: Escape, or
+ * leaving the field with no name taken, removes it again, as if never made.
  */
 function GroupNameField({
   host,
@@ -366,7 +386,16 @@ function GroupNameField({
     if (done.current) return;
     done.current = true;
     host.setRenaming(null);
+    const fresh = host.unnamed === name && host.pending.includes(name);
+    if (host.unnamed !== null) host.setUnnamed(null);
     const next = keep ? acceptedName(host, name, draft) : undefined;
+    // Enter confirms the name shown, even the one a new group came with;
+    // Escape, or leaving with no name taken, leaves the list as it was.
+    if (fresh && next === undefined && !(keep && byKey)) {
+      host.dropPending(name);
+      if (byKey) host.setRefocus(NEW_GROUP);
+      return;
+    }
     if (next !== undefined) keepName(host, name, next);
     if (byKey) host.setRefocus(next ?? name);
   };
@@ -403,9 +432,19 @@ function GroupNameField({
  */
 export function NewGroupButton(): React.JSX.Element | null {
   const host = React.useContext(ColourGroupHostContext);
+  const button = React.useRef<HTMLButtonElement>(null);
+  // A new group gone unnamed by Escape hands focus back here, where it began.
+  const refocus = host?.refocus;
+  const setRefocus = host?.setRefocus;
+  React.useEffect(() => {
+    if (refocus !== NEW_GROUP || button.current === null) return;
+    button.current.focus();
+    setRefocus?.(null);
+  }, [refocus, setRefocus]);
   if (host === undefined || host.readOnly) return null;
   return (
     <button
+      ref={button}
       type="button"
       className="nx-vars__add-row nx-colour-group__new"
       onClick={() => {
