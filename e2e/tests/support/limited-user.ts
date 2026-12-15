@@ -5,7 +5,7 @@ import {
   type BrowserContext,
 } from "@playwright/test";
 
-import { createSignedInUser, uniqueTag } from "./accounts";
+import { createSignedInUser, roleIdOf, uniqueTag } from "./accounts";
 
 /**
  * A browser signed in as someone other than a super-admin.
@@ -95,11 +95,37 @@ export async function signInWithRoles(
     roleIds.push(((await role.json()) as { item: { id: string } }).item.id);
   }
 
+  return signInHolding(browser, admin, baseURL, roleIds);
+}
+
+/**
+ * {@link signInAsLimitedUser} for a user holding one of the site's own roles,
+ * such as one a plugin declares, with whatever it holds there.
+ */
+export async function signInWithSiteRole(
+  browser: Browser,
+  /** A request context signed in as the super-admin, to create the user. */
+  admin: APIRequestContext,
+  baseURL: string,
+  slug: string
+): Promise<LimitedUser> {
+  const roleId = await roleIdOf(admin, slug);
+  const user = await signInHolding(browser, admin, baseURL, [roleId]);
+  return { ...user, roleId };
+}
+
+/** A new user holding exactly `roleIds`, and a context signed in as them. */
+async function signInHolding(
+  browser: Browser,
+  admin: APIRequestContext,
+  baseURL: string,
+  roleIds: string[]
+): Promise<Omit<LimitedUser, "roleId"> & { roleIds: string[] }> {
   const { storageState, email, userId } = await createSignedInUser(
     admin,
     baseURL,
     {
-      email: `limited-${tag}@nextly.local`,
+      email: `limited-${uniqueTag()}@nextly.local`,
       name: "Limited User",
       roleIds,
     }

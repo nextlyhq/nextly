@@ -21,6 +21,7 @@ import { Button } from "@nextlyhq/ui";
 import { useId, type JSX, type ReactNode } from "react";
 
 import { useComponentFacts } from "../../component-facts-client";
+import { useMayManageSite } from "../../may-manage-site";
 import {
   siteRegionName,
   useMayOfferAnotherPart,
@@ -240,11 +241,15 @@ export function SelectedRegionCard({
   /** Edit it in place, on the page; absent where the author may not. */
   onEdit: (() => void) | undefined;
   onOpenSettings: () => void;
-  /** Opens the site's Settings, for a Single's card. */
+  /**
+   * Opens the site's Settings, for a Single's card: a link for those who may
+   * change the site's header there, and the word alone for anyone else.
+   */
   onShowSiteSettings?: (() => void) | undefined;
 }): JSX.Element {
   const read = useComponentFacts(facts.componentId);
   const mayOffer = useMayOfferAnotherPart();
+  const mayManageSite = useMayManageSite();
   const offerAnother = mayOffer && facts.single !== true;
   return (
     <RegionCard
@@ -252,7 +257,7 @@ export function SelectedRegionCard({
       pages={read?.pages}
       onEdit={onEdit}
       onOpenSettings={onOpenSettings}
-      onShowSiteSettings={onShowSiteSettings}
+      onShowSiteSettings={mayManageSite ? onShowSiteSettings : undefined}
       // A page's own choice, offered where a page is being edited: not on a
       // Single, which always shows the site's.
       {...(offerAnother
