@@ -179,6 +179,8 @@ export type {
   SiteToken,
   SiteTokenSet,
   TokenKind,
+  // The site's word styles, which `SiteTokenSet.wordStyles` holds.
+  WordStyle,
 } from "@nextlyhq/blocks-engine";
 
 /**
