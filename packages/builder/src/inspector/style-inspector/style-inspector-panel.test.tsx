@@ -63,7 +63,7 @@ async function hintOf(label: string): Promise<string> {
 
 /**
  * Open a section of the panel unless it is open already: sections fold on
- * their own, and one holding a value, or the first, starts open.
+ * their own, and only the first starts open.
  */
 function openSection(name: RegExp): void {
   const header = screen.getByRole("button", { name });
@@ -1251,14 +1251,21 @@ describe("sections", () => {
     expect(effects.getAttribute("aria-expanded")).toBe("true");
   });
 
-  it("opens a section that holds a value, whatever its place", () => {
+  it("keeps a section holding a value closed, saying how many it holds", () => {
     const styles = {
       base: { [BASE_BREAKPOINT]: { opacity: 0.5 } },
     } as NodeStyles;
     mount({ spacing: true, effects: true }, styles);
+    const effects = screen.getByRole("button", { name: /Effects/ });
+    // Holding a value is no reason to open: the heading says it instead.
+    expect(effects.getAttribute("aria-expanded")).toBe("false");
+    expect(
+      effects.querySelector(".nx-style-inspector__section-count")?.textContent
+    ).toBe("· 1 set");
+    // CONTROL: the first section still opens for being first.
     expect(
       screen
-        .getByRole("button", { name: /Effects/ })
+        .getByRole("button", { name: /Spacing/ })
         .getAttribute("aria-expanded")
     ).toBe("true");
   });
@@ -1314,6 +1321,8 @@ describe("sections", () => {
       base: { [BASE_BREAKPOINT]: { mixBlendMode: "multiply" } },
     } as NodeStyles;
     mount({ effects: true }, styles);
+    // Nothing added there: only opened.
+    openSection(/^CSS properties/);
 
     expect(
       document.querySelector('[data-property="mixBlendMode"]')
@@ -1598,6 +1607,7 @@ describe("controls", () => {
       },
     } as NodeStyles;
     const editor = mount({ position: true }, styles);
+    openSection(/^CSS properties/);
 
     // A form of one keyword is named by it: "Auto", not "Keyword".
     const forms = screen.getByRole("radiogroup", { name: "Z index" });
@@ -2021,6 +2031,7 @@ describe("controls", () => {
       base: { [BASE_BREAKPOINT]: { mixBlendMode: "multiply", filter: "none" } },
     } as NodeStyles;
     mount({ effects: true }, styles);
+    openSection(/^CSS properties/);
 
     expect(
       screen.getByRole("button", { name: /^Reset mix-blend-mode/ })
@@ -3886,7 +3897,7 @@ describe("where a control's value came from", () => {
     );
     expect(input?.getAttribute("placeholder")).toBe("#123456");
     expect(input?.value).toBe("");
-    expect(sourceIn("color")).toBe(".card");
+    expect(sourceIn("color")).toBe("from .card");
   });
 
   it("shows an inherited opacity in percent, however small its number is written", () => {
@@ -3967,7 +3978,7 @@ describe("where a control's value came from", () => {
     );
     const flex = screen.getByRole("radio", { name: "Flex, inherited" });
     expect(flex.getAttribute("aria-checked")).toBe("false");
-    expect(sourceIn("display")).toBe(".card");
+    expect(sourceIn("display")).toBe("from .card");
   });
 
   it("shows an inherited weight by its name, not Not set", () => {
@@ -3975,8 +3986,11 @@ describe("where a control's value came from", () => {
     mountCarded([fromCard({ property: "font-weight", value: "700" })], {
       typography: true,
     });
-    expect(screen.getByLabelText(/^Font weight/).textContent).toBe("Bold 700");
-    expect(sourceIn("fontWeight")).toBe(".card");
+    // The value, then where it comes from, in the list's own box.
+    expect(screen.getByLabelText(/^Font weight/).textContent).toBe(
+      "Bold 700from .card"
+    );
+    expect(sourceIn("fontWeight")).toBe("from .card");
   });
 
   it("names the enclosing block an inherited colour comes from, as Layers does", () => {
@@ -4016,7 +4030,7 @@ describe("where a control's value came from", () => {
         }
       />
     );
-    expect(sourceIn("color")).toBe("Hero");
+    expect(sourceIn("color")).toBe("from Hero");
     expect(dotIn("color")?.getAttribute("aria-label")).toBe("Comes from Hero");
     expect(
       document
@@ -4222,7 +4236,7 @@ describe("where a control's value came from", () => {
     // no second copy to announce or to drift.
     const tag = dotIn("color");
     expect(tag).not.toBeNull();
-    expect(tag?.textContent).toBe(".card");
+    expect(tag?.textContent).toBe("from .card");
     expect(tag?.getAttribute("aria-label")).toBe("Comes from .card");
     // And the whole source in text for a keyboard user, shown on focus: the
     // tag takes no focus of its own. Hidden from assistive technology, which
@@ -5783,6 +5797,7 @@ describe("an image's focal point", () => {
 
   it("is drawn over the block's own picture, and writes object-position", () => {
     const editor = mountImage("cover", "/team.png");
+    openSection(/^Size/);
     expect(
       document.querySelector(".nx-focal__picture")?.getAttribute("src")
     ).toBe("/team.png");
@@ -5795,6 +5810,7 @@ describe("an image's focal point", () => {
 
   it("does not choose a point when its label is clicked", () => {
     const editor = mountImage("cover");
+    openSection(/^Size/);
     fireEvent.click(screen.getByText("Focal point"));
     expect(editor.applyAll).not.toHaveBeenCalled();
   });
@@ -5888,8 +5904,8 @@ describe("text decoration", () => {
       { typography: true },
       { base: { [BASE_BREAKPOINT]: { textDecoration: "underline dotted" } } }
     );
-    const label = document.querySelector(
-      '[data-property="textDecoration"] label'
+    const label = propertyRow("textDecoration")?.querySelector(
+      "label"
     ) as HTMLLabelElement;
     expect(label.htmlFor).toBe("");
     fireEvent.click(label);
@@ -5905,8 +5921,8 @@ describe("text decoration", () => {
       { typography: true },
       { base: { [BASE_BREAKPOINT]: { textDecoration: "underline overline" } } }
     );
-    const label = document.querySelector(
-      '[data-property="textDecoration"] label'
+    const label = propertyRow("textDecoration")?.querySelector(
+      "label"
     ) as HTMLLabelElement;
     expect(label.htmlFor).toBe(
       fieldsOf("textDecoration").getByRole("textbox").id
@@ -5976,6 +5992,7 @@ describe("the Baseline gate on the panel", () => {
       },
     } as NodeStyles;
     mount({ layout: true }, styles);
+    openSection(/^CSS properties/);
     fireEvent.click(screen.getByRole("combobox", { name: /^grid-auto-flow/ }));
     const options = screen.getAllByRole("option", { name: "Row, fill gaps" });
     expect(options).toHaveLength(1);
@@ -6292,7 +6309,7 @@ describe("what the Style tab tells the panel's filter", () => {
     // And says a shared style is the target, which draws no block shortcuts.
     expect(report.mock.lastCall?.[0]?.shared).toBe(true);
     // And reports the style's own values at every state and device, which
-    // "Also changed on" reads, not the block's.
+    // "Also set on" reads, not the block's.
     expect(report.mock.lastCall?.[0]?.styles).toEqual({
       base: { [BASE_BREAKPOINT]: { color: "#ff0000" } },
     });

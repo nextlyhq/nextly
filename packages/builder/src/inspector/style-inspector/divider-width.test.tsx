@@ -301,8 +301,8 @@ describe("a Divider's line color", () => {
       .getAllByRole("note")
       .find(note => note.hasAttribute("data-source-tag"));
     // The variable is named once, in the field ("Border", grayed); the tag
-    // says where the value comes from, the site's part in its tooltip.
-    expect(tag?.textContent).toBe("Block defaults");
+    // says where the value comes from.
+    expect(tag?.textContent).toBe("from site");
     expect(tag?.getAttribute("aria-label")).toMatch(
       /, as the Border variable$/
     );
