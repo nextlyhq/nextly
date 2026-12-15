@@ -146,10 +146,24 @@ test("colours sit in named groups an author adds to, moves between and removes, 
       panel.getByRole("button", { name: "More actions for group Accents" })
     ).toBeFocused();
 
-    // Drag Primary onto the new group's heading.
-    await row(panel, "Primary").dragTo(
-      panel.locator('[data-colour-group="Accents"] .nx-vars__group-head')
+    // Drag Primary onto the new group's heading. The drag starts before the
+    // list scrolls to the group, as a person's does: the two don't fit the
+    // list at once.
+    await row(panel, "Primary").hover();
+    await page.mouse.down();
+    const from = await row(panel, "Primary").boundingBox();
+    if (from === null) throw new Error("Primary is not drawn");
+    await page.mouse.move(
+      from.x + from.width / 2 + 10,
+      from.y + from.height / 2 + 10,
+      { steps: 3 }
     );
+    const accents = panel.locator(
+      '[data-colour-group="Accents"] .nx-vars__group-head'
+    );
+    await accents.hover();
+    await accents.hover();
+    await page.mouse.up();
     await expect
       .poll(() => listed(panel))
       .toEqual([

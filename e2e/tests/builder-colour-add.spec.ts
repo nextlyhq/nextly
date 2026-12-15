@@ -111,8 +111,9 @@ async function addInto(
   group: string,
   name: string
 ) {
-  // Read from the page itself: the open form hides the panel from roles.
-  const rows = panel.locator(".nx-vars__row");
+  // Read from the page itself: the open form hides the panel from roles, and
+  // with it whatever is looked for inside it.
+  const rows = page.locator(".nx-vars__row");
   const before = await rows.count();
   await panel
     .getByRole("button", { name: `Add color to ${group}`, exact: true })
@@ -122,9 +123,9 @@ async function addInto(
   const field = form.getByLabel("Name", { exact: true });
   await expect(field).toBeFocused();
   await field.fill(name);
-  // Nothing added yet: as many rows as before, and no "New colour".
+  // Nothing added yet: as many rows as before, and no "New color".
   await expect(rows).toHaveCount(before);
-  await expect(panel.getByText("New colour")).toHaveCount(0);
+  await expect(rows.getByText("New color")).toHaveCount(0);
   await form.getByRole("button", { name: "Add color", exact: true }).click();
   await expect(form).toBeHidden();
 }
@@ -213,7 +214,8 @@ test("the pinned Add color files the colour in no group, shows it selected, and 
     const own = page.getByRole("dialog", { name: "Edit Pinned" });
     await expect(own).toBeVisible();
     await expect(own.getByLabel("Light", { exact: true })).toBeVisible();
-    const row = panel.locator('[data-variable-key="color.pinned"]');
+    // From the page itself: its open editor hides the panel from roles.
+    const row = page.locator('[data-variable-key="color.pinned"]');
     await expect(row).toHaveAttribute("data-open");
     await expect
       .poll(async () => {
