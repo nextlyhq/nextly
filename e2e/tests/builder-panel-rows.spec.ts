@@ -6,8 +6,8 @@
  *   an Embed, a Menu, a Heading, a Button and a Section is drawn the same
  *   way, and no row whose label sits beside its field moves that label above
  *   it.
- * - **Edges line up:** a Button's text fields end at one edge, whether or
- *   not they can be connected to data; Advanced's HTML tag, Anchor (ID) and
+ * - **Edges line up:** the Content tabs' fields, which can be connected to
+ *   data, and Advanced's, which can't, end at one edge; Advanced's HTML tag, Anchor (ID) and
  *   CSS classes end at one edge; the panel's ⋯ menu items' words start at
  *   one edge.
  *
@@ -245,27 +245,35 @@ test.describe("the block panel's rows", () => {
     // button beside them) and those that can't. Both kinds must be measured,
     // and all must end at one edge.
     const ends: { connectable: boolean; right: number }[] = [];
+    const fieldEnds = () =>
+      inspector.evaluate(root =>
+        [
+          ...root.querySelectorAll<HTMLElement>(
+            "[role=tabpanel] .nx-inspector__field > :is(input, textarea, [role=combobox])"
+          ),
+        ]
+          .filter(field => field.getClientRects().length > 0)
+          .map(field => ({
+            connectable: field.closest(".nx-binding-row") !== null,
+            right: Math.round(field.getBoundingClientRect().right),
+          }))
+      );
     for (const name of ["heading", "button", "menu"] as const) {
       await select(page, inspector, name);
       await inspector
         .getByRole("tab", { name: "Content", exact: true })
         .click();
       await openSections(inspector);
-      ends.push(
-        ...(await inspector.evaluate(root =>
-          [
-            ...root.querySelectorAll<HTMLElement>(
-              "[role=tabpanel] .nx-inspector__field > :is(input, textarea, [role=combobox])"
-            ),
-          ]
-            .filter(field => field.getClientRects().length > 0)
-            .map(field => ({
-              connectable: field.closest(".nx-binding-row") !== null,
-              right: Math.round(field.getBoundingClientRect().right),
-            }))
-        ))
-      );
+      ends.push(...(await fieldEnds()));
     }
+    // Every text field and menu of these Content tabs can now be connected
+    // to data, so the plain fields measured beside them are a Section's
+    // Advanced ones (HTML tag, Anchor (ID), CSS classes), which can't: they
+    // keep the same end slot and must end at the same edge.
+    await select(page, inspector, "section");
+    await inspector.getByRole("tab", { name: "Advanced", exact: true }).click();
+    await openSections(inspector);
+    ends.push(...(await fieldEnds()));
     expect(ends.some(end => end.connectable)).toBe(true);
     expect(ends.some(end => !end.connectable)).toBe(true);
     expect(new Set(ends.map(end => end.right)).size).toBe(1);
