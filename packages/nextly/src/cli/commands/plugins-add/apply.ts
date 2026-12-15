@@ -335,10 +335,14 @@ async function finish(
       exitCode: 0,
     };
   }
-  const restored = await snapshot.restore();
+  const first = await snapshot.restore();
   // After the restore, the lockfile says again what `node_modules` should
-  // hold; only an install that ran can have changed it.
+  // hold; only an install that ran can have changed it. The install may
+  // write files again (npm writes a lockfile where there was none), so the
+  // copy is put back once more after it.
   const reinstall = await input.reinstall();
+  const again = await snapshot.restore();
+  const restored = [...new Set([...first, ...again])].sort();
   return {
     applied: {
       status: failure.exitCode === STOPPED_EXIT ? "stopped" : "failed",

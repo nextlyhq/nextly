@@ -55,7 +55,10 @@ import * as clack from "@clack/prompts";
 import type { Command } from "commander";
 import pc from "picocolors";
 
-import { canPrompt } from "../../domains/schema/migrate/can-prompt";
+import {
+  canPrompt,
+  setNonInteractive,
+} from "../../domains/schema/migrate/can-prompt";
 import type { PluginCatalogueEntry } from "../../plugins/catalogue/catalogue";
 import { pluginLookAlike } from "../../plugins/catalogue/look-alike";
 import { resolvePluginName } from "../../plugins/catalogue/resolve";
@@ -70,8 +73,11 @@ import {
   type PluginDeclarationDifference,
 } from "../../plugins/declaration/compare";
 import type { PluginSiteFacts } from "../../plugins/declaration/fits-site";
+import type { PluginPackageDeclaration } from "../../plugins/declaration/format";
 import { readPluginPackageDeclaration } from "../../plugins/declaration/read";
 import type { PluginDefinition } from "../../plugins/plugin-context";
+import { manifestSummary } from "../../plugins/plugin-introspection";
+import { DEFAULT_TIMEOUT_SECONDS } from "../../plugins/runtime/outbound-timeout";
 import {
   generatedTypesFile,
   generatedZodDir,
@@ -873,9 +879,23 @@ interface Registered {
  * Told apart by the comparison's own wording for that direction.
  */
 function reachesLessThanDeclared(
-  difference: PluginDeclarationDifference
+  difference: PluginDeclarationDifference,
+  declaration: PluginPackageDeclaration,
+  definition: PluginDefinition
 ): boolean {
   if (difference.kind !== "access") return false;
+  // A shorter time limit on outbound requests is less reach; a longer one
+  // is more. Read as the comparison reads them, the default where none is set.
+  if (
+    difference.message.startsWith(
+      "The plugin's definition gives each outbound request "
+    )
+  ) {
+    const given =
+      manifestSummary(definition).timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS;
+    const said = declaration.access?.timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS;
+    return given <= said;
+  }
   return (
     difference.message.startsWith("The declaration lists the ") ||
     difference.message.startsWith(
@@ -923,7 +943,14 @@ async function planRegistration(
     const differences = comparePluginPackageDeclaration(
       reading.declaration,
       plugin as PluginDefinition
-    ).filter(difference => !reachesLessThanDeclared(difference));
+    ).filter(
+      difference =>
+        !reachesLessThanDeclared(
+          difference,
+          reading.declaration,
+          plugin as PluginDefinition
+        )
+    );
     if (differences.length > 0) {
       throw pluginDeclarationDisagrees(
         name,
@@ -1427,6 +1454,9 @@ export async function runAdd(
   if (options.site !== undefined) throw pluginAddOnSite(options.site);
   const planOnly = options.plan === true || options.dryRun === true;
 
+  // Under `--json` nothing is asked, by this command or by any it runs (the
+  // database step's consent to delete data is refused rather than asked).
+  if (options.json === true) setNonInteractive(true);
   context.logger.header("Add a plugin");
   const planned = await planAdd(given, cwd, options, sources);
   const print = (lines: string[]) => {

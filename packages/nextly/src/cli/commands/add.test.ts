@@ -56,6 +56,9 @@ const install = vi.hoisted(() => ({
   typesExit: false,
   // Whether type generation writes Zod schemas too.
   zod: false,
+  // Whether the run turned prompts off, and whether the database step could ask.
+  promptsOff: false,
+  databaseCouldAsk: [] as boolean[],
   // The types file the config names.
   typesFile: "./src/types/generated/nextly-types.ts",
   // The project an install writes into, as a package manager changes
@@ -118,7 +121,11 @@ vi.mock("../../domains/schema/migrate/can-prompt", async () => ({
   ...(await vi.importActual<
     typeof import("../../domains/schema/migrate/can-prompt")
   >("../../domains/schema/migrate/can-prompt")),
-  canPrompt: () => install.terminal,
+  // Someone at the terminal, unless the run turned prompts off.
+  canPrompt: () => install.terminal && !install.promptsOff,
+  setNonInteractive: (value: boolean) => {
+    install.promptsOff = value;
+  },
 }));
 
 vi.mock("@clack/prompts", async () => ({
@@ -198,6 +205,11 @@ vi.mock("./plugin-lifecycle-runner", async () => {
     isDatabaseNotMigrated: actual.isDatabaseNotMigrated,
     runPluginInstall: async (name: string) => {
       install.steps.push(`plugins install ${name}`);
+      // Whether its consent to delete data could be asked at a prompt.
+      const { canPrompt } = await import(
+        "../../domains/schema/migrate/can-prompt"
+      );
+      install.databaseCouldAsk.push(canPrompt());
       if (install.notMigrated) {
         throw NextlyError.conflict({
           reason: "state",
@@ -344,6 +356,8 @@ describe("nextly plugins add", () => {
     install.confirmed = [];
     install.typesExit = false;
     install.zod = false;
+    install.promptsOff = false;
+    install.databaseCouldAsk = [];
     install.typesFile = "./src/types/generated/nextly-types.ts";
     install.writesInto = undefined;
     projectOf = () => project;
@@ -926,6 +940,47 @@ export default defineConfig({ plugins: [made.plugin] });
       expect(output.join("\n")).toContain("(PLUGIN_DECLARATION_DISAGREES)");
       expect(output.join("\n")).toContain('"evil.example"');
       expect(await config()).toBe(CONFIG);
+    });
+  });
+
+  describe("under --json at a terminal", () => {
+    it("asks nothing, the database step's consent included", async () => {
+      install.terminal = true;
+      await installed(PLAIN);
+      const outcome = await run("@acme/p", { json: true, skipInstall: true });
+      expect(outcome.exitCode).toBe(0);
+      expect(install.databaseCouldAsk).toEqual([false]);
+      expect(install.confirmed).toEqual([]);
+    });
+  });
+
+  describe("an outbound time limit", () => {
+    /** A plugin declaring a limit of `declared` seconds, whose definition gives `defined`. */
+    async function limited(declared: number, defined: number) {
+      await installed({
+        manifest: {
+          ...PLAIN.manifest,
+          nextly: {
+            format: 1,
+            core: "*",
+            databases: ["sqlite"],
+            plugin: { export: "acmePlugin" },
+            access: { outbound: ["api.example.com"], timeoutSeconds: declared },
+          },
+        },
+        entry: `export const acmePlugin = { name: "@acme/p", version: "1.0.0", nextly: "*", capabilities: { net: { outbound: ["api.example.com"], timeoutSeconds: ${defined} } } };\n`,
+      });
+    }
+
+    it("shorter than declared is added", async () => {
+      await limited(120, 30);
+      expect(await add({ skipInstall: true })).toBeUndefined();
+    });
+
+    it("longer than declared is refused", async () => {
+      await limited(30, 120);
+      expect(await add({ skipInstall: true })).toBe(2);
+      expect(output.join("\n")).toContain("(PLUGIN_DECLARATION_DISAGREES)");
     });
   });
 

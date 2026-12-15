@@ -5,6 +5,7 @@
  * as it was before, with `node_modules` installed again once the install had
  * run, and name the step and why.
  */
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -228,6 +229,22 @@ describe("applyPlan", () => {
     );
     expect(applied.health).toEqual(items);
     expect(applied.reason).toBe("recorded-installed: not recorded");
+  });
+
+  it("puts the copy back again after the install from the restored lockfile writes a file", async () => {
+    const { applied } = await applyPlan({
+      cwd: root,
+      touches: { files: ["package.json", "package-lock.json"] },
+      steps: steps("config"),
+      // As npm does: an install writes a lockfile where there was none.
+      reinstall: async () => {
+        await writeFile(join(root, "package-lock.json"), "{}\n");
+        return "ran";
+      },
+      installedPackages: async () => [],
+    });
+    expect(existsSync(join(root, "package-lock.json"))).toBe(false);
+    expect(applied.restored).toContain("package-lock.json");
   });
 
   it("says when node_modules could not be installed again", async () => {
