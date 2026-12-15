@@ -140,6 +140,17 @@ function propHint(prop: EditableProp): string | undefined {
     : undefined;
 }
 
+/**
+ * The words under a yes-or-no prop's switch for the state it is in: the
+ * block's `hintOff` while the switch is off, when it gives one, so the line
+ * never asks for what is already done ("Turn off to name it" under a switch
+ * that is off); its `hint` otherwise.
+ */
+function switchHint(prop: EditableProp, on: boolean): string | undefined {
+  const off = prop.schema.hintOff;
+  return !on && typeof off === "string" && off !== "" ? off : propHint(prop);
+}
+
 /** A prop's value as editable text, or empty when it is not representable. */
 function storedText(value: unknown): string {
   if (value === undefined || value === null) return "";
@@ -317,8 +328,10 @@ function CheckboxControl({
 }: ContentControlProps): React.JSX.Element {
   // A block's words for what "on" means beyond the label (a Button's
   // Disabled: "Visitors can't press it."), under the row and read as the
-  // switch's description, as a typed field's hint is.
-  const hint = propHint(prop);
+  // switch's description, as a typed field's hint is. A block may give other
+  // words for while it is off (`hintOff`), which replace them then.
+  const checked = (prop.value ?? prop.defaultValue) === true;
+  const hint = switchHint(prop, checked);
   return (
     // As every other row is: the label in the label column, the switch in the
     // control column, where a switch drawn before its label broke the column.
@@ -332,8 +345,8 @@ function CheckboxControl({
       <Switch
         id={id}
         disabled={disabled}
-        checked={(prop.value ?? prop.defaultValue) === true}
-        onCheckedChange={checked => onCommit(prop.name, checked)}
+        checked={checked}
+        onCheckedChange={next => onCommit(prop.name, next)}
         {...(hint === undefined ? {} : { "aria-describedby": `${id}-hint` })}
       />
     </FieldRow>

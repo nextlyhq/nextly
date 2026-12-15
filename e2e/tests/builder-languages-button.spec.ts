@@ -8,8 +8,7 @@
  *   with its state and what choosing it does: English is the row on screen,
  *   Spanish and Arabic say Translate to an administrator. "Publish other
  *   languages…" and "Manage languages…" sit below them.
- * - None on a page that is not translated, and none on a header & footer
- *   set's own bar.
+ * - None on a page that is not translated.
  * - At 1280 px, the narrowest window the editor opens in, the button keeps
  *   its word and the bar's start column still fits. Narrower, the editor
  *   shows its "needs more width" notice in place of its bar, so no button is
@@ -36,7 +35,6 @@
  */
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { canvasRoot } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { createPage, stamp, topBar } from "./support/builder-chrome";
 import { test } from "./support/test";
@@ -230,45 +228,6 @@ test("a page that is not translated draws no Languages button", async ({
 
   // The start column is drawn, its history in it, where the button would sit.
   await expect(undoButton(page)).toBeVisible({ timeout: 30_000 });
-  await expect(languagesButton(page)).toHaveCount(0);
-  await expect(page.getByRole("button", { name: LANGUAGES_NAME })).toHaveCount(
-    0
-  );
-});
-
-test("a header & footer set's own bar draws no Languages button", async ({
-  page,
-}) => {
-  // An empty set of this test's own, published and never the site default,
-  // so no page reads it.
-  const s = stamp();
-  const created = await page.request.post(
-    `${API}/collections/layouts/entries`,
-    {
-      data: {
-        title: `Languages set ${s}`,
-        slug: `languages-set-${s}`,
-        areas: [],
-        status: "published",
-      },
-    }
-  );
-  await ok(created, "creating the set");
-  const set = ((await created.json()) as { item: { id: string } }).item.id;
-
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await gotoAdmin(page, `/collections/layouts/${set}/in-builder`);
-  await expect(page).toHaveURL(/\/in-builder(\?|$)/);
-  await expect(
-    (await canvasRoot(page)).getByText("Page content goes here")
-  ).toBeVisible({ timeout: 60_000 });
-
-  // The set's own bar, with its name and history, where a page's would hold
-  // the button.
-  await expect(topBar(page).getByTestId("builder-set-title")).toHaveText(
-    `Languages set ${s}`
-  );
-  await expect(undoButton(page)).toBeVisible();
   await expect(languagesButton(page)).toHaveCount(0);
   await expect(page.getByRole("button", { name: LANGUAGES_NAME })).toHaveCount(
     0

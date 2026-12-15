@@ -273,13 +273,14 @@ function focusHeaderFooterMenu(frames = MENU_WAIT_FRAMES): void {
 }
 
 /**
- * The menu in the open Page settings, found by its label as the author reads
- * it, "Header & footer", so it is the control that label names.
+ * The page's Header row in the open Page settings, found by its label as the
+ * author reads it, "Header", so it is the control that label names: where
+ * the page chooses its own header.
  */
 function headerFooterMenu(): HTMLElement | null {
   const label = Array.from(
     document.querySelectorAll<HTMLLabelElement>('[role="dialog"] label')
-  ).find(each => each.textContent.trim() === "Header & footer");
+  ).find(each => each.textContent.trim() === "Header");
   return label === undefined || label.htmlFor === ""
     ? null
     : document.getElementById(label.htmlFor);
