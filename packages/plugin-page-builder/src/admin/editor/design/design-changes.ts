@@ -111,12 +111,24 @@ function shownError(error: unknown, fallback: string): Error {
   return new Error(apiErrorMessage(error, fallback));
 }
 
+/** How a screen showing the waiting changes takes a discard. */
+export interface DesignChangesOptions {
+  /**
+   * Whether a screen with no editor holding the values (no history) is read
+   * afresh after a discard, as the Fonts page is, where everything shown is
+   * the discarded value. False where nothing on the screen draws them (the
+   * Settings screen), so a draft held on another of its tabs is kept.
+   */
+  readonly reloadWhereNoEditor?: boolean;
+}
+
 /**
  * The waiting design changes, and publishing and discarding them, shown
  * against `defaults`, the site's code tier as the editor reads it.
  */
 export function useDesignChanges(
-  defaults: SiteStyleData | undefined
+  defaults: SiteStyleData | undefined,
+  { reloadWhereNoEditor = true }: DesignChangesOptions = {}
 ): DesignChanges {
   const { data, refetch, readFresh } = useStoredSiteStyle();
   const held = useHeldSiteStyle();
@@ -174,11 +186,12 @@ export function useDesignChanges(
       // The studios hold their own copy of what they edit: once the read
       // holds the values put back, they remount on it, as after an undo.
       // Where no editor holds them (the Fonts page), the screen is read
-      // afresh instead; everything on it is saved.
-      if (history?.rewritten === undefined) window.location.reload();
-      else history.rewritten();
+      // afresh instead; everything on it is saved. A screen that draws none
+      // of them keeps what it shows.
+      if (history?.rewritten !== undefined) history.rewritten();
+      else if (reloadWhereNoEditor) window.location.reload();
     },
-    [refetch, history]
+    [refetch, history, reloadWhereNoEditor]
   );
   return { items, mayChange, settle, publish, discard };
 }

@@ -982,7 +982,7 @@ function breakpointIdsOf(raw: unknown): Set<string> {
 
 /** What a refused change of the screen sizes is told while styles wait. */
 const SIZES_WHILE_STYLES_WAIT =
-  "Some shared style changes aren't published yet. Publish or discard them in the builder's Design panel first, then change the screen sizes: removing one, or undoing a removal, changes those styles too.";
+  "Some shared style changes aren't published yet. Publish or discard them first, then change the screen sizes: removing one, or undoing a removal, changes those styles too.";
 
 /**
  * Refuse a caller's write that moves the site's screen sizes and rewrites the

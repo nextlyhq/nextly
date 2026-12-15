@@ -164,6 +164,31 @@ describe("a discard where no editor holds the studios", () => {
   });
 });
 
+describe("a discard on a screen that draws none of the values", () => {
+  it("reloads nothing, so a draft on another of its tabs is kept", async () => {
+    calls.data = waiting();
+    const reload = vi.fn();
+    const real = window.location;
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...real, reload },
+    });
+    try {
+      const { result } = renderHook(() =>
+        useDesignChanges(undefined, { reloadWhereNoEditor: false })
+      );
+      await act(() => result.current.discard(result.current.items));
+      expect(calls.order).toEqual(["write", "refetch"]);
+      expect(reload).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: real,
+      });
+    }
+  });
+});
+
 describe("a refused discard", () => {
   it("remounts nothing, so the refusal stays on screen", async () => {
     calls.data = waiting();
