@@ -42,6 +42,8 @@ export interface ContainedField {
   readonly name?: string;
   readonly type: string;
   readonly fields?: readonly ContainedField[];
+  /** Whether the field keeps a value per language. */
+  readonly localized?: boolean;
 }
 
 /** A component's fields by its slug, as validation resolves them. */
@@ -52,8 +54,34 @@ export type ComponentFieldsOf = (
 /** A field a write drops, where it was, and what it held. */
 export interface DroppedField<F extends ContainedField = ContainedField> {
   readonly field: F;
+  /** Where the field is told: in the written value where its row is kept. */
   readonly path: string;
+  /**
+   * Where the field was stored: the same place in the stored value, which a
+   * kept row that moved holds at another index. Its read rules are asked
+   * there.
+   */
+  readonly origin: string;
   readonly dropped: PluginDroppedValue;
+}
+
+/** A place in the walk: where it is told, and where it was stored. */
+interface Place {
+  readonly path: string;
+  readonly origin: string;
+}
+
+/** The place one level down, by a field name. */
+function under(at: Place, name: string): Place {
+  return { path: fieldPath(at.path, name), origin: fieldPath(at.origin, name) };
+}
+
+/** The place of a stored row: by its place in the written list where kept. */
+function rowPlace(at: Place, storedIndex: number, keptAt: number): Place {
+  return {
+    path: `${at.path}[${keptAt === -1 ? storedIndex : keptAt}]`,
+    origin: `${at.origin}[${storedIndex}]`,
+  };
 }
 
 /** The stored containers, by top-level name, or `unreadable` where a read was refused. */
@@ -219,7 +247,13 @@ export function droppedFields<F extends ContainedField>(
   for (const field of watched) {
     const name = field.name!;
     if (!Object.hasOwn(before, name)) continue;
-    containerDrops(field, sent[name], before[name], name, walk);
+    containerDrops(
+      field,
+      sent[name],
+      before[name],
+      { path: name, origin: name },
+      walk
+    );
   }
   return walk.out as DroppedField<F>[];
 }
@@ -254,7 +288,7 @@ function containerDrops(
   field: ContainedField,
   sentValue: unknown,
   storedValue: unknown,
-  path: string,
+  at: Place,
   walk: Walk
 ): void {
   // A container held as JSON text is read as the value it holds; a leaf
@@ -264,12 +298,12 @@ function containerDrops(
   if (field.type === "group") {
     if (!isValues(stored)) return;
     if (isValues(written)) {
-      levelDrops(field.fields ?? [], written, stored, path, walk);
-    } else everythingIn(field.fields ?? [], stored, path, walk);
+      levelDrops(field.fields ?? [], written, stored, at, walk);
+    } else everythingIn(field.fields ?? [], stored, at, walk);
     return;
   }
   if (field.type === "repeater") {
-    rowDrops(written, stored, path, walk, () => field.fields ?? []);
+    rowDrops(written, stored, at, walk, () => field.fields ?? []);
     return;
   }
   // A component: one instance, or a list of them, each judged by its own
@@ -277,22 +311,22 @@ function containerDrops(
   const fieldsOf = (instance: Values) =>
     instanceFields(field, instance, walk.components) ?? [];
   if (Array.isArray(stored)) {
-    rowDrops(written, stored, path, walk, fieldsOf);
+    rowDrops(written, stored, at, walk, fieldsOf);
     return;
   }
   if (!isValues(stored)) return;
   const sameKind =
     isValues(written) &&
     readFieldGroupType(written) === readFieldGroupType(stored);
-  if (sameKind) levelDrops(fieldsOf(stored), written, stored, path, walk);
-  else everythingIn(fieldsOf(stored), stored, path, walk);
+  if (sameKind) levelDrops(fieldsOf(stored), written, stored, at, walk);
+  else everythingIn(fieldsOf(stored), stored, at, walk);
 }
 
 /** Each stored row or instance the written list drops, or keeps with less. */
 function rowDrops(
   written: unknown,
   stored: unknown,
-  path: string,
+  at: Place,
   walk: Walk,
   fieldsOf: (row: Values) => readonly ContainedField[]
 ): void {
@@ -300,18 +334,12 @@ function rowDrops(
   const rows = Array.isArray(written) ? written : [];
   stored.forEach((row, index) => {
     if (!isValues(row)) return;
-    const at = rows.findIndex(kept =>
-      sameRow(kept, row, fieldsOf(row), walk.components)
+    const kept = rows.findIndex(each =>
+      sameRow(each, row, fieldsOf(row), walk.components)
     );
-    if (at === -1) everythingIn(fieldsOf(row), row, `${path}[${index}]`, walk);
-    else
-      levelDrops(
-        fieldsOf(row),
-        rows[at] as Values,
-        row,
-        `${path}[${at}]`,
-        walk
-      );
+    const place = rowPlace(at, index, kept);
+    if (kept === -1) everythingIn(fieldsOf(row), row, place, walk);
+    else levelDrops(fieldsOf(row), rows[kept] as Values, row, place, walk);
   });
 }
 
@@ -346,14 +374,15 @@ function levelDrops(
   fields: readonly ContainedField[],
   written: Values,
   stored: Values,
-  path: string,
+  place: Place,
   walk: Walk
 ): void {
   for (const field of atLevel(fields)) {
     const name = field.name!;
-    const at = fieldPath(path, name);
-    // Sent: a judging field is judged by its own validator as written.
-    if (Object.hasOwn(written, name)) {
+    const at = under(place, name);
+    // Sent: a judging field is judged by its own validator as written. One
+    // sent as `undefined` is stored as left out, so it is judged as dropped.
+    if (Object.hasOwn(written, name) && written[name] !== undefined) {
       if (holdsJudged(field, walk.components)) {
         containerDrops(field, written[name], stored[name], at, walk);
       }
@@ -390,7 +419,7 @@ export function droppedWith<F extends ContainedField>(
   components?: ComponentFieldsOf
 ): DroppedField<F>[] {
   const walk: Walk = { components, out: [] };
-  everythingIn(fields, stored, path, walk);
+  everythingIn(fields, stored, { path, origin: path }, walk);
   return walk.out as DroppedField<F>[];
 }
 
@@ -399,15 +428,44 @@ function fieldPath(path: string, name: string): string {
   return path === "" ? name : `${path}.${name}`;
 }
 
+/**
+ * Whether a container shared by every language (not itself kept per
+ * language) holds, at any depth, a judging field kept per language: dropping
+ * one of its rows or clearing it takes that field's value in every language,
+ * so each language's is judged.
+ */
+export function holdsTranslatedJudged(
+  field: ContainedField,
+  components?: ComponentFieldsOf,
+  seen: ReadonlySet<string> = new Set()
+): boolean {
+  if (field.localized === true) return false;
+  const inside = (fields: readonly ContainedField[], at: ReadonlySet<string>) =>
+    atLevel(fields).some(inner =>
+      judgesEmptying(inner)
+        ? inner.localized === true
+        : holdsTranslatedJudged(inner, components, at)
+    );
+  if (isContainer(field)) return inside(field.fields ?? [], seen);
+  if (!isFieldGroupFieldType(field.type) || components === undefined) {
+    return false;
+  }
+  return slugsOf(field).some(
+    slug =>
+      !seen.has(slug) &&
+      inside(components(slug) ?? [], new Set([...seen, slug]))
+  );
+}
+
 /** Every judging field in a dropped row, group or instance. */
 function everythingIn(
   fields: readonly ContainedField[],
   stored: Values,
-  path: string,
+  place: Place,
   walk: Walk
 ): void {
   for (const field of atLevel(fields)) {
-    dropsOf(field, stored[field.name!], fieldPath(path, field.name!), walk);
+    dropsOf(field, stored[field.name!], under(place, field.name!), walk);
   }
 }
 
@@ -415,19 +473,24 @@ function everythingIn(
 function dropsOf(
   field: ContainedField,
   stored: unknown,
-  path: string,
+  at: Place,
   walk: Walk
 ): void {
   if (judgesEmptying(field)) {
     // Nothing held, nothing dropped.
     if (!isEmpty(stored)) {
-      walk.out.push({ field, path, dropped: { readable: true, stored } });
+      walk.out.push({
+        field,
+        path: at.path,
+        origin: at.origin,
+        dropped: { readable: true, stored },
+      });
     }
     return;
   }
   if (!holdsJudged(field, walk.components)) return;
   // A repeater, group or component dropped whole drops everything it held.
-  containerDrops(field, undefined, stored, path, walk);
+  containerDrops(field, undefined, stored, at, walk);
 }
 
 /** Every judging field a container could hold, for one whose stored value can't be read. */
@@ -453,7 +516,12 @@ function unreadableIn(
   for (const level of levels) {
     for (const field of atLevel(level.fields)) {
       if (judgesEmptying(field)) {
-        walk.out.push({ field, path: at(field.name!), dropped: UNREADABLE });
+        walk.out.push({
+          field,
+          path: at(field.name!),
+          origin: at(field.name!),
+          dropped: UNREADABLE,
+        });
       } else if (holdsJudged(field, walk.components, level.seen)) {
         unreadableIn(field, at(field.name!), walk, level.seen);
       }

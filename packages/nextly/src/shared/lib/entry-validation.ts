@@ -39,6 +39,7 @@ import {
   isFieldGroupFieldType,
 } from "../../domains/field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../../domains/field-groups/storage/field-group-type-key";
+import { appLanguageOrder } from "../../domains/i18n/configured-locales";
 import { getFieldType } from "../../domains/schema/field-types/field-type-registry";
 import { numberFieldStoresFractions } from "../../domains/schema/services/field-column-descriptor";
 import type { ValidationPublicData } from "../../errors/public-data";
@@ -57,6 +58,7 @@ import { detachedField } from "./detached-field";
 import {
   type DroppedField,
   droppedFields,
+  holdsTranslatedJudged,
   type StoredContainers,
   storedDocument,
   watchedContainers,
@@ -1695,17 +1697,63 @@ async function droppedFieldIssues(
   const components = options.componentFields;
   const names = watchedContainers(data, fields, components);
   if (names.length === 0) return;
-  const stored =
-    entry.readStoredContainers === undefined
-      ? "unreadable"
-      : await entry.readStoredContainers(names, writtenLanguage(entry));
-  issues.push(
-    ...(await validateDroppedFields(
-      droppedFields(data, fields, stored, components),
-      options,
-      entry.payload ?? data,
-      stored === "unreadable" ? undefined : storedDocument(stored)
-    ))
+  const found: ValidationIssue[] = [];
+  for (const language of droppedLanguages(entry, fields, names, components)) {
+    const stored =
+      entry.readStoredContainers === undefined
+        ? "unreadable"
+        : await entry.readStoredContainers(names, language);
+    found.push(
+      ...(await validateDroppedFields(
+        droppedFields(data, fields, stored, components),
+        options,
+        entry.payload ?? data,
+        stored === "unreadable" ? undefined : storedDocument(stored)
+      ))
+    );
+  }
+  issues.push(...distinctIssues(found));
+}
+
+/** Each issue told once, however many languages raised it. */
+export function distinctIssues(
+  issues: readonly ValidationIssue[]
+): ValidationIssue[] {
+  return issues.filter(
+    (issue, at) =>
+      issues.findIndex(
+        other =>
+          other.path === issue.path &&
+          other.code === issue.code &&
+          other.message === issue.message
+      ) === at
+  );
+}
+
+/**
+ * The languages a write's drops are judged in, each one stored read: the
+ * write's own, or, where a container it sends is shared by every language
+ * and holds a judging field kept per language, every site language, since
+ * dropping one of its rows takes that field's value in each. Bounded by the
+ * site's languages, never by the write.
+ */
+function droppedLanguages(
+  entry: JudgedEntryWrite,
+  fields: readonly ValidatableField[],
+  names: readonly string[],
+  components: ValidateEntryOptions["componentFields"]
+): (string | undefined)[] {
+  const translated = fields.some(
+    field =>
+      names.includes(field.name ?? "") &&
+      holdsTranslatedJudged(field, components)
+  );
+  const languages = translated ? appLanguageOrder() : undefined;
+  if (languages === undefined || languages.length < 2) {
+    return [writtenLanguage(entry)];
+  }
+  return languages.map(code =>
+    code === entry.defaultLocale ? undefined : code
   );
 }
 
@@ -1728,10 +1776,11 @@ export async function validateDroppedFields(
 ): Promise<ValidationIssue[]> {
   const issues: ValidationIssue[] = [];
   const write = { data, mode: options.mode };
-  for (const { field, path, dropped: held } of dropped) {
+  for (const { field, path, origin, dropped: held } of dropped) {
     const validate = getFieldType(field.type)?.validate;
     if (validate === undefined) continue;
     const label = typeof field.label === "string" ? field.label : field.name;
+    const before = issues.length;
     await validatePluginFieldType(
       validate,
       field,
@@ -1743,6 +1792,16 @@ export async function validateDroppedFields(
       issues,
       held
     );
+    // Told at `path`, and judged by the read rules of where it was stored:
+    // a kept row that moved holds it at another index there.
+    if (origin !== path) {
+      for (const issue of issues.slice(before)) {
+        const told = issueOrigin(issue);
+        if (told.startsWith(path)) {
+          ISSUE_ORIGINS.set(issue, origin + told.slice(path.length));
+        }
+      }
+    }
   }
   if (stored !== undefined) {
     for (const issue of issues) rememberDroppedContext(issue, stored);

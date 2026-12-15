@@ -1,0 +1,136 @@
+/**
+ * How many stored reads a write's drops are judged by: exactly one for a
+ * write whose containers hold no judging field kept per language, and one
+ * per site language where a container shared by every language holds one,
+ * since dropping its row takes that field's value in each. Bounded by the
+ * site's languages, never by the rows a write sends.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  clearFieldTypes,
+  registerFieldType,
+} from "../../../domains/schema/field-types/field-type-registry";
+import type { PluginStoredValue } from "../../../plugins/contributions";
+import type { StoredContainers } from "../dropped-container-fields";
+import { validateEntryData, type JudgedEntryWrite } from "../entry-validation";
+
+const languages = vi.hoisted(() => ({ order: ["en", "de", "fr"] }));
+vi.mock("../../../domains/i18n/configured-locales", async importOriginal => ({
+  ...(await importOriginal<object>()),
+  appLanguageOrder: () => languages.order,
+}));
+
+const held = (value: unknown): PluginStoredValue => ({ kind: "value", value });
+
+/** A write whose stored containers read as `answer` gives for each language. */
+function writeReading(
+  answer: (locale: string | undefined) => StoredContainers
+) {
+  const reads: (string | undefined)[] = [];
+  const write: JudgedEntryWrite = {
+    kind: "collection",
+    slug: "stories",
+    id: "s1",
+    defaultLocale: "en",
+    inTransaction: true,
+    caller: { kind: "user", can: () => Promise.resolve(false) },
+    readStored: async () => ({ kind: "absent" }),
+    readStoredOf: async () => new Map(),
+    readStoredContainers: (_fields, locale) => {
+      reads.push(locale);
+      return Promise.resolve(answer(locale));
+    },
+  };
+  return { write, reads };
+}
+
+const sections = (body: Record<string, unknown>, localized = false) => [
+  {
+    name: "sections",
+    type: "repeater",
+    ...(localized ? { localized: true } : {}),
+    fields: [{ name: "body", type: "page", ...body }],
+  },
+];
+
+beforeEach(() => {
+  languages.order = ["en", "de", "fr"];
+  registerFieldType({
+    type: "page",
+    storage: "json",
+    component: "@acme/page/admin#Page",
+    validateEmpty: true,
+    validate: (_value, args) =>
+      args.dropped === undefined
+        ? true
+        : args.dropped.readable
+          ? `dropped ${JSON.stringify(args.dropped.stored)}`
+          : "unreadable",
+  });
+});
+
+afterEach(() => {
+  clearFieldTypes();
+});
+
+describe("the stored reads a write's drops are judged by", () => {
+  it("is exactly one for a container holding no field kept per language", async () => {
+    const { write, reads } = writeReading(
+      () => new Map([["sections", held([{ id: "r1", body: "en" }])]])
+    );
+    const issues = await validateEntryData({ sections: [] }, sections({}), {
+      mode: "update",
+      write,
+    });
+    expect(reads).toEqual([undefined]);
+    expect(issues.map(issue => issue.message)).toEqual(['dropped "en".']);
+  });
+
+  it("is one per site language where a shared container holds a field kept per language", async () => {
+    const { write, reads } = writeReading(
+      locale =>
+        new Map([
+          // The field is filled in German alone.
+          [
+            "sections",
+            held([{ id: "r1", body: locale === "de" ? "de" : null }]),
+          ],
+        ])
+    );
+    const issues = await validateEntryData(
+      { sections: [] },
+      sections({ localized: true }),
+      { mode: "update", write }
+    );
+    expect(reads).toEqual([undefined, "de", "fr"]);
+    expect(issues.map(issue => issue.message)).toEqual(['dropped "de".']);
+  });
+
+  it("is one where the container itself is kept per language, dropped in the write's language alone", async () => {
+    const { write, reads } = writeReading(
+      () => new Map([["sections", held([{ id: "r1", body: "en" }])]])
+    );
+    await validateEntryData(
+      { sections: [] },
+      sections({ localized: true }, true),
+      { mode: "update", write }
+    );
+    expect(reads).toEqual([undefined]);
+  });
+
+  it("refuses a language whose stored containers can't be read", async () => {
+    const { write, reads } = writeReading(locale =>
+      locale === "fr"
+        ? "unreadable"
+        : new Map([["sections", held([{ id: "r1", body: null }])]])
+    );
+    const issues = await validateEntryData(
+      { sections: [] },
+      sections({ localized: true }),
+      { mode: "update", write }
+    );
+    expect(reads).toHaveLength(3);
+    expect(issues.map(issue => issue.message)).toEqual(["unreadable."]);
+  });
+});

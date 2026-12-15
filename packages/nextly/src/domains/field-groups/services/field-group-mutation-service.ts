@@ -33,10 +33,12 @@ import {
   droppedFields,
   droppedWith,
   holdsJudgedField,
+  holdsTranslatedJudged,
   storedDocument,
   watchedContainers,
 } from "../../../shared/lib/dropped-container-fields";
 import {
+  distinctIssues,
   isNotAnEntryWrite,
   NOT_AN_ENTRY_WRITE,
   validateDroppedFields,
@@ -3696,11 +3698,14 @@ export class FieldGroupMutationService extends BaseService {
     host: EntryWriteContext,
     removed: readonly RemovedInstance[],
     req: Record<string, unknown>,
-    tx: TransactionContext | undefined
+    tx: TransactionContext | undefined,
+    reached: Set<string> = new Set()
   ): Promise<ValidationIssue[]> {
     const issues: ValidationIssue[] = [];
     for (const { slug, fields, row, tableName } of removed) {
       const storedId = String(row.id);
+      if (reached.has(`${tableName}:${storedId}`)) continue;
+      reached.add(`${tableName}:${storedId}`);
       issues.push(
         ...(await this.removedInstanceIssues(
           host,
@@ -3708,17 +3713,56 @@ export class FieldGroupMutationService extends BaseService {
           req
         ))
       );
-      // The field groups placed directly in it are removed with it.
-      for (const field of this.storedFieldGroupFields(fields)) {
-        const beneath = await this.instancesHeldBy(
-          field,
-          { parentId: storedId, parentTable: tableName },
-          tx
-        );
-        issues.push(...(await this.removalIssues(host, beneath, req, tx)));
-      }
+      // What is stored beneath it goes with it, found as its delete finds
+      // it (`deleteNestedInstances`): by its identity as their parent, in
+      // every field group's table, whatever the definitions place now.
+      const beneath = await this.storedBeneath({ tableName, id: storedId }, tx);
+      issues.push(
+        ...(await this.removalIssues(host, beneath, req, tx, reached))
+      );
     }
     return issues;
+  }
+
+  /**
+   * The stored instances whose parent is `parent`, in every field group's
+   * table, with each one's field group: what a delete of `parent` deletes one
+   * level down. Read on the write's connection, and kept for the write as
+   * its other reads are.
+   */
+  private async storedBeneath(
+    parent: { tableName: string; id: string },
+    tx: TransactionContext | undefined
+  ): Promise<RemovedInstance[]> {
+    const executor = tx?.getDrizzle();
+    const store: RowStore = tx ?? this.adapter;
+    const where = this.whereAnd({
+      [STORAGE_FORMAT.columns.parentTable]: parent.tableName,
+      [STORAGE_FORMAT.columns.parentId]: parent.id,
+    });
+    const found: RemovedInstance[] = [];
+    for (const group of await this.registryService.getAllDefinitionsOn(
+      executor
+    )) {
+      let rows: ComponentRow[];
+      try {
+        rows = await store.select<ComponentRow>(group.tableName, { where });
+      } catch (error) {
+        // A table this running instance has not registered holds no row
+        // any write of it stored, as its delete reads it.
+        if (isUnregisteredTable(error)) continue;
+        throw error;
+      }
+      for (const row of rememberStored(rows)) {
+        found.push({
+          slug: group.slug,
+          fields: group.fields as FieldConfig[],
+          row,
+          tableName: group.tableName,
+        });
+      }
+    }
+    return found;
   }
 
   /**
@@ -3829,26 +3873,43 @@ export class FieldGroupMutationService extends BaseService {
     }
     const names = watchedContainers(instance, fields, at.nested);
     if (names.length === 0) return [];
-    const stored =
-      (await this.storedContainerValues(at.slug, at.storedId, fields)) ?? {};
-    const held = new Map(
-      names.flatMap(name =>
-        Object.hasOwn(stored, name)
-          ? [[name, { kind: "value" as const, value: stored[name] }] as const]
-          : []
-      )
+    // Every language it is stored in where a container shared by them holds
+    // a judging field kept per language; its stored containers otherwise.
+    const translated = fields.some(
+      field =>
+        names.includes(field.name ?? "") &&
+        holdsTranslatedJudged(field, at.nested)
     );
-    return validateDroppedFields(
-      droppedFields(instance, fields, held, at.nested),
-      {
-        mode: "update",
-        req: at.req,
-        ...(at.nested === undefined ? {} : { componentFields: at.nested }),
-        ...instanceValidationWrite(host, fields),
-      },
-      instance,
-      storedDocument(held)
-    );
+    const variants = translated
+      ? await this.everyStoredLanguage(at.slug, at.storedId, fields)
+      : [
+          (await this.storedContainerValues(at.slug, at.storedId, fields)) ??
+            {},
+        ];
+    const found: ValidationIssue[] = [];
+    for (const stored of variants) {
+      const held = new Map(
+        names.flatMap(name =>
+          Object.hasOwn(stored, name)
+            ? [[name, { kind: "value" as const, value: stored[name] }] as const]
+            : []
+        )
+      );
+      found.push(
+        ...(await validateDroppedFields(
+          droppedFields(instance, fields, held, at.nested),
+          {
+            mode: "update",
+            req: at.req,
+            ...(at.nested === undefined ? {} : { componentFields: at.nested }),
+            ...instanceValidationWrite(host, fields),
+          },
+          instance,
+          storedDocument(held)
+        ))
+      );
+    }
+    return distinctIssues(found);
   }
 
   /** A write clearing a field-group field, judged as removing what it held. */
@@ -3868,9 +3929,9 @@ export class FieldGroupMutationService extends BaseService {
   }
 
   /**
-   * The instances a field-group field holds, for a write clearing the field
-   * or removing their parent: read on the write's connection, and only for a
-   * field group with a field judging its emptying, or one placed in it.
+   * The instances a field-group field holds, for a write clearing the field:
+   * read on the write's connection. Every one is read, since what is stored
+   * beneath one goes with it whatever its field group holds now.
    */
   private async instancesHeldBy(
     field: FieldGroupFieldConfig,
@@ -3884,14 +3945,6 @@ export class FieldGroupMutationService extends BaseService {
         tx?.getDrizzle()
       );
       const fields = meta.fields;
-      // Read only where something beneath could ask: a field of its own, or
-      // a field group placed in it, whose instances go with it.
-      if (
-        !holdsJudgedField(fields, await this.nestedComponentsOf(fields)) &&
-        this.storedFieldGroupFields(fields).length === 0
-      ) {
-        continue;
-      }
       const rows =
         tx === undefined
           ? await this.getExistingInstances(
