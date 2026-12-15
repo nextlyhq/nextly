@@ -61,8 +61,7 @@ import {
   publishedSections,
   readDesignChanges,
   type StoredDesignChanges,
-  touchedChanges,
-  withoutSettledChanges,
+  liveWrittenChanges,
 } from "./site-style-drafts";
 import { fluidClassesFollowRange } from "./site-style-fluid-classes";
 import {
@@ -1051,7 +1050,7 @@ function recordDesignChanges(
           ...(hook.user === undefined ? {} : { by: hook.user.id }),
           at: now().toISOString(),
         })
-      : touchedChanges(withoutSettledChanges(stored, after), {
+      : liveWrittenChanges(stored, {
           before: designSectionsOf(hook.originalData),
           after,
           ...(hook.user === undefined ? {} : { by: hook.user.id }),

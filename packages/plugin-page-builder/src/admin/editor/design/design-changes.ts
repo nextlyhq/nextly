@@ -22,6 +22,7 @@ import {
   DESIGN_CHANGES_PUBLISH_ROUTE_PATH,
   designChangeLines,
   designChangeList,
+  designChangeMark,
   designValueName,
   NO_DESIGN_CHANGES,
   type DesignChange,
@@ -102,11 +103,7 @@ export interface DesignChanges {
 
 /** The changes as a publish or a discard names them: by the marks listed. */
 function marksOf(items: readonly DesignChangeItem[]): DesignChangeMark[] {
-  return items.map(({ change }) => ({
-    key: change.key,
-    at: change.at,
-    ...(change.by === undefined ? {} : { by: change.by }),
-  }));
+  return items.map(({ change }) => designChangeMark(change));
 }
 
 /** An error carrying words fit to show an author. */

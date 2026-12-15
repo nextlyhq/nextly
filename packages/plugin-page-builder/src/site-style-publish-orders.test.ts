@@ -18,6 +18,7 @@ import {
 } from "./site-style-changes-route";
 import {
   designChangeList,
+  designChangeMark,
   draftedChanges,
   NO_DESIGN_CHANGES,
   publishedChanges,
@@ -139,11 +140,7 @@ const waiting = draftedChanges(NO_DESIGN_CHANGES, {
   by: "ana",
   at,
 });
-const list = designChangeList(edited, waiting).map(({ key, at: when, by }) => ({
-  key,
-  at: when,
-  ...(by === undefined ? {} : { by }),
-}));
+const list = designChangeList(edited, waiting).map(designChangeMark);
 
 /** Every subset of the waiting changes, by bit mask. */
 const subsets = Array.from({ length: 2 ** list.length }, (_, mask) =>

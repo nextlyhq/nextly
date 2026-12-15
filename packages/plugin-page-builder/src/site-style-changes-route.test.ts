@@ -12,6 +12,7 @@ import {
 } from "./site-style-changes-route";
 import {
   designChangeList,
+  designChangeMark,
   draftedChanges,
   NO_DESIGN_CHANGES,
   readDesignChanges,
@@ -91,13 +92,9 @@ function setupOf(
   };
 }
 
-/** A list as the editor sends it: each change's key and its two sides. */
+/** A list as the editor sends it: each change's mark. */
 const sent = (list: ReturnType<typeof designChangeList>) =>
-  list.map(({ key, at, by }) => ({
-    key,
-    at,
-    ...(by === undefined ? {} : { by }),
-  }));
+  list.map(designChangeMark);
 
 const post = (body: unknown) =>
   new Request("http://site.test/x", {

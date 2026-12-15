@@ -52,6 +52,8 @@ import {
   designChangeConflicts,
   designValueName,
   designValues,
+  designChangeList,
+  designChangeMark,
   type DesignChangeMark,
   type DesignChangesDiscardRequest,
   type DesignChangesPublishRequest,
@@ -93,31 +95,42 @@ const DESIGN_VALUE_KEY_MAX = 8192;
 
 /** One listed change, by the mark the list showed (`DesignChangeMark`). */
 const Mark = z.strictObject({
-  // A font face's key holds its whole character range, which the font
-  // pipeline accepts up to 4000 characters long.
   key: z.string().min(3).max(DESIGN_VALUE_KEY_MAX),
-  at: z.string().min(1).max(64),
-  by: z.string().min(1).max(128).optional(),
+  before: z.string().min(1).max(64),
+  after: z.string().min(1).max(64),
 });
 
-/** A publish or a discard: the changes the author's list showed. */
-const ListedBody = z.strictObject({
-  changes: z.array(Mark).min(1).max(DESIGN_CHANGES_MAX),
-});
+/**
+ * A publish or a discard: the changes the author's list showed, each key
+ * once. A publish may instead say `all`: every change waiting, as it stands
+ * when the request is judged, for a client that shows no list (a script, a
+ * test); the live design it leaves is judged the same.
+ */
+const ListedBody = z.union([
+  z.strictObject({
+    changes: z
+      .array(Mark)
+      .min(1)
+      .max(DESIGN_CHANGES_MAX)
+      .refine(
+        changes =>
+          new Set(changes.map(change => change.key)).size === changes.length,
+        { message: "Each design change is named once." }
+      ),
+  }),
+  z.strictObject({ all: z.literal(true) }),
+]);
 
-/** The changes a request names, or the refusal of one that names none. */
-async function listedOf(req: Request): Promise<DesignChangeMark[]> {
+/** The changes a request names, `"all"`, or the refusal of a malformed one. */
+async function listedOf(req: Request): Promise<DesignChangeMark[] | "all"> {
   const parsed = ListedBody.safeParse(await jsonBody(req));
   if (!parsed.success) {
     throw invalidRequest(
-      `Name between 1 and ${DESIGN_CHANGES_MAX} design changes, each by its key and when it was changed.`
+      `Name between 1 and ${DESIGN_CHANGES_MAX} design changes, each once, by its key and the digests of its two values.`
     );
   }
-  return parsed.data.changes.map(change => ({
-    key: change.key,
-    at: change.at,
-    ...(change.by === undefined ? {} : { by: change.by }),
-  }));
+  if ("all" in parsed.data) return "all";
+  return parsed.data.changes.map(change => ({ ...change }));
 }
 
 /** The Single as one read gave it: its design sections, what waits, its version. */
@@ -366,16 +379,54 @@ function refuseFollowedStylesDropped(
   });
 }
 
+/** Every change waiting in `read`, by its mark now. */
+function everyWaiting(read: DesignChangesRead): DesignChangeMark[] {
+  return designChangeList(read.sections, read.changes).map(designChangeMark);
+}
+
+/** What a request that splits a waiting fluid text range is told. */
+const FLUID_RANGE_TOGETHER =
+  "The fluid text range is waiting to be published, and it remade the text sizes that grow with it. While it waits, design changes are published or discarded together: use Publish or Discard all.";
+
+/**
+ * Refuse a request that settles a waiting fluid text range apart from the
+ * other waiting changes, or them apart from it: the range remade every size
+ * that grows with the screen, in the variables, Default text and shared
+ * styles, so the live site must take or leave them as one, or it draws sizes
+ * made for one range across another.
+ */
+function refuseSplitFluidRange(
+  changes: StoredDesignChanges,
+  listed: readonly DesignChangeMark[]
+): void {
+  if (!("tokens:fluidRange" in changes.pending)) return;
+  const named = new Set(listed.map(change => change.key));
+  if (Object.keys(changes.pending).every(key => named.has(key))) return;
+  throw NextlyError.conflict({
+    reason: "state",
+    message: FLUID_RANGE_TOGETHER,
+    logContext: { reason: "fluid-range-settled-apart" },
+  });
+}
+
 /** Publish the listed changes, judged value by value against the Single now. */
 export async function publishDesignChanges(
   req: Request,
   setup: DesignChangesSetup
 ): Promise<Response> {
-  const listed: DesignChangesPublishRequest["changes"] = await listedOf(req);
+  const asked = await listedOf(req);
   return retryOnStale(
     () => setup.store.read(),
     async read => {
-      const conflicts = designChangeConflicts(read.changes, listed);
+      const listed: DesignChangesPublishRequest["changes"] =
+        asked === "all" ? everyWaiting(read) : asked;
+      refuseSplitFluidRange(read.changes, listed);
+      const conflicts = designChangeConflicts(
+        read.sections,
+        read.changes,
+        listed,
+        "publish"
+      );
       if (conflicts.length > 0) {
         throw await changedSinceRefusal(
           conflicts,
@@ -419,14 +470,18 @@ export async function discardDesignChanges(
   req: Request,
   setup: DesignChangesSetup
 ): Promise<Response> {
-  const listed: DesignChangesDiscardRequest["changes"] = await listedOf(req);
+  const asked = await listedOf(req);
   return retryOnStale(
     () => setup.store.read(),
     async read => {
+      const listed: DesignChangesDiscardRequest["changes"] =
+        asked === "all" ? everyWaiting(read) : asked;
+      refuseSplitFluidRange(read.changes, listed);
       const conflicts = designChangeConflicts(
+        read.sections,
         read.changes,
         listed,
-        "discarded"
+        "discard"
       );
       if (conflicts.length > 0) {
         throw await changedSinceRefusal(

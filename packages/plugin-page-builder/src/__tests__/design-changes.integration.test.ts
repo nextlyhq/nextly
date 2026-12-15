@@ -25,7 +25,7 @@ import {
   publishDesignChanges,
   type DesignChangesDirectApi,
 } from "../site-style-changes-route";
-import { designChangeList } from "../site-style-drafts";
+import { designChangeList, designChangeMark } from "../site-style-drafts";
 import { loadSiteStyle } from "../site-style-load";
 import {
   readStoredSiteStyleVersioned,
@@ -104,11 +104,7 @@ describe.each(getConfiguredTestDialects())(
         nextly: t.nextly as never,
         overrideAccess: true,
       });
-      return designChangeList(stored, changes).map(({ key, at, by }) => ({
-        key,
-        at,
-        ...(by === undefined ? {} : { by }),
-      }));
+      return designChangeList(stored, changes).map(designChangeMark);
     }
 
     const setup = (t: TestNextly, who: string) => ({
