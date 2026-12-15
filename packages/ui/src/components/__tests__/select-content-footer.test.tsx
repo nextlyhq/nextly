@@ -28,6 +28,42 @@ import {
 
 afterEach(cleanup);
 
+/**
+ * A viewport taller inside than it is drawn, as a long list's is, so the
+ * list would draw its scroll-down arrow: jsdom lays nothing out, and
+ * without this no arrow is ever drawn, with a footer or without one.
+ */
+function stubOverflowingViewport(): () => void {
+  const scroll = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    "scrollHeight"
+  );
+  const client = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    "clientHeight"
+  );
+  const isViewport = (element: HTMLElement) =>
+    element.hasAttribute("data-radix-select-viewport");
+  Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+    configurable: true,
+    get(this: HTMLElement) {
+      return isViewport(this) ? 1000 : 0;
+    },
+  });
+  Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+    configurable: true,
+    get(this: HTMLElement) {
+      return isViewport(this) ? 100 : 0;
+    },
+  });
+  return () => {
+    if (scroll)
+      Object.defineProperty(HTMLElement.prototype, "scrollHeight", scroll);
+    if (client)
+      Object.defineProperty(HTMLElement.prototype, "clientHeight", client);
+  };
+}
+
 /** The drawing the picker's list observes that jsdom does not draw. */
 function stubDrawing(): void {
   Element.prototype.scrollIntoView ??= () => {};
@@ -76,10 +112,52 @@ describe("a select list's footer", () => {
     expect(viewport?.lastElementChild).toBe(footer);
     expect(footer?.className).toContain("sticky");
     expect(screen.getAllByRole("option").at(-1)).toBe(custom);
-    // No arrow drawn over the list's foot to cover it.
-    expect(
-      document.querySelector('[data-slot="select-scroll-down-button"]')
-    ).toBeNull();
+  });
+
+  it("draws no scroll arrow over a long list's foot, where one would cover it", async () => {
+    stubDrawing();
+    const restore = stubOverflowingViewport();
+    try {
+      // The control: without a footer, the long list draws its arrow.
+      const { unmount } = render(
+        <Select open>
+          <SelectTrigger aria-label="Padding" />
+          <SelectContent>
+            {STEPS.map(step => (
+              <SelectItem key={step} value={step}>
+                {step}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      );
+      await waitFor(() =>
+        expect(
+          document.querySelector('[data-slot="select-scroll-down-button"]')
+        ).not.toBeNull()
+      );
+      unmount();
+      render(<List />);
+      await screen.findByRole("option", { name: "Custom…" });
+      expect(
+        document.querySelector('[data-slot="select-scroll-down-button"]')
+      ).toBeNull();
+    } finally {
+      restore();
+    }
+  });
+
+  it("draws a list as before where the footer is empty", () => {
+    stubDrawing();
+    render(
+      <Select open>
+        <SelectTrigger aria-label="Status" />
+        <SelectContent footer={null}>
+          <SelectItem value="open">Open</SelectItem>
+        </SelectContent>
+      </Select>
+    );
+    expect(document.querySelector('[data-slot="select-footer"]')).toBeNull();
   });
 
   it("is chosen by a click", () => {

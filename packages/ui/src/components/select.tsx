@@ -213,6 +213,9 @@ function SelectContent({
   ...props
 }: SelectContentProps): JSX.Element {
   const portalContainer = usePortalContainer();
+  // A footer only where there is one to draw: `null` or `false` from a
+  // condition draws the list as it always was.
+  const hasFooter = footer !== undefined && footer !== null && footer !== false;
   const [content, setContent] = useState<HTMLDivElement | null>(null);
   // What the page had hidden when the picker opened. The picker's element
   // lands in a commit whose layout effects all run before its passive ones,
@@ -289,7 +292,7 @@ function SelectContent({
         {/* With a footer, the list shows a thin scrollbar of its own rather
             than the arrows drawn over its ends, which would cover the
             footer kept at its foot. */}
-        {footer === undefined ? <SelectScrollUpButton /> : null}
+        {hasFooter ? null : <SelectScrollUpButton />}
         <SelectPrimitive.Viewport
           // Room at each end for the scroll arrows drawn over it, so a row
           // the keyboard moves to stops clear of them, never under one; with
@@ -298,11 +301,11 @@ function SelectContent({
             "p-1 scroll-py-7",
             position === "popper" &&
               "h-(--radix-select-trigger-height) w-full min-w-(--radix-select-trigger-width) scroll-my-1",
-            footer !== undefined && "scroll-pb-14 [scrollbar-width:thin]!"
+            hasFooter && "scroll-pb-14 [scrollbar-width:thin]!"
           )}
         >
           {children}
-          {footer === undefined ? null : (
+          {hasFooter ? (
             // Inside the viewport, after every row, so the items keep their
             // order for the arrow keys, Home, End and a screen reader (the
             // list orders its items by where they sit in the viewport); held
@@ -313,9 +316,9 @@ function SelectContent({
             >
               {footer}
             </div>
-          )}
+          ) : null}
         </SelectPrimitive.Viewport>
-        {footer === undefined ? <SelectScrollDownButton /> : null}
+        {hasFooter ? null : <SelectScrollDownButton />}
       </SelectPrimitive.Content>
     </SelectPrimitive.Portal>
   );

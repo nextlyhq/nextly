@@ -804,4 +804,23 @@ describe("a row whose value in force is a site variable no step names", () => {
     expect(shown("Padding", "Sides")).toMatch(/^Button padding \(sides\) · /);
     expect(group("Padding").textContent).not.toContain("var(");
   });
+
+  it("says a keyword as written, and CSS no name reads in words", () => {
+    // A centred block's sides: "auto" is a value a person reads, kept.
+    mount(
+      pageOf(
+        nodeOf("s", "core/section", {
+          styles: at({
+            margin: { inlineStart: "auto", inlineEnd: "auto" },
+            padding: {
+              blockStart: "calc(1rem + 2px)",
+              blockEnd: "calc(1rem + 2px)",
+            },
+          }),
+        })
+      )
+    );
+    expect(shown("Margin", "Sides")).toBe("Custom · auto");
+    expect(shown("Padding", "Top & bottom")).toBe("Custom · CSS value");
+  });
 });

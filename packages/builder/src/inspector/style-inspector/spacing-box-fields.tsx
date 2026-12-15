@@ -127,8 +127,11 @@ function lengthWords(text: string): string {
   return match === null ? text.trim() : `${match[1]} ${match[2]}`;
 }
 
-/** A value a row can say as a number: "24px", "1.5rem", "10%", "0". */
-const A_LENGTH = /^-?[\d.]+(?:[a-z]+|%)?$/i;
+/**
+ * CSS a row cannot say as written: a function (`var()`, `calc()`,
+ * `clamp()`). A number ("24px") or a keyword ("auto") reads as it is.
+ */
+const A_FUNCTION = /\(/;
 
 /** What a row reads its values against: the site's variables, and its steps. */
 interface RowReading {
@@ -226,9 +229,9 @@ function nameOf(value: StyleValue | undefined, reading: RowReading): Named {
   return {
     // CSS no step or variable names (a calc, a variable the site does not
     // declare) is said in words, never shown as code.
-    name: A_LENGTH.test(text.trim())
-      ? lengthWords(text)
-      : SPACING_ROW_WORDS.cssValue,
+    name: A_FUNCTION.test(text)
+      ? SPACING_ROW_WORDS.cssValue
+      : lengthWords(text),
     key: CUSTOM,
     custom: true,
     variable: undefined,
