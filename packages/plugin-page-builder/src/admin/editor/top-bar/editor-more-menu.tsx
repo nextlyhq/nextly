@@ -30,6 +30,7 @@ import {
   useDocumentDetails,
   useDocumentMenuActions,
   type DocumentAction,
+  type DocumentMenuActions,
 } from "@nextlyhq/plugin-sdk/admin";
 import {
   Button,
@@ -154,60 +155,25 @@ function PageMenu({
   // where it doesn't is the form a place of its own to go to.
   const formWay = useDocumentDetails() === null ? onOpenAsForm : undefined;
   const [asking, setAsking] = React.useState(false);
-  if (actions === null || menu === null) return null;
-  const { document, danger } = menu;
-  if (document.length + danger.length === 0 && formWay === undefined) {
+  // Outside a document editor there are no rows, and only the way to the
+  // form may be left.
+  const rows = actions === null || menu === null ? NO_ROWS : menu;
+  if (rows.document.length + rows.danger.length === 0 && !formWay) {
     return null;
   }
   const run = (id: string) => {
-    void actions.run(id);
+    void actions?.run(id);
   };
   return (
     <>
       <DropdownMenu>
         <MoreTrigger />
         <DropdownMenuContent align="end" className="nx-pb-more-menu">
-          {formWay === undefined ? null : (
-            <>
-              <DropdownMenuItem onSelect={formWay}>
-                {OPEN_AS_FORM}
-              </DropdownMenuItem>
-              {document.length + danger.length > 0 ? (
-                <DropdownMenuSeparator />
-              ) : null}
-            </>
-          )}
-          {document.map(action => (
-            <ActionRow
-              key={action.id}
-              action={action}
-              onSelect={() => run(action.id)}
-            />
-          ))}
-          {/* A rule only between the two groups, never at an edge. */}
-          {document.length > 0 && danger.length > 0 ? (
-            <DropdownMenuSeparator />
-          ) : null}
-          {danger.map(action =>
-            action.id === DELETE_ACTION ? (
-              <ActionRow
-                key={action.id}
-                action={action}
-                label={DELETE_PAGE_ROW}
-                danger
-                // Asked first, naming the page; the delete itself is the
-                // document's, its holds and any plugin's own Delete with it.
-                onSelect={() => setAsking(true)}
-              />
-            ) : (
-              <ActionRow
-                key={action.id}
-                action={action}
-                danger
-                onSelect={() => run(action.id)}
-              />
-            )
-          )}
+          <FormWayRow
+            formWay={formWay}
+            ruled={rows.document.length + rows.danger.length > 0}
+          />
+          <PageRows rows={rows} run={run} onDelete={() => setAsking(true)} />
         </DropdownMenuContent>
       </DropdownMenu>
       <DeletePageDialog
@@ -218,6 +184,76 @@ function PageMenu({
           run(DELETE_ACTION);
         }}
       />
+    </>
+  );
+}
+
+/** A menu with no document rows. */
+const NO_ROWS: DocumentMenuActions = { document: [], danger: [] };
+
+/** The way to the form, first, with a rule under it where rows follow. */
+function FormWayRow({
+  formWay,
+  ruled,
+}: {
+  formWay: (() => void) | undefined;
+  ruled: boolean;
+}): React.JSX.Element | null {
+  if (formWay === undefined) return null;
+  return (
+    <>
+      <DropdownMenuItem onSelect={formWay}>{OPEN_AS_FORM}</DropdownMenuItem>
+      {ruled ? <DropdownMenuSeparator /> : null}
+    </>
+  );
+}
+
+/**
+ * The page's own rows: the document group, then, apart, the destructive
+ * one, with Delete asking first.
+ */
+function PageRows({
+  rows: { document, danger },
+  run,
+  onDelete,
+}: {
+  rows: DocumentMenuActions;
+  run: (id: string) => void;
+  onDelete: () => void;
+}): React.JSX.Element {
+  return (
+    <>
+      {document.map(action => (
+        <ActionRow
+          key={action.id}
+          action={action}
+          onSelect={() => run(action.id)}
+        />
+      ))}
+      {/* A rule only between the two groups, never at an edge. */}
+      {document.length > 0 && danger.length > 0 ? (
+        <DropdownMenuSeparator />
+      ) : null}
+      {danger.map(action =>
+        action.id === DELETE_ACTION ? (
+          <ActionRow
+            key={action.id}
+            action={action}
+            label={DELETE_PAGE_ROW}
+            danger
+            // Asked first, naming the page; the delete itself is the
+            // document's, its holds and any plugin's own Delete with it.
+            onSelect={onDelete}
+          />
+        ) : (
+          <ActionRow
+            key={action.id}
+            action={action}
+            danger
+            onSelect={() => run(action.id)}
+          />
+        )
+      )}
     </>
   );
 }
