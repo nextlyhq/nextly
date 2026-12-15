@@ -41,6 +41,9 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   EnvironmentBarMark: () => <p data-testid="environment" />,
   // No second view of the page here: the bar draws no Page | Details.
   useDocumentDetails: () => null,
+  // No history offered here: the bar draws no History.
+  useDocumentViewHistory: () => null,
+  DocumentHistoryPanel: () => null,
 }));
 vi.mock("@nextlyhq/builder/shell", async importOriginal => ({
   // The real shell draws the bar, back control first; only what the bar's

@@ -39,6 +39,7 @@ import {
 import { EditorMoreMenu } from "./editor-more-menu";
 import { SearchButton } from "./editor-search";
 import { HistoryButtons } from "./history-buttons";
+import { HistoryToggle } from "./history-toggle";
 import { PageTitleSwitcher } from "./page-title-switcher";
 import { PreviewButton, type VisitorPreview } from "./preview-button";
 import { ViewSwitch } from "./view-switch";
@@ -507,6 +508,8 @@ const PageBarEnd = React.memo(function PageBarEnd({
           {...drawnWith}
         />
       ) : null}
+      {/* The page's saved versions, in both views, before Save. */}
+      {editor.document.kind === "page" ? <HistoryToggle /> : null}
       {/* Last, at the bar's far end where the header kept them. Publish's
           arrow keeps the other ways to publish, which the builder's taking
           the window would otherwise leave reachable only from the
