@@ -11,8 +11,6 @@ import {
 
 import { useRestoredFieldMark } from "./DocumentRestoreContext";
 
-export { fieldWeight };
-
 export interface FieldRowProps {
   /** Fields packed onto this row by `packFieldsIntoRows()`. */
   fields: FieldConfig[];
