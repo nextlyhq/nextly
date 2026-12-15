@@ -445,6 +445,23 @@ function sharedChosenCount(
   return rows.filter(row => row.shared && chosen.has(row.name)).length;
 }
 
+/** The way to the document's restore of a field, on a page that offers one: it restores the field into that page's version. Absent where no page offers it. */
+function documentFieldRestore(
+  restoreInDocument: RestoreInDocument | null,
+  versionNo: number
+): ((field: string) => string | undefined) | undefined {
+  return restoreInDocument === null
+    ? undefined
+    : (field: string) => restoreInDocument(field, versionNo);
+}
+
+/** What the dialog says readers will see: nothing changes until it is saved, or — with a lifecycle — until it is published. */
+function visibilityLine(lifecycle: boolean): string {
+  return lifecycle
+    ? "Readers see nothing change until you publish."
+    : "Readers see nothing change until you save.";
+}
+
 export function RestoreFieldsDialog({
   open,
   onOpenChange,
@@ -462,10 +479,7 @@ export function RestoreFieldsDialog({
   const announced = useOnlyChosenAnnouncement(open, rows, only);
 
   // The way to the document's restore of a field, on a page that offers one.
-  const toDocument =
-    restoreInDocument === null
-      ? undefined
-      : (field: string) => restoreInDocument(field, versionNo);
+  const toDocument = documentFieldRestore(restoreInDocument, versionNo);
 
   const names = chosenNames(rows, chosen);
   const count = names.length;
@@ -525,9 +539,7 @@ export function RestoreFieldsDialog({
           ) : null}
           <li className="flex items-start gap-2">
             <Eye className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-            {lifecycle
-              ? "Readers see nothing change until you publish."
-              : "Readers see nothing change until you save."}
+            {visibilityLine(lifecycle)}
           </li>
           <li className="flex items-start gap-2">
             <History className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
