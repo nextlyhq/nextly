@@ -60,10 +60,15 @@ test("Escape on the canvas selects the block's Section while the last visit's ch
   const offer = page.getByRole("dialog").filter({ hasText: LAST_VISIT });
   try {
     // A change left unsaved, stored as the author's recovery point.
-    const recorded = page.waitForRequest(
-      request =>
-        request.method() === "PUT" &&
-        new URL(request.url()).pathname.endsWith("/autosave")
+    // The stored response, not the request: a navigation while the write
+    // is on its way could cancel it, and the reopened page would offer
+    // nothing.
+    const recorded = page.waitForResponse(
+      response =>
+        response.request().method() === "PUT" &&
+        new URL(response.url()).pathname.endsWith("/autosave") &&
+        response.ok(),
+      { timeout: 60_000 }
     );
     await clickBlock(page, "offer-gone");
     await page.keyboard.press("Delete");
