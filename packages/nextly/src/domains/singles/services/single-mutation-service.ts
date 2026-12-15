@@ -253,6 +253,8 @@ import {
 import {
   discardDraftProvenance,
   ownRevisionOf,
+  settleLanguagesPutLive,
+  settleTranslationsTogether,
 } from "../../i18n/provenance/record-provenance";
 import {
   assertSourcesEligible,
@@ -744,6 +746,46 @@ export class SingleMutationService extends BaseService {
    * inside the update transaction when the single opts into versioning.
    */
   private readonly versionCapture = new VersionCaptureService();
+
+  /**
+   * Settle the translation items of each language a save puts live, once it
+   * commits: a language put live may leave others made from it behind. Where
+   * each language keeps its own status, a save to every language puts live
+   * those it moves to published; where the Single keeps its values per language
+   * but publishes as one document, a save that publishes it puts every
+   * language live. A takedown, a save held as a draft, or one re-publishing
+   * what was live already puts nothing live.
+   */
+  private async settleEveryLanguagePublished(args: {
+    meta: DynamicSingleRecord;
+    held: boolean;
+    everyLanguage: boolean;
+    languageStatus: string | undefined;
+    mainStatus: unknown;
+    priorMainStatus: unknown;
+    priorStatuses: ReadonlyMap<string, string | null>;
+    slug: string;
+    documentId: string;
+    savedBy: RequestActor;
+  }): Promise<void> {
+    const perLanguage = publishesPerLanguage(args.meta);
+    await settleLanguagesPutLive({
+      document: {
+        scopeKind: "single",
+        scopeSlug: args.slug,
+        entryId: args.documentId,
+      },
+      changedBy: args.savedBy,
+      publishes:
+        !args.held &&
+        (perLanguage
+          ? args.everyLanguage && args.languageStatus === "published"
+          : storesPerLanguage(args.meta) && args.mainStatus === "published"),
+      ownsStatus: perLanguage ? "language" : "document",
+      priorMainStatus: args.priorMainStatus,
+      priorStatuses: args.priorStatuses,
+    });
+  }
 
   /** The site's languages as they are now: the source may be the language registry. */
   private get localization(): SanitizedLocalizationConfig | undefined {
@@ -2774,9 +2816,13 @@ export class SingleMutationService extends BaseService {
       slug,
       this.logger
     );
-    return withWriteParts(
-      { shared: this.movesSharedPart(meta, data, rawOptions.locale) },
-      () => this.updateInParts(slug, data, rawOptions)
+    // A save to every language settles every language it puts live in one pass for the
+    // translators once it commits, rather than one pass per language.
+    return settleTranslationsTogether(() =>
+      withWriteParts(
+        { shared: this.movesSharedPart(meta, data, rawOptions.locale) },
+        () => this.updateInParts(slug, data, rawOptions)
+      )
     );
   }
 
@@ -5828,6 +5874,21 @@ export class SingleMutationService extends BaseService {
               }
             );
           }
+          // Each language this save puts live may leave others behind, even
+          // where no text moved with it: its translators hear of it once this
+          // commits.
+          await this.settleEveryLanguagePublished({
+            meta: singleMeta,
+            held: holdEdit,
+            everyLanguage: sweepAllLocales,
+            languageStatus: companionStatus,
+            mainStatus: mainStatusWritten,
+            priorMainStatus: preRowMainStatus,
+            priorStatuses,
+            slug,
+            documentId: String(existingDoc.id),
+            savedBy,
+          });
 
           // Capture a version snapshot atomically with the write when the single
           // opts into versioning. Singles have no many-to-many fields; the

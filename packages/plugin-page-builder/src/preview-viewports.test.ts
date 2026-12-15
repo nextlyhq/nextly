@@ -8,7 +8,11 @@
  */
 import { describe, expect, it } from "vitest";
 
-import type { BreakpointSet } from "@nextlyhq/blocks-engine";
+import {
+  BUILT_IN_BREAKPOINTS,
+  type BreakpointSet,
+} from "@nextlyhq/blocks-engine";
+import { previewWidth } from "@nextlyhq/builder/shell";
 
 import {
   previewViewportsFromSiteStyle,
@@ -38,8 +42,8 @@ describe("siteStyleViewports", () => {
         ])
       )
     ).toEqual([
-      { label: "Tablet", width: 1024 },
-      { label: "Mobile", width: 640 },
+      { label: "Tablet", width: 820 },
+      { label: "Mobile", width: 390 },
     ]);
   });
 
@@ -57,7 +61,7 @@ describe("siteStyleViewports", () => {
       ])
     );
 
-    expect(offered).toEqual([{ label: "Small", width: 480 }]);
+    expect(offered).toEqual([{ label: "Small", width: 390 }]);
     expect(offered.map(v => v.label)).not.toContain("Desktop");
   });
 
@@ -75,7 +79,7 @@ describe("siteStyleViewports", () => {
           [{ id: "card", label: "Card", maxWidth: 320 }]
         )
       )
-    ).toEqual([{ label: "Tablet", width: 1024 }]);
+    ).toEqual([{ label: "Tablet", width: 820 }]);
   });
 
   it("skips a tier with no usable label rather than showing its id", () => {
@@ -88,7 +92,9 @@ describe("siteStyleViewports", () => {
           { id: "tablet", label: "Tablet", maxWidth: 1024 },
         ])
       )
-    ).toEqual([{ label: "Tablet", width: 1024 }]);
+      // The unnamed tier still switches the layout at 900, so Tablet's range
+      // starts at 901, and its typical 820 is brought up inside it.
+    ).toEqual([{ label: "Tablet", width: 901 }]);
   });
 
   it("names a duplicated id after the definition the COMPILER kept", () => {
@@ -112,12 +118,10 @@ describe("siteStyleViewports", () => {
       ])
     );
 
-    expect(offered).toEqual([{ label: "Wide tablet", width: 1024 }]);
+    expect(offered).toEqual([{ label: "Wide tablet", width: 820 }]);
     // Stated separately: a pairing test that only checked membership would pass
     // on the mismatched result, which contains both of these strings.
-    expect(offered.find(v => v.width === 1024)?.label).not.toBe(
-      "Narrow tablet"
-    );
+    expect(offered.find(v => v.width === 820)?.label).not.toBe("Narrow tablet");
   });
 
   it("keeps the FIRST label when two definitions are identical but named apart", () => {
@@ -157,12 +161,12 @@ describe("siteStyleViewports", () => {
       ])
     );
 
-    expect(offered).toContainEqual({ label: "Wide", width: 1440 });
-    expect(offered).toContainEqual({ label: "Narrow", width: 480 });
+    expect(offered).toContainEqual({ label: "Wide", width: 1280 });
+    expect(offered).toContainEqual({ label: "Narrow", width: 390 });
     // The pairing, not merely the membership: a swap would satisfy both lines
     // above and neither of these.
-    expect(offered.find(v => v.width === 1440)?.label).toBe("Wide");
-    expect(offered.find(v => v.width === 480)?.label).toBe("Narrow");
+    expect(offered.find(v => v.width === 1280)?.label).toBe("Wide");
+    expect(offered.find(v => v.width === 390)?.label).toBe("Narrow");
   });
 });
 
@@ -174,8 +178,73 @@ describe("previewViewportsFromSiteStyle", () => {
       reader: () => ({ findSingle: async () => null }),
     });
     expect(await read()).toEqual([
-      { label: "Tablet", width: 1024 },
-      { label: "Mobile", width: 640 },
+      { label: "Tablet", width: 820 },
+      { label: "Mobile", width: 390 },
     ]);
+  });
+});
+
+describe("the width each device is offered at", () => {
+  it("is a typical screen, Tablet 820 and Mobile 390, inside the site's own sizes", () => {
+    expect(
+      siteStyleViewports(
+        set([
+          { id: "tablet", label: "Tablet", maxWidth: 1024 },
+          { id: "mobile", label: "Mobile", maxWidth: 640 },
+        ])
+      )
+    ).toEqual([
+      { label: "Tablet", width: 820 },
+      { label: "Mobile", width: 390 },
+    ]);
+  });
+
+  it("brings the typical width inside sizes that don't hold it", () => {
+    // Tablet up to 768 can't hold 820, and a phone size up to 360 can't hold
+    // 390: each is offered at the nearest width it styles.
+    expect(
+      siteStyleViewports(
+        set([
+          { id: "tablet", label: "Tablet", maxWidth: 768 },
+          { id: "phone", label: "Phone", maxWidth: 360 },
+        ])
+      )
+    ).toEqual([
+      { label: "Tablet", width: 768 },
+      { label: "Phone", width: 360 },
+    ]);
+  });
+
+  it("agrees with the width the editor's canvas previews each device at", () => {
+    // Both read the engine's rule, each from its own view of the site's
+    // sizes (the compiler's contexts here, the switcher's tiers there): held
+    // to the same answers so the two never show one device at two widths.
+    const sets = [
+      BUILT_IN_BREAKPOINTS,
+      set([
+        { id: "tablet", label: "Tablet", maxWidth: 768 },
+        { id: "phone", label: "Phone", maxWidth: 360 },
+      ]),
+      set([
+        { id: "xl", label: "XL", maxWidth: 1535 },
+        { id: "lg", label: "LG", maxWidth: 1279 },
+        { id: "md", label: "MD", maxWidth: 1023 },
+        { id: "sm", label: "SM", maxWidth: 767 },
+        { id: "xs", label: "XS", maxWidth: 639 },
+      ]),
+      set([
+        { id: "tablet", label: "Tablet", maxWidth: 1024 },
+        { id: "small-tablet", label: "Small tablet", maxWidth: 900 },
+        { id: "watch", label: "Watch", maxWidth: 280 },
+      ]),
+    ];
+    for (const each of sets) {
+      const offered = siteStyleViewports(each);
+      expect(offered.length).toBeGreaterThan(0);
+      for (const def of each.viewport) {
+        const width = offered.find(v => v.label === def.label)?.width;
+        expect(width, def.label).toBe(previewWidth(each, def.id));
+      }
+    }
   });
 });

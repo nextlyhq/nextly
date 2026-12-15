@@ -1098,10 +1098,6 @@
   background: var(--nx-muted);
 }
 
-.nx-components-panel [data-empty="none"] p + p {
-  margin-top: 0.5rem;
-}
-
 /*
  * The popover beside the panel: a preview, the tile's name, its sentence, and
  * how to add it — or why it cannot be added here.

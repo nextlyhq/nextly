@@ -376,13 +376,18 @@ async function openRestore(): Promise<HTMLElement> {
   return screen.findByRole("alertdialog");
 }
 
-/** Runs the Undo the restore's toast offers. */
-function undoRestore(): void {
-  const options = toastSuccess.mock.calls.at(-1)?.[1] as {
-    action: { label: string; onClick: () => void };
-  };
-  expect(options.action.label).toBe("Undo");
-  act(() => options.action.onClick());
+/** The restore's notice, at the History panel's foot. */
+function restoreNotice(): HTMLElement {
+  const notice = document.querySelector<HTMLElement>("[data-restore-notice]");
+  if (!notice) throw new Error("the history panel has no restore notice");
+  return notice;
+}
+
+/** Runs the Undo the restore's notice offers, at the panel's foot. */
+async function undoRestore(): Promise<void> {
+  await userEvent.click(
+    within(restoreNotice()).getByRole("button", { name: "Undo" })
+  );
 }
 
 let fetchSpy: MockInstance<typeof fetch>;
@@ -661,19 +666,20 @@ describe("restoring on a translation page", () => {
     );
 
     await waitFor(() => expect(liveTitle()).toHaveValue("Antes"));
-    // The live page again, the panel closed and the shared value as it was.
+    // The live page again, the panel still open beside it on its list, and
+    // the shared value as it was.
     await waitFor(() => expect(liveHidden()).toBe(false));
-    await waitFor(() => expect(search().get("history")).toBeNull());
+    expect(search().get("history")).not.toBeNull();
     expect(page().values).toEqual({
       title: "Antes",
       summary: "Resumen",
       price: 10,
     });
     expect(screen.getByTestId("unsaved")).toHaveTextContent("Unsaved work");
-    expect(toastSuccess).toHaveBeenCalledTimes(1);
-    expect(toastSuccess).toHaveBeenCalledWith(
-      expect.stringMatching(/^1 field restored into Spanish from /),
-      expect.anything()
+    // Said at the panel's foot, not in a toast.
+    expect(toastSuccess).not.toHaveBeenCalled();
+    expect(restoreNotice()).toHaveTextContent(
+      /^1 field restored into Spanish from .+\. Not saved yet\./
     );
     // The save names where each value came from.
     expect(page().restore.restoredFromForSave(page().values)).toEqual({
@@ -683,7 +689,7 @@ describe("restoring on a translation page", () => {
     expect(markSeen.mock.calls).toEqual([[scope, 3]]);
     expectNothingWritten();
 
-    undoRestore();
+    await undoRestore();
     expect(liveTitle()).toHaveValue("Ahora");
     expect(page().values).toEqual({
       title: "Ahora",
@@ -725,7 +731,7 @@ describe("restoring on a translation page", () => {
     );
     await waitFor(() => expect(liveTitle()).toHaveValue("Antes"));
 
-    undoRestore();
+    await undoRestore();
     expect(liveTitle()).toHaveValue("Escrito ahora");
     expect(screen.getByTestId("unsaved")).toHaveTextContent("Unsaved work");
   });
