@@ -87,7 +87,11 @@ const KIND_KEYS: Record<AdminContributionKind, readonly string[]> = {
  * rows: where a contribution may be narrowed to collections, and where a rule
  * has an entry to judge.
  */
-const COLLECTION_PLACES = new Set(["collection.list", "collection.edit"]);
+const COLLECTION_PLACES = new Set([
+  "collection.list",
+  "collection.list.actions",
+  "collection.edit",
+]);
 
 /** Kinds that act on rows, whose rule judges each row. */
 const ROW_KINDS = new Set<AdminContributionKind>(["rowAction", "bulkAction"]);

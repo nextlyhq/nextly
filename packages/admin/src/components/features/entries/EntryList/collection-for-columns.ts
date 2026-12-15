@@ -65,8 +65,12 @@ export function toCollectionForColumns(
   // first few fields the list would pick by itself (no layout or hidden field).
   const dataFields = rawFields.filter(isDefaultColumnField);
 
+  const declaredColumns = collection.admin?.defaultColumns;
   const defaultColumns =
-    collection.admin?.defaultColumns || dataFields.slice(0, 4).map(f => f.name);
+    declaredColumns || dataFields.slice(0, 4).map(f => f.name);
+  // Slug is on every list unless the collection names its default columns and
+  // leaves it out; it stays on offer in Columns either way.
+  const showsSlug = !declaredColumns || declaredColumns.includes("slug");
 
   const labels = getCollectionLabels(collection, slug);
 
@@ -101,7 +105,7 @@ export function toCollectionForColumns(
         ...defaultColumns.filter(
           c => c !== "title" && c !== "slug" && c !== "updatedAt"
         ),
-        "slug",
+        ...(showsSlug ? ["slug"] : []),
         "updatedAt",
       ],
     },
