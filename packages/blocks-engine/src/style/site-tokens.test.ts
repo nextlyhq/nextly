@@ -750,6 +750,21 @@ describe("emitTokenBlocks", () => {
     expect(css).toContain(":root{--site-color-text:#111;color-scheme:light}");
   });
 
+  it("writes the same CSS whatever a spacing value says it is for", () => {
+    const card: SiteToken = {
+      name: "space.card",
+      kind: "dimension",
+      values: { light: "24px" },
+    };
+    const css = emitTokenBlocks({ tokens: [card] }, ":root").css;
+    expect(css).toBe(":root{--site-space-card:24px}");
+    for (const purpose of ["padding", "margin", "gap", "any"] as const) {
+      expect(
+        emitTokenBlocks({ tokens: [{ ...card, purpose }] }, ":root").css
+      ).toBe(css);
+    }
+  });
+
   describe("the colour scheme native controls are drawn in", () => {
     // A checkbox, a radio, a select's list and a scrollbar are drawn by the
     // browser in the colour scheme the page states, not from the site's

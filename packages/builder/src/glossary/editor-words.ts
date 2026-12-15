@@ -842,15 +842,12 @@ export const UNIT_MENU_WORDS = {
  * how many saved values fit the field ("◇ 4", the ◇ drawn by its style), and
  * is named for a screen reader by what they are ("Saved spacing: 4"), a
  * name that holds the count it shows; the list ends with the way
- * to where those values are kept ("Manage in Design › Spacing"), and puts the
- * values made for the field first, the rest of their family under "More".
+ * to where those values are kept ("Manage in Design › Spacing").
  */
 export const SAVED_VALUES_WORDS = {
   name: (kind: string, count: number): string =>
     `Saved ${kind}: ${String(count)}`,
   manage: (tab: string): string => `Manage in Design › ${tab}`,
-  suggested: "Suggested",
-  more: "More",
   kinds: {
     spacing: "spacing",
     radius: "corner sizes",
@@ -863,6 +860,19 @@ export const SAVED_VALUES_WORDS = {
     weights: "weights",
     other: "values",
   },
+} as const;
+
+/**
+ * What a saved spacing value is for: the choice in Design › Spacing, and the
+ * end of a padding, margin or gap list, which offers the values for its kind
+ * and then the way to the rest.
+ */
+export const PURPOSE_WORDS = {
+  label: "What it's for",
+  uses: { any: "Any", padding: "Padding", margin: "Margin", gap: "Gap" },
+  showAll: "Show all spacing values…",
+  /** What choosing "Show all spacing values…" does, for a screen reader. */
+  showAllHint: "Adds the other spacing values to this list.",
 } as const;
 
 /**

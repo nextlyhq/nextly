@@ -313,7 +313,7 @@ export interface StarterValuesSource {
 
 /**
  * Whether the site holds every starter value as the host gave it: the same
- * code name, name, value and group, nothing renamed, changed or removed.
+ * code name, name, value, group and use, nothing renamed, changed or removed.
  */
 function startersUnchanged(
   tokens: SiteTokenSet,
@@ -329,7 +329,8 @@ function startersUnchanged(
       tokenDisplayLabel(mine) === tokenDisplayLabel(value) &&
       mine.values.light === value.values.light &&
       mine.values.dark === value.values.dark &&
-      mine.group === value.group
+      mine.group === value.group &&
+      mine.purpose === value.purpose
     );
   });
 }
