@@ -33,6 +33,15 @@ import {
   languagesLine,
   pluginFeatures,
 } from "./installers/features";
+import {
+  firstCommitCommands,
+  makeFirstCommit,
+} from "./installers/first-commit";
+import {
+  FirstFilesError,
+  firstFilesCommands,
+  writeFirstFiles,
+} from "./installers/first-files";
 import { recordLaunchingPackageManager } from "./installers/package-manager-field";
 import { DATABASES, connectionMismatch } from "./lib/choices";
 import {
@@ -62,6 +71,7 @@ import {
   REMOVED_BLOG_TEMPLATE,
   answersOfOptions,
   databaseTypeFor,
+  insideGitRepository,
   planDatabaseOf,
   planEnvironment,
   projectTypeFor,
@@ -101,7 +111,7 @@ import {
   packageManagerSignals,
 } from "./utils/detect";
 import { emptyDirectory, isDirectoryNotEmpty } from "./utils/fs";
-import { scriptRunner } from "./utils/package-manager-commands";
+import { binaryRunner, scriptRunner } from "./utils/package-manager-commands";
 import { pluginNodeRefusal } from "./utils/plugin-node";
 import {
   NATIVE_BUILD_DEPENDENCIES,
@@ -151,6 +161,22 @@ function stopAtConfig(
     step: "create_files",
     error_code: installErrorCode(error, "config"),
   });
+}
+
+/**
+ * The message for a step after the install that failed: what failed and why,
+ * where the project is, and the commands that finish it there, in order.
+ */
+function stepFailedMessage(
+  failed: string,
+  cwd: string,
+  commands: readonly string[]
+): string {
+  return [
+    failed,
+    `The project is in ${cwd}. To finish it, run there once the cause is fixed:`,
+    ...commands.map(command => `  ${command}`),
+  ].join("\n");
 }
 
 /**
@@ -1172,6 +1198,25 @@ export async function createNextly(
     }
   }
 
+  // --- What follows the install: the features, the types, the first commit ---
+  //
+  // A new app's types and first migration are written by its own CLI after
+  // the features are added, since their plugins bring types and tables of
+  // their own, and the first commit is made after both, so it holds a
+  // project ready to deploy. A plugin's playground is not deployed, so a
+  // plugin gets only the commit. A repository is made only together with its
+  // first commit, for a new project outside one, unless --no-git said no.
+  const writesFirstFiles = isFreshProject && projectType !== "plugin";
+  const makesRepository =
+    isFreshProject && options.git !== false && !insideGitRepository(cwd);
+  // Nothing was installed here to run the project's CLI with.
+  const installed = !skipInstall && !joinsWorkspace;
+  /** The commands for the steps after the features, in order. */
+  const stepsAfterFeatures = (): string[] => [
+    ...(writesFirstFiles ? firstFilesCommands(projectInfo.packageManager) : []),
+    ...(makesRepository ? firstCommitCommands() : []),
+  ];
+
   // --- Add the features ---
 
   // Each ticked feature is added by the project's own `nextly plugins add`, so
@@ -1217,11 +1262,18 @@ export async function createNextly(
         if (!(error instanceof FeatureAddError)) throw error;
         s.stop(`Failed to add ${FEATURE_PLUGINS[error.feature].label}`);
         // The folder is kept: everything before this step is in it, and the
-        // command adds the feature again once its cause is fixed.
+        // commands finish it once the cause is fixed, this feature first.
+        const after = features
+          .slice(features.indexOf(error.feature) + 1)
+          .map(feature => featureCommand(feature, projectInfo.packageManager));
         p.cancel(
           scrubbed(
             redactConnection(
-              `${error.message}\nThe project is in ${cwd}. To add it again, run there: ${error.command}`,
+              stepFailedMessage(error.message, cwd, [
+                error.command,
+                ...after,
+                ...stepsAfterFeatures(),
+              ]),
               databaseUrl
             ),
             commandArguments
@@ -1232,6 +1284,65 @@ export async function createNextly(
           error_code: "install_failed",
         });
       }
+    }
+  }
+
+  // --- The types and the first migration ---
+
+  if (writesFirstFiles && installed) {
+    const s = p.spinner();
+    s.start("Writing the types and the first migration...");
+    activeInstall()?.reach("finish");
+    try {
+      await writeFirstFiles(cwd, projectInfo.packageManager);
+      s.stop("Wrote the types and the first migration");
+    } catch (error) {
+      if (!(error instanceof FirstFilesError)) throw error;
+      s.stop(`${error.doing} failed`);
+      // The folder is kept, with no repository: a first commit is made only
+      // of a project that has both.
+      p.cancel(
+        scrubbed(
+          redactConnection(
+            stepFailedMessage(error.message, cwd, [
+              ...error.commands,
+              ...(makesRepository ? firstCommitCommands() : []),
+            ]),
+            databaseUrl
+          ),
+          commandArguments
+        )
+      );
+      return stopInstall(1, {
+        step: "finish",
+        error_code: "config_generation_failed",
+      });
+    }
+  }
+
+  // --- The first commit ---
+
+  if (makesRepository && installed) {
+    const s = p.spinner();
+    s.start("Making the first commit...");
+    const commit = await makeFirstCommit(cwd);
+    if (commit.made) {
+      s.stop("Made a git repository with a first commit");
+    } else {
+      // Not a failure of the run: the project builds and deploys without one.
+      s.stop("No git repository was made");
+      p.log.warn(
+        scrubbed(
+          redactConnection(
+            [
+              `No git repository was made: ${commit.why}. The project is ready without one. To make it, run in ${cwd}:`,
+              ...firstCommitCommands().map(command => `  ${command}`),
+            ].join("\n"),
+            databaseUrl
+          ),
+          commandArguments
+        )
+      );
     }
   }
 
@@ -1247,6 +1358,23 @@ export async function createNextly(
 
   if (isFreshProject && projectName && !installInCwd) {
     lines.push(`  ${pc.bold("cd")} ${projectName}`);
+  }
+  // Nothing was installed, so every step that needs the packages is named,
+  // in the order it runs: the install, each feature, the types and the first
+  // migration, then the first commit.
+  if (isFreshProject && !installed) {
+    lines.push(
+      skipInstall
+        ? "  Install the dependencies, then finish the project, in order:"
+        : "  Install from the workspace root, as above, then finish the project here, in order:"
+    );
+    const finish = [
+      ...(skipInstall ? [`${pm} install`] : []),
+      ...featuresLeft,
+      ...stepsAfterFeatures(),
+    ];
+    for (const command of finish) lines.push(`  ${pc.bold(command)}`);
+    lines.push("");
   }
   if (projectType === "plugin") {
     // Plugin scaffold: a publishable library with an embedded /dev playground.
@@ -1302,10 +1430,11 @@ export async function createNextly(
     );
     lines.push("");
 
-    // The features chosen but not added above, with the command for each.
-    if (featuresLeft.length > 0) {
+    // The features chosen but not added above, with the command for each. A
+    // new project that installed nothing has them in its list above.
+    if (featuresLeft.length > 0 && (installed || !isFreshProject)) {
       lines.push(
-        skipInstall || joinsWorkspace
+        !installed
           ? "  Add the features you chose once the dependencies are installed:"
           : plugAndPlay
             ? `  Add the features you chose once Yarn installs into node_modules (${pc.bold("nodeLinker: node-modules")} in .yarnrc.yml, then ${pc.bold("yarn install")}); nextly plugins add can't read Plug'n'Play installs yet:`
@@ -1319,6 +1448,18 @@ export async function createNextly(
       lines.push(`  ${languages}`);
       lines.push("");
     }
+
+    // The loop from a change in the schema to the deploy that applies it.
+    lines.push(
+      `  While you develop, ${pc.bold(devCommand)} applies schema changes to your database at once; ${pc.bold(`${binaryRunner(pm)} nextly migrate:check`)} lists the changes not yet in a migration.`
+    );
+    lines.push(
+      `  Before you deploy, capture them with ${pc.bold(`${binaryRunner(pm)} nextly migrate:create <name>`)}, and commit the ${pc.dim("src/db/migrations")} folder with your config.`
+    );
+    lines.push(
+      `  To deploy, ${pc.bold(`${scriptRunner(pm)} build`)} runs nextly migrate against the production database first, then next build.`
+    );
+    lines.push("");
 
     // Storage note
     lines.push(
