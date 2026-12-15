@@ -215,18 +215,30 @@ function styleValue(entry: Record<string, unknown>): Record<string, unknown> {
  */
 export function designValues(sections: DesignSections): Map<string, unknown> {
   const values = new Map<string, unknown>();
-  const add = (key: string, value: unknown) => {
+  // The renderer's own precedence: a variable and a font face are merged by
+  // identity, the last entry winning; a shared style is applied by the first
+  // entry with its id.
+  const last = (key: string, value: unknown) => {
+    if (value !== undefined) values.set(key, value);
+  };
+  const first = (key: string, value: unknown) => {
     if (!values.has(key) && value !== undefined) values.set(key, value);
   };
   const tokens = sectionValue(sections.tokens);
-  if (isPlainRecord(tokens)) addTokenValues(tokens, add);
-  addListed(sectionValue(sections.fonts), "font", faceKey, entry => entry, add);
+  if (isPlainRecord(tokens)) addTokenValues(tokens, last);
+  addListed(
+    sectionValue(sections.fonts),
+    "font",
+    faceKey,
+    entry => entry,
+    last
+  );
   addListed(
     sectionValue(sections.classes),
     "style",
     styleKey,
     entry => (isPlainRecord(entry) ? styleValue(entry) : undefined),
-    add
+    first
   );
   return values;
 }
@@ -294,17 +306,37 @@ function changedDesignKeys(
   );
 }
 
-/** A list with the entry `keyOf` names `id` replaced, removed or appended. */
+/**
+ * A list with the entry `keyOf` names `id` replaced, removed or appended.
+ * Where the renderer takes the last entry of an identity (`lastWins`), every
+ * entry of it is replaced by the one value, where the last one stood, so no
+ * duplicate left beside it can draw instead.
+ */
 function listWith(
   list: unknown,
   id: string,
   keyOf: (entry: unknown) => string | undefined,
   value: ValueOrNone,
-  shape: (next: unknown, current: unknown) => unknown = next => next
+  options: {
+    readonly lastWins?: boolean;
+    readonly shape?: (next: unknown, current: unknown) => unknown;
+  } = {}
 ): unknown[] {
   const entries = Array.isArray(list) ? list : [];
-  const at = entries.findIndex(entry => keyOf(entry) === id);
+  const shape = options.shape ?? ((next: unknown) => next);
   if (value === NONE) return entries.filter(entry => keyOf(entry) !== id);
+  if (options.lastWins === true) {
+    let at = -1;
+    entries.forEach((entry, index) => {
+      if (keyOf(entry) === id) at = index;
+    });
+    if (at === -1) return [...entries, shape(value, undefined)];
+    return entries.flatMap((entry, index) => {
+      if (index === at) return [shape(value, entry)];
+      return keyOf(entry) === id ? [] : [entry];
+    });
+  }
+  const at = entries.findIndex(entry => keyOf(entry) === id);
   if (at === -1) return [...entries, shape(value, undefined)];
   return entries.map((entry, index) =>
     index === at ? shape(value, entry) : entry
@@ -344,7 +376,12 @@ function withValue(
     const held = isPlainRecord(tokens) ? tokens : {};
     let next: Record<string, unknown>;
     if (kind === "token") {
-      next = { ...held, tokens: listWith(held.tokens, id, variableKey, value) };
+      next = {
+        ...held,
+        tokens: listWith(held.tokens, id, variableKey, value, {
+          lastWins: true,
+        }),
+      };
     } else if (kind === "text") {
       const rows = recordWith(held.siteText, id, value);
       const { siteText: _rows, ...rest } = held;
@@ -359,21 +396,19 @@ function withValue(
   if (kind === "font") {
     return {
       ...sections,
-      fonts: listWith(sectionValue(sections.fonts), id, faceKey, value),
+      fonts: listWith(sectionValue(sections.fonts), id, faceKey, value, {
+        lastWins: true,
+      }),
     };
   }
   return {
     ...sections,
-    classes: listWith(
-      sectionValue(sections.classes),
-      id,
-      styleKey,
-      value,
-      (next, current) =>
+    classes: listWith(sectionValue(sections.classes), id, styleKey, value, {
+      shape: (next, current) =>
         isPlainRecord(current) && current.locked === true && isPlainRecord(next)
           ? { ...next, locked: true }
-          : next
-    ),
+          : next,
+    }),
   };
 }
 

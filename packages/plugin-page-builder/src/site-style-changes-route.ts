@@ -38,6 +38,7 @@ import { z } from "nextly/zod";
 
 import { withVersionFrom } from "./document-version";
 import { SHARED_STYLE_IN_USE_CODE } from "./library-contract";
+import { refuseStoredUses, type StillUsed } from "./shared-style-rescan";
 import {
   invalidRequest,
   jsonBody,
@@ -75,6 +76,7 @@ import {
   DESIGN_CHANGES_WRITE_CONTEXT,
   droppedSharedStyles,
   type NamedVariable,
+  type VariablesInUseCheck,
   readStoredSiteStyleVersioned,
   sharedStylesOverCode,
   storedVariables,
@@ -160,6 +162,16 @@ export interface DesignChangesSetup {
   readonly names: AccountNames;
   /** The site's code tier, which a published design must still resolve over. */
   readonly defaults: SiteStyleData | undefined;
+  /**
+   * What still uses a variable or a shared style in the stored documents
+   * (pages, components, Singles), as the remove routes ask it: a publish
+   * taking one away from the live site is refused while one is used.
+   * Absent, nothing stored is asked about.
+   */
+  readonly inUse?: {
+    readonly variables: () => VariablesInUseCheck | undefined;
+    readonly styles: () => StillUsed;
+  };
   readonly now?: () => Date;
 }
 
@@ -379,6 +391,43 @@ function refuseFollowedStylesDropped(
   });
 }
 
+/**
+ * Refuse a publish that takes away from the live site a variable or a shared
+ * style a stored document still uses, with the remove routes' own checks and
+ * words: a page saved while the removal waited, or one using it all along,
+ * would otherwise draw a reference the live design no longer defines.
+ */
+async function refuseStoredUsesTakenAway(
+  setup: DesignChangesSetup,
+  liveNow: DesignSections,
+  liveNext: DesignSections
+): Promise<void> {
+  if (setup.inUse === undefined) return;
+  const variables = siteTokensOverCode(setup.defaults, liveNext.tokens);
+  const takenVariables = missingVariables(variables, [liveNow]);
+  const check = setup.inUse.variables();
+  if (takenVariables.length > 0 && check !== undefined) {
+    await check(
+      takenVariables,
+      sharedStylesOverCode(setup.defaults, liveNext.classes),
+      variables
+    );
+  }
+  const supplied = new Set(
+    configuredClassesOver(setup.defaults, liveNext.tokens).map(
+      entry => entry.id
+    )
+  );
+  const takenStyles = droppedSharedStyles(
+    liveNow.classes,
+    liveNext.classes,
+    supplied
+  );
+  if (takenStyles.length > 0) {
+    await refuseStoredUses(takenStyles, setup.inUse.styles(), "classIds");
+  }
+}
+
 /** Every change waiting in `read`, by its mark now. */
 function everyWaiting(read: DesignChangesRead): DesignChangeMark[] {
   return designChangeList(read.sections, read.changes).map(designChangeMark);
@@ -448,12 +497,16 @@ export async function publishDesignChanges(
         ...(setup.by === undefined ? {} : { by: setup.by }),
         at: (setup.now ?? (() => new Date()))().toISOString(),
       });
-      // The design as it would go live must still resolve.
+      // The design as it would go live must still resolve, and nothing a
+      // stored document uses may be taken away from it.
+      const liveNow = publishedSections(read.sections, read.changes);
+      const liveNext = publishedSections(read.sections, next);
       refuseNewlyUnresolved(setup.defaults, {
-        now: publishedSections(read.sections, read.changes),
-        next: publishedSections(read.sections, next),
+        now: liveNow,
+        next: liveNext,
         edited: read.sections,
       });
+      await refuseStoredUsesTakenAway(setup, liveNow, liveNext);
       await setup.store.write({ [DESIGN_CHANGES_FIELD]: next }, read);
       return respondMutation(
         keys.length === 1
@@ -598,29 +651,33 @@ function accountNames(ctx: ChangesRouteContext): AccountNames {
 }
 
 /** The two routes, each needing Design's update. */
-export function designChangesRoutes(setup: {
+export function designChangesRoutes<Ctx extends ChangesRouteContext>(setup: {
   readonly defaults: SiteStyleData | undefined;
   readonly nextly: () => Promise<DesignChangesDirectApi>;
+  /** What still uses a variable or shared style, for the caller's request. */
+  readonly inUse?: (ctx: Ctx) => DesignChangesSetup["inUse"];
 }): {
   method: "POST";
   path: string;
   requiredPermission: (scope: PluginRoutePermissionScope) => string;
-  handler: (req: Request, ctx: ChangesRouteContext) => Promise<Response>;
+  handler: (req: Request, ctx: Ctx) => Promise<Response>;
 }[] {
   const permission = ({ single }: PluginRoutePermissionScope) =>
     single(SITE_STYLE_SLUG, "update");
-  const setupFor = async (
-    ctx: ChangesRouteContext
-  ): Promise<DesignChangesSetup> => ({
-    store: designChangesStore(
-      ctx.self.singles[SITE_STYLE_SLUG] ?? SITE_STYLE_SLUG,
-      ctx.user,
-      await setup.nextly()
-    ),
-    by: ctx.user?.id,
-    names: accountNames(ctx),
-    defaults: setup.defaults,
-  });
+  const setupFor = async (ctx: Ctx): Promise<DesignChangesSetup> => {
+    const inUse = setup.inUse?.(ctx);
+    return {
+      store: designChangesStore(
+        ctx.self.singles[SITE_STYLE_SLUG] ?? SITE_STYLE_SLUG,
+        ctx.user,
+        await setup.nextly()
+      ),
+      by: ctx.user?.id,
+      names: accountNames(ctx),
+      defaults: setup.defaults,
+      ...(inUse === undefined ? {} : { inUse }),
+    };
+  };
   return [
     {
       method: "POST",

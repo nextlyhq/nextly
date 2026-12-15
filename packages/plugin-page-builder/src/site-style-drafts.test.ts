@@ -546,3 +546,24 @@ describe("the fluid text range, changed in Design", () => {
     expect(designValueName("tokens:fluidRange", [])).toBe("Fluid text range");
   });
 });
+
+describe("duplicate entries, read as the renderer reads them", () => {
+  const face = (url: string) => ({
+    family: "Inter",
+    weight: "400",
+    src: [{ url, format: "woff2" }],
+  });
+
+  it("drafts a change of the face the renderer uses (the last of a family's duplicates) and puts it back live", () => {
+    const before = sections({ fonts: [face("/a.woff2"), face("/b.woff2")] });
+    const after = sections({ fonts: [face("/a.woff2"), face("/c.woff2")] });
+    const changes = draftedChanges(NO_DESIGN_CHANGES, { before, after, at });
+    expect(Object.keys(changes.pending)).toEqual(["font:Inter 400 normal "]);
+    // Visitors keep B: the face the renderer used before the change.
+    const live = publishedSections(after, changes).fonts as {
+      src: { url: string }[];
+    }[];
+    expect(live.at(-1)?.src[0]?.url).toBe("/b.woff2");
+    expect(live.filter(entry => entry.src[0]?.url === "/c.woff2")).toEqual([]);
+  });
+});
