@@ -30,8 +30,10 @@ import {
   type UnreadValues,
 } from "../../../shared/lib/denied-change";
 import {
+  droppedFields,
   droppedWith,
   holdsJudgedField,
+  watchedContainers,
 } from "../../../shared/lib/dropped-container-fields";
 import {
   isNotAnEntryWrite,
@@ -3197,6 +3199,16 @@ export class FieldGroupMutationService extends BaseService {
         ...instanceValidationWrite(write, componentFields),
       }
     );
+    issues.push(
+      ...(await this.instanceDropIssues(instance, componentFields, {
+        mode: judgedMode,
+        slug,
+        storedId: judgedStoredId,
+        nested,
+        req,
+        write,
+      }))
+    );
     if (issues.length > 0) {
       throw NextlyError.validation({
         errors: await this.instanceIssuesTheWriterMaySee(issues, {
@@ -3663,6 +3675,57 @@ export class FieldGroupMutationService extends BaseService {
       );
     }
     if (issues.length > 0) throw NextlyError.validation({ errors: issues });
+  }
+
+  /**
+   * What an update of an instance drops with its own repeaters and groups,
+   * judged as an entry's write judges its containers
+   * (`dropped-container-fields`): against the stored containers this write
+   * reads for the instance, by the host write's caller.
+   */
+  private async instanceDropIssues(
+    instance: ComponentInstanceData,
+    fields: FieldConfig[],
+    at: {
+      mode: "create" | "update";
+      slug: string | undefined;
+      storedId: string | undefined;
+      nested: ComponentFieldResolver | undefined;
+      req: Record<string, unknown>;
+      write: EntryWriteContext | NotAnEntryWrite;
+    }
+  ): Promise<ValidationIssue[]> {
+    const host = at.write as typeof at.write | undefined;
+    if (
+      at.mode !== "update" ||
+      at.slug === undefined ||
+      at.storedId === undefined ||
+      host === undefined ||
+      isNotAnEntryWrite(host)
+    ) {
+      return [];
+    }
+    const names = watchedContainers(instance, fields, at.nested);
+    if (names.length === 0) return [];
+    const stored =
+      (await this.storedContainerValues(at.slug, at.storedId, fields)) ?? {};
+    const held = new Map(
+      names.flatMap(name =>
+        Object.hasOwn(stored, name)
+          ? [[name, { kind: "value" as const, value: stored[name] }] as const]
+          : []
+      )
+    );
+    return validateDroppedFields(
+      droppedFields(instance, fields, held, at.nested),
+      {
+        mode: "update",
+        req: at.req,
+        ...(at.nested === undefined ? {} : { componentFields: at.nested }),
+        ...instanceValidationWrite(host, fields),
+      },
+      instance
+    );
   }
 
   /** A write clearing a field-group field, judged as removing what it held. */

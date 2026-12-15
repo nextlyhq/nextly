@@ -58,6 +58,16 @@ describe.each(getConfiguredTestDialects())(
         seedPublic: true,
         fieldGroups: [
           defineFieldGroup({
+            slug: "deck",
+            fields: [
+              {
+                name: "slides",
+                type: "repeater",
+                fields: [{ name: "body", type: BLOCKS_TYPE }],
+              } as never,
+            ],
+          }),
+          defineFieldGroup({
             slug: "card",
             fields: [
               text({ name: "caption" }),
@@ -81,6 +91,7 @@ describe.each(getConfiguredTestDialects())(
                 component: "card",
                 repeatable: true,
               }),
+              fieldGroup({ name: "deck", component: "deck" }),
             ],
           } as never,
         ],
@@ -119,6 +130,7 @@ describe.each(getConfiguredTestDialects())(
             { caption: "first", body: page("c1") },
             { caption: "second", body: page("c2") },
           ],
+          deck: { slides: [{ body: page("d1") }, { body: page("d2") }] },
         },
         overrideAccess: true,
       })) as unknown as { item: { id: string } };
@@ -137,6 +149,7 @@ describe.each(getConfiguredTestDialects())(
           sections: row.sections,
           hero: row.hero,
           cards: row.cards,
+          deck: row.deck,
         })
       ) as Values;
     }
@@ -209,6 +222,15 @@ describe.each(getConfiguredTestDialects())(
     it("refuses leaving an instance out of a component list", async () => {
       await refusedForWords(story => ({
         cards: [keptWithoutBlocks((story.cards as Values[])[1])],
+      }));
+    });
+
+    it("refuses dropping a row of a repeater inside a component placed on the entry", async () => {
+      // Every slide dropped, so no kept slide's blocks are sent again: an
+      // instance's field is not compared with what it stored, and would ask
+      // on its own.
+      await refusedForWords(story => ({
+        deck: { ...(story.deck as Values), slides: [] },
       }));
     });
 

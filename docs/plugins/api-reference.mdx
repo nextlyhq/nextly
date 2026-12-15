@@ -487,13 +487,13 @@ empties (`null` or `""`), for content a write must not drop unasked, such as the
 blocks an author locked. Its `required` issue is still reported as before.
 
 The same goes for a field dropped with what holds it: a repeater row an update leaves
-out, a group it clears, a row or group it writes without the field, or a row of a
-repeater inside a row it keeps. Rows are matched by their `id`, so a row that moves is
-kept. Your `validate` is handed the empty value with `args.dropped`: `{ readable: true,
+out, a group it clears, a row or group it writes without the field, a row of a repeater
+inside a row it keeps, a component held in any of those, or a component instance the
+write removes from the entry (its field cleared, or the instance left out of its list).
+Rows and instances are paired as the write stores them, so one that moves is kept. Your `validate` is handed the empty value with `args.dropped`: `{ readable: true,
 stored }`, what the newest stored form held there, or `{ readable: false }` where it
 could not be read, which you should refuse rather than pass. Core reads the containers
-once for the whole write, on its own connection. A field inside a field-group instance
-is told only of its own field being emptied.
+once for the whole write, on its own connection.
 
 #### Judging a value against stored rows: `write.readStored`
 
