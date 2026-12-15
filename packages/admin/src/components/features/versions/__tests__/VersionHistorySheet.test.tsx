@@ -1265,7 +1265,7 @@ describe("VersionHistorySheet", () => {
       for (const listener of listeners) listener();
     });
 
-    expect(foot).toHaveTextContent("");
+    expect(foot).toBeEmptyDOMElement();
     expect(foot).toHaveAttribute("role", "status");
   });
 
