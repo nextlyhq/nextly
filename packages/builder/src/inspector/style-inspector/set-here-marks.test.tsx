@@ -326,7 +326,9 @@ describe("pointing at where a value comes from", () => {
       const { field, full } = parts();
       const shown = await shownAfterPointingAt(field);
       expect(shown).toHaveLength(1);
-      expect(shown[0]).toContain(`${writes}:`);
+      // What the setting does, then the property it writes: no value after it,
+      // since the block holds none of its own.
+      expect(shown[0]).toMatch(new RegExp(`^.+\\.${writes}$`));
       expect(shown[0]).not.toContain(full);
     });
 
