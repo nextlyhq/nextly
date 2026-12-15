@@ -79,6 +79,27 @@ command, import, copy, restore or setting writes it.
 An existing site is stamped by its first start on this release, the same way, and is not held for
 want of a stamp.
 
+### Commands on a production database that looks local
+
+A `nextly` command run on your own machine treats a database as local by its address, and runs
+everything without asking there. An address can look local and still reach production: an SSH
+tunnel, a cloud SQL proxy or a forwarded port all answer at `127.0.0.1`. So a command also reads
+the stamp the database itself carries. On a database stamped `production`:
+
+- a critical run, or one that removes data for good, is refused, naming the stamp, with exit
+  code 2 and nothing changed;
+- reads and ordinary writes still run;
+- `--production-database` on that one command lets it run. It is never read from a file or a
+  setting, so it can't be given for every run. It acts only on a database reached on this
+  machine: with `--site` it is refused, since a site's own rules decide there.
+
+A stamp that couldn't be read (the read failed, or the stamp is in a form this release can't read)
+is treated the same way, since it may be production's. A database with no table for the stamp, no
+stamp, or one stamped `local` or `staging`, runs everything as before. A production site's
+database is stamped by the site's first `next start` with nothing else set, or by a deploy's first
+`nextly migrate` where `NEXTLY_ENV` or the host names the environment, as above. See
+[`PRODUCTION_DATABASE_REFUSED`](/docs/cli/errors/production-database-refused).
+
 ## Held
 
 A site starts **held** when:
@@ -97,6 +118,33 @@ environment:
 
 ```text
 This database is stamped production; this start says local. The stamp is unchanged. The site started held.
+```
+
+## In the admin
+
+Every admin page shows the site's environment to everyone signed in, in words and in colour:
+
+- **local**: a blue strip across the top of the window, reading "Local";
+- **staging**: an amber strip, reading "Staging";
+- **production**: no strip, a calm "Live" label at the left of the top bar;
+- a **held** site, whatever its environment: the strip turns red and reads "HELD" beside the
+  environment's name. Red means held and nothing else.
+
+Select the strip or the Live label to see where the environment came from, the stamp, whether
+the site is held, and what it does differently, such as sending email to the test inbox. System
+health's Environment fact names the environment the same way.
+
+The site's own name for its environment, `admin.environment.label` in the config, shows beside
+the environment's name. It never changes the colour, which always comes from the environment:
+
+```typescript title="nextly.config.ts"
+import { defineConfig } from "nextly/config";
+
+export default defineConfig({
+  admin: {
+    environment: { label: process.env.NEXTLY_ENV_LABEL ?? "Main" },
+  },
+});
 ```
 
 ## The environment and the run mode

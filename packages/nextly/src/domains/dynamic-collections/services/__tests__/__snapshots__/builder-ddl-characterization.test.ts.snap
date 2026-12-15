@@ -4,7 +4,7 @@ exports[`builder DDL — pinned as it is today > mysql > emits the same CREATE f
 "-- Create dynamic collection: dc_pinned
 CREATE TABLE IF NOT EXISTS \`dc_pinned\` (
   \`id\` varchar(36) PRIMARY KEY NOT NULL,
-  \`slug\` varchar(255) NOT NULL,
+  \`slug\` varchar(255) COLLATE utf8mb4_0900_bin NOT NULL,
   \`created_at\` timestamp DEFAULT CURRENT_TIMESTAMP,
   \`updated_at\` timestamp DEFAULT CURRENT_TIMESTAMP,
   \`created_by\` varchar(191),
@@ -62,7 +62,7 @@ exports[`builder DDL — pinned as it is today > mysql > emits the same CREATE f
 "-- Create dynamic collection: single_pinned
 CREATE TABLE IF NOT EXISTS \`single_pinned\` (
   \`id\` varchar(36) PRIMARY KEY NOT NULL,
-  \`slug\` varchar(255) NOT NULL,
+  \`slug\` varchar(255) COLLATE utf8mb4_0900_bin NOT NULL,
   \`created_at\` timestamp DEFAULT CURRENT_TIMESTAMP,
   \`updated_at\` timestamp DEFAULT CURRENT_TIMESTAMP,
   \`_revision\` int DEFAULT 1 NOT NULL,
@@ -107,7 +107,7 @@ exports[`builder DDL — pinned as it is today > mysql > emits the same CREATE f
 "-- Create dynamic collection: single_pinned
 CREATE TABLE IF NOT EXISTS \`single_pinned\` (
   \`id\` varchar(36) PRIMARY KEY NOT NULL,
-  \`slug\` varchar(255) NOT NULL,
+  \`slug\` varchar(255) COLLATE utf8mb4_0900_bin NOT NULL,
   \`created_at\` timestamp DEFAULT CURRENT_TIMESTAMP,
   \`updated_at\` timestamp DEFAULT CURRENT_TIMESTAMP,
   \`_revision\` int DEFAULT 1 NOT NULL,
@@ -162,7 +162,7 @@ exports[`builder DDL — pinned as it is today > mysql > emits the same CREATE f
 "-- Create dynamic collection: single_pinned
 CREATE TABLE IF NOT EXISTS \`single_pinned\` (
   \`id\` varchar(36) PRIMARY KEY NOT NULL,
-  \`slug\` varchar(255) NOT NULL,
+  \`slug\` varchar(255) COLLATE utf8mb4_0900_bin NOT NULL,
   \`created_at\` timestamp DEFAULT CURRENT_TIMESTAMP,
   \`updated_at\` timestamp DEFAULT CURRENT_TIMESTAMP,
   \`status\` varchar(20) DEFAULT 'draft' NOT NULL,

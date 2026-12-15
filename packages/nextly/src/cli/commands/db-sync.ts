@@ -889,8 +889,6 @@ export async function dbSyncAction(
   }
 }
 
-export { registerDbSyncCommand } from "./db-sync.command";
-
 /**
  * The live schema of every table, as one comparable text: its tables, their columns, indexes,
  * keys and checks (`introspectLiveSnapshot`). Read before and after a sync, the two say whether

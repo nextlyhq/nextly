@@ -157,6 +157,68 @@ describe("blockDuplication", () => {
     );
   });
 
+  it("counts the copies of a copy rather than repeating the suffix", () => {
+    // "help copy copy copy" reads as a stutter and says nothing about which
+    // copy is which. A copy of "help copy" is the second copy of "help".
+    register();
+    const document = documentOf([
+      node("a", "acme/heading", { name: "help" }),
+      node("b", "acme/heading", { name: "help copy" }),
+    ]);
+
+    expect(blockDuplication(document, "b")?.node.name).toBe("help copy 2");
+  });
+
+  it("takes the first count no other block on the page has", () => {
+    // Nested too: a name is the page's, wherever on it the block sits.
+    register();
+    const document = documentOf([
+      node("a", "acme/heading", { name: "help" }),
+      node("box", "acme/box", {
+        slots: {
+          children: [
+            node("b", "acme/heading", { name: "help copy" }),
+            node("c", "acme/heading", { name: "help copy 2" }),
+          ],
+        },
+      }),
+      node("d", "acme/heading", { name: "help copy 4" }),
+    ]);
+
+    expect(blockDuplication(document, "a")?.node.name).toBe("help copy 3");
+    expect(blockDuplication(document, "c")?.node.name).toBe("help copy 3");
+  });
+
+  it("names a first copy plainly when its name is free", () => {
+    // The original's own name stays its own: the copy reads "help copy" even
+    // though it is a copy, and the count starts only once that is taken.
+    register();
+    const document = documentOf([node("a", "acme/heading", { name: "help" })]);
+
+    expect(blockDuplication(document, "a")?.node.name).toBe(
+      `help${COPY_SUFFIX}`
+    );
+  });
+
+  it("leaves no stray space where a copy suffix came off", () => {
+    register();
+    const document = documentOf([
+      node("a", "acme/heading", { name: "help  copy" }),
+    ]);
+
+    expect(blockDuplication(document, "a")?.node.name).toBe("help copy");
+  });
+
+  it("keeps a name that only happens to end in a number", () => {
+    // "Step 2" is the author's name, not a count this editor added.
+    register();
+    const document = documentOf([
+      node("a", "acme/heading", { name: "Step 2" }),
+    ]);
+
+    expect(blockDuplication(document, "a")?.node.name).toBe("Step 2 copy");
+  });
+
   it("leaves an UNNAMED block's copy unnamed", () => {
     // Inventing "Heading copy" would put a name on a block whose author never
     // gave it one, and two rows reading "Heading" are what an author expects

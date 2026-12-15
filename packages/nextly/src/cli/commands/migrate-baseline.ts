@@ -135,13 +135,14 @@ import {
   type DeclaredNames,
 } from "../utils/migration-discovery";
 
+// The word only, never the registration: see `command-words`.
+import { DEFAULT_BASELINE_NAME } from "./command-words";
 import {
   assertAppHistoryHolds,
   historyRefusalOf,
   maybeForceUnlock,
   migrateExitCode,
 } from "./migrate";
-import { DEFAULT_BASELINE_NAME } from "./migrate-baseline.command";
 import { dryRunRefusalOf } from "./migrate-create";
 
 interface BaselineOptions {

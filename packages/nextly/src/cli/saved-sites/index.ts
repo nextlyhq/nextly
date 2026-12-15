@@ -3,10 +3,16 @@
  * root: a file the team commits, so every teammate and every agent working
  * in the project names a live site the same way.
  *
- * Each site is saved as its name, its address and its sign-in issuer, and
- * nothing else. A sign-in is a person's own, kept in their system keychain
- * keyed by that issuer (`cli/keychain`), never here: the file is written
- * from the three fields alone, so nothing secret can reach it.
+ * Each site is saved as its name, its address, its sign-in issuer and, where
+ * the person gave one, the environment they expect it to be in (`env`): only
+ * an expectation, since a site's own answer always says which it is. A
+ * sign-in is a person's own, kept in their system keychain keyed by that
+ * issuer (`cli/keychain`), never here: the command line writes these fields
+ * alone, so nothing secret can reach the file.
+ *
+ * A key the command line does not know, in a site's entry or beside `sites`,
+ * is kept as it was when the file is written again, so a newer command line's
+ * field survives a change made with an older one, and the other way round.
  *
  * The file is read strictly: a name, an address or an issuer that is not
  * one the command line would use refuses the whole file, naming it, rather
@@ -26,7 +32,15 @@ import { join } from "node:path";
 
 import { z } from "zod";
 
-import { SITES_FILE, sitesFileDamaged } from "../errors/areas/sites";
+import {
+  isSiteEnvironment,
+  type SiteEnvironment,
+} from "../../domains/environments/environments";
+import {
+  SITES_FILE,
+  siteNotSaved,
+  sitesFileDamaged,
+} from "../errors/areas/sites";
 import { withFileLock } from "../keychain/renewal-lock";
 import { settingsFolder } from "../local-settings";
 import { signInOrigin } from "../open-address";
@@ -41,7 +55,8 @@ import { signInOrigin } from "../open-address";
 export const SITE_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 /**
- * One saved site: its name, its address (an origin) and its sign-in issuer.
+ * One saved site: its name, its address (an origin), its sign-in issuer, and
+ * the environment the person expects it to be in, where they gave one.
  *
  * @experimental
  */
@@ -49,6 +64,7 @@ export interface SavedSite {
   readonly name: string;
   readonly url: string;
   readonly issuer: string;
+  readonly env?: SiteEnvironment;
 }
 
 /** An address the command line signs in to and calls: an https origin, or http on this machine. */
@@ -56,13 +72,30 @@ const ORIGIN = z
   .string()
   .refine(value => signInOrigin(value) === value, "not an origin");
 
-/** The file's shape: each site by its name. */
-const SavedSitesFileSchema = z.object({
+/**
+ * The file's shape: each site by its name. Keys it does not name are read
+ * and kept (`looseObject`); an `env` that is not an environment this command
+ * line knows is kept as written and read as none.
+ */
+const SavedSitesFileSchema = z.looseObject({
   sites: z.record(
     z.string().regex(SITE_NAME_PATTERN),
-    z.object({ url: ORIGIN, issuer: ORIGIN })
+    z.looseObject({
+      url: ORIGIN,
+      issuer: ORIGIN,
+      env: z.unknown().optional(),
+    })
   ),
 });
+
+/** The file as read: its sites, and each entry and the file itself as written, for what it keeps. */
+interface SavedSitesFile {
+  sites: SavedSite[];
+  /** Each site's entry as written, by its name. */
+  entries: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+  /** The file's own keys as written, `sites` among them. */
+  file: Readonly<Record<string, unknown>>;
+}
 
 /** The saved-sites file of the project in `projectFolder`. */
 function sitesFilePath(projectFolder: string): string {
@@ -88,12 +121,19 @@ function isMissing(error: unknown): boolean {
 export async function readSavedSites(
   projectFolder: string
 ): Promise<SavedSite[]> {
+  return (await readSavedSitesFile(projectFolder)).sites;
+}
+
+/** The project's file as read: its sites, and what it keeps as written. */
+async function readSavedSitesFile(
+  projectFolder: string
+): Promise<SavedSitesFile> {
   const path = sitesFilePath(projectFolder);
   let text: string;
   try {
     text = await readFile(path, "utf8");
   } catch (error) {
-    if (isMissing(error)) return [];
+    if (isMissing(error)) return { sites: [], entries: {}, file: {} };
     throw sitesFileDamaged(path);
   }
   let parsed: unknown;
@@ -104,30 +144,51 @@ export async function readSavedSites(
   }
   const file = SavedSitesFileSchema.safeParse(parsed);
   if (!file.success) throw sitesFileDamaged(path);
-  return Object.entries(file.data.sites)
-    .map(([name, site]) => ({ name, url: site.url, issuer: site.issuer }))
+  const sites = Object.entries(file.data.sites)
+    .map(([name, site]): SavedSite => {
+      // An `env` that is not an environment this command line knows is read as none.
+      return {
+        name,
+        url: site.url,
+        issuer: site.issuer,
+        ...(isSiteEnvironment(site.env) ? { env: site.env } : {}),
+      };
+    })
     .sort((a, b) => a.name.localeCompare(b.name));
+  return { sites, entries: file.data.sites, file: file.data };
 }
 
 /**
  * Saves `sites` as the project's whole list, by name in order, each as its
- * address and issuer alone. Written to a file beside it first and moved
- * into place, so a write cut short never leaves half a list.
+ * address, issuer and expected environment, over what `read` kept of the
+ * file as it was: a key this command line does not know, in an entry still
+ * saved or beside `sites`, stays as written. Written to a file beside it
+ * first and moved into place, so a write cut short never leaves half a list.
  */
 async function writeSavedSites(
   projectFolder: string,
-  sites: readonly SavedSite[]
+  sites: readonly SavedSite[],
+  read: SavedSitesFile
 ): Promise<void> {
   const path = sitesFilePath(projectFolder);
-  const byName: Record<string, { url: string; issuer: string }> = {};
+  const byName: Record<string, Record<string, unknown>> = {};
   for (const site of [...sites].sort((a, b) => a.name.localeCompare(b.name))) {
-    byName[site.name] = { url: site.url, issuer: site.issuer };
+    const kept = read.entries[site.name] ?? {};
+    byName[site.name] = {
+      ...kept,
+      url: site.url,
+      issuer: site.issuer,
+      // An `env` this command line can't read stays as written; one it can is the site's own.
+      ...(site.env === undefined ? {} : { env: site.env }),
+    };
   }
   const beside = `${path}.${randomBytes(6).toString("hex")}.tmp`;
   try {
-    await writeFile(beside, `${JSON.stringify({ sites: byName }, null, 2)}\n`, {
-      flag: "wx",
-    });
+    await writeFile(
+      beside,
+      `${JSON.stringify({ ...read.file, sites: byName }, null, 2)}\n`,
+      { flag: "wx" }
+    );
     await rename(beside, path);
   } finally {
     await rm(beside, { force: true });
@@ -179,10 +240,51 @@ export async function changeSavedSites(
       busy: `Another command is changing ${SITES_FILE}.`,
     },
     async () => {
-      const changed = await change(await readSavedSites(projectFolder));
-      await writeSavedSites(projectFolder, changed);
+      const read = await readSavedSitesFile(projectFolder);
+      const changed = await change(read.sites);
+      await writeSavedSites(projectFolder, changed, read);
       return changed;
     },
     options.waitMs === undefined ? {} : { waitMs: options.waitMs }
   );
+}
+
+/**
+ * The site the project in `projectFolder` saves as `name`, or the refusal
+ * naming the ones it saves.
+ *
+ * @throws CliError `SITE_NOT_SAVED`, or `SITES_FILE_DAMAGED`.
+ * @experimental
+ */
+export async function savedSiteNamed(
+  name: string,
+  projectFolder: string
+): Promise<SavedSite> {
+  const sites = await readSavedSites(projectFolder);
+  const saved = sites.find(site => site.name === name);
+  if (saved === undefined) {
+    throw siteNotSaved(
+      name,
+      sites.map(site => site.name)
+    );
+  }
+  return saved;
+}
+
+/**
+ * The address `given` names: itself where it is a site's address, else the
+ * address of the site the project saves under that name, so a command that
+ * takes a site takes a saved name too.
+ *
+ * @throws CliError `SITE_NOT_SAVED` for a name the project does not save.
+ * @experimental
+ */
+export async function siteAddressOf(
+  given: string,
+  projectFolder: string
+): Promise<string> {
+  if (signInOrigin(given) !== null || !SITE_NAME_PATTERN.test(given)) {
+    return given;
+  }
+  return (await savedSiteNamed(given, projectFolder)).url;
 }

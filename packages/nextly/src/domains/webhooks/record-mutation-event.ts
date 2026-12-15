@@ -107,6 +107,11 @@ export interface RecordMutationEventArgs {
    * its own; the envelope keeps `statusChange`, which receivers already read.
    */
   publication?: PublicationFacts;
+  /**
+   * Where a created entry came back from, for a restore alone: copied onto
+   * the envelope, which carries it on no other event.
+   */
+  restoredFrom?: "trash";
 }
 
 /**
@@ -172,6 +177,14 @@ function prepareMutationEnvelope(args: RecordMutationEventArgs): {
     return null;
   }
 
+  return {
+    envelope: envelopeOf(args),
+    retentionClass: resolveEventRetentionClass({ auditEnabled, hasEndpoints }),
+  };
+}
+
+/** The envelope `args` records, once the event is to be recorded at all. */
+function envelopeOf(args: RecordMutationEventArgs): WebhookEvent {
   const envelope = buildEnvelope({
     id: (args.newId ?? (() => crypto.randomUUID()))(),
     type: args.type,
@@ -188,10 +201,11 @@ function prepareMutationEnvelope(args: RecordMutationEventArgs): {
       : {}),
     ...languagesOf(args.resource),
   });
-  return {
-    envelope,
-    retentionClass: resolveEventRetentionClass({ auditEnabled, hasEndpoints }),
-  };
+  // Set by a restore alone, so every other envelope keeps its shape.
+  if (args.restoredFrom !== undefined) {
+    envelope.restoredFrom = args.restoredFrom;
+  }
+  return envelope;
 }
 
 /**

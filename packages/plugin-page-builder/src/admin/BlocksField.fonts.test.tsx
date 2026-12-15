@@ -148,6 +148,9 @@ vi.mock("./site-style-read", () => ({
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
+  // The site's environment in the editor's bar: the admin's own, tested
+  // beside it, and nothing here.
+  EnvironmentBarMark: () => null,
   // Where the page opens and the pin's id, which the top bar reads; no
   // collection is named here, so the exit goes to the form.
   useDocumentOpensIn: () => null,
@@ -388,9 +391,10 @@ describe("the fonts panel reaching an author", () => {
       )
     );
     expect(scroll).toHaveBeenCalled();
-    // No panel is asked for: the variables are in the tab already open. The
-    // one request is the empty page's own, opening Add when the editor did.
-    expect(screen.getByTestId("request").textContent).toBe("add:");
+    // No panel is asked for: the variables are in the tab already open, and
+    // an empty page opens no panel by itself (its start area offers "Start
+    // typing" and the ways to add on the canvas).
+    expect(screen.getByTestId("request").textContent).toBe("");
   });
 
   it("draws a read still in flight as loading rather than as a site with no fonts", async () => {

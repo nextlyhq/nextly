@@ -46,6 +46,7 @@ import type { EditorState } from "../../store/editor-state";
 import { InspectorPanel } from "../inspector-panel";
 import { labelNotInName } from "../../shared/label-in-name.fixture";
 import { commitLinkChanges } from "./link-control";
+import { pressOutside } from "../../shared/press-outside.fixture";
 
 beforeAll(() => {
   const element = window.Element.prototype as unknown as Record<
@@ -310,6 +311,22 @@ describe("the link group", () => {
     expect(screen.getByLabelText("Label")).toBeDefined();
   });
 
+  it("heads each collection's pages with the collection's name as it was typed", async () => {
+    // A collection's name is the site's, not the picker's own label: it takes
+    // the typed-name style (no capitals), as a colour group's heading does.
+    mount("acme/heading", {}, { findLinkTargets: targetsService() });
+    await typeInto("pric");
+    const heading = document.getElementById(
+      within(screen.getByRole("listbox"))
+        .getByRole("group", { name: "Landing pages" })
+        .getAttribute("aria-labelledby") ?? ""
+    );
+    expect(heading?.textContent).toBe("Landing pages");
+    expect(heading?.classList.contains("nx-vars__group-name--typed")).toBe(
+      true
+    );
+  });
+
   it("chooses with the keyboard: arrows move, Enter writes the page's path", async () => {
     const editor = mount(
       "acme/heading",
@@ -547,9 +564,7 @@ describe("the link's popup, which keeps what is typed however it closes", () => 
     const editor = mount("acme/heading", {}, undefined);
     await openAndSettle();
     typeAddress("https://example.com/about");
-    act(() => {
-      fireEvent.pointerDown(document.body);
-    });
+    await act(async () => pressOutside());
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(written(editor)).toEqual({ href: "https://example.com/about" });
   });
@@ -558,9 +573,7 @@ describe("the link's popup, which keeps what is typed however it closes", () => 
     const editor = mount("acme/heading", {}, undefined);
     await openAndSettle();
     typeAddress("example.com");
-    act(() => {
-      fireEvent.pointerDown(document.body);
-    });
+    await act(async () => pressOutside());
     expect(written(editor)).toEqual({ href: "https://example.com" });
   });
 
@@ -569,9 +582,8 @@ describe("the link's popup, which keeps what is typed however it closes", () => 
     // popup and leaving it must not rewrite it as "https://example.com".
     const editor = mount("acme/heading", { href: "example.com" }, undefined);
     await openAndSettle();
-    act(() => {
-      fireEvent.pointerDown(document.body);
-    });
+    await act(async () => pressOutside());
+    expect(screen.queryByRole("combobox")).toBeNull();
     expect(editor.apply).not.toHaveBeenCalled();
   });
 
@@ -585,9 +597,7 @@ describe("the link's popup, which keeps what is typed however it closes", () => 
     );
     await openAndSettle();
     typeAddress("pricing");
-    act(() => {
-      fireEvent.pointerDown(document.body);
-    });
+    await act(async () => pressOutside());
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(editor.apply).not.toHaveBeenCalled();
   });

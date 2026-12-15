@@ -14,6 +14,7 @@ import {
   isErrorResponse,
 } from "../../auth/middleware";
 import { toNextlyAuthError } from "../../auth/middleware/to-nextly-error";
+import { getService } from "../../di/service-access";
 import { NextlyError } from "../../errors/nextly-error";
 import { registeredAITask } from "../../plugins/ai-tasks/registry";
 import {
@@ -21,6 +22,7 @@ import {
   capabilityProvider,
   permissionKey,
 } from "../../plugins/capabilities";
+import { wrapCollectionsForPlugin } from "../../plugins/service-opts";
 import { buildPluginServicesNamespace } from "../../plugins/services/plugin-services-registry";
 
 import {
@@ -148,6 +150,14 @@ export function aiService(): AIService {
     now: () => new Date(),
     // The shapes the task registry recorded for the task, checked at the run.
     declaration: task => registeredAITask(task.owner, task.name),
+    // The collection service as every plugin is handed it, so a run's reads
+    // pass the gate a plugin's reads as a person pass, and the Singles
+    // service, resolved on a run's first Single read. Asked per run, so a
+    // process that has restarted its services reads through the new ones.
+    contentSources: () => ({
+      content: wrapCollectionsForPlugin(getService("collectionService")),
+      singles: () => getService("singleEntryService"),
+    }),
   });
   return service;
 }

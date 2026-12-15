@@ -17,7 +17,7 @@
  *
  * @module canvas/toolbar-beneath
  */
-import type { BlockDocument } from "@nextlyhq/blocks-engine";
+import { walkNodes, type BlockDocument } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
 import type { Rect } from "../geometry";
@@ -36,6 +36,20 @@ import {
 } from "./geometry-dom";
 import { useHoveredBlock, useHoveredBlockSetter } from "./hovered-block";
 import { TOOLBAR_GAP_PX, type ToolbarPlacement } from "./toolbar-actions";
+
+/**
+ * Where the block bar is drawn: a place `toolbarPlacement` chose, or just
+ * below its block, where the bar goes while it holds the text buttons and
+ * a place above or inside the block would cover the words being edited
+ * (`textToolbarPlace`) or a place above it the block above
+ * (`clearOfBlockAbove`). Only a bar drawn above its block spans a strip down
+ * to it, so `below` is read here as any other side that is not above.
+ */
+export interface BarPlacement {
+  readonly x: number;
+  readonly y: number;
+  readonly side: ToolbarPlacement["side"] | "below";
+}
 
 /**
  * The elements the bar is placed against for the selected blocks: every
@@ -182,7 +196,7 @@ const TOUCHING_PX = 0.5;
  * smaller by {@link TOUCHING_PX} on every side.
  */
 function barReach(
-  placement: ToolbarPlacement,
+  placement: BarPlacement,
   size: { readonly width: number; readonly height: number }
 ): Rect {
   const strip = placement.side === "above" ? TOOLBAR_GAP_PX : 0;
@@ -195,26 +209,110 @@ function barReach(
 }
 
 /**
- * Whether any part of block `id` the page shows lies under the bar. Measured
- * as the bar's own block is, and cut to what its clipping ancestors leave
- * visible, so a part a container clips away lies under nothing.
+ * Whether any part of the blocks `ids` the page shows lies within `reach`,
+ * in the chrome's coordinates. Measured as the bar's own block is, and cut to
+ * what their clipping ancestors leave visible, so a part a container clips
+ * away lies under nothing.
  */
-function liesUnderBar(
+function anyPartWithin(
   bar: HTMLElement,
-  placement: ToolbarPlacement,
-  id: string
+  reach: (size: { width: number; height: number }) => Rect,
+  ids: readonly string[]
 ): boolean {
   const space = overlaySpaceOf(bar, CANVAS_ROOT_CLASS);
-  if (space === null) return false;
-  const reach = barReach(placement, space.sizeOf(bar));
-  return measuredPartsOf(space.root, [id]).some(part => {
+  if (space === null || ids.length === 0) return false;
+  const box = reach(space.sizeOf(bar));
+  return measuredPartsOf(space.root, ids).some(part => {
     const visible = visiblePartOf(part, space.root);
     if (visible === "hidden") return false;
     return overlaps(
-      reach,
+      box,
       space.place(visible ?? canvasContentRect(part, space.root))
     );
   });
+}
+
+/** Whether any part of block `id` the page shows lies under the bar. */
+function liesUnderBar(
+  bar: HTMLElement,
+  placement: BarPlacement,
+  id: string
+): boolean {
+  return anyPartWithin(bar, size => barReach(placement, size), [id]);
+}
+
+/**
+ * The page's blocks other than the selection: every one that is neither
+ * selected, nor inside a selected one, nor around one. The blocks around
+ * the selection are what a bar drawn above it always sits over (the band
+ * that holds a paragraph), and those inside it are its own content.
+ */
+function otherBlocks(
+  document: BlockDocument,
+  selectedIds: readonly string[]
+): string[] {
+  const around = new Set(
+    selectedIds.flatMap(id => pathTo(document, id).map(node => node.id))
+  );
+  // Parents are walked before what they hold, so a block inside a selected
+  // one is known by its parent.
+  const inside = new Set(selectedIds);
+  const others: string[] = [];
+  walkNodes(document.nodes, (node, parent) => {
+    if (parent !== undefined && inside.has(parent.id)) inside.add(node.id);
+    if (!inside.has(node.id) && !around.has(node.id)) others.push(node.id);
+  });
+  return others;
+}
+
+/**
+ * Whether the bar, drawn at `at` (in the chrome's coordinates), would lie
+ * over a block of the page other than the selection: a heading just above
+ * the paragraph being typed in, say. Only the bar's own box counts, drawn
+ * smaller by {@link TOUCHING_PX}: a block that meets it edge to edge is not
+ * under it.
+ */
+export function coversAnotherBlock(
+  bar: HTMLElement,
+  at: { readonly x: number; readonly y: number },
+  document: BlockDocument,
+  selectedIds: readonly string[]
+): boolean {
+  return anyPartWithin(
+    bar,
+    size => barReach({ ...at, side: "below" }, size),
+    otherBlocks(document, selectedIds)
+  );
+}
+
+/**
+ * Where the bar goes while it holds the text buttons, so that it covers no
+ * block above the one being typed in: the words just written there, often
+ * the page's heading, are what an author reads back while writing on.
+ *
+ * Above the block, where the bar is drawn anyway (`placed`), while that
+ * covers no other block of the page (`covers`); just below the block, where
+ * above would cover one and below is on screen, as a floating toolbar flips
+ * to the other side of what it names when its own side has no room. Below
+ * covers the next block, if there is one, which is not being read while the
+ * words above it are written. Otherwise where it goes anyway.
+ *
+ * Kept apart from the measuring so the choice is read without a layout.
+ * Below the block is the place `textToolbarPlace` flips to as well, by the
+ * same sum: a change to one is a change to the other.
+ */
+export function clearOfBlockAbove(
+  placed: BarPlacement,
+  block: Rect,
+  bar: { readonly width: number; readonly height: number },
+  screen: { readonly top: number; readonly bottom: number },
+  gap: number,
+  covers: (at: { readonly x: number; readonly y: number }) => boolean
+): BarPlacement {
+  if (placed.side !== "above" || !covers(placed)) return placed;
+  const y = block.y + block.height + gap;
+  const onScreen = y >= screen.top && y + bar.height <= screen.bottom;
+  return onScreen ? { x: placed.x, y, side: "below" } : placed;
 }
 
 /**
@@ -237,7 +335,7 @@ export function useHoveredAgainstBar(
   bar: React.RefObject<HTMLElement | null>,
   selectedIds: readonly string[],
   document: BlockDocument,
-  placement: ToolbarPlacement | null
+  placement: BarPlacement | null
 ): { hovered: string | null; covered: boolean } {
   const hovered = useHoveredBlock();
   const asked =

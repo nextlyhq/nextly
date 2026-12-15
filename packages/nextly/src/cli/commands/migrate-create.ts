@@ -114,6 +114,7 @@ import type { PluginDefinition } from "../../plugins/plugin-context";
 import { pluginAdminSlug } from "../../plugins/plugin-slug";
 import { topoSortPlugins } from "../../plugins/topo-sort";
 import { CORE_TABLE_NAMES } from "../../schemas/core-table-names";
+import { schemaDatabaseUrl } from "../../shared/lib/database-url";
 import type { CommandContext } from "../context";
 import { projectPath, reportDryRun } from "../dry-run";
 import { databaseDialectDiffers } from "../errors/areas/database";
@@ -320,7 +321,8 @@ function refuseRecordingAnotherDialect(
   logger: CommandContext["logger"]
 ): void {
   if (options.recordSnapshot !== true) return;
-  const url = process.env.DATABASE_URL;
+  // The URL the command would open (`schemaDatabaseUrl`), as the connection reads it.
+  const url = schemaDatabaseUrl(process.env)?.url;
   const named = url ? detectDialectFromUrl(url) : undefined;
   if (named === undefined || named === dialect) return;
   const refusal = databaseDialectDiffers(dialect, named);
@@ -386,7 +388,7 @@ async function databaseFieldGroupNaming(
   dialect: SupportedDialect
 ): Promise<FieldGroupNaming | undefined> {
   // A URL whose scheme names another database is not the one this migration is for.
-  const url = process.env.DATABASE_URL;
+  const url = schemaDatabaseUrl(process.env)?.url;
   const named = url ? detectDialectFromUrl(url) : undefined;
   if (named !== undefined && named !== dialect) return undefined;
   const database = reachableDatabase(dialect);
@@ -2056,5 +2058,3 @@ export async function migrateCreateAction(
     exitWithError(context.logger, error);
   }
 }
-
-export { registerMigrateCreateCommand } from "./migrate-create.command";

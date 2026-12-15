@@ -213,15 +213,34 @@ describe("a page's settings in the right panel", () => {
     expect(root.textContent).toContain("/");
     expect(root.textContent).toContain("Homepage");
     expect(root.querySelector("input")).toBeNull();
-    expect(
-      within(root).getByText("This is your homepage. /home redirects here.")
-    ).toBeTruthy();
+    expect(within(root).getByText("/home redirects here.")).toBeTruthy();
     expect(
       within(view).getByRole("textbox", { name: "Own address" })
     ).toHaveProperty("value", "home");
     const result = within(view).getByRole("region", { name: "Search result" });
     expect(within(result).getByText("/")).toBeTruthy();
     expect(within(result).queryByText("/home")).toBeNull();
+  });
+
+  it.each([
+    ["a page", { homepage: false, slugChanged: true }],
+    ["the homepage", { homepage: true, slugChanged: true }],
+  ])("keeps every help line on %s's panel to one sentence", (_name, state) => {
+    homepage.is = state.homepage;
+    live.savedPath = state.homepage ? "/home" : "/pricing";
+    mount(
+      "page",
+      { address: { ...ADDRESS, slugChanged: state.slugChanged } },
+      { title: "Home", slug: "home" }
+    );
+    const lines = [
+      ...panel("Page settings").querySelectorAll(".nx-inspector__note"),
+    ].map(line => line.textContent ?? "");
+    expect(lines.length).toBeGreaterThan(0);
+    // One sentence: one full stop, at the end, and none before it.
+    expect(
+      lines.filter(line => !/^[^.!?]*\.$/.test(line.replace(/\/[\w./-]*/g, "")))
+    ).toEqual([]);
   });
 
   it("writes the title through the document's own field, as typing in Settings does", () => {
@@ -349,6 +368,84 @@ describe("a page's settings in the right panel", () => {
   });
 });
 
+describe("a page's title, held to the title rule", () => {
+  const titleField = () => screen.getByRole("textbox", { name: "Title" });
+  const left = () =>
+    document.querySelector("[data-slot=title-characters-left]")?.textContent;
+  const type = (value: string) =>
+    fireEvent.change(titleField(), { target: { value } });
+
+  it("counts the characters left from 160, and keeps text past 200 with the error on Title", () => {
+    const { form } = mount("page");
+    type("t".repeat(159));
+    expect(left()).toBeUndefined();
+    type("t".repeat(160));
+    expect(left()).toBe("40 characters left");
+    type("t".repeat(201));
+    expect(left()).toBe("1 character over the limit");
+    const problem = screen.getByRole("alert");
+    expect(problem.textContent).toBe("Title must be 200 characters or less.");
+    expect(titleField().getAttribute("aria-invalid")).toBe("true");
+    expect(
+      (titleField().getAttribute("aria-describedby") ?? "").split(" ")
+    ).toContain(problem.id);
+    // Never cut: the form holds all 201.
+    expect(form().getValues("title")).toHaveLength(201);
+  });
+
+  it("counts characters as people see them: 200 emoji are 200", () => {
+    mount("page");
+    type("\u{1F680}".repeat(200));
+    expect(left()).toBe("0 characters left");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("refuses an emptied title on Title", () => {
+    mount("page");
+    type("   ");
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Give the page a title."
+    );
+  });
+
+  it("keeps a stored title over the limit without refusing it until it is changed", () => {
+    const long = "t".repeat(230);
+    mount("page", {}, { title: long, slug: "pricing" });
+    expect(left()).toBe("30 characters over the limit");
+    expect(screen.queryByRole("alert")).toBeNull();
+    type(`${long}!`);
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Title must be 200 characters or less."
+    );
+  });
+
+  it("says the save's refusal of the title on Title", () => {
+    const { form } = mount("page");
+    act(() => {
+      form().setError("title", {
+        type: "server",
+        message: "This title is too long to save. Shorten it.",
+      });
+    });
+    expect(screen.getByRole("alert").textContent).toBe(
+      "This title is too long to save. Shorten it."
+    );
+  });
+
+  it("waits for an input method's composition to end before counting", () => {
+    mount("page");
+    type("t".repeat(200));
+    fireEvent.compositionStart(titleField());
+    type(`${"t".repeat(200)}\u06A9`);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(left()).toBe("0 characters left");
+    fireEvent.compositionEnd(titleField());
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Title must be 200 characters or less."
+    );
+  });
+});
+
 describe("a title or address the panel must not change", () => {
   it("shows a Single's fixed title without editing it, and no address", () => {
     live.identity = "single";
@@ -393,13 +490,13 @@ describe("another document's settings in the same place", () => {
     ).toBeNull();
   });
 
-  it("heads a saved section's under Saved section settings", () => {
+  it("heads a saved section's under Section settings", () => {
     mount("pattern");
-    const view = panel("Saved section settings");
+    const view = panel("Section settings");
     expect(within(view).getByRole("textbox", { name: "Title" })).toBeTruthy();
     expect(within(view).queryByRole("textbox", { name: "Address" })).toBeNull();
     expect(
-      within(view).getByRole("button", { name: "All saved section settings…" })
+      within(view).getByRole("button", { name: "All section settings…" })
     ).toBeTruthy();
   });
 

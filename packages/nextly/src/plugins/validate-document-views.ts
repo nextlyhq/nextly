@@ -367,7 +367,8 @@ export function contributedDocumentViews(
 
 /**
  * Every document view any plugin declares, disabled plugins' included: what a
- * collection's `admin.opensIn` is judged against at boot, so switching a
+ * collection's `admin.opensIn` and `admin.mainField` are judged against at
+ * boot, so switching a
  * plugin off never stops a start (the admin then opens the form, since a
  * disabled plugin's views are not published).
  */
