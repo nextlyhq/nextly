@@ -104,19 +104,19 @@ route reads the same values from `pageBuilder()`. If a route's own `limits` or
 `hostPolicy.remotePatterns` differ from the ones you gave `pageBuilder()`, the server logs a
 warning once, since the editor and that route would then disagree about what a page shows.
 A `styleContext.breakpoints` on the route is only used when the site style states no screen
-sizes, so you can remove it too once `siteStyle` states them.
+sizes, so once `siteStyle` states them and the route's `siteStyles` reads `loadSiteStyle()`,
+you can remove it too.
 
 Two cases still need the values on the route:
 
 - **Content Security Policy.** A policy you send from `next.config.ts` or your proxy is
   built before any page is drawn, so list your hosts there yourself. Export the list from
   one module and import it in both places.
-- **Several sites in one process.** A route reads `remotePatterns` and `limits` from the
-  page builder of the instance you hand it as `nextly`, and otherwise from the instance
-  your process registered, which is also where it reads `maxQueries` and where
-  `loadSiteStyle` reads `siteStyle`. A route serving another site's pages
-  (`blocks: blocksOf(builder)`) passes that site's `maxQueries` itself, and hands that
-  site's `siteStyle` to `loadSiteStyle({ defaults })`; values on the route take
+- **Several sites in one process.** A route reads `remotePatterns`, `limits` and
+  `maxQueries` from the page builder of the instance you hand it as `nextly`, and otherwise
+  from the instance your process registered. `loadSiteStyle` reads `siteStyle` only when you
+  name no `blocks`: a route that names its site's blocks (`blocks: blocksOf(builder)`) hands
+  that site's `siteStyle` to `loadSiteStyle({ defaults })`. Values on the route take
   precedence.
 
 ## Settings your code and the admin share

@@ -124,19 +124,37 @@ export function siteBoundConfig<T extends BlocksPageConfig>(config: T): T {
  * else the site's page data limit (`pageBuilder({ maxQueries })`), which the
  * editor's meter counts against too, else {@link DEFAULT_MAX_QUERIES}.
  *
- * Read per render, after the route has read its entry, which starts the site.
- * A process with no instance registered (a route reading through its own
- * `nextly` only) has no site limit to take, and takes the default.
+ * Read per render, after the route has read its entry, which starts the site,
+ * from the instance {@link routePlugins} names. A route with no instance to
+ * read (a reader of its own, and none registered) has no site limit to take,
+ * and takes the default.
  */
 export function routeMaxQueries(config: BlocksPageConfig): number {
   if (config.maxQueries !== undefined) return config.maxQueries;
-  let plugins: Parameters<typeof offeredSitePageDataLimit>[0];
-  try {
-    plugins = requireNextly().plugins;
-  } catch {
-    return DEFAULT_MAX_QUERIES;
-  }
+  const plugins = routePlugins(config);
+  if (plugins === undefined) return DEFAULT_MAX_QUERIES;
   return offeredSitePageDataLimit(plugins) ?? DEFAULT_MAX_QUERIES;
+}
+
+/**
+ * The plugins whose options a route's pages are drawn under: its own
+ * instance's where its `nextly` is one (it carries `plugins`), as the page's
+ * forms are, so a route bound to one site of several reads that site's page
+ * builder; else the process's instance's; else `undefined`, where there is
+ * no instance to read. The one answer for every option a route reads from
+ * its page builder, so one route never takes some from one site and the
+ * rest from another.
+ */
+function routePlugins(
+  config: BlocksPageConfig
+): Readonly<Record<string, Readonly<Record<string, unknown>>>> | undefined {
+  try {
+    return (
+      ownPlugins(config.nextly).plugins ?? (() => requireNextly().plugins)
+    )();
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -175,26 +193,17 @@ export function ownPlugins(nextly: object | undefined): {
  * the two then disagree about which hosts a page may load and which nodes it
  * draws, which is the defect stating them once exists to prevent.
  *
- * Read per render, after the route has read its entry, which starts the site.
- * From the route's own instance where its `nextly` is one (it carries
- * `plugins`), as the page's forms are, so a route bound to one site of
- * several reads that site's page builder; else from the process's instance,
- * as {@link routeMaxQueries} reads the page data limit. Returns the config
+ * Read per render, after the route has read its entry, which starts the site,
+ * from the instance {@link routePlugins} names, as {@link routeMaxQueries}
+ * reads the page data limit. Returns the config
  * itself where there is nothing to add, and the same answer for every caller
  * in one render, so the page, its metadata and its list's pages are drawn
  * under one set of values.
  */
 export function siteRenderedConfig<T extends BlocksPageConfig>(config: T): T {
-  let plugins: Parameters<typeof offeredSiteRenderOptions>[0];
-  try {
-    plugins = (
-      ownPlugins(config.nextly).plugins ?? (() => requireNextly().plugins)
-    )();
-  } catch {
-    // No instance registered (a route reading through a reader of its own
-    // only): no page builder to read from, and the route's own values stand.
-    return config;
-  }
+  const plugins = routePlugins(config);
+  // No instance to read: no page builder, and the route's own values stand.
+  if (plugins === undefined) return config;
   const site = offeredSiteRenderOptions(plugins);
   const ownPatterns = config.hostPolicy?.remotePatterns;
   warnOfDifference(config, "remotePatterns", ownPatterns, site.remotePatterns);
@@ -219,6 +228,17 @@ export function siteRenderedConfig<T extends BlocksPageConfig>(config: T): T {
   };
 }
 
+/**
+ * A value as JSON, with an infinite bound kept as itself rather than turned
+ * into `null`, so `Infinity` (no bound, which `limits` allows) never matches
+ * a stray `null`.
+ */
+function comparable(value: unknown): string {
+  return JSON.stringify(value, (_key, item: unknown) =>
+    typeof item === "number" && !Number.isFinite(item) ? String(item) : item
+  );
+}
+
 /** The routes already told their value differs, per option. */
 const toldOfDifference = new WeakMap<object, Set<string>>();
 
@@ -234,7 +254,7 @@ function warnOfDifference(
   site: unknown
 ): void {
   if (own === undefined || site === undefined) return;
-  if (JSON.stringify(own) === JSON.stringify(site)) return;
+  if (comparable(own) === comparable(site)) return;
   const told = toldOfDifference.get(config) ?? new Set<string>();
   if (told.has(option)) return;
   told.add(option);

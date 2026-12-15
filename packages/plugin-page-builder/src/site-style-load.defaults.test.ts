@@ -2,15 +2,15 @@
  * `loadSiteStyle` handed no `defaults` reads the site style the site's code
  * states from the started page builder (`pageBuilder({ siteStyle })`), so a
  * route states it nowhere and a setting the code locks holds on the published
- * page over a value stored before the lock. Handed `defaults`, or blocks of a
- * page builder that started here, it reads nothing from the instance for
- * them, as before.
+ * page over a value stored before the lock. Handed `defaults`, or any
+ * `blocks`, it reads no site style from the instance, as before: a route
+ * naming its blocks names its site, which may not be the process's.
  */
 import {
   createBlockRegistry,
   type BreakpointSet,
 } from "@nextlyhq/blocks-engine";
-import { SITE_BLOCKS_SERVICE } from "@nextlyhq/blocks-react";
+import { SITE_BLOCKS_SERVICE, SITE_COPY } from "@nextlyhq/blocks-react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { SiteStyleOptions } from "./site-style";
@@ -103,6 +103,22 @@ describe("a published page's site style, with defaults handed", () => {
       defaults: { breakpoints: { value: sizes(800), locked: true } },
     });
     expect(style.breakpoints).toEqual(sizes(800));
+    expect(style.tokens?.prefix).toBe("--stored-");
+  });
+});
+
+describe("a published page's site style, with blocks of a page builder whose copy never started", () => {
+  it("reads the started site's blocks but not its style, as where the copy started", async () => {
+    startedSite(lockedCode);
+    // A production route's copy: bound to its page builder, never started.
+    const unstarted = Object.assign(createBlockRegistry(), {
+      [SITE_COPY]: { started: () => false },
+    });
+    const style = await loadSiteStyle({
+      nextly: storedEarlier,
+      blocks: unstarted,
+    });
+    expect(style.breakpoints).toEqual(sizes(1000));
     expect(style.tokens?.prefix).toBe("--stored-");
   });
 });

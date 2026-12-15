@@ -451,9 +451,10 @@ export interface PageBuilderOptions {
    * CSS of every public page anyway).
    *
    * Stated once, here. A published route's `loadSiteStyle()` handed no
-   * `defaults` reads this value from the started page builder, so its pages
-   * start from the same screen sizes and tokens and keep every lock. A route
-   * handing `defaults` still works; it hands the same object.
+   * `defaults` and no `blocks` reads this value from the started page
+   * builder, so its pages start from the same screen sizes and tokens and
+   * keep every lock. A route handing `defaults` still works; it hands the
+   * same object.
    *
    * The code gives starting values: an admin may change the screen sizes,
    * the CSS variable prefix, the fluid text range and the dark mode switch in

@@ -51,20 +51,23 @@ export const SITE_STYLE_CODE_SERVICE = "site-style-code";
  * site the process serves.
  *
  * The defaults are the site's too: `defaults` where the host hands them,
- * else the `siteStyle` given to the page builder of the site the process
- * serves, read from where the blocks are. So a route states the site style
+ * else, where the host names no `blocks`, the `siteStyle` given to the page
+ * builder of the site the process serves. So a route states the site style
  * nowhere: its screen sizes, its tokens and every setting the code locks
- * come from `pageBuilder({ siteStyle })`, the one place they are written.
+ * come from `pageBuilder({ siteStyle })`, the one place they are written. A
+ * host that names `blocks` names its site itself, and hands its `defaults`
+ * as well: the process's page builder may be another site's, so its style
+ * is never taken for them, in development or in a production build alike.
  */
 export async function loadSiteStyle(
   args: Omit<Parameters<typeof loadStoredSiteStyle>[0], "defaults"> & {
     /**
      * The site style the site's code states, where the route should not
      * read it from the page builder. Not needed on a route serving the
-     * process's own site: left out, `pageBuilder({ siteStyle })` is read, so
-     * the value is written once. A route that names `blocks` of a page
-     * builder started beside others in one process hands that page
-     * builder's `siteStyle` here, as before.
+     * process's own site: left out, with no `blocks` named,
+     * `pageBuilder({ siteStyle })` is read, so the value is written once. A
+     * route that names `blocks` hands its site's `siteStyle` here, as
+     * before.
      */
     defaults?: SiteStyleOptions;
     readonly blocks?: Pick<BlockRegistryReader, "all">;
@@ -87,19 +90,19 @@ export async function loadSiteStyle(
   // Blocks bound to a page builder that did not start in this module copy
   // (a production route's) are read from the started site, as a route
   // reads them.
-  // The code's site style comes from where the blocks come from: the
-  // started site's page builder, unless the host hands its own.
   const given = args.blocks;
   const site =
     given !== undefined && siteCopyOf(given)?.started() !== false
       ? { blocks: given, siteStyle: undefined }
       : await processSite();
+  // The code's site style: the host's own, else the process's page builder's
+  // where the host named no blocks, so a route naming its site's blocks never
+  // takes another site's style, whether or not its copy started.
+  const defaults =
+    args.defaults ?? (given === undefined ? site.siteStyle : undefined);
   return resolvedSiteStyleOf(
     stored,
-    withRegisteredLooks(
-      codeSiteStyle(args.defaults ?? site.siteStyle),
-      site.blocks.all()
-    )
+    withRegisteredLooks(codeSiteStyle(defaults), site.blocks.all())
   );
 }
 

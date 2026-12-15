@@ -242,10 +242,11 @@ export interface SiteRenderOptions {
 
 /**
  * The options a started page builder offers under
- * {@link SITE_RENDER_OPTIONS_SERVICE}, each kept only where it has the shape
- * the route reads: a list of patterns, and limits whose three bounds are
- * numbers. Anything else is left out, so the route keeps its own default
- * rather than drawing under a value it cannot read.
+ * {@link SITE_RENDER_OPTIONS_SERVICE}. Limits are kept only where their three
+ * bounds are numbers, and otherwise left out, so the route keeps its own
+ * default rather than drawing under a value it cannot read. A host list that
+ * is stated but is not a list reads as the empty list, which allows no remote
+ * host, rather than as no list at all.
  */
 export function offeredSiteRenderOptions(
   plugins: Readonly<Record<string, Readonly<Record<string, unknown>>>>
@@ -257,9 +258,16 @@ export function offeredSiteRenderOptions(
   if (typeof offered !== "object" || offered === null) return {};
   const { remotePatterns, limits } = offered as Record<string, unknown>;
   return {
-    ...(Array.isArray(remotePatterns)
-      ? { remotePatterns: remotePatterns as readonly RemotePattern[] }
-      : {}),
+    // A host list stated but unreadable allows no remote host, as the
+    // editor's canvas reads it (`readRemotePatterns`): this is a security
+    // control, so it fails toward refusing rather than toward no policy.
+    ...(remotePatterns === undefined
+      ? {}
+      : {
+          remotePatterns: Array.isArray(remotePatterns)
+            ? (remotePatterns as readonly RemotePattern[])
+            : [],
+        }),
     ...(isDocumentLimits(limits) ? { limits } : {}),
   };
 }
