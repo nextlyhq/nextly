@@ -87,15 +87,20 @@ describe("the admin entry's component registration", () => {
   );
 
   it(
-    "draws the publish question's companion for every document with a blocks field",
+    "draws the publish questions' companions for every document with a blocks field",
     async () => {
       await import("./index");
 
-      // Registered for the blocks type alone, once: drawn by the editor for
+      // Registered for the blocks type alone, once each: the components
+      // question and the design changes question, drawn by the editor for
       // every document holding a blocks field, whether the field is drawn.
       expect(companions.map(({ fieldType }) => fieldType)).toEqual([
         BLOCKS_TYPE,
+        BLOCKS_TYPE,
       ]);
+      expect(new Set(companions.map(({ companion }) => companion)).size).toBe(
+        2
+      );
     },
     IMPORT_GRAPH_BUDGET_MS
   );

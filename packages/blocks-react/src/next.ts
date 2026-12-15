@@ -49,6 +49,7 @@ export type {
   CustomCssSource,
   SiteStylesInput,
   SiteStylesProvider,
+  SiteStylesReadContext,
   BlocksPageConfig,
   DerivedPageSeo,
   BlocksSinglePageConfig,

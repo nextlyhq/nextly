@@ -1,7 +1,8 @@
 /**
- * A draft saved with no title keeps its title empty, and only its address
- * (slug) gets the generated fallback it needs to be unique. Publishing such an
- * entry is refused, naming the title.
+ * A draft saved with no title keeps its title empty, and has no address
+ * (slug) until a title gives it one. Publishing such an entry is refused,
+ * naming the title. Where the title is unique, or the collection has no
+ * drafts, an untitled entry still gets a generated address.
  *
  * The title is the one `defineCollection` adds (required, NOT NULL), not a
  * field the collection declares, so the test reads the stored row as well as
@@ -88,6 +89,12 @@ async function refused(
 /** The generated address of an entry whose title said nothing. */
 const GENERATED_SLUG = /^entry-\d+-[a-z0-9]+$/;
 
+/**
+ * What a publish of an untitled entry with drafts is refused for: its title
+ * alone. Its address waits for the title, so it is not named as well.
+ */
+const UNTITLED_REFUSAL = [{ path: "title", code: "REQUIRED" }];
+
 /** The stored row's title and slug, read from the table itself. */
 async function storedRow(
   t: TestNextly,
@@ -104,12 +111,13 @@ async function storedRow(
 describe.each(getConfiguredTestDialects())(
   "a draft saved with an empty title (%s)",
   dialect => {
-    it("stores the title empty, generates only the address, and its publish is refused naming the title", async () => {
+    it("stores the title empty with no address, and its publish is refused naming the title", async () => {
       const t = await boot(dialect);
 
       // Omitted, as a REST or Direct API create may, and sent empty, as the
       // admin's form does.
-      for (const data of [{ body: "Notes" }, { title: "", body: "Notes" }]) {
+      const sends = [{ body: "Notes" }, { title: "", body: "Notes" }];
+      for (const [index, data] of sends.entries()) {
         const draft = (
           await t.nextly.create({
             collection: "articles",
@@ -118,7 +126,7 @@ describe.each(getConfiguredTestDialects())(
           })
         ).item as { id: string; title?: unknown; slug?: unknown };
         expect(draft.title).toBe("");
-        expect(draft.slug).toMatch(GENERATED_SLUG);
+        expect(draft.slug ?? null).toBeNull();
 
         const read = (await t.nextly.findByID({
           collection: "articles",
@@ -127,13 +135,14 @@ describe.each(getConfiguredTestDialects())(
         })) as Record<string, unknown>;
         expect(read.status).toBe("draft");
         expect(read.title).toBe("");
-        expect(read.slug).toBe(draft.slug);
+        expect(read.slug ?? null).toBeNull();
 
         const row = await storedRow(t, "dc_articles", draft.id);
         expect(row.title).toBe("");
-        expect(row.slug).toBe(draft.slug);
+        expect(row.slug).toBeNull();
 
-        // Publishing it is refused, naming the title.
+        // Publishing it is refused, naming only the title: the address is
+        // made from it.
         expect(
           await refused(() =>
             t.nextly.update({
@@ -143,7 +152,7 @@ describe.each(getConfiguredTestDialects())(
               overrideAccess: true,
             })
           )
-        ).toEqual([{ path: "title", code: "REQUIRED" }]);
+        ).toEqual(UNTITLED_REFUSAL);
         const stillDraft = (await t.nextly.findByID({
           collection: "articles",
           id: draft.id,
@@ -152,7 +161,8 @@ describe.each(getConfiguredTestDialects())(
         expect(stillDraft.status).toBe("draft");
         expect(stillDraft.title).toBe("");
 
-        // Titled, it publishes, and keeps the address it was given.
+        // Titled, it publishes, at an address made from that title (the
+        // second numbered, as the first holds it).
         await t.nextly.update({
           collection: "articles",
           id: draft.id,
@@ -167,12 +177,12 @@ describe.each(getConfiguredTestDialects())(
         expect(live).toMatchObject({
           title: "Now named",
           status: "published",
-          slug: draft.slug,
+          slug: index === 0 ? "now-named" : "now-named-2",
         });
       }
     });
 
-    it("refuses a create that publishes with an empty title, naming the title", async () => {
+    it("refuses a create that publishes with an empty title, naming only the title", async () => {
       const t = await boot(dialect);
       expect(
         await refused(() =>
@@ -182,7 +192,7 @@ describe.each(getConfiguredTestDialects())(
             overrideAccess: true,
           })
         )
-      ).toEqual([{ path: "title", code: "REQUIRED" }]);
+      ).toEqual(UNTITLED_REFUSAL);
       const { items } = (await t.nextly.find({
         collection: "articles",
         overrideAccess: true,
@@ -208,7 +218,7 @@ describe.each(getConfiguredTestDialects())(
       });
       const row = await storedRow(t, "dc_articles", created.ids[0]);
       expect(row.title).toBe("");
-      expect(row.slug).toMatch(GENERATED_SLUG);
+      expect(row.slug).toBeNull();
     });
 
     it("titles untitled drafts by their addresses where the title is unique, so two can be saved", async () => {

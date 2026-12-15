@@ -1005,7 +1005,12 @@ export type {
  * The editor's words, spelled once, for every surface a host draws beside the
  * shell's own: a panel it mounts names its places with these.
  */
-export { DESIGN_SEARCH_WORDS, EDITOR_WORDS } from "./glossary/editor-words";
+export {
+  DESIGN_SEARCH_WORDS,
+  EDITOR_WORDS,
+  // The font roles' names, which a host's list of design changes names them by.
+  FONT_ROLE_WORDS,
+} from "./glossary/editor-words";
 export type { EditorWord } from "./glossary/editor-words";
 /*
  * The two class surfaces, and the rules both answer from.

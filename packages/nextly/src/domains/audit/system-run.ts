@@ -103,6 +103,8 @@ const SYSTEM_RUN_KINDS = [
   "system-write",
   "job",
   "scheduled-run",
+  // The trash's daily clean-up, one row per batch it removed.
+  "trash-purge",
 ] as const;
 
 /** One kind of run. */
