@@ -238,11 +238,13 @@ test.describe("a gap on a container in block flow", () => {
     try {
       const response = await visitor.goto(`/${slug}`);
       expect(response?.status()).toBe(200);
-      const onPage = PUBLISHED_IDS.map(each => visitor.locator(`#${each}`));
+      const onPage = PUBLISHED_IDS.map(each =>
+        visitor.locator(`#${each}:visible`)
+      );
       await expect(onPage[0]!).toBeVisible({ timeout: 60_000 });
       await expectSpacing(
         index => onPage[index]!,
-        visitor.locator("#inner-box")
+        visitor.locator("#inner-box:visible")
       );
     } finally {
       await visitor.close();
