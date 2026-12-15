@@ -38,7 +38,7 @@ function weightWords(weight: number | undefined): string | undefined {
   if (weight <= 300) return "light";
   if (weight === 400) return "regular";
   if (weight === 500) return "medium";
-  if (weight === 600) return "semibold";
+  if (weight === 600) return "semi bold";
   return "bold";
 }
 
@@ -62,4 +62,54 @@ export function describeWordStyle(
     weightWords(style.weight),
   ].filter((part): part is string => part !== undefined);
   return parts.length === 0 ? "same as the text around it" : parts.join(", ");
+}
+
+/** What Design › Text's "Word styles" says. */
+export const WORD_STYLE_DESIGN_WORDS = {
+  heading: "Word styles",
+  help: "Named looks for a few words, offered in the text toolbar as Word style.",
+  empty: "No word styles yet.",
+  add: { title: "New word style", add: "Add word style", example: "Accent" },
+  name: "Name",
+  size: "Size",
+  sizeUnit: "% of the text around it",
+  color: "Color",
+  noColor: "No color",
+  weight: "Weight",
+  sameWeight: "Same as the text",
+  sample: "Ready to take your",
+  sampleWords: "Business Growth",
+  sampleAfter: "to the next level?",
+  remove: "Remove…",
+  keep: "Keep",
+  nameNeeded: "Type a name first.",
+  nameTaken: (name: string): string =>
+    `Another word style is already called "${name}".`,
+  sizeRange: (min: number, max: number): string =>
+    `Type a size from ${String(min)} to ${String(max)}.`,
+  removeAsk: (name: string): string =>
+    `Remove ${name}? Words with this style go back to the look of the text around them.`,
+  removeGo: (name: string): string => `Remove ${name}`,
+  removed: (name: string): string => `${name} removed`,
+  edit: (name: string): string => `Edit ${name}`,
+  more: (name: string): string => `More actions for ${name}`,
+} as const;
+
+/**
+ * A style as its Design row lists it: its size as a percent of the text
+ * around it, then its color and weight where it has them ("112% of the
+ * text, Brand, Bold 700").
+ */
+export function wordStyleSummary(
+  style: Pick<WordStyle, "size" | "color" | "weight">,
+  colorName: string | undefined,
+  weightName: string | undefined
+): string {
+  return [
+    `${String(style.size)}% of the text`,
+    style.color === undefined ? undefined : (colorName ?? "own color"),
+    style.weight === undefined ? undefined : weightName,
+  ]
+    .filter((part): part is string => part !== undefined)
+    .join(", ");
 }
