@@ -1,0 +1,214 @@
+/**
+ * The Save and Publish pair where a workflow holds publishing, drawn from the
+ * real document actions host: the review's leading step takes Publish's
+ * place and runs that step, "Request changes…" sits on its arrow, the stage
+ * the page stands in is shown beside it, and a Publish the workflow holds
+ * opens "Ready to publish?" instead of running.
+ */
+import { ShortcutProvider } from "@nextlyhq/ui";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactElement, ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { createTestQueryClient } from "@admin/__tests__/utils";
+import type { PartReview } from "@admin/types/workflows";
+
+import type { ReviewStepState } from "../document-actions";
+import { DocumentActionsHost } from "../DocumentActionsContext";
+import { DocumentSaveAndPublish } from "../DocumentSavePublish";
+import type {
+  DocumentActionBindingsInput,
+  DocumentReviewBinding,
+} from "../useDocumentActionBindings";
+
+const { can } = vi.hoisted(() => ({
+  can: vi.fn((_permission: string) => true),
+}));
+vi.mock("@admin/hooks/useCan", () => ({
+  useCan: (permission: string) => can(permission),
+}));
+
+const ok = { ok: true as const, item: { id: "p1" } };
+const draftPage = { id: "p1", title: "Pricing", status: "draft" };
+
+function Providers({ children }: { children: ReactNode }): ReactElement {
+  return (
+    <QueryClientProvider client={createTestQueryClient()}>
+      <ShortcutProvider isApple={false}>{children}</ShortcutProvider>
+    </QueryClientProvider>
+  );
+}
+
+const SUBMIT: ReviewStepState = {
+  name: "submit",
+  label: "Submit for review",
+  kind: "submit",
+  held: true,
+  primary: true,
+};
+const APPROVE: ReviewStepState = {
+  name: "approve",
+  label: "Approve",
+  kind: "approve",
+  held: true,
+  primary: true,
+};
+const REQUEST: ReviewStepState = {
+  name: "request-changes",
+  label: "Request changes…",
+  kind: "request-changes",
+  held: true,
+  primary: false,
+};
+
+/** The part on screen, standing in `In review`. */
+const inReview: PartReview = {
+  part: null,
+  stage: "review",
+  stageLabel: "In review",
+  stageColour: null,
+  publishable: false,
+  reviewStage: true,
+  enteredAt: null,
+  enteredBy: null,
+  assignee: null,
+  dueAt: null,
+  approval: null,
+  revision: 1,
+  version: null,
+  reviewedVersionNo: null,
+  steps: [],
+  waitingFor: { kind: "roles", roles: [{ id: "r1", name: "Editors" }] },
+  lastMove: null,
+  removedStage: null,
+};
+
+function review(
+  steps: readonly ReviewStepState[],
+  takeStep = vi.fn(async (_step: string) => ({ ok: true as const }))
+): DocumentReviewBinding {
+  return {
+    state: {
+      stageLabel: "In review",
+      publishable: false,
+      steps,
+      waitingFor: "Editors",
+    },
+    takeStep,
+    part: inReview,
+  };
+}
+
+function drawn(over: Partial<DocumentActionBindingsInput> = {}) {
+  const input: DocumentActionBindingsInput = {
+    mode: "edit",
+    hasStatus: true,
+    draftsEnabled: true,
+    entry: draftPage,
+    collectionSlug: "pages",
+    onSaveDraft: vi.fn(async () => ok),
+    onSaveWorkingDraft: vi.fn(async () => ok),
+    onSaveChanges: vi.fn(async () => ok),
+    onPublish: vi.fn(async () => ok),
+    onUnpublish: vi.fn(async () => ok),
+    workflowAttached: true,
+    ...over,
+  };
+  return render(
+    <Providers>
+      <DocumentActionsHost input={input}>
+        <DocumentSaveAndPublish />
+      </DocumentActionsHost>
+    </Providers>
+  );
+}
+
+const pair = () => screen.getByTestId("document-save-publish");
+
+beforeEach(() => {
+  can.mockImplementation(() => true);
+});
+
+describe("the review's leading step takes Publish's place", () => {
+  it("an author who may not publish: Submit for review leads, and runs the step", async () => {
+    can.mockImplementation(permission => !permission.startsWith("publish-"));
+    const takeStep = vi.fn(async (_step: string) => ({ ok: true as const }));
+    drawn({ review: review([SUBMIT], takeStep) });
+
+    const step = within(pair()).getByRole("button", {
+      name: "Submit for review",
+    });
+    expect(step.getAttribute("data-action")).toBe("review-step:submit");
+    expect(step.getAttribute("data-primary")).toBe("true");
+    // Nothing reads Publish beside it.
+    expect(pair().querySelector('[data-action="publish"]')).toBeNull();
+
+    await userEvent.click(step);
+    expect(takeStep).toHaveBeenCalledWith("submit");
+  });
+
+  it("a reviewer: Approve leads, with Request changes… on its arrow", async () => {
+    can.mockImplementation(permission => !permission.startsWith("publish-"));
+    const takeStep = vi.fn(async (_step: string) => ({ ok: true as const }));
+    drawn({ review: review([APPROVE, REQUEST], takeStep) });
+
+    expect(
+      within(pair()).getByRole("button", { name: "Approve" })
+    ).toBeTruthy();
+    // Request changes is not a second button beside it.
+    expect(
+      within(pair()).queryByRole("button", { name: "Request changes…" })
+    ).toBeNull();
+
+    await userEvent.click(
+      within(pair()).getByRole("button", { name: "More ways to publish" })
+    );
+    const row = await screen.findByRole("menuitem", {
+      name: "Request changes…",
+    });
+    await userEvent.click(row);
+    expect(takeStep).toHaveBeenCalledWith("request-changes");
+  });
+
+  it("shows the stage the page stands in beside the pair", () => {
+    can.mockImplementation(permission => !permission.startsWith("publish-"));
+    drawn({ review: review([APPROVE, REQUEST]) });
+
+    const stage = screen.getByTestId("document-review-stage");
+    expect(stage.textContent).toContain("In review");
+    expect(stage.getAttribute("title")).toBe(
+      "Review stage: In review, waiting for Editors"
+    );
+  });
+
+  it("shows no stage where no workflow holds the page", () => {
+    drawn({ workflowAttached: false });
+    expect(screen.queryByTestId("document-review-stage")).toBeNull();
+  });
+
+  it("shows no stage for a part that stands in none, a live page with nothing waiting", () => {
+    drawn({
+      review: { ...review([]), part: { ...inReview, stage: null } },
+    });
+    expect(screen.queryByTestId("document-review-stage")).toBeNull();
+  });
+});
+
+describe("a Publish the workflow holds", () => {
+  it("is drawn held and opens Ready to publish?, running nothing", async () => {
+    const onPublish = vi.fn(async () => ok);
+    // A publisher with no step of their own to take here.
+    drawn({ onPublish, review: review([]) });
+
+    const publish = within(pair()).getByRole("button", { name: /Publish/ });
+    expect(publish.getAttribute("data-held")).toBe("");
+
+    await userEvent.click(publish);
+    expect(
+      await screen.findByRole("dialog", { name: "Ready to publish?" })
+    ).toBeTruthy();
+    expect(onPublish).not.toHaveBeenCalled();
+  });
+});

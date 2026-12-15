@@ -478,6 +478,40 @@ for (const dialect of getConfiguredTestDialects()) {
       expect(await t.nextly.count({ collection: PLAIN })).toEqual(before);
     });
 
+    it("a duplicate is refused to a caller who may read the source but not create", async () => {
+      // Published, so the reader's own read of it passes, and only the
+      // create gate can refuse.
+      const entryId = await makeEntry(t, PLAIN, { status: "published" });
+      const entry = `collections/${PLAIN}/entries/${entryId}`;
+      expect((await rest("GET", entry, callers.reader)).ok).toBe(true);
+      const before = await t.nextly.count({ collection: PLAIN });
+      const res = await rest("POST", `${entry}/duplicate`, callers.reader);
+      expect(REFUSED).toContain(res.status);
+      expect(await t.nextly.count({ collection: PLAIN })).toEqual(before);
+    });
+
+    it("a duplicate of a published entry asked for as a draft is stored a draft", async () => {
+      const entryId = await makeEntry(t, PLAIN, {
+        title: "live body",
+        status: "published",
+      });
+      const res = await rest(
+        "POST",
+        `collections/${PLAIN}/entries/${entryId}/duplicate`,
+        callers.editor,
+        { overrides: { status: "draft" } }
+      );
+      expect(res.status).toBe(201);
+      const { item } = (await res.json()) as { item: { id: string | number } };
+      const copy = (await t.nextly.findByID({
+        collection: PLAIN,
+        id: String(item.id),
+        status: "all",
+      })) as Record<string, unknown> | null;
+      expect(copy?.status).toBe("draft");
+      expect(copy?.title).toBe("live body (Copy)");
+    });
+
     describe("a duplicate of a draft, read as the caller", () => {
       const duplicatePath = (collection: string, id: string) =>
         `collections/${collection}/entries/${id}/duplicate`;

@@ -47,29 +47,30 @@ import type { Release, ReleaseDocumentRef } from "@admin/types/releases";
 import {
   ActionOptionsMenu,
   COMPACT_MENU_CLASS,
-  compactRows,
+  CompactLeadingAction,
   DOCUMENT_OPTIONS_LABEL,
   PUBLISH_OPTIONS_LABEL,
+  type Bound,
 } from "./DocumentActionBar";
 import {
   useDocumentActionsContext,
   useHostedStored,
   useSaveChipDrawn,
 } from "./DocumentActionsContext";
-import { bindingsThroughRun } from "./DocumentSurfaceControls";
 import { useDocumentIdentity } from "./EntryFormContext";
+import { pairRows } from "./pair-arrow";
 import {
   LIFE_STAGE_LABEL,
   lifeStage,
   type LifeStage,
 } from "./panels/pill-state";
 import { useHostedRecoveryOffer } from "./RecoveryOfferContext";
+import { ReviewStageMark } from "./ReviewStageMark";
 import {
   LAST_VISIT_NOTICE,
   NOTHING_TO_SAVE,
   goesLiveText,
   publishButtonView,
-  publishShown,
   saveButtonView,
   type PublishButtonView,
   type SaveButtonView,
@@ -198,7 +199,9 @@ function HostedSaveAndPublish({
       stored?.at ??
       null,
   });
-  const withPublish = publishShown(lifecycle);
+  // What the pair draws, as the document's ⋯ rows read it too.
+  const { reviewLead, withPublish, canSave, options, danger } =
+    pairRows(hosted);
   const publish = withPublish
     ? publishButtonView({
         lifecycle,
@@ -208,11 +211,6 @@ function HostedSaveAndPublish({
       })
     : null;
   const failure = failureOf(hosted);
-  // Absent where this person may not change the document: nothing then
-  // claims to save it.
-  const canSave =
-    hosted.bindings.save !== undefined &&
-    hosted.actions.some(action => action.id === "save");
   // Held while Publish stores the work, which it says itself.
   const held =
     hosted.storingAction === "publish" ? PUBLISHING_REASON : saveHeld(hosted);
@@ -245,17 +243,10 @@ function HostedSaveAndPublish({
     { name: "document-nothing-to-save" }
   );
 
-  const { options, danger } = compactRows(
-    hosted.actions,
-    bindingsThroughRun(hosted),
-    {
-      withToolbar: false,
-    }
-  );
   // An arrow only where it has a row to hold: one that opens empty reads
   // as broken.
   const hasRows = options.length + danger.length > 0;
-  const saveLeads = !withPublish;
+  const saveLeads = !withPublish && reviewLead === undefined;
   const saveArrow =
     canSave && saveLeads && hasRows ? (
       <ActionOptionsMenu
@@ -277,6 +268,11 @@ function HostedSaveAndPublish({
         className="flex shrink-0 items-center gap-1.5"
         data-testid="document-save-publish"
       >
+        {/* Where the page stands in its review, first, before what moves it on. */}
+        <ReviewStageMark
+          part={hosted.reviewPart}
+          live={lifecycle.status === "published"}
+        />
         {offer !== null && hosted.dirty ? (
           // Changes from the last visit, after an edit since: Save stores
           // the edit, and the offer to put them back is here.
@@ -319,37 +315,16 @@ function HostedSaveAndPublish({
           )}
           {saveArrow}
         </div>
-        {publish === null ? null : (
-          <div className="flex items-center" data-publish-split="">
-            <WithTooltip
-              tooltip={
-                publishActs(publish) && publishHeld !== undefined
-                  ? publishHeld
-                  : tooltipOf(publish)
-              }
-            >
-              <PublishButton
-                view={publish}
-                onPress={() => {
-                  void hosted.publishLatest?.();
-                }}
-                reason={publishHeld}
-                joined={hasRows}
-              />
-            </WithTooltip>
-            {hasRows ? (
-              <ActionOptionsMenu
-                options={options}
-                dangerOptions={danger}
-                optionsLabel={PUBLISH_OPTIONS_LABEL}
-                menuClassName={COMPACT_MENU_CLASS}
-                triggerClassName={
-                  publishQuiet(publish) ? ARROW_QUIET : undefined
-                }
-              />
-            ) : null}
-          </div>
-        )}
+        <PublishPlace
+          reviewLead={reviewLead}
+          publish={publish}
+          held={publishHeld}
+          onPublish={() => {
+            void hosted.publishLatest?.();
+          }}
+          options={options}
+          danger={danger}
+        />
         <PairLiveRegions
           save={save}
           publish={publish}
@@ -358,6 +333,67 @@ function HostedSaveAndPublish({
         />
       </div>
     </FailureNotice>
+  );
+}
+
+/**
+ * What stands in Publish's place: the review's leading action where it
+ * decides one, otherwise Publish saying the page's state, each with the
+ * other ways to publish on its arrow; nothing where neither is offered.
+ */
+function PublishPlace({
+  reviewLead,
+  publish,
+  held,
+  onPublish,
+  options,
+  danger,
+}: {
+  reviewLead: Bound | undefined;
+  publish: PublishButtonView | null;
+  /** Why Publish can't run now, where it can't. */
+  held: string | undefined;
+  onPublish: () => void;
+  options: Bound[];
+  danger: Bound[];
+}): JSX.Element | null {
+  if (reviewLead !== undefined) {
+    return (
+      <CompactLeadingAction
+        primary={reviewLead}
+        options={options}
+        danger={danger}
+      />
+    );
+  }
+  if (publish === null) return null;
+  // An arrow only where it has a row to hold: one that opens empty reads
+  // as broken.
+  const hasRows = options.length + danger.length > 0;
+  return (
+    <div className="flex items-center" data-publish-split="">
+      <WithTooltip
+        tooltip={
+          publishActs(publish) && held !== undefined ? held : tooltipOf(publish)
+        }
+      >
+        <PublishButton
+          view={publish}
+          onPress={onPublish}
+          reason={held}
+          joined={hasRows}
+        />
+      </WithTooltip>
+      {hasRows ? (
+        <ActionOptionsMenu
+          options={options}
+          dangerOptions={danger}
+          optionsLabel={PUBLISH_OPTIONS_LABEL}
+          menuClassName={COMPACT_MENU_CLASS}
+          triggerClassName={publishQuiet(publish) ? ARROW_QUIET : undefined}
+        />
+      ) : null}
+    </div>
   );
 }
 

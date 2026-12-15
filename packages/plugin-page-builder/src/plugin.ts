@@ -30,6 +30,7 @@ import {
   registerDeclaredBlocks,
   runningBlocks,
 } from "./blocks/registration-service";
+import { clientRoles } from "./client-roles";
 import { collectionReach } from "./collection-reach";
 import { ensureCompositionGraphRow } from "./composition-graph-lock";
 import {
@@ -104,6 +105,7 @@ import {
 } from "./plugin-definition/layouts";
 import {
   componentStoreOf,
+  hostStoreOf,
   refreshCodeTier,
   refuseStoreSharingAPluginSlug,
   type PageBuilderOptions,
@@ -704,6 +706,10 @@ export const pageBuilder = (
         // (`fields/role-rights`).
         ...ROLE_RIGHT_DECLARATIONS,
       ],
+      // Two ready-made client roles, Content editor and Page builder, each an
+      // Editor narrowed by those switches, kept in step with the site's
+      // Editor. Defined, never given to anyone.
+      roles: clientRoles(hostStoreOf(componentStoreOf(opts))),
 
       // No `publish` permission of its own: publishing a page is each
       // collection's own Can publish level (`publish-<collection>`), which
