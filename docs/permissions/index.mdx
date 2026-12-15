@@ -94,10 +94,15 @@ export const reviewers = definePlugin({
       {
         slug: "reviewer",
         name: "Reviewer",
-        description: "Edits and publishes posts, deletes nothing.",
+        description: "Edits and publishes posts, and never deletes one.",
         basedOn: "editor",
-        // Every action on `media`, and deleting posts.
-        without: [{ resource: "media" }, { resource: "posts", actions: ["delete"] }],
+        // Every action on `media`; and on posts, deleting one and emptying
+        // the trash, which deletes for good. Other collections the Editor
+        // reaches keep the Editor's actions.
+        without: [
+          { resource: "media" },
+          { resource: "posts", actions: ["delete", "empty"] },
+        ],
         // Added back after `without`: reading media.
         permissionSlugs: ["read-media"],
       },

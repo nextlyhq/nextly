@@ -74,7 +74,11 @@ export function collectRoles(
     };
     const { slug } = role;
 
-    const prev = seen.get(slug);
+    // Folded: MySQL's collation reads `Client` and `client` as one role, so
+    // two declarations differing only in case would keep one role in step
+    // with both, each set written over the other's.
+    const folded = slug.toLowerCase();
+    const prev = seen.get(folded);
     if (prev !== undefined) {
       throw new Error(
         `NEXTLY_ROLE_COLLISION: role slug "${slug}" is declared by both "${prev}" and "${owner}". Role slugs must be unique.`
@@ -88,16 +92,20 @@ export function collectRoles(
       );
     }
 
-    refuseOwnerOnly(role, owner);
+    // Judged as the role will hold them, after the host's renames: a rename
+    // could otherwise make a permission only owners grant out of one that
+    // reads as harmless where it is declared.
+    const permissionSlugs = (role.permissionSlugs ?? []).map(rename);
+    refuseOwnerOnly({ ...role, permissionSlugs }, owner);
     refuseUnknownPreset(role, owner);
     refusePresetSlugKeptInStep(role, owner);
 
-    seen.set(slug, owner);
+    seen.set(folded, owner);
     out.push({
       slug,
       name: role.name,
       description: role.description,
-      permissionSlugs: (role.permissionSlugs ?? []).map(rename),
+      permissionSlugs,
       level: role.level ?? 0,
       owner,
       ...(role.basedOn === undefined ? {} : { basedOn: role.basedOn }),

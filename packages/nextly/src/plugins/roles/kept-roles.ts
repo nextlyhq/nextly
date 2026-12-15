@@ -136,6 +136,10 @@ async function keepOne(
     );
     return;
   }
+  // Now declared by `role.owner`: the record says so, so a release judges it
+  // by who declares it today (the app's role, taken over from a removed
+  // plugin, is never released by a migrate).
+  await recordOwner(meta, role);
   await container.rolePermissions.setRolePermissions(
     existing.id,
     permissionIds,
@@ -171,6 +175,12 @@ async function keptSetOf(
     { without: role.without ?? [], permissionSlugs: role.permissionSlugs },
     stored
   );
+}
+
+/** Record `role.owner` as who declares the kept role `role.slug`, where it is not already. */
+async function recordOwner(meta: MetaService, role: KeptRole): Promise<void> {
+  const key = recordKey(role.slug);
+  if ((await meta.get(key)) !== role.owner) await meta.upsert(key, role.owner);
 }
 
 /**

@@ -216,4 +216,25 @@ describe("collectRoles", () => {
       { resource: "posts" },
     ]);
   });
+
+  it("refuses a plugin's role whose permission a host's rename turns into Manage AI access", () => {
+    const renamed = {
+      ...plugin("@a/p", [
+        { slug: "editors", name: "Editors", permissionSlugs: ["manage-posts"] },
+      ]),
+      renameMap: { posts: "ai-access" },
+    } as unknown as PluginDefinition;
+    expect(() => collectRoles(cfg(), [renamed])).toThrow(
+      'Role "editors", declared by "@a/p", bundles "manage-ai-access", which only an owner grants.'
+    );
+  });
+
+  it("throws on two role slugs that differ only in letter case, which MySQL reads as one", () => {
+    expect(() =>
+      collectRoles(cfg(), [
+        plugin("@a/p", [{ slug: "client", name: "A", permissionSlugs: [] }]),
+        plugin("@b/p", [{ slug: "Client", name: "B", permissionSlugs: [] }]),
+      ])
+    ).toThrow(/declared by both "@a\/p" and "@b\/p"/);
+  });
 });

@@ -417,5 +417,37 @@ describe.each(getConfiguredTestDialects())(
         'already has a role with the slug "client-editor"'
       );
     });
+
+    it("keeps a role the app takes over from a removed plugin, under the app's record, so a migrate never releases it", async () => {
+      const { logger } = recordingLogger();
+      const { handle, c } = await boot(dialect, logger);
+      await seedPermissionsAndRolePresets();
+      const adapter = handle.adapter as unknown as DrizzleAdapter;
+      // The plugin is gone, and the app declares the same role itself.
+      await seedPluginRoles(
+        adapter,
+        collectRoles(
+          {
+            roles: [
+              {
+                slug: "client-editor",
+                name: "Client editor",
+                permissionSlugs: [],
+                basedOn: "editor",
+              },
+            ],
+          },
+          []
+        ),
+        logger,
+        { releaseUndeclared: true }
+      );
+      const role = await c.roles.findRoleIdBySlug("client-editor");
+      expect((await c.roles.getRoleById(role!.id)).isSystem).toBe(true);
+
+      // A migrate, which reads no app roles.
+      await seedPluginRoles(adapter, [], logger, { releaseUndeclared: true });
+      expect((await c.roles.getRoleById(role!.id)).isSystem).toBe(true);
+    });
   }
 );
