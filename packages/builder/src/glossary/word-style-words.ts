@@ -69,7 +69,7 @@ export const WORD_STYLE_DESIGN_WORDS = {
   heading: "Word styles",
   /** The section's ⓘ: its name and what it opens. */
   about: "About Word styles",
-  help: "A word style gives a few words a look of their own: a size relative to the text around them, and a color or weight if you like. Authors pick one from the text toolbar's Word style.",
+  help: "A word style makes a few words stand out: a size relative to the text around them, and a color or weight if you like. Authors pick one from the text toolbar's Word style.",
   empty: "No word styles yet.",
   add: { title: "New word style", add: "Add word style", example: "Accent" },
   name: "Name",
