@@ -269,9 +269,6 @@ export async function createAdapter(
     loadAdapter(type, adapterConfig, url),
     loadDialectTables(type),
   ]);
-  // A MySQL server names the collation its slug columns compare exactly by;
-  // read from this adapter once it has connected (`slugCollationMysql`).
-  useServerCollation(adapter);
   try {
     await adapter.connect();
   } catch (error) {
@@ -286,6 +283,10 @@ export async function createAdapter(
     }
     throw sqliteDriverError(error, projectFixManager(process.cwd())) ?? error;
   }
+  // A MySQL server names the collation its slug columns compare exactly by
+  // (`slugCollationMysql`). Recorded once connected, so an adapter that
+  // failed to connect never replaces one whose server has answered.
+  useServerCollation(adapter);
   return adapter;
 }
 

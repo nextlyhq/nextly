@@ -102,7 +102,8 @@ export interface ColumnSpec {
   typeModifier?: string;
   // The collation a MySQL text column compares by, where it matters: the
   // desired side states it only for a column that must compare exactly (a
-  // collection's `slug`, `utf8mb4_bin`), and MySQL introspection reports the
+  // collection's `slug`, the server's exact NO PAD collation such as
+  // `utf8mb4_0900_bin`), and MySQL introspection reports the
   // live one for every text column. `""` stands for "the table's default",
   // for a snapshot written before collations were recorded. The diff plans a
   // change only where both sides state one and they differ, so a column the

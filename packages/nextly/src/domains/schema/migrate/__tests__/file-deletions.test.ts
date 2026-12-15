@@ -764,6 +764,32 @@ describe("a string column widened", () => {
       ).toEqual([]);
     });
 
+    it("names nothing when the collation moves to its character set's binary NO PAD one, from any collation of the set", () => {
+      expect(
+        read(
+          "mysql",
+          [
+            // MySQL 8.0.17's, from the default and from the PAD SPACE binary one.
+            "ALTER TABLE `posts` MODIFY COLUMN `slug` varchar(255) COLLATE utf8mb4_0900_bin NOT NULL",
+            "ALTER TABLE posts MODIFY COLUMN code varchar(255) COLLATE utf8mb4_0900_bin",
+            // MariaDB's.
+            "ALTER TABLE posts MODIFY COLUMN title varchar(255) COLLATE utf8mb4_nopad_bin NOT NULL",
+          ],
+          live
+        )
+      ).toEqual([]);
+      // Still only the set's own: a binary collation of another set converts every value.
+      expect(
+        read(
+          "mysql",
+          [
+            "ALTER TABLE posts MODIFY COLUMN legacy varchar(255) COLLATE utf8mb4_0900_bin",
+          ],
+          live
+        )
+      ).toEqual([column("posts", "legacy")]);
+    });
+
     it("judges what else the restatement changes by the rules a restatement without a collation meets", () => {
       // NOT NULL to nullable keeps every value, with no collation stated and with one.
       expect(

@@ -138,6 +138,23 @@ describe("the collation a server compares text exactly by", () => {
     expect(found).toEqual({ name: "utf8mb4_bin", padsTrailingSpaces: false });
   });
 
+  it("is not known, rather than a later candidate, when a query fails for another reason", async () => {
+    let asked = 0;
+    const flaky: CollationQueryClient = {
+      query: () => {
+        asked += 1;
+        return asked === 1
+          ? Promise.reject(
+              Object.assign(new Error("Connection lost"), { errno: 2013 })
+            )
+          : Promise.resolve([[{ name: "utf8mb4_bin", padded: 1 }], []]);
+      },
+    };
+    await expect(probeExactCollation(flaky, null)).rejects.toThrow(
+      "Connection lost"
+    );
+  });
+
   it("a server that answers none is not known", async () => {
     await expect(probeExactCollation(server({}), null)).resolves.toBe(
       undefined

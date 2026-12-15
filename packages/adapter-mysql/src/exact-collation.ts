@@ -52,7 +52,22 @@ export function exactCollationCandidates(
     : [MYSQL_EXACT, MARIADB_EXACT, PADDED_BINARY];
 }
 
-/** One candidate as the server answered it, or undefined where it refused it. */
+/**
+ * MySQL's errors for a collation the server lacks: `ER_UNKNOWN_COLLATION`
+ * (1273), and `ER_COLLATION_CHARSET_MISMATCH` (1253) for one not of the
+ * character set. MariaDB and TiDB answer with the same numbers.
+ */
+const ABSENT_COLLATION_ERRNOS: ReadonlySet<number> = new Set([1273, 1253]);
+
+function isAbsentCollation(error: unknown): boolean {
+  const errno = (error as { errno?: unknown } | null)?.errno;
+  return typeof errno === "number" && ABSENT_COLLATION_ERRNOS.has(errno);
+}
+
+/**
+ * One candidate as the server answered it, or undefined where the server has
+ * no such collation. Throws on any other failure.
+ */
 async function ask(
   client: CollationQueryClient,
   candidate: string
@@ -64,9 +79,12 @@ async function ask(
     answer = await client.query(
       `SELECT COLLATION(${literal}) AS name, (${literal} = _utf8mb4'a ') AS padded`
     );
-  } catch {
-    // An unknown collation: the server has no such name.
-    return undefined;
+  } catch (error) {
+    // The server has no such collation. Any other failure (a lost
+    // connection, a timeout) says nothing about the candidate, so the whole
+    // answer is unknown rather than a later candidate's.
+    if (isAbsentCollation(error)) return undefined;
+    throw error;
   }
   const rows = Array.isArray(answer) ? (answer[0] as unknown) : undefined;
   const row = Array.isArray(rows)
@@ -81,7 +99,8 @@ async function ask(
 /**
  * The server's exact collation: the first candidate that compares without
  * padding, else the first it has at all (which pads, and is reported so).
- * Undefined where the server answered none, which callers read as not known.
+ * Undefined where the server answered none, which callers read as not known;
+ * rejects where a query failed for another reason than a missing collation.
  */
 export async function probeExactCollation(
   client: CollationQueryClient,

@@ -280,6 +280,43 @@ describe("the slug column's collation", () => {
     expect(diffSnapshots({ tables: [live] }, { tables: [want] })).toEqual([]);
   });
 
+  it("reads MySQL's and MariaDB's exact NO PAD collations of one set as one, and a padding one as another", () => {
+    // A MariaDB column (or a file snapshot) against MySQL's name: one
+    // comparison under two names, so no move and no drift either way.
+    const want = desired("mysql");
+    const withSlug = (collation: string): TableSpec => ({
+      ...want,
+      columns: want.columns.map(column =>
+        column.name === "slug" ? { ...column, collation } : column
+      ),
+    });
+    expect(
+      diffSnapshots(
+        { tables: [withSlug("utf8mb4_nopad_bin")] },
+        { tables: [want] }
+      )
+    ).toEqual([]);
+    expect(
+      diffSnapshots(
+        { tables: [want] },
+        { tables: [withSlug("utf8mb4_nopad_bin")] }
+      )
+    ).toEqual([]);
+    // Not across sets, and not with the one that pads.
+    expect(
+      diffSnapshots(
+        { tables: [withSlug("latin1_nopad_bin")] },
+        { tables: [want] }
+      ).map(op => op.type)
+    ).toEqual(["change_column_collation"]);
+    expect(
+      diffSnapshots(
+        { tables: [withSlug("utf8mb4_bin")] },
+        { tables: [withSlug("utf8mb4_nopad_bin")] }
+      ).map(op => op.type)
+    ).toEqual(["change_column_collation"]);
+  });
+
   it("is MySQL's own name before the server has answered, and after one of another dialect", () => {
     useServerCollation(serverReporting(undefined));
     expect(slugOf(desired("mysql"))?.collation).toBe("utf8mb4_0900_bin");
