@@ -16,7 +16,6 @@ import type { Control, FieldValues } from "react-hook-form";
 
 import { siteSheet } from "../../../site-style";
 import { contributedInspector } from "../../contributed-blocks";
-import { FONTS_SCREEN_VIEW } from "../design/design-panel";
 import {
   offerableFaces,
   offerableTokens,
@@ -69,7 +68,7 @@ export function withBuilderSets(
 
 /** The inspector, given the same readings the canvas draws with. */
 export function editorInspector<TFieldValues extends FieldValues>(
-  view: EditorView,
+  view: EditorView & { manageFonts: () => void },
   verbs: CardVerbs,
   sharedStyles: SharedStylesHost,
   form: EntryForm<TFieldValues>
@@ -90,7 +89,6 @@ export function editorInspector<TFieldValues extends FieldValues>(
     configSiteStyle,
     siteStylePending,
     siteStyleError,
-    requestPanel,
     componentFacts,
     componentVariants,
   } = view;
@@ -180,7 +178,7 @@ export function editorInspector<TFieldValues extends FieldValues>(
       )}
       // The Font control lists only what the site can draw: the faces the
       // canvas loads, of which those from the site's code cannot be removed,
-      // and a way to the Fonts screen, over the left side, to add one.
+      // and "Manage fonts…", the way to the site's Fonts screen, to add one.
       fonts={{
         faces: offerableFaces(
           canvasSiteStyle,
@@ -188,7 +186,7 @@ export function editorInspector<TFieldValues extends FieldValues>(
           siteStyleError
         ),
         fromCode: configSiteStyle.fonts ?? [],
-        onManageFonts: () => requestPanel("design", FONTS_SCREEN_VIEW),
+        onManageFonts: view.manageFonts,
       }}
       // "Edit block styles" under the Block style tiles: Design's Styles tab,
       // at the block's type.
