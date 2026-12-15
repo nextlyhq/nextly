@@ -132,4 +132,23 @@ describe("the editor's Settings door", () => {
     expect(siteReturn?.()).toBe(gear);
     asker.remove();
   });
+
+  it("hands focus to Manage fonts as Design draws it now, where Design was drawn afresh meanwhile", () => {
+    const manage = (): HTMLButtonElement => {
+      const button = document.createElement("button");
+      button.setAttribute("data-fonts-manage", "");
+      document.body.append(button);
+      return button;
+    };
+    const asker = manage();
+    asker.focus();
+    const { rerender } = render(<Host open={false} openedBy="request" />);
+    act(() => request?.askSite("fonts"));
+    rerender(<Host open openedBy="request" />);
+    asker.remove();
+    const redrawn = manage();
+    expect(siteReturn?.()).toBe(redrawn);
+    redrawn.remove();
+    expect(siteReturn?.()).toBe(gear);
+  });
 });

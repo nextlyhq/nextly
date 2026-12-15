@@ -14,7 +14,7 @@
  * @module admin/fonts/fonts-tab
  */
 import { usePluginClientConfig } from "@nextlyhq/plugin-sdk/admin";
-import { useMemo, type JSX } from "react";
+import { useContext, useEffect, useMemo, useRef, type JSX } from "react";
 
 import { readSiteStyleRecord } from "../../site-style-record";
 import { SiteFontsScreen } from "../editor/design/site-style-fonts";
@@ -26,7 +26,43 @@ import {
   TokensStudio,
 } from "../editor/design/site-style-studios";
 import { PLUGIN_SOURCE } from "../editor/mount/stored-document";
-import { useSiteStyle } from "../site-style-client";
+import {
+  sameSection,
+  SiteStyleHistoryContext,
+  useSiteStyle,
+} from "../site-style-client";
+
+/**
+ * Has the builder's other surfaces read the variables afresh once this tab
+ * goes, where they changed while it was drawn.
+ *
+ * The Design panel stays mounted behind Settings, and its studio shows its
+ * own copy of the variables once one was edited there: a font given another
+ * job here would leave Design showing the earlier one. What was saved here is
+ * drawn over the read at once, so nothing has to land first. Outside an
+ * editor there is no such surface.
+ */
+function useOthersFollow(tokens: unknown): void {
+  const history = useContext(SiteStyleHistoryContext);
+  const now = useRef({ history, tokens });
+  useEffect(() => {
+    now.current = { history, tokens };
+  });
+  // What the site held as the tab was first drawn with it read.
+  const first = useRef<{ tokens: unknown } | null>(null);
+  const read = tokens !== undefined;
+  useEffect(() => {
+    if (read) first.current ??= { tokens: now.current.tokens };
+  }, [read]);
+  useEffect(
+    () => () => {
+      const { history: editor, tokens: last } = now.current;
+      if (first.current === null) return;
+      if (!sameSection(first.current.tokens, last)) editor?.rewritten?.();
+    },
+    []
+  );
+}
 
 /**
  * The site's fonts, read from the site's stored style over its code's.
@@ -47,6 +83,7 @@ export function SiteFontsTab(): JSX.Element {
   // The text styles Site text rows follow, so a font one draws is guarded
   // here as in the builder.
   const classes = read.siteStyle?.classes;
+  useOthersFollow(read.siteStyle?.tokens);
   return (
     // The builder's own tokens, so the screen draws as it does there.
     <div className="nx-builder-tokens nx-fonts-page">

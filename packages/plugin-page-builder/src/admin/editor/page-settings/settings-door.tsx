@@ -35,6 +35,9 @@ export type SettingsDialogState = Parameters<
   NonNullable<BuilderShellProps["renderSettings"]>
 >[0];
 
+/** Design's "Manage fonts…", by the mark focus returns to it by. */
+const MANAGE_FONTS = "[data-fonts-manage]";
+
 /** The dialog's two parts: Page settings, or the site's on a tab. */
 type Door = SettingsTab | "page";
 
@@ -52,6 +55,18 @@ function doorFor(
 /** The control that asked for the site's Settings, where one did. */
 function siteAskedFrom(request: SettingsTabRequest | null): HTMLElement | null {
   return request?.siteAsked() === undefined ? null : request.siteAskedFrom();
+}
+
+/**
+ * The control that asked, as it is on the screen now: itself, or Design's
+ * "Manage fonts…" where Design was drawn afresh meanwhile, as it is after a
+ * font is given another job in Settings. None once it is gone for good.
+ */
+function askerNow(asker: HTMLElement | null): HTMLElement | null {
+  if (asker === null || asker.isConnected) return asker;
+  return asker.matches(MANAGE_FONTS)
+    ? asker.ownerDocument.querySelector<HTMLElement>(MANAGE_FONTS)
+    : null;
 }
 
 /** What an ask made while the dialog is open moves it to, if anything. */
@@ -106,7 +121,7 @@ export function SettingsDoor({
   // shell sends it (the button that opened Settings, or the gear).
   const { returnFocus } = dialog;
   const returnSiteFocus = useCallback(
-    () => (askedFrom?.isConnected === true ? askedFrom : returnFocus()),
+    () => askerNow(askedFrom) ?? returnFocus(),
     [askedFrom, returnFocus]
   );
   useEffect(() => {

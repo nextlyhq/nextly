@@ -43,6 +43,8 @@ vi.mock("../editor/design/publish-design-changes", () => ({
 }));
 
 vi.mock("../site-style-client", async () => ({
+  sameSection: (a: unknown, b: unknown) =>
+    JSON.stringify(a ?? null) === JSON.stringify(b ?? null),
   // Outside an editor: no history, and nothing drawn over the read.
   SiteStyleHistoryContext: (await import("react")).createContext(null),
   SiteStylePreviewContext: (await import("react")).createContext(new Map()),
@@ -99,6 +101,7 @@ vi.mock("../variables-client", () => {
 });
 
 const { SiteFontsTab } = await import("./fonts-tab");
+const { SiteStyleHistoryContext } = await import("../site-style-client");
 const { RemountOnStyleReplay, StyleRevisionContext } = await import(
   "../editor/design/site-style-history"
 );
@@ -185,6 +188,31 @@ describe("the Fonts tab", () => {
     rerender(after(1));
     expect(screen.getByRole("region", { name: "Fonts" })).not.toBe(before);
     expect(screen.getByRole<HTMLInputElement>("textbox").value).toBe("768");
+  });
+
+  it("has the builder's Design panel read afresh as it goes, only where the variables changed", () => {
+    // Design stays mounted behind Settings with its own copy of them.
+    const rewritten = vi.fn();
+    const inEditor = () => (
+      <SiteStyleHistoryContext.Provider
+        value={{ record: () => () => undefined, settled: new Map(), rewritten }}
+      >
+        <SiteFontsTab />
+      </SiteStyleHistoryContext.Provider>
+    );
+    read.more = { tokens: { tokens: [] } };
+    const looked = render(inEditor());
+    looked.unmount();
+    expect(rewritten).not.toHaveBeenCalled();
+
+    const edited = render(inEditor());
+    read.more = {
+      tokens: { tokens: [], siteText: { h1: { textStyle: "ts-display" } } },
+    };
+    edited.rerender(inEditor());
+    expect(rewritten).not.toHaveBeenCalled();
+    edited.unmount();
+    expect(rewritten).toHaveBeenCalledTimes(1);
   });
 
   it("offers both ways to add a font to a role that may change the design", () => {
