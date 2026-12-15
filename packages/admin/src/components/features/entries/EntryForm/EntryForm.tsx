@@ -166,6 +166,7 @@ import {
 } from "./useDocumentActionBindings";
 import { useDocumentLockSurface } from "./useDocumentLockSurface";
 import { useDocumentPanel } from "./useDocumentPanel";
+import { useDuplicateDocument } from "./useDuplicateDocument";
 import {
   useEntryForm,
   getCollectionFields,
@@ -1327,6 +1328,7 @@ export function EntryForm({
     workflowExpected: collection.workflow != null,
   });
 
+  const copying = useDuplicateDocument(collection, savedEntryId);
   const documentActionsInput: DocumentActionBindingsInput = {
     mode,
     hasStatus,
@@ -1374,6 +1376,7 @@ export function EntryForm({
       ? { onDelete: handleDelete }
       : {}),
     onDiscardWorkingDraft: handleDiscardWorkingDraft,
+    ...copying,
     ...(review.binding === undefined ? {} : { review: review.binding }),
     // Known before the entry exists, so a new one leads with Save draft.
     workflowAttached: collection.workflow != null,
@@ -1823,6 +1826,8 @@ above). */}
                   {...(canPreview
                     ? { openPreview: entryPreview.openPreview }
                     : {})}
+                  // The share link's document, for a view's own share.
+                  share={shareDocument}
                   // Beside the form only where the pane can show: as the
                   // bar's pane toggle, and not under a document view, which
                   // takes the window alone.

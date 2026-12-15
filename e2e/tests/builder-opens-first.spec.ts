@@ -206,27 +206,31 @@ test.describe("the builder's ⋯ menu", () => {
     await expect(await block(page, SECOND)).toHaveCount(0);
   });
 
-  test("Open in the content editor at the bottom of Page settings does the same", async ({
+  // Page settings' door opens the page's Details now, the form's own fields in
+  // the editor, with no way out to the form there (the editor's ⋯ keeps it),
+  // so the case asserts Details holds the unsaved edit instead.
+  test("Page settings' door opens Details, keeping an unsaved edit, with no way out to the form", async ({
     page,
   }) => {
-    const title = `Open in the content editor from settings ${RUN}`;
+    const title = `Details from Page settings ${RUN}`;
     const id = await savePage(page.request, title);
     await gotoAdmin(page, `${LIST}/${id}/builder?field=content`);
     await builderOpen(page);
     await deleteSecondHeading(page);
 
-    const settings = await openPageSettings(page);
-    await expect(
-      settings.getByText("Saved with the page when you Save or Publish.")
-    ).toBeVisible();
-    await settings
-      .getByRole("button", { name: "Open in the content editor" })
-      .click();
-    await expect(page).toHaveURL(formAt(id));
+    const details = await openPageSettings(page);
+    await expect(page).toHaveURL(/[?&]view=details/);
     await expect(leaveQuestion(page)).toHaveCount(0);
     await expect(
-      page.getByTestId("document-bar").getByText("Unsaved changes")
-    ).toBeVisible();
+      details.getByRole("button", { name: "Open in the content editor" })
+    ).toHaveCount(0);
+    // Back on the page, the edit is still there.
+    await page
+      .getByRole("group", { name: "View" })
+      .getByRole("button", { name: "Page" })
+      .click();
+    await expect(await block(page, FIRST)).toBeVisible();
+    await expect(await block(page, SECOND)).toHaveCount(0);
   });
 
   test("Pin to dashboard pins the page, with the entry page's toast and Undo, and the dashboard shows it", async ({

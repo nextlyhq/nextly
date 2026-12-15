@@ -9,6 +9,7 @@ import { CONTRAST_CHECK } from "./contrast-check";
 import { EMPTY_BLOCKS_CHECK } from "./empty-blocks-check";
 import {
   BINDINGS_TO_FIX_CHECK,
+  PUBLISH_HOLDS_CHECK,
   DOUBLED_REGIONS_CHECK,
   PAGE_DATA_CHECK,
   UNPUBLISHED_PARTS_CHECK,
@@ -23,6 +24,8 @@ import type { PageCheck } from "./page-checks";
 
 /** The builder's own checks, in the order they are run. */
 export const CORE_PAGE_CHECKS: readonly PageCheck[] = [
+  // What holds publishing back: the page's fields its Publish would refuse.
+  PUBLISH_HOLDS_CHECK,
   IMAGE_ALT_CHECK,
   HEADING_CHECK,
   LINK_TEXT_CHECK,
