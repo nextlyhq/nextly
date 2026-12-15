@@ -4,7 +4,11 @@
  * read as three values (the code's, the admin's saved change, and whether the
  * code locks it), by one function, and the merge every surface reads uses it.
  */
-import { fluidValue, type BreakpointSet } from "@nextlyhq/blocks-engine";
+import {
+  fluidValue,
+  type BreakpointSet,
+  type NamedClass,
+} from "@nextlyhq/blocks-engine";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -217,6 +221,43 @@ describe("a fluid range the code locks over one stored before the lock", () => {
     expect(merged.tokens?.siteText?.body?.fontSize).toBe(
       fluidValue(SIZES, CODE)
     );
+  });
+});
+
+describe("text styles saved across an earlier locked range", () => {
+  it("draw across the range the code locks now, from their two sizes", () => {
+    const SIZES = { small: 16, large: 32 };
+    const STORED = { min: 400, max: 1200 };
+    const EARLIER_LOCK = { min: 320, max: 1440 };
+    const NOW = { min: 360, max: 1280 };
+    const style = {
+      id: "t-lead",
+      slug: "lead",
+      label: "Lead",
+      orderIndex: 0,
+      role: "text",
+      // Saved while an earlier lock was in place, which nothing records.
+      styles: { base: { base: { fontSize: fluidValue(SIZES, EARLIER_LOCK) } } },
+      fluidSizes: { base: SIZES },
+    } as NamedClass;
+    const typed = {
+      ...style,
+      id: "t-typed",
+      slug: "typed",
+      styles: { base: { base: { fontSize: "20px" } } },
+    } as NamedClass;
+    const merged = resolveSiteStyle(
+      codeSiteStyle({
+        tokens: { tokens: [], fluidRange: { value: NOW, locked: true } },
+      }),
+      { tokens: { tokens: [], fluidRange: STORED }, classes: [style, typed] }
+    );
+    const byId = new Map(merged.classes?.map(entry => [entry.id, entry]));
+    expect(byId.get("t-lead")?.styles.base?.base?.fontSize).toBe(
+      fluidValue(SIZES, NOW)
+    );
+    // A size typed by hand is the author's, and stays.
+    expect(byId.get("t-typed")?.styles.base?.base?.fontSize).toBe("20px");
   });
 });
 

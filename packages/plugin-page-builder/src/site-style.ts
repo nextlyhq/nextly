@@ -51,6 +51,7 @@ import type {
   BreakpointSet,
   DarkModeStrategy,
   FluidRangeWidths,
+  FluidSizes,
   FontFaceDef,
   NamedClass,
   SiteSheetInput,
@@ -438,9 +439,10 @@ export function resolveSiteStyle(
 /**
  * The stored tier as it draws across the fluid range the site's code locks:
  * each size it made with "Fluid…" (a variable's, a Site text row's, a text
- * style's) made again from its two sizes across the code's range, where the
- * tier was saved across another one before the lock. The tier as it is
- * where the code locks no range, or the two ranges agree.
+ * style's) made again from its two sizes across the code's range, whatever
+ * range it was saved across: one stored before the lock, or an earlier lock's.
+ * The tier as it is where the code locks no range; each entry the same object
+ * where nothing about it changes.
  */
 function storedOnLockedRange(
   defaults: SiteStyleData | undefined,
@@ -449,48 +451,77 @@ function storedOnLockedRange(
   if (stored === undefined || !codeLocks(defaults, "fluidRange")) {
     return stored;
   }
-  // The range the tier's sizes were made across: its own, else the code's.
-  const from = siteFluidRange(stored.tokens, defaults?.tokens);
   const to = siteFluidRange(undefined, defaults?.tokens);
-  if (from === undefined || to === undefined) return stored;
-  if (from.min === to.min && from.max === to.max) return stored;
+  if (to === undefined) return stored;
   const tokens = stored.tokens;
   return siteStyleOf({
     ...stored,
-    ...(tokens === undefined
-      ? {}
-      : {
-          tokens: {
-            ...tokens,
-            tokens: tokens.tokens.map(token =>
-              token.fluid === undefined
-                ? token
-                : {
-                    ...token,
-                    values: {
-                      ...token.values,
-                      light: fluidValue(token.fluid, to),
-                    },
-                  }
-            ),
-            ...(tokens.siteText === undefined
-              ? {}
-              : {
-                  siteText: Object.fromEntries(
-                    Object.entries(tokens.siteText).map(([role, row]) => [
-                      role,
-                      row?.fluid === undefined
-                        ? row
-                        : { ...row, fontSize: fluidValue(row.fluid, to) },
-                    ])
-                  ),
-                }),
-          },
-        }),
+    ...(tokens === undefined ? {} : { tokens: tokensOnRange(tokens, to) }),
     ...(stored.classes === undefined
       ? {}
-      : { classes: classesAcrossFluidRange(stored.classes, from, to) }),
+      : { classes: stored.classes.map(entry => classOnRange(entry, to)) }),
   });
+}
+
+/** A token set with each size made with "Fluid…" made again across `to`. */
+function tokensOnRange(tokens: SiteTokenSet, to: FluidRangeWidths): SiteTokenSet {
+  return {
+    ...tokens,
+    tokens: tokens.tokens.map(token => {
+      if (token.fluid === undefined) return token;
+      const light = fluidValue(token.fluid, to);
+      return token.values.light === light
+        ? token
+        : { ...token, values: { ...token.values, light } };
+    }),
+    ...(tokens.siteText === undefined
+      ? {}
+      : {
+          siteText: Object.fromEntries(
+            Object.entries(tokens.siteText).map(([role, row]) => [
+              role,
+              row?.fluid === undefined
+                ? row
+                : { ...row, fontSize: fluidValue(row.fluid, to) },
+            ])
+          ),
+        }),
+  };
+}
+
+/**
+ * Whether `size` is a value "Fluid…" made from `made` across some range: a
+ * clamp between the two sizes. Any range, since the one it was made across
+ * may be an earlier lock's, which nothing records.
+ */
+function madeFluidFrom(size: unknown, made: FluidSizes): boolean {
+  if (typeof size !== "string") return false;
+  const sample = fluidValue(made, DEFAULT_FLUID_RANGE);
+  const head = sample.slice(0, sample.indexOf(", ") + 2);
+  const tail = sample.slice(sample.lastIndexOf(", "));
+  return size.startsWith(head) && size.endsWith(tail);
+}
+
+/**
+ * A text style with each size it made with "Fluid…" made again across `to`;
+ * a size typed since is the author's and is left. The same class where
+ * nothing changes.
+ */
+function classOnRange(entry: NamedClass, to: FluidRangeWidths): NamedClass {
+  const sizes = entry.fluidSizes;
+  const atRest = entry.styles.base;
+  if (sizes === undefined || atRest === undefined) return entry;
+  let base = atRest;
+  for (const [device, made] of Object.entries(sizes)) {
+    const values = atRest[device];
+    if (made === undefined || values === undefined) continue;
+    if (!madeFluidFrom(values.fontSize, made)) continue;
+    const fontSize = fluidValue(made, to);
+    if (fontSize === values.fontSize) continue;
+    if (base === atRest) base = { ...atRest };
+    base[device] = { ...values, fontSize };
+  }
+  return base === atRest ? entry : { ...entry, styles: { ...entry.styles, base } };
 }
 
 /**
