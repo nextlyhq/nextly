@@ -369,6 +369,75 @@ describe.each(getConfiguredTestDialects())(
       expect(await readTokens()).toContain("color.brand");
     });
 
+    it("refuses restoring a version whose change the role may not make, and restores it for a role that may", async () => {
+      const t = await boot();
+      const id = await made(t, page(text("t1")));
+      // A second version adds a block: restoring the first removes it.
+      const all = await holding(
+        t,
+        ...EDIT_PAGES,
+        ...ALL_RIGHTS.map(roleRightSlug)
+      );
+      expect(await save(t, id, all, page(text("t1"), text("t2")))).toBe(
+        "saved"
+      );
+      const versions = (await t.nextly.versions.list({
+        collection: "pages",
+        id,
+        overrideAccess: true,
+      } as never)) as unknown as { items: { versionNo: number }[] };
+      const oldest = Math.min(...versions.items.map(row => row.versionNo));
+      const restore = (who: string) =>
+        t.nextly.versions
+          .restore({
+            collection: "pages",
+            id,
+            versionNo: oldest,
+            fields: ["content"],
+            _overwrite: true,
+            user: { id: who },
+            overrideAccess: false,
+          } as never)
+          .then(
+            () => "saved",
+            (error: unknown) => JSON.stringify(error)
+          );
+      const without = await holding(t, ...EDIT_PAGES, ...allBut("structure"));
+      const kept = await stored(t, id);
+      expect(await restore(without)).toContain(ROLE_RIGHTS.structure.label);
+      // And through the REST route, as the History panel restores.
+      const params = [
+        "collections",
+        "pages",
+        "entries",
+        id,
+        "versions",
+        String(oldest),
+        "restore",
+      ];
+      const cookie = await sessionOf(t, without);
+      const viaRest = await createDynamicHandlers().POST(
+        new Request(`${ORIGIN}/api/${params.join("/")}`, {
+          method: "POST",
+          headers: {
+            cookie: `${cookie}; nextly_csrf=${CSRF}`,
+            "x-csrf-token": CSRF,
+            origin: ORIGIN,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ fields: ["content"], _overwrite: true }),
+        }),
+        { params: Promise.resolve({ params }) }
+      );
+      const restText = await viaRest.text();
+      expect(viaRest.status, restText).toBeGreaterThanOrEqual(400);
+      expect(restText).toContain(ROLE_RIGHTS.structure.label);
+      expect(await stored(t, id)).toBe(kept);
+      // CONTROL: a role holding every switch restores it.
+      expect(await restore(all)).toBe("saved");
+      expect(await stored(t, id)).not.toContain('"t2"');
+    });
+
     it("refuses adding a block through the REST route, naming the switch, with the page unchanged", async () => {
       const t = await boot();
       const who = await holding(t, ...EDIT_PAGES, ...allBut("structure"));

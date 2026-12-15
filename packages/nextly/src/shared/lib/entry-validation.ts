@@ -191,9 +191,11 @@ export interface ValidateEntryOptions {
   /**
    * The entry write being validated, for the field types that judge a value
    * against stored rows. Absent where no entry write is behind the validation,
-   * and then no type is handed one.
+   * and then no type is handed one. Where one is, it names who makes it
+   * ({@link JudgedEntryWrite}): a validator that may only let some callers
+   * change a value refuses a write that does not say.
    */
-  write?: EntryWriteContext;
+  write?: JudgedEntryWrite;
   /**
    * A component's fields by its slug. A component held inside a group or a
    * repeater is stored in that container's value, so the component write,
@@ -272,6 +274,16 @@ export interface EntryWriteContext {
     target: PluginStoredValuesTarget
   ): Promise<ReadonlyMap<string, PluginStoredValue>>;
 }
+
+/**
+ * An entry write as validation is handed it: with the caller always named, so
+ * a path that judges a write cannot leave out who makes it. Trusted server
+ * code is named too, as `system` (`fieldWriteCaller`), so a validator never
+ * has to read "nobody named" as "trusted".
+ */
+export type JudgedEntryWrite = EntryWriteContext & {
+  readonly caller: PluginFieldWriteCaller;
+};
 
 /**
  * The language a write is judged in, as every validator is told it: none for

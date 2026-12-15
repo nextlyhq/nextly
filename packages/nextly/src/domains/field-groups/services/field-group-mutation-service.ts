@@ -32,6 +32,7 @@ import {
 import {
   validateEntryData,
   type EntryWriteContext,
+  type JudgedEntryWrite,
   type ValidationIssue,
 } from "../../../shared/lib/entry-validation";
 import { applyFieldDefaults } from "../../../shared/lib/field-defaults";
@@ -674,12 +675,17 @@ export function instanceWriteOf(
    * where `caller.can` is answered, or none on a pooled write.
    */
   executor?: unknown
-): EntryWriteContext {
+): JudgedEntryWrite {
   return {
     ...host,
-    ...(access === undefined
-      ? {}
-      : { caller: fieldWriteCaller(access, executor) }),
+    // The access the entry's write hands its field-group save, else the
+    // caller the host write names. A write that names neither is judged as
+    // one nobody signed in makes, refused whatever only some callers may
+    // change, never let through as trusted.
+    caller:
+      access === undefined
+        ? (host.caller ?? fieldWriteCaller({}, executor))
+        : fieldWriteCaller(access, executor),
     inFieldGroup: true,
     readStored: (allowedType, target) =>
       ownFields.has(topLevelName(target.field)) && readsTheHost(host, target)

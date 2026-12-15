@@ -11,10 +11,9 @@
  * other fields) asks none.
  *
  * Who is asked: a person or an API key, on their own permissions. Trusted
- * server code passes, and so does a write that names no caller: core names
- * the caller on every save a person or a key makes, and judges again without
- * one only what such a save already brought (a promoted draft, a publish of
- * every language, the plugin's own rewrites).
+ * server code (`system`) passes. A write that names no caller is refused a
+ * change a permission covers, since nothing tells it apart from a person's:
+ * core names the caller on every write it judges.
  *
  * A block the write adds may copy one it did not author: a duplicate of a
  * block the page holds, the entry a create copies, a section placed from the
@@ -200,15 +199,24 @@ export async function roleRightIssues(
   deps: RoleRightsJudgeDeps
 ): Promise<PluginFieldIssue[]> {
   // A value judged on its own, with no write behind it, changes no page.
-  const caller = args.write?.caller;
-  // Trusted server code passes, as the write's own access lets it. A write
-  // that names no caller is one core judges again after the save that made
-  // it, which named its caller and was judged here then: a draft promoted
-  // when it is published, every language published at once, a rewrite the
-  // plugin makes. Every save a person or a key makes names its caller.
-  if (caller === undefined || caller.kind === "system") return [];
+  if (args.write === undefined) return [];
+  const caller = args.write.caller;
+  // Trusted server code passes, as the write's own access lets it: core
+  // names it `system` wherever the write is made with `overrideAccess`.
+  if (caller?.kind === "system") return [];
   const needed = rightsFor(await kindsOfChange(value, args, stored, deps));
   if (needed.length === 0) return [];
+  // A write that names no caller cannot be told apart from a person's, so a
+  // change a permission covers is refused rather than let through.
+  if (caller === undefined) {
+    return [
+      {
+        path: args.path,
+        code: ROLE_RIGHT_REFUSED,
+        message: `${label}: this page can't be changed here: the write doesn't say who is making it.`,
+      },
+    ];
+  }
   const missing: RoleRightName[] = [];
   for (const right of needed) {
     const { action, resource } = ROLE_RIGHTS[right];

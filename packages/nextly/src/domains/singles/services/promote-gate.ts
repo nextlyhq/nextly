@@ -45,7 +45,7 @@ import {
 } from "../../../shared/lib/denied-change";
 import {
   validateEntryData,
-  type EntryWriteContext,
+  type JudgedEntryWrite,
   type ValidationIssue,
 } from "../../../shared/lib/entry-validation";
 import {
@@ -54,6 +54,7 @@ import {
   type CallerGrants,
 } from "../../../shared/lib/field-level-registry";
 import { relationshipValidationView } from "../../../shared/lib/field-transform";
+import { fieldWriteCaller } from "../../../shared/lib/field-write-caller";
 import { issuesTheReaderMaySee } from "../../../shared/lib/unreadable-field-issues";
 import { entryWriteContext } from "../../collections/services/stored-field-read";
 import { applyFieldGroupWriteAccessToDocument } from "../../field-groups/field-group-write-access";
@@ -145,15 +146,35 @@ export function promoteCallerFor(args: {
 > {
   return {
     slug: args.slug,
-    write: entryWriteContext({
-      kind: "single",
-      slug: args.slug,
-      connection: {
-        db: args.tx,
-        executor: args.tx.getDrizzle(),
-        defaultLocale: args.defaultLocale,
-      },
-    }),
+    write: {
+      ...entryWriteContext({
+        kind: "single",
+        slug: args.slug,
+        connection: {
+          db: args.tx,
+          executor: args.tx.getDrizzle(),
+          defaultLocale: args.defaultLocale,
+        },
+      }),
+      // Who the publish is made as, as the save's own write is told it, so a
+      // field type whose values only some callers may change judges the
+      // promoted document by the same caller.
+      caller: fieldWriteCaller(
+        {
+          ...(args.options.user === undefined
+            ? {}
+            : { user: args.options.user }),
+          ...(args.options.overrideAccess === undefined
+            ? {}
+            : { overrideAccess: args.options.overrideAccess }),
+          ...(args.options.authenticatedScope === undefined
+            ? {}
+            : { authenticatedScope: args.options.authenticatedScope }),
+          ...(args.grants === undefined ? {} : { grants: args.grants }),
+        },
+        args.tx.getDrizzle()
+      ),
+    },
     fields: args.fields,
     componentFields: args.componentFields,
     user: args.options.user,
@@ -248,7 +269,7 @@ export interface PromoteGateContext {
    * `grants` is resolved before it: a pooled read issued while the transaction
    * holds a connection waits for that connection on a small pool.
    */
-  write?: EntryWriteContext;
+  write?: JudgedEntryWrite;
   fields: FieldConfig[];
   /**
    * The fields of a component by its slug, so the type tags on components
