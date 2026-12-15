@@ -1,0 +1,305 @@
+/**
+ * The site's named widths, in the real editor and as a visitor's browser
+ * lays them out.
+ *
+ * - The e2e site starts on an empty database, so it is a new site: Design ›
+ *   Spacing lists Content width, marked as the site default, then Reading
+ *   width. A width added there by name joins them.
+ * - Reading width picked in a Text's Max width leaves it 720px wide and
+ *   centered on a desktop, and narrower than the screen on a phone. The page
+ *   measured is made of what the editor stored, so it is the pick itself
+ *   that is judged.
+ * - Picked in Width, it is kept in Max width, which the line under Width
+ *   says.
+ *
+ * @module tests/builder-named-widths.spec
+ */
+import {
+  expect,
+  type APIRequestContext,
+  type Locator,
+  type Page,
+} from "@playwright/test";
+
+import { clickBlock, pressSave, selection } from "./canvas/editor-driver";
+import { gotoAdmin } from "./support/admin";
+import { openDesignGroup } from "./support/design-groups";
+import { LOCK } from "./support/locks";
+import { test } from "./support/test";
+
+// The site's variables are changed and restored.
+test.describe.configure({ lock: [LOCK.siteStyle], timeout: 240_000 });
+
+const ENTRIES = "/admin/api/collections/pages/entries";
+const PUBLISHED = "/admin/api/collections/block-pages/entries";
+const SITE_STYLE = "/admin/api/singles/site-style";
+const SECTION = "00000000-0000-4000-8000-00000000f291";
+const TEXT = "00000000-0000-4000-8000-00000000f292";
+const READING = 720;
+
+/** Long enough to fill any width here, so only its width holds it. */
+const WORDS = "Words that fill a whole line and then go on to the next. "
+  .repeat(12)
+  .trim();
+
+const uniqueSlug = (): string =>
+  `named-width-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+/** Creates an entry and returns its id. */
+async function create(
+  request: APIRequestContext,
+  entries: string,
+  data: Record<string, unknown>
+): Promise<string> {
+  const created = await request.post(entries, { data });
+  if (!created.ok()) {
+    throw new Error(
+      `creating a page failed: ${created.status()} ${await created.text()}`
+    );
+  }
+  const id = ((await created.json()) as { item?: { id?: string } }).item?.id;
+  if (typeof id !== "string") throw new Error("the new page has no id");
+  return id;
+}
+
+/** A draft page holding one Section with a long Text in it. */
+function createPage(request: APIRequestContext): Promise<string> {
+  const slug = uniqueSlug();
+  return create(request, ENTRIES, {
+    title: slug,
+    slug,
+    status: "draft",
+    content: {
+      formatVersion: 1,
+      kind: "page",
+      nodes: [
+        {
+          id: SECTION,
+          type: "core/section",
+          version: 1,
+          props: { as: "section", contained: true },
+          slots: {
+            children: [
+              {
+                id: TEXT,
+                type: "core/text",
+                version: 1,
+                props: { text: WORDS },
+              },
+            ],
+          },
+        },
+      ],
+    },
+  });
+}
+
+/** One of the site's stored variables. */
+interface StoredToken {
+  name: string;
+  label?: string;
+  values: { light: string };
+  purpose?: string;
+}
+
+async function storedTokens(
+  page: Page
+): Promise<{ tokens?: StoredToken[] } | null> {
+  const response = await page.request.get(SITE_STYLE);
+  expect(response.ok(), `reading the site style: ${response.status()}`).toBe(
+    true
+  );
+  const body = (await response.json()) as Record<string, unknown>;
+  const item = (body.item ?? body) as Record<string, unknown>;
+  return (item.tokens ?? null) as { tokens?: StoredToken[] } | null;
+}
+
+/** What the editor stored for the Text. */
+async function storedText(
+  page: Page,
+  id: string
+): Promise<{ content: unknown; styles: Record<string, unknown> }> {
+  const response = await page.request.get(`${ENTRIES}/${id}`);
+  expect(response.ok(), `reading the page: ${response.status()}`).toBe(true);
+  const body = (await response.json()) as Record<string, unknown>;
+  const item = (body.item ?? body) as {
+    content: {
+      nodes: {
+        slots: {
+          children: {
+            styles?: { base?: { base?: Record<string, unknown> } };
+          }[];
+        };
+      }[];
+    };
+  };
+  const text = item.content.nodes[0]?.slots.children[0];
+  return { content: item.content, styles: text?.styles?.base?.base ?? {} };
+}
+
+/** Opens the page in the builder with its Text's Style tab shown. */
+async function openText(page: Page, id: string): Promise<Locator> {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await gotoAdmin(page, `/collections/pages/${id}/builder?field=content`);
+  await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
+    timeout: 60_000,
+  });
+  await clickBlock(page, TEXT);
+  await expect.poll(() => selection(page)).toEqual([TEXT]);
+  const inspector = page.getByTestId("inspector");
+  await inspector.getByRole("tab", { name: /^Style/ }).click();
+  for (const key of ["inside-parent", "size"]) {
+    const header = inspector.locator(
+      `[data-section="${key}"] [data-slot="accordion-trigger"]`
+    );
+    if ((await header.getAttribute("aria-expanded")) !== "true") {
+      await header.click();
+    }
+  }
+  return inspector;
+}
+
+/** Picks Reading width from a field's list of the site's widths. */
+async function pickReadingWidth(page: Page, field: Locator): Promise<void> {
+  await field.getByRole("button", { name: /^Saved widths: \d+$/ }).click();
+  await page.getByRole("option", { name: /^Reading width/ }).click();
+}
+
+/** Where the Text is on a published page, beside its window's width. */
+async function measured(
+  page: Page,
+  slug: string,
+  viewport: { width: number; height: number }
+): Promise<{ left: number; right: number; width: number; page: number }> {
+  await page.setViewportSize(viewport);
+  const response = await page.goto(`/blocks/${slug}`);
+  expect(response?.status()).toBe(200);
+  return page.getByText(WORDS, { exact: true }).evaluate(node => {
+    const { left, right, width } = node.getBoundingClientRect();
+    return { left, right, width, page: document.documentElement.clientWidth };
+  });
+}
+
+test("Design › Spacing lists Content width as the site default, then Reading width, and adds a width by name", async ({
+  page,
+}) => {
+  const before = await storedTokens(page);
+  // The e2e site started on an empty database: its record holds both.
+  expect(
+    before?.tokens
+      ?.filter(token => token.purpose === "width")
+      .map(token => [token.name, token.values.light])
+  ).toEqual([
+    ["content.width", "72rem"],
+    ["content.reading-width", `${READING}px`],
+  ]);
+  const id = await createPage(page.request);
+  await openText(page, id);
+
+  const panel = page.getByRole("region", { name: "Design panel" });
+  if (!(await panel.isVisible())) {
+    await page
+      .getByRole("navigation", { name: "Editor panels" })
+      .getByRole("button", { name: "Design", exact: true })
+      .click();
+  }
+  await panel.getByRole("tab", { name: /^Spacing/ }).click();
+  await openDesignGroup(panel, "Widths");
+  const widths = panel.getByRole("region", { name: "Widths" });
+  const names = widths.locator(".nx-vars__row .nx-vars__name");
+  await expect(names).toHaveText(["Content width", "Reading width"]);
+  await expect(
+    widths.getByRole("button", { name: /^Content width, site default,/ })
+  ).toBeVisible();
+
+  try {
+    await widths.getByRole("button", { name: "Add width" }).click();
+    const form = page.getByRole("dialog", { name: "New width" });
+    await form.getByLabel("Name", { exact: true }).fill("Wide");
+    await form.getByLabel("Value", { exact: true }).fill("1400");
+    const saved = page.waitForResponse(
+      response =>
+        new URL(response.url()).pathname === SITE_STYLE &&
+        response.request().method() !== "GET"
+    );
+    await form.getByRole("button", { name: "Add width", exact: true }).click();
+    expect((await saved).ok()).toBe(true);
+    await expect(names).toHaveText(["Content width", "Reading width", "Wide"]);
+    expect(
+      (await storedTokens(page))?.tokens?.find(token => token.label === "Wide")
+    ).toMatchObject({ values: { light: "1400px" }, purpose: "width" });
+  } finally {
+    const restored = await page.request.patch(SITE_STYLE, {
+      data: { tokens: before, _overwrite: true },
+    });
+    expect(restored.ok(), `restoring: ${restored.status()}`).toBe(true);
+  }
+});
+
+test("a Text given Reading width is 720px and centered on a desktop, and fits a phone", async ({
+  page,
+}) => {
+  const id = await createPage(page.request);
+  const inspector = await openText(page, id);
+  await pickReadingWidth(
+    page,
+    inspector.locator('[data-section="size"] [data-property="maxWidth"]')
+  );
+  await expect(inspector.locator("[data-named-width]")).toHaveText(
+    "No wider than Reading width, set in Max width."
+  );
+  await pressSave(page);
+  await expect
+    .poll(async () => (await storedText(page, id)).styles.maxWidth)
+    .toEqual({ $token: "content.reading-width" });
+
+  // The page the editor stored, as a visitor gets it.
+  const slug = uniqueSlug();
+  await create(page.request, PUBLISHED, {
+    title: slug,
+    slug,
+    status: "published",
+    content: (await storedText(page, id)).content,
+  });
+  const desktop = await measured(page, slug, { width: 1440, height: 900 });
+  expect(desktop.width).toBeCloseTo(READING, 0);
+  // The same room at each side.
+  expect(desktop.left).toBeCloseTo(desktop.page - desktop.right, 0);
+  expect(desktop.left).toBeGreaterThan(100);
+
+  const phone = await measured(page, slug, { width: 390, height: 844 });
+  expect(phone.width).toBeLessThan(phone.page);
+  expect(phone.left).toBeGreaterThanOrEqual(0);
+  expect(phone.right).toBeLessThanOrEqual(phone.page);
+  // It fills the room it has there, rather than shrinking to a word.
+  expect(phone.width).toBeGreaterThan(phone.page * 0.8);
+});
+
+test("Reading width picked in Width is kept in Max width, and one Undo takes it back", async ({
+  page,
+}) => {
+  const id = await createPage(page.request);
+  const inspector = await openText(page, id);
+  const place = inspector.locator('[data-control="inside-parent"]');
+  await place
+    .getByRole("radiogroup", { name: "Width", exact: true })
+    .getByRole("radio", { name: "Fixed", exact: true })
+    .click();
+  await pickReadingWidth(page, place.locator('[data-property="width"]'));
+
+  const line = inspector.locator("[data-named-width]");
+  await expect(line).toHaveText(
+    "No wider than Reading width, set in Max width."
+  );
+  await expect(
+    inspector.locator('[data-section="size"] [data-property="maxWidth"]')
+  ).toContainText("Reading width");
+  // The field picked in is gone, and the keyboard is still in the editor.
+  await expect
+    .poll(() => page.evaluate(() => document.activeElement?.tagName))
+    .not.toBe("BODY");
+
+  await page.getByRole("button", { name: /^Undo/ }).first().click();
+  await expect(line).toHaveCount(0);
+});

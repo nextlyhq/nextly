@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 /**
- * Design's Spacing tab: Spacing, Radius, Shadows, Content width and Other
+ * Design's Spacing tab: Spacing, Radius, Shadows, Widths and Other
  * values as separate groups; the built-in spacing in plain words with its
  * description in the popup; and a preview on every row: a bar as long as
  * the spacing, a corner with the radius, a card wearing the shadow, and the
@@ -93,14 +93,14 @@ const namesIn = (heading: string): string[] => {
 };
 
 describe("the Spacing tab's groups", () => {
-  it("lists Spacing, Spacing steps, Radius, Shadows and Content width, with Other values hidden while empty", () => {
+  it("lists Spacing, Spacing steps, Radius, Shadows and Widths, with Other values hidden while empty", () => {
     render(<SpacingTab />);
     expect(headings()).toEqual([
       "Spacing",
       "Spacing steps",
       "Radius",
       "Shadows",
-      "Content width",
+      "Widths",
     ]);
   });
 
@@ -225,7 +225,7 @@ describe("the Spacing tab's groups", () => {
     );
     expect(namesIn("Radius")).toEqual(["Md"]);
     expect(namesIn("Shadows")).toEqual(["Soft"]);
-    expect(namesIn("Content width")).toEqual(["Content width"]);
+    expect(namesIn("Widths")).toEqual(["Content width"]);
   });
 
   it("lists the Section padding presets' variables next to Section padding", () => {
@@ -450,6 +450,50 @@ describe("each row's preview", () => {
       ".nx-vars__shadow-card"
     );
     expect(card?.style.boxShadow).toContain("rgb(0 0 0 / 0.1)");
+  });
+
+  it("adds a named width after the others, said to be a width", async () => {
+    const onStored = vi.fn<(tokens: SiteTokenSet) => void>();
+    render(<SpacingTab onStored={onStored} />);
+    const add = (): HTMLElement =>
+      within(screen.getByRole("region", { name: "Widths" })).getByRole(
+        "button",
+        { name: "Add width" }
+      );
+    const form = await openAddForm(add(), "New width");
+    // A width is asked its name and value, not what spacing it is for.
+    expect(within(form).queryByText("What it's for")).toBeNull();
+    fill(form, "Name", "Wide");
+    fill(form, "Value", "1400");
+    await press(form, "Add width");
+    expect(onStored.mock.lastCall?.[0].tokens.at(-1)).toEqual({
+      name: "content.wide",
+      label: "Wide",
+      kind: "dimension",
+      values: { light: "1400px" },
+      purpose: "width",
+    });
+    expect(namesIn("Widths")).toEqual(["Content width", "Wide"]);
+  });
+
+  it("names a width by its value where none is typed, and never takes Content width's place", async () => {
+    const onStored = vi.fn<(tokens: SiteTokenSet) => void>();
+    render(<SpacingTab onStored={onStored} />);
+    const add = screen.getByRole("button", { name: "Add width" });
+    await addThrough(add, "New width", "Add width", { Value: "900" });
+    expect(namesIn("Widths")).toEqual(["Content width", "Width 900 px"]);
+    // "Width" would be `content.width`, which is taken.
+    await addThrough(
+      screen.getByRole("button", { name: "Add width" }),
+      "New width",
+      "Add width",
+      { Name: "Width", Value: "800" }
+    );
+    const stored = onStored.mock.lastCall?.[0].tokens ?? [];
+    expect(stored.at(-1)?.name).toBe("content.width-2");
+    expect(
+      stored.find(token => token.name === "content.width")?.values.light
+    ).toBe("72rem");
   });
 
   it("draws the content width as a bar against the screen's width", () => {

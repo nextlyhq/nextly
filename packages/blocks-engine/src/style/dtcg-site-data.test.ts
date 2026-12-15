@@ -132,7 +132,7 @@ describe("what a spacing value is for", () => {
       expect(read.tokens[0]?.values).toEqual(card.values);
       expect(read.tokens[0]).not.toHaveProperty("purpose");
       expect(read.issues.map(entry => entry.message).join(" ")).toContain(
-        '"space.card" says it is for something other than padding, margin, gap or any'
+        '"space.card" says it is for something other than padding, margin, gap, any or width'
       );
     }
   );

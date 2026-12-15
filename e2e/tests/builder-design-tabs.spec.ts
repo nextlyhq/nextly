@@ -248,10 +248,10 @@ test("names its four tabs in order, each holding its own kind", async ({
   await expect(
     panel.getByRole("button", { name: /^Type scale, \d+$/ })
   ).toBeVisible();
-  // Spacing: spacing, radius, shadows and the content width, each its own
+  // Spacing: spacing, radius, shadows and the widths, each its own
   // group.
   await switchTo(page, "Spacing");
-  for (const heading of ["Spacing", "Radius", "Shadows", "Content width"]) {
+  for (const heading of ["Spacing", "Radius", "Shadows", "Widths"]) {
     await expect(
       panel.getByRole("button", { name: new RegExp(`^${heading}, \\d+$`) })
     ).toBeVisible();

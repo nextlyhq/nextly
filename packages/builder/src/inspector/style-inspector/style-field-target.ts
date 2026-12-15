@@ -14,6 +14,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
+import { chainedStyleOp } from "../../canvas/columns-layout";
 import { isElement } from "../../canvas/dom-kind";
 import type { BuilderOp } from "../../op-vocabulary";
 import { useSurvivingReport } from "../../shell/builder-notices";
@@ -69,6 +70,7 @@ function writeStyleValue({
   value,
   setIssue,
   also = [],
+  steps,
   pairFor,
   frameFor,
 }: {
@@ -84,6 +86,8 @@ function writeStyleValue({
    * a margin set together. A clear is of `address` alone.
    */
   also?: readonly StyleWriteRequest[];
+  /** The whole edit, in place of this value alone: see {@link StepsFor}. */
+  steps?: readonly SharedStyleSet[] | undefined;
   /** A second value the same edit writes with this one, read from the block. */
   pairFor?: PairFor | undefined;
   /** A write to another block the same edit makes with this one. */
@@ -122,7 +126,10 @@ function writeStyleValue({
   // A type size picked where the block has no line height of its own
   // writes the line height with it, in the same op, so one undo takes both.
   const extra = [...also, ...pairedWrite(value, current.styles, pairFor)];
-  const write = styleWrite(current, address, extra, value, policy);
+  const write =
+    steps === undefined
+      ? styleWrite(current, address, extra, value, policy)
+      : stepsWrite(current, steps, policy);
   if (write.refused !== undefined) {
     setIssue(write.refused);
     return "refused";
@@ -194,6 +201,40 @@ function styleWrite(
     return batchStyleWriteOps([current], address, value, policy);
   }
   return batchStyleWritesOps([current], [{ address, value }, ...also], policy);
+}
+
+/**
+ * Every value a field's edit writes, where it is more than the field's own:
+ * a site width picked in Width is kept in Max width, clears the block's own
+ * width and centers it. Given the field's address and the value set there;
+ * `undefined` where the edit is that value alone. Sets and clears together,
+ * written as one step of the history.
+ */
+export type StepsFor = (
+  address: StyleAddress,
+  value: StyleValue | null
+) => readonly SharedStyleSet[] | undefined;
+
+/** The {@link StepsFor} of the block in view, lent by its sections. */
+export const StepsForContext: React.Context<StepsFor | undefined> =
+  React.createContext<StepsFor | undefined>(undefined);
+
+/**
+ * The one op that makes several sets and clears. The sets are judged first,
+ * so a refused one says why, as a field's own value does.
+ */
+function stepsWrite(
+  current: Parameters<typeof batchStyleClearOps>[0][number],
+  steps: readonly SharedStyleSet[],
+  policy: StylePolicy | undefined
+): ReturnType<typeof batchStyleClearOps> {
+  const sets = steps.flatMap(({ address, value }) =>
+    value === null ? [] : [{ address, value }]
+  );
+  const judged = batchStyleWritesOps([current], sets, policy);
+  if (judged.refused !== undefined) return judged;
+  const op = chainedStyleOp(current, steps);
+  return { ...judged, ops: op === null ? [] : [op] };
 }
 
 /**
@@ -362,6 +403,7 @@ export function useFieldTarget({
 } {
   const target = React.useContext(StyleTargetContext);
   const linked = React.useContext(LinkedPathsContext);
+  const stepsFor = React.useContext(StepsForContext);
   // Read ONCE and shared by every lookup the field makes, so the control's
   // own value and its contrast partner cannot come from two different reads
   // of the document. A shared target's values are the style's own.
@@ -466,6 +508,20 @@ export function useFieldTarget({
       pairFor,
       frameFor,
     });
+  // A block's whole edit where the field's value brings others with it.
+  const writeBlockSteps = (
+    value: StyleValue | null,
+    steps: readonly SharedStyleSet[]
+  ): CommitOutcome =>
+    writeStyleValue({
+      editor,
+      nodeId,
+      address,
+      policy,
+      value,
+      setIssue,
+      steps,
+    });
   const commitWrites = (
     writes: readonly StyleWriteRequest[]
   ): CommitOutcome => {
@@ -514,7 +570,12 @@ export function useFieldTarget({
     },
     commit: value => {
       quieten();
-      if (linked === undefined) return writeTarget(value);
+      if (linked === undefined) {
+        const steps = stepsFor?.(address, value);
+        return steps === undefined
+          ? writeTarget(value)
+          : writeSteps(value, steps);
+      }
       // Linked sides: one value written to each, or all cleared together.
       if (value === null) return writeTarget(null, [], groupAddress);
       return commitPaths(linked.paths.map(path => ({ path, value })));
@@ -527,7 +588,14 @@ export function useFieldTarget({
     // Linked sides reset and move together, as they are written: all four
     // are the block's own while they are linked, or none are.
     resetBlock: () => {
-      writeBlock(null, undefined, groupAddress);
+      // The steps are read for what is edited: the block's own only while
+      // the block is.
+      const steps =
+        linked === undefined && target.kind === "block"
+          ? stepsFor?.(address, null)
+          : undefined;
+      if (steps === undefined) writeBlock(null, undefined, groupAddress);
+      else writeBlockSteps(null, steps);
     },
     moveTo: shared =>
       moveToSharedStyle({
@@ -541,6 +609,19 @@ export function useFieldTarget({
         report: reportFor(shared),
       }),
   };
+  function writeSteps(
+    value: StyleValue | null,
+    steps: readonly SharedStyleSet[]
+  ): CommitOutcome {
+    if (target.kind !== "shared") return writeBlockSteps(value, steps);
+    return writeSharedStyleValue({
+      target,
+      sets: steps,
+      policy,
+      setIssue,
+      report: reportFor(target),
+    });
+  }
   function writeTarget(
     value: StyleValue | null,
     also: readonly StyleWriteRequest[] = [],

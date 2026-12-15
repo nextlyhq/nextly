@@ -414,7 +414,7 @@ const KINDS: readonly Kind[] = [
   {
     name: "the content width",
     tab: /^Spacing$/,
-    rows: variableRows(/^Content width, \d+$/),
+    rows: variableRows(/^Widths, \d+$/),
     edit: typed("Light", ["60", "62", "64", "66", "68"]),
   },
 ];
