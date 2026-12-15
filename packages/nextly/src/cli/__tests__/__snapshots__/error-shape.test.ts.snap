@@ -2560,6 +2560,13 @@ exports[`each code, as a command ends with it > SITE_OPERATION_NOT_OFFERED 1`] =
   Docs: https://nextlyhq.com/docs/cli/errors/site-operation-not-offered  (SITE_OPERATION_NOT_OFFERED)"
 `;
 
+exports[`each code, as a command ends with it > SITE_PRODUCTION_TAKEN 1`] = `
+"✗ This project already saves "live" (https://example.com) as its production site. "shop" was not saved.
+  Why:  A project has one production, and nextly.sites.json is the one place that sees every site it saves.
+  Next: Save "shop" as staging or local, or run \`nextly sites remove live\` first if "shop" replaces it.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-production-taken  (SITE_PRODUCTION_TAKEN)"
+`;
+
 exports[`each code, as a command ends with it > SITE_SIGN_IN_ELSEWHERE 1`] = `
 "✗ The saved site "live" is at https://example.net, and the sign-in kept for it was made at https://example.com. Nothing was sent to either.
   Why:  A sign-in is sent only to the address it was made at. The saved site's address and its issuer name different places: the saved-sites file may have been edited to send your sign-in elsewhere.

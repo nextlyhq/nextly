@@ -35,8 +35,10 @@ Next: sign this command line in to the site with `nextly login <url>`.
 
 ```bash
 nextly whoami --site live
-# LIVE example.com · as Sara Malik
+# PRODUCTION example.com · as Sara Malik
 ```
+
+The first word is the environment the site says it is in, with `HELD` after it while the site is held. A site on an older version of Nextly doesn't say, and the line starts with `LIVE` instead.
 
 It stops, as any command on the site does, where the site's AI access is off or this command line is not signed in to it.
 
