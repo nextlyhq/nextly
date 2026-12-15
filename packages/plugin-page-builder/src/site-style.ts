@@ -215,7 +215,7 @@ export function codeSiteStyle(
   ): T | undefined => {
     if (!isLocked(value)) return value;
     if (value.locked) locked.add(key);
-    return value.value as T;
+    return value.value;
   };
   const {
     tokens: _tokens,
@@ -292,9 +292,10 @@ function settingIn<K extends SiteSettingKey>(
       | SiteSettingValues[K]
       | undefined;
   }
-  return tier?.tokens?.[key as Exclude<SiteSettingKey, "breakpoints">] as
-    | SiteSettingValues[K]
-    | undefined;
+  // Read as the record of settings it is, so one key reads any of them.
+  const tokens: Partial<Record<SiteSettingKey, unknown>> | undefined =
+    tier?.tokens;
+  return tokens?.[key] as SiteSettingValues[K] | undefined;
 }
 
 /**

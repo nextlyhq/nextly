@@ -60,11 +60,11 @@ import {
   type VersionedSiteStyle,
 } from "./site-settings";
 import { siteBreakpoints } from "./site-style";
-import { refuseLockedSetting } from "./site-style-storage";
 import {
   checkStoredBreakpoints,
   configuredClassesOver,
 } from "./site-style-record";
+import { refuseLockedSetting } from "./site-style-storage";
 import { isStaleVersion } from "./stale-retry";
 import { readStoredJson } from "./stored-json";
 

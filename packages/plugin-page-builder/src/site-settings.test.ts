@@ -13,13 +13,13 @@ import type { BreakpointRemovalService } from "./breakpoint-removal/service";
 import { LAYOUTS_SLUG } from "./collections/layouts";
 import {
   MANAGE_SITE_PERMISSION,
-  readSiteSettings,
   siteBreakpointRemovalStatusRoute,
   type BreakpointRemoval,
   writeSiteBreakpoints,
   type SiteSettingsDirectApi,
   type SiteSettingsRouteContext,
 } from "./site-settings";
+import { readSiteSettings } from "./site-settings-read";
 import { codeSiteStyle } from "./site-style";
 import {
   BREAKPOINTS_OUTSIDE_SETTINGS,

@@ -19,6 +19,7 @@
  * @module admin/editor/site-settings/site-css-prefix-setting
  */
 import { resolveTokenPrefix } from "@nextlyhq/blocks-engine";
+import { CodeValueMark } from "@nextlyhq/builder/shell";
 import { writePluginRoute } from "@nextlyhq/plugin-sdk/admin";
 import {
   AlertDialog,
@@ -33,7 +34,6 @@ import {
   Input,
   Label,
 } from "@nextlyhq/ui";
-import { CodeValueMark } from "@nextlyhq/builder/shell";
 import { AlertCircle, Check, Loader2 } from "lucide-react";
 import { useId, useState, type JSX } from "react";
 
