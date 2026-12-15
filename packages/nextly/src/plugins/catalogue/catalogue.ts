@@ -12,8 +12,10 @@
  * the plugins it describes.
  *
  * The file has a format number of its own and holds one object per plugin, so
- * fields can be added (a Labs plugin's owner and next review, for example)
- * without changing what the others mean. A plugin's tier is not stored: it is
+ * fields can be added without changing what the others mean: a Labs plugin's
+ * owner and next review (from its package's `nextlyLabs` block), and its
+ * archived or graduated mark (from the source list, since a plugin that leaves
+ * Labs leaves the labs repository too). A plugin's tier is not stored: it is
  * read from the package name, as it is for every other package.
  *
  * @experimental The catalogue and its format may change before plugin
@@ -35,6 +37,14 @@ interface CatalogueRecord {
   package: string;
   shortName: string;
   description: string;
+  /** A Labs plugin's owner, from its package's `nextlyLabs` block. */
+  owner?: string;
+  /** A Labs plugin's next review date (YYYY-MM-DD), from the same block. */
+  nextReview?: string;
+  /** A Labs plugin's archived mark, from the catalogue's source list. */
+  archived?: { reason: string };
+  /** The Official package a Labs plugin graduated to, from the source list. */
+  graduatedTo?: string;
   /** The package's declaration, copied from its package.json when it has one. */
   nextly?: unknown;
 }
@@ -65,6 +75,49 @@ export interface PluginCatalogueEntry {
    * package's: `none` until the package declares what it needs.
    */
   readonly declaration: PluginPackageDeclarationReading;
+  /**
+   * A Labs plugin's owner as people see it, always "Nextly Labs"; absent when
+   * its package has no `nextlyLabs` block, and on every Official plugin.
+   */
+  readonly owner?: string;
+  /** A Labs plugin's next review date, YYYY-MM-DD; absent where `owner` is. */
+  readonly nextReview?: string;
+  /**
+   * Set once a Labs plugin is archived, with the reason: it is still listed,
+   * marked Archived, and `nextly plugins add` refuses it.
+   */
+  readonly archived?: { readonly reason: string };
+  /**
+   * The Official package a Labs plugin graduated to, which anyone adding the
+   * Labs package is pointed to.
+   */
+  readonly graduatedTo?: string;
+}
+
+/**
+ * The fields only a Labs plugin carries, from its record: none for any other
+ * tier, so an Official plugin is never shown with a Labs owner or mark.
+ */
+function labsFieldsOf(
+  record: CatalogueRecord,
+  tier: PluginTier
+): Pick<
+  PluginCatalogueEntry,
+  "owner" | "nextReview" | "archived" | "graduatedTo"
+> {
+  if (tier !== "labs") return {};
+  return {
+    ...(record.owner === undefined ? {} : { owner: record.owner }),
+    ...(record.nextReview === undefined
+      ? {}
+      : { nextReview: record.nextReview }),
+    ...(record.archived === undefined
+      ? {}
+      : { archived: Object.freeze({ reason: record.archived.reason }) }),
+    ...(record.graduatedTo === undefined
+      ? {}
+      : { graduatedTo: record.graduatedTo }),
+  };
 }
 
 /** The catalogue file format this Nextly reads. */
@@ -98,13 +151,15 @@ export function readPluginCatalogue(
         declaration.kind === "declared"
           ? (declaration.declaration.displayName ?? record.package)
           : record.package;
+      const tier = pluginTierOf(record.package);
       return Object.freeze({
         package: record.package,
         shortName: record.shortName,
-        tier: pluginTierOf(record.package),
+        tier,
         description: record.description,
         displayName,
         declaration,
+        ...labsFieldsOf(record, tier),
       });
     })
   );
