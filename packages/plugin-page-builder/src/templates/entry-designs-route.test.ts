@@ -70,6 +70,35 @@ function guard(
   return { setup, readCollection };
 }
 
+/**
+ * Whether a templates read is the one for the collection's default and its
+ * alternates together, rather than for own designs.
+ */
+function readsCollectionTemplates(
+  args: Parameters<EntryDesignsReads["templates"]>[0]
+): boolean {
+  return "or" in args.where;
+}
+
+/** The read of the collection's default and alternates, as the route sends it. */
+const COLLECTION_TEMPLATES_WHERE = {
+  or: [
+    { collection: { equals: "posts" } },
+    { alternateOf: { equals: "posts" } },
+  ],
+};
+
+/** The default's rows and the alternates', each naming the collection as stored. */
+function collectionTemplateRows(
+  base: readonly Record<string, unknown>[] = [],
+  alternates: readonly Record<string, unknown>[] = []
+): Record<string, unknown>[] {
+  return [
+    ...base.map(row => ({ collection: "posts", ...row })),
+    ...alternates.map(row => ({ alternateOf: "posts", ...row })),
+  ];
+}
+
 function design(id: string, entryId: string): Record<string, unknown> {
   return { id, title: `Design of ${entryId}`, status: "draft", entryId };
 }
@@ -99,12 +128,9 @@ function reads(
 ) {
   const templates = vi.fn<EntryDesignsReads["templates"]>(args =>
     Promise.resolve({
-      rows:
-        "collection" in args.where
-          ? (rows.base ?? [])
-          : "alternateOf" in args.where
-            ? (rows.alternates ?? [])
-            : (rows.designs ?? []),
+      rows: readsCollectionTemplates(args)
+        ? collectionTemplateRows(rows.base, rows.alternates)
+        : (rows.designs ?? []),
       hasNext: false,
     })
   );
@@ -194,7 +220,7 @@ function pagedReads(count: number, readable: (index: number) => boolean) {
   );
   const injected = reads(ALL_RIGHTS).injected;
   const templates = vi.fn<EntryDesignsReads["templates"]>(args => {
-    if ("collection" in args.where || "alternateOf" in args.where) {
+    if (readsCollectionTemplates(args)) {
       return Promise.resolve({ rows: [], hasNext: false });
     }
     const start = ((args.page ?? 1) - 1) * args.limit;
@@ -212,10 +238,7 @@ function pagedReads(count: number, readable: (index: number) => boolean) {
     designPages: () =>
       templates.mock.calls
         .map(([args]) => args)
-        .filter(
-          args =>
-            !("collection" in args.where) && !("alternateOf" in args.where)
-        )
+        .filter(args => !readsCollectionTemplates(args))
         .map(args => args.page),
   };
 }
@@ -378,9 +401,13 @@ describe("readEntryDesigns", () => {
       { id: "a1", title: "jobs · Featured", status: "published" },
       { id: "a2", title: "Jobs · Internship", status: "draft" },
     ]);
-    expect(templates).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { alternateOf: { equals: "posts" } } })
-    );
+    // The default and the alternates in one read: each read is a page and
+    // its count, and the entry's Design section asks this on every load.
+    expect(
+      templates.mock.calls.filter(([args]) => readsCollectionTemplates(args))
+    ).toEqual([
+      [expect.objectContaining({ where: COLLECTION_TEMPLATES_WHERE, page: 1 })],
+    ]);
   });
 
   it("reads every alternate a page at a time, so a pick of one past the first page is still answered", async () => {
@@ -395,15 +422,19 @@ describe("readEntryDesigns", () => {
       picks: { p1: "a550" },
     });
     // A read is clamped to 500 rows, as core's find clamps it.
+    const stored = collectionTemplateRows(
+      [{ id: 5, title: "Jobs", status: "published" }],
+      alternates
+    );
     const templates = vi.fn<EntryDesignsReads["templates"]>(args => {
-      if (!("alternateOf" in args.where)) {
+      if (!readsCollectionTemplates(args)) {
         return injected.templates(args);
       }
       const size = Math.min(args.limit, 500);
       const start = ((args.page ?? 1) - 1) * size;
       return Promise.resolve({
-        rows: alternates.slice(start, start + size),
-        hasNext: start + size < alternates.length,
+        rows: stored.slice(start, start + size),
+        hasNext: start + size < stored.length,
       });
     });
     const answer = await readEntryDesigns(
@@ -486,12 +517,16 @@ describe("readEntryDesigns", () => {
     );
     expect(theirs.meta.mayPick).toBe(false);
 
+    // Without a default nobody picks, so the entry is not asked about:
+    // asking reads it.
+    const without = reads(ALL_RIGHTS, { writable: ["p1"] });
     const noDefault = await readEntryDesigns(
       { collection: "posts", entry: "p1" },
       setup,
-      reads(ALL_RIGHTS, { writable: ["p1"] }).injected
+      without.injected
     );
     expect(noDefault.meta.mayPick).toBe(false);
+    expect(without.mayPick).not.toHaveBeenCalled();
   });
 
   it("offers to make an own design a template only to a caller who may create and update templates", async () => {
@@ -852,9 +887,7 @@ describe("the own designs of some entries", () => {
     expect(answer.meta.hasNext).toBe(false);
     const designReads = templates.mock.calls
       .map(([args]) => args)
-      .filter(
-        args => !("collection" in args.where) && !("alternateOf" in args.where)
-      );
+      .filter(args => !readsCollectionTemplates(args));
     expect(designReads).toEqual([
       expect.objectContaining({
         where: { entry: { in: ["posts/p7", "posts/p8", "posts/p9"] } },

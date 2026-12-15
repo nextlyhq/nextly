@@ -1577,5 +1577,26 @@ export async function validateEntryData(
     options,
     issues
   );
-  return issues;
+  return withoutAddressWaitingForTitle(issues);
+}
+
+/**
+ * The issues with an entry's `slug` REQUIRED left out where its `title` is
+ * REQUIRED too. An entry with no address takes one made from its title as
+ * soon as it has one, so while both are empty the title is the one field to
+ * fill: naming the address as well sends the author to a field the title
+ * fills. Every other issue on `slug` (a typed address the rule refuses, a
+ * taken one) is kept, as is `slug` REQUIRED wherever the title is present.
+ */
+function withoutAddressWaitingForTitle(
+  issues: ValidationIssue[]
+): ValidationIssue[] {
+  const titleMissing = issues.some(
+    issue => issue.path === "title" && issue.code === "REQUIRED"
+  );
+  return titleMissing
+    ? issues.filter(
+        issue => !(issue.path === "slug" && issue.code === "REQUIRED")
+      )
+    : issues;
 }

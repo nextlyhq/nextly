@@ -12,6 +12,7 @@ import type {
   BlockNode,
   ComponentDocument,
   PlacementTarget,
+  RegionArea,
 } from "@nextlyhq/blocks-engine";
 
 /**
@@ -228,6 +229,12 @@ export interface SavedComponent {
    * would be stating a fact it does not hold.
    */
   readonly usedOn?: number;
+  /**
+   * The part of every page it is made for ("Use as"), where it is one: the
+   * site's header or its footer. Absent for a component used anywhere, and
+   * for a library that does not say.
+   */
+  readonly area?: RegionArea;
 }
 
 /**
