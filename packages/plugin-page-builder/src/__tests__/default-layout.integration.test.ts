@@ -33,8 +33,9 @@ import { buildClaims, signAccessToken } from "nextly/auth";
 import { createDynamicHandlers } from "nextly/runtime";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { COMPONENTS_SLUG } from "../collections/components";
 import { LAYOUTS_SLUG } from "../collections/layouts";
-import { effectiveLayoutFor } from "../default-layout/effective-layout";
+import { effectivePartsFor } from "../default-layout/effective-parts";
 import {
   ensureDefaultLayout,
   queueDefaultLayoutRepair,
@@ -1070,31 +1071,6 @@ describe.each(getConfiguredTestDialects())(
     });
 
     describe("the Layout a page is drawn inside", () => {
-      it("is the page's own, the site default, or none when switched off", async () => {
-        const t = await boot();
-        await ensure(t);
-        const fallback = String((await settingsOf(t)).defaultLayout);
-        const landing = await layout(t, "Landing", "landing");
-        const deps = { nextly: t.nextly, slugs: SLUGS };
-
-        expect(await effectiveLayoutFor({ layout: landing }, deps)).toEqual({
-          kind: "layout",
-          id: landing,
-          source: "page",
-        });
-        expect(await effectiveLayoutFor({}, deps)).toEqual({
-          kind: "layout",
-          id: fallback,
-          source: "default",
-        });
-        expect(
-          await effectiveLayoutFor(
-            { layout: landing, noHeaderFooter: true },
-            deps
-          )
-        ).toEqual({ kind: "none", reason: "switched-off" });
-      });
-
       it("answers no-default on a site whose settings were never stored, and leaves them unstored", async () => {
         const t = await boot();
         // The settings Single's table, as core names every Single's.
@@ -1109,12 +1085,18 @@ describe.each(getConfiguredTestDialects())(
         });
         expect(await stored()).toHaveLength(0);
 
-        const answer = await effectiveLayoutFor(
+        const answer = await effectivePartsFor(
           {},
-          { nextly: t.nextly, slugs: SLUGS }
+          {
+            nextly: t.nextly,
+            slugs: { ...SLUGS, components: COMPONENTS_SLUG },
+          }
         );
 
-        expect(answer).toEqual({ kind: "none", reason: "no-default" });
+        expect(answer).toEqual({
+          header: { kind: "none", reason: "no-default" },
+          footer: { kind: "none", reason: "no-default" },
+        });
         // Drawing a page wrote nothing: the settings are still unstored.
         expect(await stored()).toHaveLength(0);
         expect(
