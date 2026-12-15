@@ -63,10 +63,10 @@ function mount(editor: EditorState): void {
   );
 }
 
-/** Ctrl+Z (or Ctrl+Shift+Z) on what has focus, as a person presses it. */
-function press(shift = false): KeyboardEvent {
+/** Ctrl+Z (or Ctrl+Shift+Z, or Ctrl+Y) on what has focus, as a person presses it. */
+function press(shift = false, key?: string): KeyboardEvent {
   const event = new KeyboardEvent("keydown", {
-    key: shift ? "Z" : "z",
+    key: key ?? (shift ? "Z" : "z"),
     ctrlKey: true,
     shiftKey: shift,
     bubbles: true,
@@ -106,12 +106,33 @@ describe("Undo and Redo over a menu's trigger", () => {
     expect(event.defaultPrevented).toBe(true);
   });
 
-  it("redo it with Shift", () => {
+  it("redo it with Shift, and with Ctrl+Y", () => {
     const editor = editorSpy();
     mount(editor);
     focused(menuTrigger());
     press(true);
-    expect(editor.redo).toHaveBeenCalledTimes(1);
+    press(false, "y");
+    expect(editor.redo).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("Undo and Redo in an open menu or list", () => {
+  it("leave the page alone while the list is open over it", () => {
+    const editor = editorSpy();
+    mount(editor);
+    // An option of an open list, in the layer every popup is drawn in.
+    const layer = document.createElement("div");
+    layer.setAttribute("data-radix-popper-content-wrapper", "");
+    const option = document.createElement("div");
+    option.setAttribute("role", "option");
+    option.tabIndex = -1;
+    layer.append(option);
+    document.body.append(layer);
+    option.focus();
+    press();
+    press(true);
+    expect(editor.undo).not.toHaveBeenCalled();
+    expect(editor.redo).not.toHaveBeenCalled();
   });
 });
 
@@ -152,9 +173,26 @@ describe("Undo and Redo in real text entry", () => {
       focused(make());
       const event = press();
       press(true);
+      press(false, "y");
       expect(editor.undo).not.toHaveBeenCalled();
       expect(editor.redo).not.toHaveBeenCalled();
       expect(event.defaultPrevented).toBe(false);
     });
   }
+
+  it("leave the keys to a line inside words being edited", () => {
+    // A rich-text editor puts the caret, and so the press, on an inner node
+    // of the editable element.
+    const editor = editorSpy();
+    mount(editor);
+    const words = document.createElement("div");
+    words.setAttribute("contenteditable", "true");
+    const line = document.createElement("p");
+    line.tabIndex = 0;
+    words.append(line);
+    focused(words);
+    line.focus();
+    press();
+    expect(editor.undo).not.toHaveBeenCalled();
+  });
 });
