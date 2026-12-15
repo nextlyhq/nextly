@@ -251,10 +251,10 @@ export default route.ContentPage;
 ```
 
 <Callout>
-  The breakpoints are optional. A site that states none, in
-  `pageBuilder({ siteStyle })` or in the editor, is drawn at the built-in Tablet
-  (1024px) and Mobile (640px) sizes, on the canvas and on published pages alike.
-  A set you state replaces them whole. Every option the route reads for you:
+  The breakpoints are optional. A site that states none, in `pageBuilder(
+  {siteStyle})` or in the editor, is drawn at the built-in Tablet (1024px) and
+  Mobile (640px) sizes, on the canvas and on published pages alike. A set you
+  state replaces them whole. Every option the route reads for you:
   [pageBuilder() options](/docs/page-builder/options).
 </Callout>
 
@@ -466,7 +466,9 @@ The device is your choice alone. Opening or closing a panel, or a narrower windo
 only how far the canvas is zoomed to fit; the zoom menu reads "Fit · 72%" while it fits.
 Choose a fixed zoom from the menu, press <kbd>Ctrl</kbd>+<kbd>0</kbd> (<kbd>⌘</kbd>+<kbd>0</kbd>
 on a Mac) for actual size, or <kbd>Shift</kbd>+<kbd>1</kbd> to fit again. Choosing another
-device goes back to fitting. The editor remembers the device and the zoom you left, for you
+device keeps your zoom: fitting fits the new width, and a fixed zoom stays as it is. The block
+you selected and the part of the page you were looking at stay in view, and choosing a device
+is never a change to the page. The editor remembers the device and the zoom you left, for you
 rather than for the browser. If you remove the breakpoint you are styling, the editor moves to
 the next wider breakpoint that remains, or to Desktop when none is wider. A breakpoint removed
 while you were away is replaced by Desktop when you come back. If someone else removes a
