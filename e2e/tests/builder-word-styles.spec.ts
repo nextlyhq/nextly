@@ -347,8 +347,11 @@ test("a mouse click on Word style, coming from the Design panel, opens it over t
 }) => {
   test.slow();
   await storeWordStyles(page.request, [accent(TEAL), BIG_NUMBER, SMALL_PRINT]);
-  // A heading over a one-line Text: the bar holding the heading's text
-  // buttons lies over the Text.
+  // A heading over a one-line Text whose "$9" wears Big number (190%): that
+  // makes the Text tall enough that the bar holding the heading's text
+  // buttons, drawn below the heading, lies over it. The geometry is the
+  // case: over a shorter Text the pointer never reaches a block beneath, and
+  // the click lands on the button with or without the fix.
   const words = (...runs: [string, string?][]) => ({
     root: {
       type: "root",
