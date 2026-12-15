@@ -520,6 +520,25 @@ describe("a heading's line breaks, turned", () => {
     expect(rich.dropped).toBeUndefined();
   });
 
+  it("keeps every word of a word link wider than a call takes arguments, inside the heading's link", () => {
+    // Its words are taken out of the word link one by one: never handed to
+    // a call as arguments, which a list this long would overflow.
+    const many = Array.from({ length: 200_000 }, (_, index) =>
+      words(index % 2 === 0 ? "x" : "y", index % 2)
+    );
+    const props = {
+      text: root(para(link("https://example.com/word", many))),
+      href: "https://example.com",
+      level: "h2",
+    };
+    const plan = turn(block(HEADING_BLOCK, props), TEXT_BLOCK);
+    const linked = (plan.op.node.props.text as RichTextValue).root.children[0]
+      ?.children?.[0];
+    expect(linked?.type).toBe("link");
+    expect(linked?.url).toBe("https://example.com");
+    expect(linked?.children?.length).toBeGreaterThan(0);
+  });
+
   it("Heading → Text → Heading gives the same words, breaks and all", () => {
     const text = turn(block(HEADING_BLOCK, { text: BROKEN }), TEXT_BLOCK);
     const back = turn(

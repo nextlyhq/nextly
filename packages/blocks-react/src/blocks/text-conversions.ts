@@ -106,6 +106,23 @@ function paragraphChildren(value: RichTextValue): RichTextNode[] {
   return value.root.children[0]?.children ?? [];
 }
 
+/** A list of nodes still to be copied, and the copy it goes into. */
+interface ToCopy {
+  readonly from: readonly unknown[];
+  readonly into: RichTextNode[];
+}
+
+/**
+ * Pushes nodes onto a stack back to front, one by one, so they pop in their
+ * own order. Never spread as a call's arguments: a stored list can be longer
+ * than a call can take.
+ */
+function pushReversed(stack: unknown[], nodes: readonly unknown[]): void {
+  for (let index = nodes.length - 1; index >= 0; index -= 1) {
+    stack.push(nodes[index]);
+  }
+}
+
 /**
  * Nodes with every link in them replaced by its children: what a heading
  * with a link of its own draws inside that link, since a link inside a link
@@ -115,35 +132,36 @@ function paragraphChildren(value: RichTextValue): RichTextNode[] {
  */
 function withoutLinks(nodes: readonly RichTextNode[]): RichTextNode[] {
   const out: RichTextNode[] = [];
-  const pending: {
-    readonly from: readonly unknown[];
-    readonly into: RichTextNode[];
-  }[] = [{ from: nodes, into: out }];
+  const pending: ToCopy[] = [{ from: nodes, into: out }];
   while (pending.length > 0) {
     const next = pending.pop();
-    if (next === undefined) continue;
-    // Each list is read back to front onto the stack, so its nodes land in
-    // their own order: a link's children take its place among its siblings.
-    const queue = [...next.from].reverse();
-    while (queue.length > 0) {
-      const node = queue.pop();
-      if (!isRichTextNode(node)) continue;
-      if (node.type === "link" || node.type === "autolink") {
-        if (Array.isArray(node.children)) {
-          queue.push(...[...node.children].reverse());
-        }
-        continue;
-      }
-      if (!Array.isArray(node.children)) {
-        next.into.push({ ...node });
-        continue;
-      }
-      const kids: RichTextNode[] = [];
-      next.into.push({ ...node, children: kids });
-      pending.push({ from: node.children, into: kids });
-    }
+    if (next !== undefined) copyWithoutLinks(next, pending);
   }
   return out;
+}
+
+/**
+ * One list's nodes copied into its copy, in order: a link's children in the
+ * link's place among its siblings, and a container's children queued to be
+ * copied into the container's copy in turn.
+ */
+function copyWithoutLinks(list: ToCopy, pending: ToCopy[]): void {
+  const queue: unknown[] = [];
+  pushReversed(queue, list.from);
+  while (queue.length > 0) {
+    const node = queue.pop();
+    if (!isRichTextNode(node)) continue;
+    const children = Array.isArray(node.children) ? node.children : undefined;
+    if (node.type === "link" || node.type === "autolink") {
+      pushReversed(queue, children ?? []);
+    } else if (children === undefined) {
+      list.into.push({ ...node });
+    } else {
+      const kids: RichTextNode[] = [];
+      list.into.push({ ...node, children: kids });
+      pending.push({ from: children, into: kids });
+    }
+  }
 }
 
 /**
