@@ -511,6 +511,27 @@ export async function runFilesStep(input: {
 }
 
 /**
+ * Refuses a record file that leads out of the project, or into `.git` or
+ * `node_modules`, before anything is written to it: the files writer's own
+ * check of the record, run with no files to add, so the access step holds
+ * the record to the same rule whether or not the plugin adds any.
+ */
+async function checkRecordDestination(
+  cwd: string,
+  recordFile: string
+): Promise<void> {
+  const { parse } = await import("@babel/parser");
+  await addProjectFiles({
+    cwd,
+    packageName: "",
+    packageDir: cwd,
+    declaration: {},
+    parser: parse,
+    recordFile,
+  });
+}
+
+/**
  * The access step: what the plugin was approved to access, for the version
  * installed, and who approved it, recorded beside the config in the record
  * file the files step keeps. The file is in the copy the apply took, so a
@@ -528,6 +549,7 @@ export async function runAccessStep(input: {
   /** Where who approved is read from: this machine's, unless a test stands in. */
   sources?: ApproverSources;
 }): Promise<StepDone> {
+  await checkRecordDestination(input.cwd, input.recordFile);
   const installed = await findInstalledPackage(input.cwd, input.packageName);
   const version = installed?.manifest.version;
   const by = await whoApproves(
