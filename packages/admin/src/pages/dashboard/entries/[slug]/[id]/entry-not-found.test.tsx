@@ -9,6 +9,7 @@ import { screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ApiError } from "@admin/lib/api/parseApiError";
+import { labelInSentence } from "@admin/lib/collection-label";
 
 import { renderWithProviders } from "../../../../../__tests__/utils";
 
@@ -146,19 +147,24 @@ describe("an entry the server cannot find", () => {
     expect(screen.queryByText(/site_pages/)).toBeNull();
   });
 
-  it("names the kind in a sentence's words, keeping a label written in capitals", () => {
-    for (const [singular, words] of [
-      ["Blog Post", "This blog post doesn't exist, or it was deleted."],
-      ["FAQ", "This FAQ doesn't exist, or it was deleted."],
-    ] as const) {
+  it("names the kind as the admin's other sentences do, keeping a label written in capitals", () => {
+    // One rule for a label inside a sentence (`labelInSentence`), shared with
+    // the create dialog and the review note, so the admin never reads one
+    // label two ways.
+    for (const singular of ["Blog Post", "Page", "FAQ", "iPhone guide"]) {
       page.collection = { ...PAGES, labels: { singular, plural: "Items" } };
       page.entryError = answered(404, "NOT_FOUND", "Not found.");
       const { unmount } = renderWithProviders(
         <EditEntryPage params={{ slug: "site_pages", id: "missing" }} />
       );
-      expect(screen.getByText(words)).toBeTruthy();
+      expect(
+        screen.getByText(
+          `This ${labelInSentence(singular)} doesn't exist, or it was deleted.`
+        )
+      ).toBeTruthy();
       unmount();
     }
+    expect(labelInSentence("FAQ")).toBe("FAQ");
   });
 
   it("says entry where the collection has only a list's label, and leads back to it", () => {

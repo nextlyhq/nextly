@@ -81,6 +81,7 @@ import { useLocalization } from "@admin/hooks/useLocalization";
 import { useTranslationMode } from "@admin/hooks/useTranslationMode";
 import { editsOffered, useUpdateAnswer } from "@admin/hooks/useUpdateAnswer";
 import { apiErrorMessage, isApiError } from "@admin/lib/api/parseApiError";
+import { labelInSentence } from "@admin/lib/collection-label";
 import type { ShownCopy } from "@admin/lib/document-version";
 import { navigateTo } from "@admin/lib/navigation";
 import {
@@ -182,28 +183,17 @@ function isEntryNotFound(error: unknown): boolean {
 }
 
 /**
- * A label as it reads inside a sentence: each word that is only capitalized
- * ("Blog Post") is lowercased ("blog post"), while one written in capitals
- * ("FAQ", "API") is kept as its author wrote it.
- */
-function inSentence(label: string): string {
-  return label
-    .split(" ")
-    .map(word => (/^[A-Z][a-z]*$/.test(word) ? word.toLowerCase() : word))
-    .join(" ");
-}
-
-/**
  * A missing entry, in plain words naming its kind by the collection's label
  * for one entry ("This page doesn't exist, or it was deleted."); "entry"
- * where the collection names none. A collection's bare `label` is not used:
- * it often names the list ("Pages"), which would not read as one entry.
+ * where the collection names none. The label reads as the admin's other
+ * sentences read it (`labelInSentence`). A collection's bare `label` is not
+ * used: it often names the list ("Pages"), which would not read as one entry.
  */
 function missingEntryWords(
   collection: { labels?: { singular?: string } } | undefined
 ): string {
   const singular = collection?.labels?.singular?.trim();
-  const kind = singular ? inSentence(singular) : "entry";
+  const kind = singular ? labelInSentence(singular) : "entry";
   return `This ${kind} doesn't exist, or it was deleted.`;
 }
 
