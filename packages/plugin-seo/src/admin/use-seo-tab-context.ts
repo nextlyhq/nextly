@@ -5,6 +5,11 @@
  * leaves those out of the automatic levels itself, and the page's structured
  * data reads them (an article is described with its chosen share image).
  *
+ * On a past version the document is that version's values, one fixed
+ * snapshot rather than a document being typed: another version's levels are
+ * not this one's, so they are let go as the snapshot changes, as another
+ * document's are, and none are shown until its own are read.
+ *
  * @module admin/use-seo-tab-context
  */
 import { writePluginRoute } from "@nextlyhq/plugin-sdk/admin";
@@ -36,7 +41,12 @@ export interface SeoTabContextState {
 
 export function useSeoTabContext(
   target: SeoTabDocument | null,
-  document: Readonly<Record<string, unknown>>
+  document: Readonly<Record<string, unknown>>,
+  /**
+   * The past version's values the document is judged from, where it is one;
+   * left out on the live document, whose levels stay shown as it is typed.
+   */
+  snapshot?: Readonly<Record<string, unknown>>
 ): SeoTabContextState {
   const [state, setState] = useState<SeoTabContextState>({
     context: undefined,
@@ -52,12 +62,12 @@ export function useSeoTabContext(
   const slug = target?.slug;
   const locale = target?.locale ?? null;
   const id = target?.id ?? null;
-  // Another document or language: its levels are not this one's, so none
-  // are shown until its own are read.
+  // Another document or language, or another past version of it: its levels
+  // are not this one's, so none are shown until its own are read.
   const targetKey = [kind, slug, locale, id].join("\u0000");
-  const [shownFor, setShownFor] = useState(targetKey);
-  if (shownFor !== targetKey) {
-    setShownFor(targetKey);
+  const [shownFor, setShownFor] = useState({ targetKey, snapshot });
+  if (shownFor.targetKey !== targetKey || shownFor.snapshot !== snapshot) {
+    setShownFor({ targetKey, snapshot });
     setState({ context: undefined, status: "loading" });
   }
 
@@ -65,7 +75,7 @@ export function useSeoTabContext(
   // it no longer stands for an answer on screen: coming back asks again.
   useEffect(() => {
     asked.current = null;
-  }, [targetKey]);
+  }, [targetKey, snapshot]);
 
   useEffect(() => {
     if (kind === undefined || slug === undefined) return undefined;

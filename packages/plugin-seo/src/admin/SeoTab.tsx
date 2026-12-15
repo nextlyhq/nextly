@@ -284,7 +284,12 @@ function PastVersionSeoTab({
     [pastVersion.values, entry]
   );
   const { target, documentKey } = useTabDocument(context, entry);
-  const { context: levels, status } = useSeoTabContext(target, document);
+  // Scoped to the version: another version's levels are let go as it opens.
+  const { context: levels, status } = useSeoTabContext(
+    target,
+    document,
+    pastVersion.values
+  );
   const values: SeoPanelValues = useMemo(() => {
     const seo = document[SEO_GROUP];
     return isRecord(seo) ? seo : {};
