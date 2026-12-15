@@ -54,6 +54,7 @@
  * @experimental Settles when collection templates ship.
  * @module templates/entry-designs-route
  */
+import type { BlockDocument, DocumentLimits } from "@nextlyhq/blocks-engine";
 import {
   getCachedNextly,
   mayWriteEntry,
@@ -80,6 +81,7 @@ import {
 import { claimLocales } from "../address-claims/page-claims";
 import { labelOf, pluralLabelOf } from "../collection-labels";
 import { ADDRESS_CLAIMS_SLUG } from "../collections/address-claims";
+import { COMPONENTS_SLUG } from "../collections/components";
 import {
   entryDesignKey,
   TEMPLATE_ALTERNATE_OF_FIELD,
@@ -89,8 +91,9 @@ import {
   TEMPLATE_ENTRY_ID_FIELD,
 } from "../collections/templates";
 import { readOrNull } from "../composition-route-kit";
-import { readingAsUser } from "../library-route";
+import { readingAsUser, type ComponentStore } from "../library-route";
 import type { PageBuilderContentDirectApi } from "../page-content";
+import { publishedDefinitionsOf } from "../published-definitions";
 import { parseRouteQuery } from "../route-query";
 
 import {
@@ -111,6 +114,7 @@ import {
   type EntryDesignsResponse,
   type TemplateState,
 } from "./entry-designs-contract";
+import { frameDocumentOf } from "./entry-frame";
 import { readEntryFrame } from "./entry-frame-read";
 import { addressSegments } from "./template-addresses";
 import {
@@ -240,6 +244,15 @@ export function parseEntryDesignsQuery(url: string | URL): EntryDesignsQuery {
 /** What the read is built with: the template guard's own lookups. */
 export interface EntryDesignsSetup {
   readonly guard: () => TemplateGuardSetup;
+  /**
+   * Where component definitions are stored, and the bounds the published
+   * renderer discovers them under: what an entry's frame's placements are
+   * drawn with. Absent, a frame is answered without them.
+   */
+  readonly components?: {
+    readonly store: ComponentStore;
+    readonly limits: () => DocumentLimits;
+  };
 }
 
 /** The slice of the route context the read uses. */
@@ -963,7 +976,8 @@ function rowsOf(found: unknown): {
 function directEntryDesignsReads(
   ctx: EntryDesignsContext,
   templates: string,
-  picks: string
+  picks: string,
+  components?: EntryDesignsSetup["components"]
 ): EntryDesignsReads {
   // One entry as the caller reads it: their read rule decides, a filter
   // included, and anything they may not read is no row.
@@ -1121,13 +1135,35 @@ function directEntryDesignsReads(
       return rows[0]?.holder ?? null;
     },
     // The design the site draws the entry with, read as the site reads it.
-    frame: async (collection, entry, locale) =>
-      readEntryFrame(
-        (await getCachedNextly()) as unknown as PageBuilderContentDirectApi,
+    // The design the site draws the entry with, read as the site reads it,
+    // with the PUBLISHED definitions of what it places, as the caller reads
+    // them, by the discovery a layout's regions are drawn with.
+    frame: async (collection, entry, locale) => {
+      const nextly = await getCachedNextly();
+      const found = await readEntryFrame(
+        nextly as unknown as PageBuilderContentDirectApi,
         { templates, picks },
         { collection, id: entry },
         locale
-      ),
+      );
+      if (found === null || components === undefined) return found;
+      const definitions = await publishedDefinitionsOf(
+        nextly as never,
+        {
+          collection:
+            components.store.collection ??
+            ctx.self.collections[COMPONENTS_SLUG] ??
+            COMPONENTS_SLUG,
+          field: components.store.field,
+          locale,
+        },
+        [frameDocumentOf(found.document)].filter(
+          (document): document is BlockDocument => document !== null
+        ),
+        { reading: await readingAsUser(ctx), limits: components.limits() }
+      );
+      return { ...found, definitions };
+    },
   };
 }
 
@@ -1152,7 +1188,8 @@ export function entryDesignsRoute(setup: EntryDesignsSetup): {
       const reads = directEntryDesignsReads(
         ctx,
         guard.templatesCollection,
-        guard.picks.picks
+        guard.picks.picks,
+        setup.components
       );
       const collection = query[ENTRY_DESIGNS_PARAMS.collection];
       const entry = query[ENTRY_DESIGNS_PARAMS.entry];

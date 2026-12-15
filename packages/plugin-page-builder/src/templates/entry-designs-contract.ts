@@ -95,6 +95,12 @@ export interface EntryFrame {
   readonly title: string;
   /** Its PUBLISHED block document, as a visitor's page is drawn with it. */
   readonly document: unknown;
+  /**
+   * The PUBLISHED definitions of the components it places, nested ones
+   * included, by id: what a visitor's page draws them with, never a working
+   * draft of one.
+   */
+  readonly definitions?: Readonly<Record<string, unknown>>;
   /** Set where this is the entry's own design, not its collection's. */
   readonly own?: true;
 }

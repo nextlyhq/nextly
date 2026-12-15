@@ -63,12 +63,21 @@ const heading = (id: string, words: string) => ({
   props: { text: words, level: "h2" },
 });
 
-/** The frame: a strip, the case study's own design, and related work. */
+/** The component the frame places, by id, once it is made. */
+let badge = "";
+
+/** The frame: a badge, a strip, the case study's own design, related work. */
 function frameDocument(strip: string) {
   return {
     formatVersion: 1,
     kind: "template",
     nodes: [
+      {
+        id: "frame-badge",
+        type: "nextly/component-instance",
+        version: 1,
+        props: { componentId: badge },
+      },
       heading("frame-strip", strip),
       {
         id: "frame-entry",
@@ -157,6 +166,37 @@ describe.each(getConfiguredTestDialects())(
       });
       // The instance's first user is its super admin: made here, never used.
       await person(t, "owner");
+      // A published component the frame places, then a working draft of it
+      // that no visitor sees.
+      badge = idOf(
+        await t.nextly.create({
+          collection: "components",
+          data: {
+            title: "Case badge",
+            slug: "case-badge",
+            content: {
+              formatVersion: 1,
+              kind: "component",
+              nodes: [heading("badge-words", "Published badge")],
+            },
+            status: "published",
+          },
+          overrideAccess: true,
+        })
+      );
+      await t.nextly.update({
+        collection: "components",
+        id: badge,
+        data: asOverwrite({
+          content: {
+            formatVersion: 1,
+            kind: "component",
+            nodes: [heading("badge-words", "Draft badge")],
+          },
+        }),
+        draft: true,
+        overrideAccess: true,
+      });
       frame = idOf(
         await t.nextly.create({
           collection: TEMPLATES_SLUG,
@@ -189,14 +229,17 @@ describe.each(getConfiguredTestDialects())(
 
     it("draws a framed entry's page as the frame's top, its own design, then the frame's bottom", async () => {
       const html = await render(["case-studies", "acme"]);
-      const [strip, story, related] = orderIn(html, [
+      const [badgeAt, strip, story, related] = orderIn(html, [
+        "Published badge",
         "Client · date · industry",
         "How Acme doubled sign-ups",
         "Related case studies",
       ]);
-      expect(strip).toBeGreaterThan(-1);
+      expect(badgeAt).toBeGreaterThan(-1);
+      expect(strip).toBeGreaterThan(badgeAt as number);
       expect(story).toBeGreaterThan(strip as number);
       expect(related).toBeGreaterThan(story as number);
+      expect(html).not.toContain("Draft badge");
       // Its own design, not another entry's.
       expect(html).not.toContain("Globex rebuilt its checkout");
     });
@@ -237,8 +280,13 @@ describe.each(getConfiguredTestDialects())(
         draft: true,
         overrideAccess: true,
       });
-      // May update case studies, and nothing about templates.
-      const { cookie } = await holding(t, [`read-${CASES}`, `update-${CASES}`]);
+      // May update case studies and read the components pages place, as the
+      // editor reads them; nothing about templates.
+      const { cookie } = await holding(t, [
+        `read-${CASES}`,
+        `update-${CASES}`,
+        "read-components",
+      ]);
       const answered = await call(
         "GET",
         cookie,
@@ -254,6 +302,10 @@ describe.each(getConfiguredTestDialects())(
       const words = JSON.stringify(meta.frame?.document);
       expect(words).toContain("Client · date · industry");
       expect(words).not.toContain("Unpublished strip");
+      // The component it places, as visitors get it, never its draft.
+      const placed = JSON.stringify(meta.frame?.definitions?.[badge]);
+      expect(placed).toContain("Published badge");
+      expect(placed).not.toContain("Draft badge");
       expect(await render(["case-studies", "acme"])).not.toContain(
         "Unpublished strip"
       );

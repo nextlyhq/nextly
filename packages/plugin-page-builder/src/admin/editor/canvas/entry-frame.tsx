@@ -17,7 +17,11 @@
  * @experimental Settles when collection templates ship.
  * @module admin/editor/canvas/entry-frame
  */
-import type { DefinitionsById, DocumentKind } from "@nextlyhq/blocks-engine";
+import type {
+  BlockDocument,
+  DefinitionsById,
+  DocumentKind,
+} from "@nextlyhq/blocks-engine";
 import {
   EntryFrameContext,
   type CanvasEntryFrame,
@@ -32,7 +36,10 @@ import {
   type EntryDesignsResponse,
   type EntryFrame,
 } from "../../../templates/entry-designs-contract";
-import { entryFrameParts } from "../../../templates/entry-frame";
+import {
+  entryFrameParts,
+  frameDocumentOf,
+} from "../../../templates/entry-frame";
 import { builderHref } from "../../entry-designs-client";
 import { useRefreshOnReturn } from "../../refresh-on-return";
 import { UsageHereField } from "../design/usage-here";
@@ -54,11 +61,6 @@ export const ENTRY_FRAME_WORDS = {
 export interface EntryFrameInputs {
   /** The open document's kind: only a page is an entry's own design. */
   readonly kind: DocumentKind;
-  /**
-   * The component definitions the editor draws placements with, which the
-   * frame's placements are drawn from too.
-   */
-  readonly definitions?: DefinitionsById;
 }
 
 /**
@@ -68,7 +70,6 @@ export interface EntryFrameInputs {
  */
 export function useEntryFrame({
   kind,
-  definitions,
 }: EntryFrameInputs): CanvasEntryFrame | undefined {
   const identity = useCanvasEntryIdentity();
   const field = useContext(UsageHereField);
@@ -100,14 +101,50 @@ export function useEntryFrame({
     () =>
       frame === null || field === undefined || templates === undefined
         ? undefined
-        : canvasFrameOf(frame, field, {
-            definitions,
-            edit: mayEdit
+        : canvasFrameOf(
+            frame,
+            field,
+            mayEdit
               ? () => openInNewTab(builderHref(templates, frame.id))
-              : undefined,
-          }),
-    [frame, field, templates, definitions, mayEdit]
+              : undefined
+          ),
+    [frame, field, templates, mayEdit]
   );
+}
+
+/** A document drawn around the page, as the canvas's bindings are asked of it. */
+interface DrawnAround {
+  readonly document: BlockDocument;
+  readonly definitions?: DefinitionsById;
+}
+
+/**
+ * `regions` with the open entry's frame parts after them: the documents the
+ * canvas draws around the page, which its bindings are asked of. The same
+ * read as the frame drawn (one request, shared by its path), so a binding in
+ * the frame is filled from the entry as on the published page.
+ */
+export function useFramedRegions(
+  regions: readonly DrawnAround[],
+  kind: DocumentKind
+): readonly DrawnAround[] {
+  const frame = useEntryFrame({ kind });
+  return useMemo(() => {
+    if (frame === undefined) return regions;
+    const parts = [frame.before, frame.after].flatMap(document =>
+      document === undefined
+        ? []
+        : [
+            {
+              document,
+              ...(frame.definitions === undefined
+                ? {}
+                : { definitions: frame.definitions }),
+            },
+          ]
+    );
+    return [...regions, ...parts];
+  }, [regions, frame]);
 }
 
 /**
@@ -133,18 +170,16 @@ export function EntryFramed({
 function canvasFrameOf(
   frame: EntryFrame,
   field: string,
-  options: {
-    readonly definitions?: DefinitionsById | undefined;
-    readonly edit?: (() => void) | undefined;
-  }
+  edit: (() => void) | undefined
 ): CanvasEntryFrame | undefined {
   const parts = entryFrameParts(frame.document, field);
   if (parts.before === null && parts.after === null) return undefined;
-  const { definitions, edit } = options;
   return {
     ...(parts.before === null ? {} : { before: parts.before }),
     ...(parts.after === null ? {} : { after: parts.after }),
-    ...(definitions === undefined ? {} : { definitions }),
+    // Its components drawn as visitors get them: the published definitions
+    // the read answered, never the editor's own, which hold drafts.
+    definitions: publishedDefinitionsMap(frame.definitions),
     tag: ENTRY_FRAME_WORDS.tag(frame.title),
     label: ENTRY_FRAME_WORDS.label(frame.title),
     ...(parts.placed ? {} : { note: ENTRY_FRAME_WORDS.notPlaced }),
@@ -158,6 +193,18 @@ function canvasFrameOf(
           },
         }),
   };
+}
+
+/** The read's published definitions by id, as the renderer takes them. */
+function publishedDefinitionsMap(
+  definitions: EntryFrame["definitions"]
+): DefinitionsById {
+  const found = new Map<string, BlockDocument>();
+  for (const [id, document] of Object.entries(definitions ?? {})) {
+    const read = frameDocumentOf(document);
+    if (read !== null) found.set(id, read);
+  }
+  return found;
 }
 
 /** Open an admin address in a new tab, the entry's own work left in place. */

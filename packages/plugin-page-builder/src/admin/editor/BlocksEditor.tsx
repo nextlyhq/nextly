@@ -59,6 +59,7 @@ import { useCanvasEntryIdentity } from "./canvas/canvas-entry";
 import { listEntryCollectionOf } from "./canvas/canvas-page-context";
 import { useDropKeptReadsOnSave } from "./canvas/canvas-source-check";
 import { editorCanvasRegion } from "./canvas/editor-canvas-region";
+import { useFramedRegions } from "./canvas/entry-frame";
 import { useReveal } from "./canvas/reveal-hidden";
 import {
   useBoundCanvasRender,
@@ -324,9 +325,12 @@ function useDrawnCanvasRender(
     ...render.limits,
     definitions: render.definitions,
   });
+  // The shared frame drawn around an entry's own page: its bindings (the
+  // entry's title on its strip, say) are read with the page's.
+  const framed = useFramedRegions(regions, document.kind);
   return useBoundCanvasRender(
     render,
-    { document: drawn, stored: document, regions },
+    { document: drawn, stored: document, regions: framed },
     locale,
     component,
     pageDataLimit

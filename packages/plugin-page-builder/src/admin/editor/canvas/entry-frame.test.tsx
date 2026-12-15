@@ -42,7 +42,9 @@ vi.mock("@nextlyhq/plugin-sdk/client", () => ({
 }));
 
 const { UsageHereField } = await import("../design/usage-here");
-const { ENTRY_FRAME_WORDS, useEntryFrame } = await import("./entry-frame");
+const { ENTRY_FRAME_WORDS, useEntryFrame, useFramedRegions } = await import(
+  "./entry-frame"
+);
 
 const node = (id: string, type = "core/heading", props = {}) => ({
   id,
@@ -61,6 +63,10 @@ function answerWith(nodes: unknown[]) {
         id: "t1",
         title: "Case study",
         document: { formatVersion: 1, kind: "template", nodes },
+        definitions: {
+          badge: { formatVersion: 1, kind: "component", nodes: [node("b")] },
+          broken: "not a document",
+        },
       },
     },
   };
@@ -144,6 +150,32 @@ describe("the page editor's frame around an entry's design", () => {
       meta: { templatesCollection: "templates", frame: null },
     };
     expect(frameFor()).toBeUndefined();
+  });
+
+  it("draws the frame's components with the published definitions the read answered", () => {
+    const frame = frameFor();
+    expect([...(frame?.definitions?.keys() ?? [])]).toEqual(["badge"]);
+  });
+
+  it("asks the canvas's bindings of the frame's parts too, after the page's regions", () => {
+    const header = {
+      document: { formatVersion: 1, kind: "page", nodes: [] } as never,
+    };
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(UsageHereField.Provider, { value: "design" }, children);
+    const asked = renderHook(() => useFramedRegions([header], "page"), {
+      wrapper,
+    }).result.current;
+    expect(asked[0]).toBe(header);
+    expect(asked.slice(1).map(part => part.document.nodes[0]?.id)).toEqual([
+      "strip",
+      "related",
+    ]);
+    expect(asked[1]?.definitions?.has("badge")).toBe(true);
+    const plain = renderHook(() => useFramedRegions([header], "template"), {
+      wrapper,
+    }).result.current;
+    expect(plain).toEqual([header]);
   });
 
   it("draws the whole frame above, saying so, where the site draws another field in it", () => {

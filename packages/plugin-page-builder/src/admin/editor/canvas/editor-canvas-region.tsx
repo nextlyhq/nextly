@@ -494,10 +494,7 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
           >
             {/* The shared frame the site draws this entry inside, drawn
                 greyed above and below its design, out of reach. */}
-            <EntryFramed
-              kind={view.initialDocument.kind}
-              definitions={componentLibrary.definitions}
-            >
+            <EntryFramed kind={view.initialDocument.kind}>
               <Canvas
                 // The document as the open variant draws it, in a component's
                 // view, with a selected block it hides on this device drawn

@@ -132,6 +132,16 @@ function partOf(
   return nodes.length === 0 ? null : { ...frame, nodes: [...nodes] };
 }
 
+/**
+ * A stored frame read as a block document, or null for a value that is not
+ * one: a record holding a list of blocks.
+ */
+export function frameDocumentOf(document: unknown): BlockDocument | null {
+  return isRecord(document) && Array.isArray(document.nodes)
+    ? (document as unknown as BlockDocument)
+    : null;
+}
+
 /** The whole frame above the design, which the site does not draw in it. */
 function whole(frame: BlockDocument): EntryFrameParts {
   return { before: partOf(frame, frame.nodes), after: null, placed: false };
@@ -146,8 +156,8 @@ export function entryFrameParts(
   document: unknown,
   field: string
 ): EntryFrameParts {
-  if (!isRecord(document) || !Array.isArray(document.nodes)) return NO_FRAME;
-  const frame = document as unknown as BlockDocument;
+  const frame = frameDocumentOf(document);
+  if (frame === null) return NO_FRAME;
   const [first] = entryContentPlacements(frame.nodes);
   if (first === undefined || entryContentFieldOf(first.node) !== field) {
     return whole(frame);

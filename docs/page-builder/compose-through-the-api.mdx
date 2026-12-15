@@ -425,7 +425,8 @@ for the entries on a page of a list. Ask with `?template=<id>` instead to read f
 collection that template draws, a default's or an alternate's, or, for an own design,
 for its entry alone. Add `&frame=1` beside `&entry=<id>` to also answer that entry's
 **frame** in `meta.frame`: the published design the site draws the entry with (its
-`id`, `title` and block `document`), read as a visitor reads it, so a working draft of
+`id`, `title`, block `document` and the published `definitions` of the components it
+places, as the caller may read them), read as a visitor reads it, so a working draft of
 the template never shows. It is answered only to a caller who may read the entry, and is
 `null` for anyone else or where nothing published draws it. Add `&locale=<code>` to read
 it in that language, as the site draws that language's page. The page editor draws it
