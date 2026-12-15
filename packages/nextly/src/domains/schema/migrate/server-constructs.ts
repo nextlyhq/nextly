@@ -168,30 +168,50 @@ function refuseCollationsNotTheServers(
 ): void {
   const own = server.exactCollation;
   if (dialect !== "mysql" || own === undefined) return;
-  const named = server.serverVersion ?? "this MySQL-compatible server";
   for (const statement of statements) {
-    const tokens = statementTokens(statement, dialect);
-    for (const [at, token] of tokens.entries()) {
-      if (token !== "COLLATE") continue;
-      const collation = collationNamed(tokens[at + 1]);
-      if (
-        collation === undefined ||
-        !EXACT_NO_PAD_COLLATION.test(collation) ||
-        collation === own.name.toUpperCase()
-      ) {
-        continue;
-      }
-      const written = collation.toLowerCase();
-      refuseStatement(
-        source,
-        `"${source}" compares a column by ${written}, which is not the exact collation of the connected server (${named}): its own is ${own.name}` +
-          (own.padsTrailingSpaces
-            ? `, which ignores trailing spaces, so two stored values that differ only by them must be edited first`
-            : "") +
-          `. A migration file names the collation of the server it was written against (MySQL's utf8mb4_0900_bin where none was reached). Nothing has been changed: replace ${written} with ${own.name} in the file, then run it again.`
-      );
+    const other = otherExactCollation(statementTokens(statement, dialect), own);
+    if (other !== undefined) {
+      refuseStatement(source, collationRefusal(source, other, own, server));
     }
   }
+}
+
+/** The first exact NO PAD collation a statement names (`COLLATE x`) other than `own`, lower-cased. */
+function otherExactCollation(
+  tokens: readonly Token[],
+  own: { name: string }
+): string | undefined {
+  const ownName = own.name.toUpperCase();
+  for (const [at, token] of tokens.entries()) {
+    if (token !== "COLLATE") continue;
+    const collation = collationNamed(tokens[at + 1]);
+    if (
+      collation !== undefined &&
+      collation !== ownName &&
+      EXACT_NO_PAD_COLLATION.test(collation)
+    ) {
+      return collation.toLowerCase();
+    }
+  }
+  return undefined;
+}
+
+/** What a file naming `written` is told, on a server whose own exact collation is `own`. */
+function collationRefusal(
+  source: string,
+  written: string,
+  own: { name: string; padsTrailingSpaces: boolean },
+  server: ServerConstructCapabilities
+): string {
+  const named = server.serverVersion ?? "this MySQL-compatible server";
+  const pads = own.padsTrailingSpaces
+    ? ", which ignores trailing spaces, so two stored values that differ only by them must be edited first"
+    : "";
+  return (
+    `"${source}" compares a column by ${written}, which is not the exact collation of the connected server (${named}): its own is ${own.name}${pads}. ` +
+    `A migration file names the collation of the server it was written against (MySQL's utf8mb4_0900_bin where none was reached). ` +
+    `Nothing has been changed: replace ${written} with ${own.name} in the file, then run it again.`
+  );
 }
 
 function refuseStatement(source: string, message: string): never {
