@@ -2314,6 +2314,13 @@ exports[`each code, as a command ends with it > PLUGIN_UPDATE_NEEDS_APPROVAL 1`]
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-needs-approval  (PLUGIN_UPDATE_NEEDS_APPROVAL)"
 `;
 
+exports[`each code, as a command ends with it > PLUGIN_UPDATE_NEW_ACCESS 1`] = `
+"✗ @acme/notes 2.0.0 asks for access that was not approved before: it calls api.notes.example.
+  Why:  There is no terminal to ask at. An update never widens what a plugin may do without the person approving it again, and \`--yes\` does not approve access. Nothing was changed.
+  Next: Run \`nextly plugins update @acme/notes\` at a terminal and answer the question, or stay on the version you have.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-new-access  (PLUGIN_UPDATE_NEW_ACCESS)"
+`;
+
 exports[`each code, as a command ends with it > PLUGIN_UPDATE_TARGET_UNCLEAR 1`] = `
 "✗ \`nextly plugins update\` was not told which plugin to update.
   Why:  It updates one named plugin, or every plugin the project has added with \`--all\`, never both. Nothing was changed.

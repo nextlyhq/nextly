@@ -15,18 +15,24 @@
  *    before anything is installed), narrowed to what changes: the versions,
  *    the config where it moves, new env vars and files, new tables with
  *    their migrations and a backup first, commands, and the access the newer
- *    version asks for that the older one did not.
- * 5. Once approved (`--yes`, or the question at a terminal), the add's apply
- *    runs it as one step: the install, the declaration checked, the config,
- *    the env vars and files, the types, the config loaded, the new version's
- *    migrations on the database, and the health check. A failure or a stop
- *    puts every project file back and installs again from the restored
- *    lockfile, so the site keeps the version it had.
+ *    version asks for that the approved record (`nextly.plugins.json`) does
+ *    not hold. New access is asked about again at a terminal; `--yes` does
+ *    not approve it, and with no terminal or under `--json` the run is
+ *    refused with nothing changed.
+ * 5. Once approved, it is applied as one step with the add's way back: a
+ *    copy of every file it may touch, the newer version installed and its
+ *    access checked against what was approved, then the add's own apply
+ *    (`nextly plugins add --skip-install`) in a process of its own, from the
+ *    declaration check to the new version's migrations and the health check.
+ *    A process keeps a plugin's code once loaded, and this one loaded the
+ *    older version with the config, so only a new process runs the newer
+ *    one. A failure or a stop anywhere puts every project file back and
+ *    installs again from the restored lockfile, so the site keeps the
+ *    version it had.
  *
  * A graduation keeps the plugin's data by keeping the plugin: the Official
- * package must register the plugin under the name the site already has for
- * it, so its tables, rows and migrations stay its own; one that doesn't is
- * refused and everything put back.
+ * package registers the plugin under the name the site already has for it,
+ * so its tables, rows and migrations stay its own.
  *
  * @module cli/commands/plugins-update
  *
@@ -890,36 +896,65 @@ async function approvedUpdate(
   return answer === true;
 }
 
-/** What a run of `nextly plugins add` in its own process answered: its exit code, and what it applied. */
-interface AddRun {
+/** A problem as a `--json` document carries it. */
+interface DocumentProblem {
+  code: string;
+  message: string;
+  cause: string | null;
+  next: string | null;
+}
+
+/** What a run of this command line in a process of its own ended with, and its document where it wrote one. */
+interface OwnRun<Result> {
   exitCode: number;
-  applied: PluginAddApplied | undefined;
+  result: Result | null | undefined;
   problem: DocumentProblem | undefined;
 }
 
 /**
- * Runs `nextly plugins add <name> --skip-install --yes --json` in a process
- * of its own, on the package now installed: the add's own apply, from the
- * declaration checked against the plugin's definition to the health check.
- * In this process the plugin's older code was loaded with the config, and a
- * process keeps a module it has loaded, so only a new process runs the newer
- * version's code and migrations. Its progress goes to standard error; its
- * document is read back.
+ * Runs this command line again, as `nextly <args>`, in a process of its own,
+ * started as this one was. A process keeps the code of a plugin it has
+ * loaded, so a step that must run a newer version's code runs where none was
+ * loaded yet. With `json`, the run asks nothing, writes its progress to
+ * standard error and its document is read back; otherwise it shares the
+ * terminal.
  */
-function addInItsOwnProcess(
-  name: string,
-  cwd: string,
-  options: ResolvedUpdateOptions
-): Promise<AddRun> {
-  const args = [
-    ...process.execArgv,
-    process.argv[1] ?? "",
-    "plugins",
-    "add",
-    name,
-    "--skip-install",
-    "--yes",
-    "--json",
+function inItsOwnProcess<Result>(
+  args: readonly string[],
+  json: boolean
+): Promise<OwnRun<Result>> {
+  return new Promise((done, failed) => {
+    const child = spawn(
+      process.execPath,
+      [...process.execArgv, process.argv[1] ?? "", ...args],
+      { stdio: json ? ["ignore", "pipe", "inherit"] : "inherit" }
+    );
+    let output = "";
+    child.stdout?.on("data", chunk => (output += String(chunk)));
+    child.on("error", failed);
+    child.on("close", code => {
+      let document:
+        | { result: Result | null; errors: DocumentProblem[] }
+        | undefined;
+      try {
+        document = json ? (JSON.parse(output) as typeof document) : undefined;
+      } catch {
+        // A run that wrote no document ended before it could say why.
+        document = undefined;
+      }
+      done({
+        exitCode: code ?? 1,
+        result: document?.result,
+        problem: document?.errors[0],
+      });
+    });
+  });
+}
+
+/** The flags a run in its own process repeats: the project, the config and the plugin's options. */
+function projectFlags(options: ResolvedUpdateOptions): string[] {
+  const cwd = resolve(options.cwd ?? process.cwd());
+  return [
     "--cwd",
     cwd,
     ...(options.config === undefined
@@ -927,29 +962,30 @@ function addInItsOwnProcess(
       : ["--config", resolve(cwd, options.config)]),
     ...(options.option ?? []).flatMap(value => ["--option", value]),
   ];
-  return new Promise((done, failed) => {
-    const child = spawn(process.execPath, args, {
-      stdio: ["ignore", "pipe", "inherit"],
-    });
-    let output = "";
-    child.stdout.on("data", chunk => (output += String(chunk)));
-    child.on("error", failed);
-    child.on("close", code => {
-      let document:
-        | { result: PluginAddPlan | null; errors: DocumentProblem[] }
-        | undefined;
-      try {
-        document = JSON.parse(output) as typeof document;
-      } catch {
-        document = undefined;
-      }
-      done({
-        exitCode: code ?? 1,
-        applied: document?.result?.applied,
-        problem: document?.errors[0],
-      });
-    });
-  });
+}
+
+/**
+ * Runs `nextly plugins add <name> --skip-install --yes --json` in a process
+ * of its own, on the package now installed: the add's own apply, from the
+ * declaration checked against the plugin's definition to the health check,
+ * with the newer version's code and migrations.
+ */
+function addInItsOwnProcess(
+  name: string,
+  options: ResolvedUpdateOptions
+): Promise<OwnRun<PluginAddPlan>> {
+  return inItsOwnProcess(
+    [
+      "plugins",
+      "add",
+      name,
+      "--skip-install",
+      "--yes",
+      "--json",
+      ...projectFlags(options),
+    ],
+    true
+  );
 }
 
 /**
@@ -959,13 +995,13 @@ function addInItsOwnProcess(
  */
 function mergedApplied(
   outcome: ApplyOutcome["applied"],
-  run: AddRun | undefined,
+  run: OwnRun<PluginAddPlan> | undefined,
   graduation: Graduation | undefined
 ): PluginAddApplied {
   const ours = new Set<string>(
     graduation === undefined ? ["install"] : ["install", "config"]
   );
-  const theirs = run?.applied;
+  const theirs = run?.result?.applied;
   const steps = outcome.steps.map(each =>
     ours.has(each.step) || theirs === undefined
       ? each
@@ -1011,7 +1047,7 @@ async function applyUpdate(
 ): Promise<{ entry: PluginUpdateEntry; exitCode: number; error?: CliError }> {
   const { planned, plan, graduation } = update;
   const ran = { install: false };
-  let run: AddRun | undefined;
+  let run: OwnRun<PluginAddPlan> | undefined;
   const outcome = await applyPlan({
     cwd,
     touches: await touchedPaths(cwd, options, plan),
@@ -1044,13 +1080,13 @@ async function applyUpdate(
       {
         step: "declaration",
         run: async () => {
-          run = await addInItsOwnProcess(planned.read.name, cwd, options);
+          run = await addInItsOwnProcess(planned.read.name, options);
           if (run.exitCode === 130) throw new ApplyStopped();
           if (run.exitCode !== 0) {
             throw NextlyError.conflict({
               reason: "state",
               message:
-                run.applied?.reason ??
+                run.result?.applied?.reason ??
                 run.problem?.message ??
                 `It ended with exit code ${run.exitCode}.`,
             });
@@ -1289,99 +1325,45 @@ export async function runUpdateAll(
   return { result: { plugins }, exitCode: 0 };
 }
 
-/** A problem as a `--json` document carries it. */
-interface DocumentProblem {
-  code: string;
-  message: string;
-  cause: string | null;
-  next: string | null;
-}
-
 /**
  * Updates each plugin of `--all` in a process of its own, as `nextly plugins
- * update <name>` with the same flags: a plugin whose code one update loaded
- * stays that code for the rest of its process, so the next plugin's update
- * starts where nothing is loaded yet. As text the run shares the terminal,
- * its question included; under `--json` its document is read back for its
- * entries and its error.
+ * update <name>` with the same flags, so each starts where no plugin's code
+ * is loaded yet. As text the run shares the terminal, its question included;
+ * under `--json` its document is read back for its entries and its error.
  */
 function updateInItsOwnProcess(
   options: ResolvedUpdateOptions,
   mode: OutputMode
 ): UpdateOneRun {
-  const cwd = resolve(options.cwd ?? process.cwd());
+  const json = mode === "json";
   const flags = [
-    "--cwd",
-    cwd,
-    ...(options.config === undefined
-      ? []
-      : ["--config", resolve(cwd, options.config)]),
-    ...(options.option ?? []).flatMap(value => ["--option", value]),
+    ...projectFlags(options),
     ...(options.yes === true ? ["--yes"] : []),
     ...(options.plan === true ? ["--plan"] : []),
     ...(options.dryRun === true ? ["--dry-run"] : []),
     ...(options.quiet === true ? ["--quiet"] : []),
-    ...(mode === "json" ? ["--json"] : []),
+    ...(json ? ["--json"] : []),
   ];
-  return name =>
-    new Promise((done, failed) => {
-      const child = spawn(
-        process.execPath,
-        [
-          ...process.execArgv,
-          process.argv[1] ?? "",
-          "plugins",
-          "update",
-          name,
-          ...flags,
-        ],
-        {
-          stdio: mode === "json" ? ["ignore", "pipe", "inherit"] : "inherit",
-        }
-      );
-      let output = "";
-      child.stdout?.on("data", chunk => (output += String(chunk)));
-      child.on("error", failed);
-      child.on("close", code => {
-        const exitCode = code ?? 1;
-        if (mode !== "json") {
-          done({ result: { plugins: [] }, exitCode });
-          return;
-        }
-        try {
-          const document = JSON.parse(output) as {
-            result: PluginUpdateResult | null;
-            errors: DocumentProblem[];
-          };
-          const [problem] = document.errors;
-          done({
-            result: document.result ?? { plugins: [] },
-            exitCode,
-            ...(problem === undefined
-              ? {}
-              : {
-                  error: new CliError(problem.code as CliErrorCode, {
-                    what: problem.message,
-                    why: problem.cause ?? "",
-                    next: problem.next ?? "",
-                  }),
-                }),
-          });
-        } catch (error) {
-          // A run that wrote no document ended before it could say why.
-          failed(
-            NextlyError.internal({
-              logContext: {
-                what: "plugins update --all",
-                plugin: name,
-                exitCode,
-                reason: error instanceof Error ? error.message : String(error),
-              },
-            })
-          );
-        }
-      });
-    });
+  return async name => {
+    const run = await inItsOwnProcess<PluginUpdateResult>(
+      ["plugins", "update", name, ...flags],
+      json
+    );
+    const { problem } = run;
+    return {
+      result: run.result ?? { plugins: [] },
+      exitCode: run.exitCode,
+      ...(problem === undefined
+        ? {}
+        : {
+            error: new CliError(problem.code as CliErrorCode, {
+              what: problem.message,
+              why: problem.cause ?? "",
+              next: problem.next ?? "",
+            }),
+          }),
+    };
+  };
 }
 
 /** Runs the command as asked: one plugin in this process, or each of `--all` in its own. */
