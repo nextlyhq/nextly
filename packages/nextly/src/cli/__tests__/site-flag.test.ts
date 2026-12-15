@@ -41,6 +41,7 @@ import {
   startFixtureSite,
   type FixtureSite,
 } from "./helpers/fixture-site";
+import { withoutAgentMarkers } from "./helpers/agent-markers";
 
 // No system keychain here: every sign-in is kept in the file of the test's own settings folder.
 vi.mock("@napi-rs/keyring", () => ({
@@ -191,7 +192,24 @@ function documentOf(stdout: string): Record<string, unknown> {
 const sent = () =>
   site.requests.map(request => `${request.method} ${request.path}`);
 
+/** Whether standard input was a terminal before the test set it. */
+let stdinWasTerminal: boolean | undefined;
+
+/**
+ * The run as a person at a terminal: no variable marking an agent, and standard input a
+ * terminal. A test of an agent's run sets a marker, or takes the terminal away.
+ */
+function asPersonAtTerminal(): void {
+  withoutAgentMarkers();
+  stdinWasTerminal = process.stdin.isTTY;
+  Object.defineProperty(process.stdin, "isTTY", {
+    value: true,
+    configurable: true,
+  });
+}
+
 beforeEach(async () => {
+  asPersonAtTerminal();
   project = realpathSync(mkdtempSync(join(tmpdir(), "nextly-site-flag-")));
   home = realpathSync(mkdtempSync(join(tmpdir(), "nextly-site-flag-home-")));
   for (const [name, value] of Object.entries({
@@ -216,6 +234,10 @@ beforeEach(async () => {
   process.chdir(project);
 });
 afterEach(async () => {
+  Object.defineProperty(process.stdin, "isTTY", {
+    value: stdinWasTerminal,
+    configurable: true,
+  });
   process.chdir(startedIn);
   await site.close();
   vi.unstubAllEnvs();
@@ -481,6 +503,140 @@ describe("a command run on a saved site", () => {
     expect(run.code).toBe(2);
     expect(run.stderr).toContain("OPERATION_DOOR_REFUSED");
     expect(site.requests).toEqual([]);
+  });
+});
+
+describe("a run on a saved site by an agent", () => {
+  /** The pass the site makes, and how many it has made. */
+  const PASS = "ncc_pass.agent-pass-token-5f1c";
+  let passesMade = 0;
+
+  /** The site makes agent passes from the kept sign-in, each one new. */
+  function makesPasses(): void {
+    passesMade = 0;
+    site.routes.set("POST /cli-sign-in/agent-pass", request => {
+      passesMade += 1;
+      expect(request.headers.authorization).toBe(`Bearer ${TOKEN}`);
+      const asked = (request.body ?? {}) as { agentName?: string };
+      return {
+        status: 201,
+        body: {
+          message: "Agent pass issued.",
+          item: {
+            kind: "agent-pass",
+            credentialId: `ncc_pass_${passesMade}`,
+            accessToken: `${PASS}-${passesMade}`,
+            expiresAt: new Date(Date.now() + 4 * 3_600_000).toISOString(),
+            agentName: asked.agentName ?? "an agent",
+            machine: "laptop",
+          },
+        },
+      };
+    });
+  }
+
+  /** The bearer each call to the command door carried. */
+  const doorBearers = () =>
+    site.requests
+      // The discovery document is asked for with no token at all.
+      .filter(
+        request =>
+          request.path.includes("/command") &&
+          !request.path.includes("/discovery")
+      )
+      .map(request => request.headers.authorization);
+
+  beforeEach(async () => {
+    await signIn();
+    answersCaller("Ana", "Claude Code");
+    runsPostsList();
+    makesPasses();
+  });
+
+  it("asks the site for a pass named for the agent, and sends only the pass to the door", async () => {
+    vi.stubEnv("CLAUDECODE", "1");
+    const run = await nextly("posts", "list", "--site", "live");
+    expect(run.code, run.stderr).toBe(0);
+    const asked = site.requests.find(request =>
+      request.path.endsWith("/cli-sign-in/agent-pass")
+    );
+    expect(asked?.body).toMatchObject({ agentName: "Claude Code" });
+    expect(doorBearers()).toEqual([`Bearer ${PASS}-1`, `Bearer ${PASS}-1`]);
+    expect(`${run.stdout}${run.stderr}`).not.toContain(PASS);
+  });
+
+  it("takes a pass with no terminal attached, named as an agent", async () => {
+    Object.defineProperty(process.stdin, "isTTY", {
+      value: undefined,
+      configurable: true,
+    });
+    const run = await nextly("posts", "list", "--site", "live");
+    expect(run.code, run.stderr).toBe(0);
+    const asked = site.requests.find(request =>
+      request.path.endsWith("/cli-sign-in/agent-pass")
+    );
+    expect(asked?.body).toMatchObject({ agentName: "an agent" });
+    expect(doorBearers().every(bearer => bearer === `Bearer ${PASS}-1`)).toBe(
+      true
+    );
+  });
+
+  it("uses the person's own sign-in at a terminal with no agent, and asks for no pass", async () => {
+    const run = await nextly("posts", "list", "--site", "live");
+    expect(run.code, run.stderr).toBe(0);
+    expect(passesMade).toBe(0);
+    expect(doorBearers()).toEqual([`Bearer ${TOKEN}`, `Bearer ${TOKEN}`]);
+  });
+
+  it("keeps one pass for the agent's next runs, so they are one session", async () => {
+    vi.stubEnv("CLAUDECODE", "1");
+    await nextly("posts", "list", "--site", "live");
+    const again = await nextly("posts", "list", "--site", "live");
+    expect(again.code, again.stderr).toBe(0);
+    expect(passesMade).toBe(1);
+    expect(doorBearers().at(-1)).toBe(`Bearer ${PASS}-1`);
+  });
+
+  it("asks for a new pass once when the kept one is refused, as a revoked pass is", async () => {
+    vi.stubEnv("CLAUDECODE", "1");
+    await nextly("posts", "list", "--site", "live");
+    site.routes.set("GET /command/caller", request =>
+      request.headers.authorization === `Bearer ${PASS}-1`
+        ? {
+            status: 401,
+            body: { error: { code: "AUTH_REQUIRED", message: "Sign in." } },
+          }
+        : {
+            status: 200,
+            body: {
+              person: { id: "u1", name: "Ana" },
+              credential: "agent-pass",
+              agent: "Claude Code",
+            },
+          }
+    );
+    const again = await nextly("posts", "list", "--site", "live");
+    expect(again.code, again.stderr).toBe(0);
+    expect(passesMade).toBe(2);
+    expect(doorBearers().at(-1)).toBe(`Bearer ${PASS}-2`);
+  });
+
+  it("says AI access is off where the site refuses the pass for it, and runs nothing", async () => {
+    vi.stubEnv("CLAUDECODE", "1");
+    site.routes.set("POST /cli-sign-in/agent-pass", () => ({
+      status: 403,
+      body: {
+        error: {
+          code: "AGENT_PASS_AI_ACCESS_OFF",
+          message:
+            "This site's AI access is Off, so no agent pass is issued. Someone who manages AI access can turn it on in Settings › AI › Access.",
+        },
+      },
+    }));
+    const run = await nextly("posts", "list", "--site", "live");
+    expect(run.code).not.toBe(0);
+    expect(run.stderr).toContain("AI access is Off");
+    expect(doorBearers()).toEqual([]);
   });
 });
 
