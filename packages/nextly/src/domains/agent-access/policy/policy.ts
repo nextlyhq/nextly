@@ -54,6 +54,7 @@
 import type { NEXTLY_ERROR_STATUS } from "../../../errors/error-codes";
 import type {
   Door,
+  OperationRaise,
   OperationEffects,
   RiskLevel,
 } from "../../../operations/definition";
@@ -424,6 +425,37 @@ const localMachine: Rule = question => {
   }
   return productionStamp(question) ?? { kind: "run" };
 };
+
+/**
+ * Whether a run of `operation` could ever be refused for its database's
+ * production stamp (or a stamp that couldn't be read), asked of its
+ * declaration alone, before any run: it runs on this machine's door, and it
+ * is `critical`, can be raised to `critical`, or declares that it removes or
+ * overwrites data.
+ *
+ * A superset of the run-time answer: a run is refused only where its level
+ * (the declared one, raised by its rules) is `critical`, or it removes data
+ * for good, which its plan may only say of an operation whose effects
+ * declare `destroys` (the run path refuses any other plan that says so,
+ * `operations/run/plan`). So a command this answers false for is never
+ * refused this way, and a command offering the leave
+ * (`--production-database`) asks this one question, never a copy of it.
+ *
+ * @experimental
+ */
+export function mayRefuseForProductionStamp(operation: {
+  readonly doors?: readonly Door[];
+  readonly level?: RiskLevel;
+  readonly raise?: readonly Pick<OperationRaise<unknown>, "level">[];
+  readonly effects?: Pick<OperationEffects, "destroys">;
+}): boolean {
+  if (operation.doors?.includes("local") !== true) return false;
+  return (
+    operation.level === "critical" ||
+    (operation.raise ?? []).some(rule => rule.level === "critical") ||
+    operation.effects?.destroys === true
+  );
+}
 
 /**
  * A database stamped production, reached as if it were on this machine (an

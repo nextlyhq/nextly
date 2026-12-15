@@ -20,6 +20,7 @@ import {
   type BuiltOperation,
   type OperationRunner,
 } from "../build";
+import { mayRefuseForProductionStamp } from "../../../domains/agent-access/policy/policy";
 import { FLAG_HELP } from "../flags";
 import { SITE_HELP } from "../site-flag";
 
@@ -190,6 +191,17 @@ describe("--production-database", () => {
     expect(has(["widgets", "erase"])).toBe(false);
     expect(has(["widgets", "sync"])).toBe(false);
     expect(has(["widgets", "list"])).toBe(false);
+  });
+
+  it("is offered exactly where the approval policy says a run may be refused for the stamp", () => {
+    const every = [PURGE, WIPE, RAISED, SITE_PURGE, PLAIN, LIST];
+    const { program } = built(every);
+    const offered = every.map(operation =>
+      flagsOf(at(program, operation.command)).includes("--production-database")
+    );
+    expect(offered).toEqual(every.map(mayRefuseForProductionStamp));
+    // The critical and the destroying command are offered it, the plain write isn't.
+    expect(offered).toEqual([true, true, true, false, false, false]);
   });
 
   it("reaches the run as this one run's leave", async () => {

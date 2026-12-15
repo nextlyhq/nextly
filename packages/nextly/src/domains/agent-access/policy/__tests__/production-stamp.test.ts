@@ -21,7 +21,12 @@ import type {
   OperationEffects,
   RiskLevel,
 } from "../../../../operations/definition";
-import { decide, type PolicyInput, type PolicyPlan } from "../policy";
+import {
+  decide,
+  mayRefuseForProductionStamp,
+  type PolicyInput,
+  type PolicyPlan,
+} from "../policy";
 
 const PLAIN: OperationEffects = {
   destroys: false,
@@ -184,5 +189,79 @@ describe("the stamp on the site's doors", () => {
         databaseStamp: "production",
       })
     ).toEqual(RUN);
+  });
+});
+
+describe("the answer from a declaration alone", () => {
+  it("covers every run the stamp refuses: a superset of the run-time answer", () => {
+    // Every declaration (level, a rule raising to critical, destroys) and every plan the run
+    // path takes for it: `removesForGood: true` only where the operation destroys.
+    for (const declared of ["read", "draft", "change", "critical"] as const) {
+      for (const raises of [false, true]) {
+        for (const destroys of [false, true]) {
+          const effects = { ...PLAIN, destroys };
+          const plans: (PolicyPlan | null)[] = [
+            null,
+            { items: 1 },
+            { items: 1, removesForGood: false },
+            ...(destroys ? [{ items: 1, removesForGood: true }] : []),
+          ];
+          const fromDeclaration = mayRefuseForProductionStamp({
+            doors: ["local"],
+            level: declared,
+            raise: raises ? [{ level: "critical" }] : [],
+            effects,
+          });
+          for (const level of raises
+            ? [declared, "critical" as const]
+            : [declared]) {
+            for (const plan of plans) {
+              for (const stamp of ["production", "unreadable"] as const) {
+                const answer = decide(
+                  onThisMachine(stamp, level, effects, { plan })
+                );
+                if (answer.kind === "refuse") {
+                  expect(
+                    fromDeclaration,
+                    JSON.stringify({
+                      declared,
+                      raises,
+                      destroys,
+                      level,
+                      plan,
+                      stamp,
+                    })
+                  ).toBe(true);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it("says yes only for this machine's door, and no for a plain command", () => {
+    const critical = { level: "critical" as const, effects: PLAIN };
+    expect(
+      mayRefuseForProductionStamp({ doors: ["local", "site"], ...critical })
+    ).toBe(true);
+    expect(mayRefuseForProductionStamp({ doors: ["site"], ...critical })).toBe(
+      false
+    );
+    expect(
+      mayRefuseForProductionStamp({
+        doors: ["local"],
+        level: "change",
+        effects: PLAIN,
+      })
+    ).toBe(false);
+    expect(
+      mayRefuseForProductionStamp({
+        doors: ["local"],
+        level: "change",
+        effects: DESTROYS,
+      })
+    ).toBe(true);
   });
 });

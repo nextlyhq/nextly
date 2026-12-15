@@ -17,6 +17,7 @@
  */
 import { InvalidArgumentError, type Command } from "commander";
 
+import { mayRefuseForProductionStamp } from "../../domains/agent-access/policy/policy";
 import type { OperationDefinition } from "../../operations/definition";
 import { withDryRun } from "../dry-run";
 
@@ -52,21 +53,6 @@ export const FLAG_HELP = Object.freeze({
     "Run it even though this database is stamped production, for this run only",
 });
 
-/**
- * Whether a run of `operation` on this machine can be refused for its
- * database's production stamp: it runs on this machine's door and is
- * critical (declared, or raised by a rule) or removes or overwrites data.
- * Only such a command takes `--production-database`.
- */
-function mayNeedProductionLeave(operation: FlaggedOperation): boolean {
-  if (operation.doors?.includes("local") !== true) return false;
-  return (
-    operation.level === "critical" ||
-    (operation.raise ?? []).some(rule => rule.level === "critical") ||
-    operation.effects?.destroys === true
-  );
-}
-
 /** `--limit`'s value: a whole number from 1, refused at parse time otherwise. */
 function wholeFromOne(value: string): number {
   const count = Number(value);
@@ -101,9 +87,9 @@ export function addOperationFlags(
   if (operation.printsSecret === true) {
     command.option("--reveal", FLAG_HELP.reveal);
   }
-  // Read for this one run only, never from configuration: a database stamped
-  // production refuses a critical or data-losing run without it.
-  if (mayNeedProductionLeave(operation)) {
+  // Read for this one run only, never from configuration: offered exactly where the approval
+  // policy says a run could be refused for its database's production stamp, by its own answer.
+  if (mayRefuseForProductionStamp(operation)) {
     command.option("--production-database", FLAG_HELP.productionDatabase);
   }
   // Last, so a field of the input never takes a flag declared above.
