@@ -6,7 +6,7 @@
  * on Fonts.
  */
 import { act, cleanup, render } from "@testing-library/react";
-import type { JSX, ReactNode } from "react";
+import { useContext, useState, type JSX, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { SettingsGuard } from "../editor/site-settings/settings-site";
@@ -47,17 +47,42 @@ let guard: SettingsGuard | undefined;
 // The tab each render asks the tabs to open on; which tabs a person sees, and
 // the one shown when the asked one isn't, is `settings-tabs.test`'s.
 const opensOn: (string | undefined)[] = [];
+// Says a discard of design changes happened, as the tabs' own controls do.
+let discarded: (() => void) | undefined;
+// Each mount of the tabs, and of a part drawn afresh on a discard, as the
+// Fonts tab is.
+let mounts = { tabs: 0, design: 0 };
 vi.mock("../editor/site-settings/settings-site", () => ({
-  SiteSettingsTabs: (props: {
+  SiteSettingsTabs: function Tabs(props: {
     guard: SettingsGuard;
     initialTab?: string;
-  }): null => {
+  }): JSX.Element {
     guard = props.guard;
     opensOn.push(props.initialTab);
-    return null;
+    discarded = useContext(StyleRevisionContext).rewritten;
+    return (
+      <>
+        <Counted name="tabs" />
+        <RemountOnStyleReplay>
+          <Counted name="design" />
+        </RemountOnStyleReplay>
+      </>
+    );
   },
 }));
 
+/** Counted once per mount: a remount draws a fresh instance. */
+function Counted({ name }: { name: "tabs" | "design" }): null {
+  useState(() => {
+    mounts = { ...mounts, [name]: mounts[name] + 1 };
+    return name;
+  });
+  return null;
+}
+
+const { RemountOnStyleReplay, StyleRevisionContext } = await import(
+  "../editor/design/site-style-history"
+);
 const { PageBuilderSettingsPage } = await import("./SettingsPage");
 const { FontsPage } = await import("../fonts/FontsPage");
 
@@ -90,6 +115,14 @@ describe("the admin's Settings page", () => {
     expect(dirty.at(-1)).toBe(true);
     act(() => guard?.setSavingGeneral(false));
     expect(dirty.at(-1)).toBe(false);
+  });
+
+  it("draws only what shows design values afresh after a discard, so the tabs keep their drafts", () => {
+    mounts = { tabs: 0, design: 0 };
+    render(<PageBuilderSettingsPage />);
+    expect(mounts).toEqual({ tabs: 1, design: 1 });
+    act(() => discarded?.());
+    expect(mounts).toEqual({ tabs: 1, design: 2 });
   });
 
   it("asks no tab of its own from its menu item, so the tabs open on General", () => {

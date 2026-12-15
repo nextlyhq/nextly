@@ -192,12 +192,13 @@ describe("the Fonts screen in the Variables studio", () => {
     ).toBeTruthy();
   });
 
-  it("says no places outside a studio, which has no usage to read", async () => {
+  it("claims no count outside a studio, which has no usage to read", async () => {
     screenIn(false);
     await act(async () => {
       await Promise.resolve();
     });
-    expect(within(loraRow()).getByText("Not used")).toBeTruthy();
+    // Its variable may be used somewhere, so it isn't called unused either.
+    expect(within(loraRow()).getByText("Not counted yet")).toBeTruthy();
   });
 
   it("says on the screen when a save of the studio's variables failed", async () => {

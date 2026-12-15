@@ -61,6 +61,11 @@ export interface StyleReplay {
    */
   rewrites: number;
   settling: boolean;
+  /**
+   * Counts a rewrite on a screen with no editor (the admin's Settings page),
+   * where no history does. Absent in an editor and on every other screen.
+   */
+  rewritten?: () => void;
 }
 
 export const StyleRevisionContext: Context<StyleReplay> =

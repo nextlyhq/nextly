@@ -99,6 +99,9 @@ vi.mock("../variables-client", () => {
 });
 
 const { SiteFontsTab } = await import("./fonts-tab");
+const { RemountOnStyleReplay, StyleRevisionContext } = await import(
+  "../editor/design/site-style-history"
+);
 
 afterEach(() => {
   cleanup();
@@ -159,6 +162,29 @@ describe("the Fonts tab", () => {
     expect(
       screen.getByRole("group", { name: "Remove Stored Sans" }).textContent
     ).toContain("It’s used for Headings.");
+  });
+
+  it("is drawn afresh once design changes are discarded in the builder, while a draft beside it in Settings stays", async () => {
+    // The builder's Settings is kept through a discard, for its other tabs'
+    // drafts, so the tab has to let go of its own copy.
+    const after = (rewrites: number) => (
+      <StyleRevisionContext.Provider
+        value={{ revision: 0, rewrites, settling: false }}
+      >
+        <RemountOnStyleReplay keepOnRewrite>
+          <input aria-label="A draft on another tab" />
+          <SiteFontsTab />
+        </RemountOnStyleReplay>
+      </StyleRevisionContext.Provider>
+    );
+    const { rerender } = render(after(0));
+    await userEvent.type(screen.getByRole("textbox"), "768");
+    const before = screen.getByRole("region", { name: "Fonts" });
+    rerender(after(0));
+    expect(screen.getByRole("region", { name: "Fonts" })).toBe(before);
+    rerender(after(1));
+    expect(screen.getByRole("region", { name: "Fonts" })).not.toBe(before);
+    expect(screen.getByRole<HTMLInputElement>("textbox").value).toBe("768");
   });
 
   it("offers both ways to add a font to a role that may change the design", () => {

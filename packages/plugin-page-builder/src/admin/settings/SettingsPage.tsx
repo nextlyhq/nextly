@@ -30,6 +30,10 @@ import {
 import { siteBreakpoints } from "../../site-style";
 import { readSiteStyleRecord } from "../../site-style-record";
 import { useBreakpointWriter } from "../editor/design/site-style-breakpoints";
+import {
+  StyleRevisionContext,
+  type StyleReplay,
+} from "../editor/design/site-style-history";
 import { PLUGIN_SOURCE } from "../editor/mount/stored-document";
 import {
   SiteSettingsTabs,
@@ -73,6 +77,24 @@ function useUnsavedTabs(): {
 }
 
 /**
+ * How often waiting design changes were discarded on this page, which no
+ * editor counts here: the Fonts tab holds its own copy of the design and is
+ * drawn afresh on each, while the page and its other tabs' drafts stay.
+ */
+function useDiscardsHere(): StyleReplay {
+  const [rewrites, setRewrites] = useState(0);
+  return useMemo(
+    () => ({
+      revision: 0,
+      rewrites,
+      settling: false,
+      rewritten: () => setRewrites(count => count + 1),
+    }),
+    [rewrites]
+  );
+}
+
+/**
  * Page Builder → Settings.
  *
  * @param props.initialTab - The tab it opens on, where this person sees it:
@@ -98,6 +120,7 @@ export function PageBuilderSettingsPage({
   });
   const saveBreakpoints = useBreakpointWriter(configSiteStyle);
   const { unsaved, saving, guard } = useUnsavedTabs();
+  const discards = useDiscardsHere();
   return (
     // A link inside the admin, Back or Forward, or closing the tab asks the
     // admin's own unsaved-changes question while a tab holds a draft.
@@ -116,21 +139,23 @@ export function PageBuilderSettingsPage({
         </div>
         {/* The builder's own tokens, so the tabs draw as they do there. */}
         <div className="nx-builder-tokens nx-pb-settings-page">
-          <SiteSettingsTabs
-            site={site}
-            breakpoints={{
-              // The read names them; this stands in only until it answers.
-              value: siteBreakpoints(configSiteStyle),
-              onSave: saveBreakpoints,
-              status: "ready",
-              // No canvas here to follow a change: the read is asked again.
-              refresh: site.refetch,
-            }}
-            guard={guard}
-            {...(initialTab === undefined ? {} : { initialTab })}
-            // A page has nothing to close; a step's "Close" leaves it as it is.
-            onClose={() => {}}
-          />
+          <StyleRevisionContext.Provider value={discards}>
+            <SiteSettingsTabs
+              site={site}
+              breakpoints={{
+                // The read names them; this stands in only until it answers.
+                value: siteBreakpoints(configSiteStyle),
+                onSave: saveBreakpoints,
+                status: "ready",
+                // No canvas here to follow a change: the read is asked again.
+                refresh: site.refetch,
+              }}
+              guard={guard}
+              {...(initialTab === undefined ? {} : { initialTab })}
+              // A page has nothing to close; a step's "Close" leaves it as it is.
+              onClose={() => {}}
+            />
+          </StyleRevisionContext.Provider>
         </div>
       </div>
     </LeaveGuard>

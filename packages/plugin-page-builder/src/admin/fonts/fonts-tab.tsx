@@ -18,6 +18,7 @@ import { useMemo, type JSX } from "react";
 
 import { readSiteStyleRecord } from "../../site-style-record";
 import { SiteFontsScreen } from "../editor/design/site-style-fonts";
+import { RemountOnStyleReplay } from "../editor/design/site-style-history";
 import {
   offerableFaces,
   offerableTokens,
@@ -49,22 +50,28 @@ export function SiteFontsTab(): JSX.Element {
   return (
     // The builder's own tokens, so the screen draws as it does there.
     <div className="nx-builder-tokens nx-fonts-page">
-      <TokensStudio
-        merged={offerableTokens(read.siteStyle, read.pending, read.error)}
-        code={configSiteStyle}
-        pending={read.pending}
-        {...(classes === undefined ? {} : { classes })}
-      >
-        <SiteFontsScreen
-          faces={offerableFaces(read.siteStyle, read.pending, read.error)}
-          codeFaces={configSiteStyle.fonts}
-          tokens={renderedTokens(read.siteStyle, read.pending, read.error)}
-          absence={read.error !== null ? "failed" : "pending"}
-          storedFaces={read.stored?.fonts}
-          storedPending={read.pending}
-          unreadableFonts={read.unreadableFonts}
-        />
-      </TokensStudio>
+      {/* The studio holds its own copy of the variables, so a discard of
+          design changes, which keeps Settings and its other tabs' drafts,
+          draws this tab afresh: kept, its next edit would write back the
+          value put away. */}
+      <RemountOnStyleReplay>
+        <TokensStudio
+          merged={offerableTokens(read.siteStyle, read.pending, read.error)}
+          code={configSiteStyle}
+          pending={read.pending}
+          {...(classes === undefined ? {} : { classes })}
+        >
+          <SiteFontsScreen
+            faces={offerableFaces(read.siteStyle, read.pending, read.error)}
+            codeFaces={configSiteStyle.fonts}
+            tokens={renderedTokens(read.siteStyle, read.pending, read.error)}
+            absence={read.error !== null ? "failed" : "pending"}
+            storedFaces={read.stored?.fonts}
+            storedPending={read.pending}
+            unreadableFonts={read.unreadableFonts}
+          />
+        </TokensStudio>
+      </RemountOnStyleReplay>
     </div>
   );
 }
