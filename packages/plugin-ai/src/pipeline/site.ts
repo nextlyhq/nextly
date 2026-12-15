@@ -1,13 +1,11 @@
 import {
   addressableFields,
+  extractFieldGroupReferences,
+  isFieldGroupFieldType,
   NextlyError,
   type PluginContext,
 } from "@nextlyhq/plugin-sdk";
 import type { AIProviderRunRequest } from "nextly/ai-contract";
-import {
-  extractFieldGroupReferences,
-  isFieldGroupFieldType,
-} from "nextly/field-group-type";
 
 import { runHasNoReader } from "./errors";
 import {
