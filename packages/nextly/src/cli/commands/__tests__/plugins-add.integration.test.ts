@@ -118,8 +118,20 @@ function recordedInstalls(root: string): string[] {
   }
 }
 
+/**
+ * Runs `nextly <args>` with no one to ask. An add is approved with `--yes`,
+ * which a run without a terminal needs to apply its plan.
+ */
 const nextly = (args: string[], cwd: string) =>
-  runNextly([...args, "--non-interactive"], cwd, ENV);
+  runNextly(
+    [
+      ...args,
+      ...(args[0] === "plugins" && args[1] === "add" ? ["--yes"] : []),
+      "--non-interactive",
+    ],
+    cwd,
+    ENV
+  );
 
 describe("nextly plugins add in sites made from the templates", () => {
   let base: string;

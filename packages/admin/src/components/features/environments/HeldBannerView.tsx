@@ -17,26 +17,8 @@ import type React from "react";
 import { OctagonAlert } from "@admin/components/icons";
 
 import { heldBannerModel, type HeldBannerModel } from "./held-banner-model";
-import type { HeldWords } from "./held-words";
 import type { HeldAnswer } from "./useHeldSite";
-
-/** A sentence, with each setting or command it names shown as code. */
-function Words({ words }: { words: HeldWords }): React.JSX.Element {
-  return (
-    <>
-      {words.map((part, index) =>
-        typeof part === "string" ? (
-          part
-        ) : (
-          // The parts never reorder, so their place is their key.
-          <code key={index} className="font-mono text-[0.92em]">
-            {part.code}
-          </code>
-        )
-      )}
-    </>
-  );
-}
+import { Words } from "./Words";
 
 /** The banner as drawn from its model: the part a test renders directly. */
 export function HeldBannerView({

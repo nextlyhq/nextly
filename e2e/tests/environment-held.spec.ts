@@ -109,10 +109,11 @@ test.describe("the held banner", () => {
     const answer = await answered;
     expect(answer.status()).toBe(200);
     const { parts } = (await answer.json()) as { parts: StartupPart[] };
-    expect(parts.find(part => part.path === HELD_PATH)).toEqual({
+    // Not held, with the site's environment facts the mark draws beside it.
+    expect(parts.find(part => part.path === HELD_PATH)).toMatchObject({
       path: HELD_PATH,
       status: 200,
-      body: { held: false },
+      body: { held: false, site: { environment: expect.any(String) } },
     });
     await waitForShellAnswers(page);
     await expect(bannerOf(page)).toHaveCount(0);

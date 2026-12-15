@@ -302,3 +302,10 @@ export {
  * from its own menu through `useDocumentActions().run` (@experimental).
  */
 export { PIN_TO_DASHBOARD_ACTION } from "../components/features/dashboard/pin-action-id";
+
+/**
+ * The environment's "Live" label and its details, for a full-window view's
+ * own bar while it hides the admin's top bar: the admin's own mark, so a
+ * view never draws a second one.
+ */
+export { EnvironmentBarMark } from "../components/features/environments/EnvironmentMark";
