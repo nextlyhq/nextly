@@ -69,10 +69,28 @@ export const CANVAS_ESCAPE_PRIORITY = 1;
  * to the body and are outside every React tree this could subscribe to. The
  * attribute pair is what the dialog primitive already publishes, so this reads
  * a contract rather than a convention.
+ *
+ * A popover is drawn as an open dialog too, but it is not a modal: it floats
+ * beside its control, positioned in the floating layer ({@link inFloatingLayer}),
+ * and the page around it stays in use. The page's recovery offer opens that
+ * way without taking focus, so the author can keep working. A press that
+ * reaches a popover is its own already: it closes on Escape and marks the key
+ * handled, which the shortcut manager honours before the editor is asked. A
+ * press on the canvas page never reaches it, since the canvas is another
+ * document; counting the popover here left that press doing nothing at all.
+ * So a floating dialog counts only where it says it is modal
+ * (`aria-modal="true"`). The dialog primitive sets no such attribute on its
+ * own modals, so a dialog outside the floating layer still counts as one.
  */
 export function modalIsOpen(root: Document | undefined): boolean {
   if (root === undefined) return false;
-  return root.querySelector('[role="dialog"][data-state="open"]') !== null;
+  for (const dialog of root.querySelectorAll(
+    '[role="dialog"][data-state="open"]'
+  )) {
+    if (dialog.getAttribute("aria-modal") === "true") return true;
+    if (!inFloatingLayer(dialog)) return true;
+  }
+  return false;
 }
 
 /**
