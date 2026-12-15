@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderWithProviders } from "@admin/__tests__/utils";
 import { parseApiError } from "@admin/lib/api/parseApiError";
+import { protectedApi } from "@admin/lib/api/protectedApi";
 import type { PublishPartsChoice } from "@admin/services/publishParts";
 
 import { TranslationPage } from "../TranslationPage";
@@ -551,11 +552,57 @@ describe("the texts the server lists inside a container", () => {
     // Said of the text, and no second time of the container.
     expect(within(second).getByText("out of date")).toBeInTheDocument();
     expect(screen.getAllByText("out of date")).toHaveLength(1);
-    // What changed is kept of a top-level field alone, so a text inside a
-    // container keeps its mark with no review to open.
+    // The out-of-date text is reviewed for itself; the one beside it isn't.
     expect(
-      within(second).queryByRole("button", { name: /^What changed/ })
+      within(second).getByRole("button", {
+        name: "What changed: Slide 2, Caption",
+      })
+    ).toBeInTheDocument();
+    expect(
+      within(first).queryByRole("button", { name: /^What changed/ })
     ).not.toBeInTheDocument();
+  });
+
+  it("are reviewed each by the path its record is kept by", async () => {
+    const { get: send } = protectedApi;
+    // Only the review's read is answered here; everything else as it was.
+    const read = vi
+      .spyOn(protectedApi, "get")
+      .mockImplementation((path, options) =>
+        path.includes("/source-change")
+          ? Promise.resolve({
+              available: true,
+              sourceLocale: "en",
+              before: "Listed",
+              after: "Listed b",
+              valueFingerprint: "a".repeat(64),
+              sourceFingerprint: FINGERPRINT,
+            } as never)
+          : send(path, options)
+      );
+    try {
+      api.translationUnits.mockResolvedValue([
+        caption("a"),
+        caption("b", { outOfDate: true }),
+      ]);
+      render();
+      await userEvent.click(
+        await screen.findByRole("button", {
+          name: "What changed: Slide 2, Caption",
+        })
+      );
+
+      expect(
+        await screen.findByRole("group", {
+          name: "Out of date: Slide 2, Caption",
+        })
+      ).toBeInTheDocument();
+      expect(read).toHaveBeenCalledWith(
+        "/collections/notes/entries/n1/source-change?locale=es&field=slides%23b.caption"
+      );
+    } finally {
+      read.mockRestore();
+    }
   });
 
   it("are claimed each by its own name", async () => {
