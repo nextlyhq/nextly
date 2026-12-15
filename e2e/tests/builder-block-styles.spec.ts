@@ -457,45 +457,60 @@ test.describe("block styles in the Styles tab", () => {
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 720 });
-    const shared = (id: string, label: string, locked = false) => ({
+    const shared = (id: string, label: string) => ({
       id,
       slug: id,
       label,
       orderIndex: 200,
       styles: { base: { base: { color: "#24425c" } } },
-      ...(locked ? { locked: true } : {}),
     });
+    // A lock is its own action, refused in a save of the styles.
+    const lock = async (locked: boolean) => {
+      const answer = await page.request.post(`${PLUGIN}/shared-styles/lock`, {
+        headers: await writeHeaders(page.request),
+        data: { classId: "bs-worn-locked", locked },
+      });
+      expect(answer.ok(), await answer.text()).toBe(true);
+    };
     await storeClasses(page.request, [
       shared("bs-worn", "Worn here"),
-      shared("bs-worn-locked", "Worn and locked", true),
+      shared("bs-worn-locked", "Worn and locked"),
       shared("bs-spare", "Spare"),
     ]);
-    await openEditorWith(
-      page,
-      [button("bs-wears", "Wears", ["bs-worn", "bs-worn-locked"])],
-      "bs-wears"
-    );
-    await openStyles(page);
-    const filter = page.getByRole("radiogroup", { name: "Show shared styles" });
-    const locked = page.getByRole("button", { name: /^Locked/ });
-    const rows = page.locator("[data-shared-style]");
-    const listed = () =>
-      rows.evaluateAll(all =>
-        all.map(row => row.getAttribute("data-shared-style"))
+    await lock(true);
+    try {
+      await openEditorWith(
+        page,
+        [button("bs-wears", "Wears", ["bs-worn", "bs-worn-locked"])],
+        "bs-wears"
       );
-    await expect(rows).toHaveCount(3);
-    await filter.getByRole("radio", { name: /^Used on this page/ }).click();
-    await expect.poll(listed).toEqual(["bs-worn", "bs-worn-locked"]);
-    await locked.click();
-    await expect(locked).toHaveAttribute("aria-pressed", "true");
-    await expect.poll(listed).toEqual(["bs-worn-locked"]);
-    // The arrow keys move the usage filter, Locked staying on.
-    await page.keyboard.press("Shift+Tab");
-    await page.keyboard.press("ArrowRight");
-    await expect(filter.getByRole("radio", { name: /^All/ })).toBeFocused();
-    await expect.poll(listed).toEqual(["bs-worn-locked"]);
-    await locked.click();
-    await expect(rows).toHaveCount(3);
+      await openStyles(page);
+      const filter = page.getByRole("radiogroup", {
+        name: "Show shared styles",
+      });
+      const locked = page.getByRole("button", { name: /^Locked/ });
+      const rows = page.locator("[data-shared-style]");
+      const listed = () =>
+        rows.evaluateAll(all =>
+          all.map(row => row.getAttribute("data-shared-style"))
+        );
+      await expect(rows).toHaveCount(3);
+      await filter.getByRole("radio", { name: /^Used on this page/ }).click();
+      await expect.poll(listed).toEqual(["bs-worn", "bs-worn-locked"]);
+      await locked.click();
+      await expect(locked).toHaveAttribute("aria-pressed", "true");
+      await expect.poll(listed).toEqual(["bs-worn-locked"]);
+      // The arrow keys move the usage filter, Locked staying on.
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("ArrowRight");
+      await expect(filter.getByRole("radio", { name: /^All/ })).toBeFocused();
+      await expect.poll(listed).toEqual(["bs-worn-locked"]);
+      await locked.click();
+      await expect(rows).toHaveCount(3);
+    } finally {
+      // A locked style can't be removed, which putting the styles back does.
+      await lock(false);
+    }
   });
 
   test('"Set as default" moves the ★, one style per type', async ({ page }) => {
