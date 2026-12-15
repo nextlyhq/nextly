@@ -395,9 +395,13 @@ describe("nextly plugins add", () => {
     await writeFile(join(dir, "index.js"), plugin.entry);
   }
 
-  /** The site the fit is checked against: the plugins the config registers, at 1.0.0. */
+  /**
+   * The site the fit is checked against: this release of Nextly, as a site
+   * that installed it runs, and the plugins the config registers, at 1.0.0.
+   * The release's own version rather than a fixed one, so an Official
+   * plugin's floor, which each release stamps to its own version, still fits.
+   */
   const site = async (): Promise<PluginSiteFacts> => ({
-    // This release's own Nextly, which the catalogue's plugins are made for.
     nextlyVersion: getCoreVersion(),
     database: "sqlite",
     plugins: Object.fromEntries(
