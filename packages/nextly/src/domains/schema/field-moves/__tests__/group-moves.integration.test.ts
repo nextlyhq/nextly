@@ -1849,6 +1849,35 @@ describe.each(getConfiguredTestDialects())(
         expect((await columnsOf(second)).sort()).toEqual(columns);
       });
 
+      /**
+       * Converts the table to `collation`, its columns with it, and gives its `slug` the exact
+       * collation back: an address compares byte for byte in a table of any collation, and one that
+       * does not is drift, which stops a migration before it counts anything.
+       */
+      async function convertTable(
+        t: TestNextly,
+        collation: string
+      ): Promise<void> {
+        const slug = async () => {
+          const [column] = await run<{ type: string; collation: string }>(
+            t,
+            `SELECT COLUMN_TYPE AS type, COLLATION_NAME AS collation FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '${TABLE}' AND COLUMN_NAME = 'slug'`
+          );
+          if (column === undefined) throw new Error(`no slug on ${TABLE}`);
+          return column;
+        };
+        const own = await slug();
+        await run(
+          t,
+          `ALTER TABLE ${q(TABLE)} CONVERT TO CHARACTER SET utf8mb4 COLLATE ${collation}`
+        );
+        await run(
+          t,
+          `ALTER TABLE ${q(TABLE)} MODIFY COLUMN ${q("slug")} ${own.type} CHARACTER SET utf8mb4 COLLATE ${own.collation} NOT NULL`
+        );
+        expect(await slug()).toEqual(own);
+      }
+
       // The new column takes its table's collation, not the server's: the count reads it where the
       // values are, so a table in another collation is counted as its own column compares.
       it.runIf(dialect === "mysql")(
@@ -1857,10 +1886,7 @@ describe.each(getConfiguredTestDialects())(
           const t = await boot(dialect);
           await createPosts(t, SLUG, { fields: GROUPED });
           // Ignores trailing spaces (PAD SPACE), where the server's default does not.
-          await run(
-            t,
-            `ALTER TABLE ${q(TABLE)} CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`
-          );
+          await convertTable(t, "utf8mb4_unicode_ci");
           await seedHeld(t, "code", ['"a"', '"a "']);
           const groups = await storedGroups(t);
           const files = await migrationFiles();
@@ -1894,10 +1920,7 @@ describe.each(getConfiguredTestDialects())(
         async () => {
           const t = await boot(dialect);
           await createPosts(t, SLUG, { fields: GROUPED });
-          await run(
-            t,
-            `ALTER TABLE ${q(TABLE)} CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_bin`
-          );
+          await convertTable(t, "utf8mb4_bin");
           await seedCodes(t, ["Code", "code"]);
 
           await save(t, ON_ROW, OUT_OF_META);
@@ -1923,10 +1946,7 @@ describe.each(getConfiguredTestDialects())(
 
           const second = await boot(dialect);
           await migrateFolder(second, created);
-          await run(
-            second,
-            `ALTER TABLE ${q(TABLE)} CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`
-          );
+          await convertTable(second, "utf8mb4_unicode_ci");
           await seedHeld(second, "code", ['"a"', '"a "']);
           const groups = await storedGroups(second);
           const columns = (await columnsOf(second)).sort();
