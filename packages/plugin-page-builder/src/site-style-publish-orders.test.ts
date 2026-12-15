@@ -7,14 +7,20 @@
  * The scenario ties the changes to one another every way the live design
  * can: a variable named by another variable through var(), by a shared style
  * through $token, and by a Default text row; a text style followed by a row;
- * two renames that swap one name. The oracle is shown to have teeth: some
- * subsets, put live without the route, break it.
+ * two renames that swap one name; a variable and a shared style a stored
+ * page still uses. The oracle is shown to have teeth: some subsets, put live
+ * without the route, break it.
+ *
+ * Two smaller scenarios hold what the oracle cannot see: a font family with
+ * duplicate faces, where the renderer draws the last, and a waiting fluid
+ * text range, which settles only with every other waiting change.
  */
 import { describe, expect, it } from "vitest";
 
 import {
   publishDesignChanges,
   type DesignChangesRead,
+  type DesignChangesSetup,
 } from "./site-style-changes-route";
 import {
   designChangeList,
@@ -57,8 +63,12 @@ const live: DesignSections = {
     style("t", "eyebrow", { fontWeight: 600 }),
     style("a", "alpha", { color: "#000" }),
     style("b", "beta", { color: "#000" }),
+    style("p", "promo", { color: "#f00" }),
   ],
 };
+
+/** What the stored pages use: a variable and a shared style, by id. */
+const pageUses = { variables: new Set(["ink"]), styles: new Set(["p"]) };
 
 const edited: DesignSections = {
   tokens: {
@@ -115,8 +125,32 @@ function brokenIn(design: DesignSections): string[] {
   ];
   const slugs = classes.map(entry => entry.slug);
   if (new Set(slugs).size !== slugs.length) broken.push("two styles, one name");
+  for (const id of pageUses.variables) {
+    if (!defined.has(id)) broken.push(`a page's variable ${id}`);
+  }
+  for (const id of pageUses.styles) {
+    if (!styles.has(id)) broken.push(`a page's style ${id}`);
+  }
   return broken;
 }
+
+/**
+ * The stored pages' uses as the route asks them: a variable it would take
+ * from the live site is refused while a page uses it, and a shared style
+ * likewise.
+ */
+const inUse: DesignChangesSetup["inUse"] = {
+  variables: () => async removable => {
+    const used = removable.filter(entry => pageUses.variables.has(entry.id));
+    if (used.length > 0) throw new Error("A page uses this variable.");
+  },
+  styles: () => ({
+    uses: async ids =>
+      ids
+        .filter(id => pageUses.styles.has(id))
+        .map(id => ({ kind: "collection" as const, slug: "pages", id })),
+  }),
+};
 
 function storeOf(record: DesignChangesRead) {
   let current = record;
@@ -153,6 +187,7 @@ describe("publishing design changes in any order", () => {
       "style:a",
       "style:b",
       "style:n",
+      "style:p",
       "style:s",
       "style:t",
       "text:h1",
@@ -192,6 +227,7 @@ describe("publishing design changes in any order", () => {
           by: "ana",
           names: async () => new Map(),
           defaults: undefined,
+          inUse,
         });
       } catch {
         refused += 1;
@@ -207,5 +243,131 @@ describe("publishing design changes in any order", () => {
     }
     expect(refused).toBeGreaterThan(0);
     expect(refused).toBeLessThan(subsets.length);
+  });
+});
+
+/** Publishes `subset` of `waiting` over `sections`; whether it was taken. */
+async function tried(
+  sections: DesignSections,
+  changes: ReturnType<typeof draftedChanges>,
+  subset: readonly ReturnType<typeof designChangeMark>[]
+): Promise<{ taken: boolean; live: DesignSections }> {
+  const site = storeOf({ sections, changes, rev: "1" });
+  try {
+    await publishDesignChanges(
+      new Request("http://site.test/x", {
+        method: "POST",
+        body: JSON.stringify({ changes: subset }),
+      }),
+      {
+        store: site.store,
+        by: "ana",
+        names: async () => new Map(),
+        defaults: undefined,
+      }
+    );
+  } catch {
+    return { taken: false, live: publishedSections(sections, changes) };
+  }
+  return {
+    taken: true,
+    live: publishedSections(sections, site.current().changes),
+  };
+}
+
+/** Every non-empty subset of `marks`. */
+function everySubset<T>(marks: readonly T[]): T[][] {
+  return Array.from({ length: 2 ** marks.length }, (_, mask) =>
+    marks.filter((_, at2) => (mask >> at2) & 1)
+  ).filter(subset => subset.length > 0);
+}
+
+describe("publishing a font family with duplicate faces, in any order", () => {
+  const face = (family: string, url: string) => ({
+    family,
+    weight: "400",
+    src: [{ url, format: "woff2" }],
+  });
+  const before: DesignSections = {
+    tokens: { tokens: [token("ink", "color", "#111")] },
+    fonts: [face("Inter", "/a.woff2"), face("Inter", "/b.woff2")],
+    classes: null,
+  };
+  const after: DesignSections = {
+    tokens: { tokens: [token("ink", "color", "#222")] },
+    fonts: [
+      face("Inter", "/a.woff2"),
+      face("Inter", "/c.woff2"),
+      face("Lora", "/l.woff2"),
+    ],
+    classes: null,
+  };
+  const changes = draftedChanges(NO_DESIGN_CHANGES, { before, after, at });
+  const marks = designChangeList(after, changes).map(designChangeMark);
+
+  /** The face the renderer draws for a family: the last one listed. */
+  function drawn(design: DesignSections, family: string): string | undefined {
+    const faces = (design.fonts ?? []) as {
+      family: string;
+      src: { url: string }[];
+    }[];
+    return faces.filter(entry => entry.family === family).at(-1)?.src[0]?.url;
+  }
+
+  it("draws, for each family, the face as published or as it was, never a stale duplicate", async () => {
+    expect(marks.map(mark => mark.key).sort()).toEqual([
+      "font:Inter 400 normal ",
+      "font:Lora 400 normal ",
+      "token:ink",
+    ]);
+    for (const subset of everySubset(marks)) {
+      const keys = subset.map(mark => mark.key);
+      const { taken, live } = await tried(after, changes, subset);
+      expect(taken, keys.join(", ")).toBe(true);
+      expect(drawn(live, "Inter"), keys.join(", ")).toBe(
+        keys.includes("font:Inter 400 normal ") ? "/c.woff2" : "/b.woff2"
+      );
+      expect(drawn(live, "Lora"), keys.join(", ")).toBe(
+        keys.includes("font:Lora 400 normal ") ? "/l.woff2" : undefined
+      );
+    }
+  });
+});
+
+describe("publishing while a fluid text range waits, in any order", () => {
+  const before: DesignSections = {
+    tokens: {
+      tokens: [token("ink", "color", "#111")],
+      siteText: { h1: { fontSize: "48px" } },
+    },
+    fonts: null,
+    classes: null,
+  };
+  const after: DesignSections = {
+    tokens: {
+      tokens: [token("ink", "color", "#222")],
+      siteText: { h1: { fontSize: "56px" } },
+      fluidRange: { min: 320, max: 1440 },
+    },
+    fonts: null,
+    classes: null,
+  };
+  const changes = draftedChanges(NO_DESIGN_CHANGES, { before, after, at });
+  const marks = designChangeList(after, changes).map(designChangeMark);
+
+  it("publishes only the whole list, never the range apart from the rest", async () => {
+    expect(marks.map(mark => mark.key).sort()).toEqual([
+      "text:h1",
+      "token:ink",
+      "tokens:fluidRange",
+    ]);
+    for (const subset of everySubset(marks)) {
+      const { taken, live } = await tried(after, changes, subset);
+      const whole = subset.length === marks.length;
+      expect(taken, subset.map(mark => mark.key).join(", ")).toBe(whole);
+      expect((live.tokens as { fluidRange?: unknown }).fluidRange).toEqual(
+        whole ? { min: 320, max: 1440 } : undefined
+      );
+    }
   });
 });

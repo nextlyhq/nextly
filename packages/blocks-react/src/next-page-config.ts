@@ -111,9 +111,11 @@ export interface SiteStylesReadContext {
    * Whether this render may draw the site's style as it is being edited
    * rather than as published: a preview the route's draft gate grants for
    * this page, from a link minted to show the drafts of what the page embeds
-   * (as the builder's Preview mints), or a route serving every draft. Never
-   * true for a visitor. Such a read is never cached, so nothing it answers
-   * reaches another visitor.
+   * (as the builder's Preview mints), or a route set to serve every draft
+   * (`draft: true`), where it is true for everyone that route answers. Never
+   * true for a visitor of a route whose drafts are reached only through a
+   * gate. Such a read is never cached, so nothing it answers reaches another
+   * visitor.
    */
   readonly drafts: boolean;
 }

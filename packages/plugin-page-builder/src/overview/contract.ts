@@ -11,6 +11,13 @@
  * @module overview/contract
  */
 
+/**
+ * What the plugin calls itself in the admin: its menu entry's label, and the
+ * first step of the breadcrumb on its pages, lists and documents, which the
+ * admin takes from that label.
+ */
+export const PAGE_BUILDER_LABEL = "Page Builder";
+
 /** Where the route is mounted under the plugin, and the page's own path. */
 export const OVERVIEW_ROUTE_PATH = "/overview";
 

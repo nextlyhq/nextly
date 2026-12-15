@@ -77,6 +77,16 @@ describe("the admin entry's component registration", () => {
   const IMPORT_GRAPH_BUDGET_MS = 30_000;
 
   it(
+    "still exports the old Reuse marks, which no list draws, so a component map generated before builds",
+    async () => {
+      const entry = await import("./index");
+      expect(entry.LinkedMarkCell).toBeTypeOf("function");
+      expect(entry.CopyMarkCell).toBeTypeOf("function");
+    },
+    IMPORT_GRAPH_BUDGET_MS
+  );
+
+  it(
     "draws the publish questions' companions for every document with a blocks field",
     async () => {
       await import("./index");
@@ -179,8 +189,8 @@ describe("the admin entry's component registration", () => {
         .map(contribution =>
           "component" in contribution ? contribution.component : undefined
         );
-      // The Components list's tabs.
-      expect(blocks.length).toBe(1);
+      // The Components list's tabs, and its "New ▾".
+      expect(blocks.length).toBe(2);
       for (const path of blocks) {
         expect(registered[path ?? ""], path).toBeTypeOf("function");
       }

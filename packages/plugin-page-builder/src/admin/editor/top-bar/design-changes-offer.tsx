@@ -106,8 +106,13 @@ export function DesignChangesOfferFor({
         throw new DOMException("Publishing was cancelled.", "AbortError");
       }
       // Published first, as listed: a refusal publishes nothing, the page
-      // included, and says who changed what.
-      if (choice === "with") await latest.current.publish(items);
+      // included, and says who changed what. The page's own writes are asked
+      // again after the answer: one that failed meanwhile stops the page,
+      // and nothing goes live without it.
+      if (choice === "with") {
+        if (!(await live.writesSettled())) return;
+        await latest.current.publish(items);
+      }
     });
   });
 

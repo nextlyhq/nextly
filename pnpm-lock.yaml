@@ -1816,7 +1816,7 @@ importers:
         specifier: workspace:*
         version: link:../blocks-engine
       '@nextlyhq/ui':
-        specifier: workspace:*
+        specifier: workspace:^
         version: link:../ui
     devDependencies:
       '@nextlyhq/admin':
@@ -1856,7 +1856,7 @@ importers:
   packages/plugin-seo:
     dependencies:
       '@nextlyhq/plugin-sdk':
-        specifier: workspace:*
+        specifier: workspace:^
         version: link:../plugin-sdk
       zod:
         specifier: ^4.6.7
