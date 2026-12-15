@@ -8,8 +8,10 @@
  * screen; the version before it in its language is 2; version 1 is what is
  * published, 6 the current draft, and 3 the version this reader last looked at.
  */
+import { QueryClient } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import type { FieldConfig } from "nextly/config";
+import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { render, screen, waitFor, within } from "@admin/__tests__/utils";
@@ -54,7 +56,7 @@ vi.mock(
   () => ({ ReadOnlyDocumentForm: () => <div data-testid="read-only-fields" /> })
 );
 
-import { ViewedVersionBody } from "../viewed-version-host";
+import { useViewedVersion, ViewedVersionBody } from "../viewed-version-host";
 import { versionsHref } from "../versions-href";
 
 const scope = { kind: "collection" as const, slug: "posts", entryId: "e1" };
@@ -555,4 +557,89 @@ describe("a past version's Compared with picker", () => {
       });
     }
   });
+});
+
+describe("the version you last looked at, across closing and reopening a version", () => {
+  /**
+   * A client that keeps an answer as the app's does, long after its reader
+   * stops asking: what the suite's own client forgets at once.
+   */
+  const keepingClient = () =>
+    new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+    });
+
+  /** The editor's own host, as the Entry and Single editors hold it. */
+  function EditorHost({ open }: { open: boolean }) {
+    const host = useViewedVersion(fields, []);
+    const { setViewing } = host.documentHistory;
+    useEffect(() => setViewing(open ? viewing : null), [open, setViewing]);
+    return (
+      <DocumentHistoryContext.Provider value={host.documentHistory}>
+        <ViewedVersionBody
+          fields={fields}
+          values={viewing.snapshot as Record<string, unknown>}
+          actionsDisabled={false}
+          {...(host.compared === null ? {} : { compared: host.compared })}
+        >
+          <input aria-label="Live field" />
+        </ViewedVersionBody>
+      </DocumentHistoryContext.Provider>
+    );
+  }
+
+  /** The body alone, answering the comparison itself (the fallback). */
+  function BodyAlone({ open }: { open: boolean }) {
+    return (
+      <DocumentHistoryContext.Provider
+        value={{
+          viewing: open ? viewing : null,
+          setViewing: () => {},
+          restore: null,
+          setRestore: () => {},
+        }}
+      >
+        <ViewedVersionBody
+          fields={fields}
+          values={viewing.snapshot as Record<string, unknown>}
+          actionsDisabled={false}
+        >
+          <input aria-label="Live field" />
+        </ViewedVersionBody>
+      </DocumentHistoryContext.Provider>
+    );
+  }
+
+  it.each([
+    ["the editor's host", EditorHost],
+    ["the body's own reading", BodyAlone],
+  ])(
+    "asks again when the version is opened again: %s",
+    async (_path, Editor) => {
+      at("/admin/collections/posts/e1?history=1&version=4&compare=last-viewed");
+      const { rerender } = render(<Editor open />, {
+        queryClient: keepingClient(),
+      });
+      // Version 3 was the one last looked at.
+      expect(
+        await screen.findByText("1 of 4 fields changed")
+      ).toBeInTheDocument();
+
+      // The version is closed, and meanwhile version 2 is marked seen.
+      rerender(<Editor open={false} />);
+      await waitFor(() =>
+        expect(screen.queryByText("1 of 4 fields changed")).toBeNull()
+      );
+      serve({ ...BASELINES, "last-viewed": 2 });
+
+      // Opened again: a new visit, compared with the version seen since.
+      rerender(<Editor open />);
+      expect(
+        await screen.findByText("2 of 4 fields changed")
+      ).toBeInTheDocument();
+      expect(
+        baselineMock.mock.calls.filter(([, name]) => name === "last-viewed")
+      ).toHaveLength(2);
+    }
+  );
 });
