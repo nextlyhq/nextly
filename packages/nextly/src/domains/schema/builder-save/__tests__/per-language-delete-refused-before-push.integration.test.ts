@@ -5,8 +5,10 @@
  * how many rows it is about, in which field and language. Held for each road whose push settles such
  * an answer: a collection's, a Single's and a field group's dialog save.
  *
- * Every save here changes `views` from a number to text as well, a value its push carries rather
- * than its migration file, so the push applies it and there is another change to leave half-applied.
+ * Every save refused here changes `views` from a number to text as well, a value its push carries
+ * rather than its migration file, so the push applies it and there is another change to leave
+ * half-applied. The saves under the threshold add a column beside the answer instead: it is there
+ * once the push has applied the rest of the save.
  *
  * The rows are counted when the save is prepared, again before the push's first statement, and once
  * more before the delete itself. An editor emptying a row between two counts is played by a write
@@ -81,6 +83,13 @@ const AFTER: Field[] = [
   { name: "views", type: "text", localized: false },
 ];
 
+/** `note` made required, and a column added beside it. */
+const AFTER_ADDING: Field[] = [
+  { name: "note", type: "text", required: true },
+  { name: "views", type: "number", localized: false },
+  { name: "extra", type: "text", localized: false },
+];
+
 const exec = <R>(t: TestNextly, statement: string) =>
   (
     t.adapter as unknown as { executeQuery<T>(sql: string): Promise<T[]> }
@@ -94,6 +103,23 @@ const versionOf = async (t: TestNextly, registry: string, slug: string) => {
   return Number(row?.version ?? 1);
 };
 
+/** What every save here sends: its fields, and the answer for `note`'s rows. */
+interface SaveBody {
+  fields: Field[];
+  confirmed: true;
+  eventResolutions: { kind: "delete_nonconforming"; eventId: string }[];
+}
+
+/** `kind`'s dialog save as it runs outside development, where its push applies every change. */
+const outsideDevelopment = (
+  kind: Pick<Kind, "save">,
+  t: TestNextly,
+  body: SaveBody
+) => {
+  vi.stubEnv("NODE_ENV", "production");
+  return { saved: kind.save(t, body), counts: 3 };
+};
+
 /** One kind of entity whose push settles the answer, and the rows its case starts from. */
 interface Kind {
   name: string;
@@ -102,7 +128,16 @@ interface Kind {
   rows: number;
   create(): Promise<unknown>;
   seed(t: TestNextly): Promise<void>;
-  save(t: TestNextly, body: Record<string, unknown>): Promise<unknown>;
+  save(t: TestNextly, body: SaveBody): Promise<unknown>;
+  /**
+   * A save of an added column applied by the push, and how many times it counts the rows. A Single's
+   * and a field group's dialog save takes the push for it outside development; a collection's takes
+   * it in no environment, so its push is applied straight, without the count its save makes first.
+   */
+  pushAdding(
+    t: TestNextly,
+    body: SaveBody
+  ): { saved: Promise<unknown>; counts: number };
 }
 
 const KINDS: Kind[] = [
@@ -139,6 +174,20 @@ const KINDS: Kind[] = [
           ),
         }
       ),
+    pushAdding: (_t, { fields, eventResolutions }) => ({
+      saved: applyCollectionSchemaChange({
+        slug: "pldr_posts",
+        collection: { tableName: "dc_pldr_posts", fields: BEFORE },
+        fields: fields as unknown as FieldDefinition[],
+        wasLocalized: false,
+        isLocalized: false,
+        status: false,
+        wasStatus: false,
+        renameResolutions: [],
+        eventResolutions,
+      }),
+      counts: 2,
+    }),
   },
   {
     name: "a Single",
@@ -165,6 +214,9 @@ const KINDS: Kind[] = [
           schemaVersion: await versionOf(t, "dynamic_singles", "pldr_site"),
         }
       ),
+    pushAdding(t, body) {
+      return outsideDevelopment(this, t, body);
+    },
   },
   {
     name: "a field group",
@@ -206,6 +258,9 @@ const KINDS: Kind[] = [
           ),
         }
       ),
+    pushAdding(t, body) {
+      return outsideDevelopment(this, t, body);
+    },
   },
 ];
 
@@ -304,23 +359,21 @@ describeEachDialect(
         counted.runs = 0;
       });
 
-      const saved = () =>
-        refusalOf(
-          kind.save(t, {
-            fields: AFTER,
-            confirmed: true,
-            eventResolutions: [
-              {
-                kind: "delete_nonconforming",
-                eventId: formatEventId(
-                  "add_not_null_with_nulls",
-                  kind.table,
-                  "note"
-                ),
-              },
-            ],
-          })
-        );
+      const bodyOf = (fields: Field[]): SaveBody => ({
+        fields,
+        confirmed: true,
+        eventResolutions: [
+          {
+            kind: "delete_nonconforming",
+            eventId: formatEventId(
+              "add_not_null_with_nulls",
+              kind.table,
+              "note"
+            ),
+          },
+        ],
+      });
+      const saved = () => refusalOf(kind.save(t, bodyOf(AFTER)));
 
       const rows = `${kind.rows} ${kind.rows === 1 ? "row" : "rows"}`;
       const REFUSED = {
@@ -374,19 +427,19 @@ describeEachDialect(
       }, 60_000);
 
       it("deletes them and applies the rest where they are under the threshold", async () => {
-        expect(await saved()).toBeUndefined();
+        const { saved, counts } = kind.pushAdding(t, bodyOf(AFTER_ADDING));
 
-        const [row] = await exec<{ views: unknown }>(
+        expect(await refusalOf(saved)).toBeUndefined();
+
+        // The row with a note stays, beside the column the save adds.
+        const left = await exec<Record<string, unknown>>(
           t,
-          `SELECT views FROM ${kind.table}`
+          `SELECT views, extra FROM ${kind.table}`
         );
-        // The row with a note stays, its number now the text it converts to.
-        expect(String(row?.views)).toMatch(/^1(\.0+)?$/);
-        expect(typeof row?.views).toBe("string");
-        expect(await rowCount(kind.table)).toBe(1);
-        // The save's count, the one before the push, and the one before the delete: the three the
-        // cases above run a write after.
-        expect(counted.runs).toBe(3);
+        expect(left.map(row => [Number(row.views), row.extra])).toEqual([
+          [1, null],
+        ]);
+        expect(counted.runs).toBe(counts);
       }, 60_000);
     });
 
