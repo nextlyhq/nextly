@@ -92,6 +92,7 @@
       "nx_pb_address_claims",
       "nx_pb_component_retired",
       "templates",
+      "template-picks",
       "nx_pb_usage_backfill"
     ],
     "singles": [

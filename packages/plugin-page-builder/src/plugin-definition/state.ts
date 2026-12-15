@@ -148,6 +148,18 @@ export interface DefinitionState {
    */
   templateGuard: TemplateGuardSetup | null;
   /**
+   * Bring entries whose picks a deleted alternate took to what they hold
+   * now, together, through the address claims: published by them once
+   * installed, and read by the picks' cascade per call.
+   */
+  settleRepicked:
+    | ((
+        tx: PluginCollectionTransaction,
+        collection: string,
+        ids: readonly string[]
+      ) => Promise<void>)
+    | null;
+  /**
    * How the blocks field judges composition, once the plugin is installed.
    * Until then only a document's own rules run: nothing is installed to read
    * the library through.
@@ -273,6 +285,7 @@ export function createDefinition(opts: PageBuilderOptions): Definition {
     waitingEntriesOf: null,
     publishReachOf: null,
     templateGuard: null,
+    settleRepicked: null,
     composition: undefined,
     rewriteInstall: null,
     bindingReportCtx: null,

@@ -280,7 +280,10 @@ export interface AIRunListOptions {
  * held to it by the compiler.
  *
  * For one run only: once the run ends (succeeded, failed or cancelled) every
- * read is refused, so a provider that keeps it can read nothing later.
+ * read is refused, so a provider that keeps it can read nothing later. Each
+ * read first asks again whether the caller still stands, as
+ * {@link AIProviderRunRequest.recheckCaller} does, and is refused, reading
+ * nothing, once they don't.
  */
 export interface AIRunContentReader {
   /** Entries of `collection` the caller may read. */
@@ -356,6 +359,19 @@ export interface AIProviderRunRequest {
    * core holds no declaration for.
    */
   checkAnswer?(output: unknown): Promise<AICheckedAnswer>;
+  /**
+   * @experimental Ask again whether the run's caller still stands as
+   * authentication would judge them now: their API key not revoked, expired
+   * or changed in role or grants since the run captured it, and their
+   * account (or the key's creator's) active. Resolves while they do; refuses
+   * with one generic answer, whatever the cause, once they don't, when it
+   * can't be told, and once the run has ended. A provider calls it before
+   * each model call, so a run, or a job replaying a captured caller, stops
+   * with the caller's authority rather than going on with what was captured.
+   * The same check every read of {@link content} asks first. Core sets it on
+   * every request it builds; for trusted server code it asks nothing.
+   */
+  recheckCaller?(): Promise<void>;
 }
 
 /** @experimental A finished run: the task's checked output and its usage. */

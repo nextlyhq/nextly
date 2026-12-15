@@ -14,7 +14,10 @@ import { componentsCollection } from "../collections/components";
 import { layoutsCollection } from "../collections/layouts";
 import { pagesCollection } from "../collections/pages";
 import { patternsCollection } from "../collections/patterns";
-import { templatesCollection } from "../collections/templates";
+import {
+  templatePicksCollection,
+  templatesCollection,
+} from "../collections/templates";
 import { usageBackfillStateCollection } from "../collections/usage-backfill-state";
 import { pageBuilderSettingsSingle } from "../default-layout/settings-single";
 import { hostFetchPolicy } from "../host-policy";
@@ -77,9 +80,11 @@ export function pluginCollections(
     // definition that drops one is published. Contributed unconditionally,
     // because every write to a page that places a component reads it.
     componentRetiredCollection(),
-    // The designs a collection's entries are drawn with, one per
-    // collection.
+    // The designs a collection's entries are drawn with: one default per
+    // collection, and any named alternates.
     templatesCollection(),
+    // Which alternate each entry picked, where it picked one.
+    templatePicksCollection(),
     // The backfill's former progress collection. Nothing reads or writes
     // it any more: progress lives in the plugin's own tables. Still
     // declared so an existing site keeps its table and registry row as
