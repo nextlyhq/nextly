@@ -380,6 +380,8 @@ describe("what the Site tab reads", () => {
       mayChooseDefaultLayout: true,
       defaultLayout: "main",
       breakpoints: SET,
+      // The stored set, and no code set it could have changed.
+      breakpointsFromCode: { changed: false, locked: false },
       // The default only: the tab names it, and the list of sets is where
       // another is chosen.
       layouts: [{ id: "main", title: "Main" }],
@@ -412,6 +414,7 @@ describe("what the Site tab reads", () => {
         mayChooseDefaultLayout: false,
         defaultLayout: "bare",
         breakpoints: SET,
+        breakpointsFromCode: { changed: false, locked: false },
         layouts: [{ id: "bare", title: "No header or footer" }],
         prefix: { current: "--site-" },
       });

@@ -89,8 +89,10 @@ import {
 import {
   emptiedSetRefusal,
   resolveSiteStyle,
+  sameSettingValue,
   siteBreakpoints,
   siteCssPrefix,
+  siteSetting,
   type SiteStyleData,
 } from "./site-style";
 import {
@@ -100,6 +102,7 @@ import {
 } from "./site-style-record";
 import {
   readStoredSiteStyleVersioned,
+  refuseLockedSetting,
   SITE_SETTINGS_WRITE_CONTEXT,
   SITE_STYLE_SLUG,
 } from "./site-style-storage";
@@ -969,8 +972,12 @@ export async function writeSiteBreakpoints(
   nextly: SiteSettingsDirectApi,
   removal?: BreakpointRemoval
 ): Promise<Response> {
-  const { breakpoints, dryRun, confirmRemoval, version } =
-    await readBreakpoints(req);
+  const read = await readBreakpoints(req);
+  const { dryRun, confirmRemoval, version } = read;
+  // Screen sizes the site's code locks are refused before anything is read
+  // or counted, a dry run's included.
+  refuseLockedSetting(removal?.defaults, "breakpoints");
+  const breakpoints = leftToTheCode(read.breakpoints, removal?.defaults);
   // An emptied set, refused as the editor refuses it (`emptiedSetRefusal`),
   // before anything is read or stored, where the installed plugin hands the
   // config's set. A `null` clears the stored set on purpose.
@@ -1006,6 +1013,23 @@ export async function writeSiteBreakpoints(
   return respondMutation<SiteBreakpointsSaved>(SAVED.finished, {
     breakpoints,
   });
+}
+
+/**
+ * The set a save stores: nothing (`null`) where it is the set the site's code
+ * states, so the admin's change is removed ("Use the code value" sends the
+ * code's set) and a later change to the code's set reaches the site.
+ */
+function leftToTheCode(
+  breakpoints: SiteBreakpointsRequest["breakpoints"],
+  defaults: SiteStyleData | undefined
+): SiteBreakpointsRequest["breakpoints"] {
+  if (breakpoints === null) return null;
+  const { code } = siteSetting("breakpoints", defaults, undefined);
+  return code !== undefined &&
+    sameSettingValue("breakpoints", breakpoints, code)
+    ? null
+    : breakpoints;
 }
 
 /**
@@ -1429,10 +1453,16 @@ export async function readSiteSettings(
   const record = readSiteStyleRecord(stored);
   // Through `siteBreakpoints`: a site stating none lists the built-in sizes.
   const breakpoints = siteBreakpoints(resolveSiteStyle(defaults, record));
+  const fromCode = siteSetting("breakpoints", defaults, record);
   const read = await removalStatuses(removal);
   return {
     mayManageSite: true,
     breakpoints,
+    breakpointsFromCode: {
+      ...(fromCode.code === undefined ? {} : { code: fromCode.code }),
+      changed: fromCode.changed,
+      locked: fromCode.locked,
+    },
     prefix: siteCssPrefix(defaults, record),
     mayChooseDefaultLayout,
     defaultLayout,

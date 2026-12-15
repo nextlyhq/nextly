@@ -42,7 +42,7 @@ import {
 import { NextlyError } from "nextly/errors";
 
 import { siteFluidRange } from "./site-fluid-range";
-import type { SiteStyleData } from "./site-style";
+import { codeLocks, type SiteStyleData } from "./site-style";
 import { readStoredJson, sameStoredValue } from "./stored-json";
 
 /**
@@ -69,7 +69,11 @@ function rangeOf(
   tokens: unknown,
   defaults: SiteStyleData | undefined
 ): FluidRangeWidths | undefined {
-  return siteFluidRange(tokens, defaults?.tokens);
+  return siteFluidRange(
+    tokens,
+    defaults?.tokens,
+    codeLocks(defaults, "fluidRange")
+  );
 }
 
 /** Why a range change is refused: the locked text styles that follow it. */

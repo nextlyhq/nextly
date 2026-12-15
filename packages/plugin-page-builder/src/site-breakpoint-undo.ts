@@ -60,6 +60,7 @@ import {
   type VersionedSiteStyle,
 } from "./site-settings";
 import { siteBreakpoints } from "./site-style";
+import { refuseLockedSetting } from "./site-style-storage";
 import {
   checkStoredBreakpoints,
   configuredClassesOver,
@@ -417,7 +418,11 @@ export function siteBreakpointUndoRoute(
     method: "POST",
     path: SITE_BREAKPOINT_UNDO_ROUTE_PATH,
     requiredPermission: MANAGE_SITE_PERMISSION,
-    handler: async (req, ctx) =>
-      undoRemoval(req, ctx, await getCachedNextly(), removal),
+    handler: async (req, ctx) => {
+      // Putting removed screen sizes back changes them: refused where the
+      // site's code locks them, before anything is read.
+      refuseLockedSetting(removal.defaults, "breakpoints");
+      return undoRemoval(req, ctx, await getCachedNextly(), removal);
+    },
   };
 }

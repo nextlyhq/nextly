@@ -46,7 +46,11 @@ import {
   siteHeaderFooterOption,
   type SiteHeaderFooter,
 } from "../site-header-footer";
-import { resolveSiteStyle, type SiteStyleData } from "../site-style";
+import {
+  codeSiteStyle,
+  resolveSiteStyle,
+  type SiteStyleData,
+} from "../site-style";
 import type { VariablesInUseCheck } from "../site-style-storage";
 import type { RegisteredStarterPage } from "../starter-pages/starter-pages";
 import { checkedTemplateAddresses } from "../templates/template-addresses";
@@ -430,7 +434,11 @@ export function createDefinition(opts: PageBuilderOptions): Definition {
   // `loadSiteStyle`, which reads per request.
   // The core blocks' looks join the code tier, so the site receives them as
   // shared styles its code supplies.
-  const configStyle = resolveSiteStyle(withCoreLooks(opts.siteStyle));
+  // Each setting the code writes `{ value, locked: true }` is read as its
+  // value, and listed in the tier's `locked`.
+  const configStyle = resolveSiteStyle(
+    withCoreLooks(codeSiteStyle(opts.siteStyle))
+  );
   // The code tier's class ids, for the routes that refuse to rename or remove
   // what code supplies. One set, refreshed in place with the code tier.
   const configClassIds = new Set(
