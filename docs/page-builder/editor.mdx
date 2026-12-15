@@ -1333,6 +1333,11 @@ the container holding them, set per container or by the spacing variables:
 - **Section, Box, Card, Column**, an accordion's question and a Collection list put a gap above
   every block after the first. Set the container to flex or grid and the same gap
   becomes its `gap`.
+- A **Gap** you set on one of these containers replaces that default gap whatever its
+  layout, and setting it never changes the layout. With blocks one under another
+  (Stack), the gap is the space above every block after the first, as the default
+  is; laid out flex or grid, it is the container's `gap`. CSS itself spaces only
+  flex and grid with `gap`, so in normal flow the page writes it as that top margin.
 - **Columns** and **Gallery** space their columns and images with a wider gap.
 - **Rich text** spaces its own paragraphs, headings and lists, inside the block.
 - **Section** pads its content above, below and beside it. **Card** pads its content.
@@ -1427,8 +1432,7 @@ layout:
   under a 20px gap leaves 40px.
 - In flex or grid, the gap is the container's `gap`, and a margin on a block **adds**
   to it, as margins do in CSS: the same block sits 60px below its neighbour. To change
-  the spacing of a flex or grid container, set its **Space between** rather than a
-  margin on each block.
+  the spacing of a container, set its **Gap** rather than a margin on each block.
 
 A block hidden on a device still counts as a block above the next one. When every
 block above it is hidden, the first block shown in a normal-flow container keeps the

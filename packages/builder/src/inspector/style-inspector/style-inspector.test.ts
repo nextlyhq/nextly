@@ -544,11 +544,12 @@ describe("the builder's sections, over the engine's groups", () => {
       (inspectStyle(documentOf(styles), "a")?.sections[0]?.properties ?? [])
         .filter(p => p.common)
         .map(p => p.property);
+    // In block flow, the gap alone: it spaces the blocks inside.
     expect(
       commonOf({
         base: { [BASE_BREAKPOINT]: { display: "block" } },
       } as NodeStyles)
-    ).toEqual(["display"]);
+    ).toEqual(["display", "gap"]);
     expect(
       commonOf({
         base: { [BASE_BREAKPOINT]: { display: "flex" } },

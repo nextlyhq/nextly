@@ -421,6 +421,43 @@ describe("the space between a container's blocks", () => {
     return text;
   }
 
+  /** The Gap field's number box. */
+  function gapInput(): HTMLInputElement {
+    const label = [
+      ...arrange().querySelectorAll<HTMLElement>(
+        ".nx-style-inspector__field-label-text"
+      ),
+    ].find(each => each.textContent?.trim() === "Gap");
+    const input = label
+      ?.closest<HTMLElement>(".nx-inspector__field")
+      ?.querySelector<HTMLInputElement>("input");
+    if (input === null || input === undefined) throw new Error("no Gap box");
+    return input;
+  }
+
+  it("writes a Stack's gap alone, at every device, and it stays a Stack", () => {
+    cssNamesShown = true;
+    for (const device of [BASE_BREAKPOINT, "md", "sm"]) {
+      mount(undefined, device);
+      const input = gapInput();
+      act(() => input.focus());
+      fireEvent.change(input, { target: { value: "48" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      // The gap and nothing else: no display, no direction, at this device
+      // or any other.
+      expect(stored(device), device).toEqual({ gap: "48px" });
+      const node = findNode(editor().document.nodes, "box");
+      expect(JSON.stringify(node?.styles), device).not.toMatch(
+        /display|flexDirection/
+      );
+      expect(marked("Arrange", "Stack"), device).toBe("true");
+      expect(cssLine(), device).toBe("display: block");
+      // Nothing says the gap is unused: in block flow it spaces the blocks.
+      expect(arrange().querySelector(".nx-arrange__unused"), device).toBeNull();
+      cleanup();
+    }
+  });
+
   it("is called Gap on a Stack, a Row and a Grid, with its hint", async () => {
     for (const mode of ["Stack", "Row", "Grid"]) {
       mount();
