@@ -98,7 +98,7 @@ export function clientRoles(hostStore: string | undefined): PluginRole[] {
       slug: CONTENT_EDITOR_ROLE,
       name: "Content editor",
       description:
-        "Change words, images and links on pages, edit entries and publish. Can't add or move blocks, or change the layout or design.",
+        "Change words, images and links on pages, edit entries and publish. Can't add or move blocks, or change the page's design.",
       level: 35,
       basedOn: "editor",
       without: [
@@ -116,7 +116,7 @@ export function clientRoles(hostStore: string | undefined): PluginRole[] {
       slug: PAGE_BUILDER_ROLE,
       name: "Page builder",
       description:
-        "Build pages from the site's approved sections and components, edit entries and publish. Can't change layout values, the design system or code.",
+        "Build pages from the site's approved sections and components, edit entries and publish. Uses the site's spacing steps; can't change the design system or code.",
       level: 40,
       basedOn: "editor",
       without: base.without,
