@@ -180,6 +180,16 @@ const DATA_RUNS_KEPT =
   "Long data work (a backup, an import, a restore) is recorded as a run that shows its progress and can be cancelled and picked up again, one row per run. The table is new, so nothing an installation held lives in it, and it stays empty until the first run starts.";
 
 /** Why what a data run's writes hold back until it ends gets a table. */
+/**
+ * Why the templates table gains `alternate_of` and the template picks table
+ * is created: a collection may have named alternate templates beside its
+ * default, and an entry may pick one.
+ */
+const TEMPLATE_ALTERNATES =
+  "A Page Builder template names the collection it is an alternate of in a new nullable column; every existing template names its collection as before and stays its default, so the column is empty on every existing row and nothing is rewritten. Indexed, so a collection's alternates are one query.";
+const TEMPLATE_PICKS_KEPT =
+  "Which alternate template each entry picked is kept in a new table, one row per entry that picked one. The table is new, so nothing an installation held lives in it: every existing entry has no row and is drawn with its collection's default, as before.";
+
 const HELD_WRITES_KEPT =
   "While a data run writes entries it sends no webhook, in-process event or cache expiry per entry: each write leaves a row here instead, and when the run ends one event and one cache expiry are sent and its rows removed. The table is new, so nothing an installation held lives in it, and it stays empty until a run writes.";
 
@@ -1579,5 +1589,26 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
   {
     operation: "create table nextly_held_writes",
     reason: HELD_WRITES_KEPT,
+  },
+  {
+    operation: "add column dc_templates.alternate_of: text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: TEMPLATE_ALTERNATES,
+  },
+  {
+    operation:
+      "create index dc_templates.idx_dc_templates_alternate_of: USING btree (alternate_of)",
+    dialects: ["postgresql"],
+    reason: TEMPLATE_ALTERNATES,
+  },
+  {
+    operation:
+      "create index dc_templates.idx_dc_templates_alternate_of: (alternate_of)",
+    dialects: ["sqlite"],
+    reason: TEMPLATE_ALTERNATES,
+  },
+  {
+    operation: "create table dc_template_picks",
+    reason: TEMPLATE_PICKS_KEPT,
   },
 ];
