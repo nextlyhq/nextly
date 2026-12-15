@@ -20,6 +20,14 @@
  * selected and nothing said, since there is nothing the author can do about
  * it that the open page does not already show.
  *
+ * ## A field to pick, where the address asks for one
+ *
+ * The "Missing fields" page links a broken connection to its block with the
+ * setting to pick another field for (`?pick=`). Arriving there also opens
+ * that setting's field picker in the inspector, by the editor's own ask for
+ * a setting. Only for a setting the block holds a connection on: an address
+ * naming any other opens the block alone, as one without `pick` does.
+ *
  * ## The scroll waits for the canvas
  *
  * The canvas mounts after the editor and draws after the site's styles
@@ -28,8 +36,16 @@
  *
  * @module @nextlyhq/plugin-page-builder/admin/editor/mount/use-open-at-section
  */
-import { walkNodes, type BlockDocument } from "@nextlyhq/blocks-engine";
-import { revealNode, type LeftPanel } from "@nextlyhq/builder";
+import {
+  walkNodes,
+  type BlockDocument,
+  type BlockNode,
+} from "@nextlyhq/blocks-engine";
+import {
+  FIELD_PICKER_ITEM,
+  revealNode,
+  type LeftPanel,
+} from "@nextlyhq/builder";
 import type { EditorState } from "@nextlyhq/builder/shell";
 import { useEffect, useRef } from "react";
 
@@ -41,10 +57,19 @@ export interface OpenAtSectionArgs {
    * section: the bindings report's link to the block holding a binding.
    */
   blockId?: string | undefined;
-  /** The editor, for the document it holds and the way to select in it. */
+  /**
+   * The setting of that block whose field picker opens (`?pick=`), by the
+   * prop's name: read only beside `blockId`.
+   */
+  pick?: string | undefined;
+  /**
+   * The editor, for the document it holds, the way to select in it, and the
+   * way to ask for one of a block's settings.
+   */
   editor: {
     document: Pick<BlockDocument, "nodes">;
     select: EditorState["select"];
+    askSetting?: EditorState["askSetting"];
   };
   /** The canvas's root element, or `null` until it has mounted. */
   canvas: HTMLElement | null;
@@ -57,11 +82,33 @@ export interface OpenAtSectionArgs {
  * link names the block holding a binding, wherever it sits.
  */
 function holds(document: Pick<BlockDocument, "nodes">, id: string): boolean {
-  let found = false;
+  return nodeOf(document, id) !== undefined;
+}
+
+/** The block of this id, at any depth, where the document has it. */
+function nodeOf(
+  document: Pick<BlockDocument, "nodes">,
+  id: string
+): BlockNode | undefined {
+  let found: BlockNode | undefined;
   walkNodes(document.nodes, node => {
-    if (node.id === id) found = true;
+    if (node.id === id) found = node;
   });
   return found;
+}
+
+/**
+ * Whether the block holds a connection on `prop`: the only setting a pick
+ * opens the field picker of. Read as the block's own key, so a name an
+ * object inherits (`constructor`) is no connection.
+ */
+function connects(
+  document: Pick<BlockDocument, "nodes">,
+  id: string,
+  prop: string
+): boolean {
+  const bindings = nodeOf(document, id)?.bindings;
+  return bindings !== undefined && Object.hasOwn(bindings, prop);
 }
 
 /**
@@ -87,6 +134,7 @@ function targetOf(
 export function useOpenAtSection({
   sectionId,
   blockId,
+  pick,
   editor,
   canvas,
   requestPanel,
@@ -100,7 +148,7 @@ export function useOpenAtSection({
   // The arguments the editor OPENED with, which are the only ones this acts
   // on: see the module docblock. Held from the first render so a later one
   // cannot re-run the selection with its own.
-  const opened = useRef({ sectionId, blockId, editor, requestPanel });
+  const opened = useRef({ sectionId, blockId, pick, editor, requestPanel });
 
   useEffect(() => {
     if (pending.current !== undefined) return;
@@ -119,6 +167,20 @@ export function useOpenAtSection({
     pending.current = id;
     atOpen.select(id);
     open("layers");
+    // The field picker the address asks for, beside the block only, for a
+    // setting the block holds a connection on.
+    const asked = opened.current.pick;
+    if (
+      asked !== undefined &&
+      opened.current.sectionId === undefined &&
+      connects(atOpen.document, id, asked)
+    ) {
+      atOpen.askSetting?.(id, {
+        tab: "content",
+        id: asked,
+        item: FIELD_PICKER_ITEM,
+      });
+    }
   }, []);
 
   useEffect(() => {

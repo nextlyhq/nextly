@@ -786,6 +786,7 @@ function EditorBody<TFieldValues extends FieldValues>({
   useOpenAtSection({
     sectionId: openAt?.sectionId,
     blockId: openAt?.blockId,
+    pick: openAt?.pick,
     editor: pageState,
     canvas: canvas.canvasElement,
     requestPanel: panels.requestPanel,

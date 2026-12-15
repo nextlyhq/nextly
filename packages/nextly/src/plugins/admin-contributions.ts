@@ -244,6 +244,7 @@ type PluginMenuItemNumber =
        */
       count?: PluginItemCount;
       badge?: never;
+      hidesAtZero?: never;
     }
   | {
       /**
@@ -252,6 +253,15 @@ type PluginMenuItemNumber =
        * standalone panel, on a top-level item.
        */
       badge?: PluginItemCount;
+      /**
+       * @experimental Leave the whole item out of the panel while its badge
+       * reads 0: an item that is only worth a visit while something needs
+       * doing, such as a list of problems to fix. Shown while the number is
+       * still being read, or could not be read, so a slow or failed count
+       * never hides a way in. Absent, the item is always shown, as before.
+       * Taken only with `badge`.
+       */
+      hidesAtZero?: boolean;
       count?: never;
     };
 

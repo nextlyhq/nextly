@@ -83,6 +83,11 @@ export interface PluginMenuItemMeta {
   count?: PluginItemCountMeta;
   /** A pill beside the label, shown only while its number is above 0. */
   badge?: PluginItemCountMeta;
+  /**
+   * Beside a `badge` only: the item is left out of the panel while its
+   * number reads 0, and shown while it is read or could not be.
+   */
+  hidesAtZero?: boolean;
   children?: PluginMenuItemMeta[];
 }
 

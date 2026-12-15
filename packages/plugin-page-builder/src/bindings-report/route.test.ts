@@ -81,14 +81,14 @@ function routeOver(
 async function answer(
   route: ReturnType<typeof bindingsToFixRoute>,
   query = "",
-  ctx: unknown = {}
+  ctx: object = {}
 ): Promise<{
   items: { documentKey: string; rows: Record<string, unknown>[] }[];
   meta: Record<string, unknown>;
 }> {
   const response = await route.handler(
     new Request(`http://admin.test/bindings-to-fix${query}`),
-    ctx as PluginRouteContext
+    { self: { collections: {} }, ...ctx } as unknown as PluginRouteContext
   );
   return (await response.json()) as never;
 }
@@ -115,6 +115,45 @@ describe("the bindings to fix route", () => {
       checkedAt: "2026-11-07T09:00:00.000Z",
       checking: false,
     });
+  });
+
+  it("marks a row whose value varies by entry or list item, and not one whose field is gone", async () => {
+    const reading = (
+      source: string,
+      code: string,
+      prop: string
+    ): BindingReportRow => ({
+      ...row("content"),
+      prop,
+      binding: { source, path: "headline" },
+      codes: [code],
+    });
+    const gone = "binding-field-missing";
+    const changed = "binding-type-misfit";
+    const rows = [
+      reading("item", changed, "item-changed"),
+      reading("item", gone, "item-gone"),
+      reading("entry", changed, "entry-changed"),
+      reading("entry", gone, "entry-gone"),
+      reading("single", changed, "single-changed"),
+    ];
+    const varying = async (slug: string, templates: string) => {
+      const route = routeOver([{ ...stored("a", "pages", []), slug, rows }], {
+        a: ["content"],
+      });
+      const { items } = await answer(route, "", {
+        self: { collections: { templates } },
+      });
+      return items[0]?.rows
+        .filter(each => each.valueVaries === true)
+        .map(each => each.prop);
+    };
+    expect(await varying("pages", "site-templates")).toEqual(["item-changed"]);
+    // A template, under the name the site stores templates by.
+    expect(await varying("site-templates", "site-templates")).toEqual([
+      "item-changed",
+      "entry-changed",
+    ]);
   });
 
   it("counts every place whatever place is asked for, and pages a hundred at a time", async () => {
