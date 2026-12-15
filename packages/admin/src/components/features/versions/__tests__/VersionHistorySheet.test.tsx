@@ -948,7 +948,7 @@ describe("VersionHistorySheet", () => {
 
     expect(apply).not.toHaveBeenCalled();
     expect(
-      await screen.findByText(/Restore from version 3/)
+      await screen.findByText(/^Restore from /)
     ).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: /Title/ })).toBeChecked();
   });
@@ -972,7 +972,7 @@ describe("VersionHistorySheet", () => {
     renderPublishing({ canRestore: true }, editor);
 
     expect(
-      await screen.findByText(/Restore from version 3/)
+      await screen.findByText(/^Restore from /)
     ).toBeInTheDocument();
     // Asked once: the address no longer says to restore.
     expect(window.location.search).not.toContain("restore=");
@@ -1086,7 +1086,7 @@ describe("VersionHistorySheet", () => {
     ).toBeChecked();
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() =>
-      expect(screen.queryByText(/Restore from version 3/)).toBeNull()
+      expect(screen.queryByText(/^Restore from /)).toBeNull()
     );
 
     // The document's "Restore…" stays, and asks again for the same field.
@@ -1108,7 +1108,7 @@ describe("VersionHistorySheet", () => {
     await waitFor(() =>
       expect(window.location.search).not.toContain("restore=")
     );
-    expect(screen.queryByText(/Restore from version 3/)).toBeNull();
+    expect(screen.queryByText(/^Restore from /)).toBeNull();
     window.history.pushState({}, "", "/");
   });
 
@@ -1132,10 +1132,12 @@ describe("VersionHistorySheet", () => {
     );
 
     // With each field's type, which the restore compares the field by.
+    // And the version's name for the field's mark: its time, as it has none.
     expect(apply).toHaveBeenCalledWith(
       { title: "Then" },
       3,
-      expect.any(Function)
+      expect.any(Function),
+      expect.stringMatching(/\d:\d\d/)
     );
     // Nothing goes to the server: the person's save is the only write.
     expect(mutateMock).not.toHaveBeenCalled();
