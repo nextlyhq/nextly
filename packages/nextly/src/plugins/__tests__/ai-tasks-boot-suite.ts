@@ -474,9 +474,13 @@ export function describeAITasksBoot(dialect: TestDialect): void {
             id: "owner" as AuthUserId,
             email: "owner@example.test",
           };
+          // The caller asked again before each read: still standing, so the
+          // reads below are judged on their scope alone.
+          const stands = async (): Promise<void> => undefined;
 
           // Control: the owner's own session reads the entry.
           const asOwner = createAITaskContext({
+            recheckCaller: stands,
             content: collections,
             person: owner,
             scope: null,
@@ -487,6 +491,7 @@ export function describeAITasksBoot(dialect: TestDialect): void {
 
           // The key is refused, on each read, though its owner may read.
           const asKey = createAITaskContext({
+            recheckCaller: stands,
             content: collections,
             person: owner,
             scope: key,
