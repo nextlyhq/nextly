@@ -576,14 +576,7 @@ function useTokenCommits(
             }
           : setIssue
       );
-      adoptMergedTokens(
-        result,
-        sent,
-        next,
-        code,
-        { latest, persisted },
-        show
-      );
+      adoptMergedTokens(result, sent, next, code, { latest, persisted }, show);
       // Said whichever edit it answers: a true conflict is never silent.
       const words = result.saved
         ? conflictWords("tokens", result.conflicts)

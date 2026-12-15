@@ -4,8 +4,7 @@
  *
  * - no header or footer regions on the canvas, for a page whose stored choice
  *   is a header of its own;
- * - no Header & footer group in the Pages panel, and the line saying why, with
- *   the docs;
+ * - nothing about headers and footers in the Pages panel, as on every site;
  * - no "Header & footer" menu in Page settings or on the entry page (the New
  *   page dialog asks only for a title on every site, so it has none to hide);
  * - and the page's stored choice is kept as it was.
@@ -142,20 +141,18 @@ test.describe("a site that draws its header and footer in code", () => {
     // control) reports every tool it finds, not only the first.
     await expect.soft(root.locator("[data-nx-region]")).toHaveCount(0);
 
-    // The Pages panel: the line, with the docs, and no group.
+    // The Pages panel: nothing about headers and footers, as on every site
+    // (headers and footers are listed in Components).
     await railButton(page, "Pages").click();
-    const line = page.getByText(
-      "This site draws its header and footer in code."
-    );
-    await expect.soft(line).toBeVisible();
-    await expect
-      .soft(line.getByRole("link", { name: /^Details/ }))
-      .toHaveAttribute(
-        "href",
-        /a-site-that-draws-its-header-and-footer-in-code/
-      );
+    // The control: the panel is drawn, its Pages group heading with it.
+    await expect(
+      page.getByRole("button", { name: /^Pages, \d+$/ })
+    ).toBeVisible();
     await expect
       .soft(page.getByRole("region", { name: "Header & footer" }))
+      .toHaveCount(0);
+    await expect
+      .soft(page.getByText("This site draws its header and footer in code."))
       .toHaveCount(0);
 
     // Page settings, from the right panel: no menu on General.

@@ -99,6 +99,7 @@ import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu";
 import { Check, ChevronRight, Circle } from "lucide-react";
 import * as React from "react";
 
+import { useEscapeFocus } from "../lib/escape-focus";
 import { MENU_ITEM_BASE, menuItemVariantClasses } from "../lib/menu-item";
 import { cn } from "../lib/utils";
 import { usePortalContainer } from "../providers/portal-provider";
@@ -205,7 +206,6 @@ DropdownMenuSubContent.displayName =
 type DropdownMenuContentProps = React.ComponentPropsWithoutRef<
   typeof DropdownMenuPrimitive.Content
 >;
-
 /** @public */
 const DropdownMenuContent: React.ForwardRefExoticComponent<
   React.PropsWithoutRef<DropdownMenuContentProps> &
@@ -215,17 +215,21 @@ const DropdownMenuContent: React.ForwardRefExoticComponent<
   DropdownMenuContentProps
 >(({ className, sideOffset = 4, ...props }, ref) => {
   const portalContainer = usePortalContainer();
+  // Escape gives the focus back at once, to the caller's close focus or the
+  // menu button, not from Radix's timer after the menu is gone; a modal
+  // menu's focus trap lets go first (`lib/escape-focus`).
+  const escapeFocus = useEscapeFocus(props, ref);
 
   return (
     <DropdownMenuPrimitive.Portal container={portalContainer}>
       <DropdownMenuPrimitive.Content
-        ref={ref}
+        ref={escapeFocus.ref}
         sideOffset={sideOffset}
         className={cn(
           "z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-[8rem] overflow-y-auto overflow-x-hidden rounded-lg  border border-border bg-popover p-1 text-popover-foreground shadow-md data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 origin-[--radix-dropdown-menu-content-transform-origin]",
           className
         )}
-        {...props}
+        {...escapeFocus.props}
       />
     </DropdownMenuPrimitive.Portal>
   );
