@@ -168,6 +168,9 @@ const DocumentDetailsContext = createContext<DocumentDetails | null>(null);
 /** The form's body, drawn where the view places it. */
 const DocumentDetailsBodyContext = createContext<ReactNode>(null);
 
+/** The attribute on the element the form's body is drawn in. */
+const DETAILS_BODY_ATTRIBUTE = "data-document-details";
+
 /**
  * Where a view says it offers the second view, answering the withdrawal: a
  * refused field's "Show me" opens the form's body only while one does.
@@ -214,7 +217,8 @@ export function DocumentDetailsBody({
   const body = useContext(DocumentDetailsBodyContext);
   return (
     <DocumentPlaceExtraTabs.Provider value={tabs}>
-      {body}
+      {/* Where "Show me" looks for the field it focuses. */}
+      <div {...{ [DETAILS_BODY_ATTRIBUTE]: "" }}>{body}</div>
     </DocumentPlaceExtraTabs.Provider>
   );
 }
@@ -321,6 +325,41 @@ function DetailsProviders({
   );
 }
 
+/** How many frames "Show me" waits for the body to draw its field. */
+const DETAILS_FOCUS_TRIES = 30;
+
+/** What can take the focus inside a field's wrapper. */
+const FOCUSABLE =
+  "input:not([type=hidden]), textarea, select, button, [tabindex]:not([tabindex='-1']), [contenteditable='true']";
+
+/**
+ * Bring the field at `path` into view in the form's body and focus it: its
+ * control where it marks one, else the first thing in it that takes the
+ * focus, else the input of that name. Looked for in the body alone, so a
+ * field of the same name elsewhere on the page is never the one focused.
+ * Answers whether the focus landed on it.
+ */
+function focusDetailsField(path: string): boolean {
+  const root = document.querySelector<HTMLElement>(
+    `[${DETAILS_BODY_ATTRIBUTE}]`
+  );
+  if (root === null) return false;
+  const escaped = path.replace(/["\\]/g, "\\$&");
+  const wrapper = root.querySelector<HTMLElement>(`[data-field="${escaped}"]`);
+  const target =
+    wrapper?.querySelector<HTMLElement>("[data-field-control]") ??
+    wrapper?.querySelector<HTMLElement>(FOCUSABLE) ??
+    root.querySelector<HTMLElement>(`[name="${escaped}"]`);
+  if (target === null || target === undefined) {
+    // A field the body draws in a closed group: the usual way to it.
+    scrollToField(path);
+    return false;
+  }
+  target.scrollIntoView({ block: "center" });
+  target.focus();
+  return document.activeElement === target;
+}
+
 /**
  * "Show me" for a field the form's body draws: the body is shown, at the tab
  * holding the field, and the field is brought into view and focused once it
@@ -336,10 +375,19 @@ function useDetailsReveal(
   const shown = details?.shown === true;
   useEffect(() => {
     if (!shown || pending === null) return;
-    const frame = requestAnimationFrame(() => {
-      scrollToField(pending);
-      setPending(null);
-    });
+    // Tried on each frame until the body has drawn the field, for a short
+    // while: the body is drawn the first time it is shown.
+    let frame = 0;
+    let tries = 0;
+    const attempt = (): void => {
+      tries += 1;
+      if (focusDetailsField(pending) || tries >= DETAILS_FOCUS_TRIES) {
+        setPending(null);
+        return;
+      }
+      frame = requestAnimationFrame(attempt);
+    };
+    frame = requestAnimationFrame(attempt);
     return () => cancelAnimationFrame(frame);
   }, [shown, pending]);
   if (details === null) return undefined;

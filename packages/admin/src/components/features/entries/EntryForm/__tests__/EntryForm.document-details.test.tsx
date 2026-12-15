@@ -264,6 +264,10 @@ describe("a document view's second view, the form's own body", () => {
 
     expect(viewInAddress()).toBe("details");
     expect(told.details?.shown).toBe(true);
+    // The field itself, in the body, once it is drawn.
+    await waitFor(() =>
+      expect(within(details()).getByLabelText("Summary")).toHaveFocus()
+    );
   });
 
   it("leaves Show me to a view that never offers its second view", async () => {

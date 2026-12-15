@@ -13,10 +13,14 @@ import { expect, type Locator, type Page } from "@playwright/test";
 
 import { clickBlock, selection, structure } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
+import { canvasLayer } from "./support/canvas-frame";
 import { pageDetails } from "./support/settings-doors";
 import { test } from "./support/test";
 
 const API = "/admin/api";
+
+/** What the fixture's Summary rule says when a publish refuses it. */
+const SUMMARY_RULE = "A summary can't hold < or >.";
 const STAMP = `${Date.now().toString(36)}${Math.round(Math.random() * 1e4)}`;
 
 /** A page tall enough to scroll, so its scroll can be kept. */
@@ -90,9 +94,10 @@ test.describe("Page | Details", () => {
     // Any write of the page, and the leave guard, are watched throughout.
     const writes: string[] = [];
     page.on("request", request => {
+      // A save of the page; a recovery point (`/autosave`) is not one.
       if (
-        new URL(request.url()).pathname.includes(`/entries/${id}`) &&
-        ["PATCH", "PUT", "POST"].includes(request.method())
+        new URL(request.url()).pathname.endsWith(`/entries/${id}`) &&
+        ["PATCH", "PUT"].includes(request.method())
       ) {
         writes.push(request.method());
       }
@@ -100,7 +105,11 @@ test.describe("Page | Details", () => {
 
     // In Page: duplicate a block (one edit), zoom in, scroll.
     await clickBlock(page, "h1");
-    await page.keyboard.press("ControlOrMeta+d");
+    await expect.poll(() => selection(page)).toEqual(["h1"]);
+    await canvasLayer(page)
+      .getByRole("toolbar", { name: "Block actions" })
+      .getByRole("button", { name: "Duplicate", exact: true })
+      .click();
     await expect.poll(() => structure(page)).toHaveLength(25);
     const selected = await selection(page);
     expect(selected).toHaveLength(1);
@@ -190,21 +199,27 @@ test.describe("Page | Details", () => {
     await expect(page.getByRole("alertdialog")).toHaveCount(0);
   });
 
-  test("keeps the errors a refused save put on screen across a switch", async ({
+  test("keeps the errors a refused publish put on screen across a switch", async ({
     page,
   }) => {
     const id = await seedPage(page, "Errors kept");
     await openBuilder(page, id, "&view=details");
     const details = pageDetails(page);
     await expect(details).toBeVisible({ timeout: 60_000 });
-    const title = details.getByRole("textbox", { name: "Title", exact: true });
-    await title.fill("");
-    await page.keyboard.press("ControlOrMeta+s");
-    await expect(title).toHaveAttribute("aria-invalid", "true");
+    // The fixture's Summary refuses < and > when the page is published.
+    await details.getByRole("textbox", { name: "Summary" }).fill("<b>Big</b>");
+    await page
+      .locator('[data-topbar="end"]')
+      .getByRole("button", { name: "Publish", exact: true })
+      .click();
+    const rule = details.getByText(SUMMARY_RULE);
+    await expect(rule).toBeVisible();
 
     await viewSwitch(page, "Page").click();
     await viewSwitch(page, "Details").click();
-    await expect(title).toHaveAttribute("aria-invalid", "true");
-    await expect(title).toHaveValue("");
+    await expect(rule).toBeVisible();
+    await expect(details.getByRole("textbox", { name: "Summary" })).toHaveValue(
+      "<b>Big</b>"
+    );
   });
 });
