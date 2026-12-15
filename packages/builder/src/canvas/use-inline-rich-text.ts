@@ -35,7 +35,11 @@
  * @module use-inline-rich-text
  */
 
-import { toOneParagraph, type BlockDocument } from "@nextlyhq/blocks-engine";
+import {
+  findNode,
+  toOneParagraph,
+  type BlockDocument,
+} from "@nextlyhq/blocks-engine";
 import { registeredBlocks } from "@nextlyhq/blocks-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -368,11 +372,21 @@ function attachPassage(
 /** The block a Text becomes when a paste brings it headings or lists. */
 const PASTED_BLOCKS_TURN_INTO = TURN_INTO_TARGETS["turn-into-rich-text"];
 
-/** Whether the block can be turned into a Rich text in this page now. */
+/** The block a paste of headings or lists turns: a Text. */
+const PASTED_BLOCKS_TURN_FROM = TURN_INTO_TARGETS["turn-into-text"];
+
+/**
+ * Whether the block is a Text that can be turned into a Rich text in this
+ * page now. Only a Text: other words held to one paragraph (a heading's)
+ * keep a paste to their words, as a heading is not a passage.
+ */
 function turnsIntoWholePassage(
   document: BlockDocument,
   nodeId: string
 ): boolean {
+  if (findNode(document.nodes, nodeId)?.type !== PASTED_BLOCKS_TURN_FROM) {
+    return false;
+  }
   return turnIntoOffers(document, nodeId, { planned: true }).some(
     offer => offer.to === PASTED_BLOCKS_TURN_INTO && offer.enabled
   );

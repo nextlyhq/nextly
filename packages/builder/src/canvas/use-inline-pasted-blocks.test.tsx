@@ -20,6 +20,8 @@ import {
   applyOp,
   clearBlocks,
   findNode,
+  ONE_PARAGRAPH_OPTION,
+  RICH_TEXT_PROP_TYPE,
   registerBlocks,
   type BlockDocument,
   type BuilderOp,
@@ -94,17 +96,46 @@ interface Attached {
   readonly session: { focus: ReturnType<typeof vi.fn>; read: () => unknown };
 }
 
-/** A Text on the canvas holding "Hello", opened for typing. */
-async function openText() {
+/**
+ * A block of words held to one paragraph that is not a Text, as a heading's
+ * are: it turns into a Rich text from its menu, but a paste keeps to its
+ * words.
+ */
+const TITLE = {
+  name: "acme/title",
+  version: 1,
+  description: "A title.",
+  example: { props: {} },
+  render: () => null,
+  props: {
+    text: {
+      type: RICH_TEXT_PROP_TYPE,
+      inline: true,
+      [ONE_PARAGRAPH_OPTION]: true,
+    },
+  },
+  converters: {
+    "core/rich-text": {
+      carries: { text: "content" },
+      convert: () => ({ props: {} }),
+    },
+  },
+};
+
+/** A Text (or another block) on the canvas holding "Hello", opened for typing. */
+async function openText(type = "core/text") {
   registerBlocks(coreBlocks as never, { source: "core" });
+  if (type === TITLE.name) {
+    registerBlocks([TITLE] as never, { source: "use-inline-pasted-blocks" });
+  }
   const stored = {
     formatVersion: 1,
     kind: "page",
     nodes: [
       {
         id: "t",
-        type: "core/text",
-        version: 2,
+        type,
+        version: type === TITLE.name ? 1 : 2,
         props: { text: passage(block("paragraph", "Hello")) },
       },
     ],
@@ -208,6 +239,16 @@ describe("a paste of headings or lists into a Text", () => {
 
     expect(taken).toBe(false);
     expect(findNode(editor.document.nodes, "t")?.type).toBe("core/text");
+    expect(applied).toEqual([]);
+  });
+
+  it("keeps a paste into other one-paragraph words (a title's) to its words", async () => {
+    const { editor, applied, paste } = await openText(TITLE.name);
+
+    const taken = await paste(PASTED);
+
+    expect(taken).toBe(false);
+    expect(findNode(editor.document.nodes, "t")?.type).toBe(TITLE.name);
     expect(applied).toEqual([]);
   });
 });
