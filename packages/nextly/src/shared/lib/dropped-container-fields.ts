@@ -2,37 +2,52 @@
  * The fields a write drops with what holds them, for a field type that asked
  * to judge its value being emptied (`PluginFieldType.validateEmpty`).
  *
- * A repeater's rows and a group are written whole, and validation walks only
- * what a write sends: a row it leaves out, a group it clears, a row or group
+ * A repeater's rows, a group, and a component held inside either are written
+ * whole, and validation walks only what a write sends: a row it leaves out, a
+ * group it clears, a component instance it removes, a row, group or instance
  * written without the field, or a row of a repeater inside a row it keeps,
- * takes the field's stored value away without its validator ever running. Such
- * a type is told of each one here, as a write emptying the field is told of
- * it, with the value the newest stored form held there.
+ * takes the field's stored value away without its validator ever running.
+ * Such a type is told of each one here, as a write emptying the field is told
+ * of it, with the value the newest stored form held there.
  *
  * The stored containers are read once for the whole write, on the write's own
  * connection (inside its transaction where it has one), and only where the
- * write sends a container holding such a field. Rows are matched by their id,
- * so a row a write moves is kept, not dropped. A container that can't be read
- * is reported as such, so the type refuses what it can't judge.
+ * write sends a container holding such a field. Rows and repeatable instances
+ * are matched by their id, so one a write moves is kept. A container that
+ * can't be read is reported as such, so the type refuses what it can't judge.
+ * A component at the top level is stored in its own table and judged by its
+ * own write (`removed-instance-fields`).
  *
  * @module shared/lib/dropped-container-fields
  */
-import { isDeepStrictEqual } from "node:util";
-
+import {
+  extractFieldGroupReferences,
+  isFieldGroupFieldType,
+} from "../../domains/field-groups/storage/field-group-field-type";
+import { readFieldGroupType } from "../../domains/field-groups/storage/field-group-type-key";
 import { getFieldType } from "../../domains/schema/field-types/field-type-registry";
 import type {
   PluginDroppedValue,
   PluginStoredValue,
 } from "../../plugins/contributions";
+import { addressableFields } from "../addressable-fields";
 
 import { storedAtThisLevel } from "./field-level-registry";
+import { instanceFieldsFor, type NamedField } from "./password-fields";
+import { assignRepeaterRowIds } from "./repeater-row-ids";
+import { sameApartFromIds } from "./same-apart-from-ids";
 
 /** A field as the walk reads it: the validation pass's own shape. */
-interface ContainedField {
+export interface ContainedField {
   readonly name?: string;
   readonly type: string;
   readonly fields?: readonly ContainedField[];
 }
+
+/** A component's fields by its slug, as validation resolves them. */
+export type ComponentFieldsOf = (
+  slug: string
+) => readonly ContainedField[] | undefined;
 
 /** A field a write drops, where it was, and what it held. */
 export interface DroppedField<F extends ContainedField = ContainedField> {
@@ -50,6 +65,20 @@ type Values = Record<string, unknown>;
 
 const UNREADABLE: PluginDroppedValue = { readable: false };
 
+/** What the walk resolves components with, and the slugs it is inside. */
+interface Walk {
+  readonly components: ComponentFieldsOf | undefined;
+  readonly out: DroppedField[];
+}
+
+/** The component fields a row-id or row-equality walk follows. */
+function reachOf(components: ComponentFieldsOf | undefined) {
+  return {
+    fieldsOf: (slug: string) =>
+      components?.(slug) as readonly NamedField[] | undefined,
+  };
+}
+
 /** Whether the field's type asked to judge its value being emptied. */
 function judgesEmptying(field: ContainedField): boolean {
   const type = getFieldType(field.type);
@@ -58,22 +87,61 @@ function judgesEmptying(field: ContainedField): boolean {
 
 /** The fields at a level, through unnamed groups that store theirs there. */
 function atLevel(fields: readonly ContainedField[]): ContainedField[] {
-  const found: ContainedField[] = [];
-  for (const field of fields) {
-    if (field.name) found.push(field);
-    else if (field.fields && storedAtThisLevel(field)) {
-      found.push(...atLevel(field.fields));
-    }
-  }
-  return found;
+  return addressableFields(fields, {
+    descendInto: storedAtThisLevel,
+  }) as unknown as ContainedField[];
 }
 
-/** Whether `field` is a repeater or group holding, at any depth, a field judging its emptying. */
-function holdsJudged(field: ContainedField): boolean {
-  if (field.type !== "repeater" && field.type !== "group") return false;
-  return atLevel(field.fields ?? []).some(
-    inner => judgesEmptying(inner) || holdsJudged(inner)
-  );
+function isContainer(field: ContainedField): boolean {
+  return field.type === "repeater" || field.type === "group";
+}
+
+/** The slugs a component field may hold an instance of. */
+function slugsOf(field: ContainedField): string[] {
+  const { single, many } = extractFieldGroupReferences(field);
+  return [...(single === undefined ? [] : [single]), ...(many ?? [])];
+}
+
+/** The fields of the component a stored or written instance is. */
+function instanceFields(
+  field: ContainedField,
+  instance: Values,
+  components: ComponentFieldsOf | undefined
+): readonly ContainedField[] | undefined {
+  if (components === undefined) return undefined;
+  const { single, many } = extractFieldGroupReferences(field);
+  const typed = readFieldGroupType(instance);
+  const slug =
+    single ??
+    (typed !== undefined && many?.includes(typed) ? typed : undefined);
+  return slug === undefined ? undefined : components(slug);
+}
+
+/**
+ * Whether `field` holds, at any depth through repeaters, groups and
+ * components, a field judging its emptying. A component reached again inside
+ * itself is not walked twice.
+ */
+function holdsJudged(
+  field: ContainedField,
+  components: ComponentFieldsOf | undefined,
+  seen: ReadonlySet<string> = new Set()
+): boolean {
+  if (isContainer(field)) {
+    return atLevel(field.fields ?? []).some(
+      inner => judgesEmptying(inner) || holdsJudged(inner, components, seen)
+    );
+  }
+  if (!isFieldGroupFieldType(field.type) || components === undefined) {
+    return false;
+  }
+  return slugsOf(field).some(slug => {
+    if (seen.has(slug)) return false;
+    const inside = new Set([...seen, slug]);
+    return atLevel(components(slug) ?? []).some(
+      inner => judgesEmptying(inner) || holdsJudged(inner, components, inside)
+    );
+  });
 }
 
 function isValues(value: unknown): value is Values {
@@ -95,15 +163,22 @@ function isEmpty(value: unknown): boolean {
 }
 
 /**
- * The top-level containers a write sends that hold a field judging its
- * emptying: the names one stored read is asked for. None, and nothing is read.
+ * The top-level repeaters and groups a write sends that hold a field judging
+ * its emptying: the names one stored read is asked for. None, and nothing is
+ * read.
  */
 export function watchedContainers(
   data: Values,
-  fields: readonly ContainedField[]
+  fields: readonly ContainedField[],
+  components?: ComponentFieldsOf
 ): string[] {
   return atLevel(fields)
-    .filter(field => holdsJudged(field) && Object.hasOwn(data, field.name!))
+    .filter(
+      field =>
+        isContainer(field) &&
+        holdsJudged(field, components) &&
+        Object.hasOwn(data, field.name!)
+    )
     .map(field => field.name!);
 }
 
@@ -114,94 +189,209 @@ export function watchedContainers(
 export function droppedFields<F extends ContainedField>(
   data: Values,
   fields: readonly F[],
-  stored: StoredContainers
+  stored: StoredContainers,
+  components?: ComponentFieldsOf
 ): DroppedField<F>[] {
-  const out: DroppedField[] = [];
-  for (const field of atLevel(fields)) {
-    const name = field.name!;
-    if (!holdsJudged(field) || !Object.hasOwn(data, name)) continue;
-    if (stored === "unreadable") {
-      unreadableIn(field, name, out);
-      continue;
-    }
-    const held = stored.get(name);
-    if (held?.kind !== "value") continue;
-    containerDrops(field, data[name], parsed(held.value), name, out);
+  const walk: Walk = { components, out: [] };
+  const names = watchedContainers(data, fields, components);
+  const watched = atLevel(fields).filter(field => names.includes(field.name!));
+  if (stored === "unreadable") {
+    for (const field of watched) unreadableIn(field, field.name!, walk);
+    return walk.out as DroppedField<F>[];
   }
-  return out as DroppedField<F>[];
+  const before: Values = {};
+  for (const name of names) {
+    const held = stored.get(name);
+    if (held?.kind === "value") before[name] = parsed(held.value);
+  }
+  const sent = withStoredIdentity(data, before, watched, components);
+  for (const field of watched) {
+    const name = field.name!;
+    if (!Object.hasOwn(before, name)) continue;
+    containerDrops(field, sent[name], before[name], name, walk);
+  }
+  return walk.out as DroppedField<F>[];
 }
 
-/** What a written container drops of the stored one at `path`. */
+/**
+ * A copy of the containers the write sends, each row and instance given the
+ * id its write will store it under (`assignRepeaterRowIds`), so a row is
+ * paired with the stored one exactly as the write pairs it: an unchanged row
+ * sent without its id keeps the stored row's identity, and is kept here too.
+ */
+function withStoredIdentity(
+  data: Values,
+  before: Values,
+  watched: readonly ContainedField[],
+  components: ComponentFieldsOf | undefined
+): Values {
+  const sent: Values = {};
+  for (const field of watched) {
+    sent[field.name!] = structuredClone(parsed(data[field.name!]));
+  }
+  assignRepeaterRowIds(
+    sent,
+    before,
+    watched as readonly NamedField[],
+    reachOf(components)
+  );
+  return sent;
+}
+
+/** What a written repeater, group or component drops of the stored one at `path`. */
 function containerDrops(
-  container: ContainedField,
+  field: ContainedField,
+  sentValue: unknown,
+  storedValue: unknown,
+  path: string,
+  walk: Walk
+): void {
+  // A container held as JSON text is read as the value it holds; a leaf
+  // never reaches here, so its text stays as it is.
+  const written = parsed(sentValue);
+  const stored = parsed(storedValue);
+  if (field.type === "group") {
+    if (!isValues(stored)) return;
+    if (isValues(written)) {
+      levelDrops(field.fields ?? [], written, stored, path, walk);
+    } else everythingIn(field.fields ?? [], stored, path, walk);
+    return;
+  }
+  if (field.type === "repeater") {
+    rowDrops(written, stored, path, walk, () => field.fields ?? []);
+    return;
+  }
+  // A component: one instance, or a list of them, each judged by its own
+  // component's fields.
+  const fieldsOf = (instance: Values) =>
+    instanceFields(field, instance, walk.components) ?? [];
+  if (Array.isArray(stored)) {
+    rowDrops(written, stored, path, walk, fieldsOf);
+    return;
+  }
+  if (!isValues(stored)) return;
+  const sameKind =
+    isValues(written) &&
+    readFieldGroupType(written) === readFieldGroupType(stored);
+  if (sameKind) levelDrops(fieldsOf(stored), written, stored, path, walk);
+  else everythingIn(fieldsOf(stored), stored, path, walk);
+}
+
+/** Each stored row or instance the written list drops, or keeps with less. */
+function rowDrops(
   written: unknown,
   stored: unknown,
   path: string,
-  out: DroppedField[]
+  walk: Walk,
+  fieldsOf: (row: Values) => readonly ContainedField[]
 ): void {
-  const fields = container.fields ?? [];
-  if (container.type === "group") {
-    if (!isValues(stored)) return;
-    if (isValues(written)) levelDrops(fields, written, stored, path, out);
-    else everythingIn(fields, stored, path, out);
-    return;
-  }
   if (!Array.isArray(stored)) return;
   const rows = Array.isArray(written) ? written : [];
   stored.forEach((row, index) => {
     if (!isValues(row)) return;
-    const at = rows.findIndex(kept => sameRow(kept, row));
-    if (at === -1) everythingIn(fields, row, `${path}[${index}]`, out);
-    else levelDrops(fields, rows[at] as Values, row, `${path}[${at}]`, out);
+    const at = rows.findIndex(kept =>
+      sameRow(kept, row, fieldsOf(row), walk.components)
+    );
+    if (at === -1) everythingIn(fieldsOf(row), row, `${path}[${index}]`, walk);
+    else
+      levelDrops(
+        fieldsOf(row),
+        rows[at] as Values,
+        row,
+        `${path}[${at}]`,
+        walk
+      );
   });
 }
 
 /**
- * Whether a written row is the stored one: by id where the stored row has
- * one, else only an identical row, so a row nothing can name counts as
- * dropped unless it is sent back as it was.
+ * Whether a written row is the stored one: by the id the write stores it
+ * under, and of the same component where it is an instance. A stored row with
+ * no id is kept only by a written row that holds the same apart from ids, so
+ * one nothing can name counts as dropped unless it is sent back as it was.
  */
-function sameRow(written: unknown, stored: Values): boolean {
+function sameRow(
+  written: unknown,
+  stored: Values,
+  fields: readonly ContainedField[],
+  components: ComponentFieldsOf | undefined
+): boolean {
   if (!isValues(written)) return false;
+  if (readFieldGroupType(written) !== readFieldGroupType(stored)) return false;
   const id = stored.id;
   if (typeof id === "string" || typeof id === "number") {
     return String(written.id) === String(id);
   }
-  return isDeepStrictEqual(written, stored);
+  return sameApartFromIds(
+    written,
+    stored,
+    fields,
+    instanceFieldsFor(reachOf(components))
+  );
 }
 
-/** What a written row or group drops of the stored one, field by field. */
+/** What a written row, group or instance drops of the stored one, field by field. */
 function levelDrops(
   fields: readonly ContainedField[],
   written: Values,
   stored: Values,
   path: string,
-  out: DroppedField[]
+  walk: Walk
 ): void {
   for (const field of atLevel(fields)) {
     const name = field.name!;
     const at = `${path}.${name}`;
     // Sent: a judging field is judged by its own validator as written.
     if (Object.hasOwn(written, name)) {
-      if (holdsJudged(field)) {
-        containerDrops(field, written[name], parsed(stored[name]), at, out);
+      if (holdsJudged(field, walk.components)) {
+        containerDrops(field, written[name], stored[name], at, walk);
       }
       continue;
     }
-    // Left out of a row or group written whole: dropped with what it held.
-    dropsOf(field, parsed(stored[name]), at, out);
+    // Left out of a row, group or instance written whole: dropped with what
+    // it held.
+    dropsOf(field, stored[name], at, walk);
   }
 }
 
-/** Every judging field in a dropped row or group. */
+/**
+ * Whether `fields` hold, at any depth through repeaters, groups and the
+ * components `components` resolves, a field judging its emptying: whether a
+ * removal of what holds them is worth reading.
+ */
+export function holdsJudgedField(
+  fields: readonly ContainedField[],
+  components?: ComponentFieldsOf
+): boolean {
+  return atLevel(fields).some(
+    field => judgesEmptying(field) || holdsJudged(field, components)
+  );
+}
+
+/**
+ * Every field judging its emptying that a removed instance or row held,
+ * with what it held: a component instance a write removes whole.
+ */
+export function droppedWith<F extends ContainedField>(
+  fields: readonly F[],
+  stored: Record<string, unknown>,
+  path: string,
+  components?: ComponentFieldsOf
+): DroppedField<F>[] {
+  const walk: Walk = { components, out: [] };
+  everythingIn(fields, stored, path, walk);
+  return walk.out as DroppedField<F>[];
+}
+
+/** Every judging field in a dropped row, group or instance. */
 function everythingIn(
   fields: readonly ContainedField[],
   stored: Values,
   path: string,
-  out: DroppedField[]
+  walk: Walk
 ): void {
   for (const field of atLevel(fields)) {
-    dropsOf(field, parsed(stored[field.name!]), `${path}.${field.name!}`, out);
+    dropsOf(field, stored[field.name!], `${path}.${field.name!}`, walk);
   }
 }
 
@@ -210,38 +400,47 @@ function dropsOf(
   field: ContainedField,
   stored: unknown,
   path: string,
-  out: DroppedField[]
+  walk: Walk
 ): void {
   if (judgesEmptying(field)) {
     // Nothing held, nothing dropped.
     if (!isEmpty(stored)) {
-      out.push({ field, path, dropped: { readable: true, stored } });
+      walk.out.push({ field, path, dropped: { readable: true, stored } });
     }
     return;
   }
-  if (!holdsJudged(field)) return;
-  if (field.type === "group") {
-    if (isValues(stored)) everythingIn(field.fields ?? [], stored, path, out);
-    return;
-  }
-  if (!Array.isArray(stored)) return;
-  stored.forEach((row, index) => {
-    if (isValues(row))
-      everythingIn(field.fields ?? [], row, `${path}[${index}]`, out);
-  });
+  if (!holdsJudged(field, walk.components)) return;
+  // A repeater, group or component dropped whole drops everything it held.
+  containerDrops(field, undefined, stored, path, walk);
 }
 
 /** Every judging field a container could hold, for one whose stored value can't be read. */
 function unreadableIn(
   container: ContainedField,
   path: string,
-  out: DroppedField[]
+  walk: Walk,
+  seen: ReadonlySet<string> = new Set()
 ): void {
-  const rows = container.type === "repeater" ? `${path}[]` : path;
-  for (const field of atLevel(container.fields ?? [])) {
-    const at = `${rows}.${field.name!}`;
-    if (judgesEmptying(field))
-      out.push({ field, path: at, dropped: UNREADABLE });
-    else if (holdsJudged(field)) unreadableIn(field, at, out);
+  const listed = container.type !== "group";
+  const at = (name: string) => `${listed ? `${path}[]` : path}.${name}`;
+  const levels: {
+    fields: readonly ContainedField[];
+    seen: ReadonlySet<string>;
+  }[] = isContainer(container)
+    ? [{ fields: container.fields ?? [], seen }]
+    : slugsOf(container)
+        .filter(slug => !seen.has(slug))
+        .map(slug => ({
+          fields: walk.components?.(slug) ?? [],
+          seen: new Set([...seen, slug]),
+        }));
+  for (const level of levels) {
+    for (const field of atLevel(level.fields)) {
+      if (judgesEmptying(field)) {
+        walk.out.push({ field, path: at(field.name!), dropped: UNREADABLE });
+      } else if (holdsJudged(field, walk.components, level.seen)) {
+        unreadableIn(field, at(field.name!), walk, level.seen);
+      }
+    }
   }
 }

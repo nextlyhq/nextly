@@ -139,3 +139,92 @@ describe("what a write drops", () => {
     ).toEqual(["sections[0].body"]);
   });
 });
+
+describe("what a write drops, as its write pairs rows", () => {
+  const rows = new Map([
+    [
+      "sections",
+      held([
+        { id: "r1", body: "one" },
+        { id: "r2", body: "null" },
+      ]),
+    ],
+  ]);
+
+  it("keeps an unchanged row sent back at its place without its id, as the write keeps it", () => {
+    expect(
+      droppedFields(
+        { sections: [{ body: "one" }, { id: "r2", body: "null" }] },
+        fields,
+        rows
+      )
+    ).toEqual([]);
+  });
+
+  it("hands a dropped leaf on as stored, text that reads as JSON included", () => {
+    const dropped = droppedFields(
+      { sections: [{ id: "r1", body: "one" }] },
+      fields,
+      rows
+    );
+    expect(dropped.map(d => [d.path, d.dropped])).toEqual([
+      ["sections[1].body", { readable: true, stored: "null" }],
+    ]);
+  });
+});
+
+describe("what a write drops inside a component held in a row", () => {
+  const card = [
+    { name: "body", type: "page" },
+    { name: "caption", type: "text" },
+  ];
+  const withCards = [
+    {
+      name: "sections",
+      type: "repeater",
+      fields: [{ name: "card", type: "component", component: "card" }],
+    },
+  ];
+  const components = (slug: string) => (slug === "card" ? card : undefined);
+  const stored = new Map([
+    [
+      "sections",
+      held([
+        { id: "r1", card: { body: "in a card", caption: "c" } },
+        { id: "r2", card: { body: "kept", caption: "k" } },
+      ]),
+    ],
+  ]);
+
+  it("is read only where components are resolved", () => {
+    expect(watchedContainers({ sections: [] }, withCards)).toEqual([]);
+    expect(watchedContainers({ sections: [] }, withCards, components)).toEqual([
+      "sections",
+    ]);
+  });
+
+  it("reports the field of a component in a dropped row", () => {
+    const dropped = droppedFields(
+      { sections: [{ id: "r2", card: { body: "kept", caption: "k" } }] },
+      withCards,
+      stored,
+      components
+    );
+    expect(dropped.map(d => d.path)).toEqual(["sections[0].card.body"]);
+  });
+
+  it("reports a component in a kept row written without the field", () => {
+    const dropped = droppedFields(
+      {
+        sections: [
+          { id: "r1", card: { caption: "c" } },
+          { id: "r2", card: { body: "kept", caption: "k" } },
+        ],
+      },
+      withCards,
+      stored,
+      components
+    );
+    expect(dropped.map(d => d.path)).toEqual(["sections[0].card.body"]);
+  });
+});

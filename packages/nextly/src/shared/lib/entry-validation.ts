@@ -55,6 +55,7 @@ import { addressableFields } from "../addressable-fields";
 
 import { detachedField } from "./detached-field";
 import {
+  type DroppedField,
   droppedFields,
   type StoredContainers,
   watchedContainers,
@@ -1689,14 +1690,36 @@ async function droppedFieldIssues(
   const entry = entryWriteOf(options);
   if (options.mode !== "update" || entry === undefined) return;
   if (entry.inFieldGroup === true) return;
-  const names = watchedContainers(data, fields);
+  const components = options.componentFields;
+  const names = watchedContainers(data, fields, components);
   if (names.length === 0) return;
   const stored =
     entry.readStoredContainers === undefined
       ? "unreadable"
       : await entry.readStoredContainers(names, writtenLanguage(entry));
-  const write = { data: entry.payload ?? data, mode: options.mode };
-  for (const { field, path, dropped } of droppedFields(data, fields, stored)) {
+  issues.push(
+    ...(await validateDroppedFields(
+      droppedFields(data, fields, stored, components),
+      options,
+      entry.payload ?? data
+    ))
+  );
+}
+
+/**
+ * The issues each dropped field's type raises of its drop: handed the empty
+ * value, with what it held (`PluginFieldValidateArgs.dropped`). For a write
+ * dropping fields with their containers here, and for a component instance
+ * the field-group write removes whole.
+ */
+export async function validateDroppedFields(
+  dropped: readonly DroppedField<ValidatableField>[],
+  options: ValidateEntryOptions,
+  data: Record<string, unknown> = {}
+): Promise<ValidationIssue[]> {
+  const issues: ValidationIssue[] = [];
+  const write = { data, mode: options.mode };
+  for (const { field, path, dropped: held } of dropped) {
     const validate = getFieldType(field.type)?.validate;
     if (validate === undefined) continue;
     const label = typeof field.label === "string" ? field.label : field.name;
@@ -1709,9 +1732,10 @@ async function droppedFieldIssues(
       write,
       options,
       issues,
-      dropped
+      held
     );
   }
+  return issues;
 }
 
 /**

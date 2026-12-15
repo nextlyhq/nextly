@@ -30,8 +30,13 @@ import {
   type UnreadValues,
 } from "../../../shared/lib/denied-change";
 import {
+  droppedWith,
+  holdsJudgedField,
+} from "../../../shared/lib/dropped-container-fields";
+import {
   isNotAnEntryWrite,
   NOT_AN_ENTRY_WRITE,
+  validateDroppedFields,
   validateEntryData,
   type EntryWriteContext,
   type JudgedEntryWrite,
@@ -367,6 +372,79 @@ interface WriteScope {
 }
 
 const writeScope = new AsyncLocalStorage<WriteScope>();
+
+/** One stored instance a host write removes, and where its field sits. */
+interface RemovedInstance {
+  readonly slug: string;
+  readonly fields: FieldConfig[];
+  readonly row: ComponentRow;
+  readonly path: string;
+}
+
+/** Where an instance of a field-group field sits: by place in a list. */
+function listedPath(field: FieldGroupFieldConfig, index: number): string {
+  const listed =
+    field.repeatable === true || (field.components?.length ?? 0) > 0;
+  return listed ? `${field.name}[${index}]` : field.name;
+}
+
+/** The stored rows of `existing` that the instances a write sends leave out. */
+function rowsLeftOut(
+  existing: readonly ComponentRow[],
+  instances: readonly unknown[]
+): ComponentRow[] {
+  const sent = new Set(
+    instances.flatMap(instance =>
+      typeof instance === "object" &&
+      instance !== null &&
+      typeof (instance as { id?: unknown }).id === "string"
+        ? [(instance as { id: string }).id]
+        : []
+    )
+  );
+  return existing.filter(row => !sent.has(String(row.id)));
+}
+
+/** The instances of one field group's list that a write leaves out. */
+function listLeftOut(
+  existing: readonly ComponentRow[],
+  instances: readonly unknown[],
+  list: { slug: string; fields: FieldConfig[]; fieldName: string }
+): RemovedInstance[] {
+  return rowsLeftOut(existing, instances).map(row => ({
+    slug: list.slug,
+    fields: list.fields,
+    row,
+    path: `${list.fieldName}[${existing.indexOf(row)}]`,
+  }));
+}
+
+/** The instances of a dynamic zone, across its field groups' tables, that a write leaves out. */
+function zoneLeftOut(
+  existing: ReadonlyMap<string, { row: ComponentRow; tableName: string }>,
+  metas: ReadonlyMap<string, DynamicFieldGroupRecord>,
+  instances: readonly unknown[],
+  fieldName: string
+): RemovedInstance[] {
+  const stored = [...existing.values()];
+  return rowsLeftOut(
+    stored.map(entry => entry.row),
+    instances
+  ).flatMap(row => {
+    const tableName = existing.get(row.id)?.tableName;
+    const found = [...metas].find(([, meta]) => meta.tableName === tableName);
+    return found === undefined
+      ? []
+      : [
+          {
+            slug: found[0],
+            fields: found[1].fields,
+            row,
+            path: `${fieldName}[${stored.findIndex(each => each.row === row)}]`,
+          },
+        ];
+  });
+}
 
 /**
  * How one instance is judged: as the save path asks, or, in a restore's write
@@ -1106,6 +1184,7 @@ export class FieldGroupMutationService extends BaseService {
     const { assembledFromStorage } = params;
     await this.eachFieldGroupWrite(fields, data, {
       clear: async f => {
+        await this.refuseClearing(write, f, { parentId, parentTable }, req);
         await this.deleteFieldComponentData(parentId, parentTable, f.name, f);
       },
       save: async (f, fieldData) => {
@@ -1330,7 +1409,9 @@ export class FieldGroupMutationService extends BaseService {
     const { assembledFromStorage } = params;
     await this.eachFieldGroupWrite(fields, data, {
       clear: async f => {
-        // Clearing a field holds nothing to validate.
+        // What the cleared instances held is judged as dropped; nothing else
+        // of a clear is validated.
+        await this.refuseClearing(write, f, { parentId, parentTable }, req, tx);
         if (validateOnly) return;
         await this.deleteFieldComponentDataInTx(
           tx,
@@ -2048,6 +2129,17 @@ export class FieldGroupMutationService extends BaseService {
       const incomingIds = new Set<string>();
 
       const instances = data as ComponentInstanceData[];
+      // The instances the write leaves out, judged before anything is
+      // written, so a refused removal stores nothing.
+      await this.refuseRemovedInstances(
+        params.write,
+        listLeftOut(existing, instances, {
+          slug: componentSlug,
+          fields: componentFields,
+          fieldName,
+        }),
+        req
+      );
       for (let i = 0; i < instances.length; i++) {
         const instance = instances[i];
         const instanceId = instance.id;
@@ -2170,6 +2262,17 @@ export class FieldGroupMutationService extends BaseService {
       const incomingIds = new Set<string>();
 
       const instances = data as ComponentInstanceData[];
+      // The instances the write leaves out, judged before anything is
+      // written, so a refused removal stores nothing.
+      await this.refuseRemovedInstances(
+        params.write,
+        listLeftOut(existing, instances, {
+          slug: componentSlug,
+          fields: componentFields,
+          fieldName,
+        }),
+        req
+      );
       for (let i = 0; i < instances.length; i++) {
         const instance = instances[i];
         const instanceId = instance.id;
@@ -2352,6 +2455,13 @@ export class FieldGroupMutationService extends BaseService {
           globalExistingMap.set(row.id, { row, tableName: tbl });
         }
       }
+      // The instances the write leaves out, judged before anything is
+      // written, so a refused removal stores nothing.
+      await this.refuseRemovedInstances(
+        params.write,
+        zoneLeftOut(globalExistingMap, metaCache, instances, fieldName),
+        req
+      );
 
       const incomingIds = new Set<string>();
 
@@ -2532,6 +2642,13 @@ export class FieldGroupMutationService extends BaseService {
           globalExistingMap.set(row.id, { row, tableName: tbl });
         }
       }
+      // The instances the write leaves out, judged before anything is
+      // written, so a refused removal stores nothing.
+      await this.refuseRemovedInstances(
+        params.write,
+        zoneLeftOut(globalExistingMap, metaCache, instances, fieldName),
+        req
+      );
 
       const incomingIds = new Set<string>();
 
@@ -3509,6 +3626,100 @@ export class FieldGroupMutationService extends BaseService {
     );
     scope?.nested.set(componentFields, resolving);
     return resolving;
+  }
+
+  /**
+   * Refuse a host write's removal of instances where a field one held asks to
+   * judge its emptying and refuses the drop: a component field set to null,
+   * or an instance a list leaves out, takes its fields' values away as a
+   * cleared group does (`dropped-container-fields`). Each instance is read as
+   * the write's language serves it, from the rows this write already read,
+   * and judged by the host write's caller. A save no entry write is behind
+   * removes without asking.
+   */
+  private async refuseRemovedInstances(
+    write: EntryWriteContext | NotAnEntryWrite,
+    removed: readonly RemovedInstance[],
+    req: Record<string, unknown> | undefined
+  ): Promise<void> {
+    const host = write as typeof write | undefined;
+    if (removed.length === 0 || host === undefined || isNotAnEntryWrite(host)) {
+      return;
+    }
+    const issues: ValidationIssue[] = [];
+    for (const { slug, fields, row, path } of removed) {
+      const nested = await this.nestedComponentsOf(fields);
+      if (!holdsJudgedField(fields, nested)) continue;
+      const stored = await this.storedInstance(slug, String(row.id), fields);
+      const dropped = droppedWith(fields, stored, path, nested);
+      if (dropped.length === 0) continue;
+      issues.push(
+        ...(await validateDroppedFields(dropped, {
+          mode: "update",
+          req: req ?? {},
+          ...(nested === undefined ? {} : { componentFields: nested }),
+          ...instanceValidationWrite(host, fields),
+        }))
+      );
+    }
+    if (issues.length > 0) throw NextlyError.validation({ errors: issues });
+  }
+
+  /** A write clearing a field-group field, judged as removing what it held. */
+  private async refuseClearing(
+    write: EntryWriteContext | NotAnEntryWrite,
+    field: FieldGroupFieldConfig,
+    parent: { parentId: string; parentTable: string },
+    req: Record<string, unknown> | undefined,
+    tx?: TransactionContext
+  ): Promise<void> {
+    await this.refuseRemovedInstances(
+      write,
+      await this.instancesHeldBy(field, parent, tx),
+      req
+    );
+  }
+
+  /**
+   * The instances a field-group field holds, each of a field group whose
+   * fields hold one judging its emptying, for a write clearing the field: read
+   * on the write's connection, and only for such field groups.
+   */
+  private async instancesHeldBy(
+    field: FieldGroupFieldConfig,
+    parent: { parentId: string; parentTable: string },
+    tx: TransactionContext | undefined
+  ): Promise<RemovedInstance[]> {
+    const held: RemovedInstance[] = [];
+    for (const slug of this.getComponentSlugs(field)) {
+      const meta = await this.registryService.getComponent(
+        slug,
+        tx?.getDrizzle()
+      );
+      const fields = meta.fields;
+      if (!holdsJudgedField(fields, await this.nestedComponentsOf(fields))) {
+        continue;
+      }
+      const rows =
+        tx === undefined
+          ? await this.getExistingInstances(
+              meta.tableName,
+              parent.parentId,
+              parent.parentTable,
+              field.name
+            )
+          : await this.getExistingInstancesInTx(
+              tx,
+              meta.tableName,
+              parent.parentId,
+              parent.parentTable,
+              field.name
+            );
+      rows.forEach((row, index) =>
+        held.push({ slug, fields, row, path: listedPath(field, index) })
+      );
+    }
+    return held;
   }
 
   /**
