@@ -91,6 +91,10 @@ import type { PageBuilderOverview as PageBuilderOverviewPart } from "./overview/
 import { PublishOfferCompanion } from "./publish-offer-companion";
 import { PUBLISHING_ACTIONS } from "./publishing-actions";
 import type { RemoveLayoutToolbarSlot as RemoveLayoutToolbarSlotPart } from "./RemoveLayoutAction";
+import type {
+  CopyMarkCell as CopyMarkCellPart,
+  LinkedMarkCell as LinkedMarkCellPart,
+} from "./reuse-mark-cell";
 import type { SavedSectionSizeField as SavedSectionSizeFieldPart } from "./saved-section-size-field";
 import type { PageBuilderSettingsPage as PageBuilderSettingsPagePart } from "./settings/SettingsPage";
 import type { ShownOnSection as ShownOnSectionPart } from "./shown-on/ShownOnSection";
@@ -208,6 +212,19 @@ const TemplateOwnDesigns: typeof TemplateOwnDesignsPart = lazyPart(() =>
 );
 const TransferImport: typeof TransferImportPart = lazyPart(() =>
   withEditorStylesheet(import("./transfer-import")).then(m => m.TransferImport)
+);
+/**
+ * The old "Reuse" column's marks, which no list draws any longer.
+ *
+ * @deprecated Kept so an app's component map generated before still builds;
+ * regenerate it with `nextly generate:types`.
+ */
+const LinkedMarkCell: typeof LinkedMarkCellPart = lazyPart(() =>
+  withEditorStylesheet(import("./reuse-mark-cell")).then(m => m.LinkedMarkCell)
+);
+/** @deprecated See {@link LinkedMarkCell}. */
+const CopyMarkCell: typeof CopyMarkCellPart = lazyPart(() =>
+  withEditorStylesheet(import("./reuse-mark-cell")).then(m => m.CopyMarkCell)
 );
 // The libraries' "Used on" column: the pages using a component, the entries
 // a template draws.
@@ -388,12 +405,14 @@ export {
   ComponentStoreDeleteHost,
   ComponentUsedOnCell,
   ComponentUseAsTabs,
+  CopyMarkCell,
   DeleteComponentReplacement,
   EntryDesignSection,
   FontsPage,
   HomepageBadgeCell,
   LayoutAreasField,
   LayoutListTools,
+  LinkedMarkCell,
   NewComponentMenu,
   NewPageCreateDialog,
   PageBuilderOverview,

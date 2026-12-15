@@ -37,7 +37,9 @@ import { componentFromSelectionRoute } from "../component-from-selection-route";
 import { indexHostFinder } from "../component-hosts";
 import {
   componentPageReach,
+  readOnceEach,
   sitePageReachSources,
+  type PageReachSources,
 } from "../component-page-reach";
 import { registerComponentReadinessNotice } from "../component-readiness-hook";
 import { componentUsageIndex } from "../component-usage";
@@ -567,44 +569,50 @@ function pageReachOf(
   def: Definition
 ): (ctx: PluginRouteContext) => (id: string) => Promise<UsageCount> {
   const { opts, requireInstalled } = def;
-  return ctx => async id => {
-    const rows = usageTableRows(
-      requireInstalled().db,
-      usageTableOf(componentUsageIndex)
-    );
-    const health =
-      await usageHealthService(requireInstalled).read(componentUsageIndex);
-    // Imported at call time, as the Layout choices route does, so the
-    // entry stays free of the runtime graph.
-    const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
-    return componentPageReach(
-      id,
-      sitePageReachSources({
-        nextly: await getCachedNextly(),
-        slugs: {
-          layouts: ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG,
-          settings:
-            ctx.self.singles[PAGE_BUILDER_SETTINGS_SLUG] ??
-            PAGE_BUILDER_SETTINGS_SLUG,
-        },
-        pagesCollection: ctx.self.collections[PAGES_SLUG] ?? PAGES_SLUG,
-        componentsCollection:
-          componentStoreOf(opts).collection ??
-          ctx.self.collections[COMPONENTS_SLUG] ??
-          COMPONENTS_SLUG,
-        notPages: new Set([
-          ctx.self.collections[PATTERNS_SLUG] ?? PATTERNS_SLUG,
-          ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG,
-        ]),
-        documentsUsingEach: componentIds =>
-          listDocumentsUsingEach({
-            index: componentUsageIndex,
-            rows,
-            referenceIds: componentIds,
-            health,
-          }),
-      })
-    );
+  return ctx => {
+    // Built once for the request, whatever number of components it counts:
+    // the index's health, its rows and the site's Layouts and settings do
+    // not depend on the component asked about (`readOnceEach`).
+    let shared: Promise<PageReachSources> | undefined;
+    const sources = async (): Promise<PageReachSources> => {
+      const rows = usageTableRows(
+        requireInstalled().db,
+        usageTableOf(componentUsageIndex)
+      );
+      const health =
+        await usageHealthService(requireInstalled).read(componentUsageIndex);
+      // Imported at call time, as the Layout choices route does, so the
+      // entry stays free of the runtime graph.
+      const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
+      return readOnceEach(
+        sitePageReachSources({
+          nextly: await getCachedNextly(),
+          slugs: {
+            layouts: ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG,
+            settings:
+              ctx.self.singles[PAGE_BUILDER_SETTINGS_SLUG] ??
+              PAGE_BUILDER_SETTINGS_SLUG,
+          },
+          pagesCollection: ctx.self.collections[PAGES_SLUG] ?? PAGES_SLUG,
+          componentsCollection:
+            componentStoreOf(opts).collection ??
+            ctx.self.collections[COMPONENTS_SLUG] ??
+            COMPONENTS_SLUG,
+          notPages: new Set([
+            ctx.self.collections[PATTERNS_SLUG] ?? PATTERNS_SLUG,
+            ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG,
+          ]),
+          documentsUsingEach: componentIds =>
+            listDocumentsUsingEach({
+              index: componentUsageIndex,
+              rows,
+              referenceIds: componentIds,
+              health,
+            }),
+        })
+      );
+    };
+    return async id => componentPageReach(id, await (shared ??= sources()));
   };
 }
 

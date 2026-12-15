@@ -21,6 +21,25 @@ import {
 // The plugins the admin lists, set per case.
 const branding = vi.hoisted(() => ({ plugins: [] as unknown[] }));
 
+// The collections the sidebar lists, as its read answers them.
+vi.mock("@admin/hooks/queries/useCollections", async importOriginal => ({
+  ...(await importOriginal<
+    typeof import("@admin/hooks/queries/useCollections")
+  >()),
+  useCollections: () => ({
+    data: {
+      items: [
+        { name: "forms", label: "Forms", admin: { isPlugin: true } },
+        {
+          name: "form-submissions",
+          label: "Submissions",
+          admin: { isPlugin: true },
+        },
+      ],
+    },
+  }),
+}));
+
 vi.mock("@admin/context/providers/BrandingProvider", () => ({
   useBranding: () => ({ plugins: branding.plugins }),
   useBrandingStatus: () => ({
@@ -180,13 +199,22 @@ describe("the top bar's trail", () => {
     }
   });
 
-  it("links the plugin's step to the first of its collections the reader may read, where it names no landing", () => {
+  it("links the plugin's step where its rail item opens, the first collection its panel lists, where it names no landing", () => {
     branding.plugins = [
       {
         name: "@acme/forms",
         placement: "standalone",
         collections: ["forms", "form-submissions"],
         appearance: { label: "Forms" },
+        // A menu link of its own, which its rail item opens only after its
+        // collections.
+        menu: [
+          {
+            id: "words",
+            label: "Visitor words",
+            to: "/admin/plugins/acme-forms/words",
+          },
+        ],
       },
     ];
     try {

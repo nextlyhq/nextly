@@ -77,6 +77,16 @@ describe("the admin entry's component registration", () => {
   const IMPORT_GRAPH_BUDGET_MS = 30_000;
 
   it(
+    "still exports the old Reuse marks, which no list draws, so a component map generated before builds",
+    async () => {
+      const entry = await import("./index");
+      expect(entry.LinkedMarkCell).toBeTypeOf("function");
+      expect(entry.CopyMarkCell).toBeTypeOf("function");
+    },
+    IMPORT_GRAPH_BUDGET_MS
+  );
+
+  it(
     "draws the publish question's companion for every document with a blocks field",
     async () => {
       await import("./index");
