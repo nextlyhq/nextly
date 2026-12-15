@@ -117,6 +117,7 @@ import { beginStaffUserDeletion } from "../../audit/erase-principal";
 import {
   buildAcceptInviteLink,
   generateInviteTokenValue,
+  INVITE_ADDRESS_MISSING_NOTICE,
   inviteLinkOrigin,
 } from "../../auth/lib/invite-token";
 import {
@@ -391,6 +392,12 @@ export interface InviteArtifact {
   link: string;
   /** When the link stops working. */
   expiresAt: Date;
+  /**
+   * Present only when the site has no address to put in the link: `link` is
+   * then a path alone (`/admin/accept-invite?token=...`), to open on the
+   * address the site is served on, and this says so and names the setting.
+   */
+  notice?: string;
 }
 
 /**
@@ -1607,12 +1614,12 @@ export class UserMutationService extends BaseService {
       // hash, atomically with the user, guarantees the two never diverge:
       // either the user and their live link both exist, or neither does.
       const inviteValue = isInvite ? generateInviteTokenValue() : null;
-      // The address the link will name, settled before the account is
-      // written: a refusal found after the insert would leave an account
-      // behind with no link to reach it. Setup's administrator with no
-      // password is reached by its own one-time link, which the command
-      // prints, not by an invite, so it needs no invite address: an install
-      // that has none yet still gets its first administrator.
+      // The address the link will name, read while the request that asked
+      // for the invite is in scope. With none known the invite is still
+      // made, and its link is the path alone: the admin completes it with
+      // the address it is open on, so a forged `Host` never shapes it.
+      // Setup's administrator with no password is reached by its own
+      // one-time link, which the command prints, not by an invite.
       const invitesBack = isInvite && caller !== "setup";
       const inviteOrigin = invitesBack ? inviteLinkOrigin() : null;
 
@@ -1965,12 +1972,16 @@ export class UserMutationService extends BaseService {
       // the account, so the raw value generated up front is guaranteed to
       // match a live row — building the link here is pure string work that
       // cannot fail. Delivery (email, chat, read it aloud) is the admin's
-      // choice; the artifact is the link itself.
-      const invite =
-        inviteValue && inviteOrigin !== null
+      // choice; the artifact is the link itself. With no address for it, the
+      // link is the path alone and a notice says so: nothing is emailed.
+      const invite: InviteArtifact | undefined =
+        inviteValue && invitesBack
           ? {
               link: buildAcceptInviteLink(inviteValue.token, inviteOrigin),
               expiresAt: inviteValue.expiresAt,
+              ...(inviteOrigin === null
+                ? { notice: INVITE_ADDRESS_MISSING_NOTICE }
+                : {}),
             }
           : undefined;
 

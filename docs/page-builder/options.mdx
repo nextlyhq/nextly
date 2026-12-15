@@ -255,8 +255,9 @@ The remote hosts pages may load images, video and embeds from, in the same shape
 `images.remotePatterns` in `next.config`: `protocol`, `hostname`, and optionally `port`,
 `pathname` and `search`. The editor's canvas and your page routes both enforce it, and the
 routes read it from the page builder. An empty list `[]` allows no remote host at all,
-which is different from leaving the option out. Object patterns only. Author-written custom
-CSS never loads from a remote host, whatever this says.
+which is different from leaving the option out. Each entry is an object: a `URL` entry,
+which `next.config` also accepts, is not. Author-written custom CSS never loads from a
+remote host, whatever this says.
 
 ### `siteStyle`
 
@@ -297,7 +298,7 @@ language goes if your pages sit under their language.
 Who draws the site's header and footer. `"page-builder"`: the header and footer people
 build in the page builder, drawn around each page by a page route given
 `layouts: pageBuilderLayouts()`. `"code"`: your own layout draws them, and the admin doesn't
-offer its header and footer pickers. See [Layouts](/docs/page-builder/layouts).
+offer its header and footer pickers. See [Header & footer](/docs/page-builder/layouts).
 
 ### `siteHomePage`
 
