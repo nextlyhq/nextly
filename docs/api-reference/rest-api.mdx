@@ -54,6 +54,10 @@ API keys are managed via `POST /admin/api/api-keys` (admin UI). There is **no** 
 
 ## Response envelopes
 
+Text fields come back exactly as they were typed, angle brackets and all: render them as
+text (React does by default), never with `innerHTML`, so a title such as `Why <h1>
+matters` shows as written and runs nothing.
+
 All responses follow the canonical Phase 4 shapes documented in [`packages/nextly/src/api/response-shapes.ts`](https://github.com/nextlyhq/nextly/blob/main/packages/nextly/src/api/response-shapes.ts). Content-Type is always `application/json` for success responses and `application/problem+json` for errors. Every response carries an `X-Request-Id` header you can quote when filing bugs.
 
 ### List

@@ -260,8 +260,10 @@ export interface CanvasFrameProps {
   lang?: string | undefined;
   /**
    * The direction the page's content is written in, as `dir` on the frame's
-   * root element, for the same reason as `lang`. Left out, the editor
-   * document's own direction, where it states one.
+   * root element, for the same reason as `lang`. Left out, the page's own,
+   * where the site's page states one; else the content takes the direction
+   * of its own words (`dir="auto"` on the element it is drawn into). Never
+   * the editor document's: the admin's language says nothing of the page's.
    */
   dir?: "ltr" | "rtl" | undefined;
   /** The editor's chrome, drawn over the frame in the editor's document. */
@@ -1032,8 +1034,14 @@ function useFrameViewport(
  *   editor's document. Empty containers always show, so nothing else about
  *   them is stated.
  * - The admin's tokens the page's own chrome reads (see `usePageTokens`).
- * - The page's language and direction: those named, else the page's own, else
- *   the editor document's, so a site page keeps the language it states.
+ * - The page's language: the one named, else the page's own, else the editor
+ *   document's, so a site page keeps the language it states.
+ * - The page's direction: the one named, else the page's own; with neither,
+ *   the element the content is drawn into reads it from the content's own
+ *   words (`dir="auto"`, the first letter that has a direction), so an Urdu
+ *   page reads right to left in an English admin, and an English page left
+ *   to right in an Urdu one. Only the content: a site's header and the
+ *   page's title are not its words.
  */
 function usePageMarkers(
   frame: HTMLIFrameElement | null,
@@ -1052,8 +1060,15 @@ function usePageMarkers(
     // which on a page the site serves is the site's own, live mode.
     stateMarker(root, DARK_MODE_ATTRIBUTE, theme);
     stateMarker(root, "lang", lang, editorRoot?.lang);
-    stateMarker(root, "dir", dir, editorRoot?.dir);
-  }, [frame, page, theme, lang, dir]);
+    stateMarker(root, "dir", dir);
+    if (mountPoint !== null && mountPoint !== root) {
+      // A direction named, or stated by the site's page on any element
+      // around the content (its root, its body, a wrapper), is kept.
+      const stated =
+        mountPoint.parentElement?.closest("[dir]:not([dir=''])") != null;
+      stateMarker(mountPoint, "dir", undefined, stated ? undefined : "auto");
+    }
+  }, [frame, page, mountPoint, theme, lang, dir]);
 }
 
 /**
