@@ -95,10 +95,16 @@ test("lists a removed field's blocks, opens the picker for one and disconnects a
 
     // The panel's item, with how many are missing, opens the page.
     await gotoAdmin(page, `${PLUGIN}/overview`);
-    await page
+    const item = page
       .getByTestId("sub-sidebar")
-      .getByRole("link", { name: /^Missing fields: [1-9]\d*/ })
-      .click();
+      .getByRole("link", { name: /^Missing fields\b/ });
+    // How many it says are missing: this page's two, and any another test left.
+    await expect(item).toHaveAccessibleName(/^Missing fields: [1-9]\d*/);
+    const counted = Number(
+      /\d+/.exec((await item.getAttribute("aria-label")) ?? "")?.[0]
+    );
+    expect(counted).toBeGreaterThanOrEqual(2);
+    await item.click();
     await expect(
       page.getByRole("heading", { level: 1, name: "Missing fields" })
     ).toBeVisible();
@@ -124,6 +130,12 @@ test("lists a removed field's blocks, opens the picker for one and disconnects a
         name: `Open Heading · Text on ${title} in the editor`,
       })
     ).toBeFocused();
+    // The panel's number follows once the page is judged again, with nothing
+    // else pressed or focused.
+    await expect(item).toHaveAccessibleName(
+      new RegExp(`^Missing fields: ${String(counted - 1)}\\b`),
+      { timeout: 60_000 }
+    );
     // Stored: what visitors saw in the one's place, the other untouched.
     const [one, other] = (await storedPageNodes(
       api,
@@ -154,6 +166,21 @@ test("lists a removed field's blocks, opens the picker for one and disconnects a
     await expect(
       page.getByRole("combobox", { name: "Find a field" })
     ).toBeFocused();
+
+    // Disconnecting the last one takes the item out of the panel.
+    await gotoAdmin(page, `${PLUGIN}/bindings-to-fix`);
+    await second
+      .getByRole("button", { name: `Disconnect Heading · Text on ${title}` })
+      .click();
+    await expect(rows).toHaveCount(0);
+    if (counted === 2) {
+      await expect(item).toHaveCount(0, { timeout: 60_000 });
+    } else {
+      await expect(item).toHaveAccessibleName(
+        new RegExp(`^Missing fields: ${String(counted - 2)}\\b`),
+        { timeout: 60_000 }
+      );
+    }
   } finally {
     await removeRuntimeCollection(api, slug);
   }

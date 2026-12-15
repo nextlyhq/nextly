@@ -18,7 +18,7 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
-import type { BlockNode } from "@nextlyhq/blocks-engine";
+import { findNode, type BlockNode } from "@nextlyhq/blocks-engine";
 import type { PluginDefinition } from "@nextlyhq/plugin-sdk";
 import {
   createTestNextly,
@@ -31,6 +31,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { BINDINGS_REPORT_JOB } from "../bindings-report/job";
 import { EDIT_PAGES_PERMISSION } from "../bindings-report/widget";
+import { TEMPLATES_SLUG } from "../collections/templates";
 import type { PageActionResult } from "../composition-actions-contract";
 import { asOverwrite } from "../document-version";
 import { BLOCKS_TYPE } from "../fields/blocksField";
@@ -42,24 +43,34 @@ const ARTICLES = "mfd_articles";
 const READER = [
   `read-${ARTICLES}`,
   `update-${ARTICLES}`,
+  `read-${TEMPLATES_SLUG}`,
+  `update-${TEMPLATES_SLUG}`,
   "read-pages",
   EDIT_PAGES_PERMISSION,
 ];
 
-/** A page whose heading's text reads `path` from the entry. */
-const pageReading = (path: string) => ({
-  formatVersion: 1,
-  kind: "page",
-  nodes: [
-    {
-      id: "h",
-      type: "core/heading",
-      version: 1,
-      props: { text: "Its own heading", level: 2 },
-      bindings: { text: { $bind: path, fallback: "Untitled" } },
-    },
-  ],
+/** A heading whose text is connected by `binding`. */
+const heading = (id: string, binding: Record<string, unknown>) => ({
+  id,
+  type: "core/heading",
+  version: 1,
+  props: { text: "Its own heading", level: 2 },
+  bindings: { text: binding },
 });
+
+/** A document holding `nodes`. */
+const documentOf = <N extends object>(
+  kind: "page" | "template",
+  nodes: N[]
+) => ({
+  formatVersion: 1,
+  kind,
+  nodes,
+});
+
+/** A page whose heading's text reads `path` from the entry. */
+const pageReading = (path: string) =>
+  documentOf("page", [heading("h", { $bind: path, fallback: "Untitled" })]);
 
 /** The report's job, as a jobs pass runs it. */
 function reportPass(plugin: PluginDefinition): () => Promise<unknown> {
@@ -89,8 +100,16 @@ describe.each(getConfiguredTestDialects())(
       current = undefined;
     });
 
-    /** A site holding one article whose heading reads a removed field. */
-    async function siteWithMissingField(): Promise<{
+    /**
+     * A site holding one article, or one template drawing articles, whose
+     * stored blocks are `broken`, made as `whole` while its field was there.
+     */
+    async function siteHolding(
+      collection: string,
+      data: Record<string, unknown>,
+      whole: object,
+      broken: object
+    ): Promise<{
       t: TestNextly;
       pass: () => Promise<unknown>;
       id: string;
@@ -112,8 +131,8 @@ describe.each(getConfiguredTestDialects())(
       current = t;
       const pass = reportPass(plugin);
       const created = await t.nextly.create({
-        collection: ARTICLES,
-        data: { title: "Launch", content: pageReading("title") },
+        collection,
+        data: { ...data, content: whole },
         overrideAccess: true,
       });
       const id = String(created.item.id);
@@ -124,15 +143,14 @@ describe.each(getConfiguredTestDialects())(
           slug: string
         ): Promise<{ tableName: string } | null>;
       };
-      const table = (await registry.getCollectionBySlug(ARTICLES))!.tableName;
-      const broken = pageReading("headline");
+      const table = (await registry.getCollectionBySlug(collection))!.tableName;
       await t.adapter.update(
         table,
         { content: dialect === "sqlite" ? JSON.stringify(broken) : broken },
         { and: [{ column: "id", op: "=", value: id }] }
       );
       await t.nextly.update({
-        collection: ARTICLES,
+        collection,
         id,
         data: asOverwrite({ title: "Launch day", content: broken }),
         overrideAccess: true,
@@ -140,6 +158,15 @@ describe.each(getConfiguredTestDialects())(
       await pass();
       return { t, pass, id };
     }
+
+    /** A site holding one article whose heading reads a removed field. */
+    const siteWithMissingField = () =>
+      siteHolding(
+        ARTICLES,
+        { title: "Launch" },
+        pageReading("title"),
+        pageReading("headline")
+      );
 
     /** The report as the page reads it, for `cookie`. */
     async function report(cookie: string): Promise<{
@@ -154,18 +181,21 @@ describe.each(getConfiguredTestDialects())(
       return answer.body as never;
     }
 
-    /** The heading as the article stores it. */
+    /** Block `nodeId` as the document stores it, inside a list or not. */
     async function storedHeading(
       t: TestNextly,
-      id: string
+      id: string,
+      { collection = ARTICLES, nodeId = "h" } = {}
     ): Promise<BlockNode | undefined> {
       const row = (await t.nextly.findByID({
-        collection: ARTICLES,
+        collection,
         id,
         overrideAccess: true,
+        status: "all",
+        draft: true,
         depth: 0,
       })) as unknown as { content: { nodes: BlockNode[] } };
-      return row.content.nodes.find(node => node.id === "h");
+      return findNode(row.content.nodes, nodeId);
     }
 
     it("removes the connection and the row", async () => {
@@ -208,6 +238,78 @@ describe.each(getConfiguredTestDialects())(
       expect(after.meta.bindings).toBe(0);
       expect(after.items).toEqual([]);
     });
+
+    /** A page listing articles, each drawn by a heading reading `path`. */
+    const listReading = (path: string) =>
+      documentOf("page", [
+        {
+          id: "list",
+          type: "core/collection-loop",
+          version: 1,
+          props: { collection: ARTICLES, limit: 3 },
+          slots: {
+            children: [
+              heading("entry", {
+                $bind: path,
+                source: "item",
+                fallback: "Untitled",
+              }),
+            ],
+          },
+        },
+      ]);
+
+    /** A template whose heading reads `path` from the article it draws. */
+    const templateReading = (path: string) =>
+      documentOf("template", [
+        heading("entry", { $bind: path, fallback: "Untitled" }),
+      ]);
+
+    it.each([
+      {
+        what: "a list's item",
+        collection: ARTICLES,
+        data: { title: "Index" },
+        reading: listReading,
+      },
+      {
+        what: "a collection template",
+        collection: TEMPLATES_SLUG,
+        data: { title: "Articles", collection: ARTICLES, status: "published" },
+        reading: templateReading,
+      },
+    ])(
+      "removes a removed field's connection in $what with none named, since each shows the same",
+      async ({ collection, data, reading }) => {
+        const { t, pass, id } = await siteHolding(
+          collection,
+          data,
+          reading("title"),
+          reading("headline")
+        );
+        const { cookie } = await holding(t, READER);
+        const [item] = (await report(cookie)).items;
+        expect(item?.documentId).toBe(id);
+        // The page offers it: the row isn't marked as varying by entry.
+        expect(item?.rows).toHaveLength(1);
+        expect(item?.rows[0]).toMatchObject({ nodeId: "entry", prop: "text" });
+        expect(item?.rows[0]).not.toHaveProperty("valueVaries");
+
+        const written = await post(cookie, ["pages", "actions"], {
+          page: { collection, id, field: "content" },
+          action: { kind: "unbind-prop", nodeId: "entry", prop: "text" },
+        });
+        expect(written.status, JSON.stringify(written.body)).toBe(200);
+        const block = await storedHeading(t, id, {
+          collection,
+          nodeId: "entry",
+        });
+        expect(block?.bindings?.text).toBeUndefined();
+        expect(block?.props?.text).toBe("Untitled");
+        await pass();
+        expect((await report(cookie)).meta.bindings).toBe(0);
+      }
+    );
 
     it("refuses the write when the page's blocks changed after the dry run, and keeps the row", async () => {
       const { t, pass, id } = await siteWithMissingField();

@@ -21,7 +21,11 @@
  * @module admin/bindings-report/BindingsToFixPage
  */
 import { CONNECT_WORDS } from "@nextlyhq/builder";
-import { Button, navigateTo } from "@nextlyhq/plugin-sdk/admin";
+import {
+  apiErrorMessage,
+  Button,
+  navigateTo,
+} from "@nextlyhq/plugin-sdk/admin";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@nextlyhq/ui";
 import { AlertTriangle, ArrowRight } from "lucide-react";
 import { useEffect, useRef, useState, type JSX } from "react";
@@ -42,6 +46,7 @@ import {
   pickAddressOf,
   useBindingsToFix,
 } from "./client";
+import { useFreshCounts } from "./use-fresh-counts";
 import { boundTo, visitorsSee, whatChanged, whereBound } from "./words";
 
 /** The places a document lives, as the tabs name them, in tab order. */
@@ -107,24 +112,9 @@ function firstActionOf(row: Element | null | undefined): HTMLElement | null {
   );
 }
 
-/**
- * Why a write was refused: the reasons the refusal carries (`data.errors`, as
- * the page actions API names them), else its own words, else a plain line.
- */
-function reasonOf(error: unknown): string {
-  const listed = (error as { data?: { errors?: unknown } } | null)?.data
-    ?.errors;
-  const reasons = (Array.isArray(listed) ? listed : [])
-    .map(each => (each as { message?: unknown } | null)?.message)
-    .filter(
-      (message): message is string =>
-        typeof message === "string" && message !== ""
-    );
-  if (reasons.length > 0) return reasons.join(" ");
-  return error instanceof Error && error.message !== ""
-    ? error.message
-    : "The connection could not be removed. Try again.";
-}
+/** A refused write's reasons, as the admin reads them, or a plain fallback. */
+const reasonOf = (error: unknown): string =>
+  apiErrorMessage(error, "The connection could not be removed. Try again.");
 
 /** Where a row's Disconnect is: not pressed, running, or refused and why. */
 type DisconnectState =
@@ -464,9 +454,11 @@ function ReportBody({
   const shown = keyedRows(report.data?.items ?? []).filter(
     each => !gone.has(each.key)
   );
-  // The whole report was on screen and every row of it is disconnected:
-  // nothing is left, as a finished check would say.
+  // The whole report was on screen, a finished check's, and every row of it
+  // is disconnected: nothing is left. While a check runs, only the list is
+  // known to be empty, which the table says.
   if (
+    checkedNow(meta) &&
     shown.length === 0 &&
     gone.size > 0 &&
     place === "all" &&
@@ -549,6 +541,7 @@ export function BindingsToFixPage(): JSX.Element {
     page,
   });
   const meta = report.data?.meta;
+  const askedAfterDisconnect = useFreshCounts(meta?.bindings, report.refetch);
   // A place whose last binding a check cleared has no tab any more: back to
   // All, rather than an open tab that is not there.
   const placeGone =
@@ -613,7 +606,7 @@ export function BindingsToFixPage(): JSX.Element {
           focusAfter.current = next;
           setGone(current => new Set(current).add(key));
           setDisconnected(true);
-          report.refetch();
+          askedAfterDisconnect();
         }}
       />
     </div>

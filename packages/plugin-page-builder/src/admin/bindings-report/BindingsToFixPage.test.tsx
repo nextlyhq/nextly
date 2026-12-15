@@ -34,9 +34,27 @@ let answerWrite: (body: Record<string, unknown>) => unknown = body =>
     ? { message: "", item: { refusals: [], fingerprint: "fp-1" } }
     : { message: "", item: { refusals: [], fingerprint: "fp-2" } };
 const refetch = vi.fn();
+/** The admin reads asked again, by key. */
+const invalidateQueries = vi.fn();
+
+vi.mock("@tanstack/react-query", async importOriginal => ({
+  ...(await importOriginal<object>()),
+  useQueryClient: () => client,
+}));
+const client = { invalidateQueries };
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   navigateTo: vi.fn(),
+  // A refusal's own reasons, else its message, as the admin's reads them.
+  apiErrorMessage: (
+    error: Error & { data?: { errors?: { message: string }[] } },
+    fallback: string
+  ) =>
+    error.data?.errors?.map(each => each.message).join(" ") ??
+    (error.message || fallback),
+  Breadcrumbs: ({ items }: { items: { label: string }[] }) => (
+    <nav aria-label="Breadcrumb">{items.map(each => each.label).join(" ")}</nav>
+  ),
   // `asChild` hands its props to the one child, as the real Button does.
   Button: ({
     children,
@@ -85,7 +103,9 @@ afterEach(() => {
   cleanup();
   answer = undefined;
   writes.length = 0;
-  refetch.mockClear();
+  refetch.mockReset();
+  invalidateQueries.mockClear();
+  vi.useRealTimers();
   answerWrite = body =>
     body.dryRun === true
       ? { message: "", item: { refusals: [], fingerprint: "fp-1" } }
@@ -496,5 +516,66 @@ describe("each row of the Missing fields page", () => {
     const row = within(tableRow("About us"));
     expect(row.getByRole("button", { name: /^Disconnect/ })).toBeTruthy();
     expect(row.queryByRole("link", { name: /^Pick another field/ })).toBeNull();
+  });
+
+  it("offers no Disconnect where each entry or list item shows its own value", () => {
+    reportOf(
+      rowItem(
+        { kind: "collection", slug: "pages", documentId: "p1" },
+        { codes: ["binding-type-misfit"], valueVaries: true }
+      )
+    );
+    render(<BindingsToFixPage />);
+    const row = within(tableRow("About us"));
+    // CONTROL: the row is drawn, with its other two ways to fix it.
+    expect(row.getByRole("link", { name: /in the editor$/ })).toBeTruthy();
+    expect(row.getByRole("link", { name: /^Pick another field/ })).toBeTruthy();
+    expect(row.queryByRole("button", { name: /^Disconnect/ })).toBeNull();
+  });
+
+  it("doesn't say all fields are connected while a check is running", async () => {
+    reportOf(rowItem({ kind: "collection", slug: "pages", documentId: "p1" }));
+    answer!.meta.checking = true;
+    render(<BindingsToFixPage />);
+    fireEvent.click(screen.getByRole("button", { name: /^Disconnect/ }));
+    expect(
+      await screen.findByText("Nothing left to fix on this list.")
+    ).toBeTruthy();
+    expect(screen.queryByText("All fields connected")).toBeNull();
+  });
+
+  it("asks the report until the disconnected row is judged, then the panel's number", async () => {
+    vi.useFakeTimers();
+    reportOf(rowItem({ kind: "collection", slug: "pages", documentId: "p1" }));
+    const view = render(<BindingsToFixPage />);
+    fireEvent.click(screen.getByRole("button", { name: /^Disconnect/ }));
+    await vi.advanceTimersByTimeAsync(0);
+    // Asked at once, and again while the answer still counts the row.
+    expect(refetch).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(4_100);
+    expect(refetch).toHaveBeenCalledTimes(3);
+    // The panel's number would still count it, so it isn't asked yet.
+    expect(invalidateQueries).not.toHaveBeenCalled();
+
+    reportOf();
+    view.rerender(<BindingsToFixPage />);
+    expect(invalidateQueries).toHaveBeenCalledExactlyOnceWith({
+      queryKey: ["plugin-panel-numbers", "@nextlyhq/plugin-page-builder"],
+    });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(refetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("stops asking for a row nothing judges", async () => {
+    vi.useFakeTimers();
+    reportOf(rowItem({ kind: "collection", slug: "pages", documentId: "p1" }));
+    render(<BindingsToFixPage />);
+    fireEvent.click(screen.getByRole("button", { name: /^Disconnect/ }));
+    await vi.advanceTimersByTimeAsync(70_000);
+    const asked = refetch.mock.calls.length;
+    // CONTROL: it did keep asking for a while.
+    expect(asked).toBeGreaterThan(10);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(refetch).toHaveBeenCalledTimes(asked);
   });
 });

@@ -175,8 +175,9 @@ export type DisconnectRequest = Pick<PageActionRequest, "page" | "action">;
  * What a row's Disconnect writes, or `undefined` where it offers none: only a
  * block a collection's document stores itself, in the default language. A
  * Single has no address the page actions API takes; a Layout region's block
- * and a block a component placement draws are stored in the component; and
- * the editor edits only the default language.
+ * and a block a component placement draws are stored in the component; the
+ * editor edits only the default language; and where each entry or list item
+ * shows its own value, nothing says whose to keep in its place.
  */
 export function disconnectRequestOf(
   item: Pick<BindingsToFixItem, "kind" | "slug" | "documentId">,
@@ -188,6 +189,7 @@ export function disconnectRequestOf(
     | "opens"
     | "component"
     | "inAnotherLanguage"
+    | "valueVaries"
   >
 ): DisconnectRequest | undefined {
   if (item.kind !== "collection" || item.documentId === undefined) {
@@ -197,7 +199,8 @@ export function disconnectRequestOf(
     row.nodeId === "" ||
     row.opens !== undefined ||
     row.component !== undefined ||
-    row.inAnotherLanguage === true
+    row.inAnotherLanguage === true ||
+    row.valueVaries === true
   ) {
     return undefined;
   }
