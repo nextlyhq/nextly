@@ -53,10 +53,13 @@ import { MANAGE_SITE_PERMISSION } from "../site-settings";
 
 import { created, holding, person, post, unique } from "./transfer-harness";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 /** An author who may edit pages and components, and read what they place. */
 const AUTHOR = [
   "read-pages",
   "update-pages",
+  ...PAGE_EDITOR_PERMISSIONS,
   "read-patterns",
   "create-patterns",
   "publish-patterns",
@@ -604,6 +607,7 @@ describe.each(getConfiguredTestDialects())(
       const admin = await holding(t, [
         "read-layouts",
         "update-layouts",
+        ...PAGE_EDITOR_PERMISSIONS,
         "publish-layouts",
         MANAGE_SITE_PERMISSION,
       ]);

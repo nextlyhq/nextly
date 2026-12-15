@@ -27,8 +27,11 @@ import {
   withSessionCacheHeaders,
 } from "../../api/response-shapes";
 import { currentRequestCaller } from "../../auth/caller-scope";
+import { getService } from "../../di/service-access";
 import type { SecurityActor } from "../../domains/auth/services/api-key-service";
+import { withTurnsOnWith } from "../../domains/auth/services/permission-turns-on-with";
 import { NextlyError } from "../../errors/nextly-error";
+import { getHandlerConfig } from "../../route-handler/handler-config";
 import type { ServiceContainer } from "../../services";
 import { toPaginationMeta } from "../helpers/service-envelope";
 import {
@@ -315,7 +318,18 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
         // more enforces nothing, so it must not be offered as a choice.
         includeOrphaned: toBoolean(p.includeOrphaned),
       });
-      return respondList(result.data, toPaginationMeta(result.meta));
+      // With the permissions each one turns on with, so the role editor can
+      // give a role made the usual way what an upgrade gave existing ones.
+      const items = await withTurnsOnWith(result.data, {
+        plugins: getHandlerConfig()?.plugins,
+        entities: async () => [
+          ...(await getService(
+            "collectionRegistryService"
+          ).getAllCollectionsForRead()),
+          ...(await getService("singleRegistryService").getAllSinglesForRead()),
+        ],
+      });
+      return respondList(items, toPaginationMeta(result.meta));
     },
   },
   getPermissionById: {

@@ -8,7 +8,7 @@ import {
   Switch,
 } from "@nextlyhq/ui";
 import * as RadioGroupPrimitive from "@radix-ui/react-radio-group";
-import { useState, type JSX } from "react";
+import { useId, useState, type JSX } from "react";
 
 import {
   actionLabel,
@@ -318,10 +318,17 @@ export function PermissionSwitches({
   owned,
   disabled,
   onChange,
+  described = false,
 }: {
   permissions: readonly Permission[];
   /** What the switches belong to, which each switch's name begins with. */
   name: string;
+  /**
+   * Show each permission's one-line description under its name, tied to
+   * its switch: for a plugin's own permissions, whose names say less on
+   * their own than a level's actions do.
+   */
+  described?: boolean;
   /** What each switch is called: its action's name unless told otherwise. */
   labelOf?: (permission: Permission) => string;
   held: ReadonlySet<string>;
@@ -330,18 +337,37 @@ export function PermissionSwitches({
   disabled: boolean;
   onChange: (id: string, on: boolean) => void;
 }): JSX.Element {
+  // Each description's id begins with this, so two lists on one screen
+  // never share one.
+  const switchesId = useId();
   return (
     <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
       {inActionOrder(permissions).map(permission => {
         const action = labelOf(permission);
         const baseOnly = locked.has(permission.id) && !owned.has(permission.id);
+        const description =
+          described && permission.description ? permission.description : "";
+        const descriptionId = `${switchesId}-${permission.id}-description`;
         return (
           <label
             key={permission.id}
             className="flex items-center justify-between gap-3 rounded-md border border-border bg-background px-4 py-3 text-sm text-foreground"
           >
-            <span aria-hidden="true">{action}</span>
+            {description === "" ? (
+              <span aria-hidden="true">{action}</span>
+            ) : (
+              <span className="flex min-w-0 flex-col gap-1">
+                <span aria-hidden="true">{action}</span>
+                <span
+                  id={descriptionId}
+                  className="text-xs text-muted-foreground"
+                >
+                  {description}
+                </span>
+              </span>
+            )}
             <Switch
+              aria-describedby={description === "" ? undefined : descriptionId}
               // A permission that takes data off the site is marked in the
               // host's own words, as the grid's cell marks it, on the
               // accessible name so it is not colour alone.

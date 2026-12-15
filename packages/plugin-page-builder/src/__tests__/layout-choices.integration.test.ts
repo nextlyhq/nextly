@@ -38,6 +38,8 @@ import {
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 const SLUGS = {
   layouts: LAYOUTS_SLUG,
   settings: PAGE_BUILDER_SETTINGS_SLUG,
@@ -258,6 +260,7 @@ describe.each(getConfiguredTestDialects())(
       await grant(t, manager, [
         "read-layouts",
         "update-layouts",
+        ...PAGE_EDITOR_PERMISSIONS,
         "read-components",
       ]);
 

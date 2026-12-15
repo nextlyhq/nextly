@@ -37,6 +37,8 @@ function write(stored: {
     slug: "pages",
     ...(stored.id === undefined ? { id: "p1" } : {}),
     inTransaction: false,
+    // Trusted code, so the role's Page Builder switches are not what is judged here.
+    caller: { kind: "system", can: () => Promise.resolve(true) },
     readStored: async target => {
       const value =
         target.form === "published" ? stored.published : stored.draft;
@@ -193,6 +195,8 @@ describe("a blocks field inside named groups", () => {
       slug: "pages",
       id: "p1",
       inTransaction: false,
+      // Trusted code, so the role's Page Builder switches are not what is judged here.
+      caller: { kind: "system", can: () => Promise.resolve(true) },
       readStored: async target => {
         read.push(target.field);
         return target.field === at && target.form === "published"

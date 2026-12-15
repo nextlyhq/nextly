@@ -69,6 +69,8 @@ import { pageBuilder } from "../plugin";
 import { COMPONENT_DELETE_JOB } from "../component-delete/sweep";
 import { USAGE_BACKFILL_JOB } from "../usage-backfill-job";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
 const HARNESS = "@t/delete-harness";
@@ -1086,6 +1088,7 @@ describe.each(getConfiguredTestDialects())(
         "delete-components",
         "read-pages",
         "update-pages",
+        ...PAGE_EDITOR_PERMISSIONS,
       ]);
 
       const ended = await deleteToTheEnd(editor, cardId);
@@ -1832,6 +1835,7 @@ describe.each(getConfiguredTestDialects())(
         "delete-components",
         "read-pages",
         "update-pages",
+        ...PAGE_EDITOR_PERMISSIONS,
         "publish-pages",
         `read-${BRIEFS}`,
         `update-${BRIEFS}`,
@@ -1904,6 +1908,7 @@ describe.each(getConfiguredTestDialects())(
         "delete-components",
         "read-pages",
         "update-pages",
+        ...PAGE_EDITOR_PERMISSIONS,
         "publish-pages",
         `read-${RULED_BRIEFS}`,
         `update-${RULED_BRIEFS}`,
@@ -1958,6 +1963,7 @@ describe.each(getConfiguredTestDialects())(
         "delete-components",
         "read-pages",
         "update-pages",
+        ...PAGE_EDITOR_PERMISSIONS,
         "publish-pages",
         `read-${BRIEFS}`,
       ]);

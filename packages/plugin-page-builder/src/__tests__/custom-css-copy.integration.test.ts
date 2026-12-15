@@ -34,6 +34,8 @@ import { BLOCKS_TYPE } from "../fields/blocksField";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
 
@@ -51,6 +53,7 @@ const EDIT_PAGES = [
   "create-pages",
   "read-pages",
   "update-pages",
+  ...PAGE_EDITOR_PERMISSIONS,
   "publish-pages",
 ];
 const MAKE_LIBRARY = [

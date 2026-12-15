@@ -59,6 +59,8 @@ function write(stored: { published?: unknown; draft?: unknown }) {
       slug: "pages",
       id: "p1",
       inTransaction: false,
+      // Trusted code, so the role's Page Builder switches are not what is judged here.
+      caller: { kind: "system", can: () => Promise.resolve(true) },
       readStored,
     } as unknown as PluginFieldWrite,
   };

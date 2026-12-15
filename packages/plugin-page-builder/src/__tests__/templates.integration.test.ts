@@ -40,11 +40,14 @@ import type { TemplateActionResult } from "../templates/template-actions-contrac
 
 import { created, holding, person, post } from "./transfer-harness";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 /** Someone who looks after templates, short of nothing. */
 const TEMPLATE_AUTHOR = [
   "read-templates",
   "create-templates",
   "update-templates",
+  ...PAGE_EDITOR_PERMISSIONS,
   "publish-templates",
 ];
 
@@ -608,6 +611,7 @@ describe.each(getConfiguredTestDialects())(
           "publish-components",
           "read-components",
           "update-components",
+          ...PAGE_EDITOR_PERMISSIONS,
         ]);
 
         const answered = await post(cookie, ["components", "from-selection"], {

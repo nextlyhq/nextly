@@ -72,6 +72,8 @@ function write(): PluginFieldWrite {
     slug: "pages",
     id: "p1",
     inTransaction: false,
+    // Trusted code, so the role's Page Builder switches are not what is judged here.
+    caller: { kind: "system", can: () => Promise.resolve(true) },
     readStored: async target => ({
       kind: "value",
       value: target.form === "published" ? broken : clean,

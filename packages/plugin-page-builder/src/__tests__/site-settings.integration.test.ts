@@ -25,6 +25,8 @@ import { pageBuilder } from "../plugin";
 import { SITE_STYLE_SLUG } from "../site-style-storage";
 import { withoutStarterValues } from "./site-without-starter";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
 
@@ -157,6 +159,7 @@ describe.each(getConfiguredTestDialects())(
         t,
         "read-site-style",
         "update-site-style",
+        ...PAGE_EDITOR_PERMISSIONS,
         "manage-page-builder-site"
       );
       const answer = await call("PATCH", ["singles", SITE_STYLE_SLUG], cookie, {
@@ -172,7 +175,12 @@ describe.each(getConfiguredTestDialects())(
 
     it("lets the Single change its tokens, which is Design's", async () => {
       const t = await boot();
-      const cookie = await holding(t, "read-site-style", "update-site-style");
+      const cookie = await holding(
+        t,
+        "read-site-style",
+        "update-site-style",
+        ...PAGE_EDITOR_PERMISSIONS
+      );
       const answer = await call("PATCH", ["singles", SITE_STYLE_SLUG], cookie, {
         tokens: { tokens: [] },
         _overwrite: true,
@@ -192,7 +200,12 @@ describe.each(getConfiguredTestDialects())(
 
     it("refuses the route to a role with Design's permission but not the site's", async () => {
       const t = await boot();
-      const cookie = await holding(t, "read-site-style", "update-site-style");
+      const cookie = await holding(
+        t,
+        "read-site-style",
+        "update-site-style",
+        ...PAGE_EDITOR_PERMISSIONS
+      );
       const answer = await call("POST", plugin("site", "breakpoints"), cookie, {
         breakpoints: TABLET,
       });
@@ -251,7 +264,12 @@ describe.each(getConfiguredTestDialects())(
 
     it("refuses the prefix route to a role with Design's permission but not the site's", async () => {
       const t = await boot();
-      const cookie = await holding(t, "read-site-style", "update-site-style");
+      const cookie = await holding(
+        t,
+        "read-site-style",
+        "update-site-style",
+        ...PAGE_EDITOR_PERMISSIONS
+      );
       const answer = await call("POST", plugin("site", "css-prefix"), cookie, {
         prefix: "--brand-",
       });
@@ -280,6 +298,7 @@ describe.each(getConfiguredTestDialects())(
         t,
         "read-site-style",
         "update-site-style",
+        ...PAGE_EDITOR_PERMISSIONS,
         "manage-page-builder-site"
       );
       const answer = await call("PATCH", ["singles", SITE_STYLE_SLUG], cookie, {
@@ -300,7 +319,12 @@ describe.each(getConfiguredTestDialects())(
         prefix: "--brand-",
       });
       expect(set.status).toBe(200);
-      const design = await holding(t, "read-site-style", "update-site-style");
+      const design = await holding(
+        t,
+        "read-site-style",
+        "update-site-style",
+        ...PAGE_EDITOR_PERMISSIONS
+      );
       const answer = await call("PATCH", ["singles", SITE_STYLE_SLUG], design, {
         tokens: {
           tokens: [
@@ -429,6 +453,7 @@ describe.each(getConfiguredTestDialects())(
         t,
         "manage-page-builder-site",
         "update-layouts",
+        ...PAGE_EDITOR_PERMISSIONS,
         "publish-layouts"
       );
       const read = async (cookie: string) =>
@@ -507,6 +532,7 @@ describe.each(getConfiguredTestDialects())(
           t,
           "read-site-style",
           "update-site-style",
+          ...PAGE_EDITOR_PERMISSIONS,
           "manage-page-builder-site"
         );
         const refused = (answer: { status: number; body: unknown }) => {
@@ -575,6 +601,7 @@ describe.each(getConfiguredTestDialects())(
           t,
           "manage-page-builder-site",
           "update-components",
+          ...PAGE_EDITOR_PERMISSIONS,
           "publish-components"
         );
         const answer = await call("PUT", plugin("site", "parts"), cookie, {

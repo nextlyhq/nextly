@@ -23,7 +23,10 @@ import { block, clickBlock } from "./canvas/editor-driver";
 import { gotoAdmin, type Theme } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
 import { createPage, openBuilder } from "./support/builder-chrome";
-import { signInAsLimitedUser } from "./support/limited-user";
+import {
+  PAGE_EDITOR_PERMISSIONS,
+  signInAsLimitedUser,
+} from "./support/limited-user";
 import { openDesignGroups } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
@@ -221,6 +224,7 @@ test("turned off where only Primary is used, the list and a block's picker show 
   const second = await signInAsLimitedUser(browser, page.request, baseURL, [
     "read-pages",
     "update-pages",
+    ...PAGE_EDITOR_PERMISSIONS,
     "read-components",
     "read-site-style",
     "update-site-style",
@@ -432,6 +436,7 @@ test("a role that may read Design but not change it sees the setting and can't c
   const reader = await signInAsLimitedUser(browser, page.request, baseURL, [
     "read-pages",
     "update-pages",
+    ...PAGE_EDITOR_PERMISSIONS,
     "read-components",
     "read-site-style",
   ]);

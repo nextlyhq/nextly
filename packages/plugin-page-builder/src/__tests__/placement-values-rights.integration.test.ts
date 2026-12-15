@@ -42,6 +42,8 @@ import { COMPONENTS_SLUG } from "../collections/components";
 import { PAGES_SLUG } from "../collections/pages";
 import { pageBuilder } from "../plugin";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
 
@@ -171,13 +173,16 @@ describe.each(getConfiguredTestDialects())(
         data: { name: "Author", isActive: true },
       });
       const permissions = await t.nextly.permissions.find({ limit: 500 });
-      const ids = ["read-pages", "update-pages", `read-${COMPONENTS_SLUG}`].map(
-        slug => {
-          const found = permissions.items.find(item => item.slug === slug);
-          if (found === undefined) throw new Error(`${slug} is not seeded`);
-          return found.id;
-        }
-      );
+      const ids = [
+        "read-pages",
+        "update-pages",
+        `read-${COMPONENTS_SLUG}`,
+        ...PAGE_EDITOR_PERMISSIONS,
+      ].map(slug => {
+        const found = permissions.items.find(item => item.slug === slug);
+        if (found === undefined) throw new Error(`${slug} is not seeded`);
+        return found.id;
+      });
       const role = await t.nextly.roles.create({
         data: { name: "Page author", slug: "page-author", permissionIds: ids },
       });

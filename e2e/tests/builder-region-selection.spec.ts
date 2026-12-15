@@ -31,7 +31,11 @@ import {
   selection,
 } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
-import { signInAsLimitedUser, type LimitedUser } from "./support/limited-user";
+import {
+  PAGE_EDITOR_PERMISSIONS,
+  signInAsLimitedUser,
+  type LimitedUser,
+} from "./support/limited-user";
 import { LOCK } from "./support/locks";
 import {
   component as sitePart,
@@ -485,6 +489,7 @@ test.describe("for an author who may not edit components", () => {
     author = await signInAsLimitedUser(browser, admin, baseURL, [
       "read-pages",
       "update-pages",
+      ...PAGE_EDITOR_PERMISSIONS,
       "read-components",
       "read-layouts",
     ]);

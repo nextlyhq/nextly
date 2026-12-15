@@ -18,7 +18,10 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { block, clickBlock, openEditorWith } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
-import { signInAsLimitedUser } from "./support/limited-user";
+import {
+  PAGE_EDITOR_PERMISSIONS,
+  signInAsLimitedUser,
+} from "./support/limited-user";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { writeHeaders } from "./support/usage-count";
@@ -318,6 +321,7 @@ test("a role that may not change the design sees the screen read-only, is not of
   const reader = await signInAsLimitedUser(browser, page.request, baseURL, [
     "read-pages",
     "update-pages",
+    ...PAGE_EDITOR_PERMISSIONS,
     "read-components",
     "read-site-style",
   ]);

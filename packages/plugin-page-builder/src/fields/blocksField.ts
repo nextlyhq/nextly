@@ -23,6 +23,7 @@ import {
   type BlockRegistryReader,
   type BreakpointSet,
   type IssueCode,
+  type SlotDefaultSource,
 } from "@nextlyhq/blocks-engine";
 import type {
   PluginFieldInstance,
@@ -68,6 +69,7 @@ import {
   pageCodeIssues,
   type PageCodeJudgeDeps,
 } from "./page-code-judgement";
+import { roleRightIssues } from "./role-rights-judgement";
 import { newTokenReferenceIssues } from "./token-reference-judgement";
 
 /** The engine's issue for a child of a contentOnly slot changed besides content. */
@@ -307,7 +309,7 @@ export function blocksFieldType(
    */
   pageCode?: PageCodeJudgeDeps
 ): PluginFieldType {
-  return withPageCodeJudged(composition, pageCode, {
+  const judged = withPageCodeJudged(composition, pageCode, {
     type: BLOCKS_TYPE,
     storage: "json",
     component: BLOCKS_FIELD_COMPONENT,
@@ -585,7 +587,50 @@ export function blocksFieldType(
       },
     },
   });
+  // And the caller's Page Builder switches, on top of every other rule.
+  return withRoleRightsJudged(composition, blocks, judged);
 }
+
+/**
+ * The field type with the caller's Page Builder switches judged too, on any
+ * write of a value, whatever the other rules answered, so one round names
+ * every problem (`role-rights-judgement`). A field built with no block
+ * registry judges against none, which reads every prop as words: the other
+ * rules refuse to judge such a document anyway.
+ */
+function withRoleRightsJudged(
+  composition: (() => CompositionSetup | undefined) | undefined,
+  blocks: BlockRegistryReader | undefined,
+  type: PluginFieldType
+): PluginFieldType {
+  const judged = type.validate;
+  if (judged === undefined) return type;
+  return {
+    ...type,
+    validate: (value, args) => {
+      const answered = judged(value, args);
+      // No write behind the value: no page is changed, nothing to ask.
+      if (args.write === undefined) return answered;
+      const label =
+        typeof args.field.label === "string" ? args.field.label : args.path;
+      const stored = onceAsked(changedFormsBaseline(args));
+      return Promise.resolve(answered).then(async verdict => {
+        const setup = composition?.();
+        const rights = await roleRightIssues(value, args, label, stored, {
+          definitions: blocks?.blockSource() ?? NO_BLOCKS,
+          ...(blocks === undefined
+            ? {}
+            : { migration: blocks.migrationSource() }),
+          library: { patterns: setup?.patterns, components: setup?.store },
+        });
+        return withLockIssues(verdict, rights, args.path);
+      });
+    },
+  };
+}
+
+/** No blocks: every prop reads as what a block says. */
+const NO_BLOCKS: SlotDefaultSource = { get: () => undefined };
 
 /**
  * The field type with no site breakpoints attached.

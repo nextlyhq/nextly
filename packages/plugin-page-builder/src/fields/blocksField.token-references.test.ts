@@ -70,6 +70,8 @@ function write(
     slug: "pages",
     ...(stored.id === undefined ? { id: "p1" } : {}),
     inTransaction: false,
+    // Trusted code, so the role's Page Builder switches are not what is judged here.
+    caller: { kind: "system", can: () => Promise.resolve(true) },
     readStored: async target => {
       read.push(target.field);
       if (target.field !== at) return { kind: "absent" };

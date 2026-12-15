@@ -32,6 +32,12 @@ import {
   workflowEntityPermissions,
 } from "./entity-permission-spelling";
 import {
+  heldPermissionsOf,
+  type CreationGrantedPermission,
+  type EntityFields,
+  type HeldPermission,
+} from "./permission-holdings";
+import {
   permissionKey,
   PermissionService,
   type PermissionDeclaration,
@@ -669,10 +675,9 @@ export class PermissionSeedService extends BaseService {
         // and throws NextlyError on failure instead of the legacy
         // `{success, statusCode, data}` shape.
         const ensureResult = perm.grantOnCreationToHoldersOf
-          ? await this.ensureWithCreationGrants(
-              perm,
-              perm.grantOnCreationToHoldersOf
-            )
+          ? await this.ensureWithCreationGrants(perm, [
+              perm.grantOnCreationToHoldersOf,
+            ])
           : await this.permissionService.ensurePermission(
               perm.action,
               perm.resource,
@@ -713,8 +718,8 @@ export class PermissionSeedService extends BaseService {
    * permission as existing.
    */
   private async ensureWithCreationGrants(
-    perm: SystemPermissionDef,
-    source: { action: string; resource: string }
+    perm: CreationGrantedPermission,
+    sources: readonly HeldPermission[]
   ): Promise<{ id: string; created: boolean }> {
     const existing = await (
       this.db as RBACDatabaseInstance
@@ -722,37 +727,36 @@ export class PermissionSeedService extends BaseService {
       where: { action: perm.action, resource: perm.resource },
       columns: { id: true },
     });
-    if (existing) {
-      return this.permissionService.ensurePermission(
+    const ensureExisting = () =>
+      this.permissionService.ensurePermission(
         perm.action,
         perm.resource,
         perm.name,
         perm.slug,
-        perm.description
+        perm.description,
+        perm.meta
       );
-    }
+    if (existing) return ensureExisting();
 
     const id = randomUUID();
     try {
-      await this.createWithGrants(id, perm, source);
+      await this.createWithGrants(id, perm, sources);
     } catch (error) {
       if (!isUniqueViolation(error)) throw error;
-      return this.permissionService.ensurePermission(
-        perm.action,
-        perm.resource,
-        perm.name,
-        perm.slug,
-        perm.description
-      );
+      return ensureExisting();
     }
     return { id, created: true };
   }
 
-  /** Insert the permission and its creation grants in one transaction. */
+  /**
+   * Insert the permission and its creation grants in one transaction: to
+   * every role holding any of `sources`, each role once however many of them
+   * it holds.
+   */
   private async createWithGrants(
     id: string,
-    perm: SystemPermissionDef,
-    source: { action: string; resource: string }
+    perm: CreationGrantedPermission,
+    sources: readonly HeldPermission[]
   ): Promise<void> {
     const { rolePermissions } = this.tables;
     // The gate retires the permission caches once the transaction has
@@ -766,28 +770,34 @@ export class PermissionSeedService extends BaseService {
           slug: perm.slug,
           action: perm.action,
           resource: perm.resource,
-          description: perm.description,
-          owner: null,
-          permissionGroup: null,
-          danger: false,
+          description: perm.description ?? null,
+          owner: perm.meta?.owner ?? null,
+          permissionGroup: perm.meta?.group ?? null,
+          danger: perm.meta?.danger === true,
         };
         await tx.insert(permissions).values(row);
-        const held = await tx
-          .select({ id: permissions.id })
-          .from(permissions)
-          .where(
-            and(
-              eq(permissions.action, source.action),
-              eq(permissions.resource, source.resource)
-            )
-          );
-        if (held.length === 0) return;
-        const holders = await tx
-          .select({ roleId: rolePermissions.roleId })
-          .from(rolePermissions)
-          .where(eq(rolePermissions.permissionId, String(held[0].id)));
-        for (const { roleId } of holders) {
-          await this.writeGrant(tx, String(roleId), id);
+        const granted = new Set<string>();
+        for (const source of sources) {
+          const held = await tx
+            .select({ id: permissions.id })
+            .from(permissions)
+            .where(
+              and(
+                eq(permissions.action, source.action),
+                eq(permissions.resource, source.resource)
+              )
+            );
+          if (held.length === 0) continue;
+          const holders = await tx
+            .select({ roleId: rolePermissions.roleId })
+            .from(rolePermissions)
+            .where(eq(rolePermissions.permissionId, String(held[0].id)));
+          for (const { roleId } of holders) {
+            const role = String(roleId);
+            if (granted.has(role)) continue;
+            granted.add(role);
+            await this.writeGrant(tx, role, id);
+          }
         }
       })
     );
@@ -1157,19 +1167,34 @@ export class PermissionSeedService extends BaseService {
         continue;
       }
       try {
-        const ensured = await this.permissionService.ensurePermission(
-          perm.action,
-          perm.resource,
-          perm.name,
-          perm.slug,
-          perm.description,
-          // Everything the declaration said about the permission that is not
-          // its identity. Provenance was collected and thrown away, so a
-          // plugin's permission arrived indistinguishable from a collection's
-          // and the admin drew a content type that does not exist; `group` was
-          // documented, set by the canonical example, and read by nothing.
-          { owner: perm.owner, group: perm.group, danger: perm.danger }
-        );
+        // Everything the declaration said about the permission that is not
+        // its identity. Provenance was collected and thrown away, so a
+        // plugin's permission arrived indistinguishable from a collection's
+        // and the admin drew a content type that does not exist; `group` was
+        // documented, set by the canonical example, and read by nothing.
+        const meta = {
+          owner: perm.owner,
+          group: perm.group,
+          danger: perm.danger,
+        };
+        // A permission that narrows a power others carried is granted, on the
+        // boot that creates it, to the roles holding those, as the framework's
+        // own are (`SystemPermissionDef.grantOnCreationToHoldersOf`).
+        const ensured = perm.grantOnCreationToHoldersOf
+          ? await this.ensureWithCreationGrants(
+              { ...perm, meta },
+              await heldPermissionsOf(perm.grantOnCreationToHoldersOf, () =>
+                this.entityFields()
+              )
+            )
+          : await this.permissionService.ensurePermission(
+              perm.action,
+              perm.resource,
+              perm.name,
+              perm.slug,
+              perm.description,
+              meta
+            );
         if (ensured.created) {
           result.created++;
           result.newPermissionIds.push(ensured.id);
@@ -1723,6 +1748,41 @@ export class PermissionSeedService extends BaseService {
       );
     }
     return owned;
+  }
+
+  /** Every collection's and Single's slug with its stored fields. */
+  private async entityFields(): Promise<EntityFields[]> {
+    try {
+      const found: EntityFields[] = [];
+      if (this.tables?.dynamicCollections) {
+        const rows: Array<{ slug: unknown; fields: unknown }> = await this.db
+          .select({
+            slug: this.tables.dynamicCollections.slug,
+            fields: this.tables.dynamicCollections.fields,
+          })
+          .from(this.tables.dynamicCollections);
+        for (const row of rows) {
+          found.push({ slug: String(row.slug), fields: row.fields });
+        }
+      }
+      if (this.tables?.dynamicSingles) {
+        const rows: Array<{ slug: unknown; fields: unknown }> = await this.db
+          .select({
+            slug: this.tables.dynamicSingles.slug,
+            fields: this.tables.dynamicSingles.fields,
+          })
+          .from(this.tables.dynamicSingles);
+        for (const row of rows) {
+          found.push({ slug: String(row.slug), fields: row.fields });
+        }
+      }
+      return found;
+    } catch {
+      this.logger.warn(
+        "Could not read the entity tables — a permission granted to holders of a field type's entities was granted to none."
+      );
+      return [];
+    }
   }
 
   private async getAllCollectionSlugs(): Promise<string[]> {

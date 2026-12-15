@@ -238,6 +238,10 @@ interface ListedPermission {
   description: string | null;
   owner: string | null;
   danger?: boolean;
+  /** The heading it sits under in its plugin's section, where one was set. */
+  group?: string | null;
+  /** The permissions, by `<action>-<resource>`, whose giving turns this one on. */
+  turnsOnWith?: string[];
 }
 
 /**
@@ -520,6 +524,10 @@ export function useRoleForm(roleId?: string): UseRoleFormReturn {
             category,
             owner,
             danger: p.danger === true,
+            ...(p.group ? { group: String(p.group) } : {}),
+            ...(p.turnsOnWith && p.turnsOnWith.length > 0
+              ? { turnsOnWith: p.turnsOnWith.map(String) }
+              : {}),
           };
         });
 

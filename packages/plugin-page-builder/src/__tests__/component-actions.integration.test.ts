@@ -34,6 +34,8 @@ import { COMPONENT_RETIRED_SLUG } from "../collections/component-retired-exposur
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
 /** A route's path segments under the plugin. */
@@ -143,6 +145,7 @@ describe.each(getConfiguredTestDialects())(
         "publish-components",
         "read-components",
         "update-components",
+        ...PAGE_EDITOR_PERMISSIONS,
         "read-pages",
         "update-pages",
         "read-patterns",
