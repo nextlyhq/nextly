@@ -1193,7 +1193,7 @@ export function pluginAddNeedsApproval(
         ? "With `--json` the command asks nothing."
         : "There is no terminal to ask at."
     } Adding a plugin installs code and changes the project, so it needs \`--yes\` to go on without a question. Nothing was changed.`,
-    next: `Read the plan above, then run \`${command}\` to apply it.`,
+    next: `Read the plan, then run \`${command}\` to apply it.`,
   });
 }
 

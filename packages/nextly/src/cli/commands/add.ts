@@ -1389,7 +1389,15 @@ export async function runAdd(
   };
   print(pluginAddPlanText(planned.plan));
   if (planOnly) return { plan: planned.plan, exitCode: 0 };
-  if (!(await approved(planned.plan, given, options))) {
+  let approval: boolean;
+  try {
+    approval = await approved(planned.plan, given, options);
+  } catch (error) {
+    // Refused for want of an approval: the plan still goes in the document.
+    if (!(error instanceof CliError)) throw error;
+    return { plan: planned.plan, exitCode: exitCodeOf(error), error };
+  }
+  if (!approval) {
     print(["Not applied. Nothing was changed."]);
     return { plan: planned.plan, exitCode: 0 };
   }

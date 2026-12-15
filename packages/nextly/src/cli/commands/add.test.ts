@@ -629,9 +629,12 @@ export default defineConfig({ plugins: [made.plugin] });
   describe("the approval", () => {
     it("is refused with no terminal and no --yes, naming the command that applies it, with nothing changed", async () => {
       await installed(PLAIN);
-      await expect(run("@acme/p", { yes: false })).rejects.toMatchObject({
+      const outcome = await run("@acme/p", { yes: false });
+      expect(outcome.exitCode).toBe(2);
+      expect(outcome.plan.plugin.package).toBe("@acme/p");
+      expect(outcome.error).toMatchObject({
         code: "PLUGIN_ADD_NEEDS_APPROVAL",
-        next: "Read the plan above, then run `nextly plugins add @acme/p --yes` to apply it.",
+        next: "Read the plan, then run `nextly plugins add @acme/p --yes` to apply it.",
       });
       expect(install.runs).toEqual([]);
       expect(install.steps).toEqual([]);
@@ -642,11 +645,16 @@ export default defineConfig({ plugins: [made.plugin] });
     it("is refused under --json without --yes, even at a terminal, asking nothing", async () => {
       install.terminal = true;
       await installed(PLAIN);
-      await expect(
-        run("@acme/p", { yes: false, json: true, option: ["a=b c"] })
-      ).rejects.toMatchObject({
+      const outcome = await run("@acme/p", {
+        yes: false,
+        json: true,
+        option: ["a=b c"],
+      });
+      // The document still carries the plan beside the refusal.
+      expect(outcome.plan.plugin.package).toBe("@acme/p");
+      expect(outcome.error).toMatchObject({
         code: "PLUGIN_ADD_NEEDS_APPROVAL",
-        next: "Read the plan above, then run `nextly plugins add @acme/p --option 'a=b c' --json --yes` to apply it.",
+        next: "Read the plan, then run `nextly plugins add @acme/p --option 'a=b c' --json --yes` to apply it.",
       });
       expect(install.confirmed).toEqual([]);
       expect(install.runs).toEqual([]);
