@@ -30,6 +30,10 @@ import {
   type RemovalNote,
 } from "./breakpoint-removal-flow";
 import type { BreakpointRemoval } from "./use-breakpoint-removal";
+import {
+  WAITING_DESIGN_CHANGES_WORDS,
+  WaitingDesignChanges,
+} from "./waiting-design-changes";
 
 /** A note, its lead in the foreground. */
 function Note({ note }: { note: RemovalNote }): JSX.Element {
@@ -274,6 +278,14 @@ function StepBody({
         titleId="breakpoint-removal-title"
         title="Nothing was removed"
         message={step.message}
+        // Refused while shared style changes wait for Publish: they are
+        // named here, to publish or discard, and then saved again.
+        remedy={
+          <WaitingDesignChanges
+            again={WAITING_DESIGN_CHANGES_WORDS.saveAgain}
+            onDone={removal.back}
+          />
+        }
       >
         <Button type="button" variant="outline" onClick={removal.cancelRefused}>
           Cancel
@@ -347,13 +359,17 @@ export function WorkingStep({
   );
 }
 
-/** A refused step: its title in the destructive colour, why, and its buttons. */
+/**
+ * A refused step: its title in the destructive colour, why, what the author
+ * can do about it there (`remedy`), and its buttons.
+ */
 export function RefusedStep({
   attrs,
   titleId,
   titleRef,
   title,
   message,
+  remedy,
   children,
 }: {
   attrs: StepAttrs;
@@ -361,6 +377,7 @@ export function RefusedStep({
   titleRef?: Ref<HTMLHeadingElement>;
   title: string;
   message: string;
+  remedy?: JSX.Element;
   children: JSX.Element | JSX.Element[];
 }): JSX.Element {
   return (
@@ -379,6 +396,7 @@ export function RefusedStep({
           {title}
         </h4>
         <p className="nx-pb-setting__note">{message}</p>
+        {remedy}
       </section>
       <Actions>{children}</Actions>
     </div>

@@ -258,7 +258,9 @@ removes; publish the change to the style with it.
 
 While a change to a shared style waits, removing a screen size in
 **Settings**, or undoing a removal, is refused until that change is published
-or discarded: both change the shared styles too.
+or discarded: both change the shared styles too. Settings lists the waiting
+changes beside the refusal, with **Publish design changes** and **Discard**,
+so you can settle them there and save the screen sizes again.
 
 A site that upgrades keeps the design it had as published, with nothing
 waiting.
@@ -267,8 +269,9 @@ waiting.
 
 **Preview** shows the waiting design changes through your page route's
 `siteStyles` provider. The route tells its `read` whether the render may show
-drafts (a preview link minted from the editor), so pass that on to
-`loadSiteStyle`:
+drafts, so pass that on to `loadSiteStyle`. It is true in a preview opened
+from the editor (a link minted to show the drafts of what the page embeds),
+and on a route set to serve every draft (`draft: true`):
 
 ```ts
 siteStyles: {
@@ -278,7 +281,7 @@ siteStyles: {
 ```
 
 A `read` that ignores it shows the published design in Preview too. A visitor
-is never shown waiting changes.
+of a public route is never shown waiting changes.
 
 ## The CSS variable prefix
 

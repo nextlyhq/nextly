@@ -19,6 +19,7 @@ const calls = vi.hoisted(() => ({
   writes: [] as { path: string; body: unknown }[],
   order: [] as string[],
   data: undefined as unknown,
+  readFails: false,
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
@@ -35,7 +36,7 @@ vi.mock("../../site-style-read", () => ({
     data: calls.data,
     refetch: async () => {
       calls.order.push("refetch");
-      return { isError: false };
+      return { isError: calls.readFails };
     },
     readFresh: async () => calls.data,
   }),
@@ -163,6 +164,31 @@ describe("a discard where no editor holds the studios", () => {
   });
 });
 
+describe("a discard on a screen that draws none of the values", () => {
+  it("reloads nothing, so a draft on another of its tabs is kept", async () => {
+    calls.data = waiting();
+    const reload = vi.fn();
+    const real = window.location;
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...real, reload },
+    });
+    try {
+      const { result } = renderHook(() =>
+        useDesignChanges(undefined, { reloadWhereNoEditor: false })
+      );
+      await act(() => result.current.discard(result.current.items));
+      expect(calls.order).toEqual(["write", "refetch"]);
+      expect(reload).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: real,
+      });
+    }
+  });
+});
+
 describe("a refused discard", () => {
   it("remounts nothing, so the refusal stays on screen", async () => {
     calls.data = waiting();
@@ -190,5 +216,36 @@ describe("a refused discard", () => {
       act(() => result.current.discard(result.current.items))
     ).rejects.toThrow("Brand color was changed by Ben Ito");
     expect(rewritten).not.toHaveBeenCalled();
+  });
+});
+
+describe("a discard whose read back fails", () => {
+  it("says so, and remounts nothing over the earlier answer", async () => {
+    calls.data = waiting();
+    calls.readFails = true;
+    const rewritten = vi.fn();
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(
+        SiteStyleHistoryContext.Provider,
+        {
+          value: {
+            record: () => () => undefined,
+            settled: new Map(),
+            rewritten,
+          },
+        },
+        children
+      );
+    try {
+      const { result } = renderHook(() => useDesignChanges(undefined), {
+        wrapper,
+      });
+      await expect(
+        act(() => result.current.discard(result.current.items))
+      ).rejects.toThrow("couldn't be read again");
+      expect(rewritten).not.toHaveBeenCalled();
+    } finally {
+      calls.readFails = false;
+    }
   });
 });

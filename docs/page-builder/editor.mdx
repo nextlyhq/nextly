@@ -1014,7 +1014,7 @@ site, never from the provider.
 **Screen reader label** names the frame for screen readers. Left empty, it says what the
 link is, such as **YouTube video**.
 
-## Bold, italic and links in a Text
+## Bold, italic and links in a Text or a Heading
 
 A Text is one paragraph of words, edited where it is shown: double-click it on the
 canvas, or select it and press <kbd>Enter</kbd>. Select some words and a small bar
@@ -1039,6 +1039,15 @@ bold, italic and links. Use Rich text for headings and lists".
 The Text's field in the inspector edits the same words, and the canvas shows them as you
 type. A Text bound to a field takes a text field's words as one plain paragraph; a
 rich-text field isn't offered for it.
+
+A Heading's words take the same bar: select some of them, for example "Business Growth"
+in "Ready to take your Business Growth to the next level?", and make them bold or italic,
+or link them. The page still has one heading at its level, with the formatting inside
+it, and its anchor and the table of contents read its words without the formatting. In
+a Heading, <kbd>Enter</kbd> finishes the edit and <kbd>Shift</kbd>+<kbd>Enter</kbd>
+starts a new line. A Heading that links as a whole (**Content › Link**) draws all its
+words inside that one link, so a link on some of its words shows as plain words there.
+Headings written before they took formatting look exactly as they did.
 
 ## Headings, lists and quotes in a Rich text
 
@@ -1066,10 +1075,10 @@ block (or open **More actions** on its bar) and choose **Turn into Text**, **Tur
 Rich text** or **Turn into Heading**. The bar over selected words has the same choices
 under **Turn into**, and the paste note above offers **Turn into Rich text**.
 
-- The words always stay. A Text keeps its bold, italic and links as a Rich text.
-- A Heading holds plain words, so turning a Text or a Rich text into one says "Bold and
-  links are removed" beside the choice (or "Formatting is removed" when there's no bold
-  or link to name).
+- The words always stay. A Text keeps its bold, italic and links as a Rich text or a
+  Heading, and a Heading keeps its own as a Text or a Rich text.
+- A Heading holds what a Text holds, so a Rich text turned into one keeps its bold,
+  italic and links, and says "Only bold, italic and links are kept" when it had more.
 - A Rich text can become a Text or a Heading only while it is one paragraph or one
   heading of words and links. Otherwise the choice is dimmed with the reason; delete the
   extra paragraphs or the buttons first. A heading's level is kept.

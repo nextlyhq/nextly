@@ -30,6 +30,7 @@ import type { SiteStyleData } from "../../../site-style";
 
 import {
   useDesignChanges,
+  useSettle,
   type DesignChangeItem,
   type DesignChanges,
 } from "./design-changes";
@@ -53,6 +54,7 @@ export const DESIGN_CHANGES_WORDS = {
   publish: (count: number): string =>
     count === 1 ? "Publish 1 change" : `Publish ${String(count)} changes`,
   working: "Working…",
+  retry: "Try again",
 } as const;
 
 /**
@@ -102,6 +104,16 @@ export function PublishDesignChangesView({
   const [busy, setBusy] = React.useState<Busy>(null);
   const [problem, setProblem] = React.useState<string | null>(null);
   const [asking, setAsking] = React.useState(false);
+  // While the list opens, every held save is written and the site style read
+  // again: nothing is published or discarded from the list before that read
+  // is made, nor after it fails, until it is made again.
+  const read = useSettle(settle);
+  const { phase, start, reset } = read;
+  // A list open as it mounts (the panel keeps it open across a discard's
+  // remount) makes its read as it appears.
+  React.useEffect(() => {
+    if (open && phase === "idle") start();
+  }, [open, phase, start]);
   const trigger = React.useRef<HTMLButtonElement>(null);
 
   const run = React.useCallback(
@@ -128,12 +140,14 @@ export function PublishDesignChangesView({
     setAsking(false);
     if (!next) {
       setProblem(null);
+      reset();
       return;
     }
     // Every held save written first, so the list holds the edit just made.
-    void settle().catch(() => undefined);
+    start();
   };
-  const working = busy !== null;
+  const settling = phase !== "ready";
+  const working = busy !== null || settling;
 
   return (
     <div className="nx-pb-design-changes">
@@ -182,12 +196,23 @@ export function PublishDesignChangesView({
               {problem}
             </p>
           )}
+          {phase === "failed" ? (
+            <div className="nx-pb-design-changes__footer">
+              <p role="alert" className="nx-pb-design-changes__problem">
+                {read.problem}
+              </p>
+              <Button type="button" variant="outline" size="sm" onClick={start}>
+                {DESIGN_CHANGES_WORDS.retry}
+              </Button>
+            </div>
+          ) : null}
           <ChangesFooter
             mayChange={mayChange}
             asking={asking}
             setAsking={setAsking}
             count={items.length}
             busy={busy}
+            settling={settling}
             onDiscardAll={() => void run("discard-all", () => discard(items))}
             onPublish={() =>
               void run("publish", async () => {
@@ -220,6 +245,7 @@ function ChangesFooter({
   setAsking,
   count,
   busy,
+  settling,
   onDiscardAll,
   onPublish,
 }: {
@@ -228,10 +254,12 @@ function ChangesFooter({
   setAsking: (asking: boolean) => void;
   count: number;
   busy: Busy;
+  /** The list is still being read as it opens. */
+  settling: boolean;
   onDiscardAll: () => void;
   onPublish: () => void;
 }): React.JSX.Element {
-  const working = busy !== null;
+  const working = busy !== null || settling;
   if (!mayChange) {
     return (
       <p className="nx-pb-design-changes__hint">

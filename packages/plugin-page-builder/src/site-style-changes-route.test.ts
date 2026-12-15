@@ -704,3 +704,104 @@ describe("what a publish takes away while a stored page still uses it", () => {
     expect(site.writes).toHaveLength(0);
   });
 });
+
+/**
+ * A list's marks name each change by its content: what happened to the value
+ * since the list was opened decides each request, whoever did it.
+ */
+describe("a list's marks, against what happened since it was opened", () => {
+  type Site = ReturnType<typeof memoryStore>;
+
+  /** Ben writes the brand color as `light`, as the Design panel saves it. */
+  async function edit(site: Site, light: string): Promise<void> {
+    const read = site.current();
+    const after = { ...published, tokens: { tokens: [brand(light)] } };
+    await site.store.write(
+      {
+        tokens: after.tokens,
+        designChanges: draftedChanges(read.changes, {
+          before: read.sections,
+          after,
+          by: "ben",
+          at,
+        }),
+      },
+      read
+    );
+  }
+
+  /** Ben publishes or discards everything from a list he opens now. */
+  async function settleAll(site: Site, how: "publish" | "discard") {
+    const now = site.current();
+    const request = post({
+      changes: sent(designChangeList(now.sections, now.changes)),
+    });
+    if (how === "publish") {
+      await publishDesignChanges(request, setupOf(site.store, "ben"));
+    } else {
+      await discardDesignChanges(request, setupOf(site.store, "ben"));
+    }
+  }
+
+  const since: Record<string, (site: Site) => Promise<void>> = {
+    nothing: async () => {},
+    "changed again": site => edit(site, "#000000"),
+    "changed, then back to the listed value": async site => {
+      await edit(site, "#000000");
+      await edit(site, "#1D4ED8");
+    },
+    "published by someone else": site => settleAll(site, "publish"),
+    "discarded by someone else": site => settleAll(site, "discard"),
+    "discarded, then made again": async site => {
+      await settleAll(site, "discard");
+      await edit(site, "#1D4ED8");
+    },
+  };
+
+  /** What each request answers: taken, refused naming Ben, or nothing to do. */
+  const table: Record<string, { publish: string; discard: string }> = {
+    nothing: { publish: "taken", discard: "taken" },
+    "changed again": { publish: "refused", discard: "refused" },
+    "changed, then back to the listed value": {
+      publish: "taken",
+      discard: "taken",
+    },
+    "published by someone else": { publish: "none", discard: "refused" },
+    "discarded by someone else": { publish: "refused", discard: "none" },
+    "discarded, then made again": { publish: "taken", discard: "taken" },
+  };
+
+  for (const [what, then] of Object.entries(since)) {
+    for (const how of ["publish", "discard"] as const) {
+      it(`${how}: ${what}`, async () => {
+        const site = memoryStore(drafted("#1D4ED8", "ana"));
+        const listed = sent(
+          designChangeList(site.current().sections, site.current().changes)
+        );
+        await then(site);
+        const before = site.writes.length;
+        const act =
+          how === "publish" ? publishDesignChanges : discardDesignChanges;
+        let answer: string;
+        try {
+          const response = await act(
+            post({ changes: listed }),
+            setupOf(site.store, "ana")
+          );
+          answer = site.writes.length > before ? "taken" : "none";
+          expect(response.status).toBe(200);
+        } catch (error) {
+          answer = "refused";
+          expect(error).toMatchObject({
+            code: "CONFLICT",
+            publicMessage: expect.stringContaining(
+              "Brand color was changed by Ben Ito"
+            ),
+          });
+          expect(site.writes.length).toBe(before);
+        }
+        expect(answer).toBe(table[what]?.[how]);
+      });
+    }
+  }
+});
