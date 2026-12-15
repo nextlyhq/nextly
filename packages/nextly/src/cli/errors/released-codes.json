@@ -318,5 +318,10 @@
   "UPGRADE_WORK_MOVED": "`nextly upgrade` was run for the database work it used to do, which `nextly migrate` and `nextly i18n:convert-zoned-dates` now do, so it changed nothing.",
   "USER_ROLE_UNSUPPORTED": "`nextly users create` was given no `--role`, or a role other than `admin`, the one role it makes.",
   "WIDGET_GENERATE_CANCELLED": "A prompt of `nextly generate:widget` was cancelled, so it wrote no widget.",
-  "WORKFLOW_CANNOT_ATTACH": "A workflow in the configuration is attached to a collection or Single it cannot run on."
+  "WORKFLOW_CANNOT_ATTACH": "A workflow in the configuration is attached to a collection or Single it cannot run on.",
+  "RUN_REFUSED_AI_ACCESS_OFF": "The approval rules refused a run through the site's command door or the AI apps' door while the site's AI access is Off, or held there by the AI lock, so nothing was changed.",
+  "SAFETY_COPY_NOT_AVAILABLE": "The run would change more than 25 items at once, or remove data for good, on a site not on this machine, and needs a safety copy first that this version can't take, so nothing was changed.",
+  "CALLER_NOT_ON_DOOR": "The approval rules were asked about a caller through a door it never comes through, so the run was refused before anything was changed.",
+  "NOT_A_LOCAL_DATABASE": "The command line was asked to run without asking against a database that is not on this machine, so the run was refused before anything was changed.",
+  "UNKNOWN_CALLER": "The approval rules were asked about a caller of a kind they don't know, so the run was refused before anything was changed."
 }

@@ -15,10 +15,12 @@
  *   that person for a CLI sign-in or an agent pass, and on the key's own
  *   grants for an API key, never its maker's;
  * - its approval rules are this door's: an act kept for a person runs only
- *   for a person's own sign-in, the site's AI access level caps an agent
- *   pass, and no caller's critical run goes ahead yet
- *   (`domains/command-door/door-level`). They are asked with the run's own
- *   level, raised by its input and target, before anything is changed;
+ *   for a person's own sign-in (`domains/command-door/door-level`), and the
+ *   one approval policy answers the rest (`domains/agent-access/policy`), as
+ *   the caller its credential names, with the site's AI access level and
+ *   lock and the site's environment read for this call. They are asked with
+ *   the run's own level, raised by its input and target, and what its plan
+ *   says it would change, before anything is changed;
  * - its Activity log row names the caller's credential, and every call that
  *   reaches an operation gets one, reads and refusals included, but a dry
  *   run, which changes nothing.
@@ -33,10 +35,13 @@
  */
 import { z } from "zod";
 
-import { toCliError } from "../../cli/errors/from-thrown";
+import { approvalAnswerOf } from "../../domains/agent-access/policy/approval-answer";
+import {
+  decide,
+  type PolicyEnvironment,
+} from "../../domains/agent-access/policy/policy";
 import type { AIAccessLevel } from "../../domains/ai/ai-contract";
 import {
-  doorLevelRefusal,
   personOnlyRefusal,
   type CommandDoorCredentialKind,
 } from "../../domains/command-door/door-level";
@@ -103,36 +108,80 @@ export interface CommandDoorRunDeps {
    * recorded on it, and the jobs operations read and steer it.
    */
   runs: () => OperationRunRecord;
+  /**
+   * The site's environment, as the site decided it for this database, asked
+   * once per call that reaches an operation. A read that fails counts as an
+   * environment that could not be read, which the approval policy treats as
+   * production.
+   */
+  siteEnvironment: () => Promise<PolicyEnvironment>;
 }
 
 /**
- * The door's approval rules for one call by a `credential` of this kind at
- * the AI access `setting` read for it: a run goes ahead unless
- * `personOnlyRefusal` refuses it as an act kept for a person, or
- * `doorLevelRefusal` refuses it, asked with the run's own level.
+ * The AI access level in force for a call (Off under the lock), and whether
+ * the AI lock holds it there.
+ *
+ * @experimental
+ */
+export interface CommandDoorAccess {
+  readonly level: AIAccessLevel;
+  readonly locked: boolean;
+}
+
+/**
+ * The door's approval rules for one call by a `credential` of this kind,
+ * at the AI access level and lock read for it, on a site in `environment`:
+ * an act kept for a person is refused to an agent or a key first, at every
+ * level; the one approval policy answers the rest, with the credential's
+ * kind as its caller.
  */
 function commandDoorApprovals(
   credential: CommandDoorCredentialKind,
-  setting: AIAccessLevel
+  access: CommandDoorAccess,
+  environment: PolicyEnvironment
 ): ApprovalDecider {
   return Object.freeze({
     decide(question: ApprovalQuestion): Promise<ApprovalAnswer> {
-      // An act kept for a person is refused to an agent or a key at every
-      // level, so it is asked first; then the level the setting allows.
-      const refusal =
-        personOnlyRefusal(credential, question.operation) ??
-        doorLevelRefusal(credential, setting, {
-          command: question.operation.command,
-          level: question.level,
-        });
+      const keptForPerson = personOnlyRefusal(credential, question.operation);
+      if (keptForPerson !== null) {
+        return Promise.resolve({ kind: "refuse", error: keptForPerson });
+      }
       return Promise.resolve(
-        refusal === null
-          ? { kind: "run" }
-          : // The run path reads a refusal in the command line's own terms.
-            { kind: "refuse", error: toCliError(refusal) }
+        approvalAnswerOf(
+          decide({
+            operation: {
+              id: question.operation.id,
+              level: question.level,
+              effects: question.effects,
+            },
+            plan: question.plan,
+            // The door's credential kinds are the policy's caller names.
+            caller: credential,
+            door: DOOR,
+            environment,
+            aiAccess: access.level,
+            locked: access.locked,
+          }),
+          {
+            command: question.operation.command,
+            level: question.level,
+            setting: access.level,
+          }
+        )
       );
     },
   });
+}
+
+/** The site's environment for this call, or `unknown` where it can't be read. */
+async function environmentOf(
+  deps: CommandDoorRunDeps
+): Promise<PolicyEnvironment> {
+  try {
+    return await deps.siteEnvironment();
+  } catch {
+    return "unknown";
+  }
 }
 
 /** The answer to an ID that names no operation this door runs. */
@@ -244,14 +293,15 @@ function answerOf(op: ListedOperation, outcome: OperationRunOutcome): Response {
 
 /**
  * Run the operation `req`'s body names, as `caller`, with the site's AI
- * access level read for this call (`setting`), and answer how it ended.
+ * access level and lock read for this call (`access`), and answer how it
+ * ended.
  *
  * @experimental
  */
 export async function runAtCommandDoor(
   req: Request,
   caller: CommandDoorCaller,
-  setting: AIAccessLevel,
+  access: CommandDoorAccess,
   deps: CommandDoorRunDeps
 ): Promise<Response> {
   const call = await callOf(req);
@@ -261,6 +311,7 @@ export async function runAtCommandDoor(
     throw noSuchOperation(call.operation);
   }
   const actor = await deps.actorFor(caller);
+  const environment = await environmentOf(deps);
   const outcome = await list.run(
     {
       operation: op.id,
@@ -270,7 +321,7 @@ export async function runAtCommandDoor(
       ...(call.dryRun === true ? { dryRun: true } : {}),
     },
     {
-      approval: commandDoorApprovals(actor.credential, setting),
+      approval: commandDoorApprovals(actor.credential, access, environment),
       activity: actor.activity,
       site: actor.site,
       runs: { record: deps.runs(), operations: list.operations },

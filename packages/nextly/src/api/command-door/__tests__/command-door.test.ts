@@ -227,6 +227,8 @@ async function doorAt(
       phoneSignInAllowed: () => options.phoneSignIn !== false,
       operations: () => Promise.resolve(operations),
       runs: () => options.runs ?? runRecord(),
+      // The live site, where the approval policy is strictest.
+      siteEnvironment: () => Promise.resolve("production" as const),
       // Who holds every permission: this suite is about the door, and the
       // run path's own check is held on a database elsewhere.
       actorFor: caller =>

@@ -685,6 +685,13 @@ exports[`each code, as a command ends with it > BUILDER_SLUG_COLLISION 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/builder-slug-collision  (BUILDER_SLUG_COLLISION)"
 `;
 
+exports[`each code, as a command ends with it > CALLER_NOT_ON_DOOR 1`] = `
+"✗ An agent doesn't run operations through the command line on this machine, so nothing was changed.
+  Why:  Each door has its own callers: the command line on this machine comes only through its own door, and a site's doors take sign-ins, agent passes, AI apps and API keys. A run asked about otherwise is refused rather than judged by another door's rules.
+  Next: Run it through the door it belongs to. If you see this from a Nextly command, report it: no command should ask this way.
+  Docs: https://nextlyhq.com/docs/cli/errors/caller-not-on-door  (CALLER_NOT_ON_DOOR)"
+`;
+
 exports[`each code, as a command ends with it > CHECKSUM_MISMATCH 1`] = `
 "✗ The migration file \`20261020_120000_add_posts.sql\` was edited after generation.
   Why:  Expected SHA-256: 9f2c4e1a7b3d5f60812a4c6e8b0d2f4a6c8e0b2d4f6a8c0e2b4d6f8a0c2e4b6d
@@ -1590,6 +1597,13 @@ exports[`each code, as a command ends with it > NO_TRANSACTION_NEEDS_BLANK 1`] =
   Docs: https://nextlyhq.com/docs/cli/errors/no-transaction-needs-blank  (NO_TRANSACTION_NEEDS_BLANK)"
 `;
 
+exports[`each code, as a command ends with it > NOT_A_LOCAL_DATABASE 1`] = `
+"✗ The command line runs without asking only against a database on this machine; this target isn't one, so nothing was changed.
+  Why:  Only a database on this machine runs every operation without asking; a staging or live site is reached through its command door, where its own rules apply.
+  Next: Run it with \`--site <name>\` to reach the site through its command door.
+  Docs: https://nextlyhq.com/docs/cli/errors/not-a-local-database  (NOT_A_LOCAL_DATABASE)"
+`;
+
 exports[`each code, as a command ends with it > OLD_BUILDER_FILE_SNAPSHOT_ADDED 1`] = `
 "✗ \`1761732000000_create_posts.sql\` has a snapshot beside it (\`meta/1761732000000_create_posts.snapshot.json\`) since it was recognised as a file an earlier Schema Builder wrote, so \`nextly migrate\` ran nothing.
   Why:  A ledger row marks the file as an old Schema Builder file, which every command ignores, and it no longer carries the whole signature that recognised it, so it would be read as a migration.
@@ -2377,6 +2391,20 @@ exports[`each code, as a command ends with it > RESOLVE_SCHEMA_MISMATCH 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/resolve-schema-mismatch  (RESOLVE_SCHEMA_MISMATCH)"
 `;
 
+exports[`each code, as a command ends with it > RUN_REFUSED_AI_ACCESS_OFF 1`] = `
+"✗ An agent can't reach this site while AI access is Off, so nothing was changed.
+  Why:  With AI access Off, the site's command door and the AI apps' door are shut to every caller, a person's own command-line sign-in and API keys included.
+  Next: Ask someone who manages AI access to turn it on in Settings › AI › Access. If \`NEXTLY_AI=off\` or the config's \`ai: "off"\` holds it there, only the deployment can lift that.
+  Docs: https://nextlyhq.com/docs/cli/errors/run-refused-ai-access-off  (RUN_REFUSED_AI_ACCESS_OFF)"
+`;
+
+exports[`each code, as a command ends with it > SAFETY_COPY_NOT_AVAILABLE 1`] = `
+"✗ This run changes more than 25 items at once or removes data for good, which needs a safety copy first, and this version of Nextly can't take one yet, so nothing was changed.
+  Why:  A bulk change, or one that removes data for good, on a staging or live site takes a copy of the data at risk first, so it can be put back; this version can't take that copy, so it refuses the run rather than make it without one.
+  Next: Change fewer items at a time, run it on the machine the database is on, or wait for a version of Nextly that takes safety copies.
+  Docs: https://nextlyhq.com/docs/cli/errors/safety-copy-not-available  (SAFETY_COPY_NOT_AVAILABLE)"
+`;
+
 exports[`each code, as a command ends with it > SCHEMA_DRIFT 1`] = `
 "✗ 2 pending schema change(s) detected.
   Why:  + add_column dc_posts.subtitle (text)
@@ -2657,6 +2685,13 @@ exports[`each code, as a command ends with it > UNIQUE_INDEX_NAME_TAKEN 1`] = `
   Why:  profiles.person (its index uq_dc_profiles_person is the name of the index on dc_people).
   Next: Rename or drop what holds the name, then run \`nextly migrate\` again.
   Docs: https://nextlyhq.com/docs/cli/errors/unique-index-name-taken  (UNIQUE_INDEX_NAME_TAKEN)"
+`;
+
+exports[`each code, as a command ends with it > UNKNOWN_CALLER 1`] = `
+"✗ The run's caller is none Nextly knows, so nothing was changed.
+  Why:  A caller the rules can't place can't be judged, so it is refused rather than let through.
+  Next: Report it: no Nextly command should ask about a caller of an unknown kind.
+  Docs: https://nextlyhq.com/docs/cli/errors/unknown-caller  (UNKNOWN_CALLER)"
 `;
 
 exports[`each code, as a command ends with it > UPGRADE_BACKUP_NOT_CONFIRMED 1`] = `

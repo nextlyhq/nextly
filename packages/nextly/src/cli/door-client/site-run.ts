@@ -476,7 +476,8 @@ export type SiteRunAnswer = z.output<typeof RunAnswerSchema>;
  * The exit code a refusal ending a run on a site ends with: 2 where
  * something named must be fixed or allowed first (a site not saved, not
  * signed in, AI access off, an operation not offered, no shared protocol
- * version, or the site's own refusal), 1 where the run could not run.
+ * version, or the site's own refusal, its approval policy's included), 1
+ * where the run could not run.
  *
  * @experimental
  */
@@ -492,6 +493,12 @@ export function siteRefusalExitCode(error: unknown): 1 | 2 {
     "AI_ACCESS_LEVEL_EXCEEDED",
     "ACTING_PERSON_NOT_PERMITTED",
     "APPROVALS_NOT_AVAILABLE",
+    // The approval policy's own refusals, each before anything changed.
+    "RUN_REFUSED_AI_ACCESS_OFF",
+    "SAFETY_COPY_NOT_AVAILABLE",
+    "CALLER_NOT_ON_DOOR",
+    "NOT_A_LOCAL_DATABASE",
+    "UNKNOWN_CALLER",
   ].includes(error.code)
     ? 2
     : 1;

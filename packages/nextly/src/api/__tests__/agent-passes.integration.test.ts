@@ -359,6 +359,8 @@ for (const dialect of getConfiguredTestDialects()) {
           // The site's own run record, as the live door is handed it.
           runs: () => t.getService("dataRuns"),
           phoneSignInAllowed: () => true,
+          // The live site, where the approval policy is strictest.
+          siteEnvironment: () => Promise.resolve("production" as const),
         })
       );
     }, 180_000);

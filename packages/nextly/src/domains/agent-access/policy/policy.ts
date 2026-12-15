@@ -216,6 +216,12 @@ export type PolicyAnswer =
       readonly kind: "refuse";
       readonly code: PolicyRefusalCode;
       readonly reason: string;
+      /**
+       * With `AI_ACCESS_LEVEL_EXCEEDED`, the highest level this caller may
+       * run at the setting, so a door can say what is allowed without
+       * working the cap out a second time.
+       */
+      readonly cap?: RiskLevel;
     };
 
 /** Callers that start a listed run on production only through the page. */
@@ -366,10 +372,13 @@ const levelCap: Rule = ({ caller, setting, level }) => {
   if (setting === "off") return null;
   const cap = capFor(caller, setting);
   if (cap === null || levelRank(level) <= levelRank(cap)) return null;
-  return refuse(
-    "AI_ACCESS_LEVEL_EXCEEDED",
-    `${CALLER_WORDS[caller]} may run ${cap} work at most with AI access at ${AI_ACCESS_LEVEL_LABELS[setting]}; this run is ${level}, so nothing was changed.`
-  );
+  return {
+    ...refuse(
+      "AI_ACCESS_LEVEL_EXCEEDED",
+      `${CALLER_WORDS[caller]} may run ${cap} work at most with AI access at ${AI_ACCESS_LEVEL_LABELS[setting]}; this run is ${level}, so nothing was changed.`
+    ),
+    cap,
+  };
 };
 
 /**
@@ -460,7 +469,10 @@ function safetyCopyFirst(): PolicyAnswer {
   );
 }
 
-function refuse(code: PolicyRefusalCode, reason: string): PolicyAnswer {
+function refuse(
+  code: PolicyRefusalCode,
+  reason: string
+): PolicyAnswer & { kind: "refuse" } {
   return { kind: "refuse", code, reason };
 }
 

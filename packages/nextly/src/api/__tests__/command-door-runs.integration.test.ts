@@ -6,9 +6,19 @@
  * levels on a real collection.
  *
  * - An agent pass is capped by the level: Read only runs reads, Drafts
- *   drafts, Full changes; a critical run is refused at every level, its own
- *   code never called. The level asked is the run's own: a draft raised to a
- *   change by its input is refused at Drafts, unraised it runs.
+ *   drafts, Full every level, but on the live site a critical run waits for
+ *   the approval page, which can't hold it yet, so it is refused naming the
+ *   page, its own code never called. The level asked is the run's own: a
+ *   draft raised to a change by its input is refused at Drafts, unraised it
+ *   runs.
+ * - The site's environment decides the page: on production a critical run
+ *   from an agent pass or a person's own sign-in (at Read only, too) waits
+ *   for the page; on staging both run it; an environment that can't be read
+ *   counts as production.
+ * - A safety copy comes first off the person's machine: a run whose plan
+ *   counts more than 25 items, or that removes data for good (said so, or
+ *   left unsaid on a run that destroys), is refused naming it; one whose plan
+ *   says it removes nothing for good, or counts 25, runs.
  * - A person's own sign-in is not capped: at Read only it runs a change it
  *   holds the permission for.
  * - The cap follows the stored level on every call: one pass runs a change
@@ -144,6 +154,44 @@ const purge = writeOperation({
   run: vi.fn(() => Promise.resolve({ purged: 0 })),
 });
 
+/**
+ * A change that destroys data, whose plan says whether it removes any for
+ * good (`removesForGood`) and how many items it changes (`count`), each as
+ * its input asks.
+ */
+const sweep = writeOperation({
+  id: `${FIXTURE_POSTS}.sweep`,
+  command: [FIXTURE_POSTS, "sweep"],
+  level: "change",
+  effects: {
+    destroys: true,
+    idempotent: true,
+    outside: false,
+    spendsAi: false,
+  },
+  input: z.object({
+    count: z.number().int().min(0),
+    removesForGood: z.boolean().optional(),
+  }),
+  output: z.object({ swept: z.number() }),
+  examples: [{ summary: "Sweep", input: { count: 1 } }],
+  permission: { kind: "permission", name: `update-${FIXTURE_POSTS}` },
+  plan: (_context, input) => {
+    const { count, removesForGood } = input as {
+      count: number;
+      removesForGood?: boolean;
+    };
+    return Promise.resolve({
+      steps: [`Sweep ${count} posts`],
+      triggers: [],
+      target: { count },
+      summary: { action: "Sweep", count, unit: "posts" },
+      ...(removesForGood === undefined ? {} : { removesForGood }),
+    });
+  },
+  run: vi.fn(() => Promise.resolve({ swept: 0 })),
+});
+
 /** An operation only this machine's door runs. */
 const localOnly = readOperation({
   id: `${FIXTURE_POSTS}.local`,
@@ -169,6 +217,9 @@ for (const dialect of getConfiguredTestDialects()) {
     ) => Promise<Answer>;
     let credentials: CliCredentialService;
     let postId: string;
+    /** The site's environment as the door reads it for each call. */
+    let environment: () => Promise<"staging" | "production"> = () =>
+      Promise.resolve("production");
     const tokens: Record<"ada" | "ed" | "pass" | "key", string> = {
       ada: "",
       ed: "",
@@ -275,7 +326,13 @@ for (const dialect of getConfiguredTestDialects()) {
 
       fixtures = localFixtures();
       const list = await assembleOperationList({
-        core: [...Object.values(fixtures), purge, localOnly, contentUpdateLike],
+        core: [
+          ...Object.values(fixtures),
+          purge,
+          sweep,
+          localOnly,
+          contentUpdateLike,
+        ],
       });
       const door = createCommandDoor(() =>
         Promise.resolve({
@@ -295,6 +352,7 @@ for (const dialect of getConfiguredTestDialects()) {
           actorFor: siteActorFor(t.adapter),
           // The site's own run record, as the live door is handed it.
           runs: () => t.getService("dataRuns"),
+          siteEnvironment: () => environment(),
         })
       );
       whoIs = async token => {
@@ -341,13 +399,14 @@ for (const dialect of getConfiguredTestDialects()) {
     beforeEach(() => {
       recordAILock({ environment: {} });
       vi.clearAllMocks();
+      environment = () => Promise.resolve("production");
     });
 
     afterEach(() => {
       forgetAILock();
     });
 
-    it("caps an agent pass at each level by the run's own level, and runs no critical one", async () => {
+    it("caps an agent pass at each level by the run's own level, and holds a critical one for the page on the live site", async () => {
       const ops = {
         read: { operation: fixtures.list.id, input: {} },
         draft: {
@@ -367,13 +426,13 @@ for (const dialect of getConfiguredTestDialects()) {
           read: undefined,
           draft: EXCEEDED,
           change: EXCEEDED,
-          critical: APPROVAL,
+          critical: EXCEEDED,
         },
         drafts: {
           read: undefined,
           draft: undefined,
           change: EXCEEDED,
-          critical: APPROVAL,
+          critical: EXCEEDED,
         },
         full: {
           read: undefined,
@@ -420,6 +479,75 @@ for (const dialect of getConfiguredTestDialects()) {
         tokens.pass
       );
       expect(unraised.status).toBe(200);
+    });
+
+    it("holds a critical run for the page on production, from an agent pass at Full and a person's sign-in at Read only, and runs it on staging", async () => {
+      const critical = { operation: purge.id, input: {} };
+      const asked = [
+        ["full", tokens.pass],
+        ["read-only", tokens.ada],
+      ] as const;
+      for (const [setting, token] of asked) {
+        await storeLevel(setting);
+        const held = await serve(critical, token);
+        expect(held.status, setting).toBe(403);
+        expect(codeOf(held), setting).toBe("APPROVALS_NOT_AVAILABLE");
+        expect((held.body.error as { message: string }).message).toContain(
+          "approval page"
+        );
+      }
+      expect(purge.run).not.toHaveBeenCalled();
+
+      environment = () => Promise.resolve("staging");
+      for (const [setting, token] of asked) {
+        await storeLevel(setting);
+        expect((await serve(critical, token)).status, setting).toBe(200);
+      }
+      expect(purge.run).toHaveBeenCalledTimes(2);
+      // Staging lifts the page, never the cap: at Drafts the pass is refused.
+      await storeLevel("drafts");
+      expect(codeOf(await serve(critical, tokens.pass))).toBe(
+        "AI_ACCESS_LEVEL_EXCEEDED"
+      );
+    });
+
+    it("reads an environment that can't be read as production", async () => {
+      environment = () => Promise.reject(new Error("no stamp yet"));
+      await storeLevel("full");
+      const held = await serve({ operation: purge.id, input: {} }, tokens.pass);
+      expect(codeOf(held)).toBe("APPROVALS_NOT_AVAILABLE");
+      expect(purge.run).not.toHaveBeenCalled();
+    });
+
+    it("refuses a bulk change, or one that removes data for good, with no safety copy, on staging and production", async () => {
+      await storeLevel("full");
+      for (const where of ["staging", "production"] as const) {
+        environment = () => Promise.resolve(where);
+        for (const token of [tokens.pass, tokens.ada]) {
+          const answers = await Promise.all(
+            [
+              { count: 26, removesForGood: false },
+              { count: 1, removesForGood: true },
+              // Left unsaid on a run that destroys: counted as for good.
+              { count: 1 },
+            ].map(input => serve({ operation: sweep.id, input }, token))
+          );
+          for (const answer of answers) {
+            expect(answer.status, where).toBe(409);
+            expect(codeOf(answer), where).toBe("SAFETY_COPY_NOT_AVAILABLE");
+          }
+          // The controls: 25 items that remove nothing for good run.
+          const ran = await serve(
+            {
+              operation: sweep.id,
+              input: { count: 25, removesForGood: false },
+            },
+            token
+          );
+          expect(ran.status, where).toBe(200);
+        }
+      }
+      expect(sweep.run).toHaveBeenCalledTimes(4);
     });
 
     it("lets a person's own sign-in at Read only run a change they hold", async () => {

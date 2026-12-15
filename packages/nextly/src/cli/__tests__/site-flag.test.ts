@@ -432,6 +432,25 @@ describe("a command run on a saved site", () => {
     expect(run.stderr).toContain("This site's AI access is Read only");
   });
 
+  it("reads the approval policy's refusal as the command line's own code, with exit 2", async () => {
+    await signIn();
+    answersCaller("Sara Malik");
+    site.routes.set("POST /command", () => ({
+      status: 409,
+      body: {
+        error: {
+          code: "SAFETY_COPY_NOT_AVAILABLE",
+          message:
+            "This run changes more than 25 items at once or removes data for good, which needs a safety copy first, and this version of Nextly can't take one yet, so nothing was changed.",
+        },
+      },
+    }));
+    const run = await nextly("posts", "list", "--site", "live");
+    expect(run.code).toBe(2);
+    expect(run.stderr).toContain("SAFETY_COPY_NOT_AVAILABLE");
+    expect(run.stderr).toContain("needs a safety copy first");
+  });
+
   it("hands back a long operation's run started on the site, with how to follow it there", async () => {
     await signIn();
     answersCaller("Sara Malik");

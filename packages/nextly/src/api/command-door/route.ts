@@ -46,7 +46,6 @@ import { cliCredentialStore } from "../../auth/cli-credentials/store";
 import { acceptedOwnOrigin, validateOrigin } from "../../auth/csrf/validate";
 import { requireApiKeyAuth } from "../../auth/middleware";
 import { getService } from "../../di";
-import type { AIAccessLevel } from "../../domains/ai/ai-contract";
 import { aiTurnedOff } from "../../domains/ai/ai-switch";
 import { effectiveAIAccessLevel } from "../../domains/command-door/ai-access-setting";
 import {
@@ -83,7 +82,11 @@ import {
   PROTOCOL_VERSION_HEADER,
   protocolVersionRefusal,
 } from "./discovery/protocol";
-import { runAtCommandDoor, type CommandDoorRunDeps } from "./run";
+import {
+  runAtCommandDoor,
+  type CommandDoorAccess,
+  type CommandDoorRunDeps,
+} from "./run";
 
 /** An authentication that found no caller. */
 type RefusedAuthentication = Extract<CommandDoorAuthentication, { ok: false }>;
@@ -161,21 +164,21 @@ function finished(req: Request, response: Response): Response {
 /**
  * Refuse a call before anyone is asked who they are: while AI access is Off
  * (check 1), and from another site's browser (check 2). Answers the level
- * in force, which the call's run is held to: read once per call, so a
- * change applies to the next call.
+ * in force and whether the AI lock holds it, which the call's run is held
+ * to: read once per call, so a change applies to the next call.
  */
 async function refuseWhileShut(
   req: Request,
   meta: CommandDoorDeps["meta"]
-): Promise<AIAccessLevel> {
-  const { level } = await effectiveAIAccessLevel(meta);
+): Promise<CommandDoorAccess> {
+  const { level, lockedBy } = await effectiveAIAccessLevel(meta);
   if (level === "off") throw shut("command-door-ai-access-off");
   if (fromAnotherSite(req)) {
     throw NextlyError.originRefused({
       logContext: { reason: "command-door-browser-request" },
     });
   }
-  return level;
+  return { level, locked: lockedBy !== null };
 }
 
 /**
@@ -248,13 +251,13 @@ async function admittedCaller(
 /**
  * The door's answer to an admitted caller: its one path and verb (check 6),
  * then the operation the call names, run as the caller at the AI access
- * `level` read for this call (check 7).
+ * level and lock read for this call (check 7).
  */
 function answerAdmitted(
   req: Request,
   params: readonly string[],
   caller: CommandDoorCaller,
-  level: AIAccessLevel,
+  access: CommandDoorAccess,
   deps: CommandDoorDeps
 ): Promise<Response> {
   if (isCallerPath(params) && req.method === "GET") {
@@ -278,7 +281,7 @@ function answerAdmitted(
       logContext: { reason: "command-door-request-too-large" },
     });
   }
-  return runAtCommandDoor(req, caller, level, deps);
+  return runAtCommandDoor(req, caller, access, deps);
 }
 
 /**
@@ -339,14 +342,14 @@ export function createCommandDoor(
     async (req: Request, params: readonly string[]): Promise<Response> => {
       if (aiTurnedOff()) throw shut("command-door-ai-locked");
       const site = await deps();
-      const level = await refuseWhileShut(req, site.meta);
+      const access = await refuseWhileShut(req, site.meta);
       if (asksForDiscovery(req, params)) return discoveryAnswer(req, site);
       const unserved = protocolVersionRefusal(
         req.headers.get(PROTOCOL_VERSION_HEADER)
       );
       if (unserved) throw unserved;
       const caller = await admittedCaller(req, site);
-      return answerAdmitted(req, params, caller, level, site);
+      return answerAdmitted(req, params, caller, access, site);
     }
   );
   return async (req, params) => finished(req, await handled(req, params));
@@ -379,6 +382,14 @@ async function liveDeps(): Promise<CommandDoorDeps> {
     // The run record the jobs runner and the command line share, so a run started here is the
     // one `nextly jobs` follows.
     runs: () => getService("dataRuns"),
+    // Decided once per database, and the same answer at every later ask;
+    // loaded once a call reaches an operation, like the operation list.
+    siteEnvironment: async () => {
+      const { currentSiteEnvironment } = await import(
+        "../../domains/environments/current"
+      );
+      return (await currentSiteEnvironment()).environment;
+    },
   };
 }
 
