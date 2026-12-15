@@ -35,16 +35,18 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, relative, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { pluginAdminSlug } from "../../../plugins/admin-meta";
+import { definePlugin } from "../../../plugins/plugin-context";
 import { createTestNextly } from "../../../plugins/test-nextly";
 import { createDynamicHandlers } from "../../../routeHandler";
 import {
@@ -53,7 +55,6 @@ import {
   entryArgs,
   runNextly,
 } from "../../__tests__/helpers/run-nextly";
-import { clearConfigCache, loadConfig } from "../../utils/config-loader";
 
 import {
   onlyFixtureRegistry,
@@ -417,19 +418,33 @@ describe("nextly plugins add applies the plan as one step", () => {
       expect(manifest.dependencies["@acme/apply-notes"]).toBe("1.0.0");
       expect(site.runs()).toEqual(["add @acme/apply-notes@1.0.0"]);
 
-      // The site starts with the config as the run left it: the plugin
-      // resolved from the project, its route answering.
-      clearConfigCache();
-      const { config: loaded } = await loadConfig({ cwd: site.cwd });
-      clearConfigCache();
-      const plugins = loaded.plugins ?? [];
-      expect(plugins.map(each => each.name)).toContain("@acme/apply-notes");
-      const handle = await createTestNextly({ plugins });
+      // The site starts with the config as the run left it: a fresh process
+      // loads it and finds the plugin registered...
+      const info = await runNextly(
+        ["plugins", "info", "@acme/apply-notes"],
+        site.cwd,
+        site.env
+      );
+      expect(info.status, info.stdout + info.stderr).toBe(0);
+      // ...and the plugin the project resolves starts, its route answering.
+      const resolved = realpathSync(
+        join(site.cwd, "node_modules/@acme/apply-notes/index.js")
+      );
+      const { notesPlugin } = (await import(pathToFileURL(resolved).href)) as {
+        notesPlugin: Parameters<typeof definePlugin>[0];
+      };
+      const handle = await createTestNextly({
+        plugins: [definePlugin(notesPlugin)],
+      });
       try {
-        const slug = pluginAdminSlug("@acme/apply-notes");
+        // Served under the plugin's raw package name, as the dispatcher mounts it.
         const res = await createDynamicHandlers().GET(
-          new Request(`http://localhost/api/plugins/${slug}/ping`),
-          { params: Promise.resolve({ params: ["plugins", slug, "ping"] }) }
+          new Request("http://localhost/api/plugins/@acme/apply-notes/ping"),
+          {
+            params: Promise.resolve({
+              params: ["plugins", "@acme", "apply-notes", "ping"],
+            }),
+          }
         );
         expect(res.status, await res.clone().text()).toBe(200);
         expect(await res.json()).toEqual({ pong: true });

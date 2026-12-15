@@ -822,6 +822,44 @@ export default defineConfig({ plugins: [made.plugin] });
     });
   });
 
+  describe("the declaration against the installed plugin", () => {
+    /** A plugin declaring the outbound host `declared`, whose definition reaches `defined`. */
+    async function reaching(declared: string[], defined: string[]) {
+      const manifest = {
+        ...PLAIN.manifest,
+        nextly: {
+          format: 1,
+          core: "*",
+          databases: ["sqlite"],
+          plugin: { export: "acmePlugin" },
+          access: { outbound: declared },
+        },
+      };
+      const capabilities =
+        defined.length === 0
+          ? ""
+          : `, capabilities: { net: { outbound: ${JSON.stringify(defined)} } }`;
+      await installed({
+        manifest,
+        entry: `export const acmePlugin = { name: "@acme/p", version: "1.0.0", nextly: "*"${capabilities} };\n`,
+      });
+    }
+
+    it("adds a plugin that reaches less than it declares, as the form builder before a bot check is set", async () => {
+      await reaching(["api.example.com"], []);
+      expect(await add({ skipInstall: true })).toBeUndefined();
+      expect(await config()).toContain("plugins: [acmePlugin],");
+    });
+
+    it("refuses a plugin that reaches more than it declares, naming the host", async () => {
+      await reaching(["api.example.com"], ["api.example.com", "evil.example"]);
+      expect(await add({ skipInstall: true })).toBe(2);
+      expect(output.join("\n")).toContain("(PLUGIN_DECLARATION_DISAGREES)");
+      expect(output.join("\n")).toContain('"evil.example"');
+      expect(await config()).toBe(CONFIG);
+    });
+  });
+
   describe("the result", () => {
     it("says what was done, what to do next and how to remove it, as text and in the document", async () => {
       await installed(PLAIN);

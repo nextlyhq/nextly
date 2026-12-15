@@ -60,7 +60,10 @@ import type { PluginCatalogueEntry } from "../../plugins/catalogue/catalogue";
 import { pluginLookAlike } from "../../plugins/catalogue/look-alike";
 import { resolvePluginName } from "../../plugins/catalogue/resolve";
 import { pluginTierOf } from "../../plugins/catalogue/tier";
-import { comparePluginPackageDeclaration } from "../../plugins/declaration/compare";
+import {
+  comparePluginPackageDeclaration,
+  type PluginDeclarationDifference,
+} from "../../plugins/declaration/compare";
 import type { PluginSiteFacts } from "../../plugins/declaration/fits-site";
 import { readPluginPackageDeclaration } from "../../plugins/declaration/read";
 import type { PluginDefinition } from "../../plugins/plugin-context";
@@ -850,6 +853,29 @@ interface Registered {
 }
 
 /**
+ * Whether `difference` is access the declaration grants and the plugin, as
+ * registered, does not use: an outbound host, a secret or a yes-or-no access
+ * it reaches only once configured, as the form builder reaches a bot check's
+ * host only once its secret is set. The declaration is what the plugin may
+ * reach at most, so reaching less is no disagreement; reaching more is.
+ * Told apart by the comparison's own wording for that direction.
+ */
+function reachesLessThanDeclared(
+  difference: PluginDeclarationDifference
+): boolean {
+  if (difference.kind !== "access") return false;
+  return (
+    difference.message.startsWith("The declaration lists the ") ||
+    difference.message.startsWith(
+      "The declaration's access says the plugin "
+    ) ||
+    difference.message.endsWith(
+      "and the plugin's definition has no outbound access (capabilities.net)."
+    )
+  );
+}
+
+/**
  * How the installed package is registered, the options it asks for, and the
  * plugin those make, with its declaration read again from the installed
  * package and checked against the plugin's own definition: read and checked
@@ -885,7 +911,7 @@ async function planRegistration(
     const differences = comparePluginPackageDeclaration(
       reading.declaration,
       plugin as PluginDefinition
-    );
+    ).filter(difference => !reachesLessThanDeclared(difference));
     if (differences.length > 0) {
       throw pluginDeclarationDisagrees(
         name,
