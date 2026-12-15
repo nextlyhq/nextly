@@ -433,6 +433,25 @@ describe("a size, Fixed or Fluid", () => {
     fireEvent.keyDown(keep, { key: "Escape" });
     expect(queryFixedNote(editor)).toBeNull();
     expect(onChange).not.toHaveBeenCalled();
+    // Only the question went: the editor around it is still open.
+    expect(editor.isConnected).toBe(true);
+    expect(choice(editor, "Fluid").getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("switched to Fixed by the keyboard, cancels on Escape where focus stays, closing nothing else", async () => {
+    const onChange = vi.fn();
+    render(<Hosted tokens={SIZES} onChange={onChange} />);
+    const editor = await openEditor(/^Soft/);
+    const fixed = choice(editor, "Fixed");
+    fireEvent.click(fixed);
+    // CONTROL: the question is asked.
+    expect(fixedNote(editor)).toBeTruthy();
+    // Pressing Fixed moves no focus: Escape is pressed on the choice itself.
+    fireEvent.keyDown(fixed, { key: "Escape" });
+    expect(queryFixedNote(editor)).toBeNull();
+    expect(onChange).not.toHaveBeenCalled();
+    // Only the question went: the editor around it is still open.
+    expect(editor.isConnected).toBe(true);
     expect(choice(editor, "Fluid").getAttribute("aria-checked")).toBe("true");
   });
 

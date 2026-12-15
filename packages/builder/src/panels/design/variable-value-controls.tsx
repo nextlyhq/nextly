@@ -34,7 +34,7 @@ import {
 } from "@nextlyhq/ui";
 import * as React from "react";
 
-import { isInput } from "../../canvas/dom-kind";
+import { isElement, isInput } from "../../canvas/dom-kind";
 import {
   customFluidSizes,
   FIXED_KEEPS_WORDS,
@@ -526,6 +526,28 @@ export function SizeModes({
     // A custom value becomes what it comes to at the range's two ends.
     fluid.onFluid(startingSizes(fluid, range));
   };
+  // While Fixed's question is asked, Escape anywhere in the field cancels
+  // it, as Cancel does: on its buttons, and on the Fixed choice, where a
+  // keyboard press leaves focus. Heard on the window as it starts down, so
+  // it goes no further: the popup the field is in hears Escape on its
+  // document on the way down too, and would close.
+  const fieldRef = React.useRef<HTMLDivElement>(null);
+  const asking = kept !== undefined;
+  React.useEffect(() => {
+    const field = fieldRef.current;
+    const view = field?.ownerDocument.defaultView;
+    if (!asking || field === null || view === null || view === undefined) {
+      return;
+    }
+    const cancel = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      if (!isElement(event.target) || !field.contains(event.target)) return;
+      event.stopPropagation();
+      setAsked(undefined);
+    };
+    view.addEventListener("keydown", cancel, { capture: true });
+    return () => view.removeEventListener("keydown", cancel, { capture: true });
+  }, [asking]);
   const keep = (): void => {
     if (keeping === undefined || kept === undefined) return;
     madeFixed.current = {
@@ -538,7 +560,7 @@ export function SizeModes({
     field.onCommit(kept);
   };
   return (
-    <div className="nx-vars-editor__field nx-size-modes">
+    <div className="nx-vars-editor__field nx-size-modes" ref={fieldRef}>
       <div className="nx-size-modes__head">
         <span className="nx-vars-editor__label" id={headingId}>
           {heading}
@@ -562,25 +584,18 @@ export function SizeModes({
         </fieldset>
       </div>
       {kept === undefined ? null : (
-        // Escape anywhere in the question cancels it, as Cancel does, and
-        // goes no further, so it closes nothing around the editor.
-        <div
-          className="nx-vars-editor__hint"
-          onKeyDown={event => {
-            if (event.key !== "Escape") return;
-            event.stopPropagation();
-            setAsked(undefined);
-          }}
-        >
+        // Escape is answered by the field around it (`fieldRef`).
+        <div className="nx-vars-editor__hint">
           {/* Announced as it appears: pressing Fixed moves no focus, so a
               screen reader learns of the question here. */}
           <span id={keepsId} role="status">
             {FIXED_KEEPS_WORDS.note(kept)}
           </span>
           <span>
+            {/* Keep acts; Cancel backs out, so it is the outline button at
+                Keep's height, as every builder popup's Cancel is. */}
             <Button
               type="button"
-              variant="outline"
               size="sm"
               className="nx-vars-editor__button"
               aria-describedby={keepsId}
@@ -590,7 +605,7 @@ export function SizeModes({
             </Button>
             <Button
               type="button"
-              variant="ghost"
+              variant="outline"
               size="sm"
               className="nx-vars-editor__button"
               aria-describedby={keepsId}
