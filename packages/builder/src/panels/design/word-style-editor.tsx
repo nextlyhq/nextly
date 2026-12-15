@@ -77,7 +77,7 @@ export function siteColorName(
  * value, a color of its own as it is; nothing for none, or one the format
  * would not draw.
  */
-export function drawnColor(
+function drawnColor(
   color: WordStyleDraft["color"],
   tokens: SiteTokenSet | undefined,
   mode: TokenMode

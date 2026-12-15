@@ -20,9 +20,7 @@ import { WordStyleEditor } from "./word-style-editor";
 import { NEW_WORD_STYLE, type WordStyleDraft } from "./word-style-plans";
 
 /** A made style's row, for focus to go to once it is drawn. */
-export function wordStyleRow(
-  id: string
-): (page: Document) => HTMLElement | null {
+function wordStyleRow(id: string): (page: Document) => HTMLElement | null {
   return page =>
     page.querySelector<HTMLElement>(`[data-word-style="${CSS.escape(id)}"]`);
 }
