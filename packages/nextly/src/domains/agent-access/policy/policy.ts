@@ -22,9 +22,9 @@
  *    and command-line sign-ins included.
  * 5. Above Off the level caps agents and AI apps only: Read only lets them
  *    read, Drafts adds drafts, and Full lets agents run every level. AI apps
- *    go no higher than Drafts whatever the setting. A command-line sign-in,
- *    a person in the admin and an ordinary API key keep their own
- *    permissions or grants and are not capped.
+ *    go no higher than Drafts whatever the setting. A command-line sign-in
+ *    and an ordinary API key keep their own permissions or grants and are
+ *    not capped.
  * 6. Through those doors, on a site that isn't on the person's machine, a run
  *    that changes more than {@link BULK_NUMBER} items, or removes data for
  *    good, needs a safety copy first. Nothing can take one yet, so such a
@@ -33,8 +33,7 @@
  *    command-line sign-in waits for the approval page. A command-line
  *    sign-in counts whoever is typing, since an agent driving a person's
  *    terminal looks like the person. Staging (a host's preview deployments
- *    included) and the person's own machine never use the page, and a
- *    person in the admin confirms with the admin's own confirmation.
+ *    included) and the person's own machine never use the page.
  * 8. Everything else runs, within the caller's permissions, which the run
  *    path checks on its own.
  *
@@ -82,11 +81,12 @@ import {
 export const BULK_NUMBER = 25;
 
 /**
- * Who started a run, as the policy tells them apart.
+ * Who started a run, as the policy tells them apart. A person in the admin
+ * is none of them: the admin confirms with its own confirmation, and its
+ * routes decide what a person may do there, so they never ask this policy.
  *
  * - `local-cli`: the CLI on the person's own machine, against a database on
  *   that machine, acting as the local owner, whoever is typing;
- * - `person-session`: a person signed in to the admin, in their browser;
  * - `cli-sign-in`: a person's command-line sign-in, reaching a site through
  *   its command door, whoever is typing;
  * - `agent-pass`: an agent pass made from a command-line sign-in;
@@ -98,7 +98,6 @@ export const BULK_NUMBER = 25;
  */
 export const POLICY_CALLERS = Object.freeze([
   "local-cli",
-  "person-session",
   "cli-sign-in",
   "agent-pass",
   "ai-app",
@@ -249,7 +248,6 @@ const AI_APP_CEILING: RiskLevel = "draft";
 /** What each caller is called in a reason. */
 const CALLER_WORDS: Readonly<Record<PolicyCaller, string>> = Object.freeze({
   "local-cli": "The command line on this machine",
-  "person-session": "A person in the admin",
   "cli-sign-in": "A command-line sign-in",
   "agent-pass": "An agent",
   "ai-app": "An AI app",
