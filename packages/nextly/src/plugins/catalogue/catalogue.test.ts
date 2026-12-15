@@ -87,6 +87,75 @@ describe("reading the catalogue file", () => {
   });
 });
 
+describe("a Labs plugin in the catalogue file", () => {
+  const labs = {
+    package: "@nextly-labs/charts",
+    shortName: "charts",
+    description: "Charts for Nextly",
+  };
+
+  it("carries its owner and next review, from its nextlyLabs block", () => {
+    const [entry] = readPluginCatalogue({
+      format: 1,
+      plugins: [{ ...labs, owner: "Nextly Labs", nextReview: "2027-06-01" }],
+    });
+    expect(entry).toMatchObject({
+      tier: "labs",
+      owner: "Nextly Labs",
+      nextReview: "2027-06-01",
+    });
+    expect(entry.archived).toBeUndefined();
+    expect(entry.graduatedTo).toBeUndefined();
+  });
+
+  it("has no owner or next review when its package gives none", () => {
+    const [entry] = readPluginCatalogue({ format: 1, plugins: [labs] });
+    expect(entry.tier).toBe("labs");
+    expect(entry).not.toHaveProperty("owner");
+    expect(entry).not.toHaveProperty("nextReview");
+  });
+
+  it("carries the archived mark and its reason, and the Official package a graduated one moved to", () => {
+    const [archived, graduated] = readPluginCatalogue({
+      format: 1,
+      plugins: [
+        { ...labs, archived: { reason: "Nextly's own charts do this now." } },
+        {
+          ...labs,
+          package: "@nextly-labs/maps",
+          shortName: "maps",
+          graduatedTo: "@nextlyhq/plugin-maps",
+        },
+      ],
+    });
+    expect(archived.archived).toEqual({
+      reason: "Nextly's own charts do this now.",
+    });
+    expect(graduated.graduatedTo).toBe("@nextlyhq/plugin-maps");
+  });
+
+  it("gives an Official plugin none of the Labs fields, even where its record holds them", () => {
+    const [entry] = readPluginCatalogue({
+      format: 1,
+      plugins: [
+        {
+          package: "@nextlyhq/plugin-seo",
+          shortName: "seo",
+          description: "SEO for Nextly",
+          owner: "Nextly Labs",
+          nextReview: "2027-06-01",
+          archived: { reason: "Gone." },
+          graduatedTo: "@nextlyhq/plugin-other",
+        },
+      ],
+    });
+    expect(entry.tier).toBe("official");
+    for (const field of ["owner", "nextReview", "archived", "graduatedTo"]) {
+      expect(entry).not.toHaveProperty(field);
+    }
+  });
+});
+
 describe("the plugin catalogue", () => {
   it("holds Nextly's five plugins, each by its short name", () => {
     expect(
@@ -136,6 +205,40 @@ describe("the plugin catalogue", () => {
         entry => entry.declaration.kind !== "declared"
       ).map(entry => [entry.package, entry.declaration.kind])
     ).toEqual([]);
+  });
+
+  it("gives Nextly's own plugins the tints of the approved palette, and slate to one with none", () => {
+    // The tint each plugin's tile is drawn in. Accounts is listed under both
+    // names it may ship by, so it is checked as soon as its declaration is
+    // in the catalogue; a plugin not listed here names no tint, and its tile
+    // is slate.
+    const tints: Readonly<Record<string, string>> = {
+      "@nextlyhq/plugin-seo": "blue",
+      "@nextlyhq/plugin-form-builder": "green",
+      "@nextlyhq/plugin-page-builder": "violet",
+      "@nextlyhq/plugin-mcp": "teal",
+      "@nextlyhq/plugin-accounts": "amber",
+      "@nextly-labs/accounts": "amber",
+    };
+    const drawn = PLUGIN_CATALOGUE.map(entry => [
+      entry.package,
+      entry.declaration.kind === "declared"
+        ? entry.declaration.declaration.admin?.tint
+        : undefined,
+    ]);
+    expect(drawn).toEqual(
+      PLUGIN_CATALOGUE.map(entry => [entry.package, tints[entry.package]])
+    );
+    // Not passed by a catalogue that lost its plugins: the four with a
+    // declaration today are checked.
+    expect(
+      drawn.filter(([, tint]) => tint !== undefined).map(([name]) => name)
+    ).toEqual([
+      "@nextlyhq/plugin-seo",
+      "@nextlyhq/plugin-form-builder",
+      "@nextlyhq/plugin-page-builder",
+      "@nextlyhq/plugin-mcp",
+    ]);
   });
 
   it("gives each plugin its one line", () => {

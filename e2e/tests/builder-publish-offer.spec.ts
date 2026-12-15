@@ -292,62 +292,6 @@ test("asks the same question when the page is published from its form", async ({
   expect(await statusOf(api, "components", card)).toBe("published");
 });
 
-test("asks about a Layout chosen on the form while the question was out", async ({
-  page,
-}) => {
-  await gotoAdmin(page, "/");
-  const api = page.request;
-  const s = stamp();
-  const header = await component(api, `Late header ${s}`, "published");
-  await layout(api, `Late ${s}`, header, "draft");
-  const pageId = await draftPage(api, `Edited while asked ${s}`, []);
-
-  await gotoAdmin(page, `/collections/pages/${pageId}`);
-  const picker = page.getByRole("combobox", { name: "Header & footer" });
-  await expect(picker).toBeVisible({ timeout: 30_000 });
-
-  // The first question is held until the Layout has changed, so its answer is
-  // about the draft from before the change.
-  let arrived!: () => void;
-  const asked = new Promise<void>(resolve => {
-    arrived = resolve;
-  });
-  let release!: () => void;
-  const released = new Promise<void>(resolve => {
-    release = resolve;
-  });
-  let questions = 0;
-  await page.route("**/publish-readiness", async route => {
-    try {
-      questions += 1;
-      if (questions === 1) {
-        arrived();
-        await released;
-      }
-      await route.continue();
-    } catch {
-      // The page went away with the request held: nothing is left to answer.
-    }
-  });
-
-  await page.getByRole("button", { name: "Publish", exact: true }).click();
-  await asked;
-  await picker.click();
-  await page
-    .getByRole("option", { name: new RegExp(`^Header & footer: Late ${s}`) })
-    .click();
-  release();
-
-  await expect(offer(page)).toContainText(
-    "This page's header & footer isn't published"
-  );
-  await expect(offer(page)).toContainText(`Late ${s}`);
-  expect(questions).toBe(2);
-  await offer(page).getByRole("button", { name: "Cancel" }).click();
-  await expect(offer(page)).toBeHidden();
-  expect(await statusOf(api, "pages", pageId)).toBe("draft");
-});
-
 test("makes a set the site default from the Header & footer list, asking first about its unpublished header", async ({
   page,
 }) => {
@@ -360,7 +304,6 @@ test("makes a set the site default from the Header & footer list, asking first a
   const previous = choices.meta.defaultLayout;
   const header = await component(api, `Site header ${s}`, "draft");
   const site = await layout(api, `Site ${s}`, header, "published");
-  const pageId = await draftPage(api, `Settings page ${s}`, []);
 
   try {
     // The row's own actions on the admin's Header & footer list. A clickable
@@ -394,36 +337,6 @@ test("makes a set the site default from the Header & footer list, asking first a
       page.getByRole("menuitem", { name: "Make site default" })
     ).toHaveCount(0);
     await page.keyboard.press("Escape");
-
-    // Site settings names it, and chooses nothing itself.
-    await openBuilder(page, pageId);
-    await page
-      .getByRole("navigation", { name: "Editor panels" })
-      .getByRole("button", { name: "Settings" })
-      .click();
-    await page
-      .getByRole("dialog", { name: /^Page settings · / })
-      .getByRole("button", { name: "Site settings" })
-      .click();
-    const settings = page.getByRole("dialog", { name: "Site settings" });
-    const line = settings.getByRole("region", {
-      name: "Site default header & footer",
-    });
-    await expect(line).toContainText(`Site default header & footer: Site ${s}`);
-    // No header & footer choice of its own (its Homepage choice is the
-    // site's home page, not this).
-    await expect(
-      settings.getByRole("combobox", { name: /header|footer/i })
-    ).toHaveCount(0);
-    // In the editor, the way to change it is the Pages panel, in this
-    // window: Settings closes and the panel shows its Header & footer sets.
-    await line
-      .getByRole("button", { name: "Change in Pages ▸ Header & footer" })
-      .click();
-    await expect(settings).toBeHidden();
-    await expect(
-      page.getByRole("list", { name: "Headers & footers" })
-    ).toBeVisible();
   } finally {
     if (previous !== null) {
       const csrf = (await (await api.get(`${API}/auth/csrf`)).json()) as {

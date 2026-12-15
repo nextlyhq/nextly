@@ -326,6 +326,16 @@ describe("a row's steps", () => {
     expect(offered).toContain("Section padding (sides)");
   });
 
+  it("keeps Custom… at the list's foot, in view however many steps it offers", () => {
+    mount(SECTION());
+    fireEvent.click(picker("Padding", "Top & bottom"));
+    const custom = screen.getByRole("option", { name: /^Custom…/ });
+    // In the list's footer, which stays at its foot while the steps scroll,
+    // rather than last in a list a person scrolls to reach it.
+    expect(custom.closest('[data-slot="select-footer"]')).not.toBeNull();
+    expect(screen.getAllByRole("option").at(-1)).toBe(custom);
+  });
+
   it("writes a picked step to both sides of the row, as the site's variable", () => {
     mount(SECTION());
     choose("Padding", "Top & bottom", /^Roomy/);
@@ -767,6 +777,26 @@ describe("a refused custom number", () => {
     );
     expect(stored("padding")).toBeUndefined();
   });
+
+  it("marks the number invalid as it is typed, described by why", () => {
+    mount(SECTION());
+    choose("Padding", "Sides", /^Custom…/);
+    const input = within(rowOf("Padding", "Sides")).getByRole("textbox", {
+      name: "Sides",
+    });
+    // A unit on its way in, as a person types "24px".
+    fireEvent.change(input, { target: { value: "24p" } });
+    // The field itself says it holds a value that was refused, and a screen
+    // reader hears why from the line under the rows.
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    const why = within(group("Padding")).getByRole("alert");
+    expect(input.getAttribute("aria-describedby")?.split(" ")).toContain(
+      why.id
+    );
+    // The unit typed whole: a value the rows take clears the mark.
+    fireEvent.change(input, { target: { value: "24px" } });
+    expect(input.getAttribute("aria-invalid")).toBeNull();
+  });
 });
 
 describe("a side holding the variable the other side is in force from", () => {
@@ -780,5 +810,37 @@ describe("a side holding the variable the other side is in force from", () => {
     );
     expect(shown("Padding", "Top & bottom")).toBe("Normal");
     expect(dotted("Padding", "Top & bottom")).toBe(true);
+  });
+});
+
+describe("a row whose value in force is a site variable no step names", () => {
+  it("names the variable, never the CSS that reads it", () => {
+    // A Button's padding is its own site variables, which no padding list
+    // offers: "Button padding (top and bottom)", not var(--site-…).
+    mount(pageOf(nodeOf("b", "core/button")), "b");
+    expect(shown("Padding", "Top & bottom")).toMatch(
+      /^Button padding \(top and bottom\) · /
+    );
+    expect(shown("Padding", "Sides")).toMatch(/^Button padding \(sides\) · /);
+    expect(group("Padding").textContent).not.toContain("var(");
+  });
+
+  it("says a keyword as written, and CSS no name reads in words", () => {
+    // A centred block's sides: "auto" is a value a person reads, kept.
+    mount(
+      pageOf(
+        nodeOf("s", "core/section", {
+          styles: at({
+            margin: { inlineStart: "auto", inlineEnd: "auto" },
+            padding: {
+              blockStart: "calc(1rem + 2px)",
+              blockEnd: "calc(1rem + 2px)",
+            },
+          }),
+        })
+      )
+    );
+    expect(shown("Margin", "Sides")).toBe("Custom · auto");
+    expect(shown("Padding", "Top & bottom")).toBe("Custom · CSS value");
   });
 });

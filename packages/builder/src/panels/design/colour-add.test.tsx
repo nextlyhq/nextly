@@ -12,6 +12,7 @@
  */
 import type { SiteTokenSet } from "@nextlyhq/blocks-engine";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -22,8 +23,11 @@ import {
 import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { heightClass, variantOf } from "../../shared/button-pair.fixture";
+
 import { colourGroups } from "./colour-groups";
 import { TokensPanel } from "./tokens-panel";
+import { pressOutside } from "../../shared/press-outside.fixture";
 
 afterEach(cleanup);
 
@@ -162,6 +166,17 @@ describe.each(ENTRY_POINTS)("%s", (_where, button, filed, listedIn) => {
     ).toEqual(["Cancel", "Add color"]);
   });
 
+  it("draws Cancel as the outline button at Add color's height", async () => {
+    render(<Host onChange={vi.fn()} />);
+    const form = await open();
+    const cancel = within(form).getByRole("button", { name: "Cancel" });
+    const add = within(form).getByRole("button", { name: "Add color" });
+    expect(variantOf(cancel)).toBe("outline");
+    expect(variantOf(add)).toBe("default");
+    expect(heightClass(add)).not.toBe("");
+    expect(heightClass(cancel)).toBe(heightClass(add));
+  });
+
   it("adds nothing until Add color, then the colour, named, where this add files it", async () => {
     const onChange = vi.fn();
     render(<Host onChange={onChange} />);
@@ -209,7 +224,7 @@ describe.each(ENTRY_POINTS)("%s", (_where, button, filed, listedIn) => {
           key: "Escape",
         }),
     ],
-    ["a click outside", () => fireEvent.pointerDown(document.body)],
+    ["a click outside", () => pressOutside()],
   ] as const)("adds nothing on %s", async (_how, close) => {
     const onChange = vi.fn();
     render(<Host onChange={onChange} />);
@@ -217,7 +232,7 @@ describe.each(ENTRY_POINTS)("%s", (_where, button, filed, listedIn) => {
     fireEvent.change(within(form).getByLabelText("Name"), {
       target: { value: "Accent" },
     });
-    close(form);
+    await act(async () => close(form));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(onChange).not.toHaveBeenCalled();
     expect(listed()).toEqual(["Brand", "Text", "Background"]);

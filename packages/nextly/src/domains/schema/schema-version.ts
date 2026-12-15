@@ -161,6 +161,24 @@ export async function readSchemaVersion(
 }
 
 /**
+ * The schema version a person is told the database is at: the newest app
+ * migration the stored version names, or null where it names none (a
+ * database never migrated, or a row this release can't read). The one
+ * reading `nextly migrate status` reports and a site's command door
+ * answers with, so the two never name a database's version differently.
+ * Throws where the table can't be read, as `readSchemaVersion` does.
+ *
+ * @experimental
+ */
+export async function reportedSchemaVersion(
+  db: unknown,
+  dialect: SupportedDialect
+): Promise<string | null> {
+  const stored = await readSchemaVersion(db, dialect);
+  return stored.present ? (stored.version?.migration ?? null) : null;
+}
+
+/**
  * Store `change` on `db`, the Drizzle handle of the transaction the registry
  * rows were written on, so the version commits or rolls back with them.
  * Returns whether anything was stored.

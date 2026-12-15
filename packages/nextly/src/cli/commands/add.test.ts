@@ -1,12 +1,13 @@
 /**
  * `nextly plugins add` (and `nextly add`) end to end in a project folder: the
- * install, the registration in nextly.config.ts, the build step, the types and
- * the schema, in that order; each refusal, and what it leaves untouched; the
- * options a plugin asks for; and `--dry-run`, which names every change and
- * makes none. The package manager, the type generation and the schema install
- * are stood in for here: what they record is what the command asked of them.
- * The real ones, in projects made from the templates, are
- * `plugins-add.integration.test.ts`'s.
+ * plan, then the install, the registration in nextly.config.ts, the build
+ * step, the types and the schema, in that order; each refusal, and what it
+ * leaves untouched; the options a plugin asks for; a plugin already added;
+ * `--site`; and `--dry-run` and `--plan`, which show the same plan and change
+ * nothing. The registry is the fixture registry, and the package manager, the
+ * type generation and the schema install are stood in for here: what they
+ * record is what the command asked of them. The real ones, in projects made
+ * from the templates, are `plugins-add.integration.test.ts`'s.
  */
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -15,10 +16,17 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { NextlyError } from "../../errors/nextly-error";
+import { getCoreVersion } from "../../plugins/core-version";
+import type { PluginSiteFacts } from "../../plugins/declaration/fits-site";
 import { createContext } from "../context";
-import { dryRunLines } from "../dry-run";
 
-import { buildInstallArgs, runAdd, type AddCommandOptions } from "./add";
+import { fixtureRegistry } from "./__tests__/fixtures/plugins/registry";
+import {
+  buildInstallArgs,
+  runAdd,
+  type AddCommandOptions,
+  type AddOutcome,
+} from "./add";
 
 // The code the package manager ends with, and every step the command took.
 const install = vi.hoisted(() => ({
@@ -148,6 +156,16 @@ describe("buildInstallArgs", () => {
       "install",
       "@acme/p",
     ]);
+    expect(buildInstallArgs("bun", "@acme/p", false)).toEqual([
+      "add",
+      "@acme/p",
+    ]);
+  });
+
+  it("installs several packages in one run", () => {
+    expect(
+      buildInstallArgs("pnpm", ["@acme/p@1.0.0", "@acme/q@2.0.0"], false)
+    ).toEqual(["add", "@acme/p@1.0.0", "@acme/q@2.0.0"]);
   });
 
   it("inserts the dev flag before the package", () => {
@@ -183,7 +201,13 @@ const MANIFEST = `${JSON.stringify(
 
 /** A plugin package that declares nothing and exports its definition. */
 const PLAIN = {
-  manifest: { name: "@acme/p", type: "module", exports: "./index.js" },
+  manifest: {
+    name: "@acme/p",
+    version: "1.0.0",
+    type: "module",
+    exports: "./index.js",
+    keywords: ["nextly-plugin"],
+  },
   entry: `export const acmePlugin = { name: "@acme/p", version: "1.0.0", nextly: "*" };\n`,
 };
 
@@ -191,8 +215,10 @@ const PLAIN = {
 const ASKING = {
   manifest: {
     name: "@acme/p",
+    version: "1.0.0",
     type: "module",
     exports: "./index.js",
+    keywords: ["nextly-plugin"],
     nextly: {
       plugin: {
         export: "acme",
@@ -216,6 +242,9 @@ const ASKING = {
 describe("nextly plugins add", () => {
   let project: string;
   let output: string[];
+  /** What the command wrote to standard output: the plan. */
+  let printed: string[];
+  let registry: ReturnType<typeof fixtureRegistry>;
 
   beforeEach(async () => {
     project = await mkdtemp(join(tmpdir(), "nextly-plugins-add-"));
@@ -233,6 +262,12 @@ describe("nextly plugins add", () => {
     install.configured = [];
     install.refuses = false;
     output = [];
+    printed = [];
+    registry = fixtureRegistry();
+    vi.spyOn(process.stdout, "write").mockImplementation(chunk => {
+      printed.push(String(chunk));
+      return true;
+    });
     const record = (...parts: unknown[]) => {
       output.push(parts.map(String).join(" "));
     };
@@ -250,23 +285,46 @@ describe("nextly plugins add", () => {
   });
 
   /** Puts a plugin package in the project's node_modules, as an install would. */
-  async function installed(plugin: { manifest: object; entry: string }) {
-    const dir = join(project, "node_modules", "@acme", "p");
+  async function installed(
+    plugin: { manifest: object; entry: string },
+    name = "@acme/p"
+  ) {
+    const dir = join(project, "node_modules", ...name.split("/"));
     await mkdir(dir, { recursive: true });
     await writeFile(join(dir, "package.json"), JSON.stringify(plugin.manifest));
     await writeFile(join(dir, "index.js"), plugin.entry);
   }
 
+  /**
+   * The site the fit is checked against: this release of Nextly, as a site
+   * that installed it runs, and the plugins the config registers, at 1.0.0.
+   * The release's own version rather than a fixed one, so an Official
+   * plugin's floor, which each release stamps to its own version, still fits.
+   */
+  const site = async (): Promise<PluginSiteFacts> => ({
+    nextlyVersion: getCoreVersion(),
+    database: "sqlite",
+    plugins: Object.fromEntries(
+      install.configured.map(name => [name, "1.0.0"])
+    ),
+  });
+
+  /** Runs the command with the fixture registry, answering its outcome. */
+  const run = (given: string, options: AddCommandOptions = {}) =>
+    runAdd(
+      given,
+      { cwd: project, ...options },
+      createContext({ noColor: true }),
+      { registry, site }
+    );
+
   /** Runs the command, returning the exit code it ended with, if it exited. */
   async function add(
-    options: AddCommandOptions = {}
+    options: AddCommandOptions = {},
+    given = "@acme/p"
   ): Promise<number | undefined> {
     try {
-      await runAdd(
-        "@acme/p",
-        { cwd: project, ...options },
-        createContext({ noColor: true })
-      );
+      await run(given, options);
       return undefined;
     } catch (error) {
       if (error instanceof Exited) return error.code;
@@ -290,13 +348,15 @@ describe("nextly plugins add", () => {
   const info = () =>
     output.filter(line => line.startsWith("ℹ ")).map(line => line.slice(2));
 
-  it("installs, registers, adds the build step, generates types and applies the schema, in that order", async () => {
+  it("shows the plan, then installs, registers, adds the build step, generates types and applies the schema, in that order", async () => {
     await installed(PLAIN);
     expect(await add()).toBeUndefined();
 
-    expect(install.runs).toEqual([["pnpm", "add", "@acme/p"]]);
+    expect(printed.join("")).toContain("Checking @acme/p 1.0.0");
+    // The exact version the plan shows is the one installed.
+    expect(install.runs).toEqual([["pnpm", "add", "@acme/p@1.0.0"]]);
     expect(install.steps).toEqual([
-      "install @acme/p",
+      "install @acme/p@1.0.0",
       "generate:types",
       "plugins install @acme/p",
     ]);
@@ -305,6 +365,18 @@ describe("nextly plugins add", () => {
     expect(await build()).toBe(
       "nextly migrate && nextly plugins install @acme/p && next build"
     );
+  });
+
+  // A Bun project's lockfile names Bun, so the plugin lands in its lockfile
+  // rather than in a second, npm one beside it.
+  it("installs with Bun in a Bun project", async () => {
+    await rm(join(project, "pnpm-lock.yaml"));
+    await writeFile(join(project, "bun.lock"), "");
+    await installed(PLAIN);
+    expect(await add()).toBeUndefined();
+
+    // At the exact version the plan showed, as with every package manager.
+    expect(install.runs).toEqual([["bun", "add", "@acme/p@1.0.0"]]);
   });
 
   it("run again, changes no file, and installs the schema again", async () => {
@@ -337,27 +409,30 @@ describe("nextly plugins add", () => {
     expect(await add()).toBe(1);
   });
 
-  it("installs a first-party package at the version of the nextly the site has", async () => {
+  it("plans a first-party package at the version of the nextly the site has", async () => {
     const nextly = join(project, "node_modules", "nextly");
     await mkdir(nextly, { recursive: true });
-    await writeFile(
-      join(nextly, "package.json"),
-      JSON.stringify({ name: "nextly", version: "0.0.2-alpha.80" })
-    );
-    const add = (spec: string) =>
-      runAdd(
-        spec,
-        { cwd: project, dryRun: true },
-        createContext({ noColor: true })
+    const has = (version: string) =>
+      writeFile(
+        join(nextly, "package.json"),
+        JSON.stringify({ name: "nextly", version })
       );
-    await add("@nextlyhq/plugin-form-builder");
-    await add("@nextlyhq/plugin-form-builder@0.0.2-alpha.79");
-    await add("@acme/p");
-    expect(info().filter(line => line.startsWith("Would run"))).toEqual([
-      "Would run pnpm add @nextlyhq/plugin-form-builder@0.0.2-alpha.80",
-      "Would run pnpm add @nextlyhq/plugin-form-builder@0.0.2-alpha.79",
-      "Would run pnpm add @acme/p",
+    const planned = async (given: string): Promise<AddOutcome> =>
+      run(given, { plan: true, json: true });
+
+    await has("0.0.2-alpha.81");
+    expect((await planned("seo")).plan.packages).toEqual([
+      { name: "@nextlyhq/plugin-seo", version: "0.0.2-alpha.81", exact: true },
     ]);
+    expect((await planned("@acme/p")).plan.packages).toEqual([
+      { name: "@acme/p", version: "1.0.0", exact: true },
+    ]);
+    // A release the registry has no version of the plugin for is refused,
+    // rather than installing a plugin a release apart from the core.
+    await has("0.0.2-alpha.80");
+    await expect(planned("seo")).rejects.toMatchObject({
+      code: "PLUGIN_NOT_ON_REGISTRY",
+    });
   });
 
   it("refuses a package that is not installed, with --skip-install", async () => {
@@ -465,58 +540,294 @@ export default defineConfig({ plugins: [made.plugin] });
     expect(output.join("\n")).toMatch(/was put back as it was/);
   });
 
-  describe("--dry-run", () => {
-    it("names every change in order, and makes none", async () => {
+  describe("--dry-run and --plan", () => {
+    it("show the same plan, and change nothing", async () => {
       await installed(PLAIN);
       expect(await add({ dryRun: true })).toBeUndefined();
+      const dry = printed.join("");
+      printed = [];
+      expect(await add({ plan: true })).toBeUndefined();
 
+      expect(printed.join("")).toBe(dry);
+      expect(dry).toContain("+ package      @acme/p@1.0.0 (exact)");
+      expect(dry).toContain("--plan shows this plan and changes nothing.");
       expect(install.runs).toEqual([]);
       expect(install.steps).toEqual([]);
       expect(await config()).toBe(CONFIG);
       expect(await build()).toBe("nextly migrate && next build");
-      expect(info().slice(-6)).toEqual(
-        dryRunLines({
-          changes: [
-            { action: "run", target: "pnpm add @acme/p" },
-            { action: "edit", target: "nextly.config.ts" },
-            { action: "edit", target: "package.json" },
-            { action: "run", target: "nextly generate:types" },
-            { action: "run", target: "nextly plugins install @acme/p" },
-          ],
-        })
-      );
     });
 
-    it("names the install, and says the rest follows it, for a package not installed yet", async () => {
-      expect(await add({ dev: true, dryRun: true })).toBeUndefined();
-      expect(install.runs).toEqual([]);
-      expect(info().at(-3)).toBe("Would run pnpm add -D @acme/p");
-      expect(info().at(-2)).toMatch(/once it is installed/);
-    });
-
-    it("reports a config it cannot edit as the real run's refusal, and exits 0", async () => {
-      await installed(PLAIN);
+    it("show a config it cannot edit as the real run's refusal, and end without one", async () => {
+      await installed(ASKING);
       const held = `import { defineConfig } from "nextly/config";
 const plugins = [];
 export default defineConfig({ plugins });
 `;
       await writeFile(join(project, "nextly.config.ts"), held);
-      expect(await add({ skipInstall: true, dryRun: true })).toBeUndefined();
-      expect(info().join("\n")).toMatch(
+      expect(
+        await add({
+          skipInstall: true,
+          dryRun: true,
+          option: ["siteUrl=https://example.com"],
+        })
+      ).toBeUndefined();
+      expect(printed.join("")).toMatch(
         /A real run would refuse: The plugin was not added to your configuration/
       );
       expect(await config()).toBe(held);
     });
 
-    it("reports the refusal the real run would meet, asking nothing", async () => {
+    it("show the refusal the real run would meet with no one to ask, asking nothing", async () => {
       await installed(ASKING);
-      install.terminal = true;
       expect(await add({ skipInstall: true, dryRun: true })).toBeUndefined();
       expect(install.asked).toEqual([]);
-      expect(info().join("\n")).toMatch(
+      expect(printed.join("")).toMatch(
         /A real run would refuse: "@acme\/p" needs siteUrl/
       );
       expect(await config()).toBe(CONFIG);
+    });
+  });
+
+  describe("a plugin already added", () => {
+    it("says so, names the newer version that fits, installs nothing again, and leaves the files as they were", async () => {
+      install.configured = ["@acme/existing"];
+      await installed(
+        {
+          manifest: { ...PLAIN.manifest, name: "@acme/existing" },
+          entry: `export const existingPlugin = { name: "@acme/existing", version: "1.0.0", nextly: "*" };\n`,
+        },
+        "@acme/existing"
+      );
+      const before = await config();
+      expect(await add({}, "@acme/existing")).toBeUndefined();
+
+      const plan = printed.join("");
+      expect(plan).toContain(
+        "@acme/existing 1.0.0 is already added to this site."
+      );
+      expect(plan).toContain("Version 1.1.0 is newer and fits this site.");
+      // No command is named for moving to it until one exists.
+      expect(plan).not.toContain("plugins update");
+      expect(install.runs).toEqual([]);
+      expect(await config()).toBe(before);
+    });
+
+    it("names no newer version where it has the newest", async () => {
+      install.configured = ["@acme/existing"];
+      registry = fixtureRegistry({
+        packages: {
+          "@acme/existing": {
+            name: "@acme/existing",
+            "dist-tags": { latest: "1.0.0" },
+            versions: {
+              "1.0.0": { ...PLAIN.manifest, name: "@acme/existing" },
+            },
+          },
+        },
+      });
+      const { plan } = await run("@acme/existing", { plan: true, json: true });
+      expect(plan.alreadyAdded).toEqual({ version: "1.0.0" });
+      expect(plan.newerVersion).toBeNull();
+    });
+  });
+
+  describe("what the run installs", () => {
+    it("installs a companion it could not read at its declared range, never as a bare name", async () => {
+      registry = fixtureRegistry({
+        packages: {
+          "@acme/p": {
+            name: "@acme/p",
+            "dist-tags": { latest: "1.0.0" },
+            versions: {
+              "1.0.0": {
+                ...PLAIN.manifest,
+                nextly: {
+                  format: 1,
+                  core: ">=0.0.2-alpha.0",
+                  databases: ["sqlite"],
+                  companions: { "@acme/helper": "^1.0.0" },
+                },
+              },
+            },
+          },
+        },
+      });
+      await installed(PLAIN);
+      expect(await add()).toBeUndefined();
+      expect(install.runs).toEqual([
+        ["pnpm", "add", "@acme/p@1.0.0", "@acme/helper@^1.0.0"],
+      ]);
+    });
+  });
+
+  describe("a plugin already added whose newest version does not fit", () => {
+    it("checks the version the site keeps, and adds nothing", async () => {
+      install.configured = ["@acme/existing"];
+      await installed(
+        {
+          manifest: {
+            ...PLAIN.manifest,
+            name: "@acme/existing",
+            nextly: {
+              format: 1,
+              core: ">=0.0.2-alpha.0",
+              databases: ["sqlite"],
+            },
+          },
+          entry: `export const existingPlugin = { name: "@acme/existing", version: "1.0.0", nextly: "*" };\n`,
+        },
+        "@acme/existing"
+      );
+      registry = fixtureRegistry({
+        packages: {
+          "@acme/existing": {
+            name: "@acme/existing",
+            "dist-tags": { latest: "2.0.0" },
+            versions: {
+              "1.0.0": { ...PLAIN.manifest, name: "@acme/existing" },
+              "2.0.0": {
+                ...PLAIN.manifest,
+                name: "@acme/existing",
+                version: "2.0.0",
+                nextly: {
+                  format: 1,
+                  core: ">=99.0.0",
+                  databases: ["sqlite"],
+                },
+              },
+            },
+          },
+        },
+      });
+      const { plan } = await run("@acme/existing", { plan: true, json: true });
+      expect(plan.alreadyAdded).toEqual({ version: "1.0.0" });
+      expect(plan.plugin).toMatchObject({
+        version: "1.0.0",
+        readFrom: "installed",
+      });
+      expect(plan.fit).toMatchObject({ checked: true, fits: true });
+      // The newer version does not fit, so none is offered.
+      expect(plan.newerVersion).toBeNull();
+      expect(install.runs).toEqual([]);
+    });
+  });
+
+  describe("the Nextly the fit is checked against", () => {
+    /** Installs `version` of nextly in the project, as the site runs it. */
+    const siteHasNextly = async (version: string) => {
+      const dir = join(project, "node_modules", "nextly");
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, "package.json"),
+        JSON.stringify({ name: "nextly", version })
+      );
+    };
+
+    it("is the project's own, not the one running the command", async () => {
+      await siteHasNextly("99.1.0");
+      const { plan } = await run("@acme/needs-newer-nextly", {
+        plan: true,
+        json: true,
+      });
+      expect(plan.fit).toMatchObject({ fits: true, nextlyVersion: "99.1.0" });
+
+      await siteHasNextly("0.0.1");
+      await expect(run("@acme/two-versions")).rejects.toMatchObject({
+        code: "PLUGIN_DOES_NOT_FIT",
+        why: expect.stringContaining("this site has 0.0.1"),
+      });
+    });
+  });
+
+  describe("the database the fit is checked against", () => {
+    it("is left unchecked, and the plan says so, when the environment files are another folder's", async () => {
+      install.environment = join(project, "elsewhere");
+      const { plan } = await run("@acme/postgres-only", {
+        plan: true,
+        json: true,
+      });
+      expect(plan.fit).toMatchObject({ fits: true, database: null });
+      expect(plan.notes.join("\n")).toMatch(
+        /environment files were read from .*elsewhere.*database was not checked/
+      );
+    });
+
+    it("is checked when the environment files are the project's own", async () => {
+      install.environment = project;
+      await expect(run("@acme/postgres-only")).rejects.toMatchObject({
+        code: "PLUGIN_DOES_NOT_FIT",
+      });
+    });
+  });
+
+  describe("refusals before anything is read or installed", () => {
+    it("refuses --site, reading nothing", async () => {
+      await expect(run("seo", { site: "production" })).rejects.toMatchObject({
+        code: "PLUGIN_ADD_ON_SITE",
+      });
+      expect(registry.asked).toEqual([]);
+      expect(install.runs).toEqual([]);
+    });
+
+    it("refuses --json without --plan, reading nothing", async () => {
+      await expect(run("seo", { json: true })).rejects.toMatchObject({
+        code: "PLUGIN_ADD_JSON_NEEDS_PLAN",
+      });
+      expect(registry.asked).toEqual([]);
+    });
+
+    it("refuses a short name the catalogue does not hold, offering the near one, and never asks the registry", async () => {
+      await expect(run("seoo")).rejects.toMatchObject({
+        code: "PLUGIN_SHORT_NAME_UNKNOWN",
+        next: 'Did you mean "seo"? Run `nextly plugins add seo`.',
+      });
+      await expect(run("sitemap")).rejects.toMatchObject({
+        code: "PLUGIN_SHORT_NAME_UNKNOWN",
+      });
+      expect(registry.asked).toEqual([]);
+    });
+
+    it("refuses an unreadable name, and never asks the registry", async () => {
+      await expect(run("seo@npm:other")).rejects.toMatchObject({
+        code: "PLUGIN_NAME_UNREADABLE",
+      });
+      expect(registry.asked).toEqual([]);
+    });
+
+    it("refuses a package that does not fit, naming the earlier version that does, and installs nothing", async () => {
+      await expect(run("@acme/two-versions")).rejects.toMatchObject({
+        code: "PLUGIN_DOES_NOT_FIT",
+        next: "Version 1.0.0 fits this site. Run `nextly plugins add @acme/two-versions@1.0.0` to add it.",
+      });
+      expect(install.runs).toEqual([]);
+      expect(await config()).toBe(CONFIG);
+    });
+
+    it("refuses a package that is not a Nextly plugin, and installs nothing", async () => {
+      await expect(run("@acme/not-a-plugin")).rejects.toMatchObject({
+        code: "PLUGIN_NOT_A_NEXTLY_PLUGIN",
+      });
+      expect(install.runs).toEqual([]);
+    });
+  });
+
+  describe("without the registry", () => {
+    it("checks an Official plugin against the declaration this release ships, and says so", async () => {
+      registry = fixtureRegistry({ unreachable: true });
+      const { plan } = await run("seo", { plan: true, json: true });
+      expect(plan.plugin.readFrom).toBe("catalogue");
+      expect(plan.fit.checked).toBe(true);
+      expect(plan.notes.join("\n")).toMatch(
+        /registry could not be reached .* the declaration this release of Nextly ships/
+      );
+    });
+
+    it("refuses a package outside the catalogue, installing nothing", async () => {
+      registry = fixtureRegistry({ unreachable: true });
+      await expect(run("@acme/p")).rejects.toMatchObject({
+        code: "PLUGIN_REGISTRY_UNREACHABLE",
+      });
+      expect(install.runs).toEqual([]);
     });
   });
 });

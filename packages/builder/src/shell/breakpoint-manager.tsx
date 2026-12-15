@@ -3,7 +3,8 @@
 /**
  * The site's breakpoints, as Settings' Site tab shows and edits them.
  *
- * A list in the device buttons' own words, and an "Edit breakpoints" control
+ * A list in the device buttons' own words ("Desktop · 1025px and wider",
+ * "Tablet · up to 1024px"), and an "Edit screen sizes" control
  * that turns the section into the editor in place. The editor is the whole of
  * editing: its rows, its validation, its cascade preview, its Save and Cancel
  * and the reason a save was refused. A breakpoint set validates as a whole, so
@@ -28,7 +29,7 @@ import {
 } from "../styles/breakpoints";
 
 import { BreakpointEditor } from "./breakpoint-editor";
-import { deviceOptions, tierIcon } from "./breakpoint-switcher";
+import { deviceName, deviceOptions, tierIcon } from "./breakpoint-switcher";
 
 /**
  * Props for BreakpointManager.
@@ -100,7 +101,10 @@ function editUnavailable(
     : "Your site's saved styles could not be read, so editing them here could overwrite them.";
 }
 
-/** One breakpoint in the list: its device glyph, name and range, and a tag. */
+/**
+ * One breakpoint in the list: its device glyph, then its name and range as
+ * the device buttons describe it, the name in the stronger weight, and a tag.
+ */
 function DeviceRow({
   device,
   tag,
@@ -118,8 +122,14 @@ function DeviceRow({
         className="size-4 shrink-0 text-muted-foreground"
         aria-hidden="true"
       />
-      <span className="font-medium">{device.label}</span>
-      <span className="text-muted-foreground">{device.range}</span>
+      <span>
+        <span className="font-medium">{device.label}</span>
+        {/* The rest of the device's one description after its name, so the
+            row reads exactly as its button is named. */}
+        <span className="text-muted-foreground">
+          {deviceName(device).slice(device.label.length)}
+        </span>
+      </span>
       {tag === undefined ? null : (
         <span className="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
           {tag}

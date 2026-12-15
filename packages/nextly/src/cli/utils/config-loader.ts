@@ -100,6 +100,7 @@ import {
   builderDefinitionProblems,
   configurationProblems,
 } from "../../shared/lib/config-problems";
+import { appDatabaseUrl } from "../../shared/lib/database-url";
 import { consoleLogger } from "../../shared/types";
 import { isValidatedConfig } from "../../shared/types/config";
 
@@ -1286,7 +1287,7 @@ function publishConfiguredPostgresSchema(config: {
 }): void {
   const dialect =
     process.env.DB_DIALECT ??
-    (process.env.DATABASE_URL?.startsWith("postgres") === true
+    (appDatabaseUrl(process.env)?.url.startsWith("postgres") === true
       ? "postgresql"
       : "sqlite");
   // Published on EVERY load, including one that names no schema.

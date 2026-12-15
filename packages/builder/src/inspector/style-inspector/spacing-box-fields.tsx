@@ -33,6 +33,7 @@ import {
   spacingInForce,
 } from "../../glossary/editor-words";
 import {
+  siteVariables,
   spacingFieldLeaf,
   variableLabel,
   variablesFor,
@@ -126,10 +127,21 @@ function lengthWords(text: string): string {
   return match === null ? text.trim() : `${match[1]} ${match[2]}`;
 }
 
+/**
+ * CSS a row cannot say as written: a function (`var()`, `calc()`,
+ * `clamp()`). A number ("24px") or a keyword ("auto") reads as it is.
+ */
+const A_FUNCTION = /\(/;
+
 /** What a row reads its values against: the site's variables, and its steps. */
 interface RowReading {
   /** The spacing variables a value may read, to name it by. */
   readonly offered: readonly SiteVariable[];
+  /**
+   * Every variable the site declares: a value may read one no list offers
+   * (a Button's padding reads the button's own), still named by its name.
+   */
+  readonly known: readonly SiteVariable[];
   /** The axis a Section's steps are read on, for a Section's padding. */
   readonly sectionAxis: SectionAxis | undefined;
   /** The prefix the compile wrote variables under. */
@@ -194,7 +206,9 @@ function variableNamed(
 /** How a value is named in a row, from what the row reads against. */
 function nameOf(value: StyleValue | undefined, reading: RowReading): Named {
   if (value === undefined) return NONE_NAMED;
-  const variable = variableOfValue(value, reading.offered, reading.tokenPrefix);
+  const variable =
+    variableOfValue(value, reading.offered, reading.tokenPrefix) ??
+    variableOfValue(value, reading.known, reading.tokenPrefix);
   if (isTokenRef(value)) {
     const named = variableNamed(value.$token, variable, reading);
     // A multiple of a variable is no step of the list.
@@ -213,7 +227,11 @@ function nameOf(value: StyleValue | undefined, reading: RowReading): Named {
   const text = storedText(value);
   if (ZERO.test(text) && /\d/.test(text)) return NONE_NAMED;
   return {
-    name: lengthWords(text),
+    // CSS no step or variable names (a calc, a variable the site does not
+    // declare) is said in words, never shown as code.
+    name: A_FUNCTION.test(text)
+      ? SPACING_ROW_WORDS.cssValue
+      : lengthWords(text),
     key: CUSTOM,
     custom: true,
     variable: undefined,
@@ -390,6 +408,7 @@ function SpacingGroup({
       growthOf(named.variable) !== undefined
   );
   const headingId = `${id}-heading`;
+  const issueId = `${id}-issue`;
   const toggleWords = edits.linked
     ? SPACING_ROW_WORDS.setEachSide
     : SPACING_ROW_WORDS.linkSides;
@@ -421,6 +440,9 @@ function SpacingGroup({
         <GroupRow
           key={each.row.key}
           id={`${id}-${each.row.key}`}
+          // A refused write's reason, which a number being typed is marked
+          // invalid by and described by.
+          refusedBy={group.writes.issue === null ? undefined : issueId}
           read={each}
           property={property}
           group={group}
@@ -432,7 +454,7 @@ function SpacingGroup({
       ))}
       <GrowthLine named={growing?.named} width={width} />
       {group.writes.issue === null ? null : (
-        <p className="nx-inspector__error" role="alert">
+        <p className="nx-inspector__error" role="alert" id={issueId}>
           {group.writes.issue}
         </p>
       )}
@@ -526,6 +548,7 @@ function useGroupReading(
     first === undefined
       ? []
       : variablesFor(spacingFieldLeaf(first.leaf), tokens, mode);
+  const known = siteVariables(tokens, mode);
   const section = readsSectionSteps(property, node);
   const preset = releasablePreset(section, node, target, state, breakpoint);
   const ownAt = (control: StyleControl) =>
@@ -576,6 +599,7 @@ function useGroupReading(
     },
     readingOf: row => ({
       offered,
+      known,
       tokenPrefix,
       sectionAxis:
         section && row.controls[0] !== undefined
@@ -735,6 +759,7 @@ function rowState(
 /** A row of a property's group, as its picker draws it. */
 function GroupRow({
   id,
+  refusedBy,
   read,
   property,
   group,
@@ -744,6 +769,8 @@ function GroupRow({
   onReset,
 }: {
   id: string;
+  /** The id of why the group's last write was refused, while one was. */
+  refusedBy: string | undefined;
   read: RowRead;
   property: InspectedStyleProperty;
   group: GroupReading;
@@ -758,6 +785,7 @@ function GroupRow({
   return (
     <SpacingRow
       id={id}
+      refusedBy={refusedBy}
       label={row.label}
       sides={row.controls.map(sideOfControl).join(" ")}
       actionName={`${row.label} ${property.label.toLowerCase()}`}

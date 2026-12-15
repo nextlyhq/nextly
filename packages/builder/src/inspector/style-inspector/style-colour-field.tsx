@@ -621,7 +621,10 @@ function ColourPicker({
   /** The picker moved. Fires on every pointer event during a drag. */
   onColour: (hex: string) => void;
   /**
-   * The picker closed, and how.
+   * The picker's gesture ended, and how: at a press outside it, which ends it
+   * before the popover closes on that press's click, or as the popover
+   * closed any other way. Called again by the close after a press has ended
+   * it, when there is nothing left to end.
    *
    * The outcome is a value rather than the presence or absence of a call,
    * because "superseded" is an instruction to DISCARD the gesture, not an
@@ -651,10 +654,6 @@ function ColourPicker({
 }): React.JSX.Element {
   // The refusal, and the CSS names while they are shown.
   const described = useFieldDescription(describedBy);
-  // Whether the dismissal in progress belongs to a control that writes for
-  // itself. Read once by the close below and reset there, so it cannot leak
-  // into the next open.
-  const superseded = React.useRef(false);
   const [open, setOpen] = React.useState(false);
   // Folded whenever the picker opens, whatever the field holds: a typed
   // colour stored here is no reason to cover the site's colours.
@@ -669,9 +668,7 @@ function ColourPicker({
   return (
     <Popover
       open={open}
-      onOpenChange={next =>
-        openChanged(next, { setOpen, setCustom, superseded, onClosed })
-      }
+      onOpenChange={next => openChanged(next, { setOpen, setCustom, onClosed })}
     >
       <PickerTrigger
         painted={painted}
@@ -709,10 +706,16 @@ function ColourPicker({
          * gesture is committed — which is what leaving a control does
          * everywhere else in this panel, the text fields included.
          */
-        onPointerDownOutside={event => {
+        onPressOutside={event => {
           // Only a press that can RUN the control supersedes. See `activates`.
-          superseded.current =
-            activates(event.detail.originalEvent) && supersededBy(event.target);
+          const superseded = activates(event) && supersededBy(event.target);
+          // Ended as the press's click begins, not at the close: the popover
+          // closes once that click has reached the page, after the control
+          // pressed has run its own. Ended here, the gesture is written (or put
+          // back, superseded) before that control writes, so the history holds
+          // the two in the order the author made them and the first undo takes
+          // back the later one. The close that follows finds nothing to end.
+          onClosed(superseded ? "superseded" : "committed");
         }}
       >
         <ColourChoices
@@ -739,21 +742,20 @@ function ColourPicker({
 
 /**
  * The picker opened or closed. Opened, Custom color is folded again; closed,
- * the gesture ends as superseded when a control writing this field itself
- * dismissed it, and as committed otherwise, the mark read once and reset so
- * it cannot leak into the next open.
+ * the gesture is written. A press outside has ended it already, written or
+ * put back as the control pressed decided, so this close finds nothing left;
+ * any other close (Escape, focus leaving, a press the page heard nothing of)
+ * writes it.
  */
 function openChanged(
   next: boolean,
   {
     setOpen,
     setCustom,
-    superseded,
     onClosed,
   }: {
     setOpen: (open: boolean) => void;
     setCustom: (custom: boolean) => void;
-    superseded: { current: boolean };
     onClosed: (outcome: PickerClose) => void;
   }
 ): void {
@@ -762,9 +764,7 @@ function openChanged(
     setCustom(false);
     return;
   }
-  const own = superseded.current;
-  superseded.current = false;
-  onClosed(own ? "superseded" : "committed");
+  onClosed("committed");
 }
 
 /**

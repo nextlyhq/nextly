@@ -13,7 +13,11 @@
  *    renewed when due (`credentialFor`), else "not signed in", naming
  *    `nextly login <name>`;
  * 5. who the door takes that credential to be (`GET {api}/command/caller`),
- *    for the run's target line, `● LIVE <host> · as <person>`.
+ *    and the site's environment, held state and schema version from the same
+ *    answer, for the run's target line, `● STAGING <host> · as <person>`
+ *    (`HELD` after the environment while the site is held). A site that
+ *    answers without them (an older Nextly) still runs, and the line says
+ *    `● LIVE <host> · as <person>`, naming no environment it was not told.
  *
  * Only then is the operation sent. Every call names the protocol version, and
  * goes through the command line's one way to call a site (`callSite`). No
@@ -26,8 +30,10 @@
 import { z } from "zod";
 
 import type { DiscoveryDocument } from "../../api/command-door/discovery/document";
+import { SITE_ENVIRONMENTS } from "../../domains/environments/environments";
 import { RISK_LEVELS } from "../../operations/definition";
 import { getCoreVersion } from "../../plugins/core-version";
+import { DATA_RUN_STATES } from "../../schemas/data-runs/types";
 import { freshSignIn } from "../commands/login-renew";
 import {
   callSite,
@@ -37,6 +43,7 @@ import {
   type SiteFetch,
 } from "../commands/login-site";
 import {
+  SITES_FILE,
   siteCallFailed,
   siteNotSignedIn,
   siteOperationNotOffered,
@@ -50,8 +57,17 @@ import {
   type StoredSignIn,
 } from "../keychain";
 import { settingsFolder } from "../local-settings";
+import { targetLine, type ShownSiteState } from "../render/environment-mark";
+import { agentIn } from "../render/terminal";
 import { savedSiteNamed, type SavedSite } from "../saved-sites";
 
+import { agentLabel } from "./agent-label";
+import {
+  askForPass,
+  keepAgentPass,
+  keptPassFor,
+  withAgentPass,
+} from "./agent-pass";
 import { doorHeaders, readDiscovery, realFetch } from "./discovery";
 
 /** What a run on a saved site reaches, replaceable in a test. */
@@ -64,6 +80,26 @@ export interface SiteDoorDeps {
   /** This machine's sign-ins: the system keychain, or the private file. */
   openStore: () => Promise<{ store: SignInStore; warning: string | null }>;
   now: () => number;
+  /** Who runs the command: the person, or an agent (`SiteRunner`). */
+  runner: () => Promise<SiteRunner>;
+}
+
+/**
+ * Who runs a command on a saved site. A person only at a terminal with no coding agent found
+ * running the command line; otherwise an agent, by the name its detection gives it (`none` where
+ * no terminal is attached and no agent is found), with the label its pass is asked for under.
+ *
+ * @experimental
+ */
+export type SiteRunner =
+  | { kind: "person" }
+  | { kind: "agent"; agent: string; label: string };
+
+/** Who runs this process's command, from its environment and its standard input. */
+async function thisRunner(): Promise<SiteRunner> {
+  const agent = await agentIn(process.env);
+  if (agent === null && process.stdin.isTTY === true) return { kind: "person" };
+  return { kind: "agent", agent: agent ?? "none", label: agentLabel(agent) };
 }
 
 /**
@@ -80,10 +116,17 @@ export function realSiteDoorDeps(projectFolder: string): SiteDoorDeps {
     openStore: () =>
       openSignInStore({ settingsFolder: settingsFolder(), projectFolder }),
     now: Date.now,
+    runner: thisRunner,
   };
 }
 
-/** Who the door takes a run's credential to be. */
+/**
+ * Who the door takes a run's credential to be, and what the site says of
+ * itself. The site's three are optional, so an older site's answer still
+ * reads, and each is read on its own: a value this command line does not
+ * know (an environment a newer site adds) is taken as not said, rather than
+ * refusing the whole answer.
+ */
 const CallerSchema = z.object({
   person: z.object({
     id: z.string().max(200),
@@ -91,6 +134,9 @@ const CallerSchema = z.object({
   }),
   credential: z.string().max(32),
   agent: z.string().max(200).nullable(),
+  environment: z.enum(SITE_ENVIRONMENTS).optional().catch(undefined),
+  held: z.boolean().optional().catch(undefined),
+  schemaVersion: z.string().max(200).nullable().optional().catch(undefined),
 });
 
 /**
@@ -106,9 +152,21 @@ export interface SiteCaller {
 }
 
 /**
+ * What a site says of itself in the caller answer: its environment, whether
+ * it is held, and its schema version, each null where it did not say (a site
+ * on an older Nextly says none of them). Never filled in from anything else,
+ * the saved site's expected environment least of all.
+ *
+ * @experimental
+ */
+export interface SiteReport extends ShownSiteState {
+  readonly schemaVersion: string | null;
+}
+
+/**
  * A saved site, ready to take a run: what it is, what it offers, the
- * credential the run sends and who that credential acts as. The token is
- * kept here only to send.
+ * credential the run sends, who that credential acts as, and what the site
+ * says of itself. The token is kept here only to send.
  *
  * @experimental
  */
@@ -116,6 +174,7 @@ export interface ReachedSite {
   readonly saved: SavedSite;
   readonly discovery: DiscoveryDocument;
   readonly caller: SiteCaller;
+  readonly report: SiteReport;
   readonly token: string;
 }
 
@@ -165,17 +224,66 @@ async function signInTo(
 }
 
 /**
- * The bearer token a run on `saved` sends. The one place the credential is
- * chosen: the person's own sign-in, renewed when due. Where an agent or no
- * terminal is detected, the run is to use an agent pass made from that
- * sign-in instead; that choice belongs here, beside this one, once the site
- * can issue a pass.
+ * The credential a run on `saved` sends, and, where it is a kept agent pass, how to replace it
+ * once should the site refuse it (a pass revoked since it was kept).
+ */
+interface RunCredential {
+  token: string;
+  replacePass?: () => Promise<string>;
+}
+
+/**
+ * The credential a run on `saved` sends. The one place it is chosen:
+ * - a person at a terminal sends their own sign-in, renewed when due;
+ * - an agent, or a run with no terminal attached, sends an agent pass made from that sign-in:
+ *   the one kept for the agent while it has time left, so its runs are one session, or a new one
+ *   asked of the site and kept. The sign-in's own token goes only to the pass's route.
  */
 async function credentialFor(
   saved: SavedSite,
   deps: SiteDoorDeps
-): Promise<string> {
+): Promise<RunCredential> {
   const { store } = await deps.openStore();
+  const signIn = await signedInTo(saved, store, deps);
+  const runner = await deps.runner();
+  if (runner.kind === "person") return { token: signIn.accessToken };
+  const asked = async (from: StoredSignIn): Promise<string> => {
+    const answer = await askForPass(
+      deps.fetch,
+      saved.url,
+      from.accessToken,
+      runner.label,
+      {}
+    );
+    if (answer.kind === "unreachable") {
+      throw siteCallFailed(saved.url, null, { code: null, message: null });
+    }
+    if (answer.kind === "refused") throw doorRefusal(saved, answer.answer);
+    await keepAgentPass(
+      store,
+      deps.settingsFolder,
+      from,
+      runner.agent,
+      answer.pass,
+      deps.now()
+    );
+    return answer.pass.accessToken;
+  };
+  const kept = keptPassFor(signIn, runner.agent, deps.now());
+  if (kept === undefined) return { token: await asked(signIn) };
+  return {
+    token: kept.accessToken,
+    replacePass: () =>
+      asked(withAgentPass(signIn, runner.agent, undefined, deps.now())),
+  };
+}
+
+/** The person's sign-in to `saved`, renewed when due, or the refusal saying why there is none. */
+async function signedInTo(
+  saved: SavedSite,
+  store: SignInStore,
+  deps: SiteDoorDeps
+): Promise<StoredSignIn> {
   const stored = await signInTo(store, saved);
   if (stored === null) throw siteNotSignedIn(saved.name, saved.url, false);
   const fresh = await freshSignIn(stored, {
@@ -186,7 +294,7 @@ async function credentialFor(
   });
   switch (fresh.kind) {
     case "fresh":
-      return fresh.signIn.accessToken;
+      return fresh.signIn;
     case "ended":
       throw siteNotSignedIn(saved.name, saved.url, true);
     case "unreachable":
@@ -236,12 +344,15 @@ function doorRefusal(saved: SavedSite, answer: SiteAnswer): CliError {
   });
 }
 
-/** Who the door takes `token` to be. */
-async function callerOf(
+/**
+ * Who the door takes `token` to be, and what the site says of itself, or null where it takes the
+ * token for no one (401).
+ */
+async function callerOrRefused(
   saved: SavedSite,
   token: string,
   deps: SiteDoorDeps
-): Promise<SiteCaller> {
+): Promise<{ caller: SiteCaller; report: SiteReport } | null> {
   const answer = await callSite(deps.fetch, saved.url, "/command/caller", {
     method: "GET",
     bearer: token,
@@ -250,6 +361,7 @@ async function callerOf(
   if (answer === null) {
     throw siteCallFailed(saved.url, null, { code: null, message: null });
   }
+  if (answer.status === 401) return null;
   if (answer.status !== 200) throw doorRefusal(saved, answer);
   const parsed = CallerSchema.safeParse(answer.body);
   if (!parsed.success) {
@@ -258,10 +370,20 @@ async function callerOf(
       message: "It did not say who the sign-in acts for.",
     });
   }
-  const agent = parsed.data.agent;
+  const { agent, environment, held, schemaVersion } = parsed.data;
   return {
-    person: terminalText(parsed.data.person.name),
-    agent: agent === null ? null : terminalText(agent),
+    caller: {
+      person: terminalText(parsed.data.person.name),
+      agent: agent === null ? null : terminalText(agent),
+    },
+    report: {
+      environment: environment ?? null,
+      held: held ?? null,
+      schemaVersion:
+        schemaVersion === undefined || schemaVersion === null
+          ? null
+          : terminalText(schemaVersion),
+    },
   };
 }
 
@@ -290,57 +412,133 @@ export async function reachSite(
       getCoreVersion()
     );
   }
-  const token = await credentialFor(saved, deps);
-  const caller = await callerOf(saved, token, deps);
-  return { saved, discovery, caller, token };
+  const credential = await credentialFor(saved, deps);
+  let token = credential.token;
+  let answered = await callerOrRefused(saved, token, deps);
+  // A kept pass the site no longer takes (revoked since it was kept) is replaced once.
+  if (answered === null && credential.replacePass !== undefined) {
+    token = await credential.replacePass();
+    answered = await callerOrRefused(saved, token, deps);
+  }
+  if (answered === null) throw siteNotSignedIn(saved.name, saved.url, true);
+  const { caller, report } = answered;
+  return { saved, discovery, caller, report, token };
 }
 
 /**
- * The run's target line: `● LIVE <host> · as <person>`, or
- * `● LIVE <host> · <agent>, for <person>` with an agent pass.
+ * The run's target line: `● STAGING <host> · as <person>`, or
+ * `● STAGING <host> · <agent>, for <person>` with an agent pass, `HELD`
+ * after the environment while the site is held, and `LIVE` in its place for
+ * a site that does not say its environment. The environment's words in their
+ * colour where `color` is on; the site's own text (its host, the names) is
+ * never coloured.
  *
  * @experimental
  */
-export function liveLine(site: Pick<ReachedSite, "saved" | "caller">): string {
+export function liveLine(
+  site: Pick<ReachedSite, "saved" | "caller" | "report">,
+  color = false
+): string {
   const host = new URL(site.saved.url).host;
   const who =
     site.caller.agent === null
       ? `as ${site.caller.person}`
       : `${site.caller.agent}, for ${site.caller.person}`;
-  return `● LIVE ${host} · ${who}`;
+  return targetLine(`${host} · ${who}`, site.report, {
+    color,
+    unknown: "LIVE",
+  });
 }
 
-/** A run's answer from the door, for a run that went ahead, was planned or is held. */
-const RunAnswerSchema = z.object({
-  status: z.enum(["done", "planned", "held"]),
-  exitCode: z.number().int().min(0).max(255),
-  result: z.unknown().optional(),
-  plan: z
+/**
+ * What a run on `site` says where the site's environment is not the one the
+ * project saved it with: both, that the site's own is the one used, and how
+ * to update the saved entry. Nothing where they agree, or where either is
+ * not known.
+ *
+ * @experimental
+ */
+export function savedEnvironmentNotice(
+  site: Pick<ReachedSite, "saved" | "report">
+): string[] {
+  const saved = site.saved.env;
+  const reported = site.report.environment;
+  if (saved === undefined || reported === null || saved === reported) {
+    return [];
+  }
+  const { name, url } = site.saved;
+  return [
+    `  The site says it is ${reported}; ${SITES_FILE} saves "${name}" as ${saved}. The site's own environment is the one used.`,
+    `  To save what the site says: nextly sites remove ${name} && nextly sites add ${name} ${url} --env ${reported}`,
+  ];
+}
+
+/**
+ * The parts of a started run's job this command line reads, bounded as every other answer from a
+ * site is, and nothing more: a site's other job fields are dropped unread. Its ID is a UUID, as the
+ * site's run record makes every run ID, so nothing in it reaches a terminal as anything but text;
+ * the state is one of the run states, and progress is counts.
+ */
+const SiteJobSchema = z.object({
+  id: z.string().uuid(),
+  state: z.enum(DATA_RUN_STATES),
+  progress: z
     .object({
-      id: z.string().max(100),
-      fingerprint: z.string().max(200),
-      level: z.enum(RISK_LEVELS),
-      steps: z.array(z.string().max(2000)).max(500),
-      triggers: z
-        .array(
-          z.object({
-            kind: z.enum(["webhook", "email", "search"]),
-            count: z.number().int().min(0).optional(),
-            detail: z.string().max(500).optional(),
-          })
-        )
-        .max(500),
-    })
-    .optional(),
-  approval: z
-    .object({
-      id: z.string().max(100),
-      link: z.string().max(2048),
-      expiresAt: z.string().max(64),
-      state: z.literal("waiting"),
+      stage: z.string().max(200).optional(),
+      done: z.number().int().min(0).optional(),
+      total: z.number().int().min(0).optional(),
     })
     .optional(),
 });
+
+/**
+ * A run's answer from the door, for a run that went ahead, was planned, is held, or started a
+ * long operation's background run, whose job it hands back.
+ */
+const RunAnswerSchema = z
+  .object({
+    status: z.enum(["done", "planned", "held", "started"]),
+    exitCode: z.number().int().min(0).max(255),
+    result: z.unknown().optional(),
+    plan: z
+      .object({
+        id: z.string().max(100),
+        fingerprint: z.string().max(200),
+        level: z.enum(RISK_LEVELS),
+        steps: z.array(z.string().max(2000)).max(500),
+        triggers: z
+          .array(
+            z.object({
+              kind: z.enum(["webhook", "email", "search"]),
+              count: z.number().int().min(0).optional(),
+              detail: z.string().max(500).optional(),
+            })
+          )
+          .max(500),
+      })
+      .optional(),
+    approval: z
+      .object({
+        id: z.string().max(100),
+        link: z.string().max(2048),
+        expiresAt: z.string().max(64),
+        state: z.literal("waiting"),
+      })
+      .optional(),
+    job: SiteJobSchema.optional(),
+    // A list's page: the cursor goes back to the site as `--after`, so it is bounded like any
+    // other text a site sends.
+    page: z
+      .object({
+        limit: z.number().int().min(0).max(100_000),
+        next: z.string().max(500).nullable(),
+        total: z.number().int().min(0).nullable(),
+        truncated: z.boolean(),
+      })
+      .optional(),
+  })
+  // A started run is followed by its ID, so its answer always carries its job.
+  .refine(answer => answer.status !== "started" || answer.job !== undefined);
 
 /**
  * How a run on a site ended, as the door answered: its exit code, its

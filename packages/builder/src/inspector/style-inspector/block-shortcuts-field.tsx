@@ -120,8 +120,12 @@ function ChoiceRow<T extends string>({
     : options;
   return (
     <>
-      {/* Its choices move under the label where they don't fit beside it. */}
-      <div className="nx-inspector__field nx-inspector__field--choices">
+      {/* Labelled above at every width: four whole words don't fit beside
+          a label in a narrow panel, and a row keeps its type. */}
+      <div
+        className="nx-inspector__field nx-inspector__field--choices"
+        data-row="above"
+      >
         <span className="nx-inspector__field-name" id={labelId}>
           {label}
         </span>

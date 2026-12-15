@@ -9,9 +9,12 @@
  * the listed choices) are the rules the receiver checks: both read them from
  * the same description.
  *
- * **A field's sent name comes from its label** ("Your email" is sent as
- * `your-email`) unless the author wrote one, and every name is made unique
- * within the form, so two fields never send their answers under one name.
+ * **A field's sent name is written into it once** ({@link withSentNames}):
+ * made from its label when the field is added ("Your email" is sent as
+ * `your-email`) and kept from then on, so renaming, translating or moving
+ * the field never changes the key its answers arrive under. A field stored
+ * with none is sent under the name made from its label, and every name is
+ * made unique within the form, so two fields never send under one name.
  *
  * @module blocks/form-fields
  */
@@ -43,7 +46,10 @@ export const FORM_CHOICE_TYPES: readonly FormFieldType[] = ["select", "radio"];
 export interface FormFieldSpec {
   /** The visible label. */
   label?: string;
-  /** The name the value is sent under; made from the label when empty. */
+  /**
+   * The name the value is sent under, written when the field is added and
+   * kept when its label changes; made from the label while none is stored.
+   */
   name?: string;
   /** Which control is drawn. */
   type?: FormFieldType;
@@ -115,11 +121,27 @@ export function receiverKeepsName(name: string): boolean {
 }
 
 /**
+ * A name made unique by its number, as {@link uniqueName} writes it: a name
+ * of at most {@link MAX_NAME_LENGTH} characters, then "-2" up to the most
+ * fields a form reads. Read whole, so a name written back from
+ * {@link formFields} (a long one among them) is read as it was sent.
+ */
+function isNumberedName(name: string): boolean {
+  const numbered = /^(.+)-(\d{1,3})$/.exec(name);
+  if (numbered === null) return false;
+  const [, base = "", count = ""] = numbered;
+  const n = Number(count);
+  return base.length <= MAX_NAME_LENGTH && n >= 2 && n <= MAX_FIELDS;
+}
+
+/**
  * A stored name as it may be sent, or `""` where it cannot be: a name the
- * receiver keeps is made from the label instead.
+ * receiver keeps is made from the label instead. Past the longest name it is
+ * cut, unless it is a name made unique by its number.
  */
 function storedName(value: unknown): string {
-  const name = text(value).trim().slice(0, MAX_NAME_LENGTH);
+  const whole = text(value).trim();
+  const name = isNumberedName(whole) ? whole : whole.slice(0, MAX_NAME_LENGTH);
   return receiverKeepsName(name) ? "" : name;
 }
 
@@ -181,6 +203,33 @@ export function formFields(props: { readonly fields?: unknown }): FormField[] {
       options: FORM_CHOICE_TYPES.includes(type) ? optionsOf(field.options) : [],
     };
   });
+}
+
+/**
+ * A stored `fields` list with each field's sent name written into it: the
+ * name {@link formFields} sends it under now, made from its label where no
+ * usable name was stored.
+ *
+ * A field's name is its identity. Made from the label on every read, it
+ * changed whenever the label was renamed or translated, and two fields of
+ * one label swapped names when moved, so answers arrived under new keys.
+ * Written once, the name stays whatever later happens to the label or the
+ * order. Members that are no field, and those past {@link MAX_FIELDS}, are
+ * left as they are; the list itself is returned where nothing changes.
+ */
+export function withSentNames(stored: unknown): unknown {
+  if (!Array.isArray(stored)) return stored;
+  const sent = formFields({ fields: stored });
+  let changed = false;
+  const next: unknown[] = stored.map((raw: unknown, index) => {
+    const field = sent[index];
+    if (field === undefined || !isFieldSpec(raw) || raw.name === field.name) {
+      return raw;
+    }
+    changed = true;
+    return { ...raw, name: field.name };
+  });
+  return changed ? next : stored;
 }
 
 /**

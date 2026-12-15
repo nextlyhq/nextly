@@ -265,8 +265,12 @@ export const COLOUR_SELECTION_WORDS = {
     `Moved ${String(count)} ${count === 1 ? "color" : "colors"} to ${group}.`,
   undo: "Undo",
   removeHeading: (count: number): string => `Remove ${String(count)} colors?`,
+  // With nothing to remove the button is disabled and says what it does:
+  // "Remove colors", never "Remove 0 colors".
   removeGo: (count: number): string =>
-    `Remove ${String(count)} ${count === 1 ? "color" : "colors"}`,
+    count === 0
+      ? "Remove colors"
+      : `Remove ${String(count)} ${count === 1 ? "color" : "colors"}`,
   builtInStays: (name: string): string => `${name} is built in, so it stays.`,
   pageStays: (name: string): string =>
     `${name} is used on this page, so it stays.`,
@@ -356,6 +360,8 @@ export const SPACING_ROW_WORDS = {
   custom: "Custom…",
   // What "Custom…" is for, beside it in the list.
   typeANumber: "type a number",
+  // A value written as CSS that no step, variable or number names.
+  cssValue: "CSS value",
   // Two sides of one row that hold different values.
   mixed: "Mixed",
   // The dot inside a row's picker, for a value set where it is edited.
@@ -393,8 +399,9 @@ export function spacingGrows(
 
 /**
  * How a size is set in Design: "Fixed", one number and its unit, or
- * "Fluid", two sizes the size grows between across the site's screen sizes,
- * and the Text tab's box for those screen sizes. A fluid value no editor
+ * "Fluid", two sizes the size grows between across the site's fluid range,
+ * and the Text tab's box for that range. Not "screen sizes": those are the
+ * widths styles change at, a different setting. A fluid value no editor
  * made is named for what it is, never shown as its code.
  */
 export const FLUID_WORDS = {
@@ -405,12 +412,12 @@ export const FLUID_WORDS = {
   onLarge: "On large screens",
   custom: "Custom fluid size",
   changeRange: "Change range",
-  screenSizes: "Screen sizes for fluid text",
+  range: "Fluid text range",
   startsAt: "Starts growing at",
   stopsAt: "Stops growing at",
   aboutPhone: "About a phone",
   aboutLaptop: "About a laptop",
-  spacingToo: "Fluid spacing uses the same screen sizes.",
+  spacingToo: "Fluid spacing uses the same range.",
   typeTwo: "Type two sizes in px.",
   rangeRefused: "Starts growing at must be the smaller width, both in px.",
 } as const;
@@ -495,7 +502,10 @@ export const PASTE_COLOR_WORDS = {
   updates: (name: string): string => `Updates ${name}`,
   linesRead: (n: number): string => `${String(n)} line${plural(n)} read`,
   nameFor: (value: string): string => `Name for ${value}`,
-  add: (n: number): string => `Add ${String(n)} color${plural(n)}`,
+  // With nothing to add the button is disabled and says what it does:
+  // "Add colors", never "Add 0 colors".
+  add: (n: number): string =>
+    n === 0 ? "Add colors" : `Add ${String(n)} color${plural(n)}`,
   summary: (adds: number, updates: number, skipped: number): string =>
     [
       `${String(adds)} new`,

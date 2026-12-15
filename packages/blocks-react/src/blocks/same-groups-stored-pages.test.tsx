@@ -194,6 +194,12 @@ describe("a page stored before the standard groups", () => {
         ".nx-pb-page :where(blockquote) { margin-block-end: 0; margin-block-start: 0 }",
         ".nx-pb-page :where(blockquote) { border-color: var(--site-color-primary); border-style: solid; border-block-end-width: 0; border-block-start-width: 0; border-inline-end-width: 0; border-inline-start-width: 4px; margin-block-end: 0; margin-block-start: 0; margin-inline-end: 0; margin-inline-start: 0; padding-inline-start: max(1.5em, var(--nx-contain-inset, 0px)) }"
       )
+      // Since the sheet was held, a Form's button is never wider than the
+      // form, so one long word in it wraps inside the form.
+      .replace(
+        /(:where\(\.nx-bp-core--form--submit\) \{[^}]*line-height: inherit; )(min-height: 2\.75rem;[^}]*width: fit-content; )(--nx-sized-width: 1 \})/,
+        "$1max-width: 100%; $2--nx-sized-max-width: 1; $3"
+      )
       .replace(
         /\.nx-pb-page :where\((ol|ul)\) \{ margin-block-end: 0; margin-block-start: 0 \}/g,
         ".nx-pb-page :where($1) { list-style-type: revert; margin-block-end: 0; margin-block-start: 0; padding-inline-start: max(2.5em, var(--nx-contain-inset, 0px)) }"

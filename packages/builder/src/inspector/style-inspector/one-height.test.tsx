@@ -247,10 +247,14 @@ function chosen(): string | undefined {
   const group = within(section("size")).getByRole("radiogroup", {
     name: "Height",
   });
-  return within(group)
-    .getAllByRole("radio")
-    .find(radio => radio.getAttribute("aria-checked") === "true")
-    ?.textContent?.trim();
+  return (
+    within(group)
+      .getAllByRole("radio")
+      .find(radio => radio.getAttribute("aria-checked") === "true")
+      // Drawn as an icon, a choice is named by its words.
+      ?.getAttribute("aria-label")
+      ?.trim()
+  );
 }
 
 function stored(device = "base"): Record<string, unknown> {

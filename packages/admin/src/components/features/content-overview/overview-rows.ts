@@ -16,10 +16,10 @@
  * @module components/features/content-overview/overview-rows
  */
 import { useQuery } from "@tanstack/react-query";
-import { z } from "zod";
 
 import { protectedApi } from "@admin/lib/api/protectedApi";
 import { describeActivityActor } from "@admin/lib/dashboard";
+import { z } from "@admin/lib/forms/form-zod";
 import type { ApiCollection } from "@admin/types/entities";
 
 /**
@@ -34,14 +34,24 @@ const CONTENT_OVERVIEW_KEY = ["dashboard", "content-overview"] as const;
 /** How long the rows are reused before they are asked for again. */
 const ROWS_STALE_MS = 30_000;
 
-const optionalText = z.string().min(1).optional().catch(undefined);
+const optionalText = z.catch(
+  z.optional(z.string().check(z.minLength(1))),
+  undefined
+);
 
-/** One row of the answer, as far as the overview reads it. */
-const rowSchema = z.object({
+/** A count: a whole number, never negative. */
+const count = z.number().check(z.int(), z.nonnegative());
+
+/**
+ * One row of the answer, as far as the overview reads it. Written with
+ * `zod/mini`, as every admin schema is, so no route ships zod's chained API;
+ * exported for the test that holds it to the chained schema it replaced.
+ */
+export const rowSchema = z.object({
   kind: z.enum(["collection", "single"]),
-  slug: z.string().min(1),
-  count: z.number().int().nonnegative().optional().catch(undefined),
-  draft: z.number().int().nonnegative().nullable().optional().catch(undefined),
+  slug: z.string().check(z.minLength(1)),
+  count: z.catch(z.optional(count), undefined),
+  draft: z.catch(z.optional(z.nullable(count)), undefined),
   updatedAt: optionalText,
   userId: optionalText,
   userName: optionalText,

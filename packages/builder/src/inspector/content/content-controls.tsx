@@ -41,7 +41,6 @@ import {
   Button,
   IconField,
   Input,
-  Label,
   Select,
   SelectContent,
   SelectItem,
@@ -55,6 +54,7 @@ import * as React from "react";
 
 import { LIST_ITEM_WORDS, NO_ICON_WORDS } from "../../glossary/editor-words";
 import { radioGroupStep } from "../../shared/roving-radios";
+import type { AskedSetting } from "../../store/editor-asks";
 import { typedNumber, useLiveDraft } from "../../store/live-draft";
 import {
   fitsSideBySide,
@@ -63,7 +63,9 @@ import {
 import { propWrites } from "../code-hints";
 import { commitOnEnter } from "../commit-on-enter";
 import { CssHint } from "../css-hint";
+import { FieldRow, type FieldRowType } from "../field-row";
 import { propLabel, type EditableProp } from "../inspector";
+import { SHORTCUT_IDS } from "../style-inspector/block-shortcuts-field";
 
 import { BlockStyleIconContext } from "./block-style-icon";
 import { CollectionControl, SortControl } from "./collection-loop-controls";
@@ -115,6 +117,18 @@ export {
 export { RichTextField } from "./rich-text-control";
 
 export { CONTENT_CONTROL_TYPES };
+
+/**
+ * Takes the author to one of the shown block's settings on another tab, as a
+ * page check's item does: the panel shows the tab, opens the setting's
+ * section and puts the cursor in it. Provided by the Content tab where the
+ * editor can; without it a control says where the setting is in words.
+ */
+export const AskSettingContext: React.Context<
+  ((setting: AskedSetting) => void) | undefined
+> = React.createContext<((setting: AskedSetting) => void) | undefined>(
+  undefined
+);
 
 /**
  * The words a block gives a prop to explain it (`hint`), shown under its
@@ -211,11 +225,12 @@ function TextishControl({
   };
 
   return (
-    <div
-      className="nx-inspector__field"
+    <FieldRow
+      type={typedRowType(prop)}
+      label={name}
+      htmlFor={id}
       data-content-control={prop.schema.type}
     >
-      <Label htmlFor={id}>{name}</Label>
       {prop.schema.type === "textarea" ? (
         <Textarea {...shared} rows={3} />
       ) : takesLineBreaks(prop.schema) ? (
@@ -242,14 +257,27 @@ function TextishControl({
           }}
         />
       )}
+      {/* The help line, then the limit's count under it. */}
       {hint === undefined ? null : (
         <p className="nx-inspector__note" id={`${id}-hint`}>
           {hint}
         </p>
       )}
       {limited.notes}
-    </div>
+    </FieldRow>
   );
+}
+
+/**
+ * Where a typed field's label sits: above a wide value (a box of text, a
+ * line that takes breaks, a link), beside a short one (a word, a number).
+ */
+function typedRowType(prop: EditableProp): FieldRowType {
+  return prop.schema.type === "textarea" ||
+    prop.schema.type === "url" ||
+    takesLineBreaks(prop.schema)
+    ? "above"
+    : "beside";
 }
 
 /**
@@ -287,8 +315,13 @@ function CheckboxControl({
   return (
     // As every other row is: the label in the label column, the switch in the
     // control column, where a switch drawn before its label broke the column.
-    <div className="nx-inspector__field" data-content-control="checkbox">
-      <Label htmlFor={id}>{label ?? propLabel(prop.name, prop.schema)}</Label>
+    <FieldRow
+      label={label ?? propLabel(prop.name, prop.schema)}
+      htmlFor={id}
+      hint={hint}
+      hintId={`${id}-hint`}
+      data-content-control="checkbox"
+    >
       <Switch
         id={id}
         disabled={disabled}
@@ -296,12 +329,7 @@ function CheckboxControl({
         onCheckedChange={checked => onCommit(prop.name, checked)}
         {...(hint === undefined ? {} : { "aria-describedby": `${id}-hint` })}
       />
-      {hint === undefined ? null : (
-        <p className="nx-inspector__note" id={`${id}-hint`}>
-          {hint}
-        </p>
-      )}
-    </div>
+    </FieldRow>
   );
 }
 
@@ -351,12 +379,14 @@ function PairSwitch({
 }): React.JSX.Element {
   const hint = propHint(prop);
   return (
-    <div
-      className="nx-inspector__field"
+    <FieldRow
+      label={optionLabel(prop.schema, on)}
+      htmlFor={id}
+      hint={hint}
+      hintId={`${id}-hint`}
       data-content-control="select"
       data-display="switch"
     >
-      <Label htmlFor={id}>{optionLabel(prop.schema, on)}</Label>
       <Switch
         id={id}
         disabled={disabled}
@@ -364,12 +394,7 @@ function PairSwitch({
         {...(hint === undefined ? {} : { "aria-describedby": `${id}-hint` })}
         onCheckedChange={next => onCommit(prop.name, next ? on : off)}
       />
-      {hint === undefined ? null : (
-        <p className="nx-inspector__note" id={`${id}-hint`}>
-          {hint}
-        </p>
-      )}
-    </div>
+    </FieldRow>
   );
 }
 
@@ -386,7 +411,7 @@ function SelectControl({
   onCommit,
   label,
 }: ContentControlProps): React.JSX.Element {
-  // A Menu's "Show ☰ menu on", which its block asks to offer the site's
+  // A Menu's "Collapse at", which its block asks to offer the site's
   // own screen sizes.
   if (prop.schema.display === "menu-phone-on") {
     return (
@@ -437,27 +462,40 @@ function SelectControl({
     ) &&
     fitsSideBySide(labels, CONTENT_ROW) &&
     (stored === undefined || prop.options.includes(stored));
+  // The block's words for the choice ("Use Heading 1 once per page."),
+  // under it and read as its description, as a typed field's are.
+  const hint = propHint(prop);
+  const hintId = `${id}-hint`;
   if (segmented) {
     return (
-      <div className="nx-inspector__field" data-content-control="select">
-        <p className="nx-inspector__field-name" id={`${id}-label`}>
-          {name}
-        </p>
+      <FieldRow
+        label={name}
+        labelId={`${id}-label`}
+        hint={hint}
+        hintId={hintId}
+        data-content-control="select"
+      >
         <SegmentedChoice
           id={id}
           labelledBy={`${id}-label`}
+          describedBy={hint === undefined ? undefined : hintId}
           options={prop.options}
           labels={labels}
           value={stored}
           disabled={disabled}
           onChoose={next => onCommit(prop.name, next)}
         />
-      </div>
+      </FieldRow>
     );
   }
   return (
-    <div className="nx-inspector__field" data-content-control="select">
-      <Label htmlFor={id}>{name}</Label>
+    <FieldRow
+      label={name}
+      htmlFor={id}
+      hint={hint}
+      hintId={hintId}
+      data-content-control="select"
+    >
       <Select
         disabled={disabled}
         value={stored}
@@ -465,7 +503,10 @@ function SelectControl({
       >
         {/* What the chosen option writes, on hover or keyboard focus. */}
         <CssHint writes={propWrites(prop.schema, stored)}>
-          <SelectTrigger id={id}>
+          <SelectTrigger
+            id={id}
+            {...(hint === undefined ? {} : { "aria-describedby": hintId })}
+          >
             <SelectValue placeholder="Choose" />
           </SelectTrigger>
         </CssHint>
@@ -487,7 +528,7 @@ function SelectControl({
           })}
         </SelectContent>
       </Select>
-    </div>
+    </FieldRow>
   );
 }
 
@@ -499,6 +540,7 @@ function SelectControl({
 export function SegmentedChoice({
   id,
   labelledBy,
+  describedBy,
   options,
   labels,
   value,
@@ -507,6 +549,8 @@ export function SegmentedChoice({
 }: {
   id: string;
   labelledBy: string;
+  /** The choice's help line, read as the group's description. */
+  describedBy?: string | undefined;
   options: readonly string[];
   labels: readonly string[];
   value: string | undefined;
@@ -522,6 +566,7 @@ export function SegmentedChoice({
       className="nx-style-inspector__toggle"
       role="radiogroup"
       aria-labelledby={labelledBy}
+      aria-describedby={describedBy}
     >
       {options.map((option, index) => (
         <button
@@ -793,13 +838,12 @@ function ArrayItems({
   }, [moved]);
 
   return (
-    <div
-      className="nx-inspector__field nx-inspector__field--stacked"
+    <FieldRow
+      type="above"
+      label={label}
+      labelId={`${id}-label`}
       data-content-control="array"
     >
-      <p className="nx-inspector__field-name" id={`${id}-label`}>
-        {label}
-      </p>
       <div
         className="nx-inspector__array"
         role="group"
@@ -973,7 +1017,7 @@ function ArrayItems({
           {said === null ? null : <span key={said.turn}>{said.words}</span>}
         </p>
       </div>
-    </div>
+    </FieldRow>
   );
 }
 
@@ -993,14 +1037,11 @@ export function UnsupportedField({
   prop: Pick<EditableProp, "name" | "schema">;
 }): React.JSX.Element {
   return (
-    <div className="nx-inspector__field" data-unsupported="">
-      <p className="nx-inspector__field-name">
-        {propLabel(prop.name, prop.schema)}
-      </p>
-      <p className="nx-inspector__note">
-        Not editable here ({prop.schema.type}).
-      </p>
-    </div>
+    <FieldRow
+      label={propLabel(prop.name, prop.schema)}
+      hint={`Not editable here (${prop.schema.type}).`}
+      data-unsupported=""
+    />
   );
 }
 
@@ -1029,21 +1070,24 @@ function IconControl({
   // "No icon" removes it from this block alone.
   const styleIcon = React.useContext(BlockStyleIconContext);
   const none = prop.value === NO_ICON;
+  // "No icon" is a row of its own under the Icon's, as every switch is.
   return (
-    <div className="nx-inspector__field" data-content-control="icon">
-      <Label htmlFor={id}>{name}</Label>
-      <IconField
-        id={id}
-        label={name}
-        value={iconFieldValue(prop.value)}
-        disabled={disabled}
-        loadIcons={loadLucideIcons}
-        {...(store === undefined ? {} : { recentIcons: recent })}
-        onChange={next => {
-          if (next !== null) remember(next);
-          onCommit(prop.name, next ?? undefined);
-        }}
-      />
+    <>
+      <FieldRow label={name} htmlFor={id} data-content-control="icon">
+        <IconField
+          id={id}
+          label={name}
+          value={iconFieldValue(prop.value)}
+          disabled={disabled}
+          loadIcons={loadLucideIcons}
+          {...(store === undefined ? {} : { recentIcons: recent })}
+          onChange={next => {
+            if (next !== null) remember(next);
+            onCommit(prop.name, next ?? undefined);
+          }}
+        />
+        {prop.schema.display === ICON_SIZED_DISPLAY ? <IconSizeWay /> : null}
+      </FieldRow>
       {!offersNoIcon(prop.name, styleIcon, none) ? null : (
         <NoIconSwitch
           id={`${id}-none`}
@@ -1052,7 +1096,38 @@ function IconControl({
           onChange={on => onCommit(prop.name, on ? NO_ICON : undefined)}
         />
       )}
-    </div>
+    </>
+  );
+}
+
+/**
+ * The `display` an icon prop declares when its block is sized in Style ›
+ * Size (the Icon block's own icon), so its field points there.
+ */
+const ICON_SIZED_DISPLAY = "sized";
+
+/**
+ * Under an Icon's field: its size is set in Style › Size, the one place the
+ * Icon is sized, so an author looking for it in Content is taken there.
+ */
+function IconSizeWay(): React.JSX.Element {
+  const ask = React.useContext(AskSettingContext);
+  return (
+    <p className="nx-inspector__note" data-content-control="icon-size-way">
+      {"Set its size in "}
+      {ask === undefined ? (
+        "Style › Size"
+      ) : (
+        <button
+          type="button"
+          className="nx-settings-note__link"
+          onClick={() => ask({ tab: "style", id: SHORTCUT_IDS.size })}
+        >
+          Style › Size
+        </button>
+      )}
+      .
+    </p>
   );
 }
 
@@ -1091,8 +1166,13 @@ function NoIconSwitch({
   readonly onChange: (on: boolean) => void;
 }): React.JSX.Element {
   return (
-    <div className="nx-inspector__field" data-content-control="no-icon">
-      <Label htmlFor={id}>{NO_ICON_WORDS.label}</Label>
+    <FieldRow
+      label={NO_ICON_WORDS.label}
+      htmlFor={id}
+      hint={on ? NO_ICON_WORDS.on : NO_ICON_WORDS.off}
+      hintId={`${id}-hint`}
+      data-content-control="no-icon"
+    >
       <Switch
         id={id}
         disabled={disabled}
@@ -1100,10 +1180,7 @@ function NoIconSwitch({
         onCheckedChange={onChange}
         aria-describedby={`${id}-hint`}
       />
-      <p className="nx-inspector__note" id={`${id}-hint`}>
-        {on ? NO_ICON_WORDS.on : NO_ICON_WORDS.off}
-      </p>
-    </div>
+    </FieldRow>
   );
 }
 

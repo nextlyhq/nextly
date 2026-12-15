@@ -37,6 +37,13 @@ import {
   pluginRegistrationUnknown,
   pluginNameUnreadable,
   pluginShortNameUnknown,
+  pluginNotANextlyPlugin,
+  pluginArchived,
+  pluginDoesNotFit,
+  pluginNotOnRegistry,
+  pluginRegistryUnreachable,
+  pluginAddOnSite,
+  pluginAddJsonNeedsPlan,
 } from "../../errors/areas/plugins";
 
 import type { CliErrorCode } from "../../errors";
@@ -156,6 +163,30 @@ export const PLUGIN_CASES = {
   PLUGIN_SHORT_NAME_UNKNOWN: () => pluginShortNameUnknown("sitemap"),
   // A name that is neither one to look up nor a location: an npm alias.
   PLUGIN_NAME_UNREADABLE: () => pluginNameUnreadable("seo@npm:other"),
+  // A package with neither the keyword nor a `nextly` peer dependency.
+  PLUGIN_NOT_A_NEXTLY_PLUGIN: () => pluginNotANextlyPlugin(PLUGIN, "1.2.0"),
+  PLUGIN_ARCHIVED: () =>
+    pluginArchived(
+      "@nextly-labs/charts",
+      "Nextly's own charts now do what it did."
+    ),
+  // The newest version needs a later Nextly, and an earlier one fits.
+  PLUGIN_DOES_NOT_FIT: () =>
+    pluginDoesNotFit({
+      name: PLUGIN,
+      version: "2.0.0",
+      reasons: ["It needs Nextly >=0.1.0, and this site has 0.0.2-alpha.88."],
+      earlier: "1.4.0",
+    }),
+  PLUGIN_NOT_ON_REGISTRY: () => pluginNotOnRegistry(PLUGIN),
+  PLUGIN_REGISTRY_UNREACHABLE: () =>
+    pluginRegistryUnreachable(
+      PLUGIN,
+      "https://registry.npmjs.org/",
+      "fetch failed"
+    ),
+  PLUGIN_ADD_ON_SITE: () => pluginAddOnSite("production"),
+  PLUGIN_ADD_JSON_NEEDS_PLAN: () => pluginAddJsonNeedsPlan("seo"),
   PLUGIN_DECLARATION_MALFORMED: () =>
     pluginDeclarationMalformed(PLUGIN, [
       "nextly.databases: must name at least one database",
