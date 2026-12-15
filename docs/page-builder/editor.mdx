@@ -66,6 +66,36 @@ To keep a collection's entries, or a Single, opening as a form, set
 `admin: { opensIn: "form" }` on it in code. See
 [Where an entry opens](/docs/plugins/admin-ui#where-an-entry-opens).
 
+### View only
+
+Someone whose role may read a page but not update it opens it in the same editor,
+marked **View only** in the top bar after the page's status. Hovering the mark says
+why: their access lets them view the page but not change it, so they ask an admin
+if they need to. The same sentence shows above the editor. A page whose collection
+or Single was removed from the site's code opens the same way, for everyone.
+
+What they can do:
+
+- look at the page at each device and zoom;
+- select a block to see which one it is;
+- switch to **Details** to read the page's fields, which are read-only there, as in
+  the form;
+- use **Preview**, and the page's languages where it has them.
+
+What is left out:
+
+- the left bar, its panels and Settings;
+- the inspector;
+- **Undo**, **Redo** and **Search**;
+- the page checks and the bindings to fix;
+- every control on the canvas that edits: the block toolbar and menu, dragging,
+  typing into a block, the **+** between blocks and the start of an empty page.
+
+**Save** and **Publish** follow what their role allows on the form: someone who may
+not change the page sees no **Save**, and **Publish** shows only where the role may
+publish. Opening the page takes no lock, so anyone editing it at the same time keeps
+editing, and the server refuses any change they try to make whatever the screen shows.
+
 ## With nothing selected
 
 Click empty canvas space, or press <kbd>Esc</kbd> until nothing is selected, and the
@@ -234,7 +264,7 @@ page loads: 12 of 500**: how many reads the page makes against the limit a page 
 count only once a page nears the limit. Over the limit, each block that then shows empty on the live page is listed, with
 what it misses. The checks also find:
 
-- **Bindings that no longer fit**, the same ones [Bindings to fix](#bindings-to-fix)
+- **Connected fields that no longer fit**, the same ones [Missing fields](#missing-fields)
   lists for the page.
 - **A page that shows two headers** (or footers): its header & footer draws one
   around it, and it has a header block of its own. Choosing the item selects the page's
@@ -258,7 +288,7 @@ The checks are plain functions over a page's content, so a script or a route get
 findings the editor lists: `runPageChecks` and `CORE_PAGE_CHECKS` from
 `@nextlyhq/builder`. They read block definitions from the blocks registered in that
 process, or from the `blocks` you pass. The content, data and publishing checks also read
-`facts` you pass where you have them (`PageFacts`: the page's bindings to fix, its data
+`facts` you pass where you have them (`PageFacts`: the page's missing fields, its data
 count, its unpublished parts and a header shown twice); a check whose fact you leave out
 finds nothing. A check's line under its group, such as the data count, is in
 `report.notes`.
@@ -337,21 +367,21 @@ template's Settings). A check that throws, or takes longer
 than 10 seconds, is listed as not run, and the others still show. These types are
 experimental and may change before page checks are marked stable.
 
-### Bindings to fix
+### Missing fields
 
-When a field, a Single or a block changes so a binding on the page no longer fits, a
-chip beside the page's status says how many: **2 bindings to fix**. Choose it for the
+When a field, a Single or a block changes so a connected field on the page no longer fits, a
+chip beside the page's status says how many: **2 missing fields**. Choose it for the
 list: each binding's block and prop, what changed, and what visitors see meanwhile (its
 fallback, the block's own value, or nothing). **Select** selects the block, opens Layers
-on it and brings it into view; **All bindings to fix** opens the site-wide list. The chip
+on it and brings it into view; **All missing fields** opens the site-wide list. The chip
 shows only on a page that has one.
 
-The site-wide list is **Bindings to fix**, under **Checks** in the Page Builder's panel
+The site-wide list is **Missing fields**, under **Checks** in the Page Builder's panel
 (`/admin/plugins/nextlyhq-plugin-page-builder/bindings-to-fix`), for people who can edit
-pages. The Page Builder overview leads with it while any need fixing. It lists every document whose bindings no longer fit, by place, in tabs (**Pages**, **Components**,
+pages. The Page Builder overview leads with it while any need fixing. It lists every document whose connected fields no longer fit, by place, in tabs (**Pages**, **Components**,
 **Sections**, **Header & footer**, **Entries** and **Singles**), each with **Open in editor** at its block.
 The dashboard's **Needs your attention** card counts them and links to it, and a
-**Bindings to fix** card can be added under **Customize**.
+**Missing fields** card can be added under **Customize**.
 
 A binding in a page's header & footer region opens the component that region places, where it is
 edited. One in a language other than the default has no link, since the editor edits the
@@ -377,7 +407,7 @@ block's name.
   directly isn't listed, and the section says so.
 
 The list comes from an index of every builder document's bindings to Singles. It's kept
-by the same check as **Bindings to fix**, on every save and whenever a field or a block
+by the same check as **Missing fields**, on every save and whenever a field or a block
 changes. After you upgrade and run `nextly migrate`, the section says **Still checking
 pages…** until the first check of every document finishes. That takes a jobs pass or two.
 
@@ -1369,6 +1399,15 @@ the container holding them, set per container or by the spacing variables:
 - **Section, Box, Card, Column**, an accordion's question and a Collection list put a gap above
   every block after the first. Set the container to flex or grid and the same gap
   becomes its `gap`.
+- A **Gap** you set on one of these containers replaces that default gap whatever its
+  layout, and setting it never changes the layout. With blocks one under another
+  (Stack), the gap is the space above every block after the first, as the default
+  is; laid out flex or grid, it is the container's `gap`. CSS itself spaces only
+  flex and grid with `gap`, so in normal flow the page writes it as that top margin.
+  A gap set while the container is a Row or Grid belongs to that layout: where the
+  container becomes a Stack on a narrower device, set the gap there to space its
+  blocks. The Accordion and the Form have no default gap in normal flow, so setting
+  a gap on either as a Stack still lays it out as a flex column.
 - **Columns** and **Gallery** space their columns and images with a wider gap.
 - **Rich text** spaces its own paragraphs, headings and lists, inside the block.
 - **Section** pads its content above, below and beside it. **Card** pads its content.
@@ -1463,8 +1502,7 @@ layout:
   under a 20px gap leaves 40px.
 - In flex or grid, the gap is the container's `gap`, and a margin on a block **adds**
   to it, as margins do in CSS: the same block sits 60px below its neighbour. To change
-  the spacing of a flex or grid container, set its **Space between** rather than a
-  margin on each block.
+  the spacing of a container, set its **Gap** rather than a margin on each block.
 
 A block hidden on a device still counts as a block above the next one. When every
 block above it is hidden, the first block shown in a normal-flow container keeps the

@@ -9,7 +9,7 @@
  * state never reaches shows as the two calls agreeing.
  */
 import { act } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { render } from "@admin/__tests__/utils";
 
@@ -75,6 +75,12 @@ vi.mock(
     },
   })
 );
+
+import {
+  clearRegistry,
+  registerComponent,
+  type DocumentViewProps,
+} from "@admin/lib/plugins/component-registry";
 
 import { EntryForm } from "../EntryForm";
 
@@ -221,5 +227,49 @@ describe("the entry editor while a language switch's answer is on its way", () =
     expect(lastOptions(hooks.useAutosaveRecovery)[0]).not.toMatchObject({
       scope: null,
     });
+  });
+});
+
+describe("a document view opened for a user who may only read the entry", () => {
+  const VIEW = "@acme/pb/admin#Builder";
+  const received = vi.fn();
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    registerComponent(VIEW, (props: DocumentViewProps) => {
+      received(props);
+      return null;
+    });
+  });
+
+  afterEach(() => {
+    clearRegistry();
+  });
+
+  function renderViewAs(readOnlyForReader: boolean) {
+    hooks.readOnlyForReader = readOnlyForReader;
+    hooks.switching = false;
+    render(
+      <EntryForm
+        collection={collection}
+        entry={entry}
+        mode="edit"
+        documentView={{ component: VIEW, onExit: () => undefined }}
+      />
+    );
+  }
+
+  it("hands the view readOnly for their access, so it draws the entry for reading", () => {
+    renderViewAs(true);
+    expect(received).toHaveBeenLastCalledWith(
+      expect.objectContaining({ readOnly: true, readOnlyBecause: "access" })
+    );
+  });
+
+  it("hands an editor's view no lasting reason", () => {
+    // POPULATION CONTROL: only the reader's view is told why.
+    renderViewAs(false);
+    const [props] = lastOptions(received) as [DocumentViewProps];
+    expect(props.readOnlyBecause).toBeUndefined();
   });
 });

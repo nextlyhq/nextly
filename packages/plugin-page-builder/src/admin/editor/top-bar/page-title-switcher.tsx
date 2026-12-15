@@ -57,8 +57,11 @@ export interface PageTitleSwitcherProps {
   userId: string | null;
   /** Whether the page on screen holds work not yet saved. */
   unsavedWork: boolean;
-  /** Opens the Pages panel. */
-  onAllPages: () => void;
+  /**
+   * Opens the Pages panel; absent where the editor draws no panels (a page
+   * the person may only look at), and the menu offers no "All pages…".
+   */
+  onAllPages?: (() => void) | undefined;
 }
 
 export function PageTitleSwitcher({
@@ -155,7 +158,7 @@ function SwitcherMenu({
   current: RecentPage | null;
   store: ReturnType<typeof recentPagesStore>;
   newPage: (() => void) | undefined;
-  onAllPages: () => void;
+  onAllPages: (() => void) | undefined;
 }): React.JSX.Element {
   // Read when the menu opens, not at mount, so another tab's history counts.
   const [recent, setRecent] = React.useState<RecentPage[]>([]);
@@ -256,12 +259,30 @@ function SwitcherMenu({
             ))}
           </>
         )}
-        {current === null && recent.length === 0 ? null : (
-          <DropdownMenuSeparator />
+        {onAllPages === undefined ? null : (
+          <AllPages
+            above={current !== null || recent.length > 0}
+            open={onAllPages}
+          />
         )}
-        <DropdownMenuItem onSelect={onAllPages}>All pages…</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** "All pages…", ruled off from the pages above it where there are some. */
+function AllPages({
+  above,
+  open,
+}: {
+  above: boolean;
+  open: () => void;
+}): React.JSX.Element {
+  return (
+    <>
+      {above ? <DropdownMenuSeparator /> : null}
+      <DropdownMenuItem onSelect={open}>All pages…</DropdownMenuItem>
+    </>
   );
 }
 

@@ -59,16 +59,14 @@ export function useSidePanels(
   isAvailable: (panel: LeftPanel) => boolean,
   active: boolean,
   claims: () => boolean,
-  regionRefs: React.RefObject<Record<Region, HTMLElement | null>>
-): {
-  openPanel: LeftPanel | null;
-  inspectorShown: boolean;
-  leftShown: boolean;
-  selectPanel: (panel: LeftPanel) => void;
-  /** Absent when the host offers no left panel: there is nothing to show. */
-  toggleLeft: (() => void) | undefined;
-  toggleInspector: () => void;
-} {
+  regionRefs: React.RefObject<Record<Region, HTMLElement | null>>,
+  /**
+   * A document the person may only read: no side shows, nothing toggles
+   * one, and the sides' key is off, so a press changes no preference the
+   * author's editing sides come back with. `isAvailable` offers no panel.
+   */
+  readOnly = false
+): SidePanels {
   const restored = preferences.leftPanel;
   // A hidden left side shows no panel, but keeps which one was open.
   const openPanel =
@@ -133,13 +131,42 @@ export function useSidePanels(
   };
   const toggleSidesRef = React.useRef(toggleSides);
   toggleSidesRef.current = toggleSides;
-  useSidesShortcut(toggleSidesRef, active, claims);
-  return {
+  useSidesShortcut(toggleSidesRef, active && !readOnly, claims);
+  return sidesFor(readOnly, {
     openPanel,
     inspectorShown,
     leftShown,
     selectPanel,
     toggleLeft: LEFT_PANELS.some(isAvailable) ? toggleLeft : undefined,
     toggleInspector,
+  });
+}
+
+/** Which sides of the editor show, and the actions that change them. */
+interface SidePanels {
+  openPanel: LeftPanel | null;
+  inspectorShown: boolean;
+  leftShown: boolean;
+  selectPanel: (panel: LeftPanel) => void;
+  /** Absent when the host offers no left panel: there is nothing to show. */
+  toggleLeft: (() => void) | undefined;
+  /** Absent for a read-only document, which has no right panel to show. */
+  toggleInspector: (() => void) | undefined;
+}
+
+/**
+ * The sides as drawn: as the preferences have them, or, for a document the
+ * person may only read, none, with no way to show one. The preferences are
+ * left as they were.
+ */
+function sidesFor(readOnly: boolean, sides: SidePanels): SidePanels {
+  if (!readOnly) return sides;
+  return {
+    ...sides,
+    openPanel: null,
+    inspectorShown: false,
+    leftShown: false,
+    toggleLeft: undefined,
+    toggleInspector: undefined,
   };
 }

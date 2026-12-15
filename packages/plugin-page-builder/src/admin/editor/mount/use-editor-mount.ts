@@ -50,7 +50,14 @@ import {
 // and sonner keeps its queue in module state, so a toast published into another
 // bundled copy would never reach it.
 import { toast } from "@nextlyhq/ui";
-import { useCallback, useMemo, useRef, useState, type RefObject } from "react";
+import {
+  useCallback,
+  useContext,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 
 import type { ComponentFromSelectionAction } from "../../../library-contract";
 import { useEditorNotices } from "../../carry-over-notice";
@@ -69,9 +76,14 @@ import {
 } from "../../pattern-capability-client";
 import { useEditedComponentVariants } from "../../variant-use-client";
 import { useConnectStyleHistory } from "../design/site-style-history";
+import {
+  EditorReadOnlyContext,
+  type EditorReadOnly,
+} from "../editor-read-only";
 
 import { shellPreferenceStore } from "./editor-preference-stores";
 import { useKeptEditor, type KeptEditorMount } from "./kept-editor";
+import { useReadOnlyGuard } from "./read-only-guard";
 import { useRestorableEditorState } from "./restore-as-edit";
 import { documentFrom, PLUGIN_SOURCE } from "./stored-document";
 import { finishInlineEdit } from "./use-host-commit";
@@ -473,7 +485,7 @@ export function useEditorMount(
   const judged = useJudgedEdits(documentLimits, componentLibrary, notices);
   // With a recovery point's restore as one edit, so the author can undo it,
   // and a history kept while the read-only page was drawn (`kept-editor`).
-  const { page, editing, kept } = useEditedState(
+  const { page, editing, kept, readOnly } = useEditedState(
     {
       initialDocument,
       ...judged,
@@ -571,6 +583,7 @@ export function useEditorMount(
     componentVariants,
     offerEditComponent,
     kept,
+    readOnly,
   };
 }
 
@@ -614,6 +627,11 @@ export type EditorMount = {
   offerEditComponent: (open: OpenComponent | undefined) => void;
   /** The page's save point kept with its history (`useKeptEditor`). */
   kept: KeptEditorMount;
+  /**
+   * Why the page may only be looked at, for as long as the editor is open,
+   * or `undefined` where it is edited: each part leaves out what edits.
+   */
+  readOnly: EditorReadOnly | undefined;
 };
 
 /**
@@ -630,17 +648,31 @@ function useEditedState(
     readonly sentence: string | undefined;
     readonly raise: (sentence: string) => void;
   }
-): { page: EditorState; editing: EditingTargetState; kept: KeptEditorMount } {
+): {
+  page: EditorState;
+  editing: EditingTargetState;
+  kept: KeptEditorMount;
+  readOnly: EditorReadOnly | undefined;
+} {
+  // Why the page may only be looked at, for as long as the editor is open,
+  // as the view that opened it says: every edit of it is then refused,
+  // whichever surface asked (`read-only-guard`).
+  const readOnly = useContext(EditorReadOnlyContext);
   // Started from a history kept while the builder's view drew the read-only
   // page, on the same page, and this editor's own kept as it leaves.
   const kept = useKeptEditor(args.initialDocument);
-  const page = usePagelessGuard(
-    useRestorableEditorState({ ...args, keeping: kept.keeping }, kinds),
-    usePagelessRefusal(pageless.sentence, pageless.raise)
+  // Refusing every edit for someone who may only look at the page, before
+  // anything is handed it, so no surface can reach an edit around the guard.
+  const page = useReadOnlyGuard(
+    usePagelessGuard(
+      useRestorableEditorState({ ...args, keeping: kept.keeping }, kinds),
+      usePagelessRefusal(pageless.sentence, pageless.raise)
+    ),
+    readOnly
   );
   const editing = useEditingTarget(page, judged);
   useConnectStyleHistory(editing.active.recordStep);
-  return { page, editing, kept };
+  return { page, editing, kept, readOnly };
 }
 
 /** How an edit of a page that has none of its own is refused. */

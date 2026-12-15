@@ -83,6 +83,11 @@ export interface PluginMenuItemMeta {
   count?: PluginItemCountMeta;
   /** A pill beside the label, shown only while its number is above 0. */
   badge?: PluginItemCountMeta;
+  /**
+   * Beside a `badge` only: the item is left out of the panel while its
+   * number reads 0, and shown while it is read or could not be.
+   */
+  hidesAtZero?: boolean;
   children?: PluginMenuItemMeta[];
 }
 
@@ -311,6 +316,12 @@ export interface PluginMetadata {
        * entries open in this view. Present when declared.
        */
       createDialog?: string;
+      /**
+       * @experimental Present when the view draws a document read-only for
+       * someone who may read it but not change it, so they open it there
+       * rather than the form.
+       */
+      opensForReaders?: true;
     } & (
       | { slug: string }
       /**

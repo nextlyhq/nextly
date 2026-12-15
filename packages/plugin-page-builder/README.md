@@ -186,8 +186,8 @@ page renders: each repeated item shows its own entry's field values, and a bindi
 no value shows its fallback, or the text the block was given in the editor. A value that
 breaks a binding rule never reaches the block. A binding whose field or block changed
 after it was saved shows its fallback, or the block's own value, until it is fixed. The
-dashboard's **Needs your attention** card counts these, and **Bindings to fix**, under
-**Checks** in the Page Builder's panel, lists them. Empty, error and unconfigured states are first-class, and a per-page query budget bounds
+dashboard's **Needs your attention** card counts these, and **Missing fields**, under
+**Checks** in the Page Builder's panel while there are any, lists them. Empty, error and unconfigured states are first-class, and a per-page query budget bounds
 nested loops — depth in a document becomes multiplication in reads.
 
 ## Styling, tokens & responsive
