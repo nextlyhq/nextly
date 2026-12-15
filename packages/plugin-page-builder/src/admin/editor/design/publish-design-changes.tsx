@@ -21,7 +21,8 @@
  *
  * @module admin/editor/design/publish-design-changes
  */
-import { Button, Popover, PopoverContent, PopoverTrigger } from "@nextlyhq/ui";
+import { BuilderPopoverContent } from "@nextlyhq/builder/shell";
+import { Button, Popover, PopoverTrigger } from "@nextlyhq/ui";
 import { ArrowRight } from "lucide-react";
 import * as React from "react";
 import { createPortal } from "react-dom";
@@ -162,7 +163,7 @@ export function PublishDesignChangesView({
             {DESIGN_CHANGES_WORDS.button(items.length)}
           </button>
         </PopoverTrigger>
-        <PopoverContent
+        <BuilderPopoverContent
           align="start"
           className="nx-pb-design-changes__list-pop"
           aria-label={DESIGN_CHANGES_WORDS.title}
@@ -229,7 +230,7 @@ export function PublishDesignChangesView({
               })
             }
           />
-        </PopoverContent>
+        </BuilderPopoverContent>
       </Popover>
     </div>
   );

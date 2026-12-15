@@ -332,7 +332,7 @@ function turning(heading: Partial<TurnIntoOffer> = {}) {
       name: "Heading",
       label: "Turn into Heading",
       enabled: true,
-      note: "Bold and links are removed",
+      note: "Only bold, italic and links are kept",
       ...heading,
     },
   ];
@@ -363,7 +363,10 @@ describe("Turn into, in the bar", () => {
     const items = [...menu.querySelectorAll("[role='menuitem']")].map(
       item => item.textContent
     );
-    expect(items).toEqual(["Rich text", "HeadingBold and links are removed"]);
+    expect(items).toEqual([
+      "Rich text",
+      "HeadingOnly bold, italic and links are kept",
+    ]);
     expect(choices.mock.calls[0]?.[0]).toBe(TYPED);
     expect(choices.mock.calls[0]?.[1]).toBe("t1");
   });

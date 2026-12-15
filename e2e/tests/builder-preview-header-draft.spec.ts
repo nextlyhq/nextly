@@ -24,6 +24,7 @@ import {
 import { block, canvasRoot, clickBlock } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
+import { replaceWords } from "./support/rich-field";
 import {
   component as sitePart,
   partComponent,
@@ -31,6 +32,7 @@ import {
   setSiteParts,
   type SiteParts,
 } from "./support/site-parts";
+import { storedWords } from "./support/stored-page";
 import { test } from "./support/test";
 
 test.describe.configure({
@@ -197,7 +199,7 @@ async function changeBrandAndLink(
   const text = page.getByRole("complementary").getByRole("textbox", {
     name: "Text",
   });
-  await text.fill(brand);
+  await replaceWords(text, brand);
   await text.press("Tab");
   await expect(await block(page, "brand")).toContainText(brand);
   await clickBlock(page, "shop");
@@ -245,10 +247,10 @@ async function headerTexts(
     const response = await api.get(`${COMPONENTS}/${id}${query}`);
     expect(response.ok(), await response.text()).toBe(true);
     const body = (await response.json()) as {
-      content?: { nodes?: { id?: string; props?: { text?: string } }[] };
+      content?: { nodes?: { id?: string; props?: { text?: unknown } }[] };
     };
-    return (
-      body.content?.nodes?.find(node => node.id === "brand")?.props?.text ?? ""
+    return storedWords(
+      body.content?.nodes?.find(node => node.id === "brand")?.props?.text
     );
   };
   return {
