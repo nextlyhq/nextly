@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 
 /**
- * What the editor hands the Components panel: the very read Add's
- * "Your components" group is handed, the drag, the place a "+" chose, and
- * "Edit component" only where the author may update components.
+ * What the editor hands the Components panel: the very read Add counts its
+ * search's matches in, the drag, the place a "+" chose, "Edit component"
+ * only where the author may update components, and the search Add's "Open
+ * Components" sends it.
  *
  * The panels are replaced with recorders, because what is under test is the
  * props this file passes; what the panel does with them is the builder's
@@ -11,11 +12,14 @@
  *
  * @module admin/editor/panels/editor-panels.components.test
  */
-import { cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 /** The props each recorder was last drawn with. */
 const seen: Record<string, Record<string, unknown>> = {};
+
+/** Where the saved sections' read stands, as the mocked read reports it. */
+let patternState = "ready";
 
 vi.mock("@nextlyhq/builder/shell", async importOriginal => {
   const real = await importOriginal<Record<string, unknown>>();
@@ -32,20 +36,27 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => {
   };
 });
 
+// The page counts the Components list reads: none yet, as before an answer.
+vi.mock("../../library-lists/used-on-client", () => ({
+  useComponentsUsedOn: () => new Map(),
+}));
+
 vi.mock("../../pattern-library-client", async importOriginal => {
   const real = await importOriginal<Record<string, unknown>>();
   return {
     ...real,
     usePatternLibrary: () => ({
       patterns: [],
-      state: "ready",
+      state: patternState,
       truncated: false,
       retry: () => {},
     }),
   };
 });
 
-const { editorPanelRenderer } = await import("./editor-panels");
+const { editorPanelRenderer, usePanelRequests } = await import(
+  "./editor-panels"
+);
 
 afterEach(() => {
   cleanup();
@@ -82,6 +93,9 @@ function draw(
     insertInside?: string;
     insertAfter?: string;
     palette?: readonly { name: string }[];
+    openComponentsOn?: (query: string) => void;
+    componentsSearch?: string;
+    onComponentsSearchTaken?: () => void;
   } = {}
 ): void {
   const offered = over.offered ?? read();
@@ -97,6 +111,9 @@ function draw(
     insertInside: over.insertInside,
     insertAfter: over.insertAfter,
     palette: over.palette,
+    openComponentsOn: over.openComponentsOn,
+    componentsSearch: over.componentsSearch,
+    onComponentsSearchTaken: over.onComponentsSearchTaken,
   } as never);
   render(<>{renderer?.(panel, { current: null, choose: () => {} })}</>);
 }
@@ -159,6 +176,21 @@ describe("the Components panel the editor offers", () => {
     expect(seen.components).not.toHaveProperty("onEditComponent");
   });
 
+  it("gives each row's menu Where it's used and Delete, and Rename only where Edit is offered", () => {
+    draw("components", { onEditComponent: vi.fn() });
+    const offered = seen.components?.componentActions as Record<
+      string,
+      unknown
+    >;
+    expect(typeof offered.onRename).toBe("function");
+    expect(typeof offered.onWhereUsed).toBe("function");
+    expect(typeof offered.onDelete).toBe("function");
+    cleanup();
+
+    draw("components");
+    expect(seen.components?.componentActions).not.toHaveProperty("onRename");
+  });
+
   it("says the read is on its way while it is", () => {
     draw("components", { offered: read({ state: "pending" }) });
     expect(seen.components?.loading).toBe(true);
@@ -190,5 +222,76 @@ describe("the Components panel the editor offers", () => {
   it("tells the panel whether the author may make a component", () => {
     draw("components", { mayCreate: true });
     expect(seen.components?.mayCreate).toBe(true);
+  });
+});
+
+describe("Add's line for a search matching components", () => {
+  it("hands Add the way to open Components on its search", () => {
+    const openComponentsOn = vi.fn();
+    draw("add", { openComponentsOn });
+    expect(seen.add?.onOpenComponents).toBe(openComponentsOn);
+  });
+
+  it("opens Components on the search it was sent, once", () => {
+    const onComponentsSearchTaken = vi.fn();
+    draw("components", {
+      componentsSearch: "header",
+      onComponentsSearchTaken,
+    });
+    expect(seen.components?.initialQuery).toBe("header");
+    expect(seen.components?.onInitialQueryTaken).toBe(onComponentsSearchTaken);
+    cleanup();
+
+    // Opened from the rail, with no search waiting: an empty search.
+    draw("components");
+    expect(seen.components).not.toHaveProperty("initialQuery");
+  });
+
+  it("asks for the Components panel and holds the search until Components has it", () => {
+    const { result } = renderHook(() => usePanelRequests(null));
+    expect(result.current.componentsSearch).toBeUndefined();
+
+    act(() => result.current.openComponentsOn("header"));
+    expect(result.current.openPanelRequest).toMatchObject({
+      panel: "components",
+    });
+    expect(result.current.componentsSearch).toBe("header");
+
+    act(() => result.current.onComponentsSearchTaken());
+    expect(result.current.componentsSearch).toBeUndefined();
+  });
+
+  it("places in Components where Add's switch chose, while that block stays selected", () => {
+    const { result, rerender } = renderHook(
+      ({ selected }) => usePanelRequests(selected),
+      { initialProps: { selected: "hero" as string | null } }
+    );
+    act(() => result.current.openComponentsOn("promo", { after: "hero" }));
+    expect(result.current.insertAfter).toBe("hero");
+    expect(result.current.insertInside).toBeUndefined();
+
+    act(() => result.current.openComponentsOn("promo", { inside: "hero" }));
+    expect(result.current.insertInside).toBe("hero");
+
+    // Another block selected: the choice was about Hero, and ends.
+    rerender({ selected: "other" });
+    expect(result.current.insertInside).toBeUndefined();
+    expect(result.current.insertAfter).toBeUndefined();
+  });
+});
+
+describe("the Sections tab's count", () => {
+  it("waits for the saved sections to be read", () => {
+    patternState = "pending";
+    try {
+      draw("add");
+      expect(seen.add?.library).toMatchObject({ patternsReading: true });
+    } finally {
+      patternState = "ready";
+    }
+    cleanup();
+
+    draw("add");
+    expect(seen.add?.library).toMatchObject({ patternsReading: false });
   });
 });

@@ -47,6 +47,7 @@ import {
   formatUploadedDate,
   getMediaType,
   mediaImageSrc,
+  mediaPlaceholderColor,
 } from "@admin/lib/media-utils";
 import { cn } from "@admin/lib/utils";
 import type { Media } from "@admin/types/media";
@@ -67,7 +68,8 @@ function RowPicture({
   item: Media;
   eager: boolean;
 }): JSX.Element {
-  const src = mediaImageSrc(item, { purpose: "tile" });
+  // The 96 px thumbnail, made for a row's small box.
+  const src = mediaImageSrc(item, { purpose: "row" });
   // The address that failed, not a flag: a replaced file comes back under a
   // new address, which is tried afresh.
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
@@ -77,6 +79,7 @@ function RowPicture({
       src={src}
       alt={item.altText || item.originalFilename}
       eager={eager}
+      placeholderColor={mediaPlaceholderColor(item)}
       onError={() => setFailedSrc(src)}
       className="block max-h-full max-w-full object-contain"
     />
@@ -181,11 +184,12 @@ export function MediaListView({
           const isImage = type === "image";
           return (
             <div className="flex items-center gap-3">
-              {/* The tile's backdrop, at the box's final size, holds the
-                  place while the picture downloads. */}
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border bg-muted">
-                {/* The grid's tiles choose their image, and show it as it
-                    arrives, the same way. */}
+              {/* The box, at its final size, holds the place while the
+                  picture downloads: in the item's main color, which fills
+                  it (so it is positioned), or its neutral backdrop. */}
+              <div className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border bg-muted">
+                {/* Chosen in the one place the grid's tiles choose theirs,
+                    for a row's size, and shown as it arrives the same way. */}
                 {isImage && (item.thumbnailUrl || item.url) ? (
                   <RowPicture item={item} eager={firstScreenIds.has(item.id)} />
                 ) : (

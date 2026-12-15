@@ -36,6 +36,7 @@ import {
   openEditorWith,
   selection,
 } from "./canvas/editor-driver";
+import { publishDesignChanges } from "./support/design-changes";
 import { LOCK } from "./support/locks";
 import { fileAccount, test } from "./support/test";
 
@@ -326,7 +327,8 @@ async function storeSiteStyle(
   });
   expect(response.ok(), `writing the site style: ${response.status()}`).toBe(
     true
-  );
+  ); // A write of the site's design waits for Publish, as a Design edit does.
+  await publishDesignChanges(api);
 }
 
 async function storedTokens(api: APIRequestContext): Promise<unknown> {

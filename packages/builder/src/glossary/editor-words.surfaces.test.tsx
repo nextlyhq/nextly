@@ -86,7 +86,7 @@ describe("the editor's surfaces read the catalogue", () => {
 
     expect(screen.getByRole("heading", { name: "«add»" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "«blocks»" })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "«sections»" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /^«sections»/ })).toBeTruthy();
     expect(screen.getByRole("tree", { name: "«layers»" })).toBeTruthy();
   });
 
@@ -110,10 +110,10 @@ describe("the editor's surfaces read the catalogue", () => {
       screen
         .getByRole("combobox", { name: "Insert a block" })
         .getAttribute("placeholder")
-    ).toBe("Search «blocks» and «components»");
+    ).toBe("Search «blocks»");
     expect(screen.getByText("More «blocks»")).toBeTruthy();
 
-    fireEvent.mouseDown(screen.getByRole("tab", { name: "«sections»" }), {
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /^«sections»/ }), {
       button: 0,
     });
     expect(
@@ -122,7 +122,7 @@ describe("the editor's surfaces read the catalogue", () => {
     clearBlocks();
   });
 
-  it("words the Fonts tab's search, states and links from it", () => {
+  it("words the Fonts screen's states from it", () => {
     const { unmount } = render(
       <FontsPanel faces={undefined} tokens={undefined} absence="pending" />
     );
@@ -138,9 +138,6 @@ describe("the editor's surfaces read the catalogue", () => {
         onOpenTokens={() => undefined}
       />
     );
-    expect(screen.getByRole("searchbox").getAttribute("placeholder")).toBe(
-      "Search «fonts»"
-    );
     expect(
       screen.getByText(
         "You can view the site\u2019s «fonts» but not change them."
@@ -150,10 +147,6 @@ describe("the editor's surfaces read the catalogue", () => {
       screen.getByText(
         "No «fonts» on this site yet, so pages use the system font."
       )
-    ).toBeTruthy();
-    expect(screen.getByText("Font «variables»")).toBeTruthy();
-    expect(
-      screen.getByText("No font «variables» yet. «variables» creates them.")
     ).toBeTruthy();
   });
 

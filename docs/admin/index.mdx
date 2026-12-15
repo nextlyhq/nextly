@@ -61,6 +61,20 @@ Plugin settings follow these groups.
 
 The (programmatic) Permissions page also lives under settings.
 
+## What follows you between devices
+
+Some of how you leave the admin is kept for you on the server, so it is the same wherever you sign in next:
+
+- **Folds in the Content panel.** Folding or opening a group or a heading is kept for you, and the panel is drawn that way from the first paint on any device.
+- **The panel on editors.** On an entry or Single editor, the panel toggle at the left of the top bar folds the Content panel away so the fields get its width. Your choice is kept for every editor. A collection whose plugin starts its document screens with the panel folded keeps doing so.
+
+These are yours alone: nobody else can read or change them, and an API key has none. Other interface choices, such as a plugin page's folded panel, are still kept on the device.
+
+### Known limits
+
+- About 12 to 15 folds that differ from their default are kept. Folding past that lets go of the oldest: its heading returns to how it starts, open for most headings and folded for those that start folded, such as a plugin's group.
+- Folds made before the server kept them, which the admin kept on each device, are not carried over: fold a group again once and it is kept.
+
 ## Permissions
 
 Nextly's RBAC model uses permission slugs in the form `<action>-<resource>` (e.g. `read-users`, `create-roles`, `update-api-keys`, `update-settings`). Permissions and the `Super Admin` role are seeded the first time the database is set up — for the core resources (`users`, `roles`, `permissions`) the seeder creates one row per `(action, resource)` pair across `create`, `read`, `update`, `delete`. See [`packages/nextly/src/database/seeders/permissions.ts`](https://github.com/nextlyhq/nextly/blob/main/packages/nextly/src/database/seeders/permissions.ts) for the seeder source.

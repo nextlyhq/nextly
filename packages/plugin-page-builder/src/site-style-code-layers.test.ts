@@ -165,7 +165,11 @@ describe("the merge every surface reads", () => {
     const merged = resolveSiteStyle(
       codeSiteStyle({
         ...options,
-        tokens: { ...options.tokens, tokens: [], prefix: { value: "--brand-", locked: true } },
+        tokens: {
+          ...options.tokens,
+          tokens: [],
+          prefix: { value: "--brand-", locked: true },
+        },
       }),
       stored
     );
@@ -182,7 +186,9 @@ describe("the merge every surface reads", () => {
       changed: true,
     });
     const locked = siteCssPrefix(
-      codeSiteStyle({ tokens: { tokens: [], prefix: { value: "--brand-", locked: true } } }),
+      codeSiteStyle({
+        tokens: { tokens: [], prefix: { value: "--brand-", locked: true } },
+      }),
       stored
     );
     expect(locked).toMatchObject({ current: "--brand-", locked: true });
@@ -217,7 +223,9 @@ describe("a fluid range the code locks over one stored before the lock", () => {
       }
     );
     expect(merged.tokens?.fluidRange).toEqual(CODE);
-    expect(merged.tokens?.tokens[0]?.values.light).toBe(fluidValue(SIZES, CODE));
+    expect(merged.tokens?.tokens[0]?.values.light).toBe(
+      fluidValue(SIZES, CODE)
+    );
     expect(merged.tokens?.siteText?.body?.fontSize).toBe(
       fluidValue(SIZES, CODE)
     );

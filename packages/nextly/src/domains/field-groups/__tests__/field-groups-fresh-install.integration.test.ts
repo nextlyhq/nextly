@@ -33,6 +33,10 @@ import {
   text,
 } from "../../../config";
 import { getConfiguredTestDialects } from "../../../plugins/test-nextly";
+import { SystemTableService } from "../../../services/system/system-table-service";
+import { MetaService } from "../../meta/services/meta-service";
+import { FIELD_GROUP_MIGRATION_KEY } from "../migration/state";
+import { forgetFieldGroupStorageNames } from "../storage/resolve-storage-names";
 
 import {
   MARKER_COLUMN,
@@ -44,6 +48,7 @@ import {
   hasTable,
   legacyObjects,
   openStorageGenerationSite,
+  recordingLogger,
   registryRowIn,
   type Declared,
   type StorageGenerationSite,
@@ -139,6 +144,100 @@ describe.each(getConfiguredTestDialects())("a new site (%s)", dialect => {
     });
     expect(await legacyObjects(site.adapter, dialect)).toEqual([]);
   });
+
+  // A registry lost from a site on the current names is put back under the names the storage
+  // migration's marker records. A marker that cannot be read says nothing about which, so the
+  // repair fails rather than guess the legacy registry: one created beside a marker that records
+  // the current names leaves storage every later check refuses. A database with no meta table at
+  // all holds no marker, which is the legacy names, as it reads with the table there and no row.
+  for (const how of [
+    "reads",
+    "cannot be read",
+    "is corrupt",
+    "has no table to be in",
+    "is in a table spelled in other case",
+  ] as const) {
+    // SQLite reads a table under any case of its name, so there the renamed table is the same one;
+    // a server that keeps case apart has no table under the name Nextly reads.
+    const caseFolds = dialect === "sqlite";
+    if (how === "is in a table spelled in other case" && !caseFolds) continue;
+    it(`puts a lost registry back only where its marker reads: one that ${how}`, async () => {
+      site = await openStorageGenerationSite({
+        dialect,
+        loaded,
+        localization: LOCALIZATION,
+      });
+      await site.developmentStart(DECLARED);
+      expect(await site.marker()).toMatchObject({
+        generation: "field-groups-v2",
+      });
+      await site.adapter.executeQuery(
+        `DROP TABLE ${dialect === "mysql" ? "`dynamic_field_groups`" : '"dynamic_field_groups"'}`
+      );
+      // The process's resolution of the registry name predates the drop.
+      forgetFieldGroupStorageNames(site.adapter);
+      const { logger } = recordingLogger();
+      if (how === "is corrupt") {
+        await new MetaService(site.adapter, logger as never).set(
+          FIELD_GROUP_MIGRATION_KEY,
+          "not a marker"
+        );
+      } else if (how === "has no table to be in") {
+        await site.adapter.executeQuery(
+          `DROP TABLE ${dialect === "mysql" ? "`nextly_meta`" : '"nextly_meta"'}`
+        );
+      } else if (how === "is in a table spelled in other case") {
+        // Through another name: SQLite refuses a rename to its own name in other case.
+        await site.adapter.executeQuery(
+          'ALTER TABLE "nextly_meta" RENAME TO "nextly_meta_renaming"'
+        );
+        await site.adapter.executeQuery(
+          'ALTER TABLE "nextly_meta_renaming" RENAME TO "NEXTLY_META"'
+        );
+      } else if (how === "cannot be read") {
+        // A read that fails on its way to the database, for the marker's key alone.
+        const realGet = MetaService.prototype.getEntry;
+        vi.spyOn(MetaService.prototype, "getEntry").mockImplementation(
+          async function (this: MetaService, key: string, executor?: unknown) {
+            if (key === FIELD_GROUP_MIGRATION_KEY) {
+              throw new Error(
+                "connection reset by postgres://nextly:hunter2@db.internal/site"
+              );
+            }
+            return realGet.call(this, key, executor);
+          }
+        );
+      }
+
+      const result = await new SystemTableService(
+        site.adapter,
+        logger as never
+      ).ensureSystemTables();
+      vi.restoreAllMocks();
+
+      // The control: a marker that reads has the registry put back under the names it records,
+      // and no marker at all has it put back under the legacy ones.
+      const absent = how === "has no table to be in";
+      const current =
+        how === "reads" || how === "is in a table spelled in other case";
+      const readable = current || absent;
+      expect(result.success, "whether the repair went ahead").toBe(readable);
+      if (!readable) expect(result.error).toContain("marker");
+      // The read's own reason reaches the caller, which reports nothing else, with a credential a
+      // driver message quotes taken out.
+      if (how === "cannot be read") {
+        expect(result.error).toContain("connection reset");
+        expect(result.error).not.toContain("hunter2");
+      }
+      if (how === "is corrupt") {
+        expect(result.error).toContain("marker is not an object");
+      }
+      expect(await hasTable(site.adapter, "dynamic_components")).toBe(absent);
+      expect(await hasTable(site.adapter, "dynamic_field_groups")).toBe(
+        current
+      );
+    });
+  }
 
   it("a later start keeps the current names", async () => {
     site = await openStorageGenerationSite({

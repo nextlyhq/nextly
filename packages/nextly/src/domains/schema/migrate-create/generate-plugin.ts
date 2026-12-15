@@ -54,7 +54,7 @@ import {
 } from "./app-stream";
 import { withCyclicForeignKeysSplit } from "./cyclic-foreign-keys";
 import { buildInverseOperations } from "./down-generator";
-import { formatTimestamp, slugify } from "./format-file";
+import { migrationBaseName } from "./format-file";
 
 const ALL_DIALECTS: SupportedDialect[] = ["postgresql", "mysql", "sqlite"];
 
@@ -526,7 +526,8 @@ export function buildPluginMigration(
 
   const now = args.now ?? new Date();
   const content: MigrationContent = {
-    name: `${formatTimestamp(now)}_${slugify(args.name)}`,
+    // Named as every migration file is (`migrationBaseName`).
+    name: migrationBaseName(now, args.name),
     schemaVersion: args.schemaVersion,
     ...runMode(args.transaction),
     ...plan.body,
@@ -608,7 +609,7 @@ export function buildBlankPluginMigration(
     });
   }
   const content: MigrationContent = {
-    name: `${formatTimestamp(args.now ?? new Date())}_${slugify(args.name)}`,
+    name: migrationBaseName(args.now ?? new Date(), args.name),
     schemaVersion: args.schemaVersion,
     ...runMode(args.transaction),
     ...plan.body,

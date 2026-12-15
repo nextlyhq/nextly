@@ -12,6 +12,7 @@ import { TooltipProvider } from "@nextlyhq/ui";
 import { CornerDownRight } from "lucide-react";
 import * as React from "react";
 
+import { ADD_PLACE_LINE_WORDS } from "../../glossary/words";
 import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import { layerLabel } from "../layers/layers";
 
@@ -220,3 +221,39 @@ const SWITCH_KEEPS_KEYS: ReadonlySet<string> = new Set([
   "Home",
   "End",
 ]);
+
+/**
+ * "End of page", beside the Add panel's place line while it names any other
+ * place: the next block goes at the end of the page instead.
+ *
+ * A button drawn as a link, outside the line's live region so the region
+ * says the place alone; what it does is its description, since its words
+ * lean on the line beside them. It keeps Enter, Space and the arrows from
+ * the palette around it, as the switch's halves do, so Enter chooses it
+ * rather than adding the highlighted tile.
+ */
+export function EndOfPageLink({
+  onChoose,
+}: {
+  onChoose: () => void;
+}): React.JSX.Element {
+  const id = React.useId();
+  return (
+    <>
+      <button
+        type="button"
+        className="nx-insert-panel__link nx-insert-panel__end-of-page"
+        aria-describedby={`${id}-does`}
+        onClick={onChoose}
+        onKeyDown={event => {
+          if (SWITCH_KEEPS_KEYS.has(event.key)) event.stopPropagation();
+        }}
+      >
+        {ADD_PLACE_LINE_WORDS.endOfPage}
+      </button>
+      <span id={`${id}-does`} className="nx-sr-only">
+        {ADD_PLACE_LINE_WORDS.endOfPageDoes}
+      </span>
+    </>
+  );
+}

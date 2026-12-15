@@ -35,6 +35,7 @@ import {
   VisitorUnreadableProvider,
 } from "@nextlyhq/builder/shell";
 import { useDocumentIdentity } from "@nextlyhq/plugin-sdk/admin";
+import { useCan } from "@nextlyhq/plugin-sdk/client";
 import { useEffect, useMemo, useState, type JSX } from "react";
 import {
   useFormState,
@@ -58,6 +59,7 @@ import { useCanvasEntryIdentity } from "./canvas/canvas-entry";
 import { listEntryCollectionOf } from "./canvas/canvas-page-context";
 import { useDropKeptReadsOnSave } from "./canvas/canvas-source-check";
 import { editorCanvasRegion } from "./canvas/editor-canvas-region";
+import { useFramedRegions } from "./canvas/entry-frame";
 import { useReveal } from "./canvas/reveal-hidden";
 import {
   useBoundCanvasRender,
@@ -121,6 +123,7 @@ import {
 } from "./inspector/media-summary-reader";
 import type { OpenAt } from "./mount/builder-address";
 import { insertCountsStoreFor } from "./mount/editor-preference-stores";
+import { usePageDetailsView } from "./mount/page-details";
 import { useReadBack } from "./mount/read-back";
 import { documentFrom } from "./mount/stored-document";
 import { useEditorMount, type EditorMount } from "./mount/use-editor-mount";
@@ -139,13 +142,11 @@ import {
   usePageFacts,
 } from "./page-settings/editor-settings";
 import { useSettingsPlace } from "./page-settings/settings-place";
-import {
-  SettingsTabRequestContext,
-  useSettingsTabRequestState,
-} from "./page-settings/settings-tab-request";
+import { SettingsTabRequestContext } from "./page-settings/settings-tab-request";
 import {
   EditorInsertPicker,
   editorPanelRenderer,
+  manageFontsOf,
   useEditorPanels,
   type EditorPanels,
 } from "./panels/editor-panels";
@@ -324,9 +325,12 @@ function useDrawnCanvasRender(
     ...render.limits,
     definitions: render.definitions,
   });
+  // The shared frame drawn around an entry's own page: its bindings (the
+  // entry's title on its strip, say) are read with the page's.
+  const framed = useFramedRegions(regions, document.kind);
   return useBoundCanvasRender(
     render,
-    { document: drawn, stored: document, regions },
+    { document: drawn, stored: document, regions: framed },
     locale,
     component,
     pageDataLimit
@@ -508,7 +512,6 @@ function EditorBody<TFieldValues extends FieldValues>({
     selection: panels.selectedRegion.selection,
     canvas: canvas.canvasElement,
     requestLayers: () => panels.requestPanel("layers"),
-    sets: panels,
     page: {
       rereadRegions: panels.rereadRegions,
       // A setting made on a placement in the header is made by its Save.
@@ -566,7 +569,7 @@ function EditorBody<TFieldValues extends FieldValues>({
     canvas.pageDataLimit
   );
   // A component published as the first header or footer: said once.
-  useFilledDefaultNotice(mount.initialDocument.kind, panels);
+  useFilledDefaultNotice(mount.initialDocument.kind);
   // The "Part of" toast offers the same Edit component the panel does.
   useOfferedEditComponent(
     mount.offerEditComponent,
@@ -775,14 +778,22 @@ function EditorBody<TFieldValues extends FieldValues>({
     deviceRequest,
     setChosenDevice,
   } = view;
-  // Page settings opened at a plugin check's tab, and heard closing.
-  const settingsTabs = useSettingsTabRequestState(view.pages.openSettings);
+  // Page settings' doors: a page's Details, and Settings opened at a tab.
+  const views = usePageDetailsView(mount, set, settingsPlace, view);
+  const { settingsTabs } = views;
+  // The site's Settings, asked for on a tab, where the editor draws them: a
+  // set's own screen draws none (below).
+  const siteAsk = set === undefined ? settingsTabs.askSite : undefined;
   // The command search's "Go to" places, the site's Settings on Screen
-  // sizes among them where the editor draws Settings: a set's own screen
-  // draws none (below).
-  const goTo = useGoToPlaces(
-    view,
-    set === undefined ? settingsTabs.askSite : undefined
+  // sizes among them.
+  const goTo = useGoToPlaces(view, siteAsk);
+  // "Manage fonts…", from Design and the inspector alike: the site's
+  // Settings on Fonts for those its Fonts tab is shown to, and the
+  // read-only Fonts screen over Design for those who may only read it.
+  const mayChangeDesign = useCan("update-site-style");
+  const manageFonts = useMemo(
+    () => manageFontsOf(panels.requestPanel, siteAsk, mayChangeDesign),
+    [panels.requestPanel, siteAsk, mayChangeDesign]
   );
   // The stored entry this field's document is, which Save as section and
   // Turn into component name, so the CSS it holds is no change to either.
@@ -825,6 +836,7 @@ function EditorBody<TFieldValues extends FieldValues>({
     control: control as unknown as Control<FieldValues>,
     // At the bottom of Page settings, as in the ⋯ menu.
     openAsForm: shellExit(componentView, openAsForm),
+    details: views.details,
   });
 
   return (
@@ -857,6 +869,7 @@ function EditorBody<TFieldValues extends FieldValues>({
             editingBreakpointRequest={deviceRequest}
             onEditingBreakpointChange={setChosenDevice}
             appliedScale={appliedScale}
+            {...views.shell}
             // Whether the page is live, which the admin's own chrome would have
             // shown had this editor not asked for it to be hidden. `undoDepth` is
             // the editor's OWN dirty signal: the form's is false for as long as the
@@ -897,12 +910,17 @@ function EditorBody<TFieldValues extends FieldValues>({
             // already holds and cannot enumerate one. This is the MERGED set the
             // canvas compiles with, so the picker offers exactly the tokens the
             // page will resolve.
-            inspector={editorInspector(view, cardVerbs, sharedStyle.host, {
-              control,
-              page,
-              pageData,
-              place: settingsPlace,
-            })}
+            inspector={editorInspector(
+              { ...view, manageFonts },
+              cardVerbs,
+              sharedStyle.host,
+              {
+                control,
+                page,
+                pageData,
+                place: settingsPlace,
+              }
+            )}
             // Switched on the panel id rather than rendering the inserter for
             // whatever the rail reports open. The shell asks for the panel it
             // opened, and a renderer ignoring that argument would draw the inserter
@@ -920,7 +938,7 @@ function EditorBody<TFieldValues extends FieldValues>({
               set === undefined ? place.location : SET_TRAIL_ROOT
             )}
             checklist={editorChecklist(view)}
-            renderPanel={editorPanelRenderer(view)}
+            renderPanel={editorPanelRenderer({ ...view, manageFonts })}
           >
             {/*
           Inside the shell, which is what provides the shortcut context — a
@@ -930,6 +948,7 @@ function EditorBody<TFieldValues extends FieldValues>({
         */}
             <BlockKeyboardActions
               editor={editor}
+              enabled={views.canvasKeys}
               // Esc with no block selected clears a selected header or footer,
               // or else leaves a look edited on its own.
               // Esc with nothing selected, and a selected header or footer's

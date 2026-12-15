@@ -52,7 +52,10 @@ import {
   templatePreviewEntriesRoute,
   templatePreviewEntryRoute,
 } from "../templates/template-preview-route";
-import { templatesPanelRoute } from "../templates/templates-panel-route";
+import {
+  templatesPanelRoute,
+  templateUsesRoute,
+} from "../templates/templates-panel-route";
 import { unlinkCopies } from "../templates/unlink-copies";
 
 import type { InitContext } from "./install-context";
@@ -374,6 +377,7 @@ export function routesForTemplates(def: Definition): {
   readonly templateCollectionChoices: PluginRoute;
   readonly entryDesigns: PluginRoute;
   readonly templatesPanel: PluginRoute;
+  readonly templateUses: PluginRoute;
 } {
   const { templateActions, requireTemplateGuard, opts } = def;
   return {
@@ -415,10 +419,24 @@ export function routesForTemplates(def: Definition): {
     // A collection's own designs, its template and its names, read as
     // the caller: what the admin's Design section, Design column and the
     // template's own designs list draw from.
-    entryDesigns: entryDesignsRoute({ guard: requireTemplateGuard }),
+    entryDesigns: entryDesignsRoute({
+      guard: requireTemplateGuard,
+      // An entry's frame's components, as the published renderer finds them.
+      components: {
+        store: componentStoreOf(opts),
+        limits: () => opts.limits ?? DEFAULT_LIMITS,
+      },
+    }),
     // The builder's Pages panel's templates: each with its collection, its
     // picture and the entries it draws.
     templatesPanel: templatesPanelRoute(
+      componentStoreOf(opts),
+      () => opts.limits ?? DEFAULT_LIMITS,
+      def.declaredPaths
+    ),
+    // The Collection templates list's "Used on": how many entries each
+    // template draws, counted as the panel counts them.
+    templateUses: templateUsesRoute(
       componentStoreOf(opts),
       () => opts.limits ?? DEFAULT_LIMITS,
       def.declaredPaths

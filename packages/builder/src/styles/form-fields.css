@@ -9,6 +9,11 @@
  * and each row may shrink below its content: a grid item's automatic minimum
  * is its content's width, so one long unbroken label widened the column past
  * the panel and its "…" never applied.
+ *
+ * In a row's head the label alone gives way: its button grows from nothing
+ * (`flex: 1 1 0`) and the handle and Remove never shrink. A flex item gives
+ * up room by its share of its basis, so a label's whole width as its basis
+ * made a long label's handle and Remove shrink a few pixels too.
  */
 .nx-form-fields {
   display: grid;
@@ -48,6 +53,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   inline-size: 1.5rem;
   align-self: stretch;
   border: 0;
@@ -67,9 +73,13 @@
   block-size: 0.875rem;
 }
 
+.nx-form-fields__remove {
+  flex-shrink: 0;
+}
+
 .nx-form-fields__title {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 1 0;
   align-items: baseline;
   justify-content: space-between;
   gap: 0.5rem;

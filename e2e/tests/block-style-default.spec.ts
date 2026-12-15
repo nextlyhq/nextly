@@ -12,6 +12,7 @@
  */
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
+import { publishDesignChanges } from "./support/design-changes";
 import { LOCK } from "./support/locks";
 import { fileAccount, test } from "./support/test";
 
@@ -91,6 +92,8 @@ async function storeClasses(
     await api.patch(SITE_STYLE, { data: { classes, _overwrite: true } }),
     "storing the site's block styles"
   );
+  // A write of the site's design waits for Publish, as a Design edit does.
+  await publishDesignChanges(api);
 }
 
 test.beforeAll(async ({ playwright }, testInfo) => {

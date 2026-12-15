@@ -131,12 +131,11 @@
     "digests": ["1e69da4e9a7faed6", "ac4363b1f74caedb", "b0fd26dbfaf30d0a"]
   },
   "packages/nextly/src/cli/commands/migrate-create.ts": {
-    "count": 5,
+    "count": 4,
     "digests": [
       "3225700ed3a040a4",
       "73fba5789fd7e691",
       "8b4c17691b8fc012",
-      "9ba1974417946f2c",
       "e32f4b19899564b1"
     ]
   },
@@ -964,10 +963,6 @@
   "packages/nextly/src/shared/lib/__tests__/entry-validation.test.ts": {
     "count": 1,
     "digests": ["a5018ae0a71d742a"]
-  },
-  "packages/nextly/src/shared/lib/entry-validation.ts": {
-    "count": 1,
-    "digests": ["e1a209bef64068f6"]
   },
   "packages/nextly/src/shared/types/config.ts": {
     "count": 3,

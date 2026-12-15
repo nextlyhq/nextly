@@ -9,8 +9,9 @@
  * - Its list of sections is folded under "Sections (N)", and opens a section
  *   in the builder from the keyboard alone.
  * - On an entry never saved it offers "Save draft and open builder", which
- *   saves the draft under the form's own rules and then opens the builder, or
- *   leaves the author on the form with the errors when the rules refuse it.
+ *   saves the draft under the form's own rules and then opens the builder. A
+ *   draft may wait for its title: one saved without it is called "Untitled"
+ *   and keeps its title empty, and publishing it is refused, naming the title.
  *
  * Every entry is made here, through the admin API, with its own stamp, so the
  * spec shares no document with any other.
@@ -374,21 +375,94 @@ test("a new post saves its draft and opens the builder", async ({ page }) => {
   expect([stored.title, stored.status]).toEqual([name, "draft"]);
 });
 
-test("a new post the form's rules refuse stays on the form, with the errors shown", async ({
+test("a new post saved with no title stays untitled with no address, Publish refuses it, and its first title makes its address", async ({
   page,
 }) => {
   const action = await newPostWithTheCard(page);
-  // The title is required, and left empty.
+  // The title is required to publish, and a draft may wait for it: left
+  // empty, the draft saves and the builder opens.
   await action.click();
+  await expect(page).toHaveURL(
+    /\/admin\/collections\/posts\/(?!create)[^/?#]+\/builder\?field=sections$/,
+    { timeout: 30_000 }
+  );
+  await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
+    timeout: 30_000,
+  });
+  // The builder calls it "Untitled", never by its generated address.
+  await expect(
+    page.getByRole("button", { name: "Untitled: switch page" })
+  ).toBeVisible();
 
-  const title = page
-    .locator("main")
-    .getByRole("textbox", { name: "Title", exact: true });
-  // The form's own refusal, naming the field.
-  await expect(page.getByText("Please fix the following errors")).toBeVisible();
-  await expect(page.getByText("Title is required.").first()).toBeVisible();
-  await expect(title).toHaveValue("");
-  await expect(page).toHaveURL(/\/admin\/collections\/posts\/create$/);
-  // Still the form, still offering the way in.
-  await expect(action).toBeEnabled();
+  // Stored with its title empty, and with no address until a title makes one.
+  const id = /\/posts\/([^/?#]+)\/builder/.exec(page.url())?.[1];
+  const read = await page.request.get(
+    `${API}/collections/posts/entries/${id}?status=all`
+  );
+  expect(read.ok(), `reading the post: ${read.status()}`).toBe(true);
+  const body = (await read.json()) as {
+    item?: { title?: string | null; slug?: string | null; status?: string };
+  } & { title?: string | null; slug?: string | null; status?: string };
+  const stored = body.item ?? body;
+  expect([stored.title ?? "", stored.status]).toEqual(["", "draft"]);
+  expect(stored.slug ?? null).toBeNull();
+
+  // The list calls it "Untitled" too.
+  await gotoAdmin(page, "/collections/posts");
+  const row = page
+    .getByRole("row")
+    .filter({ has: page.locator(`a[href*="/collections/posts/${id}"]`) });
+  // Its title cell says "Untitled"; the address shows only in its own column.
+  await expect(
+    row.first().getByRole("cell", { name: "Untitled", exact: true })
+  ).toBeVisible({ timeout: 30_000 });
+
+  // Publishing it is refused, naming the title, and it stays a draft.
+  const publish = await page.request.patch(
+    `${API}/collections/posts/entries/${id}`,
+    { data: { status: "published", _overwrite: true } }
+  );
+  expect(publish.status(), "publishing an untitled post").toBe(400);
+  // The refusal names the title, and only the title: the address is made
+  // from it.
+  const refusal = JSON.stringify(await publish.json());
+  expect(refusal).toMatch(
+    /"path":"title","code":"REQUIRED"|"code":"REQUIRED"[^}]*"path":"title"/
+  );
+  expect(refusal).not.toMatch(/"path":"slug"/);
+  const after = await page.request.get(
+    `${API}/collections/posts/entries/${id}?status=all`
+  );
+  const kept = (await after.json()) as {
+    item?: { status?: string };
+  } & { status?: string };
+  expect((kept.item ?? kept).status).toBe("draft");
+
+  // Titled on its form, its address follows the title, and the save stores
+  // the address that title makes.
+  await gotoAdmin(page, `/collections/posts/${id}`);
+  await page
+    .getByRole("textbox", { name: "Title", exact: true })
+    .fill(`Titled ${STAMP}`);
+  const address = `titled-${STAMP.toLowerCase()}`;
+  // The address beside the title shows the one the title makes.
+  await expect(page.getByRole("main")).toContainText(address, {
+    timeout: 30_000,
+  });
+  await page.getByRole("button", { name: "More ways to publish" }).click();
+  await page.getByRole("menuitem", { name: "Save draft" }).click();
+  await expect
+    .poll(
+      async () => {
+        const saved = await page.request.get(
+          `${API}/collections/posts/entries/${id}?status=all`
+        );
+        const body = (await saved.json()) as {
+          item?: { slug?: string | null };
+        } & { slug?: string | null };
+        return (body.item ?? body).slug ?? null;
+      },
+      { timeout: 30_000 }
+    )
+    .toBe(address);
 });

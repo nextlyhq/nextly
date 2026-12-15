@@ -72,9 +72,11 @@ import { useChoiceLine } from "../choice-line";
 import { layoutWritesText } from "../code-hints";
 import { CssHint } from "../css-hint";
 import { useCssNames } from "../css-names-context";
+import { FieldRow } from "../field-row";
 import { SegmentChoices } from "../segment-choices";
 
 import { alignGridKey } from "./align-grid-key";
+import { GapOverridesLine } from "./gap-overrides";
 import { IconChoices } from "./icon-choice-field";
 import { spreadIcon } from "./style-alignment-icons";
 import {
@@ -496,10 +498,7 @@ export function ArrangeFields({
   );
   return (
     <div className="nx-arrange" data-control="arrange">
-      <div className="nx-inspector__field">
-        <span className="nx-inspector__field-name" id={labelId}>
-          Arrange
-        </span>
+      <FieldRow label="Arrange" labelId={labelId}>
         <SegmentChoices
           options={MODES}
           on={arrange.mode === "custom" ? undefined : arrange.mode}
@@ -513,7 +512,7 @@ export function ArrangeFields({
             apply(planArrange(tiers, editing, mode));
           }}
         />
-      </div>
+      </FieldRow>
       {line.shown && arrange.mode !== "custom" ? (
         <p className="nx-inspector__note" data-choice-line="">
           {MODE_LINES[arrange.mode]}
@@ -806,10 +805,7 @@ function AlignGrid({
       [next]?.focus();
   };
   return (
-    <div className="nx-inspector__field">
-      <span className="nx-inspector__field-name" id={labelId}>
-        Align
-      </span>
+    <FieldRow label="Align" labelId={labelId}>
       <div className="nx-align-grid__wrap">
         <div
           role="radiogroup"
@@ -853,7 +849,7 @@ function AlignGrid({
           </p>
         ) : null}
       </div>
-    </div>
+    </FieldRow>
   );
 }
 
@@ -917,10 +913,7 @@ function SpreadRow({
 }): React.JSX.Element {
   const labelId = React.useId();
   return (
-    <div className="nx-inspector__field">
-      <span className="nx-inspector__field-name" id={labelId}>
-        Spread
-      </span>
+    <FieldRow label="Spread" labelId={labelId}>
       <IconChoices
         options={SPREADS.map(each => ({
           value: each,
@@ -932,7 +925,7 @@ function SpreadRow({
         writes={writes}
         onChoose={onChoose}
       />
-    </div>
+    </FieldRow>
   );
 }
 
@@ -949,12 +942,11 @@ function SwitchRow({
   onChange: (on: boolean) => void;
 }): React.JSX.Element {
   return (
-    <div className="nx-inspector__field" data-display="switch">
-      <span className="nx-inspector__field-name">{label}</span>
+    <FieldRow data-display="switch" label={label}>
       <CssHint writes={writes}>
         <Switch aria-label={label} checked={on} onCheckedChange={onChange} />
       </CssHint>
-    </div>
+    </FieldRow>
   );
 }
 
@@ -983,10 +975,7 @@ function StackOnRow({
   const id = React.useId();
   const devices = tiers.order.slice(1);
   return (
-    <div className="nx-inspector__field">
-      <label className="nx-inspector__field-name" htmlFor={id}>
-        Stack on
-      </label>
+    <FieldRow label="Stack on" htmlFor={id}>
       <CssHint writes="flex-direction: column">
         <select
           id={id}
@@ -1006,7 +995,7 @@ function StackOnRow({
           ))}
         </select>
       </CssHint>
-    </div>
+    </FieldRow>
   );
 }
 
@@ -1031,10 +1020,7 @@ function GridRows({
   const labelId = React.useId();
   return (
     <>
-      <div className="nx-inspector__field">
-        <span className="nx-inspector__field-name" id={labelId}>
-          Columns
-        </span>
+      <FieldRow label="Columns" labelId={labelId}>
         <SegmentChoices
           options={["count", "fit"] as const}
           on={fit ? "fit" : "count"}
@@ -1056,11 +1042,8 @@ function GridRows({
             )
           }
         />
-      </div>
-      <div className="nx-inspector__field">
-        <label className="nx-inspector__field-name" htmlFor={columnsId}>
-          {fit ? "Minimum width" : "How many"}
-        </label>
+      </FieldRow>
+      <FieldRow label={fit ? "Minimum width" : "How many"} htmlFor={columnsId}>
         <DraftInput
           id={columnsId}
           value={
@@ -1079,7 +1062,7 @@ function GridRows({
             }
           }}
         />
-      </div>
+      </FieldRow>
       <GridRowsCount
         rows={arrange.rows}
         onCommit={rows => apply(planRows(tiers, editing, rows))}
@@ -1117,10 +1100,7 @@ function GridRowsCount({
 }): React.JSX.Element {
   const id = React.useId();
   return (
-    <div className="nx-inspector__field">
-      <label className="nx-inspector__field-name" htmlFor={id}>
-        Rows
-      </label>
+    <FieldRow label="Rows" htmlFor={id}>
       <DraftInput
         id={id}
         value={rows === undefined ? "" : String(rows)}
@@ -1131,7 +1111,7 @@ function GridRowsCount({
           if (Number.isInteger(count) && count > 0) onCommit(count);
         }}
       />
-    </div>
+    </FieldRow>
   );
 }
 
@@ -1439,6 +1419,15 @@ function GapFields({
             provenanceOf={provenanceOf}
           />
         ))}
+        {/* Only where the gap shown is the container's default, which is the
+            one blocks in plain block flow are spaced by: a gap set on a
+            container whose blocks are not laid out flex or grid reaches none
+            of them, whatever their margins. And only a block's: a shared
+            style has no blocks inside it. */}
+        <GapOverridesLine
+          surroundings={surroundings}
+          asked={target.kind === "block" && !spaced}
+        />
         {apartOffered && !apart ? (
           <button
             type="button"

@@ -37,9 +37,21 @@ vi.mock("../../settings/general-tab", () => ({
 vi.mock("./site-code-settings", () => ({
   SiteCodeSection: (): JSX.Element => <section aria-label="Site code" />,
 }));
+// Settings' Fonts tab reads the site's style, and nobody here may change
+// the site's design: who sees which tab is tested with the tabs themselves.
+vi.mock("../../fonts/fonts-tab", () => ({ SiteFontsTab: () => null }));
+vi.mock("@nextlyhq/plugin-sdk/client", async importOriginal => ({
+  ...(await importOriginal<typeof import("@nextlyhq/plugin-sdk/client")>()),
+  useCan: () => false,
+}));
 const writePluginRoute = vi.fn(async () => ({
   message: "",
-  item: { dryRun: true, prefix: "--brand-", oldPrefixUses: 0, usesComplete: true },
+  item: {
+    dryRun: true,
+    prefix: "--brand-",
+    oldPrefixUses: 0,
+    usesComplete: true,
+  },
 }));
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   usePluginRoute: () => ({
@@ -69,13 +81,15 @@ const onSave = vi.fn(async () => undefined);
 function draw(tab: "screenSizes" | "code"): void {
   render(
     <SiteSettingsTabs
-      site={{
-        data: read,
-        pending: false,
-        error: null,
-        fetching: false,
-        refetch: () => {},
-      } as never}
+      site={
+        {
+          data: read,
+          pending: false,
+          error: null,
+          fetching: false,
+          refetch: () => {},
+        } as never
+      }
       breakpoints={{
         value: read.breakpoints ?? CODE_SET,
         onSave,
@@ -83,6 +97,7 @@ function draw(tab: "screenSizes" | "code"): void {
         refresh: () => {},
       }}
       initialTab={tab}
+      onShown={() => {}}
       guard={NO_GUARD}
       onClose={() => {}}
     />
@@ -121,7 +136,9 @@ describe("a screen size changed here over the code's", () => {
     expect(tag.className).toContain("text-primary");
     // Mobile is as the code says: no mark.
     const mobile = screen.getByText("Mobile").closest("li");
-    expect(within(mobile as HTMLElement).queryByText("Changed here")).toBeNull();
+    expect(
+      within(mobile as HTMLElement).queryByText("Changed here")
+    ).toBeNull();
     expect(
       screen.getByText(
         "Your code says Tablet · up to 1024px, Mobile · up to 640px"
@@ -157,7 +174,9 @@ describe("a screen size changed here over the code's", () => {
     });
     draw("screenSizes");
     expect(screen.queryByText("Changed here")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Use the code value" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Use the code value" })
+    ).toBeNull();
   });
 });
 
@@ -199,7 +218,12 @@ describe("the CSS variable prefix", () => {
 
   it("goes back to the prefix the site would use where the code's own is refused", async () => {
     read = readWith({
-      prefix: { current: "--acme-", code: "--nx-", stored: "--acme-", changed: true },
+      prefix: {
+        current: "--acme-",
+        code: "--nx-",
+        stored: "--acme-",
+        changed: true,
+      },
     });
     draw("code");
     await userEvent.click(screen.getByText("For developers"));

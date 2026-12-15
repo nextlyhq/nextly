@@ -24,6 +24,8 @@ import userEvent from "@testing-library/user-event";
 import * as React from "react";
 import { useForm, type FieldValues } from "react-hook-form";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { previewWidth } from "@nextlyhq/builder/shell";
 import { closedDocumentSession } from "../__tests__/closed-document-session";
 
 /*
@@ -90,6 +92,11 @@ const TABLET_ONLY = {
 // about them, so the author holds the right to change the site's design.
 vi.mock("@nextlyhq/plugin-sdk/client", () => ({
   useCan: (permission: string) => permission === "update-site-style",
+}));
+// Settings' Fonts tab reads the site's fonts through its own client and is
+// tested on its own (`fonts-tab.test`); these cases are about screen sizes.
+vi.mock("./fonts/fonts-tab", () => ({
+  SiteFontsTab: () => null,
 }));
 
 vi.mock("@nextlyhq/builder/shell", async importOriginal => {
@@ -260,6 +267,8 @@ vi.mock("./site-style-read", () => ({
 vi.mock("./settings/general-tab", () => ({ GeneralTab: () => null }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
+  // No second view of the page: the editor draws no Details.
+  useDocumentDetails: () => null,
   // The site's environment in the editor's bar: the admin's own, tested
   // beside it, and nothing here.
   EnvironmentBarMark: () => null,
@@ -418,6 +427,23 @@ function openEditor(): { rerender: () => void } {
 /** The size the canvas's frame was handed. */
 function box(): { width?: number } {
   return (seen.frame ?? {}) as { width?: number };
+}
+
+/**
+ * The width a device is previewed at, from the builder's own rule (a typical
+ * screen of its kind inside the widths it styles), which has its own suite.
+ * Read here rather than restated, so this file asserts the wiring: that the
+ * canvas box gets the chosen device's preview width.
+ */
+function previewOf(
+  breakpoints: Parameters<typeof previewWidth>[0],
+  id: string
+): number | undefined {
+  const width = previewWidth(breakpoints, id);
+  // The device's preview width is a number for every device these cases
+  // choose; `undefined` would let a missing width pass as equal.
+  expect(width).toBeTypeOf("number");
+  return width;
 }
 
 /** What the author asks the switcher for. */
@@ -607,7 +633,7 @@ describe("the device being edited", () => {
 
     choose("tablet");
 
-    expect(box().width).toBe(991);
+    expect(box().width).toBe(previewOf(SITE.breakpoints, "tablet"));
     expect(seen.switcher?.selected).toBe("tablet");
   });
 
@@ -654,7 +680,7 @@ describe("the device being edited", () => {
     openEditor();
 
     expect(seen.inspector?.breakpoint).toBe("mobile");
-    expect(box().width).toBe(575);
+    expect(box().width).toBe(previewOf(SITE.breakpoints, "mobile"));
   });
 });
 
@@ -696,19 +722,16 @@ describe("a device the site stops offering", () => {
     choose("mobile");
     expect(seen.inspector?.breakpoint).toBe("mobile");
 
-    clientConfig = {
-      siteStyle: {
-        breakpoints: {
-          viewport: [{ id: "tablet", label: "Tablet", maxWidth: 991 }],
-          container: [],
-        },
-      },
+    const remaining = {
+      viewport: [{ id: "tablet", label: "Tablet", maxWidth: 991 }],
+      container: [],
     };
+    clientConfig = { siteStyle: { breakpoints: remaining } };
     view.rerender();
 
     expect(seen.inspector?.breakpoint).toBe("tablet");
     expect(seen.switcher?.selected).toBe("tablet");
-    expect(box().width).toBe(991);
+    expect(box().width).toBe(previewOf(remaining, "tablet"));
     // Chosen through the shell, so it is stored as the author's device.
     expect(deviceRequests.at(-1)).toBe("tablet");
   });
@@ -853,25 +876,26 @@ describe("a device the site stops offering", () => {
 
   it("follows a breakpoint whose bound is edited", () => {
     // Stored as the breakpoint, not the width it was shown at, so moving its
-    // bound moves the canvas with it rather than losing the choice.
+    // bound moves the canvas with it rather than losing the choice. Narrowed
+    // below the typical tablet width, so the preview width has to move too.
     const view = openEditor();
     choose("tablet");
+    const before = box().width;
 
-    clientConfig = {
-      siteStyle: {
-        breakpoints: {
-          viewport: [
-            { id: "tablet", label: "Tablet", maxWidth: 1023 },
-            { id: "mobile", label: "Mobile", maxWidth: 575 },
-          ],
-          container: [],
-        },
-      },
+    const edited = {
+      viewport: [
+        { id: "tablet", label: "Tablet", maxWidth: 768 },
+        { id: "mobile", label: "Mobile", maxWidth: 575 },
+      ],
+      container: [],
     };
+    clientConfig = { siteStyle: { breakpoints: edited } };
     view.rerender();
 
     expect(seen.inspector?.breakpoint).toBe("tablet");
-    expect(box().width).toBe(1023);
+    expect(box().width).toBe(previewOf(edited, "tablet"));
+    // The control: the edit really moved the width the canvas is drawn at.
+    expect(box().width).not.toBe(before);
   });
 
   it("keeps the base outside a breakpoint that grows past 1280", () => {
@@ -941,7 +965,7 @@ describe("going to the breakpoint a value came from", () => {
 
     expect(seen.switcher?.selected).toBe("tablet");
     expect(seen.inspector?.breakpoint).toBe("tablet");
-    expect(box().width).toBe(991);
+    expect(box().width).toBe(previewOf(SITE.breakpoints, "tablet"));
   });
 
   it("goes to Desktop for the base breakpoint", () => {

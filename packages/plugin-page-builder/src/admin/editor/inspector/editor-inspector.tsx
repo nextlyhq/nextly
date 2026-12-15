@@ -12,18 +12,18 @@ import {
   type SharedStylesHost,
   type VariantPreviewState,
 } from "@nextlyhq/builder/shell";
+import { navigateTo } from "@nextlyhq/plugin-sdk/admin";
 import type { Control, FieldValues } from "react-hook-form";
 
+import { SETTINGS_PAGE_HREF } from "../../../overview/contract";
 import { siteSheet } from "../../../site-style";
 import { contributedInspector } from "../../contributed-blocks";
-import { FONTS_SCREEN_VIEW } from "../design/design-panel";
 import {
   offerableFaces,
   offerableTokens,
   siteStyleStatus,
 } from "../design/site-style-studios";
 import type { CardVerbs, EditorView } from "../editor-view";
-import { ManageSetsContext } from "../header-footer/manage-sets";
 import { SelectedRegionCard } from "../header-footer/region-card";
 import { inspectedVariantsOf } from "../header-footer/region-editing";
 import { SetSettingsPanel } from "../header-footer/set-settings-panel";
@@ -33,7 +33,6 @@ import {
 } from "../page-checks/page-read-meter";
 import { DocumentSettingsPanel } from "../page-settings/document-settings-panel";
 import {
-  openBuilderSets,
   pageAddressOf,
   type PageFacts,
 } from "../page-settings/editor-settings";
@@ -51,25 +50,9 @@ interface EntryForm<TFieldValues extends FieldValues> {
   place: SettingsPlace | null;
 }
 
-/**
- * The right panel's page settings, whose header & footer menu works as
- * Page settings' does: "Manage headers & footers" opens the Pages panel at
- * its sets, and "Use a different header on this page" is offered.
- */
-export function withBuilderSets(
-  view: Pick<EditorView, "requestPanel" | "pages">,
-  panel: React.ReactNode
-): React.JSX.Element {
-  return (
-    <ManageSetsContext.Provider value={() => openBuilderSets(view)}>
-      {panel}
-    </ManageSetsContext.Provider>
-  );
-}
-
 /** The inspector, given the same readings the canvas draws with. */
 export function editorInspector<TFieldValues extends FieldValues>(
-  view: EditorView,
+  view: EditorView & { manageFonts: () => void },
   verbs: CardVerbs,
   sharedStyles: SharedStylesHost,
   form: EntryForm<TFieldValues>
@@ -90,7 +73,6 @@ export function editorInspector<TFieldValues extends FieldValues>(
     configSiteStyle,
     siteStylePending,
     siteStyleError,
-    requestPanel,
     componentFacts,
     componentVariants,
   } = view;
@@ -180,7 +162,7 @@ export function editorInspector<TFieldValues extends FieldValues>(
       )}
       // The Font control lists only what the site can draw: the faces the
       // canvas loads, of which those from the site's code cannot be removed,
-      // and a way to the Fonts screen, over the left side, to add one.
+      // and "Manage fonts…", the way to the site's Fonts screen, to add one.
       fonts={{
         faces: offerableFaces(
           canvasSiteStyle,
@@ -188,7 +170,7 @@ export function editorInspector<TFieldValues extends FieldValues>(
           siteStyleError
         ),
         fromCode: configSiteStyle.fonts ?? [],
-        onManageFonts: () => requestPanel("design", FONTS_SCREEN_VIEW),
+        onManageFonts: view.manageFonts,
       }}
       // "Edit block styles" under the Block style tiles: Design's Styles tab,
       // at the block's type.
@@ -222,24 +204,21 @@ export function editorInspector<TFieldValues extends FieldValues>(
       // With nothing selected: the open document's own settings, editing
       // the entry's form as Settings does, saved with the page's draft.
       documentSettings={own =>
-        view.set !== undefined
-          ? setSettingsOf(view, view.set, own, form.control)
-          : withBuilderSets(
-              view,
-              <DocumentSettingsPanel
-                kind={view.initialDocument.kind}
-                own={own}
-                control={form.control as unknown as Control<FieldValues>}
-                onOpenSettings={view.pages.openSettings}
-                address={pageAddressOf(view, form.page)}
-                // The same place Settings' General draws the search result at.
-                place={form.place}
-                // The page's data, shown once it nears its limit.
-                pageData={
-                  <PageReadMeter count={form.pageData} place="settings" />
-                }
-              />
-            )
+        view.set !== undefined ? (
+          setSettingsOf(view, view.set, own, form.control)
+        ) : (
+          <DocumentSettingsPanel
+            kind={view.initialDocument.kind}
+            own={own}
+            control={form.control as unknown as Control<FieldValues>}
+            onOpenSettings={view.pages.openSettings}
+            address={pageAddressOf(view, form.page)}
+            // The same place Settings' General draws the search result at.
+            place={form.place}
+            // The page's data, shown once it nears its limit.
+            pageData={<PageReadMeter count={form.pageData} place="settings" />}
+          />
+        )
       }
     />
   );
@@ -291,9 +270,10 @@ function regionCardOf(view: EditorView): { regionCard?: React.ReactNode } {
             ? undefined
             : view.selectedRegion.selection.clear
         }
-        // A Single's header is chosen in the list of sets, which its card
-        // links to; a page's card never shows the link.
-        onShowSets={() => openBuilderSets(view)}
+        // A Single always shows the site's header, chosen in the site's
+        // Settings, which its card links to; a page's card never shows the
+        // link.
+        onShowSiteSettings={() => navigateTo(SETTINGS_PAGE_HREF)}
       />
     ),
   };

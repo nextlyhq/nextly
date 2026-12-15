@@ -73,8 +73,39 @@ function removalsOf(read: SiteSettingsRead): SiteBreakpointRemovalsRead {
   return { removals: read.removals ?? [], undoable: read.undoable ?? null };
 }
 
+// The design changes a refused step names read the site style; they are
+// tested on their own (`waiting-design-changes.test.tsx`). Here, a stand-in
+// that says what it was handed, and returns as its actions do.
+vi.mock("./waiting-design-changes", async importOriginal => {
+  const actual =
+    await importOriginal<typeof import("./waiting-design-changes")>();
+  const { createElement } = await import("react");
+  return {
+    ...actual,
+    WaitingDesignChanges: ({
+      again,
+      onDone,
+    }: {
+      again: string;
+      onDone: () => void;
+    }) =>
+      createElement(
+        "button",
+        { type: "button", onClick: onDone },
+        `Published, then ${again}`
+      ),
+  };
+});
+
 // Settings' General tab reads its own routes; it is tested on its own.
 vi.mock("../../settings/general-tab", () => ({ GeneralTab: () => null }));
+// Settings' Fonts tab reads the site's style, and nobody here may change
+// the site's design: who sees which tab is tested with the tabs themselves.
+vi.mock("../../fonts/fonts-tab", () => ({ SiteFontsTab: () => null }));
+vi.mock("@nextlyhq/plugin-sdk/client", async importOriginal => ({
+  ...(await importOriginal<typeof import("@nextlyhq/plugin-sdk/client")>()),
+  useCan: () => false,
+}));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   // Each section of the Site tab reads its own route, so each is answered
@@ -457,6 +488,29 @@ describe("removing a breakpoint in Settings", () => {
     ).toBeNull();
     expect(refetch).toHaveBeenCalled();
     expect(refresh).toHaveBeenCalled();
+  });
+
+  it("offers the waiting design changes in a refusal, and returns to the draft once they are settled", async () => {
+    dryRunAnswer = async () => {
+      throw new Error(
+        "Some shared style changes aren't published yet. Publish or discard them first, then change the screen sizes: removing one, or undoing a removal, changes those styles too."
+      );
+    };
+    show();
+    await removeMobile();
+    const refusal = await waitFor(() => stepOf("refused"));
+    await userEvent.click(
+      within(refusal).getByRole("button", {
+        name: "Published, then save the screen sizes again",
+      })
+    );
+    // Back to the draft, to save it again; the refusal is gone.
+    expect(
+      screen.getByRole("button", { name: "Save screen sizes" })
+    ).toBeTruthy();
+    expect(document.querySelector('[data-breakpoint-removal="refused"]')).toBe(
+      null
+    );
   });
 
   it("goes back to the draft from a refusal, with its reason beside it", async () => {
@@ -982,6 +1036,25 @@ describe("undoing a breakpoint removal in Settings", () => {
     expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
     expect(
       screen.queryByRole("button", { name: "Edit screen sizes" })
+    ).toBeNull();
+  });
+
+  it("offers the waiting design changes in a refused undo, and returns once they are settled", async () => {
+    siteRead = { ...siteRead, undoable: OFFERED };
+    undoAnswer = async () => {
+      throw new Error(
+        "Some shared style changes aren't published yet. Publish or discard them first, then change the screen sizes: removing one, or undoing a removal, changes those styles too."
+      );
+    };
+    show();
+    await undoMobile();
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Published, then undo the removal again",
+      })
+    );
+    expect(
+      screen.queryByRole("heading", { name: "Mobile can't be put back" })
     ).toBeNull();
   });
 

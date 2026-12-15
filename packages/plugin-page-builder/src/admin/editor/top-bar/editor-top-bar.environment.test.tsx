@@ -39,6 +39,8 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   DocumentLanguages: () => null,
   DocumentSaveAndPublish: () => null,
   EnvironmentBarMark: () => <p data-testid="environment" />,
+  // No second view of the page here: the bar draws no Page | Details.
+  useDocumentDetails: () => null,
 }));
 vi.mock("@nextlyhq/builder/shell", async importOriginal => ({
   // The real shell draws the bar, back control first; only what the bar's
@@ -57,6 +59,7 @@ vi.mock("./page-title-switcher", () => ({
   PageTitleSwitcher: () => <p data-testid="title" />,
 }));
 vi.mock("./editor-more-menu", () => ({ EditorMoreMenu: nothing }));
+vi.mock("./design-changes-offer", () => ({ DesignChangesOffer: nothing }));
 vi.mock("./editor-search", () => ({ SearchButton: nothing }));
 vi.mock("./preview-button", () => ({ PreviewButton: nothing }));
 vi.mock("../../bindings-report/BindingsToFixChip", () => ({
@@ -79,7 +82,7 @@ vi.mock("../page-checks/page-read-meter", () => ({ PageReadMeter: nothing }));
 function view(of: "page" | "set"): EditorView {
   return {
     editor: { document: { kind: of === "page" ? "page" : "header-footer" } },
-    page: {},
+    page: { document: { kind: of === "page" ? "page" : "header-footer" } },
     requestPanel: () => {},
     search: { setOpen: () => {} },
     chooseDevice: () => {},

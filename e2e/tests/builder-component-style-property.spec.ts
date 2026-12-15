@@ -26,6 +26,7 @@ import {
   openLayers,
   pressSave,
 } from "./canvas/editor-driver";
+import { publishDesignChanges } from "./support/design-changes";
 import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
 import { fileAccount, test } from "./support/test";
@@ -100,7 +101,8 @@ async function storeClasses(
   await expectOk(
     await api.patch(SITE_STYLE, { data: { classes, _overwrite: true } }),
     "storing the site's block styles"
-  );
+  ); // A write of the site's design waits for Publish, as a Design edit does.
+  await publishDesignChanges(api);
 }
 
 /** A published chip component; answers its id. */

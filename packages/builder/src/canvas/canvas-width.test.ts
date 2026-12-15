@@ -28,6 +28,7 @@ import {
   frameFillingRegion,
   previewHeight,
   previewWidth,
+  roomInWell,
   widthForBreakpoint,
   offeredTiers,
 } from "./canvas-width";
@@ -375,9 +376,9 @@ describe("the width a device is previewed at", () => {
     expect(previewWidth(site(), BASE_BREAKPOINT)).toBe(1280);
   });
 
-  it("shows a bounded breakpoint at its own bound, not a device's width", () => {
-    expect(previewWidth(site(), "tablet")).toBe(991);
-    expect(previewWidth(site(), "mobile")).toBe(575);
+  it("shows a bounded breakpoint at a typical screen of its kind, not at its bound", () => {
+    expect(previewWidth(site(), "tablet")).toBe(820);
+    expect(previewWidth(site(), "mobile")).toBe(390);
   });
 
   it("keeps the base outside the widest breakpoint on a site with a wide one", () => {
@@ -550,8 +551,10 @@ describe("the height a device is previewed at", () => {
     const phablet = previewWidth(custom, "phablet");
     const small = previewWidth(custom, "small");
     const base = previewWidth(custom, BASE_BREAKPOINT);
+    // A tablet-sized 700 can't hold 820, so it is shown at its bound; a phone
+    // up to 480 holds the typical 390.
     expect(phablet).toBe(700);
-    expect(small).toBe(480);
+    expect(small).toBe(390);
     expect(base).toBe(1280);
     expect(previewHeight(phablet ?? 0)).toBe(1024);
     expect(previewHeight(small ?? 0)).toBe(844);
@@ -598,6 +601,40 @@ describe("a frame that fills its region's height", () => {
     expect(frameFillingRegion(1280, undefined, { kind: "fit" })).toEqual({
       scale: 1,
       height: previewHeight(1280),
+    });
+  });
+});
+
+describe("the room a region gives a frame inside the well round it", () => {
+  it("takes the well off every side", () => {
+    expect(roomInWell({ width: 1008, height: 828 }, 4)).toEqual({
+      width: 1000,
+      height: 820,
+    });
+  });
+
+  it("fits Desktop at actual size in a region exactly the page and the well wide", () => {
+    // 1288 = 1280 + 4 + 4: the page at 100%, with the well on both sides.
+    const room = roomInWell({ width: 1288, height: 808 }, 4);
+    expect(frameFillingRegion(1280, room, { kind: "fit" })).toEqual({
+      scale: 1,
+      height: 800,
+    });
+  });
+
+  it("fits the page into what the well leaves, so the painted page never reaches the region's edge", () => {
+    const region = { width: 1008, height: 828 };
+    const { scale, height } = frameFillingRegion(1280, roomInWell(region, 4), {
+      kind: "fit",
+    });
+    expect(1280 * scale).toBeCloseTo(region.width - 8);
+    expect(height * scale).toBeCloseTo(region.height - 8);
+  });
+
+  it("leaves no room rather than a negative one in a region narrower than the well", () => {
+    expect(roomInWell({ width: 6, height: 3 }, 4)).toEqual({
+      width: 0,
+      height: 0,
     });
   });
 });

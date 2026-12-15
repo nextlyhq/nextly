@@ -54,6 +54,10 @@ import {
 } from "../collections/templates";
 import { asDocument } from "../component-store-source";
 import { chunked, ID_BATCH_SIZE } from "../id-batches";
+import {
+  TEMPLATE_USES_ROUTE_PATH,
+  type TemplateUsesResponse,
+} from "../library-lists-contract";
 import { readingAsUser, type ComponentStore } from "../library-route";
 import {
   registryRecords,
@@ -173,18 +177,11 @@ export async function readTemplatesPanel(
     labels
   );
   const published = rows.filter(row => row.status === "published");
-  const alternates = rows.filter(row => row.alternate).map(row => row.id);
-  const counts = collectionCounts(
-    reads,
-    alternates.length === 0
-      ? Promise.resolve(new Map<string, number>())
-      : reads.pickCounts(alternates)
-  );
   const [documents, uses] = await Promise.all([
     published.length === 0
       ? Promise.resolve(new Map<string, BlockDocument>())
       : reads.publishedDocuments(published.map(row => row.id)),
-    Promise.all(rows.map(row => useOf(counts, row, rows))),
+    usesOf(reads, rows),
   ]);
   // An alternate is served where its collection is: the address its
   // default stores, read in the same templates read.
@@ -212,6 +209,52 @@ export async function readTemplatesPanel(
     collectionsWithPages(reads, collections, rows),
   ]);
   return { items, meta: { ...meta, definitions, withPages } };
+}
+
+/**
+ * How many entries each collection template the caller may read draws, by
+ * id, for the Collection templates list's "Used on" column: the panel's own
+ * counts (`useOf`), from the same reads, without the documents, definitions
+ * and collections with pages the panel draws besides.
+ */
+export async function readTemplateUses(
+  reads: Pick<
+    TemplatesPanelReads,
+    "collections" | "templates" | "entryCount" | "ownDesignCount" | "pickCounts"
+  >
+): Promise<TemplateUsesResponse> {
+  const collections = await reads.collections();
+  if (collections.length === 0) return {};
+  const readable = new Set(collections.map(entry => entry.slug));
+  const rows = (
+    await reads.templates(collections.map(entry => entry.slug))
+  ).filter(row => readable.has(row.collection));
+  const uses = await usesOf(reads, rows);
+  return Object.fromEntries(
+    rows.map((row, index) => [row.id, { entries: uses[index]?.entries ?? 0 }])
+  );
+}
+
+/**
+ * How many entries each of `rows` draws, in their order: the collection-wide
+ * counts read once per collection, and every alternate's picks in one read.
+ * The one counting the panel's "Used by" and the list's "Used on" share.
+ */
+function usesOf(
+  reads: Pick<
+    TemplatesPanelReads,
+    "entryCount" | "ownDesignCount" | "pickCounts"
+  >,
+  rows: readonly TemplateRow[]
+): Promise<PanelTemplate["use"][]> {
+  const alternates = rows.filter(row => row.alternate).map(row => row.id);
+  const counts = collectionCounts(
+    reads,
+    alternates.length === 0
+      ? Promise.resolve(new Map<string, number>())
+      : reads.pickCounts(alternates)
+  );
+  return Promise.all(rows.map(row => useOf(counts, row, rows)));
 }
 
 /**
@@ -250,7 +293,7 @@ interface CollectionCounts {
  * the picks summed from `picked`, every alternate's picks read once.
  */
 function collectionCounts(
-  reads: TemplatesPanelReads,
+  reads: Pick<TemplatesPanelReads, "entryCount" | "ownDesignCount">,
   picked: Promise<ReadonlyMap<string, number>>
 ): CollectionCounts {
   const shared = (read: (collection: string) => Promise<number>) => {
@@ -575,6 +618,38 @@ function directPanelReads(
         documents,
         { reading: await readingAsUser(ctx), limits }
       ),
+  };
+}
+
+/**
+ * `GET /templates/used-on`: how many entries each collection template draws,
+ * for the Collection templates list. Gated, as the panel is, by `read` on the
+ * templates collection; counted as the system and answered as numbers only.
+ */
+export function templateUsesRoute(
+  store: ComponentStore,
+  limits: () => DocumentLimits,
+  /** The addresses the site's code declares, from the plugin's options. */
+  declaredAddresses: ReadonlyMap<string, string>
+): {
+  method: "GET";
+  path: string;
+  requiredPermission: (scope: PluginRoutePermissionScope) => string;
+  handler: (req: Request, ctx: PluginRouteContext) => Promise<Response>;
+} {
+  return {
+    method: "GET",
+    path: TEMPLATE_USES_ROUTE_PATH,
+    requiredPermission: ({ collection }) => collection(TEMPLATES_SLUG, "read"),
+    handler: async (_req, ctx) => {
+      const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
+      const nextly = await getCachedNextly();
+      return Response.json(
+        await readTemplateUses(
+          directPanelReads(ctx, nextly, store, limits(), declaredAddresses)
+        )
+      );
+    },
   };
 }
 

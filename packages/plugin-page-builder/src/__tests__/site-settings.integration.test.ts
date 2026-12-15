@@ -274,6 +274,41 @@ describe.each(getConfiguredTestDialects())(
       expect(await storedTokens(t)).toBeNull();
     });
 
+    // Settings opens for either permission, each tab shown by its own; the
+    // page lets in someone who may change only the design, so General's
+    // header and footer write must still refuse them at the server. Its
+    // homepage write is refused the same way in `home-page.integration`.
+    it("refuses General's header and footer write to a role with Design's permission but not the site's", async () => {
+      const t = await boot();
+      // Both may publish components, which choosing a header asks too: only
+      // the site's permission tells them apart.
+      const publisher = [
+        "read-components",
+        "update-components",
+        "publish-components",
+      ];
+      const designer = await holding(
+        t,
+        "read-site-style",
+        "update-site-style",
+        ...publisher
+      );
+      const manager = await holding(
+        t,
+        "manage-page-builder-site",
+        ...publisher
+      );
+      const parts = { header: { kind: "none" } };
+      expect(
+        (await call("PUT", plugin("site", "parts"), designer, parts)).status
+      ).toBe(403);
+      // The same write goes through for the site's permission: the refusal
+      // is the permission's, not the request's.
+      expect(
+        (await call("PUT", plugin("site", "parts"), manager, parts)).status
+      ).toBe(200);
+    });
+
     it("refuses a prefix change through the Single, even holding both permissions", async () => {
       const t = await boot();
       const cookie = await holding(
@@ -469,9 +504,14 @@ describe.each(getConfiguredTestDialects())(
           },
         });
 
-        const saved = await call("POST", plugin("site", "breakpoints"), cookie, {
-          breakpoints: TABLET,
-        });
+        const saved = await call(
+          "POST",
+          plugin("site", "breakpoints"),
+          cookie,
+          {
+            breakpoints: TABLET,
+          }
+        );
         expect(saved.status).toBe(200);
         expect(await settings()).toMatchObject({
           breakpoints: TABLET,
@@ -516,7 +556,9 @@ describe.each(getConfiguredTestDialects())(
           { breakpoints: TABLET, dryRun: true },
           { breakpoints: TABLET },
         ]) {
-          refused(await call("POST", plugin("site", "breakpoints"), cookie, body));
+          refused(
+            await call("POST", plugin("site", "breakpoints"), cookie, body)
+          );
         }
         refused(
           await call(
@@ -530,7 +572,9 @@ describe.each(getConfiguredTestDialects())(
           { prefix: "--acme-", dryRun: true },
           { prefix: "--acme-" },
         ]) {
-          refused(await call("POST", plugin("site", "css-prefix"), cookie, body));
+          refused(
+            await call("POST", plugin("site", "css-prefix"), cookie, body)
+          );
         }
         // The Single's own write, as Design or any API caller makes it.
         refused(

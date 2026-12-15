@@ -69,6 +69,7 @@ import {
   type StyleGuideItem,
 } from "../../style-guide/style-guide-state";
 import type { EditClasses } from "../../styles/block-style-actions";
+import { FieldRow } from "../field-row";
 import { lockViewOf } from "../inspector";
 
 import { SectionHeld } from "./section-held";
@@ -200,10 +201,7 @@ export function TextStylePicker({
   const said = refusal?.nodeId === nodeId ? refusal.reason : undefined;
   return (
     <fieldset className="nx-text-style-picker" data-control="text-style">
-      <div className="nx-inspector__field">
-        <span className="nx-inspector__field-name" id={labelId}>
-          {LABEL}
-        </span>
+      <FieldRow label={LABEL} labelId={labelId}>
         <span className="nx-text-style-picker__control">
           <PickerMenu
             worn={worn}
@@ -219,7 +217,7 @@ export function TextStylePicker({
             />
           )}
         </span>
-      </div>
+      </FieldRow>
       {inState ? <p className="nx-inspector__note">{STATE_HELD}</p> : null}
       {said === undefined ? null : (
         <p className="nx-inspector__note" role="alert">

@@ -70,7 +70,11 @@ import {
   landingPush,
   type PushWatch,
 } from "../builder-save/landing-push";
-import { settleKeptPerLanguage } from "../builder-save/per-language-answers";
+import {
+  type PushAnswers,
+  refusePerLanguageDeletes,
+  settleKeptPerLanguage,
+} from "../builder-save/per-language-answers";
 import { pushCarriesValues } from "../builder-save/push-carries-values";
 import { renamedFieldsOf } from "../builder-save/schema-change-save";
 import { refuseCompanionPlanTakingOthersElements } from "../ownership/removed-elements";
@@ -1003,6 +1007,24 @@ async function applyHoldingSchemaLock(
   // Nor may the translations table's reconcile below take what another owner built there.
   await refuseCompanionTakingOthersElements(change, companionRename);
 
+  // The person's answers for fields kept per language that the change makes required. A delete of
+  // too many entries among them is refused here, before anything changes.
+  const answers: PushAnswers = {
+    tableName,
+    localized: change.isLocalized,
+    oldFields,
+    newFields: fields,
+    eventResolutions: change.eventResolutions,
+    legacy: change.legacyResolutions,
+    fills: change.fills,
+    rowFills: undefined,
+    renameResolutions: change.renameResolutions,
+  };
+  await refusePerLanguageDeletes(
+    { db: adapter.getDrizzle(), dialect: adapter.dialect },
+    answers
+  );
+
   await archiveCollectionFieldsLeavingTranslation(change, companionRename);
 
   const result = await apply(desired, "ui", { promptChannel: "auto" });
@@ -1054,27 +1076,17 @@ async function applyHoldingSchemaLock(
         : undefined,
     });
   }
-  // The person's answers for fields kept per language that the change makes required, which the
-  // push's own questions, asked of the main table's columns, never reach: settled on the
-  // translations table's default-language rows once it is in step, so a field the change adds has
-  // its column there. The same statements the save's migration file carries for them.
+  // The answers for fields kept per language, which the push's own questions, asked of the main
+  // table's columns, never reach: settled on the translations table's default-language rows once it
+  // is in step, so a field the change adds has its column there. The same statements the save's
+  // migration file carries for them.
   await settleKeptPerLanguage(
     {
       db: adapter.getDrizzle(),
       dialect: adapter.dialect,
       entity: "collection",
     },
-    {
-      tableName,
-      localized: change.isLocalized,
-      oldFields,
-      newFields: fields,
-      eventResolutions: change.eventResolutions,
-      legacy: change.legacyResolutions,
-      fills: change.fills,
-      rowFills: undefined,
-      renameResolutions: change.renameResolutions,
-    }
+    answers
   );
   // The unique index a field that stops being unique still has under a name the push does not
   // declare, as an older table carries, or one an earlier save took on as the field's: dropped,

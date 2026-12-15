@@ -2209,8 +2209,9 @@ describe("Turn into, in the bar's More menu", () => {
         .getByRole("menuitem", { name: /^Turn into Heading/ })
         .querySelector(".nx-reuse-mark")
     ).toBeNull();
+    // A Heading keeps a Text's bold, so its choice says nothing is removed.
     expect(
       screen.getByRole("menuitem", { name: /^Turn into Heading/ }).textContent
-    ).toContain("Bold and links are removed");
+    ).toBe("Turn into Heading");
   });
 });

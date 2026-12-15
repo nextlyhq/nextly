@@ -734,3 +734,43 @@ describe("a type size's chip", () => {
     expect(same?.getAttribute("title")).toBeNull();
   });
 });
+
+describe("the Body and Headings fonts' own variables", () => {
+  const headings = (siteText?: SiteTokenSet["siteText"]): SiteTokenSet => ({
+    tokens: [
+      {
+        name: "font.heading",
+        label: "Headings font",
+        kind: "fontFamily",
+        values: { light: '"Bebas Neue", sans-serif' },
+      },
+    ],
+    ...(siteText === undefined ? {} : { siteText }),
+  });
+
+  it("says Headings take the body's font while no heading row points at the variable, its value on hover", () => {
+    render(<Hosted tokens={headings()} />);
+    const chip = row(/^Headings font/).querySelector(".nx-vars__chip");
+    expect(chip?.textContent).toBe("Same as body");
+    expect(chip?.getAttribute("title")).toBe('"Bebas Neue", sans-serif');
+  });
+
+  it("says the variable's own font once the heading rows point at it", () => {
+    const ref = { fontFamily: { $token: "font.heading" } };
+    render(
+      <Hosted
+        tokens={headings({
+          h1: ref,
+          h2: ref,
+          h3: ref,
+          h4: ref,
+          h5: ref,
+          h6: ref,
+        })}
+      />
+    );
+    const chip = row(/^Headings font/).querySelector(".nx-vars__chip");
+    expect(chip?.textContent).not.toBe("Same as body");
+    expect(chip?.textContent).toContain("Bebas Neue");
+  });
+});

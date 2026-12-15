@@ -1,7 +1,7 @@
 /**
  * The Page Builder's Settings, in a browser: one screen, two doors. Opened
  * from the admin's Page Builder menu and from the builder's gear, it shows
- * the same tabs (General, Screen sizes, Code) and the same values: the
+ * the same tabs (General, Fonts, Screen sizes, Code) and the same values: the
  * homepage on General, the site's screen sizes on Screen sizes. The page's
  * own settings stay in the builder's right panel.
  *
@@ -87,7 +87,7 @@ test("opens the same Settings from the admin menu and from the builder's gear", 
       page.getByRole("heading", { name: "Settings", level: 1 })
     ).toBeVisible();
     const admin = await valuesOf(page.locator(".nx-pb-settings-page"));
-    expect(admin.tabs).toEqual(["General", "Screen sizes", "Code"]);
+    expect(admin.tabs).toEqual(["General", "Fonts", "Screen sizes", "Code"]);
 
     // The builder's door: the gear at the foot of the left bar.
     const id = await createPage(page);

@@ -5,7 +5,7 @@
  * its marks are drawn inside it, never over the page; the pointer crossing
  * its edge switches the outline once. On the Homepage, a Single, the site
  * default is drawn, and its card and Delete send a different header to the
- * list of headers & footers rather than Page settings.
+ * site's Settings, where the default is chosen, rather than Page settings.
  *
  * Seeded through the admin API: a header and a footer component, made the
  * site's default header and footer, a page whose first and last blocks start
@@ -361,7 +361,7 @@ test.describe("on the Homepage, a Single", () => {
   // The Homepage's edit lock is shared with every spec that opens it.
   test.describe.configure({ lock: [LOCK.homepage] });
 
-  test("draws the site default's header; its card and Delete send a different one to Headers & footers", async ({
+  test("draws the site default's header; its card and Delete send a different one to the site's Settings", async ({
     page,
   }) => {
     await seed(page);
@@ -377,19 +377,19 @@ test.describe("on the Homepage, a Single", () => {
     const shown = card(page, "Site header");
     await expect(shown).toContainText(reachLine("header"));
     await expect(shown).toContainText(
-      "This page always shows the site's default header. To change it, go to Headers & footers."
+      "This page always shows the site's default header. To change it, go to Settings."
     );
     await expect(shown).not.toContainText("Page settings");
 
     await page.keyboard.press("Delete");
     await expect(announcer(page)).toHaveText(
-      "The site header isn't part of this page. Change it in Headers & footers."
+      "The site header isn't part of this page. Change it in Settings."
     );
 
-    await shown.getByRole("button", { name: "Headers & footers" }).click();
-    await expect(
-      page.getByRole("list", { name: "Headers & footers" })
-    ).toBeVisible();
+    await shown.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect(page).toHaveURL(
+      /\/admin\/plugins\/nextlyhq-plugin-page-builder\/settings$/
+    );
   });
 });
 

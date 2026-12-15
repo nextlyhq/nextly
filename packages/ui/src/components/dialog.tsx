@@ -11,6 +11,7 @@ import {
   type RefAttributes,
 } from "react";
 
+import { useEscapeFocus } from "../lib/escape-focus";
 import { cn } from "../lib/utils";
 import type { VariantsFn } from "../lib/variants";
 import { usePortalContainer } from "../providers/portal-provider";
@@ -163,19 +164,23 @@ const DialogContent: ForwardRefExoticComponent<
 > = forwardRef<ElementRef<typeof DialogPrimitive.Content>, DialogContentProps>(
   ({ className, children, size, ...props }, ref) => {
     const portalContainer = usePortalContainer();
+    // Escape gives the focus back at once, to the caller's close focus or the
+    // trigger, not from Radix's timer after the dialog is gone; a modal
+    // dialog's focus trap lets go first (`lib/escape-focus`).
+    const escapeFocus = useEscapeFocus(props, ref);
 
     return (
       <DialogPortal container={portalContainer}>
         <DialogOverlay />
         <DialogPrimitive.Content
-          ref={ref}
+          ref={escapeFocus.ref}
           data-slot="dialog-content"
           className={cn(
             "fixed left-[50%] top-[50%] z-[51] grid w-full translate-x-[-50%] translate-y-[-50%] gap-4  border border-border bg-background p-6 shadow-xl rounded-lg duration-150 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%]",
             dialogContentVariants({ size }),
             className
           )}
-          {...props}
+          {...escapeFocus.props}
         >
           {children}
           <DialogPrimitive.Close

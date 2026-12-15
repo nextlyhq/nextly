@@ -208,6 +208,16 @@ export {
  * Experimental until editing a header or footer in place settles.
  */
 export type { CanvasEditingRegion } from "./canvas/canvas-props";
+/*
+ * The shared frame the site draws an entry inside, drawn on the canvas
+ * around the page, quietened and out of reach. Experimental until
+ * collection templates settle.
+ */
+export {
+  ENTRY_FRAME_ATTRIBUTE,
+  EntryFrameContext,
+  type CanvasEntryFrame,
+} from "./canvas/canvas-entry-frame";
 export {
   RegionEditingScrim,
   type RegionEditingScrimProps,
@@ -1005,7 +1015,12 @@ export type {
  * The editor's words, spelled once, for every surface a host draws beside the
  * shell's own: a panel it mounts names its places with these.
  */
-export { DESIGN_SEARCH_WORDS, EDITOR_WORDS } from "./glossary/editor-words";
+export {
+  DESIGN_SEARCH_WORDS,
+  EDITOR_WORDS,
+  // The font roles' names, which a host's list of design changes names them by.
+  FONT_ROLE_WORDS,
+} from "./glossary/editor-words";
 export type { EditorWord } from "./glossary/editor-words";
 /*
  * The two class surfaces, and the rules both answer from.
