@@ -54,8 +54,8 @@ afterEach(() => {
   clearBlocks();
 });
 
-/** A page holding one `type` block, selected. */
-function editorFor(type: string): EditorState {
+/** A page holding one `type` block, selected, with `styles` on it. */
+function editorFor(type: string, styles?: unknown): EditorState {
   const block = coreBlocks.find(each => each.name === type);
   if (block === undefined) throw new Error(`${type} is not a core block`);
   const node = {
@@ -63,6 +63,7 @@ function editorFor(type: string): EditorState {
     type,
     version: block.version,
     props: {},
+    ...(styles === undefined ? {} : { styles }),
     ...(block.slots === undefined ? {} : { slots: { children: [] } }),
   } as unknown as BlockNode;
   const document = {
@@ -146,6 +147,87 @@ describe("each core block's Style rows", () => {
     // The tab draws rows at all: an empty tab has no untyped row either.
     expect(rows.length).toBeGreaterThan(0);
     expect(untypedRows("Style")).toEqual([]);
+  });
+});
+
+/** The Style tab's rows, every group open, by group and label words. */
+function styleRows(editor: EditorState): Map<string, HTMLElement> {
+  render(<InspectorPanel editor={editor} />);
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
+  openGroups("Style");
+  const rows = new Map<string, HTMLElement>();
+  const panel = screen.getByRole("tabpanel", { name: "Style" });
+  for (const row of panel.querySelectorAll<HTMLElement>(
+    ".nx-inspector__field"
+  )) {
+    // The section's name: the label's own words, not its "has changes".
+    const group = row
+      .closest("[data-slot=accordion-item]")
+      ?.querySelector(".nx-style-inspector__section-label")
+      ?.firstChild?.textContent?.trim();
+    const label = row.querySelector(
+      ":scope > label .nx-style-inspector__field-label-text, :scope > label, :scope > .nx-inspector__field-name"
+    );
+    rows.set(`${group ?? ""} › ${(label?.textContent ?? "").trim()}`, row);
+  }
+  return rows;
+}
+
+describe("a row from each Style group", () => {
+  const SECTION_STYLES = {
+    base: {
+      base: { boxShadow: "0 1px 2px black", minWidth: "10rem" },
+    },
+  };
+
+  it.each([
+    // Short settings beside their labels.
+    ["Layout › Arrange", "beside"],
+    ["Layout › Content width", "beside"],
+    ["Inside its parent › Width", "beside"],
+    ["Size › Height", "beside"],
+    ["Position › Type", "beside"],
+    ["Text › Font size", "beside"],
+    ["Background › Color", "beside"],
+    ["Border › Width", "beside"],
+    ["Effects › Opacity", "beside"],
+    // A minimum and a maximum side by side, each labelled above.
+    ["Size › Min width", "above"],
+    ["Size › Max width", "above"],
+    // Wide values under their labels.
+    ["Background › Image", "above"],
+    ["Effects › Box shadow", "above"],
+  ])("draws a Section's %s row %s its control", (key, type) => {
+    const rows = styleRows(editorFor("core/section", SECTION_STYLES));
+    expect(rows.has(key), [...rows.keys()].join(" | ")).toBe(true);
+    expect(rows.get(key)?.dataset.row).toBe(type);
+  });
+
+  it("draws a Button's Size choices under their label", () => {
+    const rows = styleRows(editorFor("core/button"));
+    expect(rows.get("Size › Size")?.dataset.row).toBe("above");
+  });
+
+  it("puts a set value's reset in the row's end slot, beside or above", () => {
+    const rows = styleRows(editorFor("core/section", SECTION_STYLES));
+    for (const key of ["Size › Min width", "Effects › Box shadow"]) {
+      const row = rows.get(key);
+      const reset = row?.querySelector('[data-action="reset"]');
+      expect(reset, key).not.toBeNull();
+      expect(reset?.parentElement?.className, key).toBe(
+        "nx-inspector__field-end"
+      );
+      expect(reset?.parentElement?.parentElement, key).toBe(row);
+    }
+  });
+
+  it("names a Style row by a label with its words, wrapping rather than cut", () => {
+    const rows = styleRows(editorFor("core/section", SECTION_STYLES));
+    const label = rows.get("Text › Font size")?.querySelector(":scope > label");
+    expect(label?.tagName).toBe("LABEL");
+    expect(
+      label?.querySelector(".nx-style-inspector__field-label-text")?.textContent
+    ).toBe("Font size");
   });
 });
 
