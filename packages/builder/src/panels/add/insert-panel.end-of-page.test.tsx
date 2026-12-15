@@ -249,16 +249,59 @@ describe("the place line's End of page", () => {
     expect(document.activeElement).toBe(search());
   });
 
-  it("keeps Enter and the arrows from the palette, which would add the highlighted tile", () => {
+  it("keeps Enter from the palette, which would add the highlighted tile", () => {
     register();
     const editor = editorOn("h");
     render(<InsertPanel editor={editor} />);
     fireEvent.keyDown(search(), { key: "ArrowDown" });
-    const link = endOfPage()!;
-    for (const key of ["Enter", " ", "ArrowDown", "ArrowUp", "Home", "End"]) {
-      fireEvent.keyDown(link, { key });
-    }
+    fireEvent.keyDown(endOfPage()!, { key: "Enter" });
     expect(editor.apply).not.toHaveBeenCalled();
+  });
+
+  it("keeps the arrows from the palette, whose highlight stays put", () => {
+    register();
+    render(<InsertPanel editor={editorOn("h")} />);
+    fireEvent.keyDown(search(), { key: "ArrowDown" });
+    const highlighted = (): string | null =>
+      document.querySelector('[cmdk-item][aria-selected="true"]')
+        ?.textContent ?? null;
+    const before = highlighted();
+    expect(before).not.toBeNull();
+    for (const key of ["ArrowDown", "ArrowUp", "Home", "End"]) {
+      fireEvent.keyDown(endOfPage()!, { key });
+      expect(highlighted()).toBe(before);
+    }
+  });
+
+  it("goes back to the place a '+' names when the canvas asks for the panel again", () => {
+    register();
+    const editor = editorOn("hero");
+    const { rerender } = render(
+      <InsertPanel editor={editor} after="hero" summoned={1} />
+    );
+    fireEvent.click(endOfPage()!);
+    expect(line()).toBe("Adding at the end of the page");
+    // The host takes the press back once answered; that is no new press.
+    rerender(<InsertPanel editor={editor} after="hero" />);
+    expect(line()).toBe("Adding at the end of the page");
+    // The same "+" pressed again: the place is the same, the press is new.
+    rerender(<InsertPanel editor={editor} after="hero" summoned={2} />);
+    expect(line()).toBe("Adding between Hero and Pricing");
+  });
+
+  it("says the end of the page, politely, when chosen from beside the switch", () => {
+    register();
+    render(<InsertPanel editor={editorOn("hero")} />);
+    fireEvent.click(endOfPage()!);
+    // The switch and its live region are gone; a region that was there
+    // before the choice says where the next block goes now, once.
+    const speaking = [...document.querySelectorAll("[aria-live=polite]")]
+      .map(region => region.textContent)
+      .filter(text => text === "Adding at the end of the page");
+    expect(speaking).toHaveLength(1);
+    const region = document.querySelector("[data-end-of-page-status]");
+    expect(region?.getAttribute("aria-live")).toBe("polite");
+    expect(region?.textContent).toBe("Adding at the end of the page");
   });
 
   it("stays out of the line's live region, which says the place alone", () => {

@@ -261,7 +261,8 @@ export function InsertPanel({
     add,
     alt,
     endOfPage,
-  } = usePanelOffers(offerInputs, root);
+    endOfPageChosen,
+  } = usePanelOffers(offerInputs, root, summoned);
   // The field a dragged Entry content block draws, as a click places it,
   // and whether it can be known yet.
   const blocksFields = usePreviewedCollection()?.blocksFields;
@@ -402,6 +403,7 @@ export function InsertPanel({
         altHeld={alt.held}
         onChoose={setChoice}
         onEndOfPage={endOfPage}
+        endOfPageChosen={endOfPageChosen}
       />
       <TabNotices library={library} tab={tab} />
       <SliderNotice shown={searched.sliderAsked} />
@@ -998,9 +1000,12 @@ function emptyStateText(tab: PanelTab, query: string): string {
  */
 function usePanelOffers(
   offerInputs: Parameters<typeof useInsertOffers>[0],
-  root: React.RefObject<HTMLElement | null>
+  root: React.RefObject<HTMLElement | null>,
+  // The canvas press the panel was last asked for by, which puts the place
+  // it names back in charge.
+  summoned: number | undefined
 ) {
-  const [atEnd, setAtEnd] = useEndOfPageChoice(offerInputs);
+  const [atEnd, setAtEnd] = useEndOfPageChoice(offerInputs, summoned);
   const placeInputs = useEndOfPageInputs(offerInputs, atEnd);
   // The Inside / After offers are judged for this panel only, the one
   // surface with the switch.
@@ -1025,22 +1030,35 @@ function usePanelOffers(
     setAtEnd(true);
     root.current?.querySelector<HTMLElement>("[cmdk-input]")?.focus();
   };
-  return { ...offered, offersAtRest: offered.offers, ...placing, endOfPage };
+  return {
+    ...offered,
+    offersAtRest: offered.offers,
+    ...placing,
+    endOfPage,
+    endOfPageChosen: atEnd,
+  };
 }
 
 /**
  * Whether the author chose "End of page" on the place line: until the next
- * add, a new selection, or a new place chosen on the canvas (a "+").
+ * add, a new selection, or a canvas press that asks for the panel (a "+"),
+ * even one naming the same place again.
  */
 function useEndOfPageChoice(
-  inputs: Parameters<typeof useInsertOffers>[0]
+  inputs: Parameters<typeof useInsertOffers>[0],
+  summoned: number | undefined
 ): readonly [boolean, (atEnd: boolean) => void] {
   const [atEnd, setAtEnd] = React.useState(false);
+  // The last press seen: the host takes each press back (`undefined`) once
+  // the panel answers it, and taking it back is not a new press.
+  const [press, setPress] = React.useState(summoned);
+  if (summoned !== undefined && summoned !== press) setPress(summoned);
   const placedBy = JSON.stringify([
     inputs.editor.selectedId,
     inputs.inside,
     inputs.after,
     inputs.at,
+    summoned ?? press,
   ]);
   const [chosenFor, setChosenFor] = React.useState(placedBy);
   if (chosenFor !== placedBy) {
