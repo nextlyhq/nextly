@@ -740,16 +740,10 @@ function useViewedComparison(
   const named = namedBaselineOf(compare);
   const ownAsk = baselineAskedOnItsOwn(named, enabled);
   const own = useBaselineDiffFor(viewing, ownAsk);
-  const answer =
-    named === null ? undefined : ownAsk !== null ? own : offered.answers[named];
+  const answer = namedAnswerOf(named, ownAsk, own, offered);
   const version = chosenVersionOf(compare, shown);
-
-  const baseline =
-    named !== null
-      ? answeredVersionOf(answer, shown)
-      : (version ?? predecessorVersionOf(viewing));
+  const baseline = baselineVersionOf(viewing, named, answer, version);
   const trouble = answerTroubleOf(answer);
-  const seeded = named !== null && baseline !== null && baseline < shown;
   return {
     comparedWith: comparedWithOf(
       viewing,
@@ -757,11 +751,55 @@ function useViewedComparison(
       baseline
     ),
     pair: oldestFirst(baseline, shown),
-    ...(seeded && named !== null ? { seededBy: named } : {}),
+    ...seededByOf(named, baseline, shown),
     ...(trouble.refusal !== undefined ? { refusal: trouble.refusal } : {}),
     failed: trouble.failed,
     retry: () => void answer?.refetch(),
   };
+}
+
+/**
+ * The server's answer for a named baseline: the one asked on its own, or
+ * the picker's; none for the default or a version by number.
+ */
+function namedAnswerOf(
+  named: string | null,
+  ownAsk: string | null,
+  own: UseQueryResult<VersionDiff, Error>,
+  offered: ReturnType<typeof useOfferedBaselines>
+): UseQueryResult<VersionDiff, Error> | undefined {
+  if (named === null) return undefined;
+  return ownAsk !== null ? own : offered.answers[named];
+}
+
+/**
+ * The version the shown one is compared with: the one a named baseline's
+ * answer names (none until it is in), else the version chosen by number,
+ * else the one before it.
+ */
+function baselineVersionOf(
+  viewing: ViewedVersion,
+  named: string | null,
+  answer: UseQueryResult<VersionDiff, Error> | undefined,
+  version: number | null
+): number | null {
+  return named !== null
+    ? answeredVersionOf(answer, viewing.versionNo)
+    : (version ?? predecessorVersionOf(viewing));
+}
+
+/**
+ * The named baseline whose answer fills the pair's comparison: one older
+ * than the version shown, which the answer compares in that order.
+ */
+function seededByOf(
+  named: string | null,
+  baseline: number | null,
+  shown: number
+): { seededBy?: string } {
+  return named !== null && baseline !== null && baseline < shown
+    ? { seededBy: named }
+    : {};
 }
 
 /**
