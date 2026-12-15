@@ -255,6 +255,17 @@ export interface SetVersionLabelResponse {
   item: VersionMeta;
 }
 
+/**
+ * What a restore reports back: the version restored from, the document's
+ * version after it, and what of the version the current schema no longer has.
+ */
+interface RestoreVersionResponse {
+  message: string;
+  restoredFrom: number;
+  [DOCUMENT_VERSION_KEY]?: string;
+  droppedFields: string[];
+}
+
 /** What a discard reports back: the live published document, now authoritative. */
 export interface DiscardWorkingDraftResponse {
   message: string;
@@ -351,6 +362,25 @@ export const versionApi = {
     protectedApi.patch<SetVersionLabelResponse>(
       `${basePath(scope)}/${versionNo}`,
       { label }
+    ),
+
+  /**
+   * Restore a version into the document's working draft, on the server: the
+   * draft it replaces is kept as a version first ("Before restore"), and
+   * nothing published moves, since a restore never names a status. Refused
+   * where the content keeps no drafts, and when the document changed since
+   * `version`, the version the editor's copy started from.
+   *
+   * @experimental
+   */
+  restore: (
+    scope: VersionScope,
+    versionNo: number,
+    version?: string
+  ): Promise<RestoreVersionResponse> =>
+    protectedApi.post<RestoreVersionResponse>(
+      `${basePath(scope)}/${versionNo}/restore`,
+      version ? { [DOCUMENT_VERSION_KEY]: version } : {}
     ),
 
   /**

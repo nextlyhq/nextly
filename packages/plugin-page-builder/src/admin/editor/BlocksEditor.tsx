@@ -124,6 +124,7 @@ import {
 import type { OpenAt } from "./mount/builder-address";
 import { insertCountsStoreFor } from "./mount/editor-preference-stores";
 import { usePageDetailsView } from "./mount/page-details";
+import { usePageHistoryView, type VersionField } from "./mount/page-history";
 import { useReadBack } from "./mount/read-back";
 import { documentFrom } from "./mount/stored-document";
 import { useEditorMount, type EditorMount } from "./mount/use-editor-mount";
@@ -779,7 +780,20 @@ function EditorBody<TFieldValues extends FieldValues>({
     setChosenDevice,
   } = view;
   // Page settings' doors: a page's Details, and Settings opened at a tab.
-  const views = usePageDetailsView(mount, set, settingsPlace, view);
+  // With the page's History placed in them: the list in the right panel, a
+  // chosen version over the canvas, and both beside Details.
+  const versionField = useMemo<VersionField>(
+    () => ({
+      name,
+      pathIn: place.pathIn,
+      kinds,
+    }),
+    [name, place.pathIn, kinds]
+  );
+  const views = usePageHistoryView(
+    usePageDetailsView(mount, set, settingsPlace, view),
+    versionField
+  );
   const { settingsTabs } = views;
   // The site's Settings, asked for on a tab, where the editor draws them: a
   // set's own screen draws none (below).
@@ -910,16 +924,18 @@ function EditorBody<TFieldValues extends FieldValues>({
             // already holds and cannot enumerate one. This is the MERGED set the
             // canvas compiles with, so the picker offers exactly the tokens the
             // page will resolve.
-            inspector={editorInspector(
-              { ...view, manageFonts },
-              cardVerbs,
-              sharedStyle.host,
-              {
-                control,
-                page,
-                pageData,
-                place: settingsPlace,
-              }
+            inspector={views.inspector(
+              editorInspector(
+                { ...view, manageFonts },
+                cardVerbs,
+                sharedStyle.host,
+                {
+                  control,
+                  page,
+                  pageData,
+                  place: settingsPlace,
+                }
+              )
             )}
             // Switched on the panel id rather than rendering the inserter for
             // whatever the rail reports open. The shell asks for the panel it
