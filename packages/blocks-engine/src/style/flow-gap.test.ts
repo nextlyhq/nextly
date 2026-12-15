@@ -243,13 +243,15 @@ describe("a block's own gap in block flow", () => {
     const cases: [string, string][] = [
       ["normal", "0"],
       ["8px 16px", "8px"],
-      ["calc(8px + 1rem) 16px", "calc(8px + 1rem)"],
+      ["calc(8px + 1rem) 16px", "max(0px, calc(8px + 1rem))"],
       ["8px var(--site-space-stack)", "8px"],
       ["normal 16px", "0"],
       // CSS-wide keywords as `gap` reads them: its initial value is `normal`.
       ["initial", "0"],
       ["unset", "0"],
       ["revert", "0"],
+      // An escaped spelling is the keyword it spells.
+      ["n\\6frmal", "0"],
     ];
     for (const [gap, margin] of cases) {
       const out = css([holding("stack", at("base", { gap }))]);
@@ -257,6 +259,17 @@ describe("a block's own gap in block flow", () => {
         `${childrenOf("stack")} { ${FLOW_GAP_PROPERTY}: ${margin} }`,
       ]);
     }
+  });
+
+  it("never spaces flow by less than nothing: a calculation is held at zero and above", () => {
+    // A calculation can come out negative, which `gap` treats as nothing and
+    // a margin would not.
+    const out = css([
+      holding("stack", at("base", { gap: "calc(8px - 1rem)" })),
+    ]);
+    expect(rulesAt(out, childrenOf("stack"))).toEqual([
+      `${childrenOf("stack")} { ${FLOW_GAP_PROPERTY}: max(0px, calc(8px - 1rem)) }`,
+    ]);
   });
 
   it("writes nothing in flow for inherit, whose parent gap a flow margin cannot read", () => {

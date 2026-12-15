@@ -53,7 +53,7 @@ import { isPlainRecord } from "../plain-record";
 import { childGapForms } from "./child-gap";
 import type { BreakpointContext } from "./compile-page-breakpoints";
 import { displayAt, spacesWithGap } from "./compile-page-nodes";
-import { asciiLower } from "./css-identifier";
+import { asciiLower, decodeIdentifier } from "./css-identifier";
 import { isCssWideKeyword, parseValue } from "./css-value-syntax";
 import { compileStyleValues, type Declaration } from "./declarations";
 import { CHILD_GAP_CLASS } from "./node-class";
@@ -130,7 +130,8 @@ function flowGapAt(values: unknown, tokenPrefix: string): string | undefined {
   // The row first, then what it means: `normal 16px` is no row space.
   const row = rowOf(values.gap);
   if (typeof row === "string") {
-    const keyword = asciiLower(row.trim());
+    // Decoded as the browser reads it, so `n\6frmal` is `normal`.
+    const keyword = asciiLower(decodeIdentifier(row.trim()));
     // `inherit` is the parent's gap, which a margin on this container's
     // blocks cannot read, so the type's gap stays.
     if (keyword === "inherit") return undefined;
@@ -138,14 +139,23 @@ function flowGapAt(values: unknown, tokenPrefix: string): string | undefined {
     // initial value, `normal`: no space between rows.
     if (keyword === "normal" || isCssWideKeyword(keyword)) return "0";
   }
-  return compileStyleValues(
+  const margin = compileStyleValues(
     childGapForms(row).flow,
     "/gap",
     tokenPrefix
   ).declarations.find(
     declaration => declaration.property === "margin-block-start"
   )?.value;
+  // A calculation can come out below zero, which `gap` treats as no space and
+  // a margin would draw as an overlap: held at zero and above. A plain length
+  // a gap accepts is never negative, so it is written as it is.
+  return margin !== undefined && MATH_FUNCTION.test(margin)
+    ? `max(0px, ${margin})`
+    : margin;
 }
+
+/** A CSS math function, whose result the value only knows when drawn. */
+const MATH_FUNCTION = /\b(?:calc|min|max|clamp)\(/i;
 
 /** One breakpoint's values of a style envelope, own keys only. */
 function valuesAt(

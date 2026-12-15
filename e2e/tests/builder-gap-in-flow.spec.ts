@@ -7,7 +7,7 @@
  * gap as the top margin of every block after the first. Measured here, where
  * the cascade, custom properties and inheritance are the browser's own:
  *
- * - the outer Box's blocks are the gap apart, the first block untouched;
+ * - the outer Box's blocks are the gap apart;
  * - a Box nested inside it, with no gap of its own, keeps the default space
  *   between its blocks rather than taking the outer gap;
  * - Arrange still reads Stack, and the page stores the gap alone.
