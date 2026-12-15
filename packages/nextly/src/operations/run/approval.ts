@@ -21,6 +21,7 @@ import type { CliError } from "../../cli/errors/cli-error";
 import { approvalAnswerOf } from "../../domains/agent-access/policy/approval-answer";
 import {
   decide,
+  type PolicyDatabaseStamp,
   type PolicyPlan,
 } from "../../domains/agent-access/policy/policy";
 import type {
@@ -100,11 +101,28 @@ export interface ApprovalDecider {
 }
 
 /**
- * The rules for the `local` and `deploy` doors, as far as they are settled:
+ * What the command line on the person's machine knows of the database a run
+ * reaches, for the approval policy: the environment the database itself is
+ * stamped with (null where it carries none, `unreadable` where it couldn't
+ * be read), and whether this one run was
+ * given leave to run on a database stamped production
+ * (`--production-database`).
+ *
+ * @experimental
+ */
+export interface ThisMachineDatabase {
+  readonly stamp: PolicyDatabaseStamp;
+  readonly productionDatabase: boolean;
+}
+
+/**
+ * The rules for the `local` and `deploy` doors, for a run whose database is
+ * `database`:
  *
  * - on the person's machine, the approval policy answers as for the command
  *   line there, which runs every run without asking, at every level, data
- *   loss included;
+ *   loss included, but for a database stamped production, where a critical
+ *   run or one that removes data for good needs this run's leave;
  * - in a deploy, the deployment runs only its short list of schema
  *   operations, without asking;
  * - every other run is refused, naming that its approvals are not available
@@ -113,13 +131,29 @@ export interface ApprovalDecider {
  *
  * @experimental
  */
-export const LOCAL_AND_DEPLOY_APPROVALS: ApprovalDecider = Object.freeze({
-  decide(question: ApprovalQuestion): Promise<ApprovalAnswer> {
-    return Promise.resolve(answerFor(question));
-  },
-});
+export function localAndDeployApprovals(
+  database: ThisMachineDatabase
+): ApprovalDecider {
+  return Object.freeze({
+    decide(question: ApprovalQuestion): Promise<ApprovalAnswer> {
+      return Promise.resolve(answerFor(question, database));
+    },
+  });
+}
 
-function answerFor(question: ApprovalQuestion): ApprovalAnswer {
+/**
+ * The same rules for a run that reaches no stamped database: project work,
+ * which opens none, and a database that carries no stamp.
+ *
+ * @experimental
+ */
+export const LOCAL_AND_DEPLOY_APPROVALS: ApprovalDecider =
+  localAndDeployApprovals({ stamp: null, productionDatabase: false });
+
+function answerFor(
+  question: ApprovalQuestion,
+  database: ThisMachineDatabase
+): ApprovalAnswer {
   if (question.door === "local") {
     // The command line reaches this door only for a database on this
     // machine: it refuses one elsewhere before anything is read
@@ -138,6 +172,10 @@ function answerFor(question: ApprovalQuestion): ApprovalAnswer {
         environment: "local",
         aiAccess: "off",
         locked: false,
+        // The stamp is read from the database itself, so it follows the
+        // data however it is reached; the address is never trusted for it.
+        databaseStamp: database.stamp,
+        productionDatabase: database.productionDatabase,
       }),
       {
         command: question.operation.command,
