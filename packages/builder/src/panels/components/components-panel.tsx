@@ -32,14 +32,19 @@
  */
 
 import type { ComponentLookup, NestingSource } from "@nextlyhq/blocks-engine";
-import { Input } from "@nextlyhq/ui";
+import { Input, Tabs, TabsContent, TabsList, TabsTrigger } from "@nextlyhq/ui";
 import { CornerDownRight, PencilLine } from "lucide-react";
 import * as React from "react";
 
 import { EDITOR_WORDS } from "../../glossary/editor-words";
-import { REUSE_FAMILY_WORDS } from "../../glossary/words";
+import { COMPONENT_TAB_WORDS, REUSE_FAMILY_WORDS } from "../../glossary/words";
 import { BlockIconMark, ReuseMark } from "../../shared/block-icon";
 import type { EditorState } from "../../store/editor-state";
+import {
+  COMPONENT_USE_TABS,
+  componentRows,
+  type ComponentUseTab,
+} from "../add/component-rows";
 import {
   beginEntryDrag,
   InsertAnnouncement,
@@ -53,7 +58,6 @@ import {
 } from "../add/insert-panel";
 import { componentReach } from "../add/insert-panel-tiles";
 import {
-  filterEntries,
   unplaceableComponentEntries,
   type ComponentInsertEntry,
   type SavedComponent,
@@ -104,6 +108,36 @@ export interface ComponentsPanelProps {
    * Whether this author may make a component, so the empty panel can say how.
    */
   mayCreate?: boolean;
+  /**
+   * The search the panel opens on: what a search in Add matched, when its
+   * line sent the author here. Read as the panel mounts; typing replaces it.
+   */
+  initialQuery?: string;
+  /**
+   * Told once the panel has opened on `initialQuery`, so the host can drop
+   * it and the panel opened again later starts with an empty search.
+   */
+  onInitialQueryTaken?: () => void;
+}
+
+/** The search and the tab the panel shows, and the tabs' counts. */
+function usePanelView(
+  props: Pick<ComponentsPanelProps, "initialQuery" | "onInitialQueryTaken">,
+  components: readonly SavedComponent[],
+  catalog: ReturnType<typeof useInsertOffers>["catalog"],
+  unplaceable: readonly ComponentInsertEntry[]
+) {
+  const [query, setQuery] = React.useState(props.initialQuery ?? "");
+  // All, Headers, Footers or Other: the rows of one part of the page.
+  const [tab, setTab] = React.useState<ComponentUseTab>("all");
+  const counts = useTabCounts(components, catalog, unplaceable);
+  const searchRef = React.useRef<HTMLInputElement | null>(null);
+  useOpenedOnSearch(
+    props.initialQuery ?? "",
+    props.onInitialQueryTaken,
+    searchRef
+  );
+  return { query, setQuery, tab, setTab, counts, searchRef };
 }
 
 /**
@@ -123,25 +157,101 @@ const PLACEHOLDER_ROWS = 3;
 const NOTHING_TO_PLACE = "Nothing in it can be placed yet.";
 
 /**
- * Every row the panel lists, in the library's order, as Add offers its
- * component tiles: the catalogue's entry for a component, or for one it
- * offers none, its entry with nothing to place.
+ * Each tab's count: how many it holds, whatever the search narrows the list
+ * to, so a tab says how many clicking it lists with the search empty.
  */
-function componentRows(
+function useTabCounts(
   components: readonly SavedComponent[],
   catalog: ReturnType<typeof useInsertOffers>["catalog"],
-  unplaceable: readonly ComponentInsertEntry[],
-  query: string
-): readonly ComponentInsertEntry[] {
-  const byId = new Map<string, ComponentInsertEntry>();
-  for (const entry of [...unplaceable, ...catalog]) {
-    if (entry.kind === "component") byId.set(entry.componentId, entry);
-  }
-  const rows = components.flatMap(component => {
-    const entry = byId.get(component.id);
-    return entry === undefined ? [] : [entry];
+  unplaceable: readonly ComponentInsertEntry[]
+): Record<ComponentUseTab, number> {
+  return React.useMemo(
+    () =>
+      Object.fromEntries(
+        COMPONENT_USE_TABS.map(each => [
+          each,
+          componentRows(components, catalog, "", each, unplaceable).length,
+        ])
+      ) as Record<ComponentUseTab, number>,
+    [components, catalog, unplaceable]
+  );
+}
+
+/** Whether the tabs' counts are known: the read answered, and did not fail. */
+function countsKnown(
+  loading: boolean,
+  listed: number,
+  library: ComponentsPanelProps["library"]
+): boolean {
+  if (loading && listed === 0) return false;
+  return library?.components !== "unavailable";
+}
+
+/**
+ * Opened on a search from Add's link: the host is told the search is in
+ * hand, so it can let it go, and the search takes focus, since the link
+ * that had it is gone with Add and the next step is reading the rows.
+ */
+function useOpenedOnSearch(
+  initialQuery: string,
+  onInitialQueryTaken: (() => void) | undefined,
+  searchRef: React.RefObject<HTMLInputElement | null>
+): void {
+  const opened = React.useRef({
+    onSearch: initialQuery !== "",
+    taken: onInitialQueryTaken,
   });
-  return filterEntries(rows, query);
+  React.useEffect(() => {
+    const { onSearch, taken } = opened.current;
+    taken?.();
+    if (onSearch) searchRef.current?.focus();
+  }, [searchRef]);
+}
+
+/**
+ * The tabs All, Headers, Footers and Other, each named with its count once
+ * the counts are known, as the admin's Components list names them:
+ * "Headers, 2".
+ */
+function ComponentTabList({
+  counts,
+}: {
+  counts: Record<ComponentUseTab, number> | undefined;
+}): React.JSX.Element {
+  return (
+    <TabsList
+      className="nx-insert-panel__tablist nx-components-panel__tablist"
+      aria-label={COMPONENT_TAB_WORDS.tabsName}
+    >
+      {COMPONENT_USE_TABS.map(each => {
+        const label = COMPONENT_TAB_WORDS[each];
+        const count = counts?.[each];
+        return (
+          <TabsTrigger
+            key={each}
+            value={each}
+            aria-label={count === undefined ? label : `${label}, ${count}`}
+          >
+            {label}
+            {count === undefined ? null : (
+              <>
+                {/* A space between the name and its count, so the tab's
+                    text reads as two words. */}{" "}
+                <span aria-hidden="true" className="nx-panel-tab-count">
+                  {count}
+                </span>
+              </>
+            )}
+          </TabsTrigger>
+        );
+      })}
+    </TabsList>
+  );
+}
+
+/** The tab a tab primitive's value names, All for one it does not. */
+function tabNamed(value: string): ComponentUseTab {
+  return COMPONENT_USE_TABS.find(each => each === value) ?? "all";
 }
 
 /** Move focus to the row before or after `from`, or back to the search. */
@@ -178,8 +288,8 @@ export function ComponentsPanel({
   onInsert,
   onEditComponent,
   mayCreate = false,
+  ...opening
 }: ComponentsPanelProps): React.JSX.Element {
-  const [query, setQuery] = React.useState("");
   const { catalog, rest, announcement, offers, blockSource, insert } =
     useInsertOffers({
       editor,
@@ -196,9 +306,14 @@ export function ComponentsPanel({
     () => unplaceableComponentEntries(components, catalog),
     [components, catalog]
   );
-  const listed = componentRows(components, catalog, unplaceable, "");
-  const entries = componentRows(components, catalog, unplaceable, query);
-  const searchRef = React.useRef<HTMLInputElement | null>(null);
+  const { query, setQuery, tab, setTab, counts, searchRef } = usePanelView(
+    opening,
+    components,
+    catalog,
+    unplaceable
+  );
+  const listed = componentRows(components, catalog, "", "all", unplaceable);
+  const entries = componentRows(components, catalog, query, tab, unplaceable);
   const listRef = React.useRef<HTMLUListElement | null>(null);
 
   // The heading, the placement line and the notes are drawn with Add's own
@@ -246,11 +361,13 @@ export function ComponentsPanel({
     });
   const move = (from: HTMLElement | null, step: 1 | -1) =>
     moveFocus(listRef.current, searchRef.current, from, step);
-
-  return (
-    <div className="nx-components-panel" aria-busy={loading || undefined}>
-      {header}
-      <InsertAnnouncement text={announcement} />
+  // The tabs count once the read has answered, and not for a read that
+  // failed, which lists nothing it could count.
+  const counting = countsKnown(loading, listed.length, library);
+  // The search, the placement line, the notices and the rows, drawn inside
+  // whichever tab is open, as Add draws its palette in its tabs.
+  const view = (
+    <>
       <ComponentSearch
         query={query}
         onQuery={setQuery}
@@ -271,6 +388,7 @@ export function ComponentsPanel({
         anyListed={listed.length > 0}
         unavailable={library?.components === "unavailable"}
         query={query}
+        tab={tab}
         matches={entries.length}
         empty={<EmptyComponents withheld={withheld} mayCreate={mayCreate} />}
       >
@@ -296,6 +414,31 @@ export function ComponentsPanel({
           ))}
         </ul>
       </PanelBody>
+    </>
+  );
+
+  return (
+    <div className="nx-components-panel" aria-busy={loading || undefined}>
+      {header}
+      <InsertAnnouncement text={announcement} />
+      <Tabs
+        value={tab}
+        onValueChange={value => setTab(tabNamed(value))}
+        className="nx-components-panel__tabs"
+      >
+        <ComponentTabList counts={counting ? counts : undefined} />
+        {/* One tab panel per tab, so each trigger controls an element that
+            exists; a closed one renders nothing, so the list is drawn once. */}
+        {COMPONENT_USE_TABS.map(each => (
+          <TabsContent
+            key={each}
+            value={each}
+            className="nx-components-panel__tab"
+          >
+            {each === tab ? view : null}
+          </TabsContent>
+        ))}
+      </Tabs>
     </div>
   );
 }
@@ -353,6 +496,7 @@ function PanelBody({
   anyListed,
   unavailable,
   query,
+  tab,
   matches,
   empty,
   children,
@@ -361,6 +505,8 @@ function PanelBody({
   anyListed: boolean;
   unavailable: boolean;
   query: string;
+  /** The tab open, which a tab holding none says it is. */
+  tab: ComponentUseTab;
   /** How many rows the search leaves. */
   matches: number;
   empty: React.ReactNode;
@@ -384,7 +530,9 @@ function PanelBody({
   if (matches === 0) {
     return (
       <p className="nx-insert-panel__note">
-        No {EDITOR_WORDS.components.toLowerCase()} match “{query.trim()}”.
+        {query.trim() === ""
+          ? COMPONENT_TAB_WORDS.none[tab]
+          : `No ${EDITOR_WORDS.components.toLowerCase()} match “${query.trim()}”.`}
       </p>
     );
   }

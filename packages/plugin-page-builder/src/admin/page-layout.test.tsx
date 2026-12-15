@@ -92,7 +92,6 @@ import {
 import { useComponentFacts } from "./component-facts-client";
 import { DocumentSettingsPanel } from "./editor/page-settings/document-settings-panel";
 import { SelectedRegionCard } from "./editor/header-footer/region-card";
-import { withBuilderSets } from "./editor/inspector/editor-inspector";
 
 const read = vi.mocked(usePluginRoute);
 const identity = vi.mocked(useDocumentIdentity);
@@ -1580,37 +1579,29 @@ describe("the set picker on a site with one header & footer", () => {
 });
 
 describe("the right panel's page settings, in the builder", () => {
-  /** The builder's view, as far as the right panel reaches it. */
-  function builderView() {
-    return { requestPanel: vi.fn(), pages: { revealSets: vi.fn() } };
-  }
-
   /** The right panel with nothing selected, as the builder draws it. */
-  function renderRightPanel(view: ReturnType<typeof builderView>) {
+  function renderRightPanel() {
     return render(
       <Form
         defaults={{ title: "Pricing", layout: null, noHeaderFooter: false }}
       >
-        {control =>
-          withBuilderSets(
-            view as never,
-            <DocumentSettingsPanel
-              kind="page"
-              own={null}
-              control={control}
-              onOpenSettings={() => {}}
-              address={null}
-              place={null}
-            />
-          )
-        }
+        {control => (
+          <DocumentSettingsPanel
+            kind="page"
+            own={null}
+            control={control}
+            onOpenSettings={() => {}}
+            address={null}
+            place={null}
+          />
+        )}
       </Form>
     );
   }
 
   it("shows the page's Header and Footer rows, each reading Site default", () => {
     answering(choices);
-    renderRightPanel(builderView());
+    renderRightPanel();
     expect(
       screen.getByRole("combobox", { name: "Header" }).textContent
     ).toContain("Site default");

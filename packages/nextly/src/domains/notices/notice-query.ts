@@ -256,6 +256,32 @@ export class NoticeQuery {
     ) as Record<K, number>;
   }
 
+  /**
+   * Which of `kinds` this person holds at least one notice of, in any state:
+   * unread, read, an alert fixed or open, or filed away as Done. One
+   * statement, grouped by kind, so a person with many items of a kind still
+   * answers one row for it.
+   */
+  static async kindsHeld(
+    db: NoticeQueryDb,
+    userId: string,
+    kinds: readonly string[]
+  ): Promise<Set<string>> {
+    if (kinds.length === 0) return new Set();
+    const table = noticesTables(db.dialect).nextlyNotices;
+    const rows = await db
+      .getDrizzle<DrizzleSelect>()
+      .select({ kind: table.kind })
+      .from(table)
+      .where(and(eq(table.userId, userId), inArray(table.kind, [...kinds])))
+      .groupBy(table.kind);
+    const held = new Set<string>();
+    for (const row of rows) {
+      if (typeof row.kind === "string") held.add(row.kind);
+    }
+    return held;
+  }
+
   /** The statement {@link count} runs, for one to embed it. */
   private countStatement(): QueryChain {
     return this.drizzle()

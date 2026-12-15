@@ -22,7 +22,7 @@ import { formatDateWithAdminTimezone } from "@admin/hooks/useAdminDateFormatter"
 import { fieldLabel } from "@admin/lib/field-label";
 import type { WorkflowStepKind } from "@admin/types/workflows";
 
-import { entryTitleField } from "../entry-title";
+import { entryTitleField, UNTITLED } from "../entry-title";
 import {
   isFieldTranslated,
   type LocaleTranslationMeta,
@@ -320,8 +320,9 @@ export function getDefaultVisibleColumns(
     orderedDataColumns.push("title");
   }
 
-  // 3. Slug
-  orderedDataColumns.push("slug");
+  // 3. Slug, where the default columns name it: a collection whose own
+  // default columns leave it out has it in Columns only.
+  if (dataColumns.includes("slug")) orderedDataColumns.push("slug");
 
   // 4. Description (if it's in the data columns and not used as title)
   if (dataColumns.includes("description") && useAsTitle !== "description") {
@@ -549,6 +550,25 @@ function titleInLanguageCell(
         )}
       </span>
     );
+  };
+}
+
+/**
+ * `base`, except that a cell holding no title (nothing, or only spaces) says {@link UNTITLED},
+ * muted as the list's other empty cells are. A value of another shape (rich text, a number) is
+ * drawn by `base` as before.
+ */
+function untitledWhenEmpty(
+  base: CellRenderer<Record<string, unknown>>
+): CellRenderer<Record<string, unknown>> {
+  return ctx => {
+    const { value } = ctx;
+    const empty =
+      value === undefined ||
+      value === null ||
+      (typeof value === "string" && value.trim() === "");
+    if (!empty) return base(ctx);
+    return <span className="text-sm text-muted-foreground">{UNTITLED}</span>;
   };
 }
 
@@ -795,6 +815,19 @@ export function buildEntryColumns(
         />
       ),
     });
+  }
+
+  // The title column calls an entry whose title is empty "Untitled", as every screen naming a
+  // document does: a draft may be saved before it is titled, and a dash or a blank there reads
+  // as a missing row rather than an entry still to be named.
+  const titleColumn = getEntryTitleField(collection);
+  const titleIndex = cols.findIndex(column => column.name === titleColumn);
+  const titleCell = titleIndex >= 0 ? cols[titleIndex].cell : undefined;
+  if (titleCell) {
+    cols[titleIndex] = {
+      ...cols[titleIndex],
+      cell: untitledWhenEmpty(titleCell),
+    };
   }
 
   // The title column shows titles in the language the reader chose, where one is chosen. It is

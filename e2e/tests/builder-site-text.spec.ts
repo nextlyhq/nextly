@@ -26,6 +26,7 @@ import {
   selection,
 } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
+import { publishDesignChanges } from "./support/design-changes";
 import { openTextTabGroup } from "./support/design-groups";
 import { expectNoAxeViolations } from "./support/axe";
 import { signInAsLimitedUser } from "./support/limited-user";
@@ -97,6 +98,9 @@ async function seed(page: Page, tokens: unknown): Promise<void> {
     data: { tokens, _overwrite: true },
   });
   expect(written.ok(), `writing the variables: ${written.status()}`).toBe(true);
+  // A write of the site's design waits for Publish, as a Design edit does:
+  // the seeded set is the site's published design.
+  await publishDesignChanges(page.request);
 }
 
 /** The Design panel's Type tab, opened. */
@@ -195,8 +199,21 @@ test("Heading 2 pointed at another type size restyles every H2 on the canvas at 
       });
     await page.keyboard.press("Escape");
 
-    // And on both published pages, with no outer margin on any heading or
-    // paragraph.
+    // The change waits for Publish: a published page keeps the old size
+    // until it is published.
+    await page.goto(`/blocks/${PAGE_SLUGS[0]}`);
+    await expect
+      .poll(() =>
+        computed(
+          page.getByRole("heading", { name: "A second-level heading" }),
+          "fontSize"
+        )
+      )
+      .toBe("28px");
+    expect(await publishDesignChanges(page.request)).toBeGreaterThan(0);
+
+    // And on both published pages, once published, with no outer margin on
+    // any heading or paragraph.
     for (const slug of PAGE_SLUGS) {
       await page.goto(`/blocks/${slug}`);
       const h2 = page.getByRole("heading", { name: "A second-level heading" });

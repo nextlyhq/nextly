@@ -15,6 +15,7 @@ import {
   type JSX,
 } from "react";
 
+import { useEscapeFocus } from "../lib/escape-focus";
 import { useIsomorphicLayoutEffect } from "../lib/isomorphic-layout-effect";
 import { cn } from "../lib/utils";
 import type { VariantsFn } from "../lib/variants";
@@ -223,35 +224,6 @@ function SelectContent({
   // the sweep after that effect lifts only the marks added on top of it. A
   // select that has never opened records nothing.
   const preOpenHiding = useRef<Map<Element, string> | null>(null);
-  // The detach work a React 19 callback ref returned at its last attach.
-  const callerDetach = useRef<(() => void) | null>(null);
-  // A caller's ref still sees the node. A callback ref may return its own
-  // detach work — observers disconnected, listeners removed — and React runs
-  // that instead of handing the ref a null; a wrapper that forwards null
-  // over it leaks what the caller released there. A ref that returns
-  // nothing keeps the older contract and is called with null.
-  const trackContent = useCallback(
-    (node: HTMLDivElement | null) => {
-      if (ref) {
-        if (typeof ref === "function") {
-          if (node === null) {
-            const detach = callerDetach.current;
-            callerDetach.current = null;
-            if (detach) detach();
-            else ref(null);
-          } else {
-            const returned = ref(node);
-            callerDetach.current =
-              typeof returned === "function" ? returned : null;
-          }
-        } else {
-          ref.current = node;
-        }
-      }
-      setContent(node);
-    },
-    [ref, setContent]
-  );
 
   useIsomorphicLayoutEffect(() => {
     if (content === null) {
@@ -271,6 +243,30 @@ function SelectContent({
     unhidePageAroundPicker(preOpenHiding.current ?? new Map());
   }, [content]);
 
+  // Escape gives the focus back at once, to the caller's close focus or the
+  // select, not from Radix's timer after the list is gone; the list's focus
+  // trap lets go first (`lib/escape-focus`). The list takes no "outside"
+  // handlers, and gives the focus back without scrolling, as Radix's does.
+  // Its ref also hands the node to the caller's ref, keeping the detach work
+  // a React 19 callback ref returns.
+  const escapeFocus = useEscapeFocus(props, ref, {
+    outside: false,
+    preventScroll: true,
+  });
+  const escapeRef = escapeFocus.ref;
+  const trackContent = useCallback(
+    (node: HTMLDivElement | null) => {
+      setContent(node);
+      const detach = escapeRef(node);
+      if (typeof detach !== "function") return undefined;
+      return () => {
+        setContent(null);
+        detach();
+      };
+    },
+    [escapeRef]
+  );
+
   return (
     <SelectPrimitive.Portal container={portalContainer}>
       {/* The 20rem fallback in max-h exists because the Radix variable is only
@@ -287,7 +283,7 @@ function SelectContent({
           className
         )}
         position={position}
-        {...props}
+        {...escapeFocus.props}
       >
         {/* With a footer, the list shows a thin scrollbar of its own rather
             than the arrows drawn over its ends, which would cover the

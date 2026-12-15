@@ -83,6 +83,7 @@ import {
   EXTERNAL_IDENTITIES_TABLE,
   externalIdentityKeyDigest,
 } from "../schemas/external-identities";
+import { TRASH_TABLE } from "../schemas/trash";
 import { ServiceContainer } from "../services";
 import type { GeneralSettingsService } from "../services/general-settings/general-settings-service";
 import type { ServiceType } from "../dispatcher/types";
@@ -280,6 +281,16 @@ const keeping = (facts: Record<string, unknown>, entry: Entry): Entry => ({
 /** No transport reaches the auth method map: no REST route, Direct API call or operation names its service. */
 const NO_DOOR =
   "No door reaches it: the route parser maps no request to the `auth` service, so only server code calling the dispatcher itself does, as the site's own work. A person's sign-up, password change, reset and verification go through the auth router, whose handlers record them.";
+
+/** A collection with a publish lifecycle, whose entries a release can hold. */
+const LEDGER_POSTS = "ledger-posts";
+
+/** What the data run steering's pending entries follow. */
+const DATA_RUN_FOLLOW_UP =
+  "the follow-up change that records a data run's cancel and resume";
+
+/** The trash record the trash entry's preparation made, which its run empties. */
+let trashRecord = "";
 
 /**
  * What each operation records, keyed `<service>.<method>`, or why it is
@@ -759,6 +770,70 @@ const LEDGER: Record<string, Entry> = {
       ]);
     },
   },
+  // The trash emptied by a person, as the admin empties it through REST: the
+  // entry is made and moved to the trash first, so the emptying alone is
+  // judged. It records each entry it removed as a delete of that entry by
+  // the person, marked as emptied. A restore records through the content
+  // trail as the entry's create, held by
+  // `src/domains/trash/__tests__/restore-and-empty.integration.test.ts`;
+  // the list only reads.
+  "trash.*": {
+    records: [LEDGER_POSTS],
+    withFacts: { trash: "emptied" },
+    prepare: async site => {
+      const made = await site.t.nextly.create({
+        collection: LEDGER_POSTS as never,
+        data: { title: "Trashed", status: "draft" } as never,
+      });
+      const id = String(made.item.id);
+      await site.t.nextly.delete({ collection: LEDGER_POSTS as never, id });
+      const [record] = await site.t.adapter.select<{ id: string }>(
+        TRASH_TABLE,
+        {
+          columns: ["id"],
+          where: { and: [{ column: "itemId", op: "=", value: id }] },
+        }
+      );
+      trashRecord = String(record?.id);
+    },
+    run: async site => {
+      await adminRest(site, "POST", ["trash", "empty"], {
+        collection: LEDGER_POSTS,
+        ids: [trashRecord],
+      });
+    },
+  },
+  // The site's AI access level, changed by a person through its own route.
+  "aiAccess.*": exempt(
+    "own-suite",
+    "A change of the AI access level writes its `ai-access` activity row through `recordAIAccessChange`.",
+    "src/api/__tests__/ai-access.integration.test.ts"
+  ),
+  // The command line's browser sign-in, finished or refused.
+  "cliSignIn.*": exempt(
+    "own-suite",
+    "A finished sign-in writes its `login-succeeded` security row, and a refused one its `login-failed` row, through the audit writer.",
+    "src/api/__tests__/cli-sign-in.test.ts"
+  ),
+  // The sites a project knows, kept in its own file.
+  "sites.add": exempt(
+    "machine-only",
+    "Adds a site to the project's `nextly.sites.json` on this machine; the site's database is never opened."
+  ),
+  "sites.remove": exempt(
+    "machine-only",
+    "Removes a site from the project's `nextly.sites.json` on this machine; the site's database is never opened."
+  ),
+  // A background data run steered from the operation list, not a job of the
+  // queue the Direct API's `jobs.*` reaches.
+  "jobs.cancel": pending(
+    DATA_RUN_FOLLOW_UP,
+    "Asks a data run to stop by changing its row, and records nothing yet; recording it comes next."
+  ),
+  "jobs.resume": pending(
+    DATA_RUN_FOLLOW_UP,
+    "Restarts a paused or stopped data run by changing its row, and records nothing yet; recording it comes next."
+  ),
   "notices.*": exempt(
     "personal",
     "A notice read or dismissed is the reader's own; no one else sees it."
@@ -766,6 +841,10 @@ const LEDGER: Record<string, Entry> = {
   "dashboard.*": exempt(
     "personal",
     "Pins, the widget layout and the setup card are the person's own view."
+  ),
+  "mePreferences.*": exempt(
+    "personal",
+    "Folded groups, the last list opened and the editor panel are the person's own view."
   ),
   // Telemetry is this machine's own setting, kept in a file beside the
   // project, and its operations open no database.
@@ -850,9 +929,6 @@ const LEDGER: Record<string, Entry> = {
     "src/domains/audit/__tests__/no-values-in-rows.integration.test.ts"
   ),
 };
-
-/** A collection with a publish lifecycle, whose entries a release can hold. */
-const LEDGER_POSTS = "ledger-posts";
 
 /** A job type of the check's own, which does nothing. */
 const LEDGER_JOB = "test:ledger-job";

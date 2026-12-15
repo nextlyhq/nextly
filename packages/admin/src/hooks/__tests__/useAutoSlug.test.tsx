@@ -14,7 +14,8 @@ import { useAutoSlug } from "../useAutoSlug";
 
 interface FormShape {
   title?: string;
-  slug?: string;
+  // A saved draft with no address yet reads its slug as null.
+  slug?: string | null;
   headline?: string;
   [key: string]: unknown;
 }
@@ -147,6 +148,41 @@ describe("useAutoSlug", () => {
       result.current.setValue("title", "About us");
     });
     expect(result.current.getValues("slug")).toBe("hello-world");
+  });
+
+  it("follows the title on a saved draft that has no address yet", () => {
+    // A draft saved without a title is stored with no address: the form
+    // opens on it with the slug null, and the address follows the title
+    // the person gives it, as the server makes it on that save.
+    const { result } = renderHook(() =>
+      useDriver({
+        defaultValues: { title: "", slug: null },
+        titleFieldName: "title",
+        slugFieldName: "slug",
+      })
+    );
+    expect(result.current.getValues("slug")).toBeNull();
+
+    act(() => {
+      result.current.setValue("title", "Spring launch");
+    });
+    expect(result.current.getValues("slug")).toBe("spring-launch");
+  });
+
+  it("keeps a saved address shaped like a generated one when an untitled draft gets a title", () => {
+    // Whatever it looks like, a saved address is one the person keeps.
+    const { result } = renderHook(() =>
+      useDriver({
+        defaultValues: { title: "", slug: "entry-1797311722158-4hehf5" },
+        titleFieldName: "title",
+        slugFieldName: "slug",
+      })
+    );
+
+    act(() => {
+      result.current.setValue("title", "Spring launch");
+    });
+    expect(result.current.getValues("slug")).toBe("entry-1797311722158-4hehf5");
   });
 
   it("makes an address by core's rule, keeping the title's own letters", () => {
