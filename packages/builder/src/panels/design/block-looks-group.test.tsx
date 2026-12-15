@@ -286,7 +286,7 @@ describe("the Block styles section", () => {
     ).section;
     const button = within(open).getByRole("list", { name: "Button styles" });
     expect(accessibleNameOf(rowOf(button, "Ghost"))).toBe(
-      "Ghost, Default for Button, Not counted yet"
+      "Ghost, Default for Button, Still checking"
     );
     expect(accessibleNameOf(rowOf(button, "Primary"))).toBe(
       "Primary, Every button starts from this style"
@@ -333,7 +333,7 @@ describe("the Block styles section", () => {
       )
     );
     expect(accessibleNameOf(rowOf(section, "Text"))).toBe(
-      "Text, hidden, built-in, Not counted yet"
+      "Text, hidden, built-in, Still checking"
     );
     expect(within(section).getByText("Hidden")).toBeTruthy();
   });
@@ -370,7 +370,7 @@ describe("a block style's use line", () => {
     const cases: [string, string][] = [
       ["Ghost", "Used on 6 blocks on 2 pages"],
       ["Text", "Not used"],
-      ["Circle", "Not counted yet"],
+      ["Circle", "Still checking"],
     ];
     for (const [name, line] of cases) {
       const card = rowOf(section, name);
@@ -395,7 +395,7 @@ describe("a block style's use line", () => {
     const cases: [string, string][] = [
       ["Ghost", "Used on 6 blocks on 2 pages"],
       ["Text", "Not used"],
-      ["Circle", "Not counted yet"],
+      ["Circle", "Still checking"],
       ["Primary", "Every button starts from this style"],
     ];
     for (const [name, line] of cases) {

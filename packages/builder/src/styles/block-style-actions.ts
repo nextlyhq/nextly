@@ -77,7 +77,6 @@ export const BLOCK_STYLE_WORDS = {
   // How widely a style is used, on its card's tooltip and atop its ⋯ menu,
   // where the site's count has no sentence of its own.
   notUsed: "Not used",
-  notCounted: "Not counted yet",
   // "Start from:", the choice a new style is made from.
   startFrom: "Start from:",
   blank: "Blank",

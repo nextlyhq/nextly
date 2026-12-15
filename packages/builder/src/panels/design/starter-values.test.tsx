@@ -223,7 +223,6 @@ function counts(used: readonly string[] = []): VariablesAccess {
     usage: async ids => ({
       whole: true,
       counting: false,
-      mayCount: false,
       variables: new Map(
         ids.map(id => [
           id,

@@ -214,9 +214,7 @@ test("on a site not counted yet, a new variable is removed in one press", async 
   await openEditorWith(page, NODES, "refused-1");
   await openDesign(page);
   const editor = await addSpacing(page, await openAddSpacing(page));
-  // Nothing is counting, so the line does not say it is.
-  await expect(editor.getByText("Not counted yet")).toBeVisible();
-  await expect(editor.getByText(/Counting where/)).toHaveCount(0);
+  await expect(editor.getByText("Still checking")).toBeVisible();
   await editor.getByRole("button", { name: "Remove", exact: true }).click();
   // The confirm, at once: no "can't be removed yet".
   await expect(editor.getByText(/can't be removed/)).toHaveCount(0);

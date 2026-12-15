@@ -21,7 +21,6 @@ import {
   sharedStyleSearchText,
   sharedStyleSlug,
   sharedStylesOnly,
-  SHARED_STYLE_COUNTING,
   SHARED_STYLE_NOT_WHOLE_REMOVAL,
   type SharedStyleReach,
 } from "./shared-style-library";
@@ -593,7 +592,7 @@ describe("how many blocks on how many places use a style", () => {
         { count: 0, complete: true },
         counted({}, 0, { complete: false })
       )
-    ).toBe("No uses counted yet");
+    ).toBe("Still checking");
   });
 });
 
@@ -623,17 +622,36 @@ describe("how widely a style is used, in words", () => {
     // would read as the whole count.
     expect(
       sharedStyleReachSentence({ count: 2, complete: false }, undefined)
-    ).toBe(SHARED_STYLE_COUNTING);
+    ).toBe("Still checking");
     expect(sharedStyleReachSentence(undefined, undefined)).toBe("");
   });
 
-  it("says when nothing uses it, and when none have been counted yet", () => {
+  it("says no more is being checked where a floor of none will stay one", () => {
+    const forGood: SharedStyleReach = {
+      ...reachOf({}, false),
+      counting: false,
+    };
+    expect(
+      sharedStyleReachSentence({ count: 0, complete: true }, forGood)
+    ).toBe("No use found in the pages that can be counted");
+    expect(sharedStyleReachChip(forGood)).toEqual({
+      words: "None found",
+      uncounted: true,
+    });
+    // Every page counted, and only the open page too large to read whole:
+    // no count under way would change it.
+    expect(
+      sharedStyleReachSentence({ count: 0, complete: false }, reachOf({}))
+    ).toBe("No use found in the pages that can be counted");
+  });
+
+  it("says when nothing uses it, and while none is found yet", () => {
     expect(
       sharedStyleReachSentence({ count: 0, complete: true }, reachOf({}))
     ).toBe("Not used anywhere");
     expect(
       sharedStyleReachSentence({ count: 0, complete: true }, reachOf({}, false))
-    ).toBe("No uses counted yet");
+    ).toBe("Still checking");
   });
 
   it("says what a count counts, with a plus on one that is a floor", () => {
@@ -656,12 +674,12 @@ describe("how widely a style is used, in words", () => {
     });
   });
 
-  it("says a zero is not counted yet while it is a floor, rather than 0+", () => {
+  it("says a zero is still being checked while it is a floor, rather than 0+", () => {
     // "0+ pages" is a number that says nothing: no use found so far, on a
     // site not counted in full. Said as what it is, and marked so the row
     // can mute it.
     expect(sharedStyleReachChip(reachOf({}, false))).toEqual({
-      words: "Not counted yet",
+      words: "Still checking",
       uncounted: true,
     });
     expect(sharedStyleReachChip(reachOf({ pages: 1 }, false)).uncounted).toBe(

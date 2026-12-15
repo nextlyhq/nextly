@@ -5,7 +5,7 @@
  * as pills above the colour list, "All" by default.
  *
  * "Unused" lists only what the site's count has shown unused, and says
- * "Counting usage…" while the count is not whole rather than guess; "Used on
+ * "Still checking" while the count is not whole rather than guess; "Used on
  * this page" lists what the open page and its components use, as the host
  * reads them from the editor's document, so it follows unsaved edits.
  *
@@ -142,7 +142,7 @@ function ColourUsageFilter({
       <UsageFilterPills label="Show colors" value={value} onChange={onChange} />
       {counting ? (
         <p className="nx-usage-filter__note" role="status">
-          Counting usage…
+          {USAGE_COUNT_WORDS.stillChecking}
         </p>
       ) : null}
       {notListable ? (

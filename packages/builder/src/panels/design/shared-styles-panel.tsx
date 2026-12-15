@@ -393,7 +393,6 @@ export function SharedStylesPanel({
   // Every style's usage is read, so each filter can be counted: the rows the
   // search puts first, then the rest, fifty to a read.
   const usage = useUsage(access, usageOrder(rows, found, pages, lookIds));
-  const { counter } = usage;
   const exact = countsExact(usage, pageBlocks, rows);
 
   const standingOf = (row: SharedStyleRow): SharedStyleStanding => {
@@ -492,12 +491,7 @@ export function SharedStylesPanel({
           <p className="nx-shared-styles__line" id="nx-shared-styles-line">
             {BLOCK_STYLE_WORDS.sharedLine}
           </p>
-          <TopNote
-            note={notes.top}
-            says={notes.one}
-            jobs={notes.jobs}
-            counter={counter}
-          />
+          <TopNote note={notes.top} says={notes.one} jobs={notes.jobs} />
           <StyleList
             rows={rows}
             found={filtered}

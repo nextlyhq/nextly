@@ -12,6 +12,7 @@
  *   offering it, a button already wearing it keeps it and says "Not offered", and
  *   it is shown again.
  * - "Set as default" moves the ★ between styles of one type.
+ * - The shared styles are filtered by use and by lock, the two together.
  * - Every action is reached from the keyboard, Escape closing the innermost
  *   thing and never the canvas selection.
  * - At the panel's narrowest, cards don't scroll sideways, no card's name is
@@ -450,6 +451,51 @@ test.describe("block styles in the Styles tab", () => {
     expect(await tileNames(await lookTiles(page, "bs-plain"))).toContain(
       "Link style"
     );
+  });
+
+  test("filters the shared styles by use and by lock, the two together", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    const shared = (id: string, label: string, locked = false) => ({
+      id,
+      slug: id,
+      label,
+      orderIndex: 200,
+      styles: { base: { base: { color: "#24425c" } } },
+      ...(locked ? { locked: true } : {}),
+    });
+    await storeClasses(page.request, [
+      shared("bs-worn", "Worn here"),
+      shared("bs-worn-locked", "Worn and locked", true),
+      shared("bs-spare", "Spare"),
+    ]);
+    await openEditorWith(
+      page,
+      [button("bs-wears", "Wears", ["bs-worn", "bs-worn-locked"])],
+      "bs-wears"
+    );
+    await openStyles(page);
+    const filter = page.getByRole("radiogroup", { name: "Show shared styles" });
+    const locked = page.getByRole("button", { name: /^Locked/ });
+    const rows = page.locator("[data-shared-style]");
+    const listed = () =>
+      rows.evaluateAll(all =>
+        all.map(row => row.getAttribute("data-shared-style"))
+      );
+    await expect(rows).toHaveCount(3);
+    await filter.getByRole("radio", { name: /^Used on this page/ }).click();
+    await expect.poll(listed).toEqual(["bs-worn", "bs-worn-locked"]);
+    await locked.click();
+    await expect(locked).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(listed).toEqual(["bs-worn-locked"]);
+    // The arrow keys move the usage filter, Locked staying on.
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("ArrowRight");
+    await expect(filter.getByRole("radio", { name: /^All/ })).toBeFocused();
+    await expect.poll(listed).toEqual(["bs-worn-locked"]);
+    await locked.click();
+    await expect(rows).toHaveCount(3);
   });
 
   test('"Set as default" moves the ★, one style per type', async ({ page }) => {

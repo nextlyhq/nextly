@@ -476,7 +476,7 @@
   cursor: pointer;
 }
 
-/* While its work is under way ("Counting…"): muted, and no press. */
+/* While it waits: muted, and no press. */
 .nx-vars__link:disabled {
   color: var(--nx-muted-foreground);
   text-decoration: none;

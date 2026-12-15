@@ -22,6 +22,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 
 import { EDITOR_WORDS } from "../glossary/editor-words";
+import { USAGE_COUNT_WORDS } from "../glossary/words";
 import type { TokenMode } from "../panels/design/font-library";
 
 import {
@@ -55,6 +56,12 @@ export interface SharedStyleReach {
   readonly here?: SharedStyleHereParts;
   /** False makes every number a floor: "at least". */
   readonly complete: boolean;
+  /**
+   * Whether a floor may still become whole: false where nothing is counting
+   * it further, so it never reads as still being checked. Absent where the
+   * host does not say, read as still counting.
+   */
+  readonly counting?: boolean;
 }
 
 /**
@@ -680,23 +687,20 @@ export interface BlocksOnThisPage {
   readonly complete: boolean;
 }
 
-/** What a reach sentence says before the site has answered. */
-export const SHARED_STYLE_COUNTING = "Counting where it’s used…";
-
 /**
  * How widely a style is used, in words: "Used on 12 blocks on 4 pages and 1
  * component". The site's saved counts, with the open page counted from its
  * live copy in place of its saved one, so an unsaved edit counts at once and
- * none is counted twice. "At least" goes before a floor; "Counting where it’s
- * used…" before the site has answered; "Not used anywhere" only when every
- * count is whole. Empty where there is nothing to count from.
+ * none is counted twice. "At least" goes before a floor; "Still checking"
+ * before the site has answered, or while a count under way has found none;
+ * "Not used anywhere" only when every count is whole. Empty where there is nothing to count from.
  */
 export function sharedStyleReachSentence(
   blocks: BlocksOnThisPage | undefined,
   reach: SharedStyleReach | undefined
 ): string {
   if (reach === undefined) {
-    return blocks === undefined ? "" : SHARED_STYLE_COUNTING;
+    return blocks === undefined ? "" : USAGE_COUNT_WORDS.stillChecking;
   }
   if (reach.blocks !== undefined) {
     return siteWideSentence(blocks, reach, reach.blocks);
@@ -722,7 +726,17 @@ function pageAndPlacesSentence(
     return sentence.charAt(0).toUpperCase() + sentence.slice(1);
   }
   const exact = reach.complete && (blocks?.complete ?? true);
-  return exact ? "Not used anywhere" : "No uses counted yet";
+  return exact ? "Not used anywhere" : noneFoundWords(reach);
+}
+
+/**
+ * What a floor of no uses says: still checking while the site's count goes
+ * on, and nothing found where no more counting can change it.
+ */
+function noneFoundWords(reach: SharedStyleReach): string {
+  return reach.complete || reach.counting === false
+    ? USAGE_COUNT_WORDS.noUseFound
+    : USAGE_COUNT_WORDS.stillChecking;
 }
 
 /** The open page's blocks, "3 blocks on this page", or nothing when none. */
@@ -752,7 +766,7 @@ function siteWideSentence(
   const counts = reachWithLivePage(live, reach, saved);
   const kinds = placesIn(counts.byKind);
   if (counts.blocks <= 0 || kinds.length === 0) {
-    return counts.complete ? "Not used anywhere" : "No uses counted yet";
+    return counts.complete ? "Not used anywhere" : noneFoundWords(reach);
   }
   const many = counted(counts.blocks, ["block", "blocks"]);
   const floor = counts.complete ? "" : "at least ";
@@ -811,10 +825,13 @@ function swapped(
   return { ...counts, blocks: counts.blocks - was + now, byKind };
 }
 
-/** A row's count in words, and whether it is a zero not counted yet. */
+/** A row's chip where no use was found in the pages that can be counted. */
+const NONE_FOUND_CHIP = "None found";
+
+/** A row's count in words, and whether it is a zero that is not whole. */
 export interface SharedStyleReachChip {
   readonly words: string;
-  /** No use found so far on a site not counted in full: drawn muted. */
+  /** No use found on a site not counted in full: drawn muted. */
   readonly uncounted: boolean;
 }
 
@@ -823,13 +840,18 @@ export interface SharedStyleReachChip {
  * are. A bare number was read as uses, 17 blocks on 2 pages reading "2", so
  * the chip names the kind it counts: "4 pages", or "5 places" across several
  * kinds, which the row's name says one by one. A zero that is a floor says
- * "Not counted yet" rather than "0+ pages", a number that says nothing.
+ * "Still checking" while the site counts, and "None found" where nothing
+ * counts further, rather than "0+ pages", a number that says nothing.
  */
 export function sharedStyleReachChip(
   reach: SharedStyleReach
 ): SharedStyleReachChip {
   if (reach.documents === 0 && !reach.complete) {
-    return { words: "Not counted yet", uncounted: true };
+    const words =
+      reach.counting === false
+        ? NONE_FOUND_CHIP
+        : USAGE_COUNT_WORDS.stillChecking;
+    return { words, uncounted: true };
   }
   const kinds = (Object.keys(KIND_WORDS) as SharedStyleKind[]).filter(
     kind => reach.byKind[kind] > 0
@@ -947,7 +969,7 @@ export const SHARED_STYLE_RENAME_PENDING =
  * it covers the minimums, the withheld rows and Remove unused waiting.
  */
 export const SHARED_STYLE_COUNTING_NOTE =
-  "Some pages haven't been counted yet, so the numbers are minimums and no style can be called unused or removed.";
+  "Still checking. Until every page is counted, the numbers are minimums and no style can be called unused or removed.";
 
 /**
  * The note while counts are floors for good: content the index cannot reach

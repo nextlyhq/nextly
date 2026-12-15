@@ -25,7 +25,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   SHARED_STYLE_UNCOUNTED_USES,
   type SharedStyleReach,
-  type SharedStylesCount,
   type SharedStylesUsage,
   type SharedStyleUsesPage,
 } from "../../styles/shared-style-library";
@@ -640,7 +639,7 @@ describe("counts", () => {
     expect(nameOf(card)).toBe("Card, .nx-c-card, On at least 4 pages");
     expect(card.textContent).toContain("4+ pages");
     const note = screen.getByText(
-      "Some pages haven't been counted yet, so the numbers are minimums and no style can be called unused or removed."
+      "Still checking. Until every page is counted, the numbers are minimums and no style can be called unused or removed."
     );
     // At the top of the list, where the counts first read as minimums, not
     // after every row.
@@ -659,14 +658,14 @@ describe("counts", () => {
     ).toBe("https://nextlyhq.com/docs/jobs#running-the-queue");
   });
 
-  it("says a zero not counted yet in words, muted, rather than 0+", async () => {
+  it("says a zero still being counted in words, muted, rather than 0+", async () => {
     const { access } = accessOf({
       whole: false,
       styles: { "c-card": reach({}, false) },
     });
     await panel({ access });
     const chip = row(/^Card, \.nx-c-card/).querySelector(".nx-vars__chip");
-    expect(chip?.textContent).toBe("Not counted yet");
+    expect(chip?.textContent).toBe("Still checking");
     expect(chip?.classList.contains("nx-shared-styles__count--uncounted")).toBe(
       true
     );
@@ -702,7 +701,7 @@ describe("counts", () => {
     expect(reads).toBe(2);
     expect(
       screen.getByText(
-        "Some pages haven't been counted yet, so the numbers are minimums and no style can be called unused or removed."
+        "Still checking. Until every page is counted, the numbers are minimums and no style can be called unused or removed."
       )
     ).toBeTruthy();
     expect(screen.getByRole("radio", { name: "Unused" })).toBeTruthy();
@@ -989,20 +988,38 @@ describe("counts", () => {
         "Some pages can't be counted, so these numbers are minimums."
       )
     ).toBeTruthy();
-    expect(screen.queryByText(/haven't been counted/)).toBeNull();
+    expect(screen.queryByText(/Still checking/)).toBeNull();
     // No job will finish them, so none is pointed at.
     expect(
       screen.queryByRole("link", { name: "How background jobs run" })
     ).toBeNull();
   });
 
+  it("never says still checking of a zero nothing is counting further, and has no Count now", async () => {
+    const { access } = accessOf({
+      whole: false,
+      counting: false,
+      styles: { "c-card": reach({}, false) },
+    });
+    await panel({ library: [CARD], access });
+    const card = row(/^Card, \.nx-c-card/);
+    expect(card.querySelector(".nx-vars__chip")?.textContent).toBe(
+      "None found"
+    );
+    expect(nameOf(card)).toBe(
+      "Card, .nx-c-card, No use found in the pages that can be counted"
+    );
+    expect(screen.queryByText(/Still checking/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Count/ })).toBeNull();
+  });
+
   it("says once, without a wait, why Unused holds rows back when the count cannot finish", async () => {
     const { access } = accessOf({ whole: false, counting: false });
     await panel({ library: [CARD, HERO, OLD], access });
     fireEvent.click(
-      within(screen.getByRole("group", { name: "Show" })).getByRole("button", {
-        name: /^Unused/,
-      })
+      within(
+        screen.getByRole("radiogroup", { name: "Show shared styles" })
+      ).getByRole("radio", { name: /^Unused/ })
     );
     expect(
       screen.getAllByText(/^Some pages/).map(note => note.textContent)
@@ -1042,246 +1059,7 @@ describe("counts", () => {
     expect(nameOf(row(/^Card, \.nx-c-card/))).toBe(
       "Card, .nx-c-card, On 4 pages"
     );
-    expect(
-      screen.queryByText(
-        "Some pages haven't been counted yet, so these numbers are minimums."
-      )
-    ).toBeNull();
-  });
-});
-
-describe("counting the pages now", () => {
-  /**
-   * A site not counted in full until it is asked to count: each count moves
-   * it on by `step` pages of Card's, and the last one makes it whole.
-   */
-  function countingSite({
-    mayCount = true,
-    counts = [true],
-    refused,
-  }: {
-    mayCount?: boolean;
-    /** Whether each count in turn leaves the site whole. */
-    counts?: boolean[];
-    refused?: string;
-  } = {}) {
-    let whole = false;
-    let pages = 1;
-    const count = vi.fn(async (): Promise<SharedStylesCount> => {
-      if (refused !== undefined) return { kind: "refused", reason: refused };
-      whole = counts.shift() ?? true;
-      pages += 1;
-      return { kind: "counted", whole, counting: !whole };
-    });
-    const base = accessOf().access;
-    const access: SharedStylesAccess = {
-      ...base,
-      count,
-      usage: vi.fn(async (ids: readonly string[]) => ({
-        whole,
-        counting: !whole,
-        mayLock: false,
-        mayCount,
-        styles: new Map(ids.map(id => [id, reach({ pages }, whole)])),
-      })),
-    };
-    return { access, count };
-  }
-  const countNow = () => screen.queryByRole("button", { name: "Count now" });
-
-  it("offers Count now beside who counts the pages, and counts them", async () => {
-    const { access, count } = countingSite();
-    await panel({ access });
-    // A button, since it does work, beside the docs on how the jobs that
-    // would have counted run.
-    const button = countNow();
-    expect(button).not.toBeNull();
-    expect(
-      screen.getByRole("link", { name: "How background jobs run" })
-    ).toBeTruthy();
-
-    await act(async () => {
-      fireEvent.click(button as HTMLElement);
-    });
-    expect(count).toHaveBeenCalledTimes(1);
-    // The rows are read again, now whole: the note and the button go.
-    await screen.findByRole("button", { name: "Card, .nx-c-card, On 2 pages" });
-    expect(screen.queryByText(/haven't been counted yet/)).toBeNull();
-    expect(countNow()).toBeNull();
-  });
-
-  it("says when pages are still left, and offers to count again", async () => {
-    const { access, count } = countingSite({ counts: [false, true] });
-    await panel({ access });
-    await act(async () => {
-      fireEvent.click(countNow() as HTMLElement);
-    });
-    expect((await screen.findByRole("status")).textContent).toBe(
-      "Some pages are still to count."
-    );
-    const again = screen.getByRole("button", { name: "Count again" });
-    await act(async () => {
-      fireEvent.click(again);
-    });
-    expect(count).toHaveBeenCalledTimes(2);
-    await screen.findByRole("button", { name: "Card, .nx-c-card, On 3 pages" });
-  });
-
-  it("offers a count again once a later read says counting can get further", async () => {
-    // The count said nothing more could be counted; then the site gained
-    // something to count (a new scope, a failed write marked), and a later
-    // read says so. The final word gives way to it.
-    const base = accessOf().access;
-    let counting = true;
-    const count = vi.fn(async (): Promise<SharedStylesCount> => {
-      counting = false;
-      return { kind: "counted", whole: false, counting: false };
-    });
-    const access: SharedStylesAccess = {
-      ...base,
-      count,
-      usage: vi.fn(async (ids: readonly string[]) => ({
-        whole: false,
-        counting,
-        mayLock: false,
-        mayCount: true,
-        styles: new Map(ids.map(id => [id, reach({ pages: 1 }, false)])),
-      })),
-    };
-    const view = await panel({ library: [CARD], access });
-    await act(async () => {
-      fireEvent.click(countNow() as HTMLElement);
-    });
-    expect(countNow()).toBeNull();
-    // Something new to count; a style made meanwhile is read, and that read
-    // says so.
-    counting = true;
-    await act(async () => {
-      view.rerender(
-        <SharedStylesPanel
-          library={[CARD, HERO]}
-          pageBlocks={NO_BLOCKS}
-          onRename={async () => ({ ok: true })}
-          access={access}
-        />
-      );
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    await waitFor(() => expect(countNow()).not.toBeNull());
-    expect(screen.queryByText("The pages left can't be counted.")).toBeNull();
-  });
-
-  it("offers a count again on the first later read, when the count's own read never answered", async () => {
-    // The read the count sets off fails, so it says nothing; the next read
-    // that answers is the first word after the count, and says counting.
-    const base = accessOf().access;
-    let failNext = false;
-    const count = vi.fn(async (): Promise<SharedStylesCount> => {
-      failNext = true;
-      return { kind: "counted", whole: false, counting: false };
-    });
-    const usage = vi.fn(async (ids: readonly string[]) => {
-      if (failNext) {
-        failNext = false;
-        throw new Error("offline");
-      }
-      return {
-        whole: false,
-        counting: true,
-        mayLock: false,
-        mayCount: true,
-        styles: new Map(ids.map(id => [id, reach({ pages: 1 }, false)])),
-      };
-    });
-    const access: SharedStylesAccess = { ...base, count, usage };
-    const view = await panel({ library: [CARD], access });
-    await act(async () => {
-      fireEvent.click(countNow() as HTMLElement);
-    });
-    await waitFor(() => expect(usage).toHaveBeenCalledTimes(2));
-    expect(countNow()).toBeNull();
-    // A style comes on screen, and its read is the first to answer.
-    await act(async () => {
-      view.rerender(
-        <SharedStylesPanel
-          library={[CARD, HERO]}
-          pageBlocks={NO_BLOCKS}
-          onRename={async () => ({ ok: true })}
-          access={access}
-        />
-      );
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    await waitFor(() => expect(usage).toHaveBeenCalledTimes(3));
-    await waitFor(() => expect(countNow()).not.toBeNull());
-  });
-
-  it("offers no further count when the answer says counting cannot get further", async () => {
-    // Whole no, counting no: what is left cannot be counted, so another
-    // press would do nothing, and none is offered.
-    const base = accessOf().access;
-    const count = vi.fn(
-      async (): Promise<SharedStylesCount> => ({
-        kind: "counted",
-        whole: false,
-        counting: false,
-      })
-    );
-    const access: SharedStylesAccess = {
-      ...base,
-      count,
-      usage: vi.fn(async (ids: readonly string[]) => {
-        // The read after the press fails, so the panel still holds the
-        // first read's "counting": only the count's own answer can say no
-        // further count will help.
-        if (count.mock.calls.length > 0) throw new Error("offline");
-        return {
-          whole: false,
-          counting: true,
-          mayLock: false,
-          mayCount: true,
-          styles: new Map(ids.map(id => [id, reach({ pages: 1 }, false)])),
-        };
-      }),
-    };
-    await panel({ access });
-    await act(async () => {
-      fireEvent.click(countNow() as HTMLElement);
-    });
-    expect(screen.queryByRole("button", { name: "Count again" })).toBeNull();
-    expect(screen.queryByText("Some pages are still to count.")).toBeNull();
-    // Nor a fresh Count now: the answer said another count cannot get
-    // further, so the row says that instead of offering one.
-    expect(countNow()).toBeNull();
-    expect((await screen.findByRole("status")).textContent).toBe(
-      "The pages left can't be counted."
-    );
-  });
-
-  it("says why a count was refused, in its own words", async () => {
-    const { access } = countingSite({ refused: "You can't count pages here." });
-    await panel({ access });
-    await act(async () => {
-      fireEvent.click(countNow() as HTMLElement);
-    });
-    expect((await screen.findByRole("status")).textContent).toBe(
-      "You can't count pages here."
-    );
-  });
-
-  it("offers no Count now to an author who may not count, or a host that cannot", async () => {
-    await panel({ access: countingSite({ mayCount: false }).access });
-    expect(
-      screen.getByText(/Pages are counted by the site's background jobs/)
-    ).toBeTruthy();
-    expect(countNow()).toBeNull();
-    cleanup();
-
-    const { count: _count, ...noCount } = countingSite().access;
-    await panel({ access: noCount });
-    expect(countNow()).toBeNull();
+    expect(screen.queryByText(/^Still checking/)).toBeNull();
   });
 });
 
@@ -1455,10 +1233,10 @@ describe("the filters", () => {
     expect(shownRows()).toEqual([]);
     // One note for the whole state, not one per thing it holds back.
     const notes = screen
-      .getAllByText(/^Some pages haven't been counted/)
+      .getAllByText(/^Still checking\. /)
       .map(note => note.textContent);
     expect(notes).toEqual([
-      "Some pages haven't been counted yet, so the numbers are minimums and no style can be called unused or removed.",
+      "Still checking. Until every page is counted, the numbers are minimums and no style can be called unused or removed.",
     ]);
     // Remove unused still says why it waits, by pointing at that note.
     const removeUnused = screen.getByRole("button", { name: "Remove unused…" });
@@ -1834,9 +1612,9 @@ describe("removing one style", () => {
     // The read again, not the refusal, says the row is used now.
     fireEvent.keyDown(details, { key: "Escape" });
     fireEvent.click(
-      within(screen.getByRole("group", { name: "Show" })).getByRole("button", {
-        name: /^Unused/,
-      })
+      within(
+        screen.getByRole("radiogroup", { name: "Show shared styles" })
+      ).getByRole("radio", { name: /^Unused/ })
     );
     expect(screen.queryByRole("button", { name: /^Old note/ })).toBeNull();
   });
@@ -1881,9 +1659,9 @@ describe("removing one style", () => {
     // Read again, it is still used by nothing, so it stays under Unused.
     fireEvent.keyDown(details, { key: "Escape" });
     fireEvent.click(
-      within(screen.getByRole("group", { name: "Show" })).getByRole("button", {
-        name: /^Unused/,
-      })
+      within(
+        screen.getByRole("radiogroup", { name: "Show shared styles" })
+      ).getByRole("radio", { name: /^Unused/ })
     );
     expect(screen.getByRole("button", { name: /^Old note/ })).toBeTruthy();
   });
@@ -1980,7 +1758,7 @@ describe("Remove unused…", () => {
       button.getAttribute("aria-describedby") ?? ""
     );
     expect(why?.textContent).toBe(
-      "Some pages haven't been counted yet, so the numbers are minimums and no style can be called unused or removed."
+      "Still checking. Until every page is counted, the numbers are minimums and no style can be called unused or removed."
     );
   });
 

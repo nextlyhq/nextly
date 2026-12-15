@@ -6,7 +6,6 @@
  * @module shared-styles-list
  */
 
-import { Button } from "@nextlyhq/ui";
 import * as React from "react";
 
 import {
@@ -25,12 +24,7 @@ import {
   type SharedStyleFilter,
   type SharedStyleStanding,
 } from "./usage-filter-rule";
-import {
-  BackgroundJobsLink,
-  CountedByJobs,
-  countNowWords,
-  type CountNow,
-} from "./usage-reads";
+import { CountedByJobs } from "./usage-reads";
 
 /**
  * The filters over the list: All, Unused and Used on this page, and Locked
@@ -99,20 +93,17 @@ export function issueBesideList(
 
 /**
  * The one note while counts are floors, at the top of the list, and while
- * pages are still being counted, what counts them, with Count now. Carries
- * the id Remove unused points at when it says why that waits.
+ * pages are still being counted, what counts them. Carries the id Remove unused points at when it says why that waits.
  */
 export function TopNote({
   note,
   says,
   jobs,
-  counter,
 }: {
   note: string | undefined;
   /** Whether it says why Remove unused waits. */
   says: boolean;
   jobs: boolean;
-  counter: CountNow | undefined;
 }): React.JSX.Element | null {
   if (note === undefined) return null;
   return (
@@ -123,47 +114,7 @@ export function TopNote({
       >
         {note}
       </p>
-      {jobs ? <CountedBy counter={counter} /> : null}
-    </div>
-  );
-}
-
-/**
- * Who counts the pages, beside a note that some are not counted yet. The
- * counts are filled in by one of the site's background jobs, which nothing
- * runs on a site with no scheduler, so there the counts never finish; this
- * says so, and links to how the jobs are run, rather than promising a wait.
- */
-function CountedBy({
-  counter,
-}: {
-  /** Counting the pages now, when this author may and the host can. */
-  counter: CountNow | undefined;
-}): React.JSX.Element {
-  if (counter === undefined) return <CountedByJobs />;
-  // One line under the note: the count, what it found, and how the jobs
-  // that would have counted run. A button, since it does work; the docs are
-  // a link, since they go somewhere.
-  return (
-    <div className="nx-shared-styles__count-row">
-      {/* None once a count said another cannot get further. */}
-      {counter.final ? null : (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="nx-shared-styles__count-now"
-          disabled={counter.busy}
-          onClick={counter.run}
-        >
-          {countNowWords(counter)}
-        </Button>
-      )}
-      {/* What the last count found, said as it changes. */}
-      <span className="nx-vars__note" role="status">
-        {counter.said ?? ""}
-      </span>
-      <BackgroundJobsLink />
+      {jobs ? <CountedByJobs /> : null}
     </div>
   );
 }
@@ -231,7 +182,7 @@ export function countingNotes(
   one: boolean;
   /** The top note's words, while counts are floors. */
   top: string | undefined;
-  /** Whether that note says pages are not counted yet, so who counts them. */
+  /** Whether that note says pages are still being checked, so who counts them. */
   jobs: boolean;
 } {
   return {
