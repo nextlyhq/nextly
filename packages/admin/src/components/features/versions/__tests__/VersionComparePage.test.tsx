@@ -110,14 +110,18 @@ vi.mock("@admin/lib/navigation", () => ({
   navigateTo: (...a: unknown[]) => navigateMock(...a),
 }));
 
+import { versionTime } from "../history-story-text";
 import { VersionComparePage } from "../VersionComparePage";
 import { versionsHref } from "../versions-href";
 
 import {
   choose,
   offersVersion,
+  openPicker,
   pickedValue,
+  picker,
   pickerOptions,
+  versionOption,
 } from "./version-picker";
 
 const row = (versionNo: number, locale: string | null = null) => ({
@@ -864,5 +868,159 @@ describe("VersionComparePage — whether it offers Languages", () => {
     );
 
     expect(screen.queryByRole("combobox", { name: "Languages" })).toBeNull();
+  });
+});
+
+describe("VersionComparePage — its two version choices", () => {
+  /** A version with a name of its own. */
+  const named = (versionNo: number, label: string) =>
+    ({ ...row(versionNo), label }) as unknown as ReturnType<typeof row>;
+  /** Twelve versions, the fifth named, so the choices are searchable. */
+  const twelve = () =>
+    Array.from({ length: 12 }, (_, i) => {
+      const versionNo = 12 - i;
+      return versionNo === 5 ? named(5, "Launch copy") : row(versionNo);
+    });
+
+  it("lists each version leading with its time and author, its name, and its number last", async () => {
+    useVersionsMock.mockReturnValue(
+      listing([row(9), named(8, "Launch copy"), row(7)])
+    );
+    render(
+      <VersionComparePage
+        scope={collection("e1")}
+        documentHref="/admin/collections/posts/e1"
+        readOnlyHref="/admin/collections/posts"
+        from={8}
+        to={9}
+      />
+    );
+
+    const when = versionTime(row(9).createdAt);
+    const newer = await pickerOptions("with");
+    expect(newer).toEqual([
+      `${when} · Ada Lovelace · v9`,
+      `${when} · Ada Lovelace · “Launch copy” · v8`,
+      `${when} · Ada Lovelace · v7`,
+    ]);
+    // The control shows the choice as the list reads it.
+    expect(picker("with")).toHaveTextContent(`${when} · Ada Lovelace · v9`);
+    // The admin's select, with no search box while ten or fewer are listed.
+    await openPicker("with");
+    expect(
+      screen.queryByRole("combobox", { name: "Search versions" })
+    ).toBeNull();
+  });
+
+  it("can be searched past ten versions", async () => {
+    useVersionsMock.mockReturnValue(listing(twelve()));
+    render(
+      <VersionComparePage
+        scope={collection("e1")}
+        documentHref="/admin/collections/posts/e1"
+        readOnlyHref="/admin/collections/posts"
+        from={11}
+        to={12}
+      />
+    );
+
+    const list = await openPicker("with");
+    expect(list.getAllByRole("option")).toHaveLength(12);
+    await userEvent.type(
+      screen.getByRole("combobox", { name: "Search versions" }),
+      "Launch"
+    );
+
+    expect(list.getAllByRole("option")).toHaveLength(1);
+    await userEvent.click(
+      list.getByRole("option", { name: /“Launch copy” · v5$/ })
+    );
+    // The older side stays, as it pairs with the version chosen.
+    expect(navigateMock).toHaveBeenCalledWith(
+      versionsHref(collection("e1"), { from: 11, to: 5 })
+    );
+  });
+
+  it("is worked by keyboard alone, both choices", async () => {
+    useVersionsMock.mockReturnValue(listing([row(9), row(8), row(7)]));
+    render(
+      <VersionComparePage
+        scope={collection("e1")}
+        documentHref="/admin/collections/posts/e1"
+        readOnlyHref="/admin/collections/posts"
+        from={8}
+        to={9}
+      />
+    );
+
+    // "with": opened with Enter, the next version reached with an arrow and
+    // chosen with Enter; focus comes back to the control.
+    picker("with").focus();
+    await userEvent.keyboard("{Enter}");
+    await screen.findByRole("listbox");
+    await userEvent.keyboard("{ArrowDown}");
+    expect(
+      screen.getByRole("option", { name: versionOption(8) })
+    ).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(navigateMock).toHaveBeenLastCalledWith(
+      versionsHref(collection("e1"), { from: "previous", to: 8 })
+    );
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(picker("with")).toHaveFocus();
+
+    // "Compare": the same, from 8 to the version before it.
+    picker("Compare").focus();
+    await userEvent.keyboard("{Enter}");
+    await screen.findByRole("listbox");
+    await userEvent.keyboard("{ArrowDown}");
+    expect(
+      screen.getByRole("option", { name: versionOption(7) })
+    ).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(navigateMock).toHaveBeenLastCalledWith(
+      versionsHref(collection("e1"), { from: 7, to: 9 })
+    );
+    expect(picker("Compare")).toHaveFocus();
+
+    // Escape closes either without choosing.
+    navigateMock.mockClear();
+    picker("Compare").focus();
+    await userEvent.keyboard("{Enter}");
+    await screen.findByRole("listbox");
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it("is worked by keyboard alone past ten versions, typing to find one", async () => {
+    useVersionsMock.mockReturnValue(listing(twelve()));
+    render(
+      <VersionComparePage
+        scope={collection("e1")}
+        documentHref="/admin/collections/posts/e1"
+        readOnlyHref="/admin/collections/posts"
+        from={11}
+        to={12}
+      />
+    );
+
+    for (const name of ["with", "Compare"] as const) {
+      navigateMock.mockClear();
+      picker(name).focus();
+      await userEvent.keyboard("{Enter}");
+      const search = await screen.findByRole("combobox", {
+        name: "Search versions",
+      });
+      // Focus goes to the search box, where typing finds the version.
+      expect(search).toHaveFocus();
+      await userEvent.keyboard("Launch");
+      await userEvent.keyboard("{Enter}");
+      expect(navigateMock).toHaveBeenCalledTimes(1);
+      expect(String(navigateMock.mock.calls[0]?.[0])).toMatch(
+        name === "with" ? /to=5/ : /from=5/
+      );
+      expect(screen.queryByRole("listbox")).toBeNull();
+    }
   });
 });
