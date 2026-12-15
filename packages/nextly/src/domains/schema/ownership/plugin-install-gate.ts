@@ -20,7 +20,9 @@
  * refused in every environment, enabled or not: the operator has to finish the uninstall and
  * remove the plugin from the config, or install it again. A development push
  * would otherwise recreate tables an uninstall removed, and a half-removed
- * plugin's code would run over whatever tables are left.
+ * plugin's code would run over whatever tables are left. A plugin `nextly
+ * migrate` recorded removed from the config with its data kept, and listed
+ * again, is refused the same way: its install reinstates it.
  *
  * Runs before boot migrations, so neither refusal comes after a migration
  * has applied the plugin's modules again.
@@ -60,6 +62,16 @@ function refuseUninstallState(
     throw new NextlyError({
       code: "PLUGIN_SCHEMA_UNINSTALLED",
       publicMessage: `The plugin "${name}" has been uninstalled${record.state === "orphaned" ? ", keeping its data," : ""} but is still listed in your config. Run "nextly plugins install ${name}" to reinstate it, or remove it from the config.`,
+      logContext: { plugin: name, state: record.state },
+    });
+  }
+  // A plugin taken out of the config, its data kept, and listed again: refused
+  // as a `--keep-data` uninstall is, with the same code, until its install
+  // reinstates it and records it installed.
+  if (record.state === "removed-from-code") {
+    throw new NextlyError({
+      code: "PLUGIN_SCHEMA_UNINSTALLED",
+      publicMessage: `The plugin "${name}" was removed from your config with its data kept, and is listed again. Run "nextly plugins install ${name}" to reinstate it with its data, or remove it from the config.`,
       logContext: { plugin: name, state: record.state },
     });
   }

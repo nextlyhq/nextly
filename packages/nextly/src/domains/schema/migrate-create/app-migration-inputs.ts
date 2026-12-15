@@ -44,6 +44,12 @@ import {
   hasAppStreamTables,
   type AppStreamTables,
 } from "./app-stream";
+import type { OwnerPermissions } from "./declared-permissions";
+import {
+  departedPluginEntities,
+  withPluginProvenance,
+  type EntityProvenance,
+} from "./departed-plugin-entities";
 import type { EntitySettingsRecord, SettingsObject } from "./entity-settings";
 import {
   removedEntityTables,
@@ -136,6 +142,13 @@ export interface AppMigrationInputsArgs {
    * name from `fieldGroupNaming`.
    */
   fieldGroupTables?: ReadonlyMap<string, string>;
+  /**
+   * Which plugin each entity the database's registries record belongs to (`readEntityProvenance`),
+   * asked only for an entity the newest snapshot records without naming its plugin, as one written
+   * before snapshots recorded it does. Absent, for a caller that reads no database: the snapshot's
+   * own record is all that tells a departed plugin's entity from the app's.
+   */
+  entityProvenance?: () => Promise<EntityProvenance | undefined>;
 }
 
 /** The inputs `generateMigration` takes, as `appMigrationInputs` prepares them. */
@@ -159,6 +172,12 @@ export interface AppMigrationInputs {
   fieldGroupNaming: FieldGroupNaming;
   /** Whether there is nothing a migration could be generated from (`nothingToGenerate`). */
   nothing: boolean;
+  /**
+   * The permissions of each plugin the newest snapshot records and the configuration no longer
+   * lists, kept as recorded: a caller recording the configuration's permissions adds them
+   * (`withKeptPluginPermissions`), so a departed plugin's permissions are never read as removed.
+   */
+  keptPluginPermissions: Record<string, OwnerPermissions>;
 }
 
 /**
@@ -221,8 +240,30 @@ export async function appMigrationInputs(
   const fieldGroupNaming = await namingOfInputs(input, latest);
   // Each field group under the table it is stored in on this site (`withFieldGroupTables`).
   const fieldGroupNames = storageNamesFor(fieldGroupNaming);
-  const merged = withFieldGroupTables(
+  // A plugin taken out of the configuration keeps its collections, Singles and field groups: each
+  // one the newest snapshot records for it is carried forward as recorded, so no migration drops
+  // it and no check reads it as a change (`departed-plugin-entities.ts`). Every entity a configured
+  // plugin contributes is marked with it, so the snapshot records whose it is.
+  const departed = await departedPluginEntities({
+    recorded: latest?.data.entities,
+    permissions: latest?.data.permissions,
+    declared: definitions.merged,
+    configured: new Set((config.plugins ?? []).map(plugin => plugin.name)),
+    ...(input.entityProvenance === undefined
+      ? {}
+      : { fromDatabase: input.entityProvenance }),
+  });
+  const declared = withPluginProvenance(
     definitions.merged,
+    config.plugins ?? []
+  );
+  const merged = withFieldGroupTables(
+    {
+      ...declared,
+      collections: [...declared.collections, ...departed.collections],
+      singles: [...declared.singles, ...departed.singles],
+      components: [...declared.components, ...departed.components],
+    },
     fieldGroupNames,
     input.fieldGroupTables
   );
@@ -369,6 +410,7 @@ export async function appMigrationInputs(
     latest,
     fieldGroupNaming,
     nothing,
+    keptPluginPermissions: departed.permissions,
   };
 }
 

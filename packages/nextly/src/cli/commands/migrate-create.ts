@@ -80,6 +80,10 @@ import { appMigrationInputs } from "../../domains/schema/migrate-create/app-migr
 import { contributedElementsOf } from "../../domains/schema/migrate-create/app-stream";
 import { declaredPermissionsOf } from "../../domains/schema/migrate-create/declared-permissions";
 import {
+  withKeptPluginPermissions,
+  type EntityProvenance,
+} from "../../domains/schema/migrate-create/departed-plugin-entities";
+import {
   formatBlankFile,
   migrationBaseName,
   slugify,
@@ -399,6 +403,36 @@ async function databaseFieldGroupNaming(
       "../../domains/field-groups/services/field-group-new-site"
     );
     return await standingRegistryNaming(adapter as unknown as DrizzleAdapter);
+  } catch {
+    return undefined;
+  } finally {
+    await database.close();
+  }
+}
+
+/**
+ * Which plugin each entity the database's registries record belongs to
+ * (`AppMigrationInputsArgs.entityProvenance`), asked only for an entity the newest snapshot records
+ * without naming its plugin. Undefined where no database of this dialect can be reached or read:
+ * the snapshot's own record is then all the run has.
+ */
+async function databaseEntityProvenance(
+  dialect: SupportedDialect
+): Promise<EntityProvenance | undefined> {
+  const url = schemaDatabaseUrl(process.env)?.url;
+  const named = url ? detectDialectFromUrl(url) : undefined;
+  if (named !== undefined && named !== dialect) return undefined;
+  const database = reachableDatabase(dialect);
+  try {
+    const adapter = await database.open();
+    if (adapter === undefined) return undefined;
+    const { readEntityProvenance } = await import(
+      "../../domains/schema/migrate-create/departed-plugin-entities"
+    );
+    return await readEntityProvenance(
+      (adapter as unknown as DrizzleAdapter).getDrizzle(),
+      dialect
+    );
   } catch {
     return undefined;
   } finally {
@@ -1025,6 +1059,9 @@ export async function runMigrateCreate(
         dialect,
         logger,
         firstFieldGroupNaming: () => databaseFieldGroupNaming(dialect),
+        // A departed plugin's entities, recorded before snapshots named their plugin, are told
+        // from the app's own by the database's registry rows where one can be reached.
+        entityProvenance: () => databaseEntityProvenance(dialect),
       });
     } catch (error) {
       // A field declaration Nextly cannot use ends the run as `migrate:check`
@@ -1050,10 +1087,14 @@ export async function runMigrateCreate(
     // Every permission the config declares, by owner, which every snapshot records; a plugin
     // release that only adds or removes one is a migration of its own. Read before the empty-schema
     // check: an app with no table yet may still declare permissions, which travel as a migration.
-    const permissions = declaredPermissionsOf(configResult.config, {
-      collections,
-      singles,
-    });
+    // A departed plugin's own permissions are kept as recorded (`withKeptPluginPermissions`).
+    const permissions = withKeptPluginPermissions(
+      declaredPermissionsOf(configResult.config, {
+        collections,
+        singles,
+      }),
+      inputs.keptPluginPermissions
+    );
     // Either side counts: the config declaring one now, or the newest snapshot recording one the
     // config no longer declares, whose removal is a change too.
     const ownsAny = (record: { app: object; plugins: object } | undefined) =>

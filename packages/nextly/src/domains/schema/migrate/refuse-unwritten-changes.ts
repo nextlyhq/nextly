@@ -66,6 +66,14 @@ export async function refuseUnwrittenChanges(
       );
       return standingRegistryNaming(args.adapter);
     },
+    // Which plugin each entity the registries record belongs to, so a departed plugin's
+    // entities recorded before snapshots named their plugin are kept, not refused as removed.
+    entityProvenance: async () => {
+      const { readEntityProvenance } = await import(
+        "../migrate-create/departed-plugin-entities"
+      );
+      return readEntityProvenance(args.adapter.getDrizzle(), args.dialect);
+    },
   });
   const error = unwrittenChangesError(changes, {
     baselineFirst:

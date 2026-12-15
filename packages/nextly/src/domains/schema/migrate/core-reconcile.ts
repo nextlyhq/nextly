@@ -44,7 +44,11 @@ import {
 import { isDestructive, reasonFor } from "../pipeline/classifier/modes";
 import { diffSnapshots } from "../pipeline/diff/diff";
 import { introspectLiveSnapshot } from "../pipeline/diff/introspect-live";
-import type { NextlySchemaSnapshot, Operation } from "../pipeline/diff/types";
+import type {
+  ContributedElements,
+  NextlySchemaSnapshot,
+  Operation,
+} from "../pipeline/diff/types";
 import {
   freshPushSchema,
   planFreshPush,
@@ -63,6 +67,7 @@ import {
   coreDeletionOf,
   isCoreDrop,
   retiredCoreColumns,
+  type RetiredCoreColumn,
 } from "./core-retired-columns";
 import {
   consentToCover,
@@ -161,6 +166,14 @@ export interface ReconcileCoreDeps {
    * of the state the push reaches.
    */
   contributions?: EntityContributionSource;
+  /**
+   * The elements on core tables an owner row records for a plugin the configuration no longer
+   * lists (`keptCoreElements`). No configuration declares them any more, and no road drops what a
+   * plugin taken out of the config added: they are set aside from the comparison, as a configured
+   * plugin's contributions are, and each such column is carried in the state the push reaches as
+   * the live table has it, so no push drops it and a SQLite rebuild copies its values.
+   */
+  keptElements?: readonly KeptCoreElement[];
   /**
    * Injectable for tests. Default: freshPushSchema over `schema` — the dialect
    * bundle, with each core table's live contributions composed in.
@@ -680,11 +693,13 @@ async function diffCore(deps: ReconcileCoreDeps) {
     introspected
   );
   const contributed = coreContributions(desired.tables, contributions, dialect);
+  const kept = keptNamesByTable(deps.keptElements ?? []);
   const live: NextlySchemaSnapshot = {
     ...introspected,
     tables: introspected.tables.map(table => {
       const own = contributed.get(table.name);
-      return own === undefined ? table : withoutElements(table, own.names);
+      const setAside = withKeptNames(own?.names, kept.get(table.name));
+      return setAside === undefined ? table : withoutElements(table, setAside);
     }),
   };
   const ops = diffSnapshots(live, desired);
@@ -704,7 +719,7 @@ async function diffCore(deps: ReconcileCoreDeps) {
       contributions,
       dialect
     ),
-    retiredCoreColumns(ops, live),
+    [...retiredCoreColumns(ops, live), ...keptLiveColumns(kept, introspected)],
     dialect
   );
   return { ops, bundle };
@@ -1134,6 +1149,67 @@ function pushBundleWithLiveContributions(
       source,
       dialect
     );
+  }
+  return out;
+}
+
+/** An element on a core table that an owner row records for a plugin no longer configured. */
+export interface KeptCoreElement {
+  table: string;
+  elementKind: "column" | "index" | "fk" | "check";
+  elementName: string;
+}
+
+/** The kept elements' names by table, in the shape the comparison sets contributions aside in. */
+function keptNamesByTable(
+  kept: readonly KeptCoreElement[]
+): Map<string, ContributedElements> {
+  const out = new Map<string, ContributedElements>();
+  const dimension = {
+    column: "columns",
+    index: "indexes",
+    fk: "foreignKeys",
+    check: "checks",
+  } as const;
+  for (const element of kept) {
+    const names = out.get(element.table) ?? {
+      columns: [],
+      indexes: [],
+      foreignKeys: [],
+      checks: [],
+    };
+    names[dimension[element.elementKind]].push(element.elementName);
+    out.set(element.table, names);
+  }
+  return out;
+}
+
+/** The names to set aside on one table: its configured contributions and its kept elements. */
+function withKeptNames(
+  contributed: ContributedElements | undefined,
+  kept: ContributedElements | undefined
+): ContributedElements | undefined {
+  if (kept === undefined) return contributed;
+  if (contributed === undefined) return kept;
+  return {
+    columns: [...contributed.columns, ...kept.columns],
+    indexes: [...contributed.indexes, ...kept.indexes],
+    foreignKeys: [...contributed.foreignKeys, ...kept.foreignKeys],
+    checks: [...contributed.checks, ...kept.checks],
+  };
+}
+
+/** Each kept column the database has, as the live table has it, for the push to carry. */
+function keptLiveColumns(
+  kept: ReadonlyMap<string, ContributedElements>,
+  introspected: NextlySchemaSnapshot
+): RetiredCoreColumn[] {
+  const out: RetiredCoreColumn[] = [];
+  for (const table of introspected.tables) {
+    const names = kept.get(table.name)?.columns ?? [];
+    for (const column of table.columns) {
+      if (names.includes(column.name)) out.push({ table: table.name, column });
+    }
   }
   return out;
 }
