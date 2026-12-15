@@ -103,8 +103,9 @@ describe("the Page Builder's panel", () => {
           groupOrder.indexOf(a.group ?? "") - groupOrder.indexOf(b.group ?? "")
       )
       .map(item => item.label);
-    // Header & footer and Fonts stay until headers and footers move into
-    // Components and fonts into Settings; the rest is the menu's own order.
+    // Header & footer stays until headers and footers move into Components,
+    // and Fonts while a menu item asks one permission and Settings is for
+    // two; the rest is the menu's own order.
     expect(
       drawn.filter(label => label !== "Header & footer" && label !== "Fonts")
     ).toEqual([
@@ -190,7 +191,7 @@ describe("the Page Builder's panel", () => {
     expect(menu.filter(item => item.group === undefined)).toEqual([]);
   });
 
-  it("lists Fonts after Settings, under Site, for those who may change the site's design", () => {
+  it("lists Fonts after Settings, under Site, opening Settings on Fonts for those who may change the site's design", () => {
     const menu = pageBuilder().contributes?.admin?.menu ?? [];
     const site = menu.filter(item => item.group === "site");
     expect(site.map(item => item.label)).toEqual(["Settings", "Fonts"]);
@@ -203,7 +204,7 @@ describe("the Page Builder's panel", () => {
     expect(fonts?.badge).toBeUndefined();
   });
 
-  it("opens the Fonts page, registered under the permission its item asks", () => {
+  it("opens the Fonts page, Settings on Fonts, registered under the permission its item asks", () => {
     const plugin = pageBuilder();
     const page = (plugin.contributes?.admin?.pages ?? []).find(
       candidate => candidate.path === "/fonts"

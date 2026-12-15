@@ -156,7 +156,7 @@ function libraryItem(
 }
 
 /**
- * The panel's items: the libraries, then the site's Settings and fonts,
+ * The panel's items: the libraries, then the site's Settings and Fonts,
  * then the site-wide report of bindings that no longer fit.
  *
  * Components names the plugin's own collection whether or not a host keeps
@@ -198,6 +198,9 @@ export const PAGE_BUILDER_MENU: PluginMenuItem[] = [
     group: CHECKS_GROUP,
     badge: { attention: BINDINGS_TO_FIX_ATTENTION_ID },
   },
+  // Settings, open on Fonts. An item asks one permission and Settings is
+  // for two, so this is the way in for someone who may change the design but
+  // not manage the site; someone who may do both sees both items.
   {
     label: "Fonts",
     to: FONTS_PAGE_HREF,
