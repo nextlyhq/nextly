@@ -997,7 +997,11 @@ export function VersionHistorySheet({
               nothing. */}
       {/* No way back to the list here: the list never left the panel, and
               the title bar over the version offers Back to current. */}
-      {selected !== null && (canComparePrevious || canCompareCurrent) ? (
+      {/* Drawn inline, the host's own bar over the version offers the
+          comparisons, so the list keeps no second copy of them. */}
+      {selected !== null &&
+      !inline &&
+      (canComparePrevious || canCompareCurrent) ? (
         <div className="p-4 border-t border-border flex flex-wrap items-center gap-2">
           {/* The full comparison, on a page of its own, from the version
                   already chosen against the one before it: its address names

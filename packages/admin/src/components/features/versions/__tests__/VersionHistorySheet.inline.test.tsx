@@ -156,15 +156,14 @@ describe("VersionHistorySheet drawn inline", () => {
     await userEvent.click(
       within(container).getByRole("button", { name: /Version 2/ })
     );
-    await userEvent.click(
-      within(container).getByRole("button", { name: "Compare with current" })
-    );
-
+    // The host's own bar over the version offers the comparison; the list
+    // keeps no second copy of it.
+    expect(
+      within(container).queryByRole("button", { name: "Compare with current" })
+    ).toBeNull();
+    published()?.compareCurrent?.();
     expect(onCompare).toHaveBeenCalledWith({ from: 2, to: 4 });
     expect(window.location.pathname).toBe(before);
-    // The host's own bar over the version offers the same comparison.
-    published()?.compareCurrent?.();
-    expect(onCompare).toHaveBeenLastCalledWith({ from: 2, to: 4 });
   });
 
   it("offers naming without the field-by-field restore where the host restores its own way", async () => {

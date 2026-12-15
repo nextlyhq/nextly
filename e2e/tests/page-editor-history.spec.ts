@@ -14,6 +14,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
+import { canvasFrame } from "./support/canvas-frame";
 import { pageDetails } from "./support/settings-doors";
 import { test } from "./support/test";
 
@@ -38,14 +39,15 @@ function content(text: string) {
 
 /**
  * A page published with "Live heading", then saved twice as a draft: "Draft
- * one", then "Draft two", the draft the editor opens on.
+ * one", then "Draft two", the draft the editor opens on. `name` keeps each
+ * test's page, and its address, its own.
  */
-async function pageWithDrafts(page: Page): Promise<string> {
+async function pageWithDrafts(page: Page, name: string): Promise<string> {
   await gotoAdmin(page, "/");
   const made = await page.request.post(ENTRIES, {
     data: {
-      title: `History page ${STAMP}`,
-      slug: `history-page-${STAMP}`,
+      title: `History page ${name} ${STAMP}`,
+      slug: `history-page-${name}-${STAMP}`,
       status: "published",
       content: content("Live heading"),
     },
@@ -79,8 +81,8 @@ async function storedHeading(
   return stored?.nodes?.[0]?.props?.text;
 }
 
-const canvas = (page: Page): Locator =>
-  page.getByRole("region", { name: "Canvas" });
+/** The canvas's page, drawn in its own frame. */
+const canvas = (page: Page): Locator => canvasFrame(page).locator("body");
 
 const strip = (page: Page): Locator =>
   page.getByRole("region", { name: "Version on screen" });
@@ -103,7 +105,7 @@ test.describe("History in the page editor", () => {
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    const id = await pageWithDrafts(page);
+    const id = await pageWithDrafts(page, "view");
     await gotoAdmin(page, `/collections/pages/${id}/builder?field=content`);
     await expect(canvas(page).getByText("Draft two")).toBeVisible({
       timeout: 60_000,
@@ -179,7 +181,7 @@ test.describe("History in the page editor", () => {
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    const id = await pageWithDrafts(page);
+    const id = await pageWithDrafts(page, "unsaved");
     await gotoAdmin(page, `/collections/pages/${id}/builder?field=content`);
     await expect(canvas(page).getByText("Draft two")).toBeVisible({
       timeout: 60_000,
