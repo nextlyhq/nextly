@@ -405,6 +405,30 @@ function useReturnFocus(open: boolean): (event: Event) => void {
   };
 }
 
+/**
+ * The version a restore comes from, as the dialog names it: as the history
+ * list does, by its name or else its time, with its number said after it;
+ * by its number alone until its record has arrived.
+ */
+function restoreSource(
+  versionNo: number,
+  version: RestoreFieldsDialogProps["version"]
+): { name: string; number: string | null; context: string } {
+  const name = versionName({
+    versionNo,
+    label: version?.label,
+    createdAt: version?.createdAt,
+  });
+  if (!version?.label && !version?.createdAt) {
+    return { name, number: null, context: `From ${name}` };
+  }
+  return {
+    name,
+    number: `Version ${versionNo}`,
+    context: `From ${name}, version ${versionNo}`,
+  };
+}
+
 export function RestoreFieldsDialog({
   open,
   onOpenChange,
@@ -433,13 +457,7 @@ export function RestoreFieldsDialog({
   const sharedChosen = rows.filter(
     row => row.shared && chosen.has(row.name)
   ).length;
-  // Named as the history list names it, the number said after it.
-  const name = versionName({
-    versionNo,
-    label: version?.label ?? null,
-    createdAt: version?.createdAt ?? null,
-  });
-  const named = Boolean(version?.label || version?.createdAt);
+  const source = restoreSource(versionNo, version);
   const confirmText =
     count === 1 ? "Restore 1 field" : `Restore ${count} fields`;
   const confirmContextId = useId();
@@ -451,9 +469,9 @@ export function RestoreFieldsDialog({
         onCloseAutoFocus={returnFocus}
       >
         <AlertDialogHeader>
-          <AlertDialogTitle>Restore from {name}?</AlertDialogTitle>
-          {named ? (
-            <p className="text-xs text-muted-foreground">Version {versionNo}</p>
+          <AlertDialogTitle>Restore from {source.name}?</AlertDialogTitle>
+          {source.number ? (
+            <p className="text-xs text-muted-foreground">{source.number}</p>
           ) : null}
           <AlertDialogDescription>
             {chooseLine(restoreInDocument !== null, language)} They arrive as
@@ -515,7 +533,7 @@ export function RestoreFieldsDialog({
             {confirmText}
           </AlertDialogAction>
           <span id={confirmContextId} hidden>
-            {`From ${name}${named ? `, version ${versionNo}` : ""}`}
+            {source.context}
           </span>
         </AlertDialogFooter>
       </AlertDialogContent>
