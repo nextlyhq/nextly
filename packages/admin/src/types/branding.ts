@@ -311,6 +311,12 @@ export interface PluginMetadata {
        * entries open in this view. Present when declared.
        */
       createDialog?: string;
+      /**
+       * @experimental Present when the view draws a document read-only for
+       * someone who may read it but not change it, so they open it there
+       * rather than the form.
+       */
+      opensForReaders?: true;
     } & (
       | { slug: string }
       /**

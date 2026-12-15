@@ -66,6 +66,36 @@ To keep a collection's entries, or a Single, opening as a form, set
 `admin: { opensIn: "form" }` on it in code. See
 [Where an entry opens](/docs/plugins/admin-ui#where-an-entry-opens).
 
+### View only
+
+Someone whose role may read a page but not update it opens it in the same editor,
+marked **View only** in the top bar after the page's status. Hovering the mark says
+why: their access lets them view the page but not change it, so they ask an admin
+if they need to. The same sentence shows above the editor. A page whose collection
+or Single was removed from the site's code opens the same way, for everyone.
+
+What they can do:
+
+- look at the page at each device and zoom;
+- select a block to see which one it is;
+- switch to **Details** to read the page's fields, which are read-only there, as in
+  the form;
+- use **Preview**, and the page's languages where it has them.
+
+What is left out:
+
+- the left bar, its panels and Settings;
+- the inspector;
+- **Undo**, **Redo** and **Search**;
+- the page checks and the bindings to fix;
+- every control on the canvas that edits: the block toolbar and menu, dragging,
+  typing into a block, the **+** between blocks and the start of an empty page.
+
+**Save** and **Publish** follow what their role allows on the form: someone who may
+not change the page sees no **Save**, and **Publish** shows only where the role may
+publish. Opening the page takes no lock, so anyone editing it at the same time keeps
+editing, and the server refuses any change they try to make whatever the screen shows.
+
 ## With nothing selected
 
 Click empty canvas space, or press <kbd>Esc</kbd> until nothing is selected, and the
