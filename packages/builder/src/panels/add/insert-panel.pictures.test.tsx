@@ -157,7 +157,11 @@ function pictures() {
 }
 
 function openTab(name: "Blocks" | "Sections"): void {
-  fireEvent.mouseDown(screen.getByRole("tab", { name }), { button: 0 });
+  // By the name it starts with: the Sections tab is named with its count.
+  fireEvent.mouseDown(
+    screen.getByRole("tab", { name: new RegExp(`^${name}`) }),
+    { button: 0 }
+  );
 }
 
 /** A saved section's tile, named by its title and the Copy mark it draws. */

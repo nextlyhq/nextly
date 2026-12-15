@@ -1,6 +1,6 @@
 /**
  * The Page Builder's own rail item, in a browser: it sits right after Forms,
- * it opens the Page Builder overview, its panel lists the four libraries with
+ * it opens the Page Builder overview, its panel lists the three libraries with
  * their counts and the bindings report under its own headings, and the
  * Plugins panel no longer lists any of them.
  *
@@ -18,23 +18,11 @@ import { test } from "./support/test";
 /** The overview's address under the admin, as the rail item opens it. */
 const OVERVIEW = "/plugins/nextlyhq-plugin-page-builder/overview";
 
-const LIBRARIES = [
-  "Sections",
-  "Components",
-  "Header & footer",
-  "Collection templates",
-];
-
-/**
- * The libraries whose entries are counted. Header & footer sets are carried
- * over to each page's own header and footer and no longer read, so theirs
- * goes uncounted.
- */
-const UNCOUNTED = new Set(["Header & footer"]);
+/** The libraries; headers and footers are components, listed in Components. */
+const LIBRARIES = ["Sections", "Components", "Collection templates"];
 
 /** Each library's card on the overview: its name and its one line. */
 const OVERVIEW_LINES: ReadonlyArray<readonly [string, string, string]> = [
-  ["layouts", "Header & footer", "The header and footer around your pages."],
   [
     "patterns",
     "Sections",
@@ -52,8 +40,12 @@ const OVERVIEW_LINES: ReadonlyArray<readonly [string, string, string]> = [
   ],
 ];
 
-/** The names the libraries no longer go by, anywhere an author reads them. */
-const OLD_NAMES = /\b(?:Layouts?|Patterns?|Templates|Saved sections?)\b/;
+/**
+ * The names the libraries no longer go by, anywhere an author reads them,
+ * the retired Header & footer list's among them.
+ */
+const OLD_NAMES =
+  /\b(?:Layouts?|Patterns?|Templates|Saved sections?|[Hh]eaders? & footers?)\b/;
 
 /** The rail's entries, each named by its label. */
 function rail(page: Page): Locator {
@@ -109,7 +101,7 @@ test("sits right after Forms, and opens the overview and its panel", async ({
       .getByTestId("overview-library-count")
   ).toHaveText(/^\d+$/);
   // A super-admin may create in each, so each offers New.
-  await expect(linked.getByRole("link", { name: /^New / })).toHaveCount(3);
+  await expect(linked.getByRole("link", { name: /^New / })).toHaveCount(2);
   await expect(copies.getByRole("link", { name: /^New / })).toHaveCount(1);
   // The playground's Pages declare a Page Builder field.
   await expect(
@@ -124,10 +116,9 @@ test("sits right after Forms, and opens the overview and its panel", async ({
   const panel = page.getByTestId("sub-sidebar");
   const libraryGroup = panel.getByRole("group", { name: "Library" });
   for (const label of LIBRARIES) {
-    const name = UNCOUNTED.has(label)
-      ? new RegExp(`^${label}\\b`)
-      : new RegExp(`^${label}, \\d+`);
-    await expect(libraryGroup.getByRole("link", { name })).toBeVisible();
+    await expect(
+      libraryGroup.getByRole("link", { name: new RegExp(`^${label}, \\d+`) })
+    ).toBeVisible();
   }
   await expect(
     panel
@@ -161,14 +152,18 @@ test("names each library once, in the panel and on the overview", async ({
   await expect(libraryGroup).not.toContainText(OLD_NAMES);
 });
 
-test("reads a new component's area as Use as, Anywhere until chosen", async ({
+test("reads a new component's area as Use as, Anywhere until chosen, and Anywhere a choice", async ({
   page,
 }) => {
   await gotoAdmin(page, "/collections/components/create");
   const useAs = page.locator("main").getByRole("combobox", { name: "Use as" });
   await expect(useAs).toHaveText(/Anywhere/);
   await useAs.click();
-  await expect(page.getByRole("option")).toHaveText(["Header", "Footer"]);
+  await expect(page.getByRole("option")).toHaveText([
+    "Anywhere",
+    "Header",
+    "Footer",
+  ]);
   await page.keyboard.press("Escape");
 });
 

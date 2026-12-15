@@ -7,7 +7,7 @@
  * would pass against a guard that shows it for one frame and then leaves.
  */
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@admin/__tests__/utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";

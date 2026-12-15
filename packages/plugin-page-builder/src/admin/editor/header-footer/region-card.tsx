@@ -50,7 +50,7 @@ export function regionRefusal(
   area: RegionArea,
   on: { readonly single?: boolean } = {}
 ): string {
-  const where = on.single === true ? "Headers & footers" : "Page settings";
+  const where = on.single === true ? "Settings" : "Page settings";
   return `The site ${areaWord(area)} isn't part of this page. Change it in ${where}.`;
 }
 
@@ -90,7 +90,7 @@ export function RegionCard({
   replace,
   another,
   onShowSetSettings,
-  onShowSets,
+  onShowSiteSettings,
 }: {
   facts: RegionCardFacts;
   pages: PagesShown;
@@ -113,10 +113,10 @@ export function RegionCard({
    */
   onShowSetSettings?: (() => void) | undefined;
   /**
-   * Opens the builder's list of headers & footers: where a Single, which
-   * always shows the site default, has a different one chosen.
+   * Opens the site's Settings: where a Single, which always shows the site
+   * default, has a different one chosen.
    */
-  onShowSets?: (() => void) | undefined;
+  onShowSiteSettings?: (() => void) | undefined;
 }): JSX.Element {
   const headingId = useId();
   const name = siteRegionName(facts.area);
@@ -153,7 +153,10 @@ export function RegionCard({
         another={another}
       />
       {facts.single === true ? (
-        <ChooseInSets word={word} onShowSets={onShowSets} />
+        <ChooseInSiteSettings
+          word={word}
+          onShowSiteSettings={onShowSiteSettings}
+        />
       ) : another !== undefined ? null : (
         <ChooseAnother
           word={word}
@@ -226,28 +229,28 @@ function ChooseAnother({
 
 /**
  * Where a Single's different header is chosen: it always shows the site
- * default, and its settings hold no choice, so the list of sets. Named
- * without a link where nothing opens it.
+ * default, and its settings hold no choice, so the site's Settings, where
+ * the default is chosen. Named without a link where nothing opens it.
  */
-function ChooseInSets({
+function ChooseInSiteSettings({
   word,
-  onShowSets,
+  onShowSiteSettings,
 }: {
   word: "header" | "footer";
-  onShowSets: (() => void) | undefined;
+  onShowSiteSettings: (() => void) | undefined;
 }): JSX.Element {
   return (
     <p className="nx-pb-setting__line nx-pb-region-card__line--relaxed">
       {`This page always shows the site's default ${word}. To change it, go to `}
-      {onShowSets === undefined ? (
-        "Headers & footers"
+      {onShowSiteSettings === undefined ? (
+        "Settings"
       ) : (
         <button
           type="button"
           className="nx-pb-region-card__link"
-          onClick={onShowSets}
+          onClick={onShowSiteSettings}
         >
-          Headers & footers
+          Settings
         </button>
       )}
       .
@@ -265,7 +268,7 @@ export function SelectedRegionCard({
   onEdit,
   onOpenSettings,
   onShowSetSettings,
-  onShowSets,
+  onShowSiteSettings,
 }: {
   facts: RegionCardFacts;
   /** Edit it in place, on the page; absent where the author may not. */
@@ -273,8 +276,8 @@ export function SelectedRegionCard({
   onOpenSettings: () => void;
   /** On a set's own screen: shows the set's settings, where it is chosen. */
   onShowSetSettings?: (() => void) | undefined;
-  /** Opens the builder's list of headers & footers, for a Single's card. */
-  onShowSets?: (() => void) | undefined;
+  /** Opens the site's Settings, for a Single's card. */
+  onShowSiteSettings?: (() => void) | undefined;
 }): JSX.Element {
   const read = useComponentFacts(facts.componentId);
   const mayOffer = useMayOfferAnotherPart();
@@ -287,7 +290,7 @@ export function SelectedRegionCard({
       onEdit={onEdit}
       onOpenSettings={onOpenSettings}
       onShowSetSettings={onShowSetSettings}
-      onShowSets={onShowSets}
+      onShowSiteSettings={onShowSiteSettings}
       // A page's own choice, offered where a page is being edited: not on a
       // Single, which always shows the site's, nor on a set's own screen.
       {...(offerAnother
