@@ -147,25 +147,26 @@ export function writeOrder(collections) {
  * null where a rule finds nothing in the project to meet it with.
  */
 export function entryFor(collection, made, ownCollections = []) {
-  const data = {};
-  for (const field of collection.fields ?? []) {
-    if (!field.name) continue;
-    if (field.type === "relationship" && typeof field.relationTo === "string") {
-      if (made[field.relationTo] !== undefined)
-        data[field.name] = made[field.relationTo];
-      continue;
-    }
-    if (!field.required) continue;
-    const value = valueForField(
-      field,
-      `first-deploy-${collection.slug}-${field.name}`
-    );
-    if (value !== undefined) data[field.name] = value;
-  }
+  const data = Object.fromEntries(
+    (collection.fields ?? [])
+      .map(field => [field.name, derivedValue(collection.slug, field, made)])
+      .filter(([name, value]) => name && value !== undefined)
+  );
   const rule = PLUGIN_RULES[collection.slug];
   if (!rule) return data;
   const ruled = rule(made, ownCollections);
   return ruled === null ? null : { ...data, ...ruled };
+}
+
+/**
+ * A field's value in the check's entry: a relationship names the entry written for its target,
+ * where there is one; another field is written only where required, by its type.
+ */
+function derivedValue(slug, field, made) {
+  if (field.type === "relationship" && typeof field.relationTo === "string")
+    return made[field.relationTo];
+  if (!field.required) return undefined;
+  return valueForField(field, `first-deploy-${slug}-${field.name}`);
 }
 
 /**
@@ -199,7 +200,8 @@ export function readBackDifferences(written, read) {
   for (const [name, value] of Object.entries(written)) {
     const got = read?.[name];
     if (
-      JSON.stringify(comparable(value)) !== JSON.stringify(comparable(got, value))
+      JSON.stringify(comparable(value)) !==
+      JSON.stringify(comparable(got, value))
     )
       differences.push(
         `${name}: wrote ${JSON.stringify(value)}, read ${JSON.stringify(got)}`
@@ -241,7 +243,9 @@ export function searchIndexProblems(projectDir) {
         ? readdirSync(index)
         : [];
     if (!files.includes("pagefind.js"))
-      problems.push("the index says built, and public/pagefind has no pagefind.js");
+      problems.push(
+        "the index says built, and public/pagefind has no pagefind.js"
+      );
   }
   return problems;
 }
@@ -285,7 +289,12 @@ function nextly(projectDir, args) {
   return spawnSync(
     path.join(projectDir, "node_modules", ".bin", "nextly"),
     args,
-    { cwd: projectDir, env, encoding: "utf8", shell: process.platform === "win32" }
+    {
+      cwd: projectDir,
+      env,
+      encoding: "utf8",
+      shell: process.platform === "win32",
+    }
   );
 }
 
@@ -317,173 +326,222 @@ async function tablesOf(projectDir, url) {
   }
 }
 
-/** Each check by its name, in order; a failure is the list of what it found. */
-async function runChecks(projectDir, { withPlugins }) {
-  const results = [];
-  const record = (name, problems) => {
-    results.push({ name, problems });
-    const mark = problems.length === 0 ? "ok  " : "FAIL";
-    console.log(`${mark} ${name}`);
-    for (const problem of problems) console.log(`       ${problem}`);
-  };
+/** Prints a check's verdict and what it found, and returns it for the summary. */
+function record(name, problems) {
+  const mark = problems.length === 0 ? "ok  " : "FAIL";
+  console.log(`${mark} ${name}`);
+  for (const problem of problems) console.log(`       ${problem}`);
+  return { name, problems };
+}
 
-  // Production mode.
+/** A line of context under the verdicts. */
+function note(line) {
+  console.log(`     ${line}`);
+}
+
+/**
+ * The development and production databases differ, the development one holds no table, and
+ * the production one holds the ledger `nextly migrate` writes.
+ */
+async function productionModeProblems(projectDir) {
   const development = environmentOf(projectDir, "development").DATABASE_URL;
   const production = environmentOf(projectDir, "production").DATABASE_URL;
-  {
-    const problems = [];
-    if (!development || !production)
-      problems.push(".env.development and .env.production must each name DATABASE_URL");
-    else if (development === production)
-      problems.push("development and production name the same database");
-    else {
-      const devTables = await tablesOf(projectDir, development);
-      if (devTables.length > 0)
-        problems.push(
-          `the development database holds ${devTables.length} tables: ${devTables.slice(0, 10).join(", ")}`
-        );
-      const prodTables = await tablesOf(projectDir, production);
-      if (!prodTables.includes("nextly_schema_events"))
-        problems.push("the production database has no nextly_schema_events: nextly migrate never ran there");
-    }
-    record("production mode targets the production database", problems);
-  }
+  if (!development || !production)
+    return [".env.development and .env.production must each name DATABASE_URL"];
+  if (development === production)
+    return ["development and production name the same database"];
+  const problems = [];
+  const devTables = await tablesOf(projectDir, development);
+  if (devTables.length > 0)
+    problems.push(
+      `the development database holds ${devTables.length} tables: ${devTables.slice(0, 10).join(", ")}`
+    );
+  const prodTables = await tablesOf(projectDir, production);
+  if (!prodTables.includes("nextly_schema_events"))
+    problems.push(
+      "the production database has no nextly_schema_events: nextly migrate never ran there"
+    );
+  return problems;
+}
 
-  // The ledger, then the structure.
-  const status = nextly(projectDir, ["migrate:status", "--check", "--mode", "production"]);
-  record(
-    "migrate:status --check exits 0",
-    status.status === 0 ? [] : [`exited ${status.status}`, ...tail(status)]
-  );
-  const schema = nextly(projectDir, [
-    "migrate:status",
-    "--check",
-    "--schema",
-    "--mode",
-    "production",
-  ]);
-  record(
-    "the live schema equals the declared schema",
-    schema.status === 0 ? [] : [`exited ${schema.status}`, ...tail(schema)]
-  );
+/** A `nextly` command's verdict: nothing where it exits 0, else its exit and its last lines. */
+function commandProblems(projectDir, args) {
+  const run = nextly(projectDir, [...args, "--mode", "production"]);
+  return run.status === 0 ? [] : [`exited ${run.status}`, ...tail(run)];
+}
 
-  // The configuration as the project's own CLI loads it, plugins folded in.
-  const { loadConfig } = await fromProject(projectDir, "nextly", "./cli/utils");
-  const loaded = await loadConfig({ cwd: projectDir, missing: "refuse" });
-  const plugins = (loaded.config.plugins ?? []).map(p => p.name);
-  const collections = loaded.config.collections ?? [];
-  const writable = collections.filter(c => c.internal !== true);
-  const singles = loaded.config.singles ?? [];
-  console.log(
-    `     configuration: ${plugins.length} plugins, ${collections.length} collections, ${singles.length} Singles`
-  );
-
-  // Plugins: modules applied, then the production boot's install gate.
-  const pluginProblems = [];
+/** Whether the start registers plugins as expected, and each one's modules are all applied. */
+function pluginProblems(projectDir, plugins, withPlugins) {
+  const problems = [];
   if (withPlugins && plugins.length === 0)
-    pluginProblems.push("this start should register plugins, and the configuration registers none");
+    problems.push(
+      "this start should register plugins, and the configuration registers none"
+    );
   if (!withPlugins && plugins.length > 0)
-    pluginProblems.push(`this start should register no plugin, and the configuration registers ${plugins.join(", ")}`);
+    problems.push(
+      `this start should register no plugin, and the configuration registers ${plugins.join(", ")}`
+    );
   for (const name of plugins) {
     const run = nextly(projectDir, [
       "migrate:status",
-      "--plugin",
-      name,
-      "--json",
-      "--mode",
-      "production",
+      ...["--plugin", name, "--json", "--mode", "production"],
     ]);
     let summary;
     try {
       summary = JSON.parse(run.stdout).summary;
     } catch {
-      pluginProblems.push(`${name}: migrate:status --plugin gave no report (exit ${run.status})`);
+      problems.push(
+        `${name}: migrate:status --plugin gave no report (exit ${run.status})`
+      );
       continue;
     }
     for (const key of ["pending", "failed", "unfinished"])
-      if (summary[key] !== 0) pluginProblems.push(`${name}: ${summary[key]} ${key} modules`);
+      if (summary[key] !== 0)
+        problems.push(`${name}: ${summary[key]} ${key} modules`);
   }
+  return problems;
+}
 
-  // The production boot, in the environment `next start` gives it. Set after the files are
-  // read: `@next/env` puts the environment back as it found it before each read, and a
-  // development boot warns of a plugin not installed where a production boot refuses it.
+/**
+ * The runtime, booted as `next start` boots it: the production environment, read from the
+ * project's files, and NODE_ENV set after they are read, since `@next/env` puts the
+ * environment back as it found it before each read. A development boot warns of a plugin not
+ * installed where a production boot refuses it.
+ */
+async function productionBoot(projectDir, appConfig) {
   Object.assign(process.env, environmentOf(projectDir, "production"));
   process.env.NODE_ENV = "production";
+  const { getNextly } = await fromProject(projectDir, "nextly");
+  return getNextly({ config: appConfig });
+}
+
+/** Writes the check's entry to a collection and reads it back; returns what differs. */
+async function collectionRoundTrip(runtime, collection, data, made) {
+  const created = await runtime.create({
+    collection: collection.slug,
+    data,
+    overrideAccess: true,
+  });
+  made[collection.slug] = created.item.id;
+  const read = await runtime.findByID({
+    collection: collection.slug,
+    id: created.item.id,
+    depth: 0,
+    overrideAccess: true,
+  });
+  return readBackDifferences(data, read).map(d => `${collection.slug}: ${d}`);
+}
+
+/**
+ * A Single's first read writes its default document; the second reads that one back without
+ * writing. Updating a Single's fields is refused by plugins whose Singles are changed only from
+ * their own screens, so the default document is the write every Single takes.
+ */
+async function singleRoundTrip(runtime, single) {
+  const written = await runtime.findSingle({
+    slug: single.slug,
+    overrideAccess: true,
+  });
+  const read = await runtime.findSingle({
+    slug: single.slug,
+    overrideAccess: true,
+    createIfMissing: false,
+  });
+  if (read === null)
+    return [`${single.slug}: its default document was not stored`];
+  if (read.id !== written.id)
+    return [`${single.slug}: wrote ${written.id}, read ${read.id}`];
+  return [];
+}
+
+/** Each collection and Single written through the Direct API and read back. */
+async function directApiProblems(runtime, loaded, withPlugins) {
+  const collections = loaded.config.collections ?? [];
+  const writable = collections.filter(c => c.internal !== true);
+  const singles = loaded.config.singles ?? [];
+  const problems = [];
+  if (withPlugins && writable.length === 0)
+    problems.push("this start declares no collection to write");
+  const made = {};
+  for (const collection of writeOrder(writable)) {
+    const data = entryFor(collection, made, loaded.appConfig.collections ?? []);
+    if (data === null) {
+      note(
+        `${collection.slug}: not written, nothing in this project meets its plugin's rule`
+      );
+      continue;
+    }
+    try {
+      problems.push(
+        ...(await collectionRoundTrip(runtime, collection, data, made))
+      );
+    } catch (error) {
+      problems.push(`${collection.slug}: ${messageOf(error)}`);
+    }
+  }
+  for (const single of singles) {
+    try {
+      problems.push(...(await singleRoundTrip(runtime, single)));
+    } catch (error) {
+      problems.push(`${single.slug}: ${messageOf(error)}`);
+    }
+  }
+  note(
+    `wrote and read ${Object.keys(made).length} collection entries and ${singles.length} Singles; ${collections.length - writable.length} internal collections left to the schema comparison`
+  );
+  return problems;
+}
+
+/** Each check by its name, in order; a failure is the list of what it found. */
+async function runChecks(projectDir, { withPlugins }) {
+  const results = [
+    record(
+      "production mode targets the production database",
+      await productionModeProblems(projectDir)
+    ),
+    // The ledger, then the structure.
+    record(
+      "migrate:status --check exits 0",
+      commandProblems(projectDir, ["migrate:status", "--check"])
+    ),
+    record(
+      "the live schema equals the declared schema",
+      commandProblems(projectDir, ["migrate:status", "--check", "--schema"])
+    ),
+  ];
+
+  // The configuration as the project's own CLI loads it, plugins folded in.
+  const { loadConfig } = await fromProject(projectDir, "nextly", "./cli/utils");
+  const loaded = await loadConfig({ cwd: projectDir, missing: "refuse" });
+  const plugins = (loaded.config.plugins ?? []).map(p => p.name);
+  note(
+    `configuration: ${plugins.length} plugins, ${loaded.config.collections?.length ?? 0} collections, ${loaded.config.singles?.length ?? 0} Singles`
+  );
+
+  const ready = pluginProblems(projectDir, plugins, withPlugins);
   const previous = process.cwd();
   process.chdir(projectDir);
   let runtime;
   try {
-    const { getNextly } = await fromProject(projectDir, "nextly");
-    runtime = await getNextly({ config: loaded.appConfig });
+    runtime = await productionBoot(projectDir, loaded.appConfig);
   } catch (error) {
-    pluginProblems.push(`the production boot refused: ${messageOf(error)}`);
+    ready.push(`the production boot refused: ${messageOf(error)}`);
   }
-  record("every registered plugin is ready", pluginProblems);
-
-  // The Direct API, on that boot.
-  const writeProblems = [];
-  if (withPlugins && writable.length === 0)
-    writeProblems.push("this start declares no collection to write");
-  if (runtime) {
-    const made = {};
-    for (const collection of writeOrder(writable)) {
-      const data = entryFor(collection, made, loaded.appConfig.collections ?? []);
-      if (data === null) {
-        console.log(`     ${collection.slug}: not written, nothing in this project meets its plugin's rule`);
-        continue;
-      }
-      try {
-        const created = await runtime.create({
-          collection: collection.slug,
-          data,
-          overrideAccess: true,
-        });
-        made[collection.slug] = created.item.id;
-        const read = await runtime.findByID({
-          collection: collection.slug,
-          id: created.item.id,
-          depth: 0,
-          overrideAccess: true,
-        });
-        for (const difference of readBackDifferences(data, read))
-          writeProblems.push(`${collection.slug}: ${difference}`);
-      } catch (error) {
-        writeProblems.push(`${collection.slug}: ${messageOf(error)}`);
-      }
-    }
-    // A Single's first read writes its default document; the second reads that one back
-    // without writing. Updating a Single's fields is refused by plugins whose Singles are
-    // changed only from their own screens, so the default document is the write every
-    // Single takes.
-    for (const single of singles) {
-      try {
-        const written = await runtime.findSingle({ slug: single.slug, overrideAccess: true });
-        const read = await runtime.findSingle({
-          slug: single.slug,
-          overrideAccess: true,
-          createIfMissing: false,
-        });
-        if (read === null) writeProblems.push(`${single.slug}: its default document was not stored`);
-        else if (read.id !== written.id)
-          writeProblems.push(`${single.slug}: wrote ${written.id}, read ${read.id}`);
-      } catch (error) {
-        writeProblems.push(`${single.slug}: ${messageOf(error)}`);
-      }
-    }
-    console.log(
-      `     wrote and read ${Object.keys(made).length} collection entries and ${singles.length} Singles; ${collections.length - writable.length} internal collections left to the schema comparison`
-    );
-  } else {
-    writeProblems.push("no production boot to write through");
-  }
+  results.push(record("every registered plugin is ready", ready));
+  results.push(
+    record(
+      "each collection and Single takes a write and reads it back",
+      runtime
+        ? await directApiProblems(runtime, loaded, withPlugins)
+        : ["no production boot to write through"]
+    )
+  );
   process.chdir(previous);
-  record("each collection and Single takes a write and reads it back", writeProblems);
 
   const search = searchIndexProblems(projectDir);
   if (search === null)
-    console.log(`     no ${SEARCH_INDEX_SCRIPT} in this project: no search index to check`);
-  else record("the search index was built last", search);
-
+    note(`no ${SEARCH_INDEX_SCRIPT} in this project: no search index to check`);
+  else results.push(record("the search index was built last", search));
   return results;
 }
 
@@ -505,7 +563,9 @@ async function main(argv) {
   const withPlugins = argv.includes("--with-plugins");
   const withoutPlugins = argv.includes("--without-plugins");
   if (withPlugins === withoutPlugins) {
-    console.error("usage: scaffold-first-deploy-check.mjs --with-plugins | --without-plugins");
+    console.error(
+      "usage: scaffold-first-deploy-check.mjs --with-plugins | --without-plugins"
+    );
     return 2;
   }
   const results = await runChecks(process.cwd(), { withPlugins });
@@ -518,7 +578,10 @@ async function main(argv) {
   return failed.length === 0 ? 0 : 1;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+if (
+  process.argv[1] &&
+  fileURLToPath(import.meta.url) === path.resolve(process.argv[1])
+) {
   // The runtime keeps its pool open, so the process ends on the verdict.
   main(process.argv.slice(2)).then(
     code => process.exit(code),

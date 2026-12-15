@@ -23,10 +23,16 @@ describe("the value written to a field", () => {
     expect(valueForField({ type: "checkbox" }, "t")).toBe(true);
     expect(valueForField({ type: "email" }, "A b")).toBe("a-b@example.com");
     expect(
-      valueForField({ type: "select", options: [{ value: "draft" }, { value: "live" }] }, "t")
+      valueForField(
+        { type: "select", options: [{ value: "draft" }, { value: "live" }] },
+        "t"
+      )
     ).toBe("draft");
     expect(
-      valueForField({ type: "select", hasMany: true, options: ["one", "two"] }, "t")
+      valueForField(
+        { type: "select", hasMany: true, options: ["one", "two"] },
+        "t"
+      )
     ).toEqual(["one"]);
   });
 
@@ -73,7 +79,9 @@ describe("the entry written to a collection", () => {
     };
     expect(entryFor(templates, {}, [])).toBeNull();
     expect(
-      entryFor(templates, {}, [{ slug: "posts", fields: [{ name: "slug", type: "text" }] }])
+      entryFor(templates, {}, [
+        { slug: "posts", fields: [{ name: "slug", type: "text" }] },
+      ])
     ).toMatchObject({ collection: "posts" });
   });
 });
@@ -81,7 +89,10 @@ describe("the entry written to a collection", () => {
 describe("the order collections are written in", () => {
   it("writes a relationship's target before the collection that points at it", () => {
     const order = writeOrder([
-      { slug: "submissions", fields: [{ type: "relationship", relationTo: "forms" }] },
+      {
+        slug: "submissions",
+        fields: [{ type: "relationship", relationTo: "forms" }],
+      },
       { slug: "forms", fields: [] },
     ]).map(c => c.slug);
     expect(order).toEqual(["forms", "submissions"]);
@@ -100,8 +111,18 @@ describe("a read-back", () => {
   it("is clean when every field reads back as written", () => {
     expect(
       readBackDifferences(
-        { title: "x", at: "2026-01-02T03:04:05.000Z", data: { b: 1, a: [2] }, form: "f1" },
-        { title: "x", at: new Date("2026-01-02T03:04:05Z"), data: { a: [2], b: 1 }, form: { id: "f1" } }
+        {
+          title: "x",
+          at: "2026-01-02T03:04:05.000Z",
+          data: { b: 1, a: [2] },
+          form: "f1",
+        },
+        {
+          title: "x",
+          at: new Date("2026-01-02T03:04:05Z"),
+          data: { a: [2], b: 1 },
+          form: { id: "f1" },
+        }
       )
     ).toEqual([]);
   });
@@ -137,11 +158,18 @@ describe("the search index", () => {
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
   function project({ build, status, pagefind }) {
-    writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { build } }));
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify({ scripts: { build } })
+    );
     mkdirSync(join(dir, "scripts"), { recursive: true });
     writeFileSync(join(dir, "scripts/build-search-index.mjs"), "");
     mkdirSync(join(dir, "public"), { recursive: true });
-    if (status) writeFileSync(join(dir, "public/search-status.json"), JSON.stringify({ state: status }));
+    if (status)
+      writeFileSync(
+        join(dir, "public/search-status.json"),
+        JSON.stringify({ state: status })
+      );
     if (pagefind) {
       mkdirSync(join(dir, "public/pagefind"), { recursive: true });
       writeFileSync(join(dir, "public/pagefind/pagefind.js"), "");
@@ -150,7 +178,10 @@ describe("the search index", () => {
   const last = "next build && node scripts/build-search-index.mjs";
 
   it("is not asked of a project that ships no builder", () => {
-    writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { build: "next build" } }));
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify({ scripts: { build: "next build" } })
+    );
     expect(searchIndexProblems(dir)).toBeNull();
   });
 
@@ -158,12 +189,19 @@ describe("the search index", () => {
     project({ build: last, status: "built", pagefind: true });
     expect(searchIndexProblems(dir)).toEqual([]);
     rmSync(join(dir, "public/pagefind"), { recursive: true });
-    writeFileSync(join(dir, "public/search-status.json"), JSON.stringify({ state: "empty" }));
+    writeFileSync(
+      join(dir, "public/search-status.json"),
+      JSON.stringify({ state: "empty" })
+    );
     expect(searchIndexProblems(dir)).toEqual([]);
   });
 
   it("fails a builder that is not the build's last step", () => {
-    project({ build: "node scripts/build-search-index.mjs && next build", status: "built", pagefind: true });
+    project({
+      build: "node scripts/build-search-index.mjs && next build",
+      status: "built",
+      pagefind: true,
+    });
     expect(searchIndexProblems(dir)).toEqual([
       `the build script's last step is "next build", not scripts/build-search-index.mjs`,
     ]);
@@ -171,8 +209,13 @@ describe("the search index", () => {
 
   it("fails a build that wrote no status, or an index it says it built and did not", () => {
     project({ build: last });
-    expect(searchIndexProblems(dir)).toEqual(["public/search-status.json was not written"]);
-    writeFileSync(join(dir, "public/search-status.json"), JSON.stringify({ state: "built" }));
+    expect(searchIndexProblems(dir)).toEqual([
+      "public/search-status.json was not written",
+    ]);
+    writeFileSync(
+      join(dir, "public/search-status.json"),
+      JSON.stringify({ state: "built" })
+    );
     expect(searchIndexProblems(dir)).toEqual([
       "the index says built, and public/pagefind has no pagefind.js",
     ]);
