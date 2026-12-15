@@ -98,6 +98,35 @@ describe("the gap of an Accordion question", () => {
 });
 
 /**
+ * What a browser would read for a block in {@link boxDrawn}'s Box: its own top
+ * margin, or the Box's gap while the Box wears the gap marker. A block that
+ * `moves` keeps reading the gap until its transition is held off.
+ */
+function styleInBox(
+  block: HTMLElement,
+  { boxDisplay, gap, moves }: BoxDrawing & { moves: boolean }
+): Partial<CSSStyleDeclaration> {
+  const spaced =
+    boxDisplay === "block" &&
+    block.previousElementSibling !== null &&
+    block.parentElement?.classList.contains(CHILD_GAP_CLASS) === true;
+  const late = moves && block.style.transitionProperty === "";
+  const taken = spaced || late ? gap : "0px";
+  return {
+    display: "block",
+    writingMode: "horizontal-tb",
+    marginTop: block.hasAttribute("data-own") ? "4px" : taken,
+    transitionDuration: moves ? "0.2s" : "0s",
+  };
+}
+
+/** The Box's own display and gap, as {@link boxDrawn} is asked for them. */
+interface BoxDrawing {
+  boxDisplay: string;
+  gap: string;
+}
+
+/**
  * A Box drawn as the canvas draws it, its display as given, holding three
  * blocks: the gap is a top margin on the second and third while the Box
  * wears the gap marker, and the third has a top margin of its own, which
@@ -126,24 +155,12 @@ function boxDrawn(
         rowGap: gap,
       } as CSSStyleDeclaration;
     }
-    if (element.tagName === "P") {
-      const moves =
-        transition && element.getAttribute(NODE_ID_ATTRIBUTE) === "b";
-      const held = (element as HTMLElement).style.transitionProperty !== "";
-      const spaced =
-        boxDisplay === "block" &&
-        element.previousElementSibling !== null &&
-        element.parentElement?.classList.contains(CHILD_GAP_CLASS) === true;
-      const own = element.hasAttribute("data-own");
-      return {
-        ...style,
-        display: "block",
-        writingMode: "horizontal-tb",
-        marginTop: own ? "4px" : spaced || (moves && !held) ? gap : "0px",
-        transitionDuration: moves ? "0.2s" : "0s",
-      } as CSSStyleDeclaration;
-    }
-    return style;
+    if (element.tagName !== "P") return style;
+    const moves = transition && element.getAttribute(NODE_ID_ATTRIBUTE) === "b";
+    return {
+      ...style,
+      ...styleInBox(element as HTMLElement, { boxDisplay, gap, moves }),
+    } as CSSStyleDeclaration;
   }) as typeof window.getComputedStyle);
   const block = (id: string) =>
     document.querySelector(`[${NODE_ID_ATTRIBUTE}="${id}"]`) as Element;

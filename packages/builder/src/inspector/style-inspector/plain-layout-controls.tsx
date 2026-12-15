@@ -27,7 +27,7 @@ import * as React from "react";
 
 import { offeredTiers } from "../../canvas/canvas-width";
 import { chainedStyleOp, COLUMNS_ROW } from "../../canvas/columns-layout";
-import { GAP_WORDS, ownMarginOverridesGap } from "../../glossary/words";
+import { GAP_WORDS } from "../../glossary/words";
 import type { EditorState } from "../../store/editor-state";
 import { compiledViewportOrder } from "../../styles/breakpoints";
 import {
@@ -76,7 +76,7 @@ import { FieldRow } from "../field-row";
 import { SegmentChoices } from "../segment-choices";
 
 import { alignGridKey } from "./align-grid-key";
-import { useGapOverrides } from "./gap-overrides";
+import { GapOverridesLine } from "./gap-overrides";
 import { IconChoices } from "./icon-choice-field";
 import { spreadIcon } from "./style-alignment-icons";
 import {
@@ -1399,14 +1399,6 @@ function GapFields({
   // One reading for as long as what it reads is the same, so the fields
   // drawn with it keep theirs.
   const spaced = Object.keys(space).length > 0;
-  // Only where the gap shown is the container's default, which is the one
-  // blocks in plain block flow are spaced by: a gap set on a container whose
-  // blocks are not laid out flex or grid reaches none of them, whatever their
-  // margins. And only a block's: a shared style has no blocks inside it.
-  const overrides = useGapOverrides(
-    surroundings,
-    target.kind === "block" && !spaced
-  );
   const provenanceOf = React.useMemo(
     () =>
       withChildGap(surroundings.provenanceOf, blockType, tokenPrefix, spaced),
@@ -1427,11 +1419,15 @@ function GapFields({
             provenanceOf={provenanceOf}
           />
         ))}
-        {overrides.length === 0 ? null : (
-          <p className="nx-inspector__hint" data-control="gap-overrides">
-            {ownMarginOverridesGap(overrides)}
-          </p>
-        )}
+        {/* Only where the gap shown is the container's default, which is the
+            one blocks in plain block flow are spaced by: a gap set on a
+            container whose blocks are not laid out flex or grid reaches none
+            of them, whatever their margins. And only a block's: a shared
+            style has no blocks inside it. */}
+        <GapOverridesLine
+          surroundings={surroundings}
+          asked={target.kind === "block" && !spaced}
+        />
         {apartOffered && !apart ? (
           <button
             type="button"

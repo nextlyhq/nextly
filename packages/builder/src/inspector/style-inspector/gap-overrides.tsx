@@ -11,11 +11,12 @@
 import { findNode, type BlockDocument } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
+import { nodeElement } from "../../canvas/canvas-addressing";
 import { useCanvasFrame } from "../../canvas/canvas-frame-context";
 import { observeRenderedTree } from "../../canvas/rendered-tree";
 import { gapReadingOf } from "../../canvas/spacing-gap";
+import { ownMarginOverridesGap } from "../../glossary/words";
 import { layerLabel } from "../../panels/layers/layers";
-import { markedElementOf } from "../../styles/style-subject";
 
 import type { StyleFieldSurroundings } from "./style-field-surroundings";
 
@@ -40,8 +41,8 @@ function gapOverridesIn(
   const names: string[] = [];
   for (const children of Object.values(node.slots ?? {})) {
     for (const child of children) {
-      const element = markedElementOf(root, child.id);
-      if (element === undefined) continue;
+      const element = nodeElement(root, child.id);
+      if (element === null) continue;
       const reading = gapReadingOf(element);
       if (reading.kind === "own" && reading.ownerId === nodeId) {
         names.push(layerLabel(child));
@@ -63,7 +64,7 @@ function sameNames(a: readonly string[], b: readonly string[]): boolean {
  * canvas draws blocks inside the container (one that loads later). `asked`
  * is false where the panel edits no block of the page.
  */
-export function useGapOverrides(
+function useGapOverrides(
   surroundings: StyleFieldSurroundings,
   asked: boolean
 ): readonly string[] {
@@ -81,11 +82,9 @@ export function useGapOverrides(
     };
     read();
     if (root == null) return;
-    const container = markedElementOf(root, nodeId);
+    const container = nodeElement(root, nodeId);
     const stop =
-      container === undefined
-        ? undefined
-        : observeRenderedTree(container, read);
+      container === null ? undefined : observeRenderedTree(container, read);
     // Guarded: a DOM without frames (a test's) still reads on the changes.
     const view = root.ownerDocument.defaultView;
     const frame =
@@ -98,4 +97,25 @@ export function useGapOverrides(
     };
   }, [asked, canvas, nodeId, editor.document, state, breakpoint]);
   return names;
+}
+
+/**
+ * The line under a container's gap that names the blocks inside it whose own
+ * margin overrides that gap; nothing where there are none. `asked` is as
+ * {@link useGapOverrides} takes it.
+ */
+export function GapOverridesLine({
+  surroundings,
+  asked,
+}: {
+  surroundings: StyleFieldSurroundings;
+  asked: boolean;
+}): React.JSX.Element | null {
+  const overrides = useGapOverrides(surroundings, asked);
+  if (overrides.length === 0) return null;
+  return (
+    <p className="nx-inspector__hint" data-control="gap-overrides">
+      {ownMarginOverridesGap(overrides)}
+    </p>
+  );
 }
