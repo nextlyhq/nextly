@@ -31,6 +31,7 @@ import {
   createTestQueryClient,
   screen,
   waitFor,
+  within,
 } from "@admin/__tests__/utils";
 import {
   HeaderTrail,
@@ -74,6 +75,11 @@ const meta = vi.hoisted(() => ({
    * see which total counts it.
    */
   readable: [] as readonly string[],
+  /**
+   * Whether the version's own body is drawn as the editor draws it, rather
+   * than stood in for, where a case reads its comparison bar's moves.
+   */
+  realVersionBody: false,
 }));
 
 // The version on screen, as the history panel would publish it.
@@ -182,28 +188,43 @@ vi.mock("../DocumentBar", () => ({
 
 vi.mock(
   "@admin/components/features/versions/viewed-version-host",
-  async importOriginal => ({
-    ...(await importOriginal<
-      typeof import("@admin/components/features/versions/viewed-version-host")
-    >()),
-    ViewedVersionBody: ({
-      children,
-      bannerSlot,
-    }: {
-      children?: ReactNode;
-      bannerSlot?: HTMLElement | null;
-    }) => {
-      const banner = <p>version banner</p>;
-      return (
-        <>
-          {bannerSlot ? createPortal(banner, bannerSlot) : banner}
-          <p>version content</p>
-          {children}
-        </>
-      );
-    },
-  })
+  async importOriginal => {
+    const actual =
+      await importOriginal<
+        typeof import("@admin/components/features/versions/viewed-version-host")
+      >();
+    return {
+      ...actual,
+      ViewedVersionBody: (
+        props: Parameters<typeof actual.ViewedVersionBody>[0]
+      ) =>
+        meta.realVersionBody ? (
+          <actual.ViewedVersionBody {...props} />
+        ) : (
+          <StandInVersionBody {...props} />
+        ),
+    };
+  }
 );
+
+/** The version's body, stood in for: its banner, and the content under it. */
+function StandInVersionBody({
+  children,
+  bannerSlot,
+}: {
+  children?: ReactNode;
+  bannerSlot?: HTMLElement | null;
+}) {
+  const banner = <p>version banner</p>;
+  return (
+    <>
+      {bannerSlot ? createPortal(banner, bannerSlot) : banner}
+      <p>version content</p>
+      {children}
+    </>
+  );
+}
+
 // The "Compared with" choice, as the address keeps it: the version before it.
 vi.mock(
   "@admin/components/features/versions/history-address",
@@ -408,6 +429,7 @@ beforeEach(() => {
   meta.readable = [];
   meta.diff.current = null;
   meta.diffFailed = false;
+  meta.realVersionBody = false;
   viewed.current = null;
   drawn.seo = undefined;
   drawn.extras = undefined;
@@ -631,6 +653,36 @@ describe("the place tabs on a past version of a document", () => {
     await userEvent.click(screen.getByRole("tab", { name: /^Content/ }));
     expect(content).toBeVisible();
     expect(screen.getByText("version banner")).toBeVisible();
+  });
+
+  it("brings the content back before the comparison bar moves to a change from a plugin's tab", async () => {
+    meta.realVersionBody = true;
+    renderOnVersion();
+    await userEvent.click(screen.getByRole("tab", { name: /^SEO/ }));
+    expect(screen.getByRole("tab", { name: /^SEO/ })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    );
+    // Where each move lands, as the reader would see it.
+    const landed = vi.spyOn(Element.prototype, "scrollIntoView");
+
+    const bar = screen.getByRole("region", { name: "Comparison" });
+    await userEvent.click(
+      within(bar).getByRole("button", { name: "Next change" })
+    );
+
+    // The changes are drawn in the content: it is opened, and the move
+    // lands on a change the reader can see.
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: /^Content/ })).toHaveAttribute(
+        "aria-selected",
+        "true"
+      )
+    );
+    await waitFor(() => expect(landed).toHaveBeenCalled());
+    const target = landed.mock.contexts.at(-1) as HTMLElement;
+    expect(target.id).toMatch(/^version-change-/);
+    expect(target).toBeVisible();
   });
 
   it("a count the page names stands, whatever the tab set itself", async () => {

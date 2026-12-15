@@ -26,7 +26,9 @@
  * comparison bar, above the column — keeps the content rendered instead
  * (`contentStaysRendered`): `Activity` would hide the portal's content too.
  * The page then hides its content itself, by whether it is shown
- * (`usePlaceContentShown`).
+ * (`usePlaceContentShown`), and what it draws outside can bring the content
+ * back (`useShowPlaceContent`): a move to a change from that bar lands in
+ * the content.
  *
  * Where the page knows better what a count should say — while it shows
  * something a tab does not read, such as a past version — it decides the
@@ -69,8 +71,14 @@ import { usePlaceContributions } from "./usePlaceContributions";
 /** The value the page's own content takes in the strip; ids always hold a dot. */
 const CONTENT_TAB = "content";
 
-/** Whether the page's own content is the tab shown; see `PlaceTabs`. */
-const PlaceContentShownContext = createContext(true);
+/**
+ * Whether the page's own content is the tab shown, and how to show it; see
+ * `PlaceTabs`. Outside a place's tabs the content is always shown.
+ */
+const PlaceContentShownContext = createContext<{
+  shown: boolean;
+  showContent: () => void;
+}>({ shown: true, showContent: () => {} });
 
 /**
  * Whether the page's own content is the tab on screen, for content kept
@@ -78,7 +86,17 @@ const PlaceContentShownContext = createContext(true);
  * hides itself by it. True outside a place's tabs.
  */
 export function usePlaceContentShown(): boolean {
-  return useContext(PlaceContentShownContext);
+  return useContext(PlaceContentShownContext).shown;
+}
+
+/**
+ * Opens the page's own content tab, as choosing it in the strip does, for
+ * something the content draws outside the column that acts on the content
+ * (a past version's comparison bar moving to a change). Does nothing outside
+ * a place's tabs, where the content is always shown.
+ */
+export function useShowPlaceContent(): () => void {
+  return useContext(PlaceContentShownContext).showContent;
 }
 
 /** The highest count drawn in full; a larger one reads "99+". */
@@ -541,7 +559,12 @@ export function PlaceTabs<P extends AdminPlaceId>({
           shown === CONTENT_TAB || contentStaysRendered ? "visible" : "hidden"
         }
       >
-        <PlaceContentShownContext.Provider value={shown === CONTENT_TAB}>
+        <PlaceContentShownContext.Provider
+          value={{
+            shown: shown === CONTENT_TAB,
+            showContent: () => choose(CONTENT_TAB),
+          }}
+        >
           {children}
         </PlaceContentShownContext.Provider>
       </Activity>

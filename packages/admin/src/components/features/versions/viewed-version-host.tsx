@@ -19,7 +19,14 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import type { FieldConfig } from "nextly/config";
-import { useMemo, useState, type ReactNode, type JSX } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type JSX,
+} from "react";
 import { createPortal } from "react-dom";
 
 import { EntryFormToolbarSlots } from "@admin/components/features/entries/EntryForm/EntryFormToolbarSlots";
@@ -30,6 +37,10 @@ import {
   type EntryLocaleContextValue,
 } from "@admin/components/features/entries/EntryLocaleContext";
 import { TranslationFieldProvider } from "@admin/components/features/entries/TranslationMode/TranslationFieldContext";
+import {
+  usePlaceContentShown,
+  useShowPlaceContent,
+} from "@admin/components/shared/target-slot/PlaceTabs";
 import {
   Alert,
   AlertDescription,
@@ -1144,10 +1155,14 @@ function ViewedVersionFrame({
     [changes, layout]
   );
   // Another baseline starts again at its first change.
-  const { position, current, move } = useChangeNavigation(
-    order,
-    String(compare)
-  );
+  const {
+    position,
+    current,
+    move: moveInPlace,
+  } = useChangeNavigation(order, String(compare));
+  // The bar stays on screen while a plugin's tab is open; a move from it
+  // brings the content, where the changes are drawn, back first.
+  const move = useMoveShowingContent(moveInPlace);
   // The change the position is on, named as its field is in the list below.
   const currentNode = current ? changes?.byField.get(current) : undefined;
   const currentChangeLabel = currentNode
@@ -1246,6 +1261,36 @@ function ViewedVersionFrame({
       </SideLabelsProvider>
     </ChangesLayoutProvider>
   );
+}
+
+/**
+ * A move among the version's changes that brings the page's content back
+ * first where a plugin's tab is open: the changes are drawn in the content,
+ * hidden behind the tab, so a move alone would scroll to and focus nothing
+ * the reader sees. The move waits until the content is drawn again, then
+ * lands as it would have.
+ */
+function useMoveShowingContent(
+  move: (delta: -1 | 1) => void
+): (delta: -1 | 1) => void {
+  const contentShown = usePlaceContentShown();
+  const showContent = useShowPlaceContent();
+  // The move asked for while the content was hidden, made once it shows.
+  const waiting = useRef<-1 | 1 | null>(null);
+  useEffect(() => {
+    const delta = waiting.current;
+    if (!contentShown || delta === null) return;
+    waiting.current = null;
+    move(delta);
+  }, [contentShown, move]);
+  return delta => {
+    if (contentShown) {
+      move(delta);
+      return;
+    }
+    waiting.current = delta;
+    showContent();
+  };
 }
 
 /**
