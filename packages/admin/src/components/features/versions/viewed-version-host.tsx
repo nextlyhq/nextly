@@ -1128,6 +1128,127 @@ function fullComparisonOf(
 }
 
 /**
+ * Where the reader is among the version's changes, in the order its fields
+ * are laid out, and the change the position is on, named as its field is in
+ * the list below. Another baseline starts again at its first change; a move
+ * made while a plugin's tab is open brings the content back first.
+ */
+function useVersionChangePosition(
+  changes: VersionChanges | null,
+  fields: FieldConfig[],
+  compare: ComparisonFrom
+) {
+  const layout = useMemo(() => layoutNames(fields), [fields]);
+  const order = useMemo(
+    () => (changes ? changeOrder(changes, layout) : []),
+    [changes, layout]
+  );
+  const {
+    position,
+    current,
+    move: moveInPlace,
+  } = useChangeNavigation(order, String(compare));
+  // The bar stays on screen while a plugin's tab is open; a move from it
+  // brings the content, where the changes are drawn, back first.
+  const move = useMoveShowingContent(moveInPlace);
+  const currentNode = current ? changes?.byField.get(current) : undefined;
+  const currentLabel = currentNode ? fieldPathLabel(currentNode, 0) : undefined;
+  return { order, position, current, move, currentLabel };
+}
+
+/**
+ * The two sides of a split change, oldest first, named as the bar names
+ * them: the version on screen by its name where it has one.
+ */
+function useSideLabels(
+  viewing: ViewedVersion,
+  pair: { from: number; to: number } | null
+): { before: string; after: string } {
+  return useMemo(() => {
+    const shownName = viewing.about?.label
+      ? `“${viewing.about.label}”`
+      : `Version ${viewing.versionNo}`;
+    const nameOf = (versionNo: number) =>
+      versionNo === viewing.versionNo ? shownName : `Version ${versionNo}`;
+    return {
+      before: pair ? nameOf(pair.from) : "Before",
+      after: pair ? nameOf(pair.to) : shownName,
+    };
+  }, [pair, viewing.about, viewing.versionNo]);
+}
+
+/**
+ * The version's comparison bar: what the version is compared with and the
+ * choice of another, where reading its changes stands, the moves between
+ * them and the ways out. Drawn into the host's banner stack where the host
+ * keeps a place for it, without its own card surface there.
+ */
+function ViewedVersionComparisonBar({
+  viewing,
+  compared,
+  bannerSlot,
+  lifecycle,
+  layoutToggle,
+  position,
+  currentLabel,
+  onMove,
+}: {
+  viewing: ViewedVersion;
+  compared: ComparedVersionRead;
+  bannerSlot: HTMLElement | null;
+  lifecycle: boolean | undefined;
+  /** The side-by-side toggle, where there is a change to draw either way. */
+  layoutToggle: ReactNode;
+  position: number;
+  currentLabel: string | undefined;
+  onMove: (delta: -1 | 1) => void;
+}) {
+  const { restore } = useDocumentHistory();
+  // The picker's write-back, for choosing another baseline; the choice
+  // itself and everything resolved from it are the host's one reading,
+  // handed down — the write goes to the same address that reading is kept
+  // from, so it answers the choice the moment it is made.
+  const { compare, setCompare } = compared;
+  const { pair, comparedWith } = compared.comparison;
+  const choices = useCompareChoices(viewing, compare, compared.offered.offered);
+  return (
+    <VersionBanner slot={bannerSlot}>
+      <VersionComparisonBar
+        // Inside the host's band, the bar drops its own card surface.
+        {...(bannerSlot
+          ? { className: "mb-0 rounded-none border-0 bg-transparent p-0" }
+          : {})}
+        layoutToggle={layoutToggle}
+        versionNo={viewing.versionNo}
+        about={viewing.about}
+        lifecycle={lifecycle}
+        comparedWith={comparedWith}
+        pair={pair}
+        compare={{
+          value: compare,
+          options: choices.baselines,
+          versions: choices.versions,
+          ...(choices.loadOlder ? { loadOlder: choices.loadOlder } : {}),
+          onChange: setCompare,
+        }}
+        changes={compared.changes.state}
+        position={position}
+        currentLabel={currentLabel}
+        onMove={onMove}
+        onBackToHistory={restore?.backToHistory}
+        onOpenComparison={fullComparisonOf(
+          viewing,
+          compare,
+          pair,
+          restore?.compare
+        )}
+        onCompareCurrent={restore?.compareCurrent}
+      />
+    </VersionBanner>
+  );
+}
+
+/**
  * One version on screen: its comparison bar, its fields, and on a phone its
  * actions at the bottom. Keyed by the version, so choosing another starts at
  * its first change with its unchanged fields folded.
@@ -1152,53 +1273,17 @@ function ViewedVersionFrame({
 }) {
   const { restore, editor } = useDocumentHistory();
   const actions = useVersionActions(actionsDisabled);
-  // The picker's write-back, for choosing another baseline; the choice
-  // itself and everything resolved from it are the host's one reading,
-  // handed down — the write goes to the same address that reading is kept
-  // from, so it answers the choice the moment it is made.
-  const { setCompare } = compared;
-  const compare = compared.compare;
+  const { compare } = compared;
   const { changes, state } = compared.changes;
-  const choices = useCompareChoices(viewing, compare, compared.offered.offered);
   const restoreField = useFieldRestore(viewing, editor, restore, changes);
-  const layout = useMemo(() => layoutNames(fields), [fields]);
-  const order = useMemo(
-    () => (changes ? changeOrder(changes, layout) : []),
-    [changes, layout]
-  );
-  // Another baseline starts again at its first change.
-  const {
-    position,
-    current,
-    move: moveInPlace,
-  } = useChangeNavigation(order, String(compare));
-  // The bar stays on screen while a plugin's tab is open; a move from it
-  // brings the content, where the changes are drawn, back first.
-  const move = useMoveShowingContent(moveInPlace);
-  // The change the position is on, named as its field is in the list below.
-  const currentNode = current ? changes?.byField.get(current) : undefined;
-  const currentChangeLabel = currentNode
-    ? fieldPathLabel(currentNode, 0)
-    : undefined;
+  const { order, position, current, move, currentLabel } =
+    useVersionChangePosition(changes, fields, compare);
   const [preference, setChangesLayout] = useChangesLayoutPreference();
   const { layout: changesLayout, splittable } = layoutFor(
     preference,
     changes?.byField.values() ?? []
   );
-  // The two sides of a split change, oldest first, named as the bar names
-  // them.
-  const { pair } = compared.comparison;
-  const sideLabels = useMemo(() => {
-    const shownName = viewing.about?.label
-      ? `“${viewing.about.label}”`
-      : `Version ${viewing.versionNo}`;
-    const nameOf = (versionNo: number) =>
-      versionNo === viewing.versionNo ? shownName : `Version ${versionNo}`;
-    return {
-      before: pair ? nameOf(pair.from) : "Before",
-      after: pair ? nameOf(pair.to) : shownName,
-    };
-  }, [pair, viewing.about, viewing.versionNo]);
+  const sideLabels = useSideLabels(viewing, compared.comparison.pair);
   return (
     // The reader's remembered layout, for every change drawn below.
     <ChangesLayoutProvider value={changesLayout}>
@@ -1208,47 +1293,24 @@ function ViewedVersionFrame({
           the changes query, as on the comparison page: side by side, each
           change's two sides take columns only where this box has room. */}
         <div className="@container/diff @4xl/content:p-8 pt-6 pb-24 sm:pb-0">
-          <VersionBanner slot={bannerSlot}>
-            <VersionComparisonBar
-              // Inside the host's band, the bar drops its own card surface.
-              {...(bannerSlot
-                ? { className: "mb-0 rounded-none border-0 bg-transparent p-0" }
-                : {})}
-              layoutToggle={
-                order.length > 0 ? (
-                  <ChangesLayoutToggle
-                    layout={changesLayout}
-                    onChange={setChangesLayout}
-                    splittable={splittable}
-                  />
-                ) : null
-              }
-              versionNo={viewing.versionNo}
-              about={viewing.about}
-              lifecycle={lifecycle}
-              comparedWith={compared.comparison.comparedWith}
-              pair={pair}
-              compare={{
-                value: compare,
-                options: choices.baselines,
-                versions: choices.versions,
-                ...(choices.loadOlder ? { loadOlder: choices.loadOlder } : {}),
-                onChange: setCompare,
-              }}
-              changes={state}
-              position={position}
-              currentLabel={currentChangeLabel}
-              onMove={move}
-              onBackToHistory={restore?.backToHistory}
-              onOpenComparison={fullComparisonOf(
-                viewing,
-                compare,
-                pair,
-                restore?.compare
-              )}
-              onCompareCurrent={restore?.compareCurrent}
-            />
-          </VersionBanner>
+          <ViewedVersionComparisonBar
+            viewing={viewing}
+            compared={compared}
+            bannerSlot={bannerSlot}
+            lifecycle={lifecycle}
+            layoutToggle={
+              order.length > 0 ? (
+                <ChangesLayoutToggle
+                  layout={changesLayout}
+                  onChange={setChangesLayout}
+                  splittable={splittable}
+                />
+              ) : null
+            }
+            position={position}
+            currentLabel={currentLabel}
+            onMove={move}
+          />
           <VersionContent
             viewing={viewing}
             fields={fields}
@@ -1265,7 +1327,7 @@ function ViewedVersionFrame({
               state={state}
               changed={order.length}
               position={position}
-              currentLabel={currentChangeLabel}
+              currentLabel={currentLabel}
               onMove={move}
             />
           ) : null}
