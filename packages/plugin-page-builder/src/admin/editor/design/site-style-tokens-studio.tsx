@@ -210,7 +210,7 @@ export function TokensStudio({
    */
   const editable = editableTokens(preview.underneath(merged));
   const { edits, shownNow, issue, notice, commit, commitNow, cleanUp } =
-    useTokenCommits(baseline, editable, supplied);
+    useTokenCommits(baseline, editable, code);
 
   /*
    * The set as it is at the moment an import needs it, rather than the one
@@ -442,8 +442,11 @@ function useTokenCommits(
   baseline: SiteTokenSet,
   /** The set shown before any edit: what the first edit is made from. */
   editable: SiteTokenSet | undefined,
-  /** The site's code tier, which a stored merge is shown over. */
-  supplied: SiteTokenSet | undefined
+  /**
+   * The site's code tier, which a stored merge is shown over, with the
+   * settings it locks, so a stored copy is read as the canvas reads it.
+   */
+  code: Pick<SiteStyleData, "tokens" | "locked"> | undefined
 ): {
   edits: SiteTokenSet | null;
   shownNow: () => SiteTokenSet | null;
@@ -571,7 +574,7 @@ function useTokenCommits(
         result,
         sent,
         next,
-        supplied,
+        code,
         { latest, persisted },
         show
       );
@@ -604,7 +607,7 @@ function useTokenCommits(
       if (latest.current !== before) return;
       // What the server holds once the route has written, as the studio
       // shows and knows it stored: not its own older copy, less what went.
-      const adopted = tokensFromStored(supplied, stored);
+      const adopted = tokensFromStored(code, stored);
       latest.current = adopted;
       persisted.current = adopted;
       show(adopted);
@@ -812,7 +815,7 @@ function adoptMergedTokens(
   result: { readonly saved: boolean; readonly stored?: unknown },
   sent: SiteTokenSet,
   next: SiteTokenSet,
-  supplied: SiteTokenSet | undefined,
+  code: Pick<SiteStyleData, "tokens" | "locked"> | undefined,
   refs: {
     readonly latest: { current: SiteTokenSet | null };
     readonly persisted: { current: SiteTokenSet | null };
@@ -823,7 +826,7 @@ function adoptMergedTokens(
   if (refs.latest.current !== next || sameStoredValue(result.stored, sent)) {
     return;
   }
-  const adopted = tokensFromStored(supplied, result.stored);
+  const adopted = tokensFromStored(code, result.stored);
   refs.latest.current = adopted;
   refs.persisted.current = adopted;
   show(adopted);
@@ -834,14 +837,13 @@ function adoptMergedTokens(
  * the document, over the site's code and the engine's defaults.
  */
 function tokensFromStored(
-  supplied: SiteTokenSet | undefined,
+  code: Pick<SiteStyleData, "tokens" | "locked"> | undefined,
   stored: unknown
 ): SiteTokenSet {
+  // The code tier whole, its locks included: a locked setting reads as the
+  // code's here as on the canvas.
   return resolveSiteTokens(
-    resolveSiteStyle(
-      supplied === undefined ? {} : { tokens: supplied },
-      readSiteStyleRecord({ tokens: stored })
-    ).tokens
+    resolveSiteStyle(code, readSiteStyleRecord({ tokens: stored })).tokens
   );
 }
 
