@@ -65,10 +65,12 @@ export interface SystemHealthData {
   /** The running version against its release channel's newest. */
   latest: LatestVersion;
   /**
-   * Whether the server runs in production, and the site's own name for the
-   * deployment (`admin.environment.label`), when it gives one.
+   * Whether the server runs in production, the site's own name for the
+   * deployment (`admin.environment.label`) when it gives one, and the site's
+   * environment (`site`), from the environment service, absent where it could
+   * not be read.
    */
-  environment: { production: boolean; label?: string };
+  environment: { production: boolean; label?: string; site?: SiteEnvironment };
   /**
    * Whether the site is held, and why (`environments/held`): a danger item
    * while it is. Null when it could not be read, never read as not held.

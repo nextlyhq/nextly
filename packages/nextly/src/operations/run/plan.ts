@@ -11,6 +11,7 @@ import { uuidV7 } from "../../utils/uuid-v7";
 import type {
   OperationPlan,
   OperationPlanDraft,
+  OperationPlanSummary,
   OperationPlanVersion,
   OperationTrigger,
 } from "../definition";
@@ -72,7 +73,29 @@ function draftProblem(draft: unknown): string | undefined {
   if (draft.version !== undefined && !isVersion(draft.version)) {
     return "its version does not name an entry or a Single, and a version, each as text";
   }
+  if (
+    draft.removesForGood !== undefined &&
+    typeof draft.removesForGood !== "boolean"
+  ) {
+    return "whether it removes data for good is not true or false";
+  }
+  if (draft.summary !== undefined && !isSummary(draft.summary)) {
+    return "its summary is not an action, a whole count, a unit and an optional detail, each as text but the count";
+  }
   return undefined;
+}
+
+/** Whether `value` is a plan's summary, its count a whole number of zero or more. */
+function isSummary(value: unknown): value is OperationPlanSummary {
+  return (
+    isObject(value) &&
+    typeof value.action === "string" &&
+    typeof value.unit === "string" &&
+    typeof value.count === "number" &&
+    Number.isInteger(value.count) &&
+    value.count >= 0 &&
+    (value.detail === undefined || typeof value.detail === "string")
+  );
 }
 
 /**
@@ -135,6 +158,13 @@ export function makePlan(
       triggers: draft.triggers,
       target: draft.target,
       ...(draft.version === undefined ? {} : { version: draft.version }),
+      // What the approval rules weigh: whether the run removes data for good,
+      // and its summary's count against the bulk number. Neither is in the
+      // fingerprint: both follow from what the run would change, which is.
+      ...(draft.removesForGood === undefined
+        ? {}
+        : { removesForGood: draft.removesForGood }),
+      ...(draft.summary === undefined ? {} : { summary: draft.summary }),
     })
   );
   const { level } = levelForRun(op, {

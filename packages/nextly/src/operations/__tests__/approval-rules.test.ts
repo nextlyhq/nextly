@@ -1,7 +1,8 @@
 /**
  * The approval rules shipped for the `local` and `deploy` doors. They answer
- * only what is already settled: on the person's own machine every run goes
- * ahead; in a deploy the deployment runs its short list; through a site's
+ * only what is already settled: on the person's own machine the approval
+ * policy runs every run, as the command line there; in a deploy the
+ * deployment runs its short list; through a site's
  * command door or a chat app every run, a read included, is refused, naming
  * that its approvals are not available yet, since what runs there depends on
  * the site's AI access setting.
@@ -44,6 +45,7 @@ function question(
     },
     triggers: [],
     planId: "0193b1f4-0000-7000-8000-000000000000",
+    plan: { items: 1 },
     dryRun: false,
     ...overrides,
   };
@@ -148,6 +150,30 @@ describe("the approval rules for this machine and a deploy", () => {
       })
     );
     expect(answer).toBe("run");
+  });
+
+  it("run a bulk change, or one that removes data for good, on this machine with no safety copy asked", async () => {
+    // Off this machine each of these needs a safety copy first; here the
+    // approval policy answers as for the command line on its own database.
+    const destroys = {
+      destroys: true,
+      idempotent: false,
+      outside: false,
+      spendsAi: false,
+    };
+    for (const plan of [
+      { items: 1000 },
+      { items: 1, removesForGood: true },
+      { items: null },
+      null,
+    ]) {
+      expect(
+        await answerOf(
+          question("local", "change", { effects: destroys, plan })
+        ),
+        JSON.stringify(plan)
+      ).toBe("run");
+    }
   });
 
   it("name the command, the level and the door when they refuse, with exit 2's kind of fix", async () => {

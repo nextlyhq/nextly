@@ -6,9 +6,9 @@
  * Counts are left out: they are polled on their own schedule, and a count is
  * the kind of slow read a startup request must not wait on. Whether the site
  * is held is in, though the banner asks it again each minute: on a site that
- * is not held it reads nothing from the database (the answer is what this
- * process decided as it started), and only a held site counts what waits,
- * which its banner needs before it can draw. A plugin page adds the reads it
+ * is not held it reads at most the test inbox's one row (the rest is what
+ * this process decided as it started), and only a held site counts what
+ * waits, which its banner needs before it can draw. A plugin page adds the reads it
  * declares it makes as it opens, where it is the page a tab opens on
  * (`startupPathsForPage`).
  *

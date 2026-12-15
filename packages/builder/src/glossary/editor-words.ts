@@ -382,8 +382,9 @@ export function spacingGrows(
 
 /**
  * How a size is set in Design: "Fixed", one number and its unit, or
- * "Fluid", two sizes the size grows between across the site's screen sizes,
- * and the Text tab's box for those screen sizes. A fluid value no editor
+ * "Fluid", two sizes the size grows between across the site's fluid range,
+ * and the Text tab's box for that range. Not "screen sizes": those are the
+ * widths styles change at, a different setting. A fluid value no editor
  * made is named for what it is, never shown as its code.
  */
 export const FLUID_WORDS = {
@@ -394,12 +395,12 @@ export const FLUID_WORDS = {
   onLarge: "On large screens",
   custom: "Custom fluid size",
   changeRange: "Change range",
-  screenSizes: "Screen sizes for fluid text",
+  range: "Fluid text range",
   startsAt: "Starts growing at",
   stopsAt: "Stops growing at",
   aboutPhone: "About a phone",
   aboutLaptop: "About a laptop",
-  spacingToo: "Fluid spacing uses the same screen sizes.",
+  spacingToo: "Fluid spacing uses the same range.",
   typeTwo: "Type two sizes in px.",
   rangeRefused: "Starts growing at must be the smaller width, both in px.",
 } as const;

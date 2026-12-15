@@ -36,6 +36,13 @@ export interface SettingsDialogState {
    * Kept while the dialog closes, so it closes as what it was.
    */
   openedBy: "rail" | "request";
+  /**
+   * The person's own editor preferences, drawn by the shell (today the
+   * single-letter shortcuts switch), for the host to place in its Settings.
+   * They apply at once and are this person's in this browser, not the
+   * site's, so a host draws them apart from settings it saves for the site.
+   */
+  editorPreferences?: React.ReactNode;
 }
 
 export interface BuilderShellProps {

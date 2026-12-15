@@ -951,6 +951,14 @@ export interface SiteSettingsRead {
    */
   readonly breakpoints: BreakpointSet | null;
   /**
+   * Where the screen sizes come from: the set the site's code states, whether
+   * a set saved here is in use in its place, and whether the code locks
+   * them. Absent from a server that does not say.
+   *
+   * @experimental
+   */
+  readonly breakpointsFromCode?: SiteSettingFromCode<BreakpointSet>;
+  /**
    * The current default, when it is published, so the Site tab can name it;
    * empty otherwise. Another set is made the default from the Header &
    * footer list.
@@ -1006,6 +1014,39 @@ export interface SiteCssPrefixRead {
   readonly code?: string;
   /** The prefix saved in Settings; absent when none is saved. */
   readonly stored?: string;
+  /**
+   * The saved prefix is in use in place of the one the site's code sets:
+   * Settings says "Changed here" and offers "Use the code value".
+   */
+  readonly changed?: true;
+  /**
+   * The site's code locks its prefix: Settings shows it read-only, "Set by
+   * your developer", and the route refuses a change.
+   */
+  readonly locked?: true;
+}
+
+/**
+ * How a setting the site's code also sets stands, as a screen marks it: the
+ * code's value, whether an admin's change is in use in its place, and
+ * whether the code locks it.
+ *
+ * @experimental
+ */
+export interface SiteSettingFromCode<T> {
+  /** The value the site's code sets; absent when it sets none. */
+  readonly code?: T;
+  /**
+   * An admin's change is in use in place of the code's value: the screen
+   * says "Changed here", shows the code's value, and offers "Use the code
+   * value".
+   */
+  readonly changed: boolean;
+  /**
+   * The code locks it: the screen shows it read-only, "Set by your
+   * developer", and every write of another value is refused.
+   */
+  readonly locked: boolean;
 }
 
 /**
