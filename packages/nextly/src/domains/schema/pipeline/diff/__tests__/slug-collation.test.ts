@@ -197,6 +197,96 @@ describe("the slug column's collation", () => {
     );
   });
 
+  it("never makes NOT NULL a slug that is becoming nullable, so a database a development start already moved keeps its NULLs", () => {
+    // An earlier release's slug, NOT NULL under the default collation, that
+    // this release makes nullable and exact. A development start applies the
+    // schema before the file runs, so the column the file meets may already
+    // be nullable and hold NULLs: a collation step restating NOT NULL would
+    // stop the file there in strict mode and write '' for them otherwise.
+    const want = desired("mysql");
+    const nullableWant: TableSpec = {
+      ...want,
+      columns: want.columns.map(column =>
+        column.name === "slug" ? { ...column, nullable: true } : column
+      ),
+    };
+    const old: TableSpec = {
+      ...want,
+      columns: want.columns.map(column =>
+        column.name === "slug"
+          ? { ...column, nullable: false, collation: "utf8mb4_0900_ai_ci" }
+          : column
+      ),
+    };
+    const ops = diffSnapshots({ tables: [old] }, { tables: [nullableWant] });
+    expect(ops.map(op => op.type)).toEqual([
+      "change_column_collation",
+      "change_column_nullable",
+    ]);
+    const [collation] = ops;
+    const statement = generateSQL(collation, "mysql");
+    // A MySQL column definition without NOT NULL is nullable.
+    expect(statement).toBe(
+      "ALTER TABLE `dc_pages` MODIFY COLUMN `slug` varchar(255) COLLATE utf8mb4_0900_bin"
+    );
+    expect(statement).not.toContain("NOT NULL");
+
+    // Its DOWN runs after the NOT NULL is put back, and restates it.
+    const down = buildInverseOperations(ops, { tables: [old] });
+    expect(down.map(op => op.type)).toEqual([
+      "change_column_nullable",
+      "change_column_collation",
+    ]);
+    expect(generateSQL(down[1], "mysql")).toBe(
+      "ALTER TABLE `dc_pages` MODIFY COLUMN `slug` varchar(255) COLLATE utf8mb4_0900_ai_ci NOT NULL"
+    );
+  });
+
+  it("keeps a primary key's nullability in the collation step, which no ALTER may relax", () => {
+    const key = (nullable: boolean, collation: string): TableSpec => ({
+      name: "dc_codes",
+      columns: [
+        {
+          name: "code",
+          type: "varchar(64)",
+          nullable,
+          primaryKey: true,
+          collation,
+        },
+      ],
+    });
+    const [op] = diffSnapshots(
+      { tables: [key(false, "utf8mb4_0900_ai_ci")] },
+      { tables: [key(true, "utf8mb4_0900_bin")] }
+    );
+    expect(op.type).toBe("change_column_collation");
+    expect(generateSQL(op, "mysql")).toContain("NOT NULL");
+  });
+
+  it("plans no collation statement for a slug that already compares exactly, whatever its nullability does", () => {
+    const want = desired("mysql");
+    const exactButRequired: TableSpec = {
+      ...want,
+      columns: want.columns.map(column =>
+        column.name === "slug"
+          ? { ...column, nullable: false, collation: "utf8mb4_0900_bin" }
+          : column
+      ),
+    };
+    const nullableWant: TableSpec = {
+      ...want,
+      columns: want.columns.map(column =>
+        column.name === "slug" ? { ...column, nullable: true } : column
+      ),
+    };
+    expect(
+      diffSnapshots(
+        { tables: [exactButRequired] },
+        { tables: [nullableWant] }
+      ).map(op => op.type)
+    ).toEqual(["change_column_nullable"]);
+  });
+
   it("is kept when the column's type changes on MySQL", () => {
     const want = desired("mysql");
     const narrower: TableSpec = {
