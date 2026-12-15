@@ -61,7 +61,7 @@ const APPROVER_SOURCES = ["local owner", "git", "unknown"] as const;
  * terminal, `--yes` skipped it at a terminal, or `--yes` applied it with
  * nobody at a terminal to ask (a script, a CI runner, `--json`).
  */
-export const APPROVAL_WAYS = [
+const APPROVAL_WAYS = [
   "answered at the terminal",
   "--yes",
   "--yes, no terminal",
@@ -69,6 +69,15 @@ export const APPROVAL_WAYS = [
 
 /** @experimental How a plan was approved. */
 export type ApprovalWay = (typeof APPROVAL_WAYS)[number];
+
+/**
+ * How a plan the person approved was: `--yes`, at a terminal or with nobody
+ * at one to ask; otherwise the question, answered at the terminal.
+ */
+export function approvalWay(yes: boolean, terminal: boolean): ApprovalWay {
+  if (!yes) return "answered at the terminal";
+  return terminal ? "--yes" : "--yes, no terminal";
+}
 
 const APPROVER = z.object({
   /** `Name <email>`, the name or the email alone where only one is known, or `unknown`. */

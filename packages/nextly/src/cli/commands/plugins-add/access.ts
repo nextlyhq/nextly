@@ -21,6 +21,7 @@ import {
   type PluginConsent,
 } from "../../../plugins/plugin-consent";
 import type { PluginDefinition } from "../../../plugins/plugin-context";
+import { canonicalJson } from "../../../shared/lib/canonical-json";
 import { clearConfigCache, loadConfig } from "../../utils/config-loader";
 
 /** The words for a package that declares nothing, so what it may access is not known. */
@@ -46,6 +47,13 @@ export function targetText(target: PluginContentTarget): string {
       ? ""
       : `, except ${allOf(target.except)}`;
   return `every ${allOf(kinds)}${except}`;
+}
+
+/** The declaration a reading holds, or undefined for a package without one. */
+export function declarationIn(
+  reading: PluginPackageDeclarationReading
+): PluginPackageDeclaration | undefined {
+  return reading.kind === "declared" ? reading.declaration : undefined;
 }
 
 /** The parts of a declaration that say what the plugin may access. */
@@ -119,22 +127,11 @@ const ACCESS_KINDS: readonly AccessKind[] = [
   yesOrNo(({ access }) => access?.login, "decides who is signed in"),
 ];
 
-/** `value` as JSON with every object's keys in order, so two spellings of one value read the same. */
-function sortedJson(value: unknown): string {
-  return JSON.stringify(value, (_key, inner: unknown) =>
-    inner !== null && typeof inner === "object" && !Array.isArray(inner)
-      ? Object.fromEntries(
-          Object.entries(inner as Record<string, unknown>).sort(([a], [b]) =>
-            a.localeCompare(b)
-          )
-        )
-      : inner
-  );
-}
-
 /** The access a declaration names, and its admin screens, as one comparable value. */
-function accessShape(declaration: DeclaredAccess | undefined): string {
-  return sortedJson({
+function accessShape(
+  declaration: DeclaredAccess | undefined
+): string | undefined {
+  return canonicalJson({
     access: declaration?.access ?? {},
     adminPages: (declaration?.admin?.pages ?? []).map(page => page.path),
   });
@@ -167,7 +164,7 @@ export function accessDifferences(
   return accessShape(before) === accessShape(after)
     ? []
     : [
-        `its access is declared as ${sortedJson(after.access ?? {})} where the plan showed ${sortedJson(before.access ?? {})}`,
+        `its access is declared as ${canonicalJson(after.access ?? {})} where the plan showed ${canonicalJson(before.access ?? {})}`,
       ];
 }
 
@@ -256,8 +253,7 @@ export async function appConsentFor(
   cwd: string,
   configPath: string | undefined
 ): Promise<PluginConsent> {
-  const declaration =
-    reading.kind === "declared" ? reading.declaration : undefined;
+  const declaration = declarationIn(reading);
   if (!CONSENT_KINDS.some(kind => declaration?.access?.[kind] === true)) {
     return NO_PLUGIN_CONSENT;
   }

@@ -119,8 +119,8 @@ import {
 } from "../utils/config-loader";
 import { answered } from "../utils/prompt-cancelled";
 
-import { appConsentFor } from "./plugins-add/access";
-import type { ApprovalWay } from "./plugins-add/access-record";
+import { appConsentFor, declarationIn } from "./plugins-add/access";
+import { approvalWay, type ApprovalWay } from "./plugins-add/access-record";
 import {
   ApplyStopped,
   applyPlan,
@@ -952,7 +952,7 @@ async function planRegistration(
     registration,
     values,
     plugin,
-    declaration: reading.kind === "declared" ? reading.declaration : undefined,
+    declaration: declarationIn(reading),
   };
 }
 
@@ -1378,8 +1378,7 @@ async function apply(
           checkInstalledAgainstPlan({
             packageName: name,
             pluginName: registered.plugin.name,
-            planned:
-              reading.kind === "declared" ? reading.declaration : undefined,
+            planned: declarationIn(reading),
             installed: registered.declaration,
           });
           return {
@@ -1521,12 +1520,7 @@ export async function runAdd(
   }
 
   // How it was approved, as the record says: answered, or skipped with `--yes`.
-  const how: ApprovalWay =
-    options.yes !== true
-      ? "answered at the terminal"
-      : canPrompt()
-        ? "--yes"
-        : "--yes, no terminal";
+  const how = approvalWay(options.yes === true, canPrompt());
   const { applied, exitCode, error } = await apply(
     planned,
     cwd,

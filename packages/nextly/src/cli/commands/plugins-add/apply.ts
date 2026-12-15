@@ -26,7 +26,6 @@ import type { PluginPackageDeclaration } from "../../../plugins/declaration/form
 import { NO_PLUGIN_CONSENT } from "../../../plugins/plugin-consent";
 import type { CommandContext } from "../../context";
 import { environmentFolder } from "../../environment";
-
 import {
   pluginAddAccessDiffers,
   pluginAddConsentNameDiffers,
