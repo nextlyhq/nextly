@@ -82,6 +82,25 @@ export const OPERATION_CASES = {
   // As the approval policy refuses the command line on this machine asked about a live site.
   NOT_A_LOCAL_DATABASE: () =>
     policyRefusal({ caller: "local-cli", door: "local" }),
+  // As the approval policy refuses a data-losing run on this machine's door, on a database
+  // stamped production and reached at a local address, without the run's leave.
+  PRODUCTION_DATABASE_REFUSED: () =>
+    policyRefusal({
+      caller: "local-cli",
+      door: "local",
+      environment: "local",
+      databaseStamp: "production",
+      operation: {
+        id: "media.orphans",
+        level: "change",
+        effects: {
+          destroys: true,
+          idempotent: true,
+          outside: false,
+          spendsAi: false,
+        },
+      },
+    }),
   // As the approval policy refuses a caller of a kind it does not know.
   UNKNOWN_CALLER: () =>
     policyRefusal({ caller: "robot" as unknown as PolicyCaller }),
