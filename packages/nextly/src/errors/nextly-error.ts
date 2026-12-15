@@ -621,7 +621,8 @@ export class NextlyError extends Error {
    * A run the approval policy refused before anything was changed, under the
    * policy's own code (each one in `NEXTLY_ERROR_STATUS`, with its status):
    * AI access Off, a caller through a door it never comes through, the
-   * command line's own machine asked about a database elsewhere, a caller of
+   * command line's own machine asked about a database elsewhere, or about a
+   * critical or data-losing run on a database stamped production, a caller of
    * an unknown kind, or a run that needs a safety copy no version can take
    * yet. The message is the policy's own sentence, which names no person,
    * key or value.
@@ -633,6 +634,7 @@ export class NextlyError extends Error {
       | "RUN_REFUSED_AI_ACCESS_OFF"
       | "CALLER_NOT_ON_DOOR"
       | "NOT_A_LOCAL_DATABASE"
+      | "PRODUCTION_DATABASE_REFUSED"
       | "UNKNOWN_CALLER"
       | "SAFETY_COPY_NOT_AVAILABLE";
     message: string;
