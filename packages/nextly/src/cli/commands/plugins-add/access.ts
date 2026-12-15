@@ -14,6 +14,7 @@ import type {
   PluginContentTarget,
   PluginPackageDeclaration,
 } from "../../../plugins/declaration/format";
+import type { PluginPackageDeclarationReading } from "../../../plugins/declaration/read";
 import {
   assertPluginConsent,
   NO_PLUGIN_CONSENT,
@@ -59,32 +60,41 @@ export type DeclaredAccess = Pick<PluginPackageDeclaration, "access" | "admin">;
  */
 export function accessWords(declaration: DeclaredAccess | undefined): string[] {
   if (declaration === undefined) return [NO_DECLARATION_WORDS];
-  const { access } = declaration;
-  const pages = (declaration.admin?.pages ?? []).map(page => page.path);
-  const words = [
-    ...(access?.content?.reads?.length
-      ? [`reads ${allOf(access.content.reads.map(targetText))}`]
-      : []),
-    ...(access?.content?.writes?.length
-      ? [`writes ${allOf(access.content.writes.map(targetText))}`]
-      : []),
-    ...(access?.publicAddresses?.length
-      ? [`adds ${allOf(access.publicAddresses)}`]
-      : []),
-    ...(pages.length > 0
-      ? [
-          `adds the admin ${pages.length === 1 ? "screen" : "screens"} ${allOf(pages)}`,
-        ]
-      : []),
-    ...(access?.outbound?.length ? [`calls ${allOf(access.outbound)}`] : []),
-    ...(access?.secrets?.length
-      ? [`keeps secrets: ${allOf(access.secrets)}`]
-      : []),
-    ...(access?.rawSql === true ? ["reaches the database directly"] : []),
-    ...(access?.login === true ? ["decides who is signed in"] : []),
-  ];
+  const words = ACCESS_PHRASES.flatMap(phrase => phrase(declaration) ?? []);
   return words.length === 0 ? [NO_ACCESS_WORDS] : words;
 }
+
+/** `verb` and the values, or nothing where there are none. */
+function listed(
+  verb: string,
+  values: readonly string[] | undefined
+): string | undefined {
+  return values !== undefined && values.length > 0
+    ? `${verb} ${allOf(values)}`
+    : undefined;
+}
+
+/** Each kind of access, in the plan's order, as a phrase or nothing where it is not declared. */
+const ACCESS_PHRASES: readonly ((
+  declaration: DeclaredAccess
+) => string | undefined)[] = [
+  ({ access }) => listed("reads", access?.content?.reads?.map(targetText)),
+  ({ access }) => listed("writes", access?.content?.writes?.map(targetText)),
+  ({ access }) => listed("adds", access?.publicAddresses),
+  ({ admin }) => {
+    const pages = admin?.pages?.map(page => page.path);
+    return listed(
+      `adds the admin ${pages?.length === 1 ? "screen" : "screens"}`,
+      pages
+    );
+  },
+  ({ access }) => listed("calls", access?.outbound),
+  ({ access }) => listed("keeps secrets:", access?.secrets),
+  ({ access }) =>
+    access?.rawSql === true ? "reaches the database directly" : undefined,
+  ({ access }) =>
+    access?.login === true ? "decides who is signed in" : undefined,
+];
 
 /** The two kinds of access the app grants in `nextly.config.ts`, by their consent key. */
 export const CONSENT_KINDS = ["rawSql", "login"] as const;
@@ -162,15 +172,17 @@ export function consentLines(
 
 /**
  * What the app lists plugins for in its config, read as the site reads it,
- * for a declaration that asks for a kind of access the app grants: none is
+ * for a package whose declaration asks for a kind of access the app grants: none is
  * read for one that asks for neither. A config that does not load lists
  * nothing that can be read, so every kind asked for still needs its line.
  */
 export async function appConsentFor(
-  declaration: DeclaredAccess | undefined,
+  reading: PluginPackageDeclarationReading,
   cwd: string,
   configPath: string | undefined
 ): Promise<PluginConsent> {
+  const declaration =
+    reading.kind === "declared" ? reading.declaration : undefined;
   if (!CONSENT_KINDS.some(kind => declaration?.access?.[kind] === true)) {
     return NO_PLUGIN_CONSENT;
   }

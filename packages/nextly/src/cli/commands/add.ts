@@ -858,11 +858,7 @@ async function planAdd(
     env: await plannedEnvVars(cwd, declared.env ?? []),
     files: await plannedFiles(cwd, read.name, declared, parse),
     // What the app lists plugins for, read only for one asking for such access.
-    consent: await appConsentFor(
-      check.reading.kind === "declared" ? check.reading.declaration : undefined,
-      cwd,
-      options.config
-    ),
+    consent: await appConsentFor(check.reading, cwd, options.config),
     build: await buildSection(read.name, cwd),
     alreadyAdded: added,
     newerVersion:
