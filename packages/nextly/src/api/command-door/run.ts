@@ -214,19 +214,28 @@ function siteApprovals(
  * The door's rules for the server's run of an approved request, as its
  * caller (`domains/agent-access/approvals/run-approved`): the same rules,
  * asked again at the site's level, lock and environment as they are now,
- * but a run that needs the approval page goes ahead, as the page approved
- * it. The run path binds each such run to the approved plan's fingerprint,
- * so nothing but what was approved goes ahead this way.
+ * but a run that needs the approval page goes ahead when its plan is one the
+ * page approved, by fingerprint (`approved`), and is refused naming the page
+ * otherwise. A dry run, which changes nothing, may be shown its plan. The run
+ * path binds each such run to its approved plan too, so the two agree.
  *
  * @experimental
  */
 export function approvedRunApprovals(
   credential: CommandDoorCredentialKind,
   access: CommandDoorAccess,
-  environment: PolicyEnvironment
+  environment: PolicyEnvironment,
+  approved: readonly string[]
 ): ApprovalDecider {
-  return siteApprovals(credential, access, environment, () =>
-    Promise.resolve({ kind: "run" })
+  const fingerprints = new Set(approved);
+  return siteApprovals(credential, access, environment, question =>
+    Promise.resolve(
+      question.dryRun ||
+        (question.heldPlan !== null &&
+          fingerprints.has(question.heldPlan.fingerprint))
+        ? { kind: "run" }
+        : null
+    )
   );
 }
 

@@ -127,10 +127,12 @@ export function approvedRunDepsOn(site: ApprovedRunSite): ApprovedRunDeps {
         caller: actor.caller,
         site: actor.site,
         activity: actor.activity,
+        // Only the plans this request's approval covers go ahead past the page.
         approval: approvedRunApprovals(
           actor.credential,
           { level, locked: lockedBy !== null },
-          environment
+          environment,
+          request.items.map(item => item.fingerprint)
         ),
       };
     },

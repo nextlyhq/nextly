@@ -73,65 +73,101 @@ export function approvalRunKind(
       }),
     async step({ input, position }) {
       const deps = await depsOf();
-      const { requests } = deps;
       const finish = async (end: ApprovalRunEnd) =>
         ended(
           position.next,
-          (await requests.finish(input.requestId, end)).state
+          (await deps.requests.finish(input.requestId, end)).state
         );
-      const request = await requests.get(input.requestId);
+      const request = await deps.requests.get(input.requestId);
       if (request === null || request.state !== "running") {
         return ended(position.next, request?.state ?? "gone");
       }
-      const { next } = position;
-      const results = (request.result ?? []).slice(0, next);
-      const saved = request.result?.[next];
-      if (saved?.status === "running") {
-        // Started by a step that never saved how it ended: never again.
-        return finish({
-          state: "failed",
-          result: results,
-          errorCode: "APPROVAL_RUN_INTERRUPTED",
-        });
-      }
-      if (saved !== undefined) {
-        // Ran by a step whose position was never recorded: its outcome stands,
-        // and the run goes on from it rather than running the item again.
-        return afterItem(request, [...results, saved], next, finish);
-      }
-      const item = request.items[next];
-      if (item === undefined) {
-        return finish({ state: "ran", result: results, errorCode: null });
-      }
-      // The caller still stands, before each item: a pass revoked or its
-      // sign-in signed out between steps ends the request, as before the first.
-      const fallen = await standingEnd(deps, request, results);
-      if (fallen !== null) return finish(fallen);
-      const runner = await itemRunnerFor(deps, request);
-      if (next === 0) {
-        const stale = await runner.check();
-        if (stale !== null) return finish(stale);
-      }
-      const started = [
-        ...results,
-        { operation: item.operation, status: "running", exitCode: 0 },
-      ];
-      if (!(await requests.saveResults(request, started))) {
-        throw NextlyError.conflict({
-          reason: "state",
-          message: "The approval request changed while its run took a step.",
-          logContext: { requestId: request.id, next },
-        });
-      }
-      const outcome = await runner.run(item);
-      const done = [...results, itemResultOf(item, outcome)];
-      if (wentOn(outcome) && next + 1 < request.items.length) {
-        const fresh = await requests.get(request.id);
-        if (fresh !== null) await requests.saveResults(fresh, done);
-      }
-      return afterItem(request, done, next, finish);
+      return (
+        (await settledAt(request, position.next, finish)) ??
+        runItem(deps, request, position.next, finish)
+      );
     },
   });
+}
+
+/** How a step's request is ended, as the step answers it. */
+type Finish = (
+  end: ApprovalRunEnd
+) => Promise<RunStepOutcome<ApprovalRunPosition>>;
+
+/**
+ * The step at item `next` where the request already says how it went, with
+ * nothing to run: started by a step that never saved how it ended (failed,
+ * never run again), ran by a step whose position was never recorded (its
+ * outcome stands, and the run goes on from it), or past the plan's last item.
+ * Undefined where the item is still to run.
+ */
+function settledAt(
+  request: ApprovalRequestRow,
+  next: number,
+  finish: Finish
+):
+  | Promise<RunStepOutcome<ApprovalRunPosition>>
+  | RunStepOutcome<ApprovalRunPosition>
+  | undefined {
+  const results = (request.result ?? []).slice(0, next);
+  const saved = request.result?.[next];
+  if (saved?.status === "running") {
+    return finish({
+      state: "failed",
+      result: results,
+      errorCode: "APPROVAL_RUN_INTERRUPTED",
+    });
+  }
+  if (saved !== undefined) {
+    return afterItem(request, [...results, saved], next, finish);
+  }
+  if (request.items[next] === undefined) {
+    return finish({ state: "ran", result: results, errorCode: null });
+  }
+  return undefined;
+}
+
+/**
+ * Run item `next` of `request`, once: its caller must still stand (a pass
+ * revoked or its sign-in signed out between steps ends the request, as before
+ * the first), the first step checks every item against its plan, and the item
+ * is marked started on the request before it runs.
+ */
+async function runItem(
+  deps: ApprovedRunDeps,
+  request: ApprovalRequestRow,
+  next: number,
+  finish: Finish
+): Promise<RunStepOutcome<ApprovalRunPosition>> {
+  const { requests } = deps;
+  const item = request.items[next];
+  const results = (request.result ?? []).slice(0, next);
+  const fallen = await standingEnd(deps, request, results);
+  if (fallen !== null) return finish(fallen);
+  const runner = await itemRunnerFor(deps, request);
+  if (next === 0) {
+    const stale = await runner.check();
+    if (stale !== null) return finish(stale);
+  }
+  const started = [
+    ...results,
+    { operation: item.operation, status: "running", exitCode: 0 },
+  ];
+  if (!(await requests.saveResults(request, started))) {
+    throw NextlyError.conflict({
+      reason: "state",
+      message: "The approval request changed while its run took a step.",
+      logContext: { requestId: request.id, next },
+    });
+  }
+  const outcome = await runner.run(item);
+  const done = [...results, itemResultOf(item, outcome)];
+  if (wentOn(outcome) && next + 1 < request.items.length) {
+    const fresh = await requests.get(request.id);
+    if (fresh !== null) await requests.saveResults(fresh, done);
+  }
+  return afterItem(request, done, next, finish);
 }
 
 /**
@@ -143,7 +179,7 @@ function afterItem(
   request: Pick<ApprovalRequestRow, "items">,
   done: readonly ApprovalItemResult[],
   next: number,
-  finish: (end: ApprovalRunEnd) => Promise<RunStepOutcome<ApprovalRunPosition>>
+  finish: Finish
 ):
   | Promise<RunStepOutcome<ApprovalRunPosition>>
   | RunStepOutcome<ApprovalRunPosition> {
