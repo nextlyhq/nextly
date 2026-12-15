@@ -19,6 +19,7 @@ import type { PluginDefinition } from "../plugin-context";
 import { manifestSummary } from "../plugin-introspection";
 import { resolvedPagePlace } from "../plugin-landing";
 import { pluginAdminSlug } from "../plugin-slug";
+import { hostMatches, outboundEntry } from "../runtime/address-rules";
 import { DEFAULT_TIMEOUT_SECONDS } from "../runtime/outbound-timeout";
 
 import type {
@@ -48,9 +49,20 @@ export type PluginDeclarationDifferenceKind =
   | "icon"
   | "tint";
 
+/**
+ * @experimental Which way the plugin's code differs from its declaration:
+ * `more` where the definition reaches or does something the declaration does
+ * not say (a host, a table, a step), `less` where the declaration says
+ * something the definition does not reach or do, and `other` where the two
+ * say different things neither of which holds the other (a range, a reason,
+ * a page's place).
+ */
+export type PluginDeclarationDifferenceDirection = "more" | "less" | "other";
+
 /** @experimental One way a declaration and a definition disagree, in plain words. */
 export interface PluginDeclarationDifference {
   kind: PluginDeclarationDifferenceKind;
+  direction: PluginDeclarationDifferenceDirection;
   message: string;
 }
 
@@ -92,12 +104,14 @@ function compareNames(
   if (missing.length > 0) {
     differences.push({
       kind,
+      direction: "more",
       message: `The plugin's definition has the ${noun} ${quotedList(missing)}, which the declaration does not list.`,
     });
   }
   if (extra.length > 0) {
     differences.push({
       kind,
+      direction: "less",
       message: `The declaration lists the ${noun} ${quotedList(extra)}, which the plugin's definition does not have.`,
     });
   }
@@ -143,6 +157,7 @@ function compareRanges(
     if (said !== undefined && said.trim() !== rangeText(range)) {
       differences.push({
         kind,
+        direction: "other",
         message: `The declaration's ${declaredUnder} gives "${name}" the range "${said}", and the definition's ${definedUnder} gives it ${quotedRange(range)}.`,
       });
     }
@@ -190,6 +205,7 @@ function compareFlag(
   return [
     {
       kind: "access",
+      direction: defined ? "more" : "less",
       message: defined
         ? `The plugin's definition ${what} (${where}), and the declaration's access does not say so.`
         : `The declaration's access says the plugin ${what}, and its definition does not (${where}).`,
@@ -217,6 +233,7 @@ function compareTimeout(
     return [
       {
         kind: "access",
+        direction: "less",
         message: `The declaration's access gives each outbound request ${declared} seconds, and the plugin's definition has no outbound access (capabilities.net).`,
       },
     ];
@@ -227,9 +244,70 @@ function compareTimeout(
   return [
     {
       kind: "access",
+      // A longer limit holds a request open longer: more reach.
+      direction: given > said ? "more" : "less",
       message: `The plugin's definition gives each outbound request ${given} seconds (capabilities.net.timeoutSeconds), and the declaration's access gives it ${said}.`,
     },
   ];
+}
+
+/**
+ * Whether the outbound entry `wide` allows everything `narrow` does: the same
+ * port, and a host `wide`'s pattern matches as the runtime matches a request's
+ * host (`hostMatches`), so a wildcard covers a host or a narrower wildcard
+ * under it, and an exact host covers only itself.
+ */
+function outboundCovers(wide: string, narrow: string): boolean {
+  const outer = outboundEntry(wide);
+  const inner = outboundEntry(narrow);
+  return outer.port === inner.port && hostMatches(inner.pattern, outer.pattern);
+}
+
+/**
+ * The differences in the hosts the plugin may call, judged by what each entry
+ * allows: a host the definition calls that no declared entry allows is more;
+ * one a declared entry allows without naming it (a host under a declared
+ * wildcard) is less; a declared entry that allows nothing the definition
+ * calls is less.
+ */
+function compareOutbound(
+  declared: readonly string[],
+  defined: readonly string[]
+): PluginDeclarationDifference[] {
+  const listed = new Set(declared);
+  const unlisted = defined.filter(entry => !listed.has(entry));
+  const allowed = unlisted.filter(entry =>
+    declared.some(pattern => outboundCovers(pattern, entry))
+  );
+  const beyond = unlisted.filter(entry => !allowed.includes(entry));
+  const unused = declared.filter(
+    pattern =>
+      !defined.includes(pattern) &&
+      !defined.some(entry => outboundCovers(pattern, entry))
+  );
+  const differences: PluginDeclarationDifference[] = [];
+  if (beyond.length > 0) {
+    differences.push({
+      kind: "access",
+      direction: "more",
+      message: `The plugin's definition has the outbound host ${quotedList(beyond)}, which the declaration does not list.`,
+    });
+  }
+  if (allowed.length > 0) {
+    differences.push({
+      kind: "access",
+      direction: "less",
+      message: `The plugin's definition has the outbound host ${quotedList(allowed)}, which the declaration allows without naming it.`,
+    });
+  }
+  if (unused.length > 0) {
+    differences.push({
+      kind: "access",
+      direction: "less",
+      message: `The declaration lists the outbound host ${quotedList(unused)}, which the plugin's definition does not have.`,
+    });
+  }
+  return differences;
 }
 
 /** The differences in what the plugin may access, in the words of `capabilities`. */
@@ -242,12 +320,7 @@ function compareAccess(
   const reach = manifestSummary(definition);
   const access = declaration.access ?? {};
   return [
-    ...compareNames(
-      "access",
-      "outbound host",
-      access.outbound ?? [],
-      reach.outbound
-    ),
+    ...compareOutbound(access.outbound ?? [], reach.outbound),
     ...compareTimeout(
       access.timeoutSeconds,
       reach.timeoutSeconds,
@@ -299,6 +372,7 @@ function compareSteps(
     if (declared === has) continue;
     differences.push({
       kind: "steps",
+      direction: has ? "more" : "less",
       message: has
         ? `The plugin's definition has an ${step} step (${hook}), and the declaration's steps.${step} does not say so.`
         : `The declaration's steps.${step} says the plugin has an ${step} step, and its definition has no ${hook}.`,
@@ -324,6 +398,7 @@ function compareSendsEmail(
     return [
       {
         kind: "sends-email",
+        direction: "more",
         message: `The plugin's definition says it sends email ("${defined}"), and the declaration does not say so.`,
       },
     ];
@@ -332,6 +407,7 @@ function compareSendsEmail(
     return [
       {
         kind: "sends-email",
+        direction: "less",
         message:
           "The declaration says the plugin sends email, and its definition does not say so.",
       },
@@ -340,6 +416,7 @@ function compareSendsEmail(
   return [
     {
       kind: "sends-email",
+      direction: "other",
       message: `The declaration says the plugin sends email because "${declared}", and its definition says "${defined}".`,
     },
   ];
@@ -388,6 +465,7 @@ function compareAdminPages(
     if (page.place === place) continue;
     differences.push({
       kind: "admin-pages",
+      direction: "other",
       message: `The declaration puts the admin page "${page.path}" in ${placeWords(page.place)}, and the plugin's definition puts it in ${placeWords(place)}.`,
     });
   }
@@ -448,6 +526,7 @@ function compareMark(
   return [
     {
       kind,
+      direction: "other",
       message: `For the plugin's ${what}, the declaration's admin.${declaredKey} names ${declared ?? "nothing"}, and its definition's ${definedKey} names ${defined ?? "nothing"}.`,
     },
   ];
@@ -470,6 +549,7 @@ function compareLook(
   return [
     {
       kind,
+      direction: "other",
       message: `The declaration's admin.${kind} is ${words(declared)}, and the plugin's definition's admin.appearance.${kind} is ${words(defined)}.`,
     },
   ];
@@ -537,6 +617,7 @@ export function comparePluginPackageDeclaration(
   if (declaration.core.trim() !== rangeText(definition.nextly)) {
     differences.push({
       kind: "core",
+      direction: "other",
       message: `The declaration says the plugin works with Nextly "${declaration.core}", and its definition says ${quotedRange(definition.nextly)}.`,
     });
   }

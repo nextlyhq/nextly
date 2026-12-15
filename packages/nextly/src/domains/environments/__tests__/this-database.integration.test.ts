@@ -14,6 +14,11 @@
  *   held under both, a `local` stamp under one of them only, so its held
  *   state is not known, and none is guessed.
  *
+ * - A database with no table for the stamp, or no stamp in it, has no stamp;
+ *   one whose read errors (its table there, but not as this release reads
+ *   it), or whose stamp is in a form this release can't read, is told apart
+ *   as a stamp that couldn't be read, never taken for none.
+ *
  * What separates a correct reading from a plausible broken one: a read that
  * stamps (the unstamped database would carry one after it), the deploy's
  * environment named in the stamp's place (the `production` setting on a
@@ -142,9 +147,17 @@ describe.each(getConfiguredTestDialects())(
     it("names no environment for an unstamped database, and leaves it unstamped", async () => {
       const adapter = await newDatabase("tdb_unstamped");
       settings({});
-      expect(await read(adapter)).toEqual({ environment: null, held: false });
+      expect(await read(adapter)).toEqual({
+        environment: null,
+        held: false,
+        stampUnreadable: false,
+      });
       settings({ NEXTLY_ENV: "staging" });
-      expect(await read(adapter)).toEqual({ environment: null, held: false });
+      expect(await read(adapter)).toEqual({
+        environment: null,
+        held: false,
+        stampUnreadable: false,
+      });
       const found = await readSiteRecord(meta(adapter));
       expect(
         found.kind === "absent" ||
@@ -155,7 +168,11 @@ describe.each(getConfiguredTestDialects())(
     it("is held where NEXTLY_ENV is not an environment", async () => {
       const adapter = await newDatabase("tdb_bad_value");
       settings({ NEXTLY_ENV: "prod" });
-      expect(await read(adapter)).toEqual({ environment: null, held: true });
+      expect(await read(adapter)).toEqual({
+        environment: null,
+        held: true,
+        stampUnreadable: false,
+      });
     }, 120_000);
 
     it("names the stamp, held where the settings disagree with it", async () => {
@@ -165,18 +182,69 @@ describe.each(getConfiguredTestDialects())(
       expect(await read(adapter)).toEqual({
         environment: "staging",
         held: false,
+        stampUnreadable: false,
       });
       settings({ NEXTLY_ENV: "production" });
       expect(await read(adapter)).toEqual({
         environment: "staging",
         held: true,
+        stampUnreadable: false,
       });
       // Nothing set: `next dev` (local) and `next start` (production) both differ from staging.
       settings({});
       expect(await read(adapter)).toEqual({
         environment: "staging",
         held: true,
+        stampUnreadable: false,
       });
+    }, 120_000);
+
+    it("has no stamp where the database has no table for it", async () => {
+      // A database no boot has prepared: no `nextly_meta` at all.
+      let url: string;
+      if (dialect === "sqlite") {
+        const dir = mkdtempSync(join(tmpdir(), "nextly-tdb-empty-"));
+        own.push({
+          url: `file:${join(dir, "site.db")}`,
+          drop: async () => rmSync(dir, { recursive: true, force: true }),
+        });
+        url = `file:${join(dir, "site.db")}`;
+      } else {
+        const db = await createScratchDatabase(dialect, "nextly_tdb_empty");
+        own.push(db);
+        url = db.url;
+      }
+      const adapter = await adapterFor(url);
+      open.push(adapter);
+      expect(await read(adapter)).toEqual({
+        environment: null,
+        held: null,
+        stampUnreadable: false,
+      });
+    }, 120_000);
+
+    it("tells a stamp that couldn't be read apart from none: a read that errors", async () => {
+      const adapter = await newDatabase("tdb_broken");
+      await writeFirstStamp(meta(adapter), stampOf("production"));
+      expect((await read(adapter)).environment).toBe("production");
+      // The table is there, but not as this release reads it: the read errors.
+      await adapter.executeQuery(
+        "ALTER TABLE nextly_meta RENAME COLUMN value TO value_moved"
+      );
+      expect(await read(adapter)).toEqual({
+        environment: null,
+        held: null,
+        stampUnreadable: true,
+      });
+    }, 120_000);
+
+    it("tells a stamp in a form this release can't read apart from none", async () => {
+      const adapter = await newDatabase("tdb_unparsed");
+      // Under the stamp store's own key: a record from a release this one can't read.
+      await meta(adapter).upsert("site.stamp", { v: 99 });
+      const found = await read(adapter);
+      expect(found.environment).toBeNull();
+      expect(found.stampUnreadable).toBe(true);
     }, 120_000);
 
     it("does not guess held where next dev and next start would disagree", async () => {
@@ -184,12 +252,17 @@ describe.each(getConfiguredTestDialects())(
       await writeFirstStamp(meta(adapter), stampOf("local"));
       // Under `next dev` this database is local, as stamped; under `next start` it is production.
       settings({});
-      expect(await read(adapter)).toEqual({ environment: "local", held: null });
+      expect(await read(adapter)).toEqual({
+        environment: "local",
+        held: null,
+        stampUnreadable: false,
+      });
       // Said by the setting, it is known (the control).
       settings({ NEXTLY_ENV: "local" });
       expect(await read(adapter)).toEqual({
         environment: "local",
         held: false,
+        stampUnreadable: false,
       });
     }, 120_000);
   }
