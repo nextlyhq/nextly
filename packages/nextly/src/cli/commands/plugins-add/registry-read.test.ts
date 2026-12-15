@@ -97,9 +97,67 @@ describe("pluginRegistry", () => {
       "https://mirror.example/nextly-plugin-seo",
     ]);
     // The token goes to its own registry, and to no other.
-    expect(npm.headers[0]?.authorization).toBe("Bearer s3cret");
-    expect(npm.headers[1]?.authorization).toBeUndefined();
+    // Compared, never printed: a failure shows true or false, not the value.
+    expect(npm.headers[0]?.authorization === "Bearer s3cret").toBe(true);
+    expect(npm.headers[1]?.authorization === undefined).toBe(true);
     expect(registry.addressOf("@acme/p")).toBe("https://npm.acme.example/");
+  });
+
+  it.each(["NPM_CONFIG_USERCONFIG", "npm_config_userconfig"])(
+    "reads the person's settings from the file %s names, in place of ~/.npmrc",
+    async name => {
+      const elsewhere = withNpmrc("registry=https://user-config.example/\n");
+      const home = withNpmrc("registry=https://home.example/\n");
+      const registry = pluginRegistry({
+        env: { [name]: join(elsewhere, ".npmrc") },
+        cwd: join(tmpdir(), "nextly-no-npmrc"),
+        home,
+        fetch: answering(404).fetch,
+      });
+      expect(registry.addressOf("x")).toBe("https://user-config.example/");
+    }
+  );
+
+  describe("a registry's Basic credentials", () => {
+    /** Base64 of `text`, as npm stores credentials. */
+    const base64 = (text: string) => Buffer.from(text).toString("base64");
+    // Made up for the test: nothing real is ever written here or printed.
+    const PAIR = base64("fixture-user:fixture-pass");
+
+    /** The authorization header each request carried, for `.npmrc` lines `rc`. */
+    async function sent(rc: string[]): Promise<(string | undefined)[]> {
+      const project = withNpmrc(rc.join("\n"));
+      const npm = answering(404);
+      const registry = pluginRegistry({
+        env: {},
+        cwd: project,
+        home: join(tmpdir(), "nextly-no-npmrc"),
+        fetch: npm.fetch,
+      });
+      await registry.read("@acme/p");
+      await registry.read("nextly-plugin-seo");
+      return npm.headers.map(each => each.authorization);
+    }
+
+    it("sends _auth as Basic to its own registry, and to no other", async () => {
+      const headers = await sent([
+        "@acme:registry=https://npm.acme.example/",
+        `//npm.acme.example/:_auth=${PAIR}`,
+      ]);
+      // Compared, never printed: a failure shows true or false, not the value.
+      expect(headers[0] === `Basic ${PAIR}`).toBe(true);
+      expect(headers[1] === undefined).toBe(true);
+    });
+
+    it("sends username and _password as Basic, the password read from base64", async () => {
+      const headers = await sent([
+        "@acme:registry=https://npm.acme.example/",
+        "//npm.acme.example/:username=fixture-user",
+        `//npm.acme.example/:_password=${base64("fixture-pass")}`,
+      ]);
+      expect(headers[0] === `Basic ${PAIR}`).toBe(true);
+      expect(headers[1] === undefined).toBe(true);
+    });
   });
 
   it("puts the environment over the project's .npmrc, and the project's over the person's", async () => {

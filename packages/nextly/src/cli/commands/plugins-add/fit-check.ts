@@ -28,6 +28,7 @@ import {
   pluginDoesNotFit,
   pluginNotANextlyPlugin,
 } from "../../errors/areas/plugins";
+import { CliError } from "../../errors/cli-error";
 
 import type { PackageManifest } from "./installed-package";
 import { versionsNewestFirst, type RegistryPackage } from "./registry-read";
@@ -61,11 +62,29 @@ export interface PluginFitCheck {
   readonly fit: PluginSiteFit | "unchecked";
 }
 
-/** The fit of `manifest` on `site`, with no refusal: for the versions around the one asked for. */
-function fitOf(manifest: PackageManifest, site: PluginSiteFacts): boolean {
-  const reading = readPluginPackageDeclaration(manifest);
-  if (reading.kind === "none" || reading.kind === "registration") return true;
-  return pluginFitsSite(reading, site).fits;
+/**
+ * Whether `add` would take `version` of `found` on `site`: the very check it
+ * makes of the version asked for (`checkPluginFits`), so a version offered in
+ * its place is never one it then refuses. Asked without the registry's
+ * record, so it offers no version of its own.
+ */
+function addWouldTake(
+  found: RegistryPackage,
+  version: string,
+  site: PluginSiteFacts
+): boolean {
+  try {
+    checkPluginFits({
+      name: found.name,
+      version,
+      manifest: found.versions[version] ?? {},
+      site,
+    });
+    return true;
+  } catch (error) {
+    if (error instanceof CliError) return false;
+    throw error;
+  }
 }
 
 /** Whether `version` is one a person on `from` would be offered: a prerelease only beside one. */
@@ -87,7 +106,7 @@ function earlierFittingVersion(
     each =>
       lt(each, version) &&
       sameTrack(each, version) &&
-      fitOf(found.versions[each] ?? {}, site)
+      addWouldTake(found, each, site)
   );
 }
 
@@ -104,7 +123,7 @@ export function newerFittingVersion(
     each =>
       gt(each, version) &&
       sameTrack(each, version) &&
-      fitOf(found.versions[each] ?? {}, site)
+      addWouldTake(found, each, site)
   );
 }
 

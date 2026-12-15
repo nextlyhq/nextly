@@ -9,7 +9,9 @@
  * from, read from the same settings: `npm_config_*` in the environment, then
  * the project's `.npmrc`, then the person's own `~/.npmrc`, with a scope's
  * own registry (`@acme:registry=...`) before the default one, and the
- * registry's token (`//host/:_authToken=...`) sent to that registry alone.
+ * registry's credentials (`//host/:_authToken`, `:_auth`, or `:username` with
+ * `:_password`) sent to that registry alone. The person's file is the one
+ * `userconfig` names, where it is set.
  *
  * @module cli/commands/plugins-add/registry-read
  */
@@ -175,10 +177,15 @@ export interface RegistrySettingsFrom {
  */
 function registrySettings(from: RegistrySettingsFrom): Record<string, string> {
   const env = from.env ?? process.env;
+  const fromEnvironment = environmentSettings(env);
+  // The person's settings file is `~/.npmrc`, unless `userconfig` (set as
+  // NPM_CONFIG_USERCONFIG or npm_config_userconfig) names another, as npm reads it.
+  const userFile =
+    fromEnvironment.userconfig ?? join(from.home ?? homedir(), ".npmrc");
   return {
-    ...npmrcSettings(join(from.home ?? homedir(), ".npmrc"), env),
+    ...npmrcSettings(userFile, env),
     ...npmrcSettings(join(from.cwd ?? process.cwd(), ".npmrc"), env),
-    ...environmentSettings(env),
+    ...fromEnvironment,
   };
 }
 
@@ -189,25 +196,47 @@ function registryFor(settings: Record<string, string>, name: string): string {
   return withSlash(scoped ?? settings.registry ?? NPM_REGISTRY);
 }
 
+/** The credential settings npm reads per registry, by the end of their key. */
+const CREDENTIAL_KEYS = ["_authtoken", "_auth", "username", "_password"];
+
 /**
- * The token a setting names for `registry` (`//host/path/:_authToken`), the
- * longest match winning, so it is sent to that registry and to no other.
+ * The `Authorization` header for `registry`, from the credentials the
+ * settings scope to it (`//host/path/:<key>`), as npm sends them: a token as
+ * Bearer, `_auth` (base64 of `user:pass`) as Basic, and `username` with
+ * `_password` (base64) as Basic. The longest matching prefix wins, so a
+ * credential is sent to its own registry and to no other.
  */
-function tokenFor(
+function authorizationFor(
   settings: Record<string, string>,
   registry: string
 ): string | undefined {
-  const bare = registry.replace(/^[a-z]+:/i, "");
-  let best: { length: number; token: string } | undefined;
+  const bare = registry.replace(/^[a-z]+:/i, "").toLowerCase();
+  // Each registry prefix's credentials, by key; keys from the environment
+  // come in lower case, so every key is read that way.
+  const byPrefix = new Map<string, Record<string, string>>();
   for (const [key, value] of Object.entries(settings)) {
-    // Case aside: a token set in the environment comes in lower case.
-    if (!key.toLowerCase().endsWith(":_authtoken")) continue;
-    const prefix = withSlash(key.slice(0, -":_authtoken".length));
-    if (bare.startsWith(prefix) && prefix.length > (best?.length ?? 0)) {
-      best = { length: prefix.length, token: value };
+    const lower = key.toLowerCase();
+    const at = lower.lastIndexOf(":");
+    const name = lower.slice(at + 1);
+    if (at <= 0 || !lower.startsWith("//") || !CREDENTIAL_KEYS.includes(name)) {
+      continue;
     }
+    const prefix = withSlash(lower.slice(0, at));
+    byPrefix.set(prefix, { ...byPrefix.get(prefix), [name]: value });
   }
-  return best?.token;
+  const prefix = [...byPrefix.keys()]
+    .filter(each => bare.startsWith(each))
+    .sort((a, b) => b.length - a.length)[0];
+  const found = prefix === undefined ? undefined : byPrefix.get(prefix);
+  if (found === undefined) return undefined;
+  if (found._authtoken) return `Bearer ${found._authtoken}`;
+  if (found._auth) return `Basic ${found._auth}`;
+  if (found.username && found._password) {
+    const password = Buffer.from(found._password, "base64").toString("utf8");
+    const pair = `${found.username}:${password}`;
+    return `Basic ${Buffer.from(pair).toString("base64")}`;
+  }
+  return undefined;
 }
 
 /**
@@ -221,13 +250,13 @@ export function pluginRegistry(
   const get: RegistryFetch =
     options.fetch ?? ((url, init) => globalThis.fetch(url, init));
   const request = (url: string, registry: string) => {
-    const token = tokenFor(settings, registry);
+    const authorization = authorizationFor(settings, registry);
     return get(url, {
       // The whole document: the short one installers read leaves out the
       // `nextly` key and the keywords.
       headers: {
         accept: "application/json",
-        ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
+        ...(authorization === undefined ? {} : { authorization }),
       },
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });

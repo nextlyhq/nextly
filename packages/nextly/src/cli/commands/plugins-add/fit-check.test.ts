@@ -107,6 +107,49 @@ describe("checkPluginFits", () => {
   });
 });
 
+describe("the versions offered in place of the one asked for", () => {
+  /** A version that fits by its declaration and says it is a plugin, unless `plugin` is false. */
+  const version = (number: string, core: string, plugin = true) => ({
+    name: "@acme/mixed",
+    version: number,
+    ...(plugin ? { keywords: ["nextly-plugin"] } : {}),
+    nextly: { format: 1, core, databases: ["sqlite"] },
+  });
+  const mixed = registryPackageOf({
+    name: "@acme/mixed",
+    "dist-tags": { latest: "3.0.0" },
+    versions: {
+      "1.0.0": version("1.0.0", ">=0.0.2-alpha.0"),
+      // Fits by its declaration, but `add` would refuse it: not a Nextly plugin.
+      "2.0.0": version("2.0.0", ">=0.0.2-alpha.0", false),
+      "3.0.0": version("3.0.0", ">=99.0.0"),
+    },
+  });
+
+  it("are only versions add itself would take: an earlier one that isn't a plugin is passed over", () => {
+    let refused: unknown;
+    try {
+      checkPluginFits({
+        name: "@acme/mixed",
+        version: "3.0.0",
+        manifest: mixed.versions["3.0.0"] ?? {},
+        site: SITE,
+        found: mixed,
+      });
+    } catch (error) {
+      refused = error;
+    }
+    expect(refused).toMatchObject({
+      code: "PLUGIN_DOES_NOT_FIT",
+      next: expect.stringContaining("@acme/mixed@1.0.0"),
+    });
+  });
+
+  it("offers no newer version add would refuse", () => {
+    expect(newerFittingVersion(mixed, "1.0.0", SITE)).toBeUndefined();
+  });
+});
+
 describe("newerFittingVersion", () => {
   it("names the newest version after the one added that fits, and none when it is the newest", () => {
     const { found } = fixture("@acme/existing", "1.0.0");
