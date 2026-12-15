@@ -108,12 +108,19 @@ describe("useDocumentMenuActions", () => {
   });
 
   it("carries the reason a row can't run, as the header's row does", () => {
-    can.mockImplementation(permission => permission !== "unpublish-pages");
     const { menu } = both({ documentLocked: true });
     const discard = menu?.danger.find(row => row.id === "discard-draft");
     expect(discard?.disabledReason).toBe(
       "This document is being edited elsewhere"
     );
+  });
+
+  it("holds Unpublish where the pair draws no arrow to hold it", () => {
+    // May unpublish, but neither publish nor change the page: the pair
+    // draws neither Publish nor Save, so no arrow; Unpublish is here.
+    can.mockImplementation(permission => permission !== "publish-pages");
+    const { menu } = both({ canEdit: false, isDirty: false });
+    expect(ids(menu?.danger)).toContain("unpublish");
     can.mockImplementation(() => true);
   });
 });

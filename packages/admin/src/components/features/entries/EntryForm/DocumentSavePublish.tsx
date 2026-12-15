@@ -44,12 +44,10 @@ import { useKeyboardShortcuts } from "@admin/hooks/useKeyboardShortcuts";
 import { cn } from "@admin/lib/utils";
 import type { Release, ReleaseDocumentRef } from "@admin/types/releases";
 
-import { isReviewStepActionId } from "./document-actions";
 import {
   ActionOptionsMenu,
   COMPACT_MENU_CLASS,
   CompactLeadingAction,
-  compactRows,
   DOCUMENT_OPTIONS_LABEL,
   PUBLISH_OPTIONS_LABEL,
   type Bound,
@@ -59,8 +57,8 @@ import {
   useHostedStored,
   useSaveChipDrawn,
 } from "./DocumentActionsContext";
-import { bindingsThroughRun } from "./DocumentSurfaceControls";
 import { useDocumentIdentity } from "./EntryFormContext";
+import { pairRows } from "./pair-arrow";
 import {
   LIFE_STAGE_LABEL,
   lifeStage,
@@ -73,7 +71,6 @@ import {
   NOTHING_TO_SAVE,
   goesLiveText,
   publishButtonView,
-  publishShown,
   saveButtonView,
   type PublishButtonView,
   type SaveButtonView,
@@ -202,7 +199,9 @@ function HostedSaveAndPublish({
       stored?.at ??
       null,
   });
-  const withPublish = publishShown(lifecycle);
+  // What the pair draws, as the document's ⋯ rows read it too.
+  const { reviewLead, withPublish, canSave, options, danger } =
+    pairRows(hosted);
   const publish = withPublish
     ? publishButtonView({
         lifecycle,
@@ -212,11 +211,6 @@ function HostedSaveAndPublish({
       })
     : null;
   const failure = failureOf(hosted);
-  // Absent where this person may not change the document: nothing then
-  // claims to save it.
-  const canSave =
-    hosted.bindings.save !== undefined &&
-    hosted.actions.some(action => action.id === "save");
   // Held while Publish stores the work, which it says itself.
   const held =
     hosted.storingAction === "publish" ? PUBLISHING_REASON : saveHeld(hosted);
@@ -249,17 +243,6 @@ function HostedSaveAndPublish({
     { name: "document-nothing-to-save" }
   );
 
-  // Save is drawn beside the leading action, so it is no row of the arrow;
-  // the steps beside it (Request changes…) are, as the pair draws no second
-  // button for them.
-  const { primary, options, danger } = compactRows(
-    hosted.actions,
-    bindingsThroughRun(hosted),
-    { withSave: false }
-  );
-  // Where the review decides what leads (its step, or a Publish it holds),
-  // that is drawn in Publish's place, as the header draws it.
-  const reviewLead = reviewLeadOf(primary);
   // An arrow only where it has a row to hold: one that opens empty reads
   // as broken.
   const hasRows = options.length + danger.length > 0;
@@ -351,19 +334,6 @@ function HostedSaveAndPublish({
       </div>
     </FailureNotice>
   );
-}
-
-/**
- * The leading action where the review decides it: its step that leads
- * (Submit for review, Approve), or a Publish the workflow holds. Undefined
- * where Publish leads as it does without a workflow.
- */
-function reviewLeadOf(primary: Bound | undefined): Bound | undefined {
-  if (primary === undefined) return undefined;
-  const { id, hold } = primary.action;
-  return isReviewStepActionId(id) || (id === "publish" && hold !== undefined)
-    ? primary
-    : undefined;
 }
 
 /**

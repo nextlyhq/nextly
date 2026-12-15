@@ -16,8 +16,9 @@ import {
   type DocumentAction,
   type EditorDocumentAction,
 } from "./document-actions";
-import { compactRows, reasonFor } from "./DocumentActionBar";
+import { reasonFor } from "./DocumentActionBar";
 import { useDocumentActionsContext } from "./DocumentActionsContext";
+import { pairRows } from "./pair-arrow";
 import {
   NOTHING_CHANGED_REASON,
   type BeforeDocumentAction,
@@ -144,11 +145,10 @@ export function useDocumentMenuActions(): DocumentMenuActions | null {
   if (hosted === null) return null;
   const { document, danger } = menuGroups(offeredActions(hosted));
   // What the pair's arrow keeps of the destructive rows, from the one answer
-  // the pair draws by.
+  // the pair draws by; none where it draws no arrow to keep them on.
+  const pair = pairRows(hosted);
   const onArrow = new Set(
-    compactRows(hosted.actions, hosted.bindings).danger.map(
-      entry => entry.action.id
-    )
+    pair.arrow ? pair.danger.map(entry => entry.action.id) : []
   );
   return {
     document: document.map(publishedAction),

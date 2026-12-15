@@ -111,6 +111,30 @@ describe("useDocumentPublishHolds", () => {
     expect(holds).toBeNull();
   });
 
+  it("is not known on a collection that doesn't publish, whose rules hold Save instead", async () => {
+    const notes = {
+      name: "notes",
+      label: "Notes",
+      fields: [
+        { name: "summary", type: "text", label: "Summary", required: true },
+      ],
+    } as never;
+    function NotesForm(): ReactElement {
+      const made = useEntryForm({
+        collection: notes,
+        mode: "edit",
+        entry: draft,
+      });
+      return (
+        <FormProvider {...made.form}>
+          <Holds />
+        </FormProvider>
+      );
+    }
+    render(<NotesForm />);
+    await waitFor(() => expect(holds).toBeNull());
+  });
+
   it("is not known outside a form", () => {
     render(<Holds />);
     expect(holds).toBeNull();

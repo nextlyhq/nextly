@@ -131,5 +131,9 @@ describe("the checks control and what holds publishing back", () => {
       "a",
       expect.objectContaining({ id: "alt" })
     );
+    // The canvas first, so the setting opens on a block in view.
+    expect(onShowCanvas.mock.invocationCallOrder[0]).toBeLessThan(
+      editor.askSetting.mock.invocationCallOrder[0] ?? 0
+    );
   });
 });

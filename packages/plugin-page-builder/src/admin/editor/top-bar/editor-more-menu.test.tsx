@@ -16,6 +16,8 @@ type Action = { id: string; label: string; disabledReason?: string };
 
 let actions: { actions: Action[]; run: (id: string) => unknown } | null = null;
 let menu: { document: Action[]; danger: Action[] } | null = null;
+/** The page's Details, where the editor offers them; a page's usual case. */
+let details: object | null = { shown: false };
 const run = vi.fn(() => Promise.resolve({ ok: true }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
@@ -23,6 +25,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   PIN_TO_DASHBOARD_ACTION: "pin-to-dashboard",
   useDocumentActions: () => actions,
   useDocumentMenuActions: () => menu,
+  useDocumentDetails: () => details,
 }));
 
 const { EditorMoreMenu } = await import("./editor-more-menu");
@@ -52,6 +55,7 @@ const rows = (): string[] =>
 beforeEach(() => {
   actions = null;
   menu = null;
+  details = { shown: false };
   run.mockClear();
 });
 afterEach(cleanup);
@@ -164,6 +168,20 @@ describe("a page's ⋯ menu", () => {
       "Delete page…",
     ]);
     expect(screen.getAllByRole("separator")).toHaveLength(1);
+  });
+
+  it("keeps the way to the form first where the editor gives the page no Details", async () => {
+    pageMenu();
+    details = null;
+    const openAsForm = vi.fn();
+    render(<EditorMoreMenu onOpenAsForm={openAsForm} page={PAGE} />);
+    await openMenu();
+    expect(rows()[0]).toBe("Open in the content editor");
+    expect(rows()).toContain("Delete page…");
+    await userEvent.click(
+      screen.getByRole("menuitem", { name: "Open in the content editor" })
+    );
+    expect(openAsForm).toHaveBeenCalledTimes(1);
   });
 
   it.each([

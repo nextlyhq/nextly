@@ -58,10 +58,16 @@ const NO_FORM = createFormControl<FieldValues>().control;
 /**
  * Records the rules a form's Publish validates with, for
  * `useDocumentPublishHolds` to judge its values by. Called by the editor that
- * owns the form, with the same schema its resolver uses for a publish.
+ * owns the form, with the same schema its resolver uses for a publish. Only
+ * where the collection publishes: elsewhere the same rules hold its Save, and
+ * nothing is said about publishing.
  */
-export function recordPublishRules(control: object, rules: PublishRules): void {
-  PUBLISH_RULES.set(control, rules);
+export function recordPublishRules(
+  control: object,
+  rules: PublishRules,
+  collection: { status?: boolean | undefined }
+): void {
+  if (collection.status === true) PUBLISH_RULES.set(control, rules);
 }
 
 /** One field publishing would refuse now. */

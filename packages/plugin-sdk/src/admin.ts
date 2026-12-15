@@ -326,7 +326,8 @@ export { useLeaveWithoutWarning } from "@nextlyhq/admin/kit/document";
  *   the header's order with each row's reason, less what the pair's Publish
  *   arrow holds (Unpublish). The same rows `useDocumentActions().actions`
  *   lists, read before that list flattens the arrow's rows into `menu`; run
- *   one with `run(id)`. Null outside a document editor.
+ *   one with `run(id)`. Null outside a document editor. Intended to be
+ *   stable once the page editor that first uses it settles.
  *
  * Running an action never bypasses the editor: a colleague's claim, a past
  * version on screen, a save in flight and the questions Unpublish and Discard

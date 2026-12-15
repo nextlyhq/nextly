@@ -252,8 +252,11 @@ export interface PageFinding extends PageCheckResult {
   readonly key: string;
   /** The block's name as Layers shows it, where the finding is on one. */
   readonly block?: string;
-  /** Whether it holds publishing back, as its check says; else a suggestion. */
-  readonly holds: boolean;
+  /**
+   * Whether it holds publishing back, as its check says; else (and where
+   * absent) a suggestion.
+   */
+  readonly holds?: boolean;
 }
 
 /** What a run found, and which checks could not run. */
@@ -468,6 +471,6 @@ export interface PageCheckCounts {
 export function pageCheckCounts(
   findings: readonly PageFinding[]
 ): PageCheckCounts {
-  const holds = findings.filter(finding => finding.holds).length;
+  const holds = findings.filter(finding => finding.holds === true).length;
   return { holds, suggestions: findings.length - holds };
 }

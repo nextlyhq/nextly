@@ -178,30 +178,31 @@ test.describe("where a page opens", () => {
 });
 
 test.describe("the builder's ⋯ menu", () => {
-  test("Open in the content editor carries an unsaved edit to the form and back, asking nothing", async ({
+  test("offers no way out to the form: Details holds the page's fields, keeping an unsaved edit", async ({
     page,
   }) => {
-    const title = `Open in the content editor ${RUN}`;
+    const title = `Details instead of the form ${RUN}`;
     const id = await savePage(page.request, title);
     await gotoAdmin(page, `${LIST}/${id}/builder?field=content`);
     await builderOpen(page);
     await deleteSecondHeading(page);
 
+    // The form's own ⋯ rows, and no way out to the form itself.
     await moreMenu(page);
-    await page
-      .getByRole("menuitem", { name: "Open in the content editor" })
-      .click();
-    await expect(page).toHaveURL(formAt(id));
-    await expect(leaveQuestion(page)).toHaveCount(0);
-    // The form holds the edit, unsaved.
-    const bar = page.getByTestId("document-bar");
-    await expect(bar.getByText("Unsaved changes")).toBeVisible();
+    await expect(
+      page.getByRole("menuitem", { name: "Delete page…" })
+    ).toBeVisible();
+    await expect(
+      page.getByRole("menuitem", { name: "Open in the content editor" })
+    ).toHaveCount(0);
+    await page.keyboard.press("Escape");
 
-    // And back to the builder by the bar's way in, on its main button's
-    // menu: the edit is still there.
-    await chooseFromMainMenu(page, "Open in builder");
-    await expect(page).toHaveURL(builderAt(id));
+    // Details and back, asking nothing: the edit is still there.
+    const views = page.getByRole("group", { name: "View" });
+    await views.getByRole("button", { name: "Details" }).click();
+    await expect(page).toHaveURL(/[?&]view=details/);
     await expect(leaveQuestion(page)).toHaveCount(0);
+    await views.getByRole("button", { name: "Page" }).click();
     await expect(await block(page, FIRST)).toBeVisible();
     await expect(await block(page, SECOND)).toHaveCount(0);
   });

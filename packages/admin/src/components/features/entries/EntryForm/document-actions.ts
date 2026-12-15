@@ -506,7 +506,9 @@ const BUILT_IN_ACTIONS: readonly ActionRule[] = [
     placement: "menu",
     group: "document",
     mutates: true,
-    edits: true,
+    // A copy is a create, which its own permission judges: someone who may
+    // create entries but not change this one may still copy it.
+    edits: false,
   },
   /*
    * The document's id, copied whole, where the title's menu is open anyway:

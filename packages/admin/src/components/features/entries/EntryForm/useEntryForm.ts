@@ -1014,8 +1014,9 @@ export function useEntryForm({
     mode: "onSubmit",
   });
   // The rules Publish judges the form by, for a view that lists what would
-  // hold publishing before it is pressed (`useDocumentPublishHolds`).
-  recordPublishRules(form.control, schema);
+  // hold publishing before it is pressed (`useDocumentPublishHolds`): only
+  // where the collection publishes, since elsewhere they hold Save.
+  recordPublishRules(form.control, schema, collection);
   const formRestore = useFormRestore(form);
 
   // Reset the form to the entry when the entry changes. defaultValues is

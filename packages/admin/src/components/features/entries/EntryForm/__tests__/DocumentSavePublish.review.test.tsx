@@ -187,6 +187,13 @@ describe("the review's leading step takes Publish's place", () => {
     drawn({ workflowAttached: false });
     expect(screen.queryByTestId("document-review-stage")).toBeNull();
   });
+
+  it("shows no stage for a part that stands in none, a live page with nothing waiting", () => {
+    drawn({
+      review: { ...review([]), part: { ...inReview, stage: null } },
+    });
+    expect(screen.queryByTestId("document-review-stage")).toBeNull();
+  });
 });
 
 describe("a Publish the workflow holds", () => {

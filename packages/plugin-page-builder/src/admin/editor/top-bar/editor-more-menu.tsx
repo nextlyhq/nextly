@@ -27,6 +27,7 @@ import { MESSAGE_WORDS } from "@nextlyhq/builder";
 import {
   PIN_TO_DASHBOARD_ACTION,
   useDocumentActions,
+  useDocumentDetails,
   useDocumentMenuActions,
   type DocumentAction,
 } from "@nextlyhq/plugin-sdk/admin";
@@ -72,7 +73,7 @@ export function EditorMoreMenu({
   return page === undefined ? (
     <OtherDocumentMenu onOpenAsForm={onOpenAsForm} />
   ) : (
-    <PageMenu title={page.title} />
+    <PageMenu title={page.title} onOpenAsForm={onOpenAsForm} />
   );
 }
 
@@ -136,14 +137,28 @@ function ActionRow({
   );
 }
 
-/** A page's ⋯: the entry form's own rows, run through the document's actions. */
-function PageMenu({ title }: { title: string }): React.JSX.Element | null {
+/**
+ * A page's ⋯: the entry form's own rows, run through the document's actions;
+ * first, where the editor gives the page no Details, the way to its form.
+ */
+function PageMenu({
+  title,
+  onOpenAsForm,
+}: {
+  title: string;
+  onOpenAsForm: (() => void) | undefined;
+}): React.JSX.Element | null {
   const actions = useDocumentActions();
   const menu = useDocumentMenuActions();
+  // The page's fields are its Details where the editor offers them; only
+  // where it doesn't is the form a place of its own to go to.
+  const formWay = useDocumentDetails() === null ? onOpenAsForm : undefined;
   const [asking, setAsking] = React.useState(false);
   if (actions === null || menu === null) return null;
   const { document, danger } = menu;
-  if (document.length + danger.length === 0) return null;
+  if (document.length + danger.length === 0 && formWay === undefined) {
+    return null;
+  }
   const run = (id: string) => {
     void actions.run(id);
   };
@@ -152,6 +167,16 @@ function PageMenu({ title }: { title: string }): React.JSX.Element | null {
       <DropdownMenu>
         <MoreTrigger />
         <DropdownMenuContent align="end" className="nx-pb-more-menu">
+          {formWay === undefined ? null : (
+            <>
+              <DropdownMenuItem onSelect={formWay}>
+                {OPEN_AS_FORM}
+              </DropdownMenuItem>
+              {document.length + danger.length > 0 ? (
+                <DropdownMenuSeparator />
+              ) : null}
+            </>
+          )}
           {document.map(action => (
             <ActionRow
               key={action.id}
