@@ -10,18 +10,21 @@ import { Button } from "@nextlyhq/ui";
 import * as React from "react";
 
 import {
-  inSharedStyleFilter,
-  sharedStyleFilterEmpty,
-  SHARED_STYLE_FILTERS,
   SHARED_STYLE_COUNTING_NOTE,
   SHARED_STYLE_UNCOUNTABLE_NOTE,
   SHARED_STYLE_UNUSED_UNCERTAIN,
   SHARED_STYLES_WORD,
-  type SharedStyleFilter,
   type SharedStyleRow,
 } from "../../styles/shared-style-library";
 
 import type { Issue } from "./shared-styles-usage";
+import { FilterCount, UsageFilterPills } from "./usage-filter";
+import {
+  inSharedStyleFilter,
+  sharedStyleFilterEmpty,
+  type SharedStyleFilter,
+  type SharedStyleStanding,
+} from "./usage-filter-rule";
 import {
   BackgroundJobsLink,
   CountedByJobs,
@@ -30,60 +33,53 @@ import {
 } from "./usage-reads";
 
 /**
- * All · Used · Unused · Locked, each with how many styles it holds. Used and
- * Unused are counted only once every count is exact: while some pages are
- * still being counted, or some usage is still being read, a number there
+ * The filters over the list: All, Unused and Used on this page, and Locked
+ * beside them, each with how many styles it leaves of those the other one
+ * lists. Unused is counted only once every count is exact, and Used on this
+ * page only once the open page is read in full: until then a number there
  * would be a guess.
  */
 export function FilterBar({
   rows,
   filter,
   onFilter,
-  usageOf,
+  standingOf,
   exact,
+  pageRead,
 }: {
   rows: readonly SharedStyleRow[];
   filter: SharedStyleFilter;
   onFilter: (filter: SharedStyleFilter) => void;
-  usageOf: (row: SharedStyleRow) => "used" | "unused" | undefined;
+  standingOf: (row: SharedStyleRow) => SharedStyleStanding;
+  /** Whether every style's count is exact. */
   exact: boolean;
+  /** Whether the open page was read in full. */
+  pageRead: boolean;
 }): React.JSX.Element {
   const countOf = (candidate: SharedStyleFilter): number | undefined => {
-    if ((candidate === "used" || candidate === "unused") && !exact) {
-      return undefined;
-    }
-    return rows.filter(row => inSharedStyleFilter(row, candidate, usageOf(row)))
-      .length;
+    if (candidate.usage === "unused" && !exact) return undefined;
+    if (candidate.usage === "page" && !pageRead) return undefined;
+    return rows.filter(row =>
+      inSharedStyleFilter(row, candidate, standingOf(row))
+    ).length;
   };
   return (
-    <div className="nx-shared-styles__filters" role="group" aria-label="Show">
-      <div className="nx-vars__seg">
-        {SHARED_STYLE_FILTERS.map(({ filter: candidate, word }) => {
-          const count = countOf(candidate);
-          return (
-            <button
-              key={candidate}
-              type="button"
-              className="nx-shared-styles__filter"
-              aria-pressed={filter === candidate}
-              aria-label={
-                count === undefined ? word : `${word} ${String(count)}`
-              }
-              onClick={() => onFilter(candidate)}
-            >
-              {word}
-              {count === undefined ? null : (
-                <span
-                  className="nx-shared-styles__filter-count"
-                  aria-hidden="true"
-                >
-                  {count}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
+    <div className="nx-shared-styles__filters">
+      <UsageFilterPills
+        label={`Show ${SHARED_STYLES_WORD}`}
+        value={filter.usage}
+        onChange={usage => onFilter({ ...filter, usage })}
+        countOf={usage => countOf({ ...filter, usage })}
+      />
+      <button
+        type="button"
+        className="nx-usage-filter__choice"
+        aria-pressed={filter.locked}
+        onClick={() => onFilter({ ...filter, locked: !filter.locked })}
+      >
+        Locked
+        <FilterCount count={countOf({ ...filter, locked: true })} />
+      </button>
     </div>
   );
 }
@@ -258,9 +254,14 @@ export function countingNotes(
 export function unusedWithheld(
   filter: SharedStyleFilter,
   found: readonly SharedStyleRow[],
-  usageOf: (row: SharedStyleRow) => "used" | "unused" | undefined
+  standingOf: (row: SharedStyleRow) => SharedStyleStanding
 ): boolean {
-  return filter === "unused" && found.some(row => usageOf(row) === undefined);
+  return (
+    filter.usage === "unused" &&
+    found.some(
+      row => (!filter.locked || row.locked) && standingOf(row).use === undefined
+    )
+  );
 }
 
 /**
@@ -328,11 +329,7 @@ export function StyleList({
   }
   if (found.length === 0) {
     return (
-      <p className="nx-vars__empty">
-        {filter === "all"
-          ? `No ${SHARED_STYLES_WORD} match “${query}”.`
-          : sharedStyleFilterEmpty(filter, query)}
-      </p>
+      <p className="nx-vars__empty">{sharedStyleFilterEmpty(filter, query)}</p>
     );
   }
   return <ul className="nx-vars__list">{children}</ul>;

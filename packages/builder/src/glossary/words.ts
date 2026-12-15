@@ -37,6 +37,19 @@ export const USAGE_COUNT_WORDS = {
     "Some pages can't be counted, so unused colors can't be listed safely.",
 } as const;
 
+/**
+ * Which rows the Design panel's Colors and Styles tabs list, by what uses
+ * them: the filter above each list.
+ */
+export const USAGE_FILTER_WORDS = {
+  all: "All",
+  unused: "Unused",
+  page: "Used on this page",
+} as const;
+
+/** A choice of the usage filter. */
+export type UsageFilter = keyof typeof USAGE_FILTER_WORDS;
+
 /** The space between a container's blocks, and how they spread. */
 export const GAP_WORDS = {
   gap: "Gap",

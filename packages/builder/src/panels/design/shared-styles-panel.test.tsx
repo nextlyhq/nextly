@@ -212,7 +212,7 @@ describe("the list", () => {
       )?.textContent;
     };
     expect(lineOf("Block styles")).toBe(
-      "Saved styles for one kind of block. ★ Default is the style a block has until you pick another."
+      "Saved styles for one kind of block. ★ marks the default, the style a block has until you pick another."
     );
     expect(lineOf("Shared styles")).toBe("Your own styles for any block.");
     // Shown as text, not only said.
@@ -246,7 +246,7 @@ describe("the list", () => {
     expect(within(looks).getByText("Outline")).toBeTruthy();
   });
 
-  it("lists each block type's own look first, with the ★ Default badge and no count, and edits a look on a click", async () => {
+  it("lists each block type's own look first, with its default badge and no count, and edits a look on a click", async () => {
     const primary: NamedClass = {
       id: "look:core/button:primary",
       slug: "button-primary",
@@ -283,13 +283,13 @@ describe("the list", () => {
       return copy.textContent ?? "";
     };
     expect(rows.map(drawn)).toEqual([
-      "ButtonPrimary★ Default",
+      "ButtonPrimary★ Default for Button",
       "ButtonOutline",
     ]);
     // The own look says what it covers, in place of a count, to a screen
     // reader as in its tooltip.
     expect(nameOf(rows[0] as HTMLElement)).toBe(
-      "Primary, default, Every button starts from this style"
+      "Primary, Default for Button, Every button starts from this style"
     );
     expect(rows.map(each => each.getAttribute("aria-pressed"))).toEqual([
       "false",
@@ -401,8 +401,10 @@ describe("the list", () => {
         .getAllByRole("button", { pressed: false })
         .map(each => nameOf(each));
     // The control: with no search, both are listed.
-    const primaryName = "Primary, default, Every button starts from this style";
-    const squareName = "Square, default, Every image starts from this style";
+    const primaryName =
+      "Primary, Default for Button, Every button starts from this style";
+    const squareName =
+      "Square, Default for Image, Every image starts from this style";
     expect(lookNames()).toEqual([primaryName, squareName]);
     fireEvent.change(search, { target: { value: "Square" } });
     expect(lookNames()).toEqual([squareName]);
@@ -703,7 +705,7 @@ describe("counts", () => {
         "Some pages haven't been counted yet, so the numbers are minimums and no style can be called unused or removed."
       )
     ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Unused" })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "Unused" })).toBeTruthy();
   });
 
   it("asks about an id holding a newline as that one id", async () => {
@@ -1320,31 +1322,73 @@ describe("the filters", () => {
       .queryAllByRole("button")
       .filter(button => button.hasAttribute("data-shared-style"))
       .map(button => button.getAttribute("data-shared-style"));
-  const filters = () => screen.getByRole("group", { name: "Show" });
-  const pick = (name: RegExp) =>
-    fireEvent.click(within(filters()).getByRole("button", { name }));
+  const usageFilter = () =>
+    screen.getByRole("radiogroup", { name: "Show shared styles" });
+  const choice = (name: RegExp) =>
+    within(usageFilter()).getByRole("radio", { name });
+  const pick = (name: RegExp) => fireEvent.click(choice(name));
+  const locked = () => screen.getByRole("button", { name: /^Locked/ });
   const LOCKED_OLD: NamedClass = { ...OLD, locked: true };
 
-  it("shows used, unused or locked styles, each counted once every count is exact", async () => {
+  it("offers All, Unused and Used on this page, each counted once every count is exact", async () => {
     const { access } = accessOf({
       styles: { "c-card": reach({ pages: 4 }) },
     });
-    await panel({ library: [CARD, HERO, LOCKED_OLD], access });
-    const segment = (name: RegExp) =>
-      within(filters()).getByRole("button", { name });
-    expect(segment(/^All 3$/).getAttribute("aria-pressed")).toBe("true");
-    expect(segment(/^Used 1$/)).toBeTruthy();
-    expect(segment(/^Unused 2$/)).toBeTruthy();
-    expect(segment(/^Locked 1$/)).toBeTruthy();
+    await panel({
+      library: [CARD, HERO, LOCKED_OLD],
+      access,
+      // Hero is on the open page and on no saved one; Card only elsewhere.
+      pageBlocks: { counts: new Map([["c-hero", 2]]), complete: true },
+    });
+    expect(
+      within(usageFilter())
+        .getAllByRole("radio")
+        .map(radio => radio.textContent)
+    ).toEqual(["All 3", "Unused 1", "Used on this page 1"]);
+    expect(choice(/^All/).getAttribute("aria-checked")).toBe("true");
     pick(/^Unused/);
-    expect(shownRows()).toEqual(["c-hero", "c-old"]);
-    expect(segment(/^Unused 2$/).getAttribute("aria-pressed")).toBe("true");
-    pick(/^Locked/);
     expect(shownRows()).toEqual(["c-old"]);
-    pick(/^Used/);
-    expect(shownRows()).toEqual(["c-card"]);
+    expect(choice(/^Unused/).getAttribute("aria-checked")).toBe("true");
+    pick(/^Used on this page/);
+    expect(shownRows()).toEqual(["c-hero"]);
     pick(/^All/);
     expect(shownRows()).toEqual(["c-card", "c-hero", "c-old"]);
+  });
+
+  it("keeps Locked a filter of its own, narrowing whatever the usage filter lists", async () => {
+    const { access } = accessOf({
+      styles: { "c-card": reach({ pages: 4 }) },
+    });
+    const LOCKED_CARD: NamedClass = { ...CARD, locked: true };
+    await panel({ library: [LOCKED_CARD, HERO, LOCKED_OLD], access });
+    expect(locked().getAttribute("aria-pressed")).toBe("false");
+    expect(locked().textContent).toBe("Locked 2");
+    fireEvent.click(locked());
+    expect(shownRows()).toEqual(["c-card", "c-old"]);
+    // Both at once: Hero is unused but not locked, Card locked but used.
+    pick(/^Unused/);
+    expect(shownRows()).toEqual(["c-old"]);
+    expect(locked().getAttribute("aria-pressed")).toBe("true");
+    // Each count is of what the other filter leaves.
+    expect(choice(/^Unused/).textContent).toBe("Unused 1");
+    expect(locked().textContent).toBe("Locked 1");
+    // Turned off, the usage filter stands as it was chosen.
+    fireEvent.click(locked());
+    expect(choice(/^Unused/).getAttribute("aria-checked")).toBe("true");
+    expect(shownRows()).toEqual(["c-hero", "c-old"]);
+  });
+
+  it("moves through the usage filter with the arrow keys, one stop in the tab order", async () => {
+    await panel({ library: [CARD, HERO], access: accessOf().access });
+    fireEvent.keyDown(choice(/^All/), { key: "ArrowLeft" });
+    const last = choice(/^Used on this page/);
+    expect(last.getAttribute("aria-checked")).toBe("true");
+    expect(document.activeElement).toBe(last);
+    expect(
+      within(usageFilter())
+        .getAllByRole("radio")
+        .map(radio => radio.tabIndex)
+    ).toEqual([-1, -1, 0]);
   });
 
   it("counts every style, not only the ones on screen", async () => {
@@ -1359,24 +1403,45 @@ describe("the filters", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    expect(
-      within(filters()).getByRole("button", { name: /^Used 1$/ })
-    ).toBeTruthy();
-    expect(
-      within(filters()).getByRole("button", { name: /^Unused 59$/ })
-    ).toBeTruthy();
+    expect(choice(/^Unused 59$/)).toBeTruthy();
   });
 
-  it("gives no used or unused count while some pages are still being counted", async () => {
+  it("gives no unused count while some pages are still being counted", async () => {
     const { access } = accessOf({
       whole: false,
       styles: { "c-card": reach({ pages: 4 }, false) },
     });
     await panel({ library: [CARD, HERO, LOCKED_OLD], access });
-    const names = within(filters())
-      .getAllByRole("button")
-      .map(button => button.getAttribute("aria-label"));
-    expect(names).toEqual(["All 3", "Used", "Unused", "Locked 1"]);
+    const names = () =>
+      [...within(usageFilter()).getAllByRole("radio"), locked()].map(
+        button => button.textContent
+      );
+    // The open page is read in full, so what it uses is certain.
+    expect(names()).toEqual([
+      "All 3",
+      "Unused",
+      "Used on this page 0",
+      "Locked 1",
+    ]);
+    // Locked among the unused waits for the same counts.
+    pick(/^Unused/);
+    expect(names()).toEqual([
+      "All 3",
+      "Unused",
+      "Used on this page 0",
+      "Locked",
+    ]);
+  });
+
+  it("gives no count of the open page's styles while it could not be read in full", async () => {
+    await panel({
+      library: [CARD, HERO],
+      access: accessOf().access,
+      pageBlocks: { counts: new Map([["c-card", 1]]), complete: false },
+    });
+    expect(choice(/^Used on this page/).textContent).toBe("Used on this page");
+    pick(/^Used on this page/);
+    expect(shownRows()).toEqual(["c-card"]);
   });
 
   it("lists under Unused only styles certainly unused, saying why while counting", async () => {
@@ -1403,9 +1468,6 @@ describe("the filters", () => {
     expect(
       screen.getAllByRole("link", { name: "How background jobs run" })
     ).toHaveLength(1);
-    // A counted use is a use, counted in full or not.
-    pick(/^Used/);
-    expect(shownRows()).toEqual(["c-card"]);
   });
 
   it("lists proven-unused styles while an unrelated count is cut short", async () => {
@@ -1459,15 +1521,21 @@ describe("the filters", () => {
     await panel({ library: [CARD], access });
     pick(/^Unused/);
     expect(screen.getByText("No unused shared styles.")).toBeTruthy();
-    pick(/^Locked/);
+    pick(/^Used on this page/);
+    expect(
+      screen.getByText("No shared styles used on this page.")
+    ).toBeTruthy();
+    pick(/^All/);
+    fireEvent.click(locked());
     expect(screen.getByText("No locked shared styles.")).toBeTruthy();
-    pick(/^Used/);
+    pick(/^Unused/);
+    expect(screen.getByText("No locked unused shared styles.")).toBeTruthy();
     fireEvent.change(
       screen.getByRole("searchbox", { name: "Search shared styles" }),
       { target: { value: "margin" } }
     );
     expect(
-      screen.getByText("No used shared styles match “margin”.")
+      screen.getByText("No locked unused shared styles match “margin”.")
     ).toBeTruthy();
   });
 });

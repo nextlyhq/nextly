@@ -912,7 +912,7 @@ export function isUnused(
 }
 
 /**
- * Where a style stands for the Used and Unused filters: "used" once any use
+ * Where a style stands for the Unused filter: "used" once any use
  * has been counted, on a block of the open page or a document in the index,
  * complete or not; "unused" only when it certainly is ({@link isUnused}, the
  * one rule removal also reads). Undefined otherwise: not read yet, or a zero
@@ -925,44 +925,6 @@ export function sharedStyleUse(
   if (reach === undefined) return undefined;
   if ((blocks?.count ?? 0) > 0 || reach.documents > 0) return "used";
   return isUnused(blocks, reach) ? "unused" : undefined;
-}
-
-/** Which styles the tab lists: every one, or those used, unused or locked. */
-export type SharedStyleFilter = "all" | "used" | "unused" | "locked";
-
-/** The filters in the order the tab offers them, with their words. */
-export const SHARED_STYLE_FILTERS: readonly {
-  readonly filter: SharedStyleFilter;
-  readonly word: string;
-}[] = [
-  { filter: "all", word: "All" },
-  { filter: "used", word: "Used" },
-  { filter: "unused", word: "Unused" },
-  { filter: "locked", word: "Locked" },
-];
-
-/**
- * Whether a row belongs under a filter. A style whose usage has not been read
- * yet is under neither Used nor Unused until it has.
- */
-export function inSharedStyleFilter(
-  row: Pick<SharedStyleRow, "locked">,
-  filter: SharedStyleFilter,
-  use: "used" | "unused" | undefined
-): boolean {
-  if (filter === "all") return true;
-  if (filter === "locked") return row.locked;
-  return use === filter;
-}
-
-/** What the tab says when a filter, with or without a search, lists nothing. */
-export function sharedStyleFilterEmpty(
-  filter: Exclude<SharedStyleFilter, "all">,
-  query: string
-): string {
-  const word = SHARED_STYLE_FILTERS.find(entry => entry.filter === filter);
-  const kind = `${(word?.word ?? filter).toLowerCase()} ${SHARED_STYLES_WORD}`;
-  return query === "" ? `No ${kind}.` : `No ${kind} match “${query}”.`;
 }
 
 /**

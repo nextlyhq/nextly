@@ -223,7 +223,7 @@ test.describe("block styles in the Styles tab", () => {
     await openStyles(page);
     await expect(
       blockStyles(page).getByText(
-        "Saved styles for one kind of block. ★ Default is the style a block has until you pick another."
+        "Saved styles for one kind of block. ★ marks the default, the style a block has until you pick another."
       )
     ).toBeVisible();
     const shared = page.getByRole("region", { name: "Shared styles" });
@@ -457,13 +457,13 @@ test.describe("block styles in the Styles tab", () => {
     await openStyles(page);
     // The block's own style carries ★ until another does.
     await expect(styleRow(page, "Primary")).toHaveAccessibleName(
-      /^Primary, default/
+      /^Primary, Default for Button/
     );
     const moved = styleWrite(page);
     await chooseFromMenu(page, "Outline", "Set as default");
     await moved;
     await expect(styleRow(page, "Outline")).toHaveAccessibleName(
-      /^Outline, default/
+      /^Outline, Default for Button/
     );
     await expect(styleRow(page, "Primary")).toHaveAccessibleName(
       "Primary, Every button starts from this style"

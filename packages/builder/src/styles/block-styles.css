@@ -138,7 +138,8 @@
   display: none;
 }
 
-/* "★ Default", and "Hidden" in quieter ink. */
+/* "★ Default for Button", and "Hidden" in quieter ink. A long block name
+   wraps inside its badge rather than run past the card. */
 .nx-block-styles__badge {
   display: inline-flex;
   align-items: center;
@@ -150,7 +151,7 @@
   font-size: 10px;
   font-weight: 600;
   line-height: 1.4;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .nx-block-styles__badge[data-quiet] {

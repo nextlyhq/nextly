@@ -70,10 +70,9 @@ export interface BlockStyleActions {
 /** The Block styles section's words, as decided. */
 export const BLOCK_STYLE_WORDS = {
   heading: EDITOR_WORDS.blockStyles as "Block styles",
-  line: "Saved styles for one kind of block. ★ Default is the style a block has until you pick another.",
+  line: "Saved styles for one kind of block. ★ marks the default, the style a block has until you pick another.",
   sharedLine: "Your own styles for any block.",
   setDefault: "Set as default",
-  defaultChip: "★ Default",
   hidden: "Hidden",
   // How widely a style is used, on its card's tooltip and atop its ⋯ menu,
   // where the site's count has no sentence of its own.
@@ -97,6 +96,15 @@ export const BLOCK_STYLE_WORDS = {
   show: "Show",
   remove: "Remove",
 } as const;
+
+/**
+ * "Default for Button": the style a block type's blocks have until another is
+ * picked, named with its block, so it is never read as the default of every
+ * block or of the shared styles.
+ */
+export function defaultForWords(blockTitle: string): string {
+  return `Default for ${blockTitle}`;
+}
 
 /** "New button style": the card that ends a type's styles, and its editor's title. */
 export function newStyleWords(blockTitle: string): string {
