@@ -140,6 +140,45 @@ function withoutLinks(nodes: readonly RichTextNode[]): RichTextNode[] {
   return out;
 }
 
+/** The keys a run of the one restriction's words holds. */
+const PLAIN_WORD_KEYS: ReadonlySet<string> = new Set([
+  "type",
+  "text",
+  "format",
+]);
+
+/**
+ * A leaf copied onto the end of its list, its words joined to the words just
+ * before it when both are plain words of one format: a link's words, taken
+ * out, join the runs beside them, as the one restriction joins adjacent
+ * words, so the turned value has the stored form a value with no link has.
+ */
+function appendLeaf(into: RichTextNode[], node: RichTextNode): void {
+  const last = into.at(-1);
+  if (
+    last !== undefined &&
+    plainWords(last) &&
+    plainWords(node) &&
+    last.format === node.format
+  ) {
+    into[into.length - 1] = {
+      ...last,
+      text: `${String(last.text)}${String(node.text)}`,
+    };
+    return;
+  }
+  into.push({ ...node });
+}
+
+/** Words with only their text and bold or italic: nothing else to keep. */
+function plainWords(node: RichTextNode): boolean {
+  return (
+    node.type === "text" &&
+    typeof node.text === "string" &&
+    Object.keys(node).every(key => PLAIN_WORD_KEYS.has(key))
+  );
+}
+
 /**
  * One list's nodes copied into its copy, in order: a link's children in the
  * link's place among its siblings, and a container's children queued to be
@@ -155,7 +194,7 @@ function copyWithoutLinks(list: ToCopy, pending: ToCopy[]): void {
     if (node.type === "link" || node.type === "autolink") {
       pushReversed(queue, children ?? []);
     } else if (children === undefined) {
-      list.into.push({ ...node });
+      appendLeaf(list.into, node);
     } else {
       const kids: RichTextNode[] = [];
       list.into.push({ ...node, children: kids });
@@ -165,18 +204,29 @@ function copyWithoutLinks(list: ToCopy, pending: ToCopy[]): void {
 }
 
 /**
- * A heading's stored words with every link in them replaced by its words,
- * before the one restriction reads them: what the heading draws inside a
- * link of its own, and holds inside it once turned. Taken out first, so the
- * restriction joins each link's words to the runs beside them as it reads
- * the value, rather than a second walk over words already restricted, whose
- * budget would cut the last lines of a very long heading. An older string
- * holds no links and is returned as it is.
+ * A heading's words as the heading draws them and its readers read them:
+ * through the one restriction once, with the word links in, as its outline
+ * and its anchor read them (`oneParagraphLines`), so at the restriction's
+ * budget all of them keep the same words. Inside a link of the heading's own
+ * each word's link is then taken out of the restricted words, since a link
+ * inside a link is not HTML. Never restricted a second time, whose budget
+ * would cut the last lines of a very long heading. `dropped` is the
+ * restriction's own: whether it left anything out.
  */
-export function linksTakenOut(value: unknown): unknown {
-  if (!isRichTextValue(value)) return value;
+export function headingWords(
+  value: unknown,
+  insideLink: boolean
+): OneParagraph {
+  const kept = toOneParagraph(value);
+  if (!insideLink) return kept;
   return {
-    root: { ...value.root, children: withoutLinks(value.root.children) },
+    ...kept,
+    value: {
+      root: {
+        ...kept.value.root,
+        children: withoutLinks(kept.value.root.children),
+      },
+    },
   };
 }
 
@@ -325,18 +375,34 @@ function headingInline(
   // An entry link a passage cannot hold, or any link around words a field
   // fills: the field replaces the whole value, link and all.
   const fieldWords = bound.includes("text") && url(props.href) !== undefined;
-  // An older heading's string is read as its words, as the heading draws it.
-  const words = paragraphChildren(toOneParagraph(props.text).value);
-  if (linksToEntry(props) || fieldWords) {
-    return { inline: words, dropped: TURN_INTO_WORDS.linkRemoved };
-  }
   const href = url(props.href);
-  if (href === undefined) return { inline: words };
-  return linkedInline(
-    href,
-    props,
-    paragraphChildren(toOneParagraph(linksTakenOut(props.text)).value)
-  );
+  const linked = href !== undefined && !linksToEntry(props) && !fieldWords;
+  // An older heading's string is read as its words, as the heading draws it.
+  const kept = headingWords(props.text, linked);
+  const words = paragraphChildren(kept.value);
+  if (linksToEntry(props) || fieldWords) {
+    return said(kept, { inline: words, dropped: TURN_INTO_WORDS.linkRemoved });
+  }
+  if (!linked || href === undefined) return said(kept, { inline: words });
+  return said(kept, linkedInline(href, props, words));
+}
+
+/**
+ * A heading turned, with what the one restriction left out of its words said
+ * first: the shorter words are stored, so the author is told, as a Rich text
+ * turned into a Heading tells them. What the link loses is said after it.
+ */
+function said(
+  kept: OneParagraph,
+  turned: { readonly inline: RichTextNode[]; readonly dropped?: string }
+): { readonly inline: RichTextNode[]; readonly dropped?: string } {
+  const notes = [
+    kept.dropped ? TURN_INTO_WORDS.onlyLightMarks : undefined,
+    turned.dropped,
+  ].filter((note): note is string => note !== undefined);
+  return notes.length === 0
+    ? { inline: turned.inline }
+    : { inline: turned.inline, dropped: notes.join(". ") };
 }
 
 /**

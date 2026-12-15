@@ -5,6 +5,7 @@
  * space. A heading with no break is drawn exactly as before.
  */
 import {
+  oneParagraphLines,
   takesLineBreaks,
   type AnyBlockDefinition,
   type BlockDocument,
@@ -96,6 +97,38 @@ describe("a heading with a line break, published", () => {
     const lines = firstHeading(html).split("<br/>");
     expect(lines).toHaveLength(70_001);
     expect(lines.at(-1)).toMatch(/^END<\/a><\/h2>$/);
+  });
+
+  it("draws the words its outline reads, for a heading of very many word links inside its link", async () => {
+    // Its outline and its anchor read the words through the one restriction
+    // with the word links in; the page must draw the same words, not more.
+    const links = Array.from({ length: 25_000 }, (_, index) => ({
+      type: "link",
+      url: "https://example.com/word",
+      children: [
+        { type: "text", text: index === 24_999 ? "END" : "w", format: 0 },
+      ],
+    }));
+    const text = {
+      root: {
+        type: "root",
+        children: [{ type: "paragraph", children: links }],
+      },
+    };
+    const read = oneParagraphLines(text);
+    // The fixture reaches the budget: the outline's words stop before END.
+    expect(read.startsWith("w")).toBe(true);
+    expect(read.endsWith("END")).toBe(false);
+    const html = await markup(
+      page(
+        block("title", "core/heading", {
+          text,
+          level: "h2",
+          href: "https://example.com",
+        })
+      )
+    );
+    expect(firstHeading(html).replace(/<[^>]*>/g, "")).toBe(read);
   });
 
   it("draws the break inside the heading's link", async () => {

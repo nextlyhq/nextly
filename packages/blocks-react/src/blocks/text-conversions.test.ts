@@ -539,6 +539,38 @@ describe("a heading's line breaks, turned", () => {
     expect(linked?.children?.length).toBeGreaterThan(0);
   });
 
+  it("says what the one restriction left out of a heading's words, as Text and as Rich text", () => {
+    // More runs than the restriction reads: the last word is not kept, and a
+    // turn that stores the shorter words says so rather than losing them in
+    // silence.
+    const many = Array.from({ length: 50_000 }, (_, index) =>
+      words("x", index % 2 === 0 ? 1 : 2)
+    );
+    const props = { text: root(para(...many, words("END"))), level: "h2" };
+    // The fixture reaches the budget: the restriction itself leaves words out.
+    expect(toOneParagraph(props.text).dropped).toBe(true);
+    const text = turn(block(HEADING_BLOCK, props), TEXT_BLOCK);
+    const rich = turn(block(HEADING_BLOCK, props), RICH_TEXT_BLOCK);
+    expect(text.dropped).toBe(TURN_INTO_WORDS.onlyLightMarks);
+    expect(rich.dropped).toBe(TURN_INTO_WORDS.onlyLightMarks);
+  });
+
+  it("says both the words left out and the link removed, for a heading that links to an entry", () => {
+    const many = Array.from({ length: 50_000 }, (_, index) =>
+      words("x", index % 2 === 0 ? 1 : 2)
+    );
+    const props = {
+      text: root(para(...many, words("END"))),
+      level: "h2",
+      entryCollection: "people",
+      entryId: "p1",
+    };
+    const plan = turn(block(HEADING_BLOCK, props), TEXT_BLOCK);
+    expect(plan.dropped).toBe(
+      `${TURN_INTO_WORDS.onlyLightMarks}. ${TURN_INTO_WORDS.linkRemoved}`
+    );
+  });
+
   it("Heading → Text → Heading gives the same words, breaks and all", () => {
     const text = turn(block(HEADING_BLOCK, { text: BROKEN }), TEXT_BLOCK);
     const back = turn(

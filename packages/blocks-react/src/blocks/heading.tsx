@@ -62,7 +62,7 @@ import {
   type LinkAttributes,
   type LinkProps,
 } from "./props";
-import { HEADING_CONVERTERS, linksTakenOut } from "./text-conversions";
+import { HEADING_CONVERTERS, headingWords } from "./text-conversions";
 
 /** The levels a heading may render. */
 export const HEADING_LEVELS = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
@@ -175,9 +175,9 @@ function drawHeading(
  * each newline a break, and draws the markup it always did.
  */
 function ownWords(value: unknown, insideLink: boolean): ReactNode {
-  // Inside the heading's own link, a word's link is taken out before the one
-  // restriction reads the words, so its words join the runs beside them.
-  const words = toOneParagraph(insideLink ? linksTakenOut(value) : value).value;
+  // The words its outline and anchor read; inside the heading's own link, a
+  // word's link is drawn as its words.
+  const words = headingWords(value, insideLink).value;
   return createElement(RichTextParagraphContent, { value: words });
 }
 
