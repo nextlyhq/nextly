@@ -613,10 +613,13 @@ async function seedEverything(): Promise<void> {
   if (permissionsSeeded) {
     await seedingStep("plugin roles", () => {
       const config = getService("config");
+      // Every plugin the site configures, disabled ones included, so a role
+      // kept in step that none declares any longer is released.
       return seedPluginRoles(
         getService("adapter"),
         collectRoles(config, config.plugins ?? []),
-        getService("logger")
+        getService("logger"),
+        { releaseUndeclared: true }
       );
     });
   }

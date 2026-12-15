@@ -11,7 +11,11 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { seedPermissionsAndRolePresets } from "../../init/seed-permissions";
+import { MetaService } from "../../domains/meta/services/meta-service";
+import {
+  seedPermissionsAndRolePresets,
+  seedPermissionsRolesAndPresets,
+} from "../../init/seed-permissions";
 import { ServiceContainer } from "../../services/index";
 import type { Logger } from "../../services/shared";
 import { definePlugin } from "../plugin-context";
@@ -244,7 +248,7 @@ describe.each(getConfiguredTestDialects())(
       });
       expect(await heldBy(c, "client-editor")).toEqual(["read-articles"]);
       expect(warnings.join("\n")).toContain(
-        'Role "client-editor" ("Client editor", declared by @test/client-roles) was not made: this site already has a role with the slug "client-editor", which is left as it is.'
+        'Role "client-editor" ("Client editor", declared by @test/client-roles) was not made: this site already has a role with the slug "client-editor" that is not kept in step'
       );
     });
 
@@ -290,11 +294,20 @@ describe.each(getConfiguredTestDialects())(
       const role = await c.roles.findRoleIdBySlug("client-editor");
       expect((await c.roles.getRoleById(role!.id)).isSystem).toBe(true);
 
-      // A start whose plugins no longer declare it.
+      // Not asked to release: nothing is.
       await seedPluginRoles(
         handle.adapter as unknown as DrizzleAdapter,
         [],
         logger
+      );
+      expect((await c.roles.getRoleById(role!.id)).isSystem).toBe(true);
+
+      // A start whose plugins no longer declare it.
+      await seedPluginRoles(
+        handle.adapter as unknown as DrizzleAdapter,
+        [],
+        logger,
+        { releaseUndeclared: true }
       );
       expect((await c.roles.getRoleById(role!.id)).isSystem).toBe(false);
       expect(await heldBy(c, "client-editor")).toEqual(before);
@@ -302,6 +315,106 @@ describe.each(getConfiguredTestDialects())(
       await c.roles.updateRole(role!.id, { description: "Ours now" });
       expect((await c.roles.getRoleById(role!.id)).description).toBe(
         "Ours now"
+      );
+    });
+
+    it("releases nothing at a plugin's install, which seeds that plugin alone, and releases at a migrate that no longer declares it", async () => {
+      const { logger } = recordingLogger();
+      const { handle, c } = await boot(dialect, logger);
+      await seedPermissionsAndRolePresets();
+      const role = await c.roles.findRoleIdBySlug("client-editor");
+      const config = handle.getService("config");
+      const seed = (takeBackUndeclared: boolean) =>
+        seedPermissionsRolesAndPresets({
+          adapter: handle.adapter as unknown as DrizzleAdapter,
+          logger,
+          // Another plugin's install names that plugin alone.
+          config: { ...config, plugins: [] } as never,
+          takeBackUndeclared,
+        });
+
+      await seed(false);
+      expect((await c.roles.getRoleById(role!.id)).isSystem).toBe(true);
+      await seed(true);
+      expect((await c.roles.getRoleById(role!.id)).isSystem).toBe(false);
+    });
+
+    it("never releases a role the app declares, which `nextly migrate` does not read", async () => {
+      const { logger } = recordingLogger();
+      const { handle, c } = await boot(dialect, logger, []);
+      await seedPermissionsAndRolePresets();
+      const adapter = handle.adapter as unknown as DrizzleAdapter;
+      await seedPluginRoles(
+        adapter,
+        collectRoles(
+          {
+            roles: [
+              {
+                slug: "app-reviewer",
+                name: "App reviewer",
+                permissionSlugs: [],
+                basedOn: "viewer",
+              },
+            ],
+          },
+          []
+        ),
+        logger
+      );
+      const role = await c.roles.findRoleIdBySlug("app-reviewer");
+      expect((await c.roles.getRoleById(role!.id)).isSystem).toBe(true);
+
+      await seedPluginRoles(adapter, [], logger, { releaseUndeclared: true });
+      expect((await c.roles.getRoleById(role!.id)).isSystem).toBe(true);
+    });
+
+    it("leaves a role of the site's own under the slug as it is even where a record names the slug", async () => {
+      const { logger } = recordingLogger();
+      const { handle, c } = await boot(dialect, logger, []);
+      await seedPermissionsAndRolePresets();
+      const adapter = handle.adapter as unknown as DrizzleAdapter;
+      // A record written by a start whose role was never made.
+      await new MetaService(adapter, logger).insertIfAbsent(
+        "plugin-role-kept.client-editor",
+        "@test/client-roles"
+      );
+      const all = await c.permissions.listPermissions({ limit: 100000 });
+      const readArticles = all.data.find(p => p.slug === "read-articles")!;
+      await c.roles.createRole({
+        name: "Our clients",
+        slug: "client-editor",
+        permissionIds: [readArticles.id],
+      });
+
+      await seedPluginRoles(
+        adapter,
+        collectRoles({ roles: [] }, [clientPlugin()]),
+        logger
+      );
+      expect(await heldBy(c, "client-editor")).toEqual(["read-articles"]);
+    });
+
+    it("leaves a built-in role this never made under the slug as it is", async () => {
+      const { logger, warnings } = recordingLogger();
+      const { handle, c } = await boot(dialect, logger, []);
+      await seedPermissionsAndRolePresets();
+      const all = await c.permissions.listPermissions({ limit: 100000 });
+      const readArticles = all.data.find(p => p.slug === "read-articles")!;
+      await c.roles.createRole({
+        name: "Built elsewhere",
+        slug: "client-editor",
+        isSystem: true,
+        permissionIds: [readArticles.id],
+      });
+
+      await seedPluginRoles(
+        handle.adapter as unknown as DrizzleAdapter,
+        collectRoles({ roles: [] }, [clientPlugin()]),
+        logger
+      );
+      expect(await heldBy(c, "client-editor")).toEqual(["read-articles"]);
+      expect(warnings.join("\n")).toContain(
+        'already has a role with the slug "client-editor"'
       );
     });
   }

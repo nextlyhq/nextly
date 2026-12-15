@@ -40,10 +40,14 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { CONTENT_EDITOR_ROLE, PAGE_BUILDER_ROLE } from "../client-roles";
 import { COMPONENTS_SLUG } from "../collections/components";
+import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PAGES_SLUG } from "../collections/pages";
 import { PATTERNS_SLUG } from "../collections/patterns";
+import { TEMPLATES_SLUG } from "../collections/templates";
+import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
 import { ROLE_RIGHTS } from "../fields/role-rights";
 import { pageBuilder } from "../plugin";
+import { SITE_CODE_SLUG } from "../site-code/storage";
 import { STARTER_DESIGN_VALUES } from "../site-style-starter";
 import { SITE_STYLE_SLUG } from "../site-style-storage";
 
@@ -499,6 +503,41 @@ describe.each(getConfiguredTestDialects())(
           } as never)
         );
         expect(write).toContain('"code":"FORBIDDEN"');
+      });
+
+      it("is refused making a template or a header & footer set, and changing the site's settings or code", async () => {
+        const refused: Record<string, boolean> = {};
+        for (const collection of [TEMPLATES_SLUG, LAYOUTS_SLUG]) {
+          refused[collection] = (
+            await outcome(() =>
+              t.nextly.create({
+                collection,
+                data: { title: `By ${slug}` },
+                user: { id: who() },
+                overrideAccess: false,
+              } as never)
+            )
+          ).includes('"code":"FORBIDDEN"');
+        }
+        for (const single of [PAGE_BUILDER_SETTINGS_SLUG, SITE_CODE_SLUG]) {
+          refused[single] = (
+            await outcome(() =>
+              t.nextly.updateSingle({
+                slug: single,
+                data: { _overwrite: true },
+                user: { id: who() },
+                overrideAccess: false,
+              } as never)
+            )
+          ).includes('"code":"FORBIDDEN"');
+        }
+        // Each refused for want of the permission, not for what was sent.
+        expect(refused).toEqual({
+          [TEMPLATES_SLUG]: true,
+          [LAYOUTS_SLUG]: true,
+          [PAGE_BUILDER_SETTINGS_SLUG]: true,
+          [SITE_CODE_SLUG]: true,
+        });
       });
 
       it("is refused making a section or changing a component", async () => {

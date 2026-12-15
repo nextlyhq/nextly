@@ -145,14 +145,17 @@ async function keepOne(
       current.isSystem && (await meta.get(recordKey(role.slug))) !== null;
     if (!ours) {
       logger.warn?.(
-        `Role "${role.slug}" ("${role.name}", declared by ${declaredBy(role)}) was not made: this site already has a role with the slug "${role.slug}", which is left as it is. Rename that role's slug to have this one made.`
+        `Role "${role.slug}" ("${role.name}", declared by ${declaredBy(role)}) was not made: this site already has a role with the slug "${role.slug}" that is not kept in step (one made on the site, or one released when the plugin that declared it was removed), which is left as it is. Rename that role's slug to have this one made.`
       );
       return;
     }
     await container.rolePermissions.setRolePermissions(
       existing.id,
       permissionIds,
-      // As the presets: an orphaned permission's grant is left, not taken.
+      // As the presets: an orphaned permission's grant is left, not taken, so
+      // it is there again if its permission is declared again. Such a grant
+      // decides nothing while its permission is orphaned, and the first
+      // seeding after it is declared again sets the role by difference.
       { leaveOrphanedGrants: true }
     );
     return;
@@ -183,10 +186,14 @@ async function keepOne(
 }
 
 /**
- * Release each recorded role no longer in `kept`: an ordinary role from now
- * on, holding what it held, so nobody it is given to gains or loses anything
- * and an administrator may change or delete it. Only a built-in role is
- * changed; the record goes either way.
+ * Release each recorded role a plugin declared that is no longer in `kept`:
+ * an ordinary role from now on, holding what it held, so nobody it is given
+ * to gains or loses anything and an administrator may change or delete it.
+ * Only a built-in role is changed; the record goes either way.
+ *
+ * A role the app declares is never released here: `nextly migrate` reads a
+ * configuration without the app's own roles, where every one of them would
+ * look undeclared.
  */
 async function releaseUndeclared(
   adapter: DrizzleAdapter,
@@ -197,9 +204,11 @@ async function releaseUndeclared(
 ): Promise<void> {
   const declared = new Set(kept.map(role => role.slug));
   const release = new KeptRoleRelease(adapter, logger);
-  for (const { key } of await meta.entriesWithPrefix(KEPT_ROLE_META_PREFIX)) {
+  for (const { key, value } of await meta.entriesWithPrefix(
+    KEPT_ROLE_META_PREFIX
+  )) {
     const slug = key.slice(KEPT_ROLE_META_PREFIX.length);
-    if (declared.has(slug)) continue;
+    if (declared.has(slug) || value === "app") continue;
     try {
       const existing = await container.roles.findRoleIdBySlug(slug);
       if (

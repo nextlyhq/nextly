@@ -25,10 +25,11 @@ import { isKeptRole, keepRolesInStep } from "./kept-roles";
  * be on its way (one a workflow seeds, at a start that judges the workflows).
  *
  * A role `basedOn` a preset is not made once but kept in step with it
- * (`kept-roles`), after the presets are seeded. `releaseUndeclared` (true by
- * default, where `collected` is every plugin the site has, disabled ones
- * included) releases such a role nothing declares any longer; false where
- * `collected` is one plugin's, as at a plugin's install.
+ * (`kept-roles`), after the presets are seeded. `releaseUndeclared` releases
+ * such a role no plugin declares any longer: given only where `collected`
+ * comes from every plugin the site has, disabled ones included, never where
+ * it is one plugin's, as at a plugin's install, where every other plugin's
+ * roles would look undeclared. Off unless asked for.
  */
 export async function seedPluginRoles(
   adapter: DrizzleAdapter,
@@ -36,7 +37,7 @@ export async function seedPluginRoles(
   logger: Logger,
   options: { deferIncomplete?: boolean; releaseUndeclared?: boolean } = {}
 ): Promise<void> {
-  const releaseUndeclared = options.releaseUndeclared ?? true;
+  const releaseUndeclared = options.releaseUndeclared === true;
   // Nothing declared and nothing to release: no read at all.
   if (collected.length === 0 && !releaseUndeclared) return;
   // Loaded when roles are seeded, not by importing this module: the container

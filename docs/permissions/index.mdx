@@ -108,8 +108,9 @@ export const reviewers = definePlugin({
 
 Such a role is built in, like the presets: an admin changes it by copying it, with **Copy to
 change**. It is never given to anyone. Where your site already has a role with its slug or its
-name, that role is left exactly as it is, this one is not made, and each start says so. If its
-plugin is removed, it becomes an ordinary role holding what it held. A plugin names its own
+name, that role is left exactly as it is, this one is not made, and each development start and
+`nextly migrate` says so. If its plugin is removed, it becomes an ordinary role holding what it
+held. A plugin names its own
 collections by the slugs it declares, and a rename the site gives them is followed. It may not
 use a preset's slug. `@experimental`. The Page Builder's
 [ready-made client roles](/docs/page-builder/client-roles) work this way.
