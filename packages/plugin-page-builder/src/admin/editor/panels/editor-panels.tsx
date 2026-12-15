@@ -262,6 +262,10 @@ function InsertPanelWithLibrary({
   at?: React.ComponentProps<typeof InsertPanel>["at"];
   /** The blocks the field accepts, where it names them. */
   definitions?: React.ComponentProps<typeof InsertPanel>["definitions"];
+  /** Opens Components on a search, from the line a search here shows. */
+  onOpenComponents?: React.ComponentProps<
+    typeof InsertPanel
+  >["onOpenComponents"];
   /** A canvas press still to answer, and where to say it was answered. */
   summoned: React.ComponentProps<typeof InsertPanel>["summoned"];
   onSummoned: React.ComponentProps<typeof InsertPanel>["onSummoned"];
@@ -313,6 +317,8 @@ function InsertPanelWithLibrary({
       library={{
         patterns: tierStateOf(library),
         components: tierStateOf(components),
+        // The Sections tab counts the saved sections once they are read.
+        patternsReading: library.state === "pending",
         // Both reads asked again: the panel offers one retry, and a tier that
         // was fine is refetched at no cost the author can see.
         retry: () => {
@@ -491,6 +497,19 @@ type PanelRequests = {
   designReveal: DesignRevealRequest | undefined;
   /** Told by Design each reveal request it has answered. */
   onDesignRevealed: (count: number) => void;
+  /**
+   * Opens Components on a search: Add's "Open Components", beside the line
+   * saying how many components the search in Add matches.
+   */
+  openComponentsOn: (query: string) => void;
+  /**
+   * The search Components is to open on, until it has: set by
+   * `openComponentsOn`, so Components opened later from the rail starts
+   * with an empty search.
+   */
+  componentsSearch: string | undefined;
+  /** Told by Components that it opened on `componentsSearch`. */
+  onComponentsSearchTaken: () => void;
 };
 
 /** A request to open a panel, counted so the same one twice is two. */
@@ -609,8 +628,38 @@ function heldPlaces(
   };
 }
 
-/** Requests to open a panel from the canvas. */
-function usePanelRequests(selectedId: string | null): PanelRequests {
+/**
+ * Add's "Open Components": a request for the Components panel, with the
+ * search it is to open on held until Components says it has it.
+ */
+function useComponentsSearch(
+  requestPanel: RequestPanel
+): Pick<
+  PanelRequests,
+  "openComponentsOn" | "componentsSearch" | "onComponentsSearchTaken"
+> {
+  const [componentsSearch, setComponentsSearch] = useState<string | undefined>(
+    undefined
+  );
+  const openComponentsOn = useCallback(
+    (query: string): void => {
+      setComponentsSearch(query);
+      requestPanel("components");
+    },
+    [requestPanel]
+  );
+  const onComponentsSearchTaken = useCallback(
+    () => setComponentsSearch(undefined),
+    []
+  );
+  return { openComponentsOn, componentsSearch, onComponentsSearchTaken };
+}
+
+/**
+ * Requests to open a panel from the canvas, and from one panel to another.
+ * Exported for its own test.
+ */
+export function usePanelRequests(selectedId: string | null): PanelRequests {
   /*
    * Opens the insert panel from the canvas itself, for the empty-container
    * appender: pressing its "+" must select the container AND show the panel
@@ -637,6 +686,7 @@ function usePanelRequests(selectedId: string | null): PanelRequests {
   const [answeredPress, setAnsweredPress] = useState(0);
   const [pressTab, setPressTab] = useState<AddTab | undefined>(undefined);
   const reveals = useDesignReveals(requestPanel);
+  const componentsSearch = useComponentsSearch(requestPanel);
   const openInsertPanel = useCallback(
     (place?: InsertPlaceRequest, tab?: AddTab): void => {
       setPlaceRequest(place);
@@ -669,6 +719,7 @@ function usePanelRequests(selectedId: string | null): PanelRequests {
     addSummonTab: addPresses > answeredPress ? pressTab : undefined,
     onAddSummoned: setAnsweredPress,
     openAddUnlessHidden,
+    ...componentsSearch,
     ...reveals,
   };
 }
@@ -1087,6 +1138,9 @@ export function editorPanelRenderer({
   addSummon,
   addSummonTab,
   onAddSummoned,
+  openComponentsOn,
+  componentsSearch,
+  onComponentsSearchTaken,
   pages,
   canvasRender,
   editedBreakpoint,
@@ -1164,6 +1218,12 @@ export function editorPanelRenderer({
     | "canvasRegions"
   > &
   Partial<
+    Pick<
+      EditorPanels,
+      "openComponentsOn" | "componentsSearch" | "onComponentsSearchTaken"
+    >
+  > &
+  Partial<
     Pick<EditorPanels, "designReveal" | "onDesignRevealed" | "onAddedFromAdd">
   >): React.ComponentProps<typeof BuilderShell>["renderPanel"] {
   return (panel, view) => {
@@ -1207,6 +1267,11 @@ export function editorPanelRenderer({
           // was already open.
           summoned={addSummon}
           {...(addSummonTab === undefined ? {} : { summonedTab: addSummonTab })}
+          // A search here that matches components says how many, with a
+          // link that opens Components on the same search.
+          {...(openComponentsOn === undefined
+            ? {}
+            : { onOpenComponents: openComponentsOn })}
           onSummoned={onAddSummoned}
           pictures={{
             siteStyle: canvasSiteStyle,
@@ -1216,8 +1281,8 @@ export function editorPanelRenderer({
         />
       ),
       /*
-              The site's components, from the SAME offered read Add's
-              "Your components" group and the editor's search are handed, so
+              The site's components, from the SAME offered read Add counts
+              its search's matches in and the editor's search is handed, so
               a component this author may not read is offered nowhere, and
               placed through Add's own path, so the two panels cannot place
               differently. The rows the read holds and the panel does not
@@ -1251,6 +1316,13 @@ export function editorPanelRenderer({
             ? {}
             : { onEditComponent: componentView.onEditComponent })}
           mayCreate={componentVerbs.mayCreate}
+          // On the search Add's "Open Components" sent, once.
+          {...(componentsSearch === undefined
+            ? {}
+            : {
+                initialQuery: componentsSearch,
+                onInitialQueryTaken: onComponentsSearchTaken,
+              })}
         />
       ),
       /*

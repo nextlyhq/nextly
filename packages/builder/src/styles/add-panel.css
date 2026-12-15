@@ -110,7 +110,8 @@
  * style, which reads as page navigation rather than as a switch inside a
  * narrow panel.
  */
-.nx-insert-panel .nx-insert-panel__tablist {
+.nx-insert-panel .nx-insert-panel__tablist,
+.nx-components-panel .nx-insert-panel__tablist {
   display: flex;
   gap: 0.125rem;
   height: auto;
@@ -121,7 +122,8 @@
   background: var(--nx-muted);
 }
 
-.nx-insert-panel .nx-insert-panel__tablist [role="tab"] {
+.nx-insert-panel .nx-insert-panel__tablist [role="tab"],
+.nx-components-panel .nx-insert-panel__tablist [role="tab"] {
   flex: 1 1 0;
   padding: 0.25rem 0;
   border: 0;
@@ -132,14 +134,28 @@
   background: transparent;
 }
 
-.nx-insert-panel .nx-insert-panel__tablist [role="tab"][data-state="active"] {
+.nx-insert-panel .nx-insert-panel__tablist [role="tab"][data-state="active"],
+.nx-components-panel
+  .nx-insert-panel__tablist
+  [role="tab"][data-state="active"] {
   color: var(--nx-foreground);
   background: var(--nx-background);
   box-shadow: 0 1px 2px
     color-mix(in srgb, var(--nx-shadow-color) 10%, transparent);
 }
 
-.nx-insert-panel__tab {
+/*
+ * A tab's count, after its name: quieter than the name, in figures of one
+ * width so a count changing does not move the name beside it.
+ */
+.nx-panel-tab-count {
+  margin-inline-start: 0.25rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--nx-muted-foreground);
+}
+
+.nx-insert-panel__tab,
+.nx-components-panel__tab {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -258,7 +274,8 @@
 }
 
 /* A closed tab's panel holds nothing and takes no room. */
-.nx-insert-panel__tab[hidden] {
+.nx-insert-panel__tab[hidden],
+.nx-components-panel__tab[hidden] {
   display: none;
 }
 
@@ -395,7 +412,17 @@
  * accent is a fill a brand may set too light to read as small text, and the
  * underline already says it can be pressed.
  */
-.nx-insert-panel__retry {
+/*
+ * The line a search shows when it matches components: one line under the
+ * search, with "Open Components" drawn as the link it reads as, like the
+ * notes' Try again.
+ */
+.nx-insert-panel__components-line {
+  padding-block: 0.25rem;
+}
+
+.nx-insert-panel__retry,
+.nx-insert-panel__link {
   padding: 0;
   border: 0;
   background: none;
@@ -830,6 +857,17 @@
  * one site apart.
  */
 /* No background: the shell's panel region is the one surface panels sit on. */
+/*
+ * The Components panel's tabs fill the height under its heading, and the
+ * open one holds the search and the list, as Add's do.
+ */
+.nx-components-panel__tabs {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
 .nx-components-panel {
   display: flex;
   flex-direction: column;

@@ -85,9 +85,15 @@ import { isElement } from "../../canvas/dom-kind";
 import { entryContentRefusal } from "../../canvas/entry-content-rules";
 import { usePreviewedCollection } from "../../canvas/previewed-entry";
 import { EDITOR_WORDS } from "../../glossary/editor-words";
-import { REUSE_FAMILY_WORDS, VERB_WORDS } from "../../glossary/words";
+import {
+  ADD_COMPONENTS_LINE_WORDS,
+  componentsMatch,
+  REUSE_FAMILY_WORDS,
+  VERB_WORDS,
+} from "../../glossary/words";
 import { BlockIconMark, ReuseMark } from "../../shared/block-icon";
 
+import { componentRows } from "./component-rows";
 import {
   LibraryNotices,
   SliderNotice,
@@ -118,7 +124,6 @@ import type { InsertPanelProps } from "./insert-panel-types";
 import { recordInsert, useInsertUsage } from "./insert-usage";
 import {
   categoryHeading,
-  COMPONENT_CATEGORY,
   paletteGroups,
   UNCATEGORISED,
   type InsertEntry,
@@ -147,7 +152,7 @@ export {
 } from "./insert-panel-tiles";
 export type { InsertPanelProps, LibraryTierState } from "./insert-panel-types";
 
-/** The panel's two tabs: blocks and the site's components, and patterns. */
+/** The panel's two tabs: blocks, and the saved sections (patterns). */
 type PanelTab = "blocks" | "sections";
 
 /** Each tab's own word, as a sentence reads it, from the editor's words. */
@@ -158,20 +163,27 @@ const TAB_WORDS: Readonly<Record<PanelTab, string>> = {
 
 /** What the search says it searches, per tab. */
 const SEARCH_PLACEHOLDERS: Readonly<Record<PanelTab, string>> = {
-  blocks: `Search ${TAB_WORDS.blocks} and ${EDITOR_WORDS.components.toLowerCase()}`,
+  blocks: `Search ${TAB_WORDS.blocks}`,
   sections: `Search ${TAB_WORDS.sections}`,
 };
 
-/** Which tab an entry is offered in. Patterns are Sections; the rest Blocks. */
-function tabOf(entry: InsertEntry): PanelTab {
+/**
+ * Which tab an entry is offered in: patterns in Sections, blocks in Blocks,
+ * and a component in neither. The Components panel lists the site's
+ * components, and listing them here as well showed each one twice; a search
+ * here that matches some says so, with a link to that panel.
+ */
+function tabOf(entry: InsertEntry): PanelTab | null {
+  if (entry.kind === "component") return null;
   return entry.kind === "pattern" ? "sections" : "blocks";
 }
 
 /**
- * The tier a tab offers: components among the blocks, patterns as sections.
+ * The library tier a tab offers, whose read it reports: the saved sections
+ * in Sections. Blocks offers none, since it lists no component.
  */
-function tierOf(tab: PanelTab): LibraryTier {
-  return tab === "sections" ? "patterns" : "components";
+function tierOf(tab: PanelTab): LibraryTier | null {
+  return tab === "sections" ? "patterns" : null;
 }
 
 export function InsertPanel({
@@ -259,6 +271,7 @@ export function InsertPanel({
   // fewer: the Sections tab then draws its list under no heading.
   const oneGroup =
     paletteGroups(tabEntries, categoryOrder, blockOrder).length === 1;
+  const sectionCount = sectionCountOf(offerInputs.patterns, library, catalog);
 
   /*
    * One opaque TOKEN per catalog entry, standing in for it everywhere the DOM
@@ -370,8 +383,14 @@ export function InsertPanel({
         altHeld={alt.held}
         onChoose={setChoice}
       />
-      <LibraryNotices library={library} tier={tierOf(tab)} />
+      <TabNotices library={library} tab={tab} />
       <SliderNotice shown={searched.sliderAsked} />
+      <ComponentsMatchLine
+        components={offerInputs.components}
+        catalog={catalog}
+        query={query}
+        onOpenComponents={offerInputs.onOpenComponents}
+      />
       <CommandList
         className="nx-insert-panel__list"
         // A pointer that leaves the tiles returns the panel to rest; a
@@ -631,7 +650,7 @@ export function InsertPanel({
       >
         <TabsList className="nx-insert-panel__tablist">
           <TabsTrigger value="blocks">{EDITOR_WORDS.blocks}</TabsTrigger>
-          <TabsTrigger value="sections">{EDITOR_WORDS.sections}</TabsTrigger>
+          <SectionsTab count={sectionCount} />
         </TabsList>
         {/* One tab panel per tab, so each trigger controls an element that
             exists. A closed tab panel renders none of its children, so the
@@ -750,26 +769,141 @@ function tilePicture(
  * A group's heading. Patterns that declared no category are the Sections
  * tab's remainder, so they read as more sections rather than more blocks.
  *
- * The components' heading and every saved sections heading say their family
- * once, as each tile under them does.
+ * Every saved sections heading says their family once, as each tile under
+ * it does.
  */
 function groupHeading(category: string, tab: PanelTab): React.ReactNode {
   const text =
     tab === "sections" && category === UNCATEGORISED
       ? `More ${TAB_WORDS.sections}`
       : categoryHeading(category);
-  const family =
-    tab === "sections"
-      ? "copy"
-      : category === COMPONENT_CATEGORY
-        ? "linked"
-        : undefined;
+  const family = tab === "sections" ? "copy" : undefined;
   if (family === undefined) return text;
   return (
     <span className="nx-insert-panel__heading">
       <span className="nx-insert-panel__heading-text">{text}</span>
       <ReuseMark family={family} />
     </span>
+  );
+}
+
+/** The notices about the library read the open tab offers, if any. */
+function TabNotices({
+  library,
+  tab,
+}: {
+  library: InsertPanelProps["library"];
+  tab: PanelTab;
+}): React.JSX.Element | null {
+  const tier = tierOf(tab);
+  return tier === null ? null : (
+    <LibraryNotices library={library} tier={tier} />
+  );
+}
+
+/**
+ * How many saved sections the Sections tab lists, said on the tab itself so
+ * the tab is noticed; none while they are still being read, or could not be,
+ * or where the host offers no saved sections at all.
+ */
+function sectionCountOf(
+  patterns: InsertPanelProps["patterns"],
+  library: InsertPanelProps["library"],
+  catalog: readonly InsertEntry[]
+): number | undefined {
+  if (patterns === undefined) return undefined;
+  if (library?.patternsReading === true) return undefined;
+  if (library?.patterns === "unavailable") return undefined;
+  return catalog.filter(entry => entry.kind === "pattern").length;
+}
+
+/** The Sections tab, named with how many it holds: "Sections, 3". */
+function SectionsTab({ count }: { count: number | undefined }) {
+  if (count === undefined) {
+    return <TabsTrigger value="sections">{EDITOR_WORDS.sections}</TabsTrigger>;
+  }
+  return (
+    <TabsTrigger
+      value="sections"
+      // Its name and how many it holds, as a tab with a count is named
+      // elsewhere in the admin.
+      aria-label={`${EDITOR_WORDS.sections}, ${count}`}
+    >
+      {EDITOR_WORDS.sections}
+      {/* A space between the name and its count, so the tab's text reads
+          as two words. */}{" "}
+      <span aria-hidden="true" className="nx-panel-tab-count">
+        {count}
+      </span>
+    </TabsTrigger>
+  );
+}
+
+/**
+ * The one line a search shows when it matches components, which Add does not
+ * list: "2 components match · Open Components", the link opening the
+ * Components panel on the same search. The count is the rows the Components
+ * panel lists for that search, so the link opens on exactly them.
+ *
+ * Always in the page, empty while nothing matches, so a screen reader
+ * announces the line as it comes, as the slider notice is.
+ */
+function ComponentsMatchLine({
+  components,
+  catalog,
+  query,
+  onOpenComponents,
+}: {
+  components: InsertPanelProps["components"];
+  catalog: readonly InsertEntry[];
+  query: string;
+  onOpenComponents: InsertPanelProps["onOpenComponents"];
+}): React.JSX.Element {
+  const searched = query.trim();
+  const count =
+    searched === ""
+      ? 0
+      : componentRows(components ?? [], catalog, query).length;
+  const onOpen =
+    onOpenComponents === undefined
+      ? undefined
+      : () => onOpenComponents(searched);
+  return (
+    <p
+      role="status"
+      className="nx-insert-panel__note nx-insert-panel__components-line"
+      data-components-line=""
+    >
+      {count === 0 ? null : (
+        <>
+          <span>{componentsMatch(count)}</span>
+          {onOpen === undefined ? null : (
+            <>
+              <span aria-hidden="true"> · </span>
+              <button
+                type="button"
+                className="nx-insert-panel__link"
+                onClick={onOpen}
+                // The palette around it takes Enter for its highlighted tile
+                // and the arrows for the highlight; on the link they are its
+                // own, as on the search's clear button.
+                onKeyDown={event => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    onOpen();
+                  } else if (CLEAR_KEEPS_KEYS.has(event.key)) {
+                    event.stopPropagation();
+                  }
+                }}
+              >
+                {ADD_COMPONENTS_LINE_WORDS.open}
+              </button>
+            </>
+          )}
+        </>
+      )}
+    </p>
   );
 }
 

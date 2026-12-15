@@ -506,6 +506,26 @@ describe("the panel's groups", () => {
     expect(headings).toEqual(["Pages, 1", "Collection templates, 1"]);
   });
 
+  it("shows the site's pages, its posts and its collection templates, and nothing about headers and footers", async () => {
+    await mount([
+      item("a", "Home"),
+      item("b", "Blog post", { collection: "posts", collectionLabel: "Posts" }),
+    ]);
+    // The pages and the posts, each under its collection's heading.
+    expect(
+      screen.getAllByRole("heading", { level: 3 }).map(h => h.textContent)
+    ).toEqual(["Pages", "Posts · uses the Page Builder"]);
+    expect(screen.getByRole("button", { name: "Home" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Blog post" })).toBeTruthy();
+    // The collection templates, in a group of their own.
+    expect(
+      screen.getByRole("region", { name: "Collection templates" })
+    ).toBeTruthy();
+    // Headers and footers are components: not a group, a row or a line here.
+    expect(screen.queryByText(/header|footer/i)).toBeNull();
+    expect(screen.queryByRole("region", { name: /header|footer/i })).toBeNull();
+  });
+
   it("keeps the Pages group folded for the author who folded it, and only them", async () => {
     await mount([item("a", "Home")]);
     await userEvent.click(screen.getByRole("button", { name: "Pages, 1" }));
