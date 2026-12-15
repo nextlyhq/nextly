@@ -5,6 +5,7 @@
  */
 import {
   MAX_TOKEN_LABEL_LENGTH,
+  tokenNamingProblem,
   type SiteToken,
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
@@ -108,6 +109,41 @@ describe("a value left unnamed", () => {
     const { token } = made(drafted("custom", long));
     expect(token.label?.length).toBeLessThanOrEqual(MAX_TOKEN_LABEL_LENGTH);
     expect(token.label).toMatch(/^Custom value calc\(1px/);
+  });
+
+  describe("with a value longer than a CSS name may be", () => {
+    const long = `calc(${"1px + ".repeat(100)}1px)`;
+
+    it("is written under a CSS name the site can store", () => {
+      const { token } = made(drafted("custom", long));
+      expect(token.values.light).toBe(long);
+      expect(tokenNamingProblem(token)).toBeUndefined();
+      expect(token.name).toMatch(/^custom\.calc-1px-1px-.*[a-z0-9]$/);
+    });
+
+    it("takes a CSS name of its own beside another that starts the same", () => {
+      const first = made(drafted("custom", long));
+      const other = long.replace(/1px\)$/, "2px)");
+      const second = made(
+        drafted("custom", other, first.tokens),
+        "",
+        first.tokens
+      );
+      expect(tokenNamingProblem(second.token)).toBeUndefined();
+      expect(second.token.name).not.toBe(first.token.name);
+      expect(second.token.name).toMatch(/-2$/);
+    });
+
+    it("keeps a type size and its line height within it, under one name", () => {
+      const { tokens } = made(drafted("type size", long));
+      const [size, line] = tokens.tokens.slice(-2);
+      expect(size && tokenNamingProblem(size)).toBeUndefined();
+      expect(line && tokenNamingProblem(line)).toBeUndefined();
+      expect(line?.name).toBe(
+        size?.name.replace(/^font-size\./, "line-height.")
+      );
+      expect(size?.name).toMatch(/^font-size\.calc-/);
+    });
   });
 });
 
