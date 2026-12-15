@@ -78,9 +78,18 @@ describe("useVersionDocumentTitle — a collection entry", () => {
    * whose data has not arrived, would otherwise render an empty heading — which
    * reads as a page that failed rather than one still loading.
    */
-  it("names the entry by slug and id when its title is empty", () => {
+  it('calls a loaded entry whose title is empty "Untitled", as its editor does', () => {
     collectionMock.mockReturnValue({ data: { fields: [field("title")] } });
-    entryMock.mockReturnValue({ data: { title: "   " } });
+    entryMock.mockReturnValue({
+      data: { title: "   ", slug: "entry-1797311722158-4hehf5" },
+    });
+
+    expect(forEntry().result.current.title).toBe("Untitled");
+  });
+
+  it("names the entry by slug and id when its read failed", () => {
+    collectionMock.mockReturnValue({ data: { fields: [field("title")] } });
+    entryMock.mockReturnValue({ data: undefined, isError: true });
 
     expect(forEntry().result.current.title).toBe("posts · e1");
   });
@@ -131,11 +140,11 @@ describe("useVersionDocumentTitle — whether the name is final", () => {
     expect(forEntry().result.current.known).toBe(false);
   });
 
-  it("is final once both have answered, the stand-in included", () => {
+  it("is final once both have answered, an untitled entry included", () => {
     collectionMock.mockReturnValue({ data: { fields: [field("title")] } });
     entryMock.mockReturnValue({ data: { title: "" } });
     expect(forEntry().result.current).toEqual({
-      title: "posts · e1",
+      title: "Untitled",
       known: true,
     });
   });
