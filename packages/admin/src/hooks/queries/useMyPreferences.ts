@@ -216,6 +216,13 @@ export function stillTheirs(session: number): boolean {
  */
 const answeredIn = new WeakMap<QueryClient, number>();
 
+/**
+ * Who follows the page drawing an answer of the server's: an answer equal to
+ * what was drawn ahead of it changes nothing in the query's data, so whoever
+ * waits for the server's word is told here instead.
+ */
+const answerListeners = new Set<() => void>();
+
 /** Whether the page has drawn an answer of the server's for this person. */
 export function hasDrawnAnAnswer(queryClient: QueryClient): boolean {
   return answeredIn.get(queryClient) === deviceMemorySession();
@@ -224,6 +231,19 @@ export function hasDrawnAnAnswer(queryClient: QueryClient): boolean {
 /** Note that the page drew an answer of the server's in `session`. */
 export function noteAnswerDrawn(queryClient: QueryClient, session: number) {
   answeredIn.set(queryClient, session);
+  for (const listener of [...answerListeners]) listener();
+}
+
+/**
+ * Call `listener` whenever the page draws an answer of the server's
+ * ({@link noteAnswerDrawn}). Returns the unsubscribe; with
+ * {@link hasDrawnAnAnswer}, the pair `useSyncExternalStore` takes.
+ */
+export function onAnswerDrawn(listener: () => void): () => void {
+  answerListeners.add(listener);
+  return () => {
+    answerListeners.delete(listener);
+  };
 }
 
 /**
@@ -279,7 +299,7 @@ async function readPreferences(
   const answer = await protectedApi.get<MyPreferences>(MY_PREFERENCES_PATH);
   if (sent === before && stillTheirs(session)) {
     keepAnswer(answer);
-    answeredIn.set(queryClient, session);
+    noteAnswerDrawn(queryClient, session);
   }
   return answer;
 }

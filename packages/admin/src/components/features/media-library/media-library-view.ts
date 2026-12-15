@@ -10,6 +10,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 import {
   hasDrawnAnAnswer,
+  onAnswerDrawn,
   preferencesAnsweredOnDevice,
   preferencesFromStartup,
   useChangeMyPreferences,
@@ -156,7 +157,14 @@ export function useMediaViewMode(): [
   // failed, or a page that gave up reading them (`notePreferencesUnread`), is.
   const failure = preferences.error;
   const unread = preferences.isError && !isCancelledError(failure);
-  const confirmed = hasDrawnAnAnswer(queryClient) ? data?.mediaView : undefined;
+  // Followed on its own: an answer equal to what was drawn ahead of it
+  // changes nothing in the data, yet ends the wait for the server's word.
+  const answered = useSyncExternalStore(
+    onAnswerDrawn,
+    () => hasDrawnAnAnswer(queryClient),
+    () => false
+  );
+  const confirmed = answered ? data?.mediaView : undefined;
   const known: MediaViewMode | undefined =
     confirmed ??
     preferencesFromStartup(queryClient)?.mediaView ??

@@ -509,6 +509,30 @@ describe("preferences drawn ahead of the server's first answer", () => {
   });
 });
 
+describe("the server's answer, equal to what was drawn ahead of it", () => {
+  it("still ends Media's wait", async () => {
+    // Drawn ahead of any answer (another preference changed on the defaults
+    // before the first read answered), and settled, nothing on its way.
+    const ahead = { ...DEFAULT_PREFERENCES, editorPanel: "folded" as const };
+    const queryClient = createTestQueryClient();
+    queryClient.setQueryData(MY_PREFERENCES_KEY, ahead);
+    renderMedia(queryClient);
+    // Media's own items in and settled first, so nothing but the answer
+    // could draw Media again.
+    await waitFor(() => expect(api.fetchMedia).toHaveBeenCalled());
+    await act(() => new Promise(resolve => setTimeout(resolve, 100)));
+    expect(document.querySelector("[data-media-view-pending]")).not.toBeNull();
+
+    // The change's answer holds exactly what was drawn: the data stays as it
+    // is, and only the answer's arrival is news.
+    act(() => serverAnswered(queryClient, { ...ahead }));
+    await act(() => new Promise(resolve => setTimeout(resolve, 100)));
+
+    expect(drawn.grid).toBeGreaterThan(0);
+    expect(document.querySelector("[data-media-view-pending]")).toBeNull();
+  });
+});
+
 describe("when the person's preferences could never be read", () => {
   /**
    * The page's first read was let go for a change of another preference made
