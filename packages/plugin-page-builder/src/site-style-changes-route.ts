@@ -28,7 +28,7 @@
  *
  * @module site-style-changes-route
  */
-import type { SiteTokenSet } from "@nextlyhq/blocks-engine";
+import { tokenIdentity, type SiteTokenSet } from "@nextlyhq/blocks-engine";
 import {
   NextlyError,
   respondMutation,
@@ -67,14 +67,13 @@ import { configuredClassesOver } from "./site-style-record";
 import {
   DESIGN_CHANGES_WRITE_CONTEXT,
   droppedSharedStyles,
-  droppedVariables,
   type NamedVariable,
   readStoredSiteStyleVersioned,
   sharedStylesOverCode,
+  storedVariables,
   refuseDroppedSiteTextUses,
   SITE_STYLE_SLUG,
   siteTokensOverCode,
-  suppliedVariableIds,
   undefinedSharedStyleVariables,
   undefinedSharedStyleVariablesRefusal,
 } from "./site-style-storage";
@@ -196,18 +195,24 @@ async function changedSinceRefusal(
 }
 
 /**
- * Refuse a publish that would leave the live design naming what it no longer
- * defines: a shared style naming a variable the publish takes away (or one
- * published without the variable it names, still waiting), or a Default text
- * row naming a variable it removes. Judged between the two live designs, so
- * only what this publish leaves unresolved is refused, never what was
- * unresolved before it.
+ * Refuse a publish that would leave the live design naming what it does not
+ * define: a variable or text style the live site had, or one still waiting,
+ * that the publish leaves out of the live design while a live shared style,
+ * Default text row or variable still names it. A removal published without
+ * the change that stops using what it removes is refused, and so is a change
+ * published without the new variable or style it uses. Judged between the
+ * two live designs and the one being edited, so what was unresolved before
+ * this publish is never refused for it.
  */
 function refuseNewlyUnresolved(
   defaults: SiteStyleData | undefined,
-  liveNow: DesignSections,
-  liveNext: DesignSections
+  sections: {
+    now: DesignSections;
+    next: DesignSections;
+    edited: DesignSections;
+  }
 ): void {
+  const { now: liveNow, next: liveNext, edited } = sections;
   const unresolved = (live: DesignSections) =>
     undefinedSharedStyleVariables(defaults, {
       classes: live.classes,
@@ -217,15 +222,31 @@ function refuseNewlyUnresolved(
   const before = new Set(unresolved(liveNow));
   const added = unresolved(liveNext).filter(id => !before.has(id));
   if (added.length > 0) throw undefinedSharedStyleVariablesRefusal(added);
-  const dropped = droppedVariables(
-    liveNow.tokens,
-    liveNext.tokens,
-    suppliedVariableIds(defaults)
-  );
   const variables = siteTokensOverCode(defaults, liveNext.tokens);
-  refuseDroppedSiteTextUses(dropped, variables);
-  refuseNamedVariablesDropped(defaults, dropped, variables, liveNext);
-  refuseFollowedStylesDropped(defaults, liveNow, liveNext);
+  const missing = missingVariables(variables, [liveNow, edited]);
+  refuseDroppedSiteTextUses(missing, variables);
+  refuseNamedVariablesDropped(defaults, missing, variables, liveNext);
+  refuseFollowedStylesDropped(defaults, [liveNow, edited], liveNext);
+}
+
+/**
+ * The variables the live site had, or that wait, which the live design a
+ * publish leaves does not define, by identity, each with its name.
+ */
+function missingVariables(
+  live: SiteTokenSet,
+  from: readonly DesignSections[]
+): NamedVariable[] {
+  const defined = new Set(live.tokens.map(tokenIdentity));
+  const missing = new Map<string, NamedVariable>();
+  for (const sections of from) {
+    for (const variable of storedVariables(sections.tokens).values()) {
+      if (!defined.has(variable.id) && !missing.has(variable.id)) {
+        missing.set(variable.id, variable);
+      }
+    }
+  }
+  return [...missing.values()];
 }
 
 /**
@@ -270,24 +291,31 @@ function refuseNamedVariablesDropped(
  */
 function refuseFollowedStylesDropped(
   defaults: SiteStyleData | undefined,
-  liveNow: DesignSections,
+  from: readonly DesignSections[],
   liveNext: DesignSections
 ): void {
   const supplied = new Set(
     configuredClassesOver(defaults, liveNext.tokens).map(entry => entry.id)
   );
-  const dropped = droppedSharedStyles(
-    liveNow.classes,
-    liveNext.classes,
-    supplied
-  );
-  if (dropped.length === 0) return;
-  const named = designValues(liveNow);
+  const missing = new Map<string, string>();
+  for (const sections of from) {
+    const named = designValues(sections);
+    for (const id of droppedSharedStyles(
+      sections.classes,
+      liveNext.classes,
+      supplied
+    )) {
+      if (!missing.has(id)) {
+        missing.set(
+          id,
+          designValueName(`style:${id}`, [named.get(`style:${id}`)])
+        );
+      }
+    }
+  }
+  if (missing.size === 0) return;
   const reasons = textStyleReasons(
-    dropped.map(id => ({
-      id,
-      name: designValueName(`style:${id}`, [named.get(`style:${id}`)]),
-    })),
+    [...missing].map(([id, name]) => ({ id, name })),
     siteTokensOverCode(defaults, liveNext.tokens)
   );
   if (reasons.length === 0) return;
@@ -297,7 +325,7 @@ function refuseFollowedStylesDropped(
       code: SHARED_STYLE_IN_USE_CODE,
       message: reason.message,
     })),
-    logContext: { classIds: dropped },
+    logContext: { classIds: [...missing.keys()] },
   });
 }
 
@@ -333,11 +361,11 @@ export async function publishDesignChanges(
         at: (setup.now ?? (() => new Date()))().toISOString(),
       });
       // The design as it would go live must still resolve.
-      refuseNewlyUnresolved(
-        setup.defaults,
-        publishedSections(read.sections, read.changes),
-        publishedSections(read.sections, next)
-      );
+      refuseNewlyUnresolved(setup.defaults, {
+        now: publishedSections(read.sections, read.changes),
+        next: publishedSections(read.sections, next),
+        edited: read.sections,
+      });
       await setup.store.write({ [DESIGN_CHANGES_FIELD]: next }, read);
       return respondMutation(
         keys.length === 1

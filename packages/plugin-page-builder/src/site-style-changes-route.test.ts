@@ -501,3 +501,75 @@ describe("what a publish leaves live must still resolve: variables naming variab
     expect(site.current().changes.pending).toEqual({});
   });
 });
+
+describe("what a publish leaves live must still resolve: what it adds", () => {
+  const display = {
+    id: "display",
+    name: "font-size.display",
+    kind: "dimension",
+    values: { light: "56px" },
+  };
+  const published: DesignSections = {
+    tokens: { tokens: [] },
+    fonts: null,
+    classes: null,
+  };
+
+  async function refusedAlone(edited: DesignSections, key: string) {
+    const site = memoryStore({
+      sections: edited,
+      changes: draftedChanges(NO_DESIGN_CHANGES, {
+        before: published,
+        after: edited,
+        by: "ana",
+        at,
+      }),
+      rev: "1",
+    });
+    const alone = sent(designChangeList(edited, site.current().changes)).filter(
+      change => change.key === key
+    );
+    await expect(
+      publishDesignChanges(post({ changes: alone }), setupOf(site.store, "ana"))
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    const all = sent(designChangeList(edited, site.current().changes));
+    await publishDesignChanges(
+      post({ changes: all }),
+      setupOf(site.store, "ana")
+    );
+    expect(site.current().changes.pending).toEqual({});
+  }
+
+  it("refuses publishing a Default text row without the new variable it uses", async () => {
+    await refusedAlone(
+      {
+        tokens: {
+          tokens: [display],
+          siteText: { h1: { fontSize: { $token: "display" } } },
+        },
+        fonts: null,
+        classes: null,
+      },
+      "text:h1"
+    );
+  });
+
+  it("refuses publishing a new variable without the new variable it names", async () => {
+    const ink = {
+      id: "ink",
+      name: "color.ink",
+      kind: "color",
+      values: { light: "#111" },
+    };
+    const lift = {
+      id: "lift",
+      name: "shadow.lift",
+      kind: "shadow",
+      values: { light: "0 1px 2px var(--site-ink)" },
+    };
+    await refusedAlone(
+      { tokens: { tokens: [ink, lift] }, fonts: null, classes: null },
+      "token:lift"
+    );
+  });
+});
