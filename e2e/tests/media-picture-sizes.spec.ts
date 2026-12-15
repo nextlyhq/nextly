@@ -44,9 +44,14 @@ async function loadedFile(
   });
 }
 
-/** The stored name an admin thumbnail of `file` takes: `thumb_320_<stem>…webp`. */
+/**
+ * The stored name an admin thumbnail of `file` takes: `thumb_320_<stem>.webp`,
+ * after the unique prefix local storage gives it (`<uuid>-thumb_320_…`). The
+ * 480 px thumbnail is `thumb_<stem>…` and the original `<stem>…`, so neither
+ * matches.
+ */
 const thumbnailOf = (box: 96 | 320, stem: string) =>
-  new RegExp(`/thumb_${box}_${stem}[^/]*\\.webp$`);
+  new RegExp(`[/-]thumb_${box}_${stem}[^/]*\\.webp$`);
 
 for (const density of [1, 2] as const) {
   test.describe(`at pixel density ${density}`, () => {
