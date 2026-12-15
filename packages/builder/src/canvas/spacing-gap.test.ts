@@ -16,7 +16,7 @@ import {
 import { NODE_ID_ATTRIBUTE } from "@nextlyhq/blocks-react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { gapOwnerOf } from "./spacing-gap";
+import { gapOwnerOf, gapReadingOf } from "./spacing-gap";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -94,5 +94,65 @@ describe("the gap of an Accordion question", () => {
     const { first, second } = drawn("flex");
     expect(gapOwnerOf(first, DOCUMENT, lookup)).toBeUndefined();
     expect(gapOwnerOf(second, DOCUMENT, lookup)).toBeUndefined();
+  });
+});
+
+/**
+ * A Box drawn as the canvas draws it, its display as given, holding three
+ * blocks: the gap is a top margin on the second and third while the Box
+ * wears the gap marker, and the third has a top margin of its own, which
+ * outranks the gap whether the marker is there or not.
+ */
+function boxDrawn(boxDisplay: string) {
+  document.body.innerHTML = `
+    <div ${NODE_ID_ATTRIBUTE}="box" class="${CHILD_GAP_CLASS}">
+      <p ${NODE_ID_ATTRIBUTE}="a">A</p><p ${NODE_ID_ATTRIBUTE}="b">B</p><p ${NODE_ID_ATTRIBUTE}="c" data-own>C</p>
+    </div>`;
+  const real = window.getComputedStyle.bind(window);
+  vi.spyOn(window, "getComputedStyle").mockImplementation(((
+    element: Element
+  ) => {
+    const style = real(element);
+    if (element.getAttribute(NODE_ID_ATTRIBUTE) === "box") {
+      return { ...style, display: boxDisplay } as CSSStyleDeclaration;
+    }
+    if (element.tagName === "P") {
+      const spaced =
+        boxDisplay === "block" &&
+        element.previousElementSibling !== null &&
+        element.parentElement?.classList.contains(CHILD_GAP_CLASS) === true;
+      const own = element.hasAttribute("data-own");
+      return {
+        ...style,
+        display: "block",
+        writingMode: "horizontal-tb",
+        marginTop: own ? "4px" : spaced ? "16px" : "0px",
+      } as CSSStyleDeclaration;
+    }
+    return style;
+  }) as typeof window.getComputedStyle);
+  const block = (id: string) =>
+    document.querySelector(`[${NODE_ID_ATTRIBUTE}="${id}"]`) as Element;
+  return [block("a"), block("b"), block("c")] as const;
+}
+
+describe("whose space a block's top margin is", () => {
+  it("is the container's gap, or the block's own margin that overrides it, in block flow", () => {
+    const [first, second, third] = boxDrawn("block");
+    expect(gapReadingOf(first)).toEqual({ kind: "none" });
+    expect(gapReadingOf(second)).toEqual({ kind: "gap", ownerId: "box" });
+    expect(gapReadingOf(third)).toEqual({ kind: "own", ownerId: "box" });
+    // The marker is put back after each reading.
+    expect(
+      document
+        .querySelector(`[${NODE_ID_ATTRIBUTE}="box"]`)
+        ?.classList.contains(CHILD_GAP_CLASS)
+    ).toBe(true);
+  });
+
+  it("overrides nothing once the container lays its blocks out flex", () => {
+    const [, second, third] = boxDrawn("flex");
+    expect(gapReadingOf(second)).toEqual({ kind: "none" });
+    expect(gapReadingOf(third)).toEqual({ kind: "none" });
   });
 });

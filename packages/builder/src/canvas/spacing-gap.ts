@@ -70,23 +70,35 @@ function spacesWithGap(display: string): boolean {
 }
 
 /**
- * The name of the container whose gap this block's block-start margin is, or
- * `undefined` when the margin is the block's own (or there is none to name).
+ * How a block's block-start margin reads against the gap of the container
+ * holding it:
  *
- * Whether the container HAS a gap is read from the compiled page alone: the
- * marker its element wears and the probe below. The compiler marks a container
- * for whichever source declared its gap, the block definition or the compile
- * context, so asking the definition again here would miss a gap only the
- * context declares. `lookup` is the resolver the canvas renders with, used
- * only to name the container.
+ * - `none`: no gap reaches it. It is the first block, its container spaces
+ *   nothing, or the container lays its blocks out flex or grid, where the gap
+ *   is `gap` and a margin is only ever the block's own.
+ * - `gap`: the margin is the container's gap.
+ * - `own`: the container spaces its blocks with the gap, but this block's own
+ *   margin outranks it, so the gap does not reach this block.
+ *
+ * `ownerId` is the node whose gap it is: the container, or the loop around
+ * the entry wrapper that holds the rule.
  */
-export function gapOwnerOf(
-  block: Element,
-  document: BlockDocument,
-  lookup: (type: string) => AnyBlockDefinition | undefined
-): string | undefined {
+export type GapReading =
+  | { readonly kind: "none" }
+  | { readonly kind: "gap" | "own"; readonly ownerId: string };
+
+const NO_GAP: GapReading = { kind: "none" };
+
+/**
+ * Whose space a block's block-start margin is, read from the compiled page
+ * alone: the marker its container's element wears and the probe described
+ * above. The one reading behind both the canvas overlay's "Gap · from
+ * Section" and the panel's line saying a block's own margin overrides the
+ * gap, so the two cannot disagree.
+ */
+export function gapReadingOf(block: Element): GapReading {
   const view = block.ownerDocument.defaultView;
-  if (view === null) return undefined;
+  if (view === null) return NO_GAP;
   // The element the gap rule is keyed on, which must wear the marker: the
   // parent, or past a part that draws no box of its own and wears none (an
   // Accordion question's body, until it is arranged), the container whose
@@ -102,20 +114,18 @@ export function gapOwnerOf(
     holder = holder.parentElement;
   }
   // `> * + *`: the first child is never spaced by its container.
-  if (first) return undefined;
+  if (first) return NO_GAP;
   if (holder === null || !holder.classList.contains(CHILD_GAP_CLASS)) {
-    return undefined;
+    return NO_GAP;
   }
   // The node that owns it: the holder itself, or the nearest node around it.
   const ownerId = holder
     .closest(`[${NODE_ID_ATTRIBUTE}]`)
     ?.getAttribute(NODE_ID_ATTRIBUTE);
-  if (ownerId === null || ownerId === undefined) return undefined;
-  const container = findNode(document.nodes, ownerId);
-  if (container === undefined) return undefined;
+  if (ownerId === null || ownerId === undefined) return NO_GAP;
   // A flex or grid holder spaces with `gap`, and its children's flow margin
   // is taken off; a margin there is the child's own.
-  if (spacesWithGap(view.getComputedStyle(holder).display)) return undefined;
+  if (spacesWithGap(view.getComputedStyle(holder).display)) return NO_GAP;
 
   const style = view.getComputedStyle(block);
   const side = blockStartSide(style.writingMode);
@@ -127,5 +137,27 @@ export function gapOwnerOf(
   } finally {
     holder.classList.add(CHILD_GAP_CLASS);
   }
-  return withoutGap === shown ? undefined : layerLabel(container, lookup);
+  return { kind: withoutGap === shown ? "own" : "gap", ownerId };
+}
+
+/**
+ * The name of the container whose gap this block's block-start margin is, or
+ * `undefined` when the margin is the block's own (or there is none to name).
+ *
+ * Whether the container HAS a gap is read from the compiled page alone, by
+ * {@link gapReadingOf}. The compiler marks a container for whichever source
+ * declared its gap, the block definition or the compile context, so asking
+ * the definition again here would miss a gap only the context declares.
+ * `lookup` is the resolver the canvas renders with, used only to name the
+ * container.
+ */
+export function gapOwnerOf(
+  block: Element,
+  document: BlockDocument,
+  lookup: (type: string) => AnyBlockDefinition | undefined
+): string | undefined {
+  const reading = gapReadingOf(block);
+  if (reading.kind !== "gap") return undefined;
+  const container = findNode(document.nodes, reading.ownerId);
+  return container === undefined ? undefined : layerLabel(container, lookup);
 }

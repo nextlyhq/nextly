@@ -27,7 +27,7 @@ import * as React from "react";
 
 import { offeredTiers } from "../../canvas/canvas-width";
 import { chainedStyleOp, COLUMNS_ROW } from "../../canvas/columns-layout";
-import { GAP_WORDS } from "../../glossary/words";
+import { GAP_WORDS, ownMarginOverridesGap } from "../../glossary/words";
 import type { EditorState } from "../../store/editor-state";
 import { compiledViewportOrder } from "../../styles/breakpoints";
 import {
@@ -75,6 +75,7 @@ import { useCssNames } from "../css-names-context";
 import { SegmentChoices } from "../segment-choices";
 
 import { alignGridKey } from "./align-grid-key";
+import { useGapOverrides } from "./gap-overrides";
 import { IconChoices } from "./icon-choice-field";
 import { spreadIcon } from "./style-alignment-icons";
 import {
@@ -1402,6 +1403,8 @@ function GapFields({
 }): React.JSX.Element | null {
   const target = React.useContext(StyleTargetContext);
   const tokenPrefix = React.useContext(TokenPrefixContext);
+  // Only a block's own gap: a shared style's has no blocks of its own.
+  const overrides = useGapOverrides(surroundings, target.kind === "block");
   const space = readSpace(reading.tiers, reading.editing);
   const setApart = space.rowGap !== undefined || space.columnGap !== undefined;
   const [apartAsked, setApartAsked] = React.useState(false);
@@ -1439,6 +1442,11 @@ function GapFields({
             provenanceOf={provenanceOf}
           />
         ))}
+        {overrides.length === 0 ? null : (
+          <p className="nx-inspector__hint" data-control="gap-overrides">
+            {ownMarginOverridesGap(overrides)}
+          </p>
+        )}
         {apartOffered && !apart ? (
           <button
             type="button"
