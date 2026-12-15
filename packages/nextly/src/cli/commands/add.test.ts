@@ -805,6 +805,21 @@ export default defineConfig({ plugins: [made.plugin] });
       expect(install.runs).toEqual([]);
     });
 
+    it("refuse a folder holding a binding.gyp, which npm builds as its install script", async () => {
+      const folder = join(project, "native-plugin");
+      await mkdir(folder, { recursive: true });
+      await writeFile(
+        join(folder, "package.json"),
+        JSON.stringify(PLAIN.manifest)
+      );
+      await writeFile(join(folder, "binding.gyp"), "{}\n");
+      await expect(run("./native-plugin")).rejects.toMatchObject({
+        code: "PLUGIN_HAS_INSTALL_SCRIPT",
+        what: "@acme/p 1.0.0 declares an install script (`install`).",
+      });
+      expect(install.runs).toEqual([]);
+    });
+
     it("leave a dependency's build script to the package manager, and the plan names it", async () => {
       registry = fixtureRegistry({
         packages: {

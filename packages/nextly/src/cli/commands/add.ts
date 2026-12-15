@@ -47,7 +47,7 @@
  * ```
  */
 
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 
@@ -389,10 +389,14 @@ async function readFolder(
   ) as PackageManifest;
   const name = typeof manifest.name === "string" ? manifest.name : "";
   if (name === "") throw pluginPackageNotInstalled(target.location);
+  // npm builds a folder holding a `binding.gyp` with node-gyp as its install
+  // script, whatever its package.json says; the registry records that as
+  // `gypfile`, which a folder's own package.json need not have.
+  const builds = existsSync(join(target.dir, "binding.gyp"));
   return {
     name,
     version: versionIn(manifest),
-    manifest,
+    manifest: builds ? { ...manifest, gypfile: true } : manifest,
     readFrom: "folder",
     ...(options.skipInstall ? {} : { install: target.location }),
     notes: [],
