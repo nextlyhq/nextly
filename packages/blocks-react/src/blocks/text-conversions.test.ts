@@ -128,33 +128,32 @@ describe("Text → Rich text", () => {
 });
 
 describe("Text → Heading", () => {
-  it("keeps the words and says bold and links are removed", () => {
+  it("keeps the words, bold and the link, and says nothing is lost", () => {
+    // A heading holds what a Text holds: one paragraph of words with bold,
+    // italic, links and line breaks.
     const plan = turn(block(TEXT_BLOCK, { text: MARKED }), HEADING_BLOCK);
-    expect(plan.op.node.props).toEqual({
-      text: "Read the bold news here.",
-      level: "h2",
-    });
-    expect(plan.dropped).toBe("Bold and links are removed");
+    expect(plan.op.node.props).toEqual({ text: MARKED, level: "h2" });
+    expect(plan.dropped).toBeUndefined();
   });
 
   it("says nothing is lost for plain words, and keeps a line break as the heading's", () => {
     const plan = turn(block(TEXT_BLOCK, { text: "One\nTwo" }), HEADING_BLOCK);
-    expect(plan.op.node.props).toEqual({ text: "One\nTwo", level: "h2" });
+    expect(plan.op.node.props).toEqual({
+      text: root(para(words("One"), { type: "linebreak" }, words("Two"))),
+      level: "h2",
+    });
     expect(plan.dropped).toBeUndefined();
   });
 });
 
 describe("Rich text → Heading", () => {
-  it("keeps one paragraph's words and says bold and links are removed", () => {
+  it("keeps one paragraph's words, bold and the link, and says nothing is lost", () => {
     const plan = turn(
       block(RICH_TEXT_BLOCK, { content: MARKED }),
       HEADING_BLOCK
     );
-    expect(plan.op.node.props).toEqual({
-      text: "Read the bold news here.",
-      level: "h2",
-    });
-    expect(plan.dropped).toBe(TURN_INTO_WORDS.marksRemoved);
+    expect(plan.op.node.props).toEqual({ text: MARKED, level: "h2" });
+    expect(plan.dropped).toBeUndefined();
   });
 
   it("keeps one heading's words and its level", () => {
@@ -164,15 +163,29 @@ describe("Rich text → Heading", () => {
       children: [words("Our team")],
     });
     const plan = turn(block(RICH_TEXT_BLOCK, { content }), HEADING_BLOCK);
-    expect(plan.op.node.props).toEqual({ text: "Our team", level: "h3" });
+    expect(plan.op.node.props).toEqual({
+      text: root(para(words("Our team"))),
+      level: "h3",
+    });
     expect(plan.dropped).toBeUndefined();
   });
 
-  it("says formatting is removed when there is no bold or link to name", () => {
-    const content = root(para(words("Soft", TEXT_FORMAT.ITALIC)));
-    const plan = turn(block(RICH_TEXT_BLOCK, { content }), HEADING_BLOCK);
-    expect(plan.op.node.props).toEqual({ text: "Soft", level: "h2" });
-    expect(plan.dropped).toBe("Formatting is removed");
+  it("keeps italic, and says what a heading cannot hold is removed", () => {
+    const soft = root(para(words("Soft", TEXT_FORMAT.ITALIC)));
+    const kept = turn(block(RICH_TEXT_BLOCK, { content: soft }), HEADING_BLOCK);
+    expect(kept.op.node.props).toEqual({ text: soft, level: "h2" });
+    expect(kept.dropped).toBeUndefined();
+
+    const underlined = root(para(words("Line", TEXT_FORMAT.UNDERLINE)));
+    const plan = turn(
+      block(RICH_TEXT_BLOCK, { content: underlined }),
+      HEADING_BLOCK
+    );
+    expect(plan.op.node.props).toEqual({
+      text: root(para(words("Line"))),
+      level: "h2",
+    });
+    expect(plan.dropped).toBe(TURN_INTO_WORDS.onlyLightMarks);
   });
 
   it("is not offered for a paragraph holding a button, and says why", () => {
@@ -338,6 +351,51 @@ describe("Heading → Text and Rich text", () => {
     expect(plan.dropped).toBe("The link is removed");
   });
 
+  it("keeps the heading's bold, italic and word links", () => {
+    const plan = turn(
+      block(HEADING_BLOCK, { text: MARKED, level: "h3" }),
+      TEXT_BLOCK
+    );
+    expect(plan.op.node.props).toEqual({ text: MARKED });
+    expect(plan.dropped).toBeUndefined();
+
+    const passage = turn(
+      block(HEADING_BLOCK, { text: MARKED, level: "h3" }),
+      RICH_TEXT_BLOCK
+    );
+    expect(passage.op.node.props).toEqual({
+      content: root({
+        type: "heading",
+        tag: "h3",
+        children: MARKED.root.children[0]?.children ?? [],
+      }),
+    });
+  });
+
+  it("puts the heading's own link around its words, a word's link kept as its words", () => {
+    // As the heading draws it: one link, holding all its words.
+    const plan = turn(
+      block(HEADING_BLOCK, {
+        text: MARKED,
+        href: "https://example.com/team",
+      }),
+      TEXT_BLOCK
+    );
+    expect(plan.op.node.props).toEqual({
+      text: root(
+        para({
+          type: "link",
+          url: "https://example.com/team",
+          children: [
+            words("Read the "),
+            words("bold", TEXT_FORMAT.BOLD),
+            words(" news here."),
+          ],
+        })
+      ),
+    });
+  });
+
   it("removes a link to an entry, which a Text cannot hold, and says so", () => {
     const props = {
       ...HEADING_PROPS,
@@ -444,7 +502,9 @@ describe("a heading's line breaks, turned", () => {
       block(TEXT_BLOCK, text.op.node.props as Record<string, unknown>),
       HEADING_BLOCK
     );
-    expect(back.op.node.props).toMatchObject({ text: BROKEN });
+    expect(back.op.node.props).toMatchObject({
+      text: toOneParagraph(BROKEN).value,
+    });
   });
 
   it("Rich text → Heading keeps its one paragraph's breaks", () => {
@@ -456,7 +516,9 @@ describe("a heading's line breaks, turned", () => {
       }),
       HEADING_BLOCK
     );
-    expect(plan.op.node.props).toMatchObject({ text: BROKEN });
+    expect(plan.op.node.props).toMatchObject({
+      text: toOneParagraph(BROKEN).value,
+    });
   });
 
   it("Rich text → Heading turns words nested deeper than a call stack runs", () => {
@@ -478,6 +540,8 @@ describe("a heading's line breaks, turned", () => {
       }),
       HEADING_BLOCK
     );
-    expect(plan.op.node.props).toMatchObject({ text: "YOUR WORKING" });
+    expect(plan.op.node.props).toMatchObject({
+      text: root(para(words("YOUR WORKING"))),
+    });
   });
 });

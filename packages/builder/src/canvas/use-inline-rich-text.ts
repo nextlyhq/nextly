@@ -1047,12 +1047,7 @@ export function useInlineRichText(
      * write, tried again. A held key's auto-repeat is not a second press: it
      * would destroy the words before the author let go of the key.
      */
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (handleFormatKey(event, element)) return;
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.repeat) return;
+    const leave = () => {
       const live = mounted.current;
       if (
         live?.refusedWith !== undefined &&
@@ -1063,11 +1058,38 @@ export function useInlineRichText(
       }
       commit();
     };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (handleFormatKey(event, element)) return;
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat) return;
+      leave();
+    };
+    /*
+     * Enter in words that take their line breaks on Shift+Enter (a heading's)
+     * ends the edit, as it did when a heading was typed as plain text;
+     * Shift+Enter is the break, which the editor types. Heard before the
+     * editor's own key handling, in the capture phase, since the editor
+     * turns Enter into a line break in one paragraph. Whether the value
+     * takes breaks is read from its schema at the press, as the plain-text
+     * editor reads it. Not while an input method is composing, whose Enter
+     * picks a word.
+     */
+    const onEnterKey = (event: KeyboardEvent) => {
+      if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+      if (passageNow(editorRef.current, editing)?.lineBreaks !== true) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.repeat) return;
+      leave();
+    };
 
     /*
      * Leaving the passage finishes the edit, as it does for plain text. Enter
-     * is deliberately NOT an exit here: a passage holds paragraphs, so Enter
-     * belongs to the value. Nor is moving to the format bar: an author pressing
+     * is NOT an exit here, except in a heading's words (above): a passage
+     * holds paragraphs, and a Text its line breaks, so Enter belongs to the
+     * value. Nor is moving to the format bar: an author pressing
      * its buttons, or typing a link's address, is still editing.
      */
     const onBlur = () => {
@@ -1080,6 +1102,7 @@ export function useInlineRichText(
       if (live?.element === element) live.caret = selectionOffsetIn(element);
     };
     element.ownerDocument.addEventListener("selectionchange", trackCaret);
+    element.addEventListener("keydown", onEnterKey, true);
     element.addEventListener("keydown", onKeyDown);
     element.addEventListener("blur", onBlur);
     element.addEventListener("pointerdown", swallow);
@@ -1144,6 +1167,7 @@ export function useInlineRichText(
         report(settleCarried(editorRef.current, pending));
       }
       element.ownerDocument.removeEventListener("selectionchange", trackCaret);
+      element.removeEventListener("keydown", onEnterKey, true);
       element.removeEventListener("keydown", onKeyDown);
       element.removeEventListener("blur", onBlur);
       element.removeEventListener("pointerdown", swallow);

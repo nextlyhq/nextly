@@ -11,6 +11,7 @@ import {
   isOneParagraphProp,
   isRichTextValue,
   richTextToPlainText,
+  takesLineBreaks,
   toOneParagraph,
   type BlockDocument,
   type RichTextNode,
@@ -289,6 +290,10 @@ export function RichTextControl({
   services,
 }: ContentControlProps): React.JSX.Element {
   const oneParagraph = isOneParagraphProp(prop.schema);
+  // Words that take their line breaks on Shift+Enter (a heading's), where
+  // Enter alone ends the edit, as it does in the heading's line on the
+  // canvas.
+  const enterEnds = oneParagraph && takesLineBreaks(prop.schema);
   const label = propLabel(prop.name, prop.schema);
   const write = (value: unknown) => onCommit(prop.name, value);
   // Why a write of this prop was refused, where the panel can say.
@@ -312,6 +317,7 @@ export function RichTextControl({
         refusalOf={refusalOf}
         services={services}
         oneParagraph={oneParagraph}
+        enterEnds={enterEnds}
       />
       {oneParagraph || services?.loadRichTextEditor === undefined ? null : (
         <FullEditorEntry
@@ -424,6 +430,7 @@ export function RichTextField({
   refusalOf,
   services,
   oneParagraph = false,
+  enterEnds = false,
 }: {
   id: string;
   /** The id of the element naming the field. */
@@ -435,6 +442,11 @@ export function RichTextField({
    * as they go in.
    */
   oneParagraph?: boolean;
+  /**
+   * Enter ends the edit, and Shift+Enter is the line break (a heading's
+   * words), rather than Enter breaking the line as it does in a Text.
+   */
+  enterEnds?: boolean;
   /** The passage stored, or `undefined` for none. */
   value: unknown;
   disabled: boolean;
@@ -747,6 +759,16 @@ export function RichTextField({
           void attach();
         }}
         onBlur={finish}
+        // Heard in the capture phase, before the editor's own key handling
+        // on the field, which would type Enter as a line break; Shift+Enter
+        // is still the break. Not while an input method is composing.
+        onKeyDownCapture={event => {
+          if (!enterEnds || event.key !== "Enter") return;
+          if (event.shiftKey || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          event.stopPropagation();
+          event.currentTarget.blur();
+        }}
         onKeyDown={event => {
           takeEarlyKey(event);
           // Escape discards a change the document refused, deliberately.

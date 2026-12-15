@@ -19,6 +19,7 @@ import {
   findNode,
   isOneParagraphProp,
   isRichTextValue,
+  takesLineBreaks,
   toOneParagraph,
   type BlockDocument,
   type BlockNode,
@@ -61,6 +62,12 @@ export interface InlineRichTextTarget {
    * and written only as that.
    */
   readonly oneParagraph?: true;
+  /**
+   * Whether the value takes line breaks on Shift+Enter while Enter ends the
+   * edit (`lineBreaks`, a heading's words), rather than Enter breaking the
+   * line as it does in a Text.
+   */
+  readonly lineBreaks?: true;
 }
 
 function targetFor(
@@ -79,6 +86,7 @@ function targetFor(
       stored,
       value: toOneParagraph(stored).value,
       oneParagraph: true,
+      ...(takesLineBreaks(schema) ? { lineBreaks: true as const } : {}),
     };
   }
   return {

@@ -47,6 +47,7 @@
  */
 import {
   asOneLine,
+  oneParagraphLines,
   BASE_BREAKPOINT,
   deviceVisibility,
   renderedDomId,
@@ -61,7 +62,6 @@ import {
   rankOfTag,
   type HeadingRank,
 } from "./blocks/heading-anchors";
-import { text } from "./blocks/props";
 import type { PageContext } from "./context";
 import { headingsDrawn } from "./rich-text";
 
@@ -219,7 +219,7 @@ function headingsOfBlock(node: BlockNode): readonly Found[] {
   const props = node.props ?? {};
   if (node.type === HEADING_BLOCK) {
     // Its words as `core/heading` draws them, spaces as a reader sees them.
-    const words = asOneLine(text(props.text));
+    const words = asOneLine(oneParagraphLines(props.text));
     if (words === "") return [];
     return [
       {

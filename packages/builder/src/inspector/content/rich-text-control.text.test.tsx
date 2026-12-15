@@ -16,8 +16,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { TEXT_FORMAT } from "@nextlyhq/blocks-engine";
 
+import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
+
+import { contentControlFor } from "./content-controls";
 import type { ContentServices } from "./content-services";
 import { ONE_PARAGRAPH_DROPPED, RichTextField } from "./rich-text-control";
+import type { EditableProp } from "../inspector";
 import { typingRunNow } from "../../store/typing-run";
 
 afterEach(() => cleanup());
@@ -140,5 +144,106 @@ describe("a Text's field in the panel", () => {
     const { calls } = await openField("", () => undefined);
     act(() => calls[0]?.options?.paragraph?.onDropped?.());
     expect(screen.getByRole("status").textContent).toBe(ONE_PARAGRAPH_DROPPED);
+  });
+});
+
+/** The heading's text field, as `core/heading` declares it. */
+const HEADING_TEXT = coreBlocks.find(each => each.name === "core/heading")
+  ?.props?.text;
+
+describe("a heading's words in the panel", () => {
+  it("are the rich-text field held to one paragraph, so formatted words show and keep their formatting", async () => {
+    const { services, calls } = editorWith(() => one());
+    const Control = contentControlFor("text");
+    if (Control === undefined || HEADING_TEXT === undefined) {
+      throw new Error("no text control or heading text field");
+    }
+    const accented = one(
+      { type: "text", text: "Business", format: TEXT_FORMAT.BOLD },
+      { type: "text", text: " Growth", format: 0 }
+    );
+    const prop = {
+      name: "text",
+      schema: HEADING_TEXT,
+      value: accented,
+      supported: true,
+      options: [],
+      offered: true,
+    } as unknown as EditableProp;
+    render(
+      <Control
+        id="text"
+        prop={prop}
+        disabled={false}
+        onCommit={() => undefined}
+        services={services}
+      />
+    );
+    const box = screen.getByRole("textbox");
+    // The shared editor's field, not a plain box that reads a formatted
+    // heading as no words and writes plain words over it.
+    expect(box.tagName).toBe("DIV");
+    await act(async () => {
+      fireEvent.focus(box);
+    });
+    expect(calls[0]?.value).toEqual(accented);
+    expect(calls[0]?.options?.paragraph).toBeDefined();
+  });
+
+  async function openHeadingField() {
+    const editorKeys = vi.fn();
+    const attach = vi.fn((element: HTMLElement) => {
+      // The editor's own key handling on the field, as Lexical's is: it
+      // types Enter as a line break in one paragraph.
+      element.addEventListener("keydown", editorKeys);
+      return {
+        status: "attached",
+        session: {
+          focus: vi.fn(),
+          read: () => one({ type: "text", text: "Hi", format: 0 }),
+          detach: vi.fn(),
+          hold: vi.fn(),
+        },
+      };
+    });
+    const services = {
+      loadRichTextEditor: vi.fn(async () => ({ attach })),
+    } as unknown as ContentServices;
+    const committed = vi.fn();
+    render(
+      <>
+        <span id="text-label">Text</span>
+        <RichTextField
+          id="text"
+          labelledBy="text-label"
+          value="Hi"
+          disabled={false}
+          onCommit={committed}
+          services={services}
+          oneParagraph
+          enterEnds
+        />
+      </>
+    );
+    const box = screen.getByRole("textbox", { name: "Text" });
+    await act(async () => {
+      box.focus();
+      fireEvent.focus(box);
+    });
+    return { box, editorKeys };
+  }
+
+  it("ends the edit on Enter, before the editor can type it as a line break", async () => {
+    const { box, editorKeys } = await openHeadingField();
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(editorKeys).not.toHaveBeenCalled();
+    expect(document.activeElement).not.toBe(box);
+  });
+
+  it("leaves Shift+Enter to the editor, which types the line break", async () => {
+    const { box, editorKeys } = await openHeadingField();
+    fireEvent.keyDown(box, { key: "Enter", shiftKey: true });
+    expect(editorKeys).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(box);
   });
 });

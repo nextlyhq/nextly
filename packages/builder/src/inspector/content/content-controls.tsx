@@ -258,6 +258,13 @@ function TextishControl({
  * fall back to typing where the host cannot list them.
  */
 function TextControl(props: ContentControlProps): React.JSX.Element {
+  // A line that may carry bold, italic and links (`oneParagraph`, a
+  // heading's words): the rich-text field held to one paragraph, as a
+  // Text's is, so the panel shows the words a formatted heading draws and
+  // an edit there keeps their formatting.
+  if (isOneParagraphProp(props.prop.schema)) {
+    return <RichTextControl {...props} />;
+  }
   const typed = <TextishControl {...props} />;
   const display = props.prop.schema.display;
   if (display === "collection") {
