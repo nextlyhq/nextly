@@ -177,6 +177,15 @@ describe.skipIf(!MYSQL_URL)(
     }
 
     /**
+     * What an apply planned, counted by kind. `statementsExecuted` leaves out
+     * the statements run before either route (a collation change among
+     * them), so convergence is read from the plan.
+     */
+    const planned = (result: Awaited<ReturnType<typeof apply>>) =>
+      result.success ? result.summary : undefined;
+    const NOTHING = { added: 0, removed: 0, renamed: 0, changed: 0 };
+
+    /**
      * The table as an earlier release left it: created by the pipeline, its
      * slug then put back to `collation`, under a unique index, holding every
      * address in STORED.
@@ -225,6 +234,7 @@ describe.skipIf(!MYSQL_URL)(
 
       const upgraded = await apply();
       expect(upgraded.success).toBe(true);
+      expect(planned(upgraded)).toEqual({ ...NOTHING, changed: 1 });
       expect(await slugCollation()).toBe("utf8mb4_0900_bin");
       expect(await storedBytes()).toEqual(before);
 
@@ -242,6 +252,7 @@ describe.skipIf(!MYSQL_URL)(
       const again = await apply();
       expect(again.success).toBe(true);
       expect(again.success && again.statementsExecuted).toBe(0);
+      expect(planned(again)).toEqual(NOTHING);
       expect(await slugCollation()).toBe("utf8mb4_0900_bin");
     });
 
@@ -251,9 +262,7 @@ describe.skipIf(!MYSQL_URL)(
 
       const upgraded = await apply();
       expect(upgraded.success).toBe(true);
-      expect(upgraded.success && upgraded.statementsExecuted).toBeGreaterThan(
-        0
-      );
+      expect(planned(upgraded)).toEqual({ ...NOTHING, changed: 1 });
       expect(await slugCollation()).toBe("utf8mb4_0900_bin");
       expect(await storedBytes()).toEqual(before);
 
@@ -269,6 +278,7 @@ describe.skipIf(!MYSQL_URL)(
       const again = await apply();
       expect(again.success).toBe(true);
       expect(again.success && again.statementsExecuted).toBe(0);
+      expect(planned(again)).toEqual(NOTHING);
     });
 
     it("refuses, changing nothing, where the server's exact collation pads trailing spaces", async () => {
