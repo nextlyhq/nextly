@@ -21,6 +21,7 @@ import type {
   EntitySettingsRecord,
   RecordedEntitySettings,
 } from "../entity-settings";
+import type { MinimalConfigEntity } from "../generate";
 
 const code = (
   settings: Record<string, unknown>,
@@ -180,7 +181,10 @@ describe("withKeptPluginPermissions", () => {
 
 describe("withPluginProvenance", () => {
   it("marks each code-first entity a configured plugin contributes with it, and nothing else", () => {
-    const entity = (slug: string, source: "code" | "builder" = "code") => ({
+    const entity = (
+      slug: string,
+      source: "code" | "builder" = "code"
+    ): MinimalConfigEntity => ({
       slug,
       tableName: `dc_${slug}`,
       fields: [],
