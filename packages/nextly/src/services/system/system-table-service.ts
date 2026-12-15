@@ -56,6 +56,7 @@ import {
   resolveCatalogName,
 } from "../../domains/schema/utils/resolve-catalog-name";
 import { NextlyError } from "../../errors/nextly-error";
+import { redactCredentialsInText } from "../../observability/mask-emails";
 import { STORAGE_FORMAT } from "../../schemas/storage-format";
 import { BaseService } from "../base-service";
 import type { Logger } from "../shared";
@@ -697,9 +698,17 @@ export class SystemTableService extends BaseService {
         new MetaService(this.adapter, this.logger)
       );
     } catch (error) {
+      // The read's own reason goes into the text, since the text is all the caller reports: a
+      // dropped connection and a corrupt marker need different repairs. Credentials a driver
+      // message may quote are taken out.
+      const why =
+        error instanceof NextlyError && error.logMessage !== undefined
+          ? error.logMessage
+          : error instanceof Error
+            ? error.message
+            : String(error);
       throw NextlyError.serviceUnavailable({
-        logMessage:
-          "cannot put the field-group registry back: the storage migration's marker, which says which names it goes under, cannot be read",
+        logMessage: `cannot put the field-group registry back: the storage migration's marker, which says which names it goes under, cannot be read (${redactCredentialsInText(why)})`,
         logContext: { reason: "field-group-registry-repair-marker-unreadable" },
         cause: error instanceof Error ? error : undefined,
       });

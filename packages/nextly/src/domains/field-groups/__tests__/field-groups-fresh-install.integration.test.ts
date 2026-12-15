@@ -200,7 +200,9 @@ describe.each(getConfiguredTestDialects())("a new site (%s)", dialect => {
         vi.spyOn(MetaService.prototype, "getEntry").mockImplementation(
           async function (this: MetaService, key: string, executor?: unknown) {
             if (key === FIELD_GROUP_MIGRATION_KEY) {
-              throw new Error("connection reset");
+              throw new Error(
+                "connection reset by postgres://nextly:hunter2@db.internal/site"
+              );
             }
             return realGet.call(this, key, executor);
           }
@@ -221,6 +223,15 @@ describe.each(getConfiguredTestDialects())("a new site (%s)", dialect => {
       const readable = current || absent;
       expect(result.success, "whether the repair went ahead").toBe(readable);
       if (!readable) expect(result.error).toContain("marker");
+      // The read's own reason reaches the caller, which reports nothing else, with a credential a
+      // driver message quotes taken out.
+      if (how === "cannot be read") {
+        expect(result.error).toContain("connection reset");
+        expect(result.error).not.toContain("hunter2");
+      }
+      if (how === "is corrupt") {
+        expect(result.error).toContain("marker is not an object");
+      }
       expect(await hasTable(site.adapter, "dynamic_components")).toBe(absent);
       expect(await hasTable(site.adapter, "dynamic_field_groups")).toBe(
         current
