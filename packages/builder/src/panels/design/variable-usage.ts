@@ -314,20 +314,20 @@ export function countedForGood(reach: VariableReach | undefined): boolean {
 function floorWords(reach: VariableReach): string {
   return countedForGood(reach)
     ? USAGE_COUNT_WORDS.someCannotBeCounted
-    : USAGE_COUNT_WORDS.someNotCountedYet;
+    : USAGE_COUNT_WORDS.stillCheckingOthers;
 }
 
-/** What a floor of no places says: nothing found, or not counted yet. */
+/** What a floor of no places says: nothing found, or still checking. */
 function noPlacesWords(reach: VariableReach): string {
   return countedForGood(reach)
     ? USAGE_COUNT_WORDS.noUseFound
-    : USAGE_COUNT_WORDS.notCountedYet;
+    : USAGE_COUNT_WORDS.stillChecking;
 }
 
 /**
  * How widely a variable is used, in the words its row's tooltip says and
  * its name says to a screen reader: "Used in 14 places", "Not used", or,
- * while some pages are not counted, "Not counted yet" or a floor ("Used in
+ * while some pages are not counted, "Still checking" or a floor ("Used in
  * at least 2 places").
  */
 export function variableCountWords(reach: VariableReach): string {

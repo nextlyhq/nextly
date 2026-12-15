@@ -6,7 +6,7 @@
  *
  * @module variable-shadow-value
  */
-import type { SiteTokenSet } from "@nextlyhq/blocks-engine";
+import type { SiteTokenSet, TokenMode } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
 import { ShadowControl } from "../../inspector/style-inspector/shadow-control";
@@ -35,13 +35,16 @@ export function ShadowValue({
   onPreview,
   css,
   mode = "light",
-}: ValueFieldProps): React.JSX.Element {
+}: Omit<ValueFieldProps, "mode"> & {
+  /** Which mode's value this is; `null` for a plain label, as a new one has. */
+  mode?: TokenMode | null | undefined;
+}): React.JSX.Element {
   const tokens = React.useContext(ShadowVariables);
   const property = css?.split(":")[0]?.trim();
   return (
     <div className="nx-vars-editor__field">
       <span className="nx-vars-editor__label">
-        <ModeIcon mode={mode} />
+        {mode === null ? null : <ModeIcon mode={mode} />}
         {label}
       </span>
       <ShadowControl

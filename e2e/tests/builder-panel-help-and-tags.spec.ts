@@ -7,10 +7,15 @@
  *   and never cut short beside it.
  * - **Min and max side by side:** "Min width · Max width" share a line at
  *   360px and still at the narrowest; no row changes type by width.
- * - **A source tag keeps its row one line:** a Text wearing a text style
- *   with a long name, at 320px, has no wrapped label in its Text group.
- * - **A note takes room kept for it:** the field under a colour does not
- *   move when the dark-mode note appears after a typed colour.
+ * - **A source is read at every width:** a Text wearing a text style with a
+ *   long name, at 308px, 320px and 520px, says where each value comes from,
+ *   with no label's words wrapped in its Text group and no row taller for it.
+ * - **A source under a label holds its row still:** typing over a size and a
+ *   color takes the words away without moving the field, and a long style
+ *   name ends in an ellipsis, whole in the tooltip and the field's name.
+ * - **A note moves only what is below it:** the dark-mode note under a typed
+ *   colour pushes the next field down by its own line, and the colour's own
+ *   row stays where it was.
  *
  * @module tests/builder-panel-help-and-tags.spec
  */
@@ -381,7 +386,7 @@ test.describe("the block panel's rows", () => {
 
   test.describe("a note after a change", () => {
     ownSeat(3);
-    test("moves nothing below it: the dark-mode note takes room kept for it", async ({
+    test("moves only what is below it, by its own line: the dark-mode note", async ({
       page,
     }) => {
       const heading = idOf(8);
@@ -390,17 +395,22 @@ test.describe("the block panel's rows", () => {
       await select(page, heading);
       await chooseStyle(inspector);
       await openSections(inspector);
-      // The row after Color in its group: rows are the slots' children, the
-      // slots themselves drawing no box.
-      // The row after Color in its group: rows are the slots' children, the
-      // slots themselves drawing no box. Measured from the group's top.
-      const below = () =>
+      // The colour's own box and its notes' height, and the row after it in
+      // its group: rows are the slots' children, the slots themselves drawing
+      // no box. Measured from the group's top.
+      const places = () =>
         inspector.evaluate(root => {
           const colour = root.querySelector<HTMLElement>(
             '.nx-style-inspector__property[data-property="color"]'
           );
           const group = colour?.closest<HTMLElement>("[data-section]");
-          if (colour === null || colour === undefined || !group) return -1;
+          if (colour === null || !group) return null;
+          const top = group.getBoundingClientRect().top;
+          const box = colour.querySelector('input[data-slot="input"]');
+          const notes = colour.querySelector(
+            ".nx-style-inspector__colour-notes"
+          );
+          if (box === null || notes === null) return null;
           const rows = [
             ...group.querySelectorAll<HTMLElement>(
               ".nx-style-inspector__property"
@@ -409,20 +419,22 @@ test.describe("the block panel's rows", () => {
           const next = rows
             .slice(rows.indexOf(colour) + 1)
             .find(row => row.offsetHeight > 0);
-          return next === undefined
-            ? -1
-            : Math.round(
-                next.getBoundingClientRect().top -
-                  group.getBoundingClientRect().top
-              );
+          if (next === undefined) return null;
+          return {
+            box: Math.round(box.getBoundingClientRect().top - top),
+            notes: Math.round(notes.getBoundingClientRect().height),
+            next: Math.round(next.getBoundingClientRect().top - top),
+          };
         });
       // Its Text group, where Color is, opened by its own header.
       const text = inspector.getByRole("button", { name: /^Text(\b|$)/ });
       if ((await text.first().getAttribute("aria-expanded")) !== "true") {
         await text.first().click();
       }
-      const before = await below();
-      expect(before).toBeGreaterThan(0);
+      const before = await places();
+      if (before === null) throw new Error("no Color with a row below it");
+      // It takes no room while it says nothing.
+      expect(before.notes).toBe(0);
       // The text's own Color, by the property its row holds: Background and
       // Border name their colour rows "Color" too.
       const field = inspector.locator(
@@ -433,7 +445,13 @@ test.describe("the block panel's rows", () => {
       await expect(
         inspector.getByText("Not adapted to dark mode.")
       ).toBeVisible();
-      expect(await below()).toBe(before);
+      const after = await places();
+      if (after === null) throw new Error("no Color with a row below it");
+      expect(after.notes).toBeGreaterThan(0);
+      expect(after.box, "the colour's own box").toBe(before.box);
+      expect(after.next, "the row below, by the note's line alone").toBe(
+        before.next + after.notes
+      );
     });
   });
 
@@ -454,10 +472,18 @@ test.describe("the block panel's rows", () => {
         },
       },
     };
+    const SHARED_NAME = "QA shared style for pages with a very long name";
+    const SHARED = {
+      id: "e2e-qa-shared-long",
+      slug: "qa-shared-long",
+      label: SHARED_NAME,
+      orderIndex: 1,
+      styles: { base: { base: { fontSize: "15px", color: "#336699" } } },
+    };
     let before: unknown[] | null = null;
     // The page wearing the text style, removed before the classes are put
     // back: a text style still in use can't be.
-    let made: string | null = null;
+    const made: string[] = [];
 
     async function classesIn(api: APIRequestContext): Promise<unknown[]> {
       const response = await api.get(SITE_STYLE);
@@ -485,7 +511,7 @@ test.describe("the block panel's rows", () => {
       });
       try {
         before = await classesIn(api);
-        await storeClasses(api, [...before, LONG]);
+        await storeClasses(api, [...before, LONG, SHARED]);
       } finally {
         await api.dispose();
       }
@@ -498,47 +524,230 @@ test.describe("the block panel's rows", () => {
         storageState: await fileAccount(baseURL, testInfo),
       });
       try {
-        if (made !== null) await api.delete(`${ENTRIES}/${made}`);
+        for (const id of made) await api.delete(`${ENTRIES}/${id}`);
         if (before !== null) await storeClasses(api, before);
       } finally {
         await api.dispose();
       }
     });
 
-    test("keeps the Text group of a block wearing a text style on one line a row, at 320px", async ({
+    test("says where each value of a block wearing a text style comes from, its label's words on one line, at 308, 320 and 520px", async ({
       page,
     }) => {
       const text = idOf(9);
       const id = await createPage(page.request, [
         { ...(nodeOf(BLOCKS[9]!, 9) as object), classes: [LONG.id] },
       ]);
-      made = id;
+      made.push(id);
       const inspector = await openBuilder(page, id);
       await select(page, text);
       await chooseStyle(inspector);
       await openSections(inspector);
-      expect(
-        Math.abs((await setInspectorWidth(page, inspector, 320)) - 320)
-      ).toBeLessThanOrEqual(1);
       const group = inspector.locator('[data-section="typography"]');
-      // The tag the text style gives its values, in its few words.
-      await expect(
-        group.locator("[data-source-tag]", { hasText: /^Text style$/ }).first()
-      ).toBeVisible();
-      const wrapped = await group.evaluate(section =>
-        [
-          ...section.querySelectorAll<HTMLElement>(
-            ".nx-inspector__field > label"
-          ),
-        ]
-          .filter(label => {
-            const box = label.getBoundingClientRect();
-            const line = parseFloat(getComputedStyle(label).lineHeight) || 16;
-            return box.height > line * 1.6;
+      for (const width of WIDTHS) {
+        expect(
+          Math.abs((await setInspectorWidth(page, inspector, width)) - width)
+        ).toBeLessThanOrEqual(1);
+        // A number with a unit says it with its label, whole: its box has no
+        // room for more. A plain number and a list say it in the box, after
+        // the value, the label's own then out of sight.
+        for (const [property, place] of [
+          ["fontSize", "label"],
+          ["lineHeight", ".nx-style-inspector__in-field-tag"],
+          ["fontWeight", ".nx-style-inspector__in-field-tag"],
+        ] as const) {
+          const at = `${property} at ${width}px`;
+          const tag = group.locator(
+            `[data-property="${property}"] ${place} [data-source-tag]`
+          );
+          await expect(tag, at).toHaveText("from Text style");
+          const seen = await tag.evaluate(element => {
+            const box = element.getBoundingClientRect();
+            const room = element.parentElement?.getBoundingClientRect();
+            return {
+              whole: element.scrollWidth <= element.clientWidth + 1,
+              // What is drawn of it, the room its parent clips it to.
+              width: Math.min(box.width, room?.width ?? 0),
+              height: box.height,
+            };
+          });
+          expect(seen.height, at).toBeGreaterThan(8);
+          expect(seen.width, `${at} is wide enough to read`).toBeGreaterThan(
+            36
+          );
+          if (place === "label") expect(seen.whole, `${at}, whole`).toBe(true);
+        }
+        const rows = await group.evaluate(section =>
+          [
+            ...section.querySelectorAll<HTMLElement>(
+              '.nx-inspector__field[data-row="beside"]'
+            ),
+          ].flatMap(row => {
+            const label = row.querySelector<HTMLElement>(":scope > label");
+            const words = label?.querySelector<HTMLElement>(
+              ".nx-style-inspector__field-label-text"
+            );
+            if (!label || !words) return [];
+            const line = parseFloat(getComputedStyle(words).lineHeight) || 16;
+            return [
+              {
+                name: (words.textContent ?? "").trim(),
+                wrapped: words.getBoundingClientRect().height > line * 1.6,
+                // The label and its source, in the height of one control.
+                tall: label.getBoundingClientRect().height > 29,
+              },
+            ];
           })
-          .map(label => (label.textContent ?? "").trim())
-      );
-      expect(wrapped).toEqual([]);
+        );
+        expect(rows.length).toBeGreaterThan(3);
+        expect(
+          rows.filter(row => row.wrapped || row.tall),
+          `rows at ${width}px`
+        ).toEqual([]);
+      }
+    });
+
+    test("under its label holds the row still while a size and a color are typed, a long name ending in an ellipsis", async ({
+      page,
+    }) => {
+      const text = idOf(9);
+      const id = await createPage(page.request, [
+        { ...(nodeOf(BLOCKS[9]!, 9) as object), classes: [SHARED.id] },
+      ]);
+      made.push(id);
+      const inspector = await openBuilder(page, id);
+      await select(page, text);
+      await chooseStyle(inspector);
+      await openSections(inspector);
+      for (const width of WIDTHS) {
+        expect(
+          Math.abs((await setInspectorWidth(page, inspector, width)) - width)
+        ).toBeLessThanOrEqual(1);
+        for (const [property, part, whole] of [
+          ["fontSize", "2", "22"],
+          ["color", "#1d", "#1d2b6b"],
+        ] as const) {
+          const at = `${property} at ${width}px`;
+          const row = inspector.locator(
+            `.nx-style-inspector__property[data-property="${property}"] .nx-inspector__field`
+          );
+          const tag = row.locator("label [data-source-tag]");
+          const field = row.locator('input[data-slot="input"]');
+          // Where the field is in its row, and how tall the line of the
+          // label and the field is; a color's notes read under that line.
+          const line = () =>
+            row.evaluate(element => {
+              const top = element.getBoundingClientRect().top;
+              const box = element
+                .querySelector('input[data-slot="input"]')!
+                .getBoundingClientRect();
+              const label = element
+                .querySelector(":scope > label")!
+                .getBoundingClientRect();
+              return {
+                field: Math.round((box.top - top) * 10) / 10,
+                height:
+                  Math.round((Math.max(box.bottom, label.bottom) - top) * 10) /
+                  10,
+              };
+            });
+          await expect(tag, at).toBeVisible();
+          await expect(tag, at).toContainText(`from ${SHARED_NAME}`);
+          // The whole source in the field's accessible name.
+          await expect(field, at).toHaveAccessibleName(new RegExp(SHARED_NAME));
+          // In either theme: the letters of the small line whole, clear of
+          // the label's words over it.
+          for (const dark of [false, true]) {
+            await page.evaluate(on => {
+              for (const root of document.querySelectorAll(".nextly-admin")) {
+                root.classList.toggle("dark", on);
+              }
+            }, dark);
+            const drawn = await tag.evaluate(element => {
+              const pen = document.createElement("canvas").getContext("2d")!;
+              // Where a line's letters reach, from the box they are drawn in.
+              const inkOf = (of: Element) => {
+                const style = getComputedStyle(of);
+                pen.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+                const low = pen.measureText("gypjq");
+                const high = pen.measureText("QAdfh");
+                const box = of.getBoundingClientRect();
+                const ascent = low.fontBoundingBoxAscent;
+                const baseline =
+                  box.top +
+                  (box.height - (ascent + low.fontBoundingBoxDescent)) / 2 +
+                  ascent;
+                return {
+                  top: baseline - high.actualBoundingBoxAscent,
+                  bottom: baseline + low.actualBoundingBoxDescent,
+                };
+              };
+              const box = element.getBoundingClientRect();
+              const ink = inkOf(element);
+              const words = element
+                .closest("label")!
+                .querySelector(".nx-style-inspector__field-label-text")!;
+              return {
+                cut: element.scrollWidth > element.clientWidth,
+                overflow: getComputedStyle(element).textOverflow,
+                below: box.bottom - ink.bottom,
+                above: ink.top - box.top,
+                apart: ink.top - inkOf(words).bottom,
+              };
+            });
+            const then = `${at}, ${dark ? "dark" : "light"}`;
+            expect
+              .soft(drawn.cut, `${then}: too long to show whole`)
+              .toBe(true);
+            expect.soft(drawn.overflow, then).toBe("ellipsis");
+            expect
+              .soft(drawn.below, `${then}: room under g and y`)
+              .toBeGreaterThan(0);
+            expect
+              .soft(drawn.above, `${then}: room over a capital`)
+              .toBeGreaterThan(0);
+            expect
+              .soft(drawn.apart, `${then}: clear of the label's words`)
+              .toBeGreaterThan(0);
+          }
+          // In view and still before it is pointed at, once: a tooltip
+          // closes when what it is on scrolls.
+          await page.mouse.move(5, 5);
+          await tag.scrollIntoViewIfNeeded();
+          let place = "";
+          await expect
+            .poll(
+              async () => {
+                const last = place;
+                place = JSON.stringify(await tag.boundingBox());
+                return place === last;
+              },
+              { intervals: [150], message: `${at}: the source holds still` }
+            )
+            .toBe(true);
+          await tag.hover();
+          await expect
+            .soft(
+              page.getByRole("tooltip").filter({ hasText: SHARED_NAME }),
+              `${at}: the whole source in its tooltip`
+            )
+            .toHaveCount(1);
+          await page.mouse.move(5, 5);
+
+          const sourced = await line();
+          await field.click();
+          await field.pressSequentially(part);
+          await expect.soft(tag, `${at}: typing`).toBeHidden();
+          expect.soft(await line(), `${at}: typing`).toEqual(sourced);
+          await field.fill(whole);
+          await field.press("Enter");
+          await expect.soft(tag, `${at}: set`).toHaveCount(0);
+          expect.soft(await line(), `${at}: set here`).toEqual(sourced);
+          await row.locator('[data-action="reset"]').click();
+          await expect(tag, `${at}: reset`).toBeVisible();
+          expect.soft(await line(), `${at}: reset`).toEqual(sourced);
+        }
+      }
     });
   });
 });

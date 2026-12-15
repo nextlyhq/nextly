@@ -79,12 +79,12 @@ describe("how widely a row's variable is used, in words", () => {
 
   it("is a floor while some pages are not counted yet", () => {
     expect(variableCountWords(reach(1, ["c-card"], false))).toBe(
-      "Used in at least 2 places. Some pages aren't counted yet."
+      "Used in at least 2 places. Still checking the other pages."
     );
   });
 
-  it('says "Not counted yet" for a zero that is a floor', () => {
-    expect(variableCountWords(reach(0, [], false))).toBe("Not counted yet");
+  it('says "Still checking" for a zero that is a floor', () => {
+    expect(variableCountWords(reach(0, [], false))).toBe("Still checking");
   });
 
   it("keeps a floor for good when variables are counted together", () => {
@@ -112,7 +112,7 @@ describe("how widely a row's variable is used, in words", () => {
     ).toBe(true);
   });
 
-  it('says "yet" only while the pages are still being counted', () => {
+  it('says "Still checking" only while the pages are still being counted', () => {
     const forGood = (documents: number): VariableReach => ({
       ...reach(documents, [], false),
       counting: false,
@@ -129,7 +129,7 @@ describe("how widely a row's variable is used, in words", () => {
     );
     // Still counting: the floor may still grow.
     expect(variableCountWords({ ...reach(0, [], false), counting: true })).toBe(
-      "Not counted yet"
+      "Still checking"
     );
   });
 });
@@ -205,10 +205,9 @@ describe("the editor's status line", () => {
     );
   });
 
-  it("says it is unused, or that it is not counted yet", () => {
+  it("says it is unused, or that it is still being checked", () => {
     expect(variableStatus(reach(0))).toBe("Not used anywhere");
-    // Not "counting": nothing may be.
-    expect(variableStatus(reach(0, [], false))).toBe("Not counted yet");
+    expect(variableStatus(reach(0, [], false))).toBe("Still checking");
   });
 
   it("says nothing before the usage is read", () => {

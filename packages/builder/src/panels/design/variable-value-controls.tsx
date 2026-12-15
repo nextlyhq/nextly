@@ -142,6 +142,17 @@ export const VariablePreview: React.Context<
 );
 
 /**
+ * The id of the line a form says its reasons in, for the fields of a value
+ * still being made. An emptied field there holds no value and stays empty,
+ * and a field left showing a value that was refused stays marked until it is
+ * corrected, whatever else the form is given: the form adds what is on
+ * screen, or nothing. Absent around a stored value, whose emptied field
+ * shows what is stored again.
+ */
+export const ValueBeingMade: React.Context<string | undefined> =
+  React.createContext<string | undefined>(undefined);
+
+/**
  * What a field shows: the author's typing, until the stored value changes
  * underneath it (a reset, a refused save, an undo), which replaces it.
  *
@@ -205,6 +216,7 @@ export function CommitInput({
   readOnly,
   refusedBy,
   onCommit,
+  onEmptied,
   onPreview,
 }: {
   id?: string;
@@ -215,18 +227,19 @@ export function CommitInput({
   readOnly: boolean;
   refusedBy?: string | undefined;
   onCommit: (value: string) => void;
+  /** The field was left empty, where that says something of its own. */
+  onEmptied?: (() => void) | undefined;
   onPreview?: ((text: string | null) => void) | undefined;
 }): React.JSX.Element {
   const [draft, setDraft] = useDraft(value);
   const commit = (next: string): void => {
     onPreview?.(null);
-    if (
-      !readOnly &&
-      next.trim() !== "" &&
-      (next.trim() !== value || refusedBy !== undefined)
-    ) {
-      onCommit(next);
+    if (readOnly) return;
+    if (next.trim() === "") {
+      onEmptied?.();
+      return;
     }
+    if (next.trim() !== value || refusedBy !== undefined) onCommit(next);
   };
   return (
     <Input
@@ -342,6 +355,37 @@ function sizeCommit(
     if (typed === value && refusedBy === undefined) return "unchanged";
     onCommit(typed);
     return "applied";
+  };
+}
+
+/**
+ * What a size field of a value still being made was left showing that is not
+ * the value it holds: nothing, or a value that was refused. Forgotten once
+ * the value it holds changes, which replaces the text. Nothing is kept for a
+ * stored value's field ({@link ValueBeingMade}).
+ */
+function useLeftShowing(value: string): {
+  /** The form's line of reasons, while the field shows another value. */
+  readonly reason: string | undefined;
+  /** The field was left showing `text`. */
+  readonly left: (text: string) => void;
+  /** Whether the field belongs to a value still being made. */
+  readonly making: boolean;
+} {
+  const form = React.useContext(ValueBeingMade);
+  const [shown, setShown] = React.useState<{
+    readonly text: string;
+    readonly over: string;
+  }>();
+  if (shown !== undefined && shown.over !== value) setShown(undefined);
+  const differs =
+    shown !== undefined && shown.over === value && shown.text !== value;
+  return {
+    reason: differs ? form : undefined,
+    left: text => {
+      if (form !== undefined) setShown({ text: text.trim(), over: value });
+    },
+    making: form !== undefined,
   };
 }
 
@@ -766,7 +810,9 @@ function useDurationDraft(
  * share one draft, so the menu changes the unit of the number on screen,
  * typed or refused, never of the value stored before it; a refused draft
  * stays refused until it is corrected. A value it cannot split into the two,
- * such as `var(…)`, is edited whole as text, and so is a read-only one.
+ * such as `var(…)`, is edited whole as text, and so is a read-only one. An
+ * empty one, as a new duration starts, keeps the unit chosen for the number
+ * still to be typed.
  */
 function DurationValue(props: ValueFieldProps): React.JSX.Element {
   const { label, value, readOnly, refusedBy, onCommit, onPreview } = props;
@@ -774,9 +820,12 @@ function DurationValue(props: ValueFieldProps): React.JSX.Element {
   const id = React.useId();
   const parts = DURATION.exec(value);
   const number = parts?.[1] ?? "";
-  const unit = (parts?.[2] ?? "ms").toLowerCase();
+  const [firstUnit, setFirstUnit] = React.useState("ms");
+  const unit = (parts?.[2] ?? firstUnit).toLowerCase();
   const [draft, setDraft] = useDurationDraft(value, number);
-  if (readOnly || parts === null) return <TextValue {...props} />;
+  if (readOnly || (parts === null && value !== "")) {
+    return <TextValue {...props} />;
+  }
   const commit = (text: string): void => {
     // The edit is over, written or not.
     onPreview?.(null);
@@ -812,6 +861,10 @@ function DurationValue(props: ValueFieldProps): React.JSX.Element {
           value={unit}
           onValueChange={next => {
             onPreview?.(null);
+            if (parts === null) {
+              setFirstUnit(next);
+              if (draft.trim() === "") return;
+            }
             if (next !== unit || draft.trim() !== number) {
               onCommit(durationInUnit(draft, next));
             }
@@ -850,11 +903,11 @@ function SizeField({
   label,
   value,
   placeholder,
-  refusedBy,
   onCommit,
   onPreview,
   control,
   css,
+  ...given
 }: {
   id: string;
   label: string;
@@ -866,15 +919,27 @@ function SizeField({
   control: StyleControl;
   css: string | undefined;
 }): React.JSX.Element {
+  const showing = useLeftShowing(value);
+  const refusedBy = given.refusedBy ?? showing.reason;
   // Putting back what the field stored is how an author answers a refusal.
   const restore = (event: React.SyntheticEvent): void => {
     const field = event.target;
     // Asked by node kind, never `instanceof`: the canvas is a frame, and a
     // constructor from this window answers false for an element from another.
     if (refusedBy === undefined || !isInput(field)) return;
-    if (restoresStored(field.value, value)) onCommit(value);
+    if (!restoresStored(field.value, value)) return;
+    showing.left(value);
+    onCommit(value);
   };
-  const commit = sizeCommit(value, refusedBy, onCommit);
+  const write = sizeCommit(value, refusedBy, onCommit);
+  const commit = (next: unknown): CommitOutcome => {
+    if (!showing.making) return write(next);
+    const text = typeof next === "number" ? String(next) : next;
+    const typed = typeof text === "string" ? text : "";
+    showing.left(typed);
+    // Refused, the field keeps what it shows: nothing, where it was emptied.
+    return typed.trim() === "" ? "refused" : write(next);
+  };
   const field = (
     <NumericField
       id={id}
@@ -931,12 +996,15 @@ export function LineHeightInput({
   readOnly,
   refusedBy,
   onCommit,
+  onEmptied,
   onPreview,
 }: Omit<ValueFieldProps, "label"> & {
   /** The field's name where no visible label points at it. */
   label: string | undefined;
   id?: string;
   placeholder?: string;
+  /** The field was left empty, where that says something of its own. */
+  onEmptied?: (() => void) | undefined;
 }): React.JSX.Element {
   const times = CSS_NUMBER.test((value === "" ? placeholder : value) ?? "");
   return (
@@ -948,6 +1016,7 @@ export function LineHeightInput({
         readOnly={readOnly}
         refusedBy={refusedBy}
         onCommit={onCommit}
+        onEmptied={onEmptied}
         onPreview={onPreview}
         {...(placeholder === undefined ? {} : { placeholder })}
       />

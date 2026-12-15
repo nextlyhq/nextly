@@ -396,8 +396,8 @@ describe("removing an added property", () => {
   });
 
   it("stays open, at + Add CSS property, once the last value it held is removed", () => {
-    // Opened because it holds a value, with no fold of the author's: removing
-    // that value must not close the section being worked in.
+    // Removing the last value the section held must not close it while it is
+    // being worked in.
     mount(pageOf(at({ display: "block", mixBlendMode: "multiply" }), STACK));
     const section = screen.getByRole("button", { name: /^CSS properties/ });
     expect(section.getAttribute("aria-expanded")).toBe("true");
@@ -427,6 +427,42 @@ describe("removing an added property", () => {
     expect(rowOf("position.zIndex")).toBeNull();
     act(() => editor().select("box"));
     expect(rowOf("position.zIndex")).not.toBeNull();
+  });
+});
+
+describe("the CSS properties heading", () => {
+  /** The heading's own words, its dot's included. */
+  const heading = (): string | undefined =>
+    document.querySelector(
+      '[data-section="css-properties"] .nx-style-inspector__section-label'
+    )?.textContent;
+  const dot = (): Element | null =>
+    document.querySelector(
+      '[data-section="css-properties"] .nx-style-inspector__section-dot'
+    );
+
+  it("counts the values it holds and draws its dot with them", () => {
+    mount(
+      pageOf(
+        at({
+          display: "block",
+          mixBlendMode: "multiply",
+          position: { zIndex: 3 },
+        }),
+        STACK
+      )
+    );
+    expect(heading()).toBe("CSS properties· 2 sethas changes");
+    expect(dot()).not.toBeNull();
+  });
+
+  it("says neither for a property added with no value yet", () => {
+    mount();
+    pick("z-index");
+    // CONTROL: the row is there; only its value isn't.
+    expect(rowOf("position.zIndex")).not.toBeNull();
+    expect(heading()).toBe("CSS properties");
+    expect(dot()).toBeNull();
   });
 });
 

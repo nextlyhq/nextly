@@ -904,6 +904,34 @@ describe("a group asked for from outside the panel", () => {
     }
   });
 
+  it("keeps a group's heading in view when the author folds it from far down its rows", async () => {
+    // The heading is held at the top while the rows scroll under it: folded
+    // there, the rows go and the heading is above what the tab then shows.
+    const { scrolled, restore } = recordScrolls();
+    try {
+      renderAsked("styles", undefined);
+      // The tab's first group, which its record never named: open.
+      expect(await screen.findByText("section styles")).toBeTruthy();
+      const toggle = (): HTMLElement =>
+        screen.getByRole("button", { name: /^Section/ });
+      fireEvent.click(toggle());
+      expect(screen.queryByText("section styles")).toBeNull();
+      const seen = () =>
+        scrolled.map(each => [
+          each.element.getAttribute("data-group"),
+          each.block,
+        ]);
+      await waitFor(() => expect(seen()).toEqual([[GROUP, "nearest"]]));
+      // Opening it moves nothing: its heading is where the author pressed.
+      fireEvent.click(toggle());
+      expect(screen.getByText("section styles")).toBeTruthy();
+      await new Promise(resolve => setTimeout(resolve, 50));
+      expect(seen()).toEqual([[GROUP, "nearest"]]);
+    } finally {
+      restore();
+    }
+  });
+
   it("puts a Design search away, which would hide the group", async () => {
     const { rerender, panel, onRevealed } = renderAsked("styles", undefined);
     const search = screen.getByRole("searchbox", { name: "Search Design" });

@@ -45,6 +45,7 @@ import {
 } from "../../site-style-client";
 import { useStoredSiteStyle } from "../../site-style-read";
 
+import { joinable, offerOneStep, type RecordStep } from "./site-style-one-step";
 import { useFocusKeptAcrossReplay } from "./style-replay-focus";
 
 /**
@@ -189,12 +190,6 @@ function useReadBack(
   };
 }
 
-/** The editor's history, as far as a style step needs it. */
-type RecordStep = (step: {
-  readonly undo: () => Promise<boolean>;
-  readonly redo: () => Promise<boolean>;
-}) => () => void;
-
 /**
  * Held ABOVE the editor's own hooks, because some of the style writers run in
  * the editor component itself and read the context from its parent. The
@@ -238,16 +233,21 @@ export function useSiteStyleHistory(): {
           inFlight(-1);
         }
       };
-    return {
-      settled,
-      preview,
-      rewritten: () => setRewrites(count => count + 1),
-      record: step =>
-        recorder.current?.({
-          undo: replay(step.undo, "undone"),
-          redo: replay(step.redo, "redone"),
-        }) ?? (() => {}),
-    };
+    // Several writes that are one change to the author join one step here.
+    const { record, oneStep } = joinable(() => recorder.current);
+    return offerOneStep(
+      {
+        settled,
+        preview,
+        rewritten: () => setRewrites(count => count + 1),
+        record: step =>
+          record({
+            undo: replay(step.undo, "undone"),
+            redo: replay(step.redo, "redone"),
+          }),
+      },
+      oneStep
+    );
   }, [settled, inFlight, waitForRead, preview]);
   const replay = useMemo(
     () => ({ revision, rewrites, settling }),

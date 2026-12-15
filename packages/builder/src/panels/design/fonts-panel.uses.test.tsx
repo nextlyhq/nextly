@@ -256,7 +256,7 @@ describe("where a font is used", () => {
       usage: access({ "font.display": partial, "font.quote": partial }),
     });
     await waitFor(() =>
-      expect(usedCell("Lora").textContent).toBe("Not counted yet")
+      expect(usedCell("Lora").textContent).toBe("Still checking")
     );
     cleanup();
 
@@ -272,7 +272,7 @@ describe("where a font is used", () => {
     await act(async () => {
       await new Promise(resolve => setTimeout(resolve, 0));
     });
-    expect(usedCell("Lora").textContent).toBe("Not counted yet");
+    expect(usedCell("Lora").textContent).toBe("Still checking");
     cleanup();
 
     // Every page counted and none uses it: now it is not used.

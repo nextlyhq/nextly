@@ -109,6 +109,14 @@ export interface TextStyleEditorProps {
   readonly id: string;
   /** The style's name, for the fields' names. */
   readonly name: string;
+  /**
+   * The style is still being made, and is made of what its fields show: an
+   * emptied name or part is taken away rather than put back, and a refused
+   * part stays refused until it is corrected, whatever else is changed.
+   */
+  readonly making?: boolean | undefined;
+  /** What its empty name field shows, for one still being made. */
+  readonly namePlaceholder?: string | undefined;
   /** Its styles as the edits on their way leave them. */
   readonly styles: NodeStyles;
   readonly tokens: SiteTokenSet | undefined;
@@ -180,11 +188,50 @@ function plain(value: StyleValue | undefined): string {
     : "";
 }
 
+/** A part as its refusal is kept: the size's on each device apart. */
+function partKey(breakpoint: string, property: string): string {
+  return `${breakpoint} ${property}`;
+}
+
+/**
+ * What the editor says was refused. A stored style's says the last answer
+ * only, and any later change ends it. One still being made keeps each part's
+ * own until that part is corrected, since it is made of what its fields show.
+ */
+function useRefusals(making: boolean): {
+  readonly said: string | null;
+  /** The id a refused part's field points at, while one is being made. */
+  readonly refusedBy: (part: string) => string | undefined;
+  readonly saidId: string;
+  /** A part's answer: the refusal in words, or nothing. */
+  readonly answer: (part: string, words: string | undefined) => void;
+} {
+  const saidId = React.useId();
+  const [refusals, setRefusals] = React.useState<ReadonlyMap<string, string>>(
+    () => new Map()
+  );
+  return {
+    said:
+      refusals.size === 0 ? null : [...new Set(refusals.values())].join(" "),
+    refusedBy: part => (making && refusals.has(part) ? saidId : undefined),
+    saidId,
+    answer: (part, words) =>
+      setRefusals(was => {
+        if (words === undefined && was.size === 0) return was;
+        const next = new Map(making ? was : []);
+        if (words === undefined) next.delete(part);
+        else next.set(part, words);
+        return next;
+      }),
+  };
+}
+
 /** The text style's parts. */
 export function TextStyleEditor(
   props: TextStyleEditorProps
 ): React.JSX.Element {
-  const [refusal, setRefusal] = React.useState<string | null>(null);
+  const making = props.making === true;
+  const refusals = useRefusals(making);
   const readOnly = props.heldBy !== undefined;
   /** Store a value at one device, or clear it with `null`. */
   const set = (
@@ -195,8 +242,9 @@ export function TextStyleEditor(
     if (readOnly) return;
     void props
       .write(sharedStyleChange(partAddress(breakpoint, property), value))
-      .then(answer => setRefusal(answer ?? null));
+      .then(answer => refusals.answer(partKey(breakpoint, property), answer));
   };
+  const base = (property: string): string => partKey(TEXT_STYLE_BASE, property);
   const at = (property: string): StyleValue | undefined =>
     partAt(props.styles, TEXT_STYLE_BASE, property);
   const tiers = props.tiers ?? tiersOf(props.devices);
@@ -212,10 +260,12 @@ export function TextStyleEditor(
     >
       <NamePart
         name={props.name}
+        placeholder={props.namePlaceholder}
+        mayBeEmptied={making}
         readOnly={readOnly || props.onRename === undefined}
         onRename={name =>
           (props.onRename?.(name) ?? Promise.resolve(undefined)).then(answer =>
-            setRefusal(answer ?? null)
+            refusals.answer("name", answer)
           )
         }
       />
@@ -246,7 +296,10 @@ export function TextStyleEditor(
         readOnly={readOnly}
         set={set}
         sizeWords={sizeWords}
-        onRefused={setRefusal}
+        refusedBy={device => refusals.refusedBy(partKey(device, "fontSize"))}
+        onAnswer={(device, words) =>
+          refusals.answer(partKey(device, "fontSize"), words)
+        }
       />
       <div className="nx-text-styles__pair">
         <VariablePart
@@ -262,6 +315,12 @@ export function TextStyleEditor(
             label={WORDS.lineHeight}
             value={plain(at("lineHeight"))}
             readOnly={readOnly}
+            refusedBy={refusals.refusedBy(base("lineHeight"))}
+            onEmptied={
+              making
+                ? () => set(TEXT_STYLE_BASE, "lineHeight", null)
+                : undefined
+            }
             onCommit={text => {
               const typed = lineHeightFromText(text);
               if (typeof typed === "string" || typeof typed === "number") {
@@ -283,7 +342,13 @@ export function TextStyleEditor(
             value={at("letterSpacing")}
             readOnly={readOnly}
             onValue={value => set(TEXT_STYLE_BASE, "letterSpacing", value)}
-            onRefused={setRefusal}
+            refusedBy={refusals.refusedBy(base("letterSpacing"))}
+            onRefused={words => refusals.answer(base("letterSpacing"), words)}
+            onEmptied={
+              making
+                ? () => set(TEXT_STYLE_BASE, "letterSpacing", null)
+                : undefined
+            }
           />
         </VariablePart>
       </div>
@@ -313,9 +378,9 @@ export function TextStyleEditor(
       {props.wearers === undefined ? null : (
         <WearersPart name={props.name} {...props.wearers} />
       )}
-      {refusal === null ? null : (
-        <p className="nx-vars-editor__issue" role="alert">
-          {refusal}
+      {refusals.said === null ? null : (
+        <p className="nx-vars-editor__issue" id={refusals.saidId} role="alert">
+          {refusals.said}
         </p>
       )}
     </div>
@@ -387,10 +452,15 @@ function tiersOf(devices: readonly TextStyleDevice[]): TextStyleTier[] {
 /** The style's name, renamed when the field is left or Enter is pressed. */
 function NamePart({
   name,
+  placeholder,
+  mayBeEmptied,
   readOnly,
   onRename,
 }: {
   name: string;
+  placeholder: string | undefined;
+  /** Emptied, it has no name; otherwise it keeps the one it had. */
+  mayBeEmptied: boolean;
   readOnly: boolean;
   /** Rename it; settled once the store has answered. */
   onRename: (name: string) => Promise<void>;
@@ -403,7 +473,8 @@ function NamePart({
   const sent = React.useRef<string | null>(null);
   const commit = (typed: string): void => {
     const next = typed.trim();
-    if (readOnly || next === "" || next === name) {
+    const kept = next === "" && !mayBeEmptied;
+    if (readOnly || kept || next === name) {
       setDraft(name);
       return;
     }
@@ -423,6 +494,7 @@ function NamePart({
         autoComplete="off"
         value={draft}
         readOnly={readOnly}
+        placeholder={placeholder}
         onChange={event => setDraft(event.currentTarget.value)}
         onBlur={event => commit(event.currentTarget.value)}
         onKeyDown={event => {
@@ -509,14 +581,18 @@ function SizeParts({
   readOnly,
   set,
   sizeWords,
-  onRefused,
+  refusedBy,
+  onAnswer,
 }: {
   props: TextStyleEditorProps;
   tiers: readonly TextStyleTier[];
   readOnly: boolean;
   set: (breakpoint: string, property: string, value: StyleValue | null) => void;
   sizeWords: (value: StyleValue | undefined) => string;
-  onRefused: (words: string | null) => void;
+  /** The id of the reason, while a device's size is refused. */
+  refusedBy: (device: string) => string | undefined;
+  /** A device's size was answered: the refusal in words, or nothing. */
+  onAnswer: (device: string, words: string | undefined) => void;
 }): React.JSX.Element | null {
   const labelId = React.useId();
   const first = props.devices[0];
@@ -550,12 +626,18 @@ function SizeParts({
             props.devices.map(each => [each.id, each.label])
           )}
           labelId={labelId}
-          onChoose={choose}
+          onChoose={next => {
+            choose(next);
+            // The field goes, and what it was refused for goes with it.
+            if (props.making === true) onAnswer(device.id, undefined);
+          }}
         />
       </div>
       <SizePart
         key={device.id}
         device={device}
+        making={props.making === true}
+        refusedBy={refusedBy(device.id)}
         value={partAt(props.styles, device.id, "fontSize")}
         placeholder={
           followed === undefined
@@ -575,7 +657,7 @@ function SizeParts({
             : (sizes, value) =>
                 void props
                   .onFluid?.(device.id, sizes, value)
-                  .then(answer => onRefused(answer ?? null))
+                  .then(answer => onAnswer(device.id, answer))
         }
       />
     </div>
@@ -766,6 +848,8 @@ function sizesStillMaking(
 /** One device's size: a type size, a typed size, or a fluid one. */
 function SizePart({
   device,
+  making,
+  refusedBy,
   value,
   placeholder,
   tokens,
@@ -778,6 +862,10 @@ function SizePart({
   onFluid,
 }: {
   device: TextStyleDevice;
+  /** The style is still being made, so any device's size can be taken away. */
+  making: boolean;
+  /** The id of the reason, while the size typed is refused. */
+  refusedBy: string | undefined;
   value: StyleValue | undefined;
   /** What the empty field says the device draws: "Same as Desktop (13)". */
   placeholder: string | undefined;
@@ -806,9 +894,14 @@ function SizePart({
   const label = `Size on ${device.label}`;
   // The size field emptied and left: the field itself writes nothing for an
   // empty value, so it is read here, before the field puts its value back.
+  // Where the style is still being made, Desktop's size goes too, and so does
+  // what an emptied field was refused for.
   const cleared = (event: React.SyntheticEvent): void => {
     const field = event.target as HTMLInputElement;
-    if (!own || field.tagName !== "INPUT" || field.value.trim() !== "") return;
+    const clears = own || (making && !readOnly);
+    if (!clears || field.tagName !== "INPUT" || field.value.trim() !== "") {
+      return;
+    }
     if (field.labels?.[0]?.textContent !== label) return;
     onClear();
   };
@@ -840,7 +933,12 @@ function SizePart({
           // While the site's variables are still being read there is no
           // range to grow between, so nothing is written until there is.
           readOnly={readOnly || tokens === undefined}
-          onCommit={onValue}
+          refusedBy={refusedBy}
+          // An empty one, put back as it was, is no size rather than a value.
+          onCommit={next => {
+            if (next === "") onClear();
+            else onValue(next);
+          }}
           css={`
             font-size: ${size};
           `}
@@ -853,11 +951,12 @@ function SizePart({
               if (onFluid === undefined) onValue(fluid);
               else onFluid(next, fluid);
             },
-            ...(tokens === undefined
+            // Offered only where the site's variables can be changed.
+            ...(tokens === undefined || onTokens === undefined
               ? {}
               : {
                   onRange: (next: FluidRangeWidths) =>
-                    onTokens?.(setFluidRange(tokens, next)),
+                    onTokens(setFluidRange(tokens, next)),
                 }),
           }}
         />
@@ -991,13 +1090,19 @@ function WeightPart({
 function SpacingPart({
   value,
   readOnly,
+  refusedBy,
   onValue,
   onRefused,
+  onEmptied,
 }: {
   value: StyleValue | undefined;
   readOnly: boolean;
+  /** The id of the reason, while the number typed is refused. */
+  refusedBy: string | undefined;
   onValue: (value: StyleValue | null) => void;
   onRefused: (words: string) => void;
+  /** The number was emptied, where that takes the spacing away. */
+  onEmptied: (() => void) | undefined;
 }): React.JSX.Element {
   const { amount, unit } = letterSpacingParts(value);
   const commit = (typed: string, inUnit: string): void => {
@@ -1014,13 +1119,16 @@ function SpacingPart({
         label="Letter spacing"
         value={amount}
         readOnly={readOnly}
+        refusedBy={refusedBy}
+        onEmptied={onEmptied}
         onCommit={typed => commit(typed, unit)}
       />
       <PartSelect
         label="Letter spacing unit"
         value={unit}
         options={LETTER_SPACING_UNITS.map(each => [each, each] as const)}
-        disabled={readOnly || amount === ""}
+        // The unit is the stored number's, not a refused one's.
+        disabled={readOnly || amount === "" || refusedBy !== undefined}
         onChange={next => commit(amount, next)}
       />
     </span>

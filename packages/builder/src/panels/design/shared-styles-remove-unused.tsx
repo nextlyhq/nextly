@@ -52,7 +52,7 @@ type UnusedRead =
  * The group's heading, with "Remove unused…": it reads the usage of every
  * style that could be removed, lists the unused ones by name, and removes
  * them only once the author confirms. Withheld while some pages are still
- * being counted, saying so in the route's words.
+ * being counted, and says so.
  */
 export function RemoveUnusedHead({
   rows,
@@ -139,8 +139,7 @@ export function RemoveUnusedHead({
 
 /**
  * The styles nothing uses, from the usage of every candidate read fifty at a
- * time; a refusal in the route's words while some pages are still being
- * counted.
+ * time; a refusal while some pages are still being counted.
  */
 async function findUnused(
   access: SharedStylesAccess,

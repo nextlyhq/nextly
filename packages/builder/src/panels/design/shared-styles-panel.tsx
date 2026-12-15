@@ -57,12 +57,10 @@ import {
   type BlockStyleActions,
 } from "../../styles/block-style-actions";
 import {
-  inSharedStyleFilter,
   sharedStyleUse,
   sharedStyleSearchText,
   SHARED_STYLES_WORD,
   type BlocksOnThisPage,
-  type SharedStyleFilter,
   type SharedStyleReach,
   type SharedStyleRow,
 } from "../../styles/shared-style-library";
@@ -115,6 +113,11 @@ import {
   stylesTabSource,
 } from "./styles-tab-matches";
 import type { GroupFolds } from "./tokens-panel";
+import {
+  EVERY_SHARED_STYLE,
+  inSharedStyleFilter,
+  type SharedStyleStanding,
+} from "./usage-filter-rule";
 import { idsKey, idsOf } from "./usage-reads";
 
 // The tab's shapes, its usage reads and rename, its row, its list and the
@@ -374,7 +377,7 @@ export function SharedStylesPanel({
   ...section
 }: SharedStylesPanelProps): React.JSX.Element {
   const { query, setQuery, box: search } = usePanelSearch();
-  const [filter, setFilter] = React.useState<SharedStyleFilter>("all");
+  const [filter, setFilter] = React.useState(EVERY_SHARED_STYLE);
   const [pages, setPages] = React.useState(1);
   const [issue, setIssue] = React.useState<Issue | null>(null);
   const [openId, setOpenId] = React.useState<string | null>(
@@ -390,15 +393,22 @@ export function SharedStylesPanel({
   // Every style's usage is read, so each filter can be counted: the rows the
   // search puts first, then the rest, fifty to a read.
   const usage = useUsage(access, usageOrder(rows, found, pages, lookIds));
-  const { counter } = usage;
   const exact = countsExact(usage, pageBlocks, rows);
 
-  const usageOf = (row: SharedStyleRow) =>
-    sharedStyleUse(pageBlocksOf(pageBlocks, row.id), usage.styles.get(row.id));
+  const standingOf = (row: SharedStyleRow): SharedStyleStanding => {
+    const blocks = pageBlocksOf(pageBlocks, row.id);
+    return {
+      use: sharedStyleUse(blocks, usage.styles.get(row.id)),
+      onPage: blocks.count > 0,
+    };
+  };
   const reason = floorReason(usage.whole, usage.counting);
-  const notes = countingNotes(unusedWithheld(filter, found, usageOf), reason);
+  const notes = countingNotes(
+    unusedWithheld(filter, found, standingOf),
+    reason
+  );
   const filtered = found.filter(row =>
-    inSharedStyleFilter(row, filter, usageOf(row))
+    inSharedStyleFilter(row, filter, standingOf(row))
   );
   const shown = shownWithOpen(filtered, pages, openId);
   const rename = useRename({
@@ -440,8 +450,9 @@ export function SharedStylesPanel({
           setFilter(next);
           setPages(1);
         }}
-        usageOf={usageOf}
+        standingOf={standingOf}
         exact={exact}
+        pageRead={pageBlocks.complete}
       />
       <div className="nx-vars__body">
         <PanelNotes
@@ -480,12 +491,7 @@ export function SharedStylesPanel({
           <p className="nx-shared-styles__line" id="nx-shared-styles-line">
             {BLOCK_STYLE_WORDS.sharedLine}
           </p>
-          <TopNote
-            note={notes.top}
-            says={notes.one}
-            jobs={notes.jobs}
-            counter={counter}
-          />
+          <TopNote note={notes.top} says={notes.one} jobs={notes.jobs} />
           <StyleList
             rows={rows}
             found={filtered}
@@ -642,7 +648,7 @@ function SearchBox({
 }
 
 /**
- * Whether Used and Unused can be counted: every page counted, the open page
+ * Whether Unused can be counted: every page counted, the open page
  * read in full, and every style's reach complete.
  */
 function countsExact(
