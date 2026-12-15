@@ -262,6 +262,7 @@
     "postgres-schema-mismatch",
     "postgres-schema-moved",
     "postgres-schema-unsupported",
+    "production-database-refused",
     "production-rollback-unconfirmed",
     "project-already-initialized",
     "promote-collection-not-found",

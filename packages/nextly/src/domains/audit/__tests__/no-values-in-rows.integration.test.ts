@@ -36,7 +36,15 @@ process.env.NEXTLY_SECRET =
 
 import { randomUUID } from "node:crypto";
 
-import { afterEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { z } from "zod";
 
 import { buildAuthRouterDeps } from "../../../auth/handlers/deps-bridge";
@@ -53,6 +61,7 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import { createDynamicHandlers } from "../../../routeHandler";
+import { _resetEnvCache } from "../../../shared/lib/env";
 import { writeOperation } from "../../../operations/__tests__/fixtures";
 import type { OperationRunContext } from "../../../operations/definition";
 import { assembleOperationList } from "../../../operations/list";
@@ -266,6 +275,19 @@ type Driver = (i: Install) => Promise<void>;
 
 /** The origin the auth router's requests come from, its own. */
 const ORIGIN = "http://localhost";
+
+// The invite driver's link needs the site's address. These requests carry no
+// address the site has said is its own (no Host, and not under `next dev`),
+// so the address is set as a site behind such requests would set it. The
+// environment is validated once and cached, so the cache is dropped around it.
+beforeAll(() => {
+  vi.stubEnv("NEXT_PUBLIC_APP_URL", ORIGIN);
+  _resetEnvCache();
+});
+afterAll(() => {
+  vi.unstubAllEnvs();
+  _resetEnvCache();
+});
 
 /**
  * A password change through the auth router, as the admin's form sends it:
