@@ -17,7 +17,7 @@ import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
 import { layerRow, openLayers, selection } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
-import { CANVAS_FRAME } from "./support/canvas-frame";
+import { CANVAS_FRAME, canvasFrame } from "./support/canvas-frame";
 import { test } from "./support/test";
 
 const PAGES = "/admin/api/collections/pages/entries";
@@ -197,5 +197,57 @@ test.describe("a Collection list keeps the editor mounted", () => {
     await expect(page.getByRole("tree", { name: "Layers" })).toBeVisible();
     expect(await canvasScroll(page)).toBeGreaterThan(0);
     expect(failures).toEqual([]);
+  });
+
+  test("a builder that fails waits for Try again, then draws the page again", async ({
+    page,
+  }) => {
+    const id = await createPage(page.request);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoAdmin(page, `/collections/pages/${id}/builder?field=content`);
+    await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
+      timeout: 60_000,
+    });
+    const mark = stamp();
+    await page.evaluate(value => {
+      Reflect.set(window, "__nxNoRemount", value);
+    }, mark);
+
+    // Every box the canvas's page is asked for fails from now on, so the
+    // next selection's measure throws while React draws it.
+    const frame = await page.locator(CANVAS_FRAME).elementHandle();
+    const content = await frame?.contentFrame();
+    if (content === null || content === undefined) {
+      throw new Error("[e2e] the canvas has no frame");
+    }
+    await content.evaluate(() => {
+      Element.prototype.getBoundingClientRect = () => {
+        throw new Error("[e2e] measuring fails");
+      };
+    });
+    await openLayers(page);
+    await layerRow(page, LAST).click();
+
+    // The failure is said, and stays: nothing mounts the builder again on
+    // its own.
+    const failed = page.getByRole("alert").filter({
+      hasText: "This plugin component failed to load.",
+    });
+    await expect(failed).toBeVisible();
+    await page.waitForTimeout(1_000);
+    await expect(failed).toBeVisible();
+
+    // Try again draws a new canvas, whose frame measures as usual, with the
+    // page as it was, in the same window.
+    await failed.getByRole("button", { name: "Try Again" }).click();
+    await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
+      timeout: 60_000,
+    });
+    await expect(
+      canvasFrame(page).getByRole("heading", { name: "Refund policy" })
+    ).toBeVisible();
+    expect(
+      await page.evaluate(() => Reflect.get(window, "__nxNoRemount") as unknown)
+    ).toBe(mark);
   });
 });
