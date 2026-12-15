@@ -67,10 +67,13 @@ import type { TemplateActionResult } from "../templates/template-actions-contrac
 
 import { call, created, holding, unique, person } from "./transfer-harness";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 /** An author who may edit pages and read everything they compose from. */
 const AUTHOR = [
   "read-pages",
   "update-pages",
+  ...PAGE_EDITOR_PERMISSIONS,
   "read-patterns",
   "read-components",
   "read-layouts",
@@ -99,6 +102,7 @@ const RENAMED_TEMPLATES = "site-templates";
 const EVERY_ROUTE = [
   ...AUTHOR,
   "update-components",
+  ...PAGE_EDITOR_PERMISSIONS,
   "read-templates",
   "create-templates",
   "update-templates",
@@ -950,6 +954,7 @@ describe.each(getConfiguredTestDialects())(
       const { cookie } = await holding(t, [
         "read-pages",
         "update-pages",
+        ...PAGE_EDITOR_PERMISSIONS,
         "read-components",
       ]);
 
@@ -1151,6 +1156,7 @@ describe.each(getConfiguredTestDialects())(
       const { id: owner } = await holding(t, [
         "read-components",
         "update-components",
+        ...PAGE_EDITOR_PERMISSIONS,
       ]);
       const made = await t.nextly.apiKeys.create({
         userId: owner,

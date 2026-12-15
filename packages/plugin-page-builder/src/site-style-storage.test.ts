@@ -75,11 +75,21 @@ describe("the Site Style single's access", () => {
     expect(declaredRules(control)).toEqual(["read"]);
   });
 
-  it("declares no code-defined rule, so a permission decides every operation", () => {
-    // Not "declares no READ rule": a rule under any operation returns ahead of
-    // the permission lookup, so naming one operation would guard one member of
-    // the family and let the next one through.
-    expect(declaredRules(siteStyleSingle())).toEqual([]);
+  it("declares a rule for update alone, so a permission decides every read", () => {
+    // Update asks the role's "Edit the design system" switch on top of its
+    // permission; every read is the permission's alone.
+    expect(declaredRules(siteStyleSingle())).toEqual(["update"]);
+  });
+
+  it("admits an update only for a holder of the design switch", () => {
+    const update = siteStyleSingle().access?.update;
+    if (typeof update !== "function") throw new Error("no update rule");
+    const asked = (permissions: string[]) =>
+      update({ permissions } as unknown as Parameters<typeof update>[0]);
+    expect(asked(["update-site-style"])).toBe(false);
+    expect(
+      asked(["update-site-style", "edit-page-builder-design-system"])
+    ).toBe(true);
   });
 
   it("keeps versions, which is what widens the read action past the document", () => {
@@ -113,10 +123,10 @@ describe("the Site Style single in the admin's lists", () => {
 
   it("keeps its slug and its permission-only access, so its route and API still answer", () => {
     // Hidden only takes it out of navigation: the slug the routes and the
-    // permissions are named by is unchanged, and no rule is added.
+    // permissions are named by is unchanged, and no rule but update's is added.
     const single = registered();
     expect(single.slug).toBe("site-style");
-    expect(declaredRules(single)).toEqual([]);
+    expect(declaredRules(single)).toEqual(["update"]);
   });
 });
 

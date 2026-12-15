@@ -864,6 +864,7 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "PasswordTooLongError (value)",
   "PendingEditCursor (type)",
   "PendingEditOrder (type)",
+  "PermissionHolding (type)",
   "PermissionSlug (type)",
   "PluginActionRegistry (type)",
   "PluginAdminContributions (type)",

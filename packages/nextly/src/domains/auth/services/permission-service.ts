@@ -1186,6 +1186,24 @@ export class PermissionService extends BaseService {
   }
 
   /**
+   * The id of the permission row for an action and resource, read in `db`
+   * (a transaction's, or the pool), matched without regard to case as every
+   * ensure matches it; null where there is none. The one identity a caller
+   * outside this service asks a permission by.
+   */
+  // Reached through the seed service's lazily built instance, which the
+  // dead-code gate cannot trace.
+  // fallow-ignore-next-line unused-class-member
+  async permissionIdIn(
+    db: unknown,
+    action: string,
+    resource: string
+  ): Promise<string | null> {
+    const [row] = await this.byActionResource(db, action, resource);
+    return row === undefined ? null : String(row.id);
+  }
+
+  /**
    * The read {@link findByActionResource} makes, in `db`: lockable, so an
    * ensure asked for through the API reads it under its lock.
    */
