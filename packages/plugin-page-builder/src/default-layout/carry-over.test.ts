@@ -5,12 +5,13 @@ import type {
   FieldRewriteResult,
 } from "@nextlyhq/plugin-sdk";
 import { NextlyError } from "@nextlyhq/plugin-sdk";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { LayoutRemovalStore } from "../layout-removal/store";
 
 import {
   CARRY_OVER_REASON,
+  carryOverMark,
   carryOverSets,
   isCarriedRecord,
   SETS_RETIRING,
@@ -223,6 +224,7 @@ function depsOver(
     rewrite,
     mark: {
       read: async () => record,
+      readOn: async () => record,
       write: async value => {
         record = value;
       },
@@ -558,3 +560,34 @@ function pick(row: Row | null | undefined): Row {
   }
   return out;
 }
+
+describe("carryOverMark", () => {
+  it("reads the record through a caller's transaction, never the pooled database", async () => {
+    const pooled = vi.fn();
+    const db = {
+      select: pooled,
+      insert: pooled,
+      update: pooled,
+      table: () => ({ name: "name", value: "value" }),
+    } as unknown as Parameters<typeof carryOverMark>[0];
+    const asked: unknown[] = [];
+    const executor = {
+      select: () => ({
+        from: (table: unknown) => ({
+          where: (condition: unknown) => ({
+            limit: async () => {
+              asked.push(table, condition);
+              return [{ value: SETS_RETIRING }];
+            },
+          }),
+        }),
+      }),
+    };
+
+    expect(await carryOverMark(db, "sqlite").readOn(executor)).toBe(
+      SETS_RETIRING
+    );
+    expect(asked).toHaveLength(2);
+    expect(pooled).not.toHaveBeenCalled();
+  });
+});

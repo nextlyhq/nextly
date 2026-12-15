@@ -226,8 +226,11 @@ export function registerSetsRetirement(args: {
   readonly layouts: string;
   readonly pages: string;
   readonly retirement: SetsRetirementState;
-  /** Whether the carry-over has started on this site: its record is there. */
-  readonly started: () => Promise<boolean>;
+  /**
+   * Whether the carry-over has started on this site: its record is there,
+   * read through the caller's transaction where the operation runs in one.
+   */
+  readonly started: (executor: unknown) => Promise<boolean>;
   /** What a write naming a set keeps for each part, by the shared rule. */
   readonly partsForSet: (setId: string) => Promise<CarriedParts>;
 }): void {
@@ -238,7 +241,7 @@ export function registerSetsRetirement(args: {
       call.operation !== "read" &&
       !retirement.carried &&
       !isCarryOver(call.context) &&
-      (await args.started());
+      (await args.started(call.executor));
     if (
       refusesSetsOperation(
         { carried: retirement.carried, started },
@@ -267,7 +270,9 @@ export function registerSetsRetirement(args: {
         return undefined;
       }
       if (isCarryOver(hook.context)) return undefined;
-      if (!retirement.carried && !(await args.started())) return undefined;
+      if (!retirement.carried && !(await args.started(hook.executor))) {
+        return undefined;
+      }
       // The copy the write lands on: a published page's working draft where
       // it holds one, so its own part choices are the ones kept.
       const stored =

@@ -138,6 +138,13 @@ export function isCarriedRecord(value: string | null): boolean {
 export interface CarryOverMark {
   /** The record's value, or null where the carry-over never started. */
   read(): Promise<string | null>;
+  /**
+   * The same, read through a caller's transaction (the Drizzle executor core
+   * hands a hook inside one), so the read never waits for a second
+   * connection the open transaction may be holding. Read as `read` when
+   * there is no transaction.
+   */
+  readOn(executor: unknown): Promise<string | null>;
   /** Set the record to `value`. */
   write(value: string): Promise<void>;
 }
@@ -152,6 +159,19 @@ export function carryOverMark(
 ): CarryOverMark {
   return {
     read: () => readSiteOption(db, SETS_CARRY_OVER_OPTION),
+    readOn: async executor => {
+      if (!isOptionReader(executor)) {
+        return readSiteOption(db, SETS_CARRY_OVER_OPTION);
+      }
+      const table = db.table(siteOptions);
+      const rows = await executor
+        .select()
+        .from(table)
+        .where(eq(table.name, SETS_CARRY_OVER_OPTION))
+        .limit(1);
+      const value = (rows[0] as { value?: unknown } | undefined)?.value;
+      return typeof value === "string" ? value : null;
+    },
     write: async value => {
       try {
         await db.insert(siteOptions, { name: SETS_CARRY_OVER_OPTION, value });
@@ -165,6 +185,26 @@ export function carryOverMark(
       }
     },
   };
+}
+
+/** A transaction's Drizzle executor, as far as reading one row needs. */
+interface OptionReader {
+  select(): {
+    from(table: unknown): {
+      where(condition: unknown): {
+        limit(count: number): PromiseLike<unknown[]>;
+      };
+    };
+  };
+}
+
+/** Whether a hook's executor answers the Drizzle calls a read makes. */
+function isOptionReader(value: unknown): value is OptionReader {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as { select?: unknown }).select === "function"
+  );
 }
 
 /**

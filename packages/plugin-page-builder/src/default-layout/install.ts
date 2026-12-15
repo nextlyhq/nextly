@@ -149,7 +149,8 @@ export function installDefaultLayout(
     layouts: setup.slugs.layouts,
     pages: setup.pagesSlug,
     retirement: setup.carryOver.retirement,
-    started: async () => (await setup.carryOver.mark.read()) !== null,
+    started: async executor =>
+      (await setup.carryOver.mark.readOn(executor)) !== null,
     partsForSet: async setId => {
       const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
       return carriedPartsForSet(

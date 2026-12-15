@@ -37,7 +37,11 @@ function deps(record: string | null, warn = vi.fn()): EnsureDefaultDeps {
       rewrite: vi.fn(),
     },
     carryOver: {
-      mark: { read: async () => record, write: async () => undefined },
+      mark: {
+        read: async () => record,
+        readOn: async () => record,
+        write: async () => undefined,
+      },
       retirement: { carried: false },
       components: "components",
       info: vi.fn(),
