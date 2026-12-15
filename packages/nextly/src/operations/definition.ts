@@ -13,7 +13,9 @@
  * @experimental
  */
 import type { Nextly } from "../direct-api/nextly";
+import type { JsonValue } from "../direct-api/types/jobs";
 
+import type { OperationRunsContext } from "./long/runs";
 import type {
   SchemaInput,
   SchemaOutput,
@@ -88,14 +90,19 @@ export interface OperationEffects {
  * - `maintenance`: brings the schema up to the code, or repairs it, on the
  *   person's machine or in a deploy.
  * - `own-data`: a plugin's operation that reads only that plugin's own data.
+ * - `background-run`: reads or steers a background run, which a person may do
+ *   for a run they may follow: one started by an operation whose permission
+ *   they hold, or any run with `manage-background-jobs`. Decided at the access
+ *   step for the run the input names, before the operation's code is called.
+ *   Only core's `jobs.` operations may declare it.
  *
- * The three without a permission each carry the reason, so a reader of the
- * list sees why nothing is checked.
+ * The kinds without a fixed permission each carry the reason, so a reader of
+ * the list sees why no one permission is checked.
  */
 export type OperationPermission =
   | { readonly kind: "permission"; readonly name: string }
   | {
-      readonly kind: "project" | "maintenance" | "own-data";
+      readonly kind: "project" | "maintenance" | "own-data" | "background-run";
       readonly reason: string;
     };
 
@@ -322,6 +329,14 @@ export interface OperationContext {
    * door that gives none.
    */
   readonly site: OperationSite | null;
+  /**
+   * The site's background runs, and which of them this person may follow:
+   * given only to an operation that declares the `background-run` permission,
+   * on a door that keeps runs.
+   *
+   * @experimental
+   */
+  readonly runs?: OperationRunsContext;
 }
 
 /**
@@ -335,12 +350,25 @@ export interface OperationRunContext extends OperationContext {
 }
 
 /**
+ * What a long operation's `run` answers in place of its result: the input of
+ * its background run, a JSON object. The run path records the run on the
+ * site's run record under the run kind registered with the operation's own
+ * ID, and answers its ID at once; that kind's last step's result is the
+ * operation's output.
+ *
+ * @experimental
+ */
+export type OperationRunInput = { readonly [key: string]: JsonValue };
+
+/**
  * One operation, as its owner declares it. Every field without a `?` is
- * required, so a declaration that leaves one out does not compile.
+ * required, so a declaration that leaves one out does not compile. `Long` is
+ * what `long` is declared as, which decides what `run` answers.
  */
 export interface OperationDefinition<
   In extends StandardSchema = StandardSchema,
   Out extends StandardSchema = StandardSchema,
+  Long extends boolean = boolean,
 > {
   /** Stable and never reused: dotted, `<noun>.<verb>` (`migrations.create`). */
   readonly id: string;
@@ -375,8 +403,11 @@ export interface OperationDefinition<
   readonly permission: OperationPermission;
   /** Whether `--dry-run` returns the run's plan without changing anything. */
   readonly dryRun: boolean;
-  /** Whether it runs in the background with an ID to check or cancel. */
-  readonly long: boolean;
+  /**
+   * Whether it runs in the background with an ID to check or cancel. A long
+   * operation counts as one that writes, since starting it records a run.
+   */
+  readonly long: Long;
   /**
    * Set on an operation that can print a secret, such as a setup token: its command takes
    * `--reveal` and prints the secret only when given it. Left out on every other operation, whose
@@ -385,6 +416,15 @@ export interface OperationDefinition<
    * @experimental
    */
   readonly printsSecret?: true;
+  /**
+   * Set on an act kept for a person: approving or requesting changes in a workflow, publishing
+   * without review, making a preview link, accepting a translation suggestion, a mark in a
+   * document's history. A door runs it only for a person's own sign-in, and refuses it to an
+   * agent pass and an API key whatever their person may do. Left out on every other operation.
+   *
+   * @experimental
+   */
+  readonly personOnly?: true;
   /**
    * Whether it reads or writes a collection's or Single's content: its command takes
    * `--locale <code>`, for one language. Left out on an operation that touches no content.
@@ -441,6 +481,8 @@ export interface OperationDefinition<
    * Does the work, through the service that owns the data, as `context.access`
    * allows. Only the run path calls it, after the input, the door, the
    * permission, the plan and the approval rules have all let the run go ahead.
+   * A long operation does no work here: it answers its background run's
+   * input (`OperationRunInput`), and the run path starts the run.
    *
    * @experimental
    */
@@ -448,7 +490,7 @@ export interface OperationDefinition<
     this: void,
     context: OperationRunContext,
     input: SchemaOutput<In>
-  ): Promise<SchemaOutput<Out>>;
+  ): Promise<Long extends true ? OperationRunInput : SchemaOutput<Out>>;
   /**
    * The lines a person reads for a run that is done, made from its result: a table with a count,
    * a sentence saying what changed. `color` says whether they may carry color; `again` is the
@@ -473,6 +515,9 @@ export interface OperationDefinition<
 export function defineOperation<
   In extends StandardSchema,
   Out extends StandardSchema,
->(definition: OperationDefinition<In, Out>): OperationDefinition<In, Out> {
+  Long extends boolean = boolean,
+>(
+  definition: OperationDefinition<In, Out, Long>
+): OperationDefinition<In, Out, Long> {
   return definition;
 }

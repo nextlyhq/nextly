@@ -45,8 +45,12 @@ function renewedFrom(
   };
 }
 
-/** The copy of `signIn` this machine keeps now, matched by its credential. */
-async function keptCopyOf(
+/**
+ * The copy of `signIn` this machine keeps now, matched by its credential: what a change to the
+ * kept sign-in (a renewal, an agent pass kept beside it) is made to, so it never writes back an
+ * older copy over one renewed meanwhile.
+ */
+export async function keptCopyOf(
   store: Pick<SignInStore, "readEach">,
   signIn: StoredSignIn
 ): Promise<StoredSignIn | undefined> {

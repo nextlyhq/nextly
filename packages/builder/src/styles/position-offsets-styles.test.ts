@@ -65,7 +65,8 @@ describe("a position's offsets", () => {
   const FOUR = "@container nx-inspector-fields (min-width: 34rem)";
 
   it("are two by two, outside any query, so the narrowest panel holds them", () => {
-    expect(ruleBody(ROW, FLAT.split(FOUR)[0])).toContain(
+    // The side-by-side row's own layout, which the offsets row is.
+    expect(ruleBody(".nx-field-pair", FLAT.split(FOUR)[0])).toContain(
       "grid-template-columns: repeat(2, minmax(0, 1fr))"
     );
   });
@@ -79,8 +80,7 @@ describe("a position's offsets", () => {
   });
 
   it("put each label over its field, its reset at the label's end", () => {
-    const cell =
-      ".nx-style-inspector .nx-position__offsets > .nx-inspector__field";
+    const cell = ".nx-style-inspector .nx-field-pair > .nx-inspector__field";
     expect(ruleBody(cell)).toContain(
       "grid-template-columns: minmax(0, 1fr) 1.5rem"
     );
@@ -103,7 +103,7 @@ describe("a position's offsets", () => {
 
   it('put "From Desktop" under the field, never the field over its label', () => {
     const jumping =
-      '.nx-style-inspector .nx-position__offsets > .nx-inspector__field:has(> [data-action="jump"])';
+      '.nx-style-inspector .nx-field-pair > .nx-inspector__field:has(> [data-action="jump"])';
     expect(
       ruleBody(`${jumping} > :not(label, [data-action="reset"])`)
     ).toContain("grid-row: auto");

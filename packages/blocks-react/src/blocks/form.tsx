@@ -63,9 +63,15 @@ import {
   FORM_FIELD_TYPES,
   formFieldDrawings,
   receiverKeepsName,
+  withSentNames,
   type FormFieldSpec,
 } from "./form-fields";
-import { FORM_BASE_STYLES, FORM_PARTS } from "./form-parts";
+import {
+  FORM_BASE_STYLES,
+  FORM_PARTS,
+  FORM_WORDS_CSS,
+  FORM_WORDS_STYLE_KEY,
+} from "./form-parts";
 import {
   fetchableUrl,
   LINK_PROPS,
@@ -337,6 +343,10 @@ function drawForm(
       <style href={FORM_RESULT_STYLE_KEY} precedence="default">
         {FORM_RESULT_CSS}
       </style>
+      {/* One long word wraps in a label, the button or the message. */}
+      <style href={FORM_WORDS_STYLE_KEY} precedence="default">
+        {FORM_WORDS_CSS}
+      </style>
       {fields.rows ? (
         <style href={FORM_ROW_STYLE_KEY} precedence="default">
           {FORM_ROW_CSS}
@@ -587,6 +597,19 @@ function fromVersion1(props: Record<string, unknown>): Record<string, unknown> {
 const VERSION_1_DROPS = { 1: ["method"] } as const;
 
 /**
+ * Version 2 to 3: each field's sent name is written into it, as the name it
+ * is sent under now (`withSentNames`). Until then a field with no name of
+ * its own was sent under one made from its label, which changed when the
+ * label was renamed or translated, and two fields of one label swapped names
+ * when moved. Written once here, every reader (the page, the editor, the
+ * receiver) reads the same names, and submissions keep their keys.
+ */
+function fromVersion2(props: Record<string, unknown>): Record<string, unknown> {
+  const fields = withSentNames(props.fields);
+  return fields === props.fields ? props : { ...props, fields };
+}
+
+/**
  * A version 1 field with the name it was sent under written down: one with
  * none was sent as `field-<n>`, and a receiving address may expect exactly
  * that, where a field added now is named from its label.
@@ -621,8 +644,8 @@ const FIELD_TYPE_LABELS: Readonly<Record<string, string>> = {
 // published types is typed the same as one compiled here. See `./index.ts`.
 export const form: BlockDefinition<FormProps, PageContext> = defineBlock({
   name: "core/form",
-  version: 2,
-  migrate: { 1: fromVersion1 },
+  version: 3,
+  migrate: { 1: fromVersion1, 2: fromVersion2 },
   drops: VERSION_1_DROPS,
   // What an author reads, in the Add panel and the block card: one plain line.
   description:
@@ -700,21 +723,23 @@ export const form: BlockDefinition<FormProps, PageContext> = defineBlock({
   },
   // What a new Form starts with: the three fields almost every contact form
   // asks, and a button that says what it does.
+  // Each with its sent name written, as a field added in the editor is, so
+  // renaming a label never changes the key its answers arrive under.
   defaultProps: {
     submitText: "Send",
     fields: [
-      { label: "Name", type: "text", required: true },
-      { label: "Email", type: "email", required: true },
-      { label: "Message", type: "textarea" },
+      { label: "Name", name: "name", type: "text", required: true },
+      { label: "Email", name: "email", type: "email", required: true },
+      { label: "Message", name: "message", type: "textarea" },
     ],
   },
   example: {
     props: {
       submitText: "Send",
       fields: [
-        { label: "Name", type: "text", required: true },
-        { label: "Email", type: "email", required: true },
-        { label: "Message", type: "textarea" },
+        { label: "Name", name: "name", type: "text", required: true },
+        { label: "Email", name: "email", type: "email", required: true },
+        { label: "Message", name: "message", type: "textarea" },
       ],
     },
   },

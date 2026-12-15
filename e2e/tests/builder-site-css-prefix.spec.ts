@@ -1,5 +1,5 @@
 /**
- * The site's CSS variable prefix, in a browser: Settings → Site → Advanced
+ * The site's CSS variable prefix, in a browser: Settings → Code → For developers
  * shows `--site-` with what a change asks of the site's own CSS, refuses
  * `--nx-`, `--tw-` and a prefix that isn't one with a reason, and changes it
  * to `--brand-` once confirmed. The canvas and the published page are then
@@ -20,6 +20,7 @@ import { gotoAdmin } from "./support/admin";
 import { setCssNamesShown } from "./support/css-names";
 import { openDesignGroups } from "./support/design-groups";
 import { LOCK } from "./support/locks";
+import { openSiteSettings } from "./support/settings-doors";
 import { test } from "./support/test";
 
 // The site's variables and prefix are changed and put back here.
@@ -126,18 +127,10 @@ async function drawn(element: Locator): Promise<{
   });
 }
 
-/** Open Site settings, which Page settings opens over itself. */
+/** Open Settings → Code from the gear, and its closed For developers part. */
 async function showSiteSettings(page: Page): Promise<Locator> {
-  await page
-    .getByRole("navigation", { name: "Editor panels" })
-    .getByRole("button", { name: "Settings" })
-    .click();
-  await page
-    .getByRole("dialog", { name: /^Page settings · / })
-    .getByRole("button", { name: "Site settings" })
-    .click();
-  const dialog = page.getByRole("dialog", { name: "Site settings" });
-  await expect(dialog).toBeVisible();
+  const dialog = await openSiteSettings(page, "Code");
+  await dialog.getByText("For developers", { exact: true }).click();
   return dialog;
 }
 
@@ -249,7 +242,7 @@ test("the prefix changes to --brand- in Settings, and the canvas and the publish
   ).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(site).toBeHidden();
-  // Page settings, which Site settings opened over, closes too.
+  // Nothing else is left open over the editor.
   const pageSettings = page.getByRole("dialog", { name: /^Page settings · / });
   if (await pageSettings.isVisible()) await page.keyboard.press("Escape");
   await expect(pageSettings).toBeHidden();

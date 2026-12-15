@@ -666,7 +666,7 @@ export function formBuilder(
       placement: "standalone",
       after: "media",
       order: 50,
-      appearance: { icon: "FileText", label: "Forms" },
+      appearance: { icon: "FileText", label: "Forms", tint: "green" },
       description: "Create and manage forms with submission tracking",
     },
 

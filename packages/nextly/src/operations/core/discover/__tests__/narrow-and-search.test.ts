@@ -48,6 +48,16 @@ const archivePages: PluginOperationDefinition = {
   input: z.object({}),
 };
 
+/** Says a word that only starts with "publish" in its summary. */
+const publishedPages: PluginOperationDefinition = {
+  ...pagesOperations().exportPages,
+  id: "pages.recent",
+  command: ["pages", "recent"],
+  summary: "List pages published this week",
+  description: "Newest first.",
+  input: z.object({}),
+};
+
 async function fixture() {
   const list = await assembleOperationList({
     core: CORE_OPERATIONS,
@@ -134,6 +144,26 @@ describe("nextly commands --search", () => {
       "pages export",
       "pages restore",
       "pages schedule",
+    ]);
+  });
+
+  it("puts the word itself above a word it only starts, wherever each comes in the list", async () => {
+    const list = await assembleOperationList({
+      core: CORE_OPERATIONS,
+      plugins: pluginOperationSources([
+        pagesPlugin([publishedPages, schedulePages]),
+      ]),
+    });
+    const { commands } = catalogueDocument({
+      version: "0.0.2-alpha.0",
+      scope: { kind: "project", folder: "/app", config: "nextly.config.ts" },
+      operations: list.operations,
+      hand: [],
+    });
+    const found = searchCommands(commands, "publish");
+    expect(found.map(entry => entry.command.join(" "))).toEqual([
+      "pages schedule",
+      "pages recent",
     ]);
   });
 

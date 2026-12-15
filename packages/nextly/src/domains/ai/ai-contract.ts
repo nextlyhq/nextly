@@ -147,6 +147,12 @@ export interface AIProviderStatus {
   roles: Partial<Record<AIModelRole, boolean>>;
 }
 
+/**
+ * @experimental The most content fields a run's usage may say were left out.
+ * A count above it is no real request's, so it is dropped as unreadable.
+ */
+export const AI_FIELDS_LEFT_OUT_MAX = 100_000;
+
 /** @experimental What one run used, as the provider measured it. */
 export interface AIRunUsage {
   /** The model that answered, as the provider names it. */
@@ -158,6 +164,156 @@ export interface AIRunUsage {
    * where the model has no price. Never a float: sums stay exact.
    */
   estimatedCostMicroUsd: number | null;
+  /**
+   * @experimental How many content fields the provider left out of the
+   * request, a whole number from 0 to {@link AI_FIELDS_LEFT_OUT_MAX}. A count
+   * and nothing else: which fields, and what they held, never travel with the
+   * usage, so a listener learns that content was held back without learning
+   * any of it. Any other value is dropped with a warning, and the run and
+   * what it used stand.
+   */
+  fieldsLeftOut?: number;
+}
+
+/**
+ * @experimental A task's input or output shape as a JSON Schema (draft
+ * 2020-12), deep-frozen. Plain data, not the task's own zod schema: a zod
+ * schema writes to itself as it is used, so it cannot be frozen, and handing
+ * the registry's own would let a provider change the shape core checks
+ * every later run against.
+ */
+export type AITaskJsonSchema = Readonly<Record<string, unknown>>;
+
+/**
+ * @experimental What the provider is told of the task it runs, so it can
+ * build the model's request. A deep-frozen copy of the task's declaration,
+ * made once when the task is registered and handed to every run of it: none
+ * of the plugin's own objects is in it, and it holds this task alone. The
+ * task's `toResult` is not in it, since core runs that itself on the checked
+ * output.
+ *
+ * This limits what a provider is handed; it is no defence against a hostile
+ * provider, which runs in the site's own process and can reach whatever that
+ * process can.
+ */
+export interface AIProviderTaskDeclaration {
+  /** Raised by the task's owner when its instructions or shapes change. */
+  readonly version: number;
+  /** The task's fixed instructions to the model. */
+  readonly instructions: string;
+  /**
+   * The run's input as the provider is handed it in
+   * {@link AIProviderRunRequest.input}: already parsed by the task's input
+   * shape, so its defaults are filled. A strict or plain object is closed to
+   * keys it doesn't declare; a loose one is not. A part JSON Schema can't
+   * express, such as a date or a transform's result, is left open (`{}`).
+   */
+  readonly input: AITaskJsonSchema;
+  /**
+   * The answer the model must give: what the task's output shape takes, before
+   * any transform of its own runs, with parts JSON Schema can't express left
+   * open. Core parses the answer with the shape itself, whatever the provider
+   * does with this.
+   */
+  readonly output: AITaskJsonSchema;
+  /** The content fields the task reads, by name; empty when it names none. */
+  readonly reads: readonly string[];
+  /** Where the task's result goes. */
+  readonly resultGoesTo: "suggestion" | "draft" | "caller";
+  /** Whether a run's answer may be reused for the same input. */
+  readonly cacheable: boolean;
+  /** What the task needs of a model beyond its role; false when not declared. */
+  readonly abilities: {
+    /** The answer must follow the output shape exactly. */
+    readonly structuredOutput: boolean;
+    /** The input carries an image the model must see. */
+    readonly imageInput: boolean;
+  };
+}
+
+/**
+ * @experimental One entry, or a Single's document, as a run's reader answers
+ * it: the fields the run's caller may read, and no others.
+ */
+export interface AIRunDocument {
+  readonly id: string;
+  readonly [field: string]: unknown;
+}
+
+/**
+ * @experimental A page of entries as a run's reader answers it: the entries
+ * the caller may read that match, and how many there are in all.
+ */
+export interface AIRunEntryPage {
+  readonly data: readonly AIRunDocument[];
+  readonly pagination: {
+    readonly total: number;
+    readonly limit: number;
+    readonly offset: number;
+    readonly hasMore: boolean;
+  };
+}
+
+/**
+ * @experimental What a run's list of entries may ask: which entries, in what
+ * order, how many, and which of their fields.
+ */
+export interface AIRunListOptions {
+  where?: Record<string, unknown>;
+  sort?: { field: string; direction: "asc" | "desc" };
+  pagination?: { limit?: number; offset?: number; page?: number };
+  /** How deep related entries are expanded. */
+  depth?: number;
+  /** The fields to answer with; the rest are left out. */
+  select?: Record<string, boolean>;
+}
+
+/**
+ * @experimental Reads of content made as the run's caller, judged exactly as
+ * that caller's own REST read would be: the person, the API key's own scope
+ * when the run came on one, and the claims their token carried. A key
+ * narrower than its owner reads as the key, and a rule that decides on a
+ * claim the run's caller doesn't carry refuses.
+ *
+ * Spelled here, plainly, rather than as the task reader's own type, so this
+ * entry stays a leaf that imports nothing; the service that builds it is
+ * held to it by the compiler.
+ *
+ * For one run only: once the run ends (succeeded, failed or cancelled) every
+ * read is refused, so a provider that keeps it can read nothing later.
+ */
+export interface AIRunContentReader {
+  /** Entries of `collection` the caller may read. */
+  listEntries(
+    collection: string,
+    options?: AIRunListOptions
+  ): Promise<AIRunEntryPage>;
+  /** One entry the caller may read; refused as missing where they may not. */
+  findEntryById(collection: string, id: string): Promise<AIRunDocument>;
+  /** How many entries of `collection` the caller may read match. */
+  count(
+    collection: string,
+    options?: { where?: Record<string, unknown>; search?: string }
+  ): Promise<number>;
+  /**
+   * The Single `slug` as the caller may read it. A Single nobody has written
+   * yet answers its default document, and nothing is stored. `depth` is how
+   * deep its relationships are expanded, as a REST read's `?depth=` says: 0
+   * answers them as ids. Nothing else is read from the options.
+   */
+  findSingle(
+    slug: string,
+    options?: { depth?: number }
+  ): Promise<AIRunDocument>;
+}
+
+/**
+ * @experimental What core's answer check made of an answer. Inside an
+ * object, so a parsed answer that carries a `then` is handed back as it is,
+ * never taken for a promise and called.
+ */
+export interface AICheckedAnswer {
+  readonly value: unknown;
 }
 
 /** @experimental What core hands the provider for one run. */
@@ -168,6 +324,38 @@ export interface AIProviderRunRequest {
   /** The person the run acts for, or null for trusted server code. */
   personId: string | null;
   agent: AIAgent | null;
+  /**
+   * @experimental The declaration of the task this run is for. Here, on the
+   * run, rather than on {@link AITaskRef}: a ref is also what the task list
+   * and the status read, and those have no need of any task's instructions.
+   * Absent only for a task core holds no declaration for.
+   */
+  declaration?: AIProviderTaskDeclaration;
+  /**
+   * @experimental Reads of content as this run's caller, for this run only:
+   * the way a provider reads the run's target and what the task names.
+   * Absent for trusted server code, which names no caller to read as: with
+   * no reader, the provider reads nothing.
+   */
+  content?: AIRunContentReader;
+  /**
+   * @experimental Core's own check of an answer against this run's task's
+   * output shape: the parsed answer, as `value`, or the refusal core gives
+   * an answer that doesn't match. The very check core runs on the run's
+   * output once the provider returns, so a provider calls it before it
+   * writes a result or keeps an answer to reuse, and nothing unchecked is
+   * written or kept. Bound to the task core registered when the run was
+   * asked for: it takes the answer alone, and nothing the provider changes
+   * or passes alters the shape it checks with.
+   *
+   * It checks a copy of the answer taken when it is called, and keeps what
+   * it made of it: the provider returning that answer, or the `value` it was
+   * handed, is not parsed again at the end, so the shape's refinements and
+   * transforms run once; an answer checked again and refused is no longer
+   * kept. Refused once the run has ended. Absent on a stream and for a task
+   * core holds no declaration for.
+   */
+  checkAnswer?(output: unknown): Promise<AICheckedAnswer>;
 }
 
 /** @experimental A finished run: the task's checked output and its usage. */
@@ -280,6 +468,11 @@ export interface AIUsageEvent {
   tokensIn: number;
   tokensOut: number;
   estimatedCostMicroUsd: number | null;
+  /**
+   * @experimental How many content fields the provider left out of the run's
+   * request, when it said: a count, never which fields or what they held.
+   */
+  fieldsLeftOut?: number;
   /** The person the run acted for, or null for trusted server code. */
   personId: string | null;
   agent: AIAgent | null;

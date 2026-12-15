@@ -847,6 +847,76 @@ export interface StoredSiteStyle {
   readonly _rev?: string;
 }
 
+/**
+ * Where Settings' General tab reads and saves the site's default header and
+ * default footer, under the site permission (`manage-page-builder-site`).
+ *
+ * @experimental
+ */
+export const SITE_PARTS_ROUTE_PATH = "/site/parts";
+
+/**
+ * The site's default for one part: a component, or None. `null` where the
+ * site has not chosen one, so its pages draw that part of the default header
+ * & footer set, if any.
+ *
+ * @experimental
+ */
+export type SitePartChoice =
+  | { readonly kind: "component"; readonly id: string }
+  | { readonly kind: "none" };
+
+/**
+ * Whether two choices for a part say the same thing: both unset, both None,
+ * or the same component. The one comparison General's draft and the route's
+ * rollback both decide by.
+ *
+ * @experimental
+ */
+export function sameSitePartChoice(
+  a: SitePartChoice | null,
+  b: SitePartChoice | null
+): boolean {
+  if (a === null || b === null) return a === b;
+  if (a.kind === "none" || b.kind === "none") return a.kind === b.kind;
+  return a.id === b.id;
+}
+
+/** A component the General tab offers for a part. @experimental */
+export interface SitePartOption {
+  readonly id: string;
+  readonly title: string;
+}
+
+/**
+ * What the General tab shows of the site's header and footer: each part's
+ * choice, and the published components marked for it ("Use as"), the one
+ * chosen always among them.
+ *
+ * @experimental
+ */
+export interface SitePartsRead {
+  readonly header: SitePartChoice | null;
+  readonly footer: SitePartChoice | null;
+  /**
+   * The settings' version as read, which a save made from this read sends
+   * back; absent where they were never stored.
+   */
+  readonly version?: string;
+  readonly options: {
+    readonly header: readonly SitePartOption[];
+    readonly footer: readonly SitePartOption[];
+  };
+}
+
+/** A save of the site's header, footer or both. @experimental */
+export interface SitePartsRequest {
+  readonly header?: SitePartChoice;
+  readonly footer?: SitePartChoice;
+  /** The version the parts were read at, so a newer save refuses this one. */
+  readonly version?: string;
+}
+
 /** Where Settings' Site tab reads what it shows and what this caller may change. */
 export const SITE_SETTINGS_ROUTE_PATH = "/site/settings";
 

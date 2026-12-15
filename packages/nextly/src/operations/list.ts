@@ -13,6 +13,7 @@
 import { NextlyError } from "../errors/nextly-error";
 
 import type { OperationDefinition } from "./definition";
+import type { OperationRunReads } from "./long/runs";
 import {
   pluginClaimProblems,
   type PluginClaims,
@@ -75,11 +76,15 @@ export interface OperationList {
   /**
    * The checks a run makes before anything is read (its input, the door, the person's
    * permission), made alone: the outcome that would end the run there, or undefined where all
-   * pass. For a door that must know before it starts the site's services.
+   * pass. For a door that must know before it starts the site's services. `runs` is the door's
+   * runs, which an operation judged on the run it reads or steers is decided against.
    *
    * @experimental
    */
-  check(request: OperationRunRequest): Promise<OperationRunOutcome | undefined>;
+  check(
+    request: OperationRunRequest,
+    runs?: OperationRunReads
+  ): Promise<OperationRunOutcome | undefined>;
 }
 
 /**
@@ -380,11 +385,11 @@ export async function assembleOperationList(
       request: OperationRunRequest,
       dependencies: OperationRunDependencies
     ) => runListed(runnables.get(request.operation), request, dependencies),
-    check: (request: OperationRunRequest) => {
+    check: (request: OperationRunRequest, runs?: OperationRunReads) => {
       const op = runnables.get(request.operation);
       return op === undefined
         ? Promise.resolve(unknownOperation(request))
-        : checkOperation(op, request);
+        : checkOperation(op, request, runs);
     },
   });
 }

@@ -71,4 +71,30 @@ describe("the style guide's own rules", () => {
       expect(body, selector).not.toMatch(/font(-family)?\s*:/);
     }
   });
+
+  it("edges a colour's swatch in the guide's own line, which follows the site's ink in light and in dark", () => {
+    const sheet = styleGuideSheet(undefined);
+    const body = (selector: string): string =>
+      new RegExp(
+        `(?:^|\\n)${selector.replace(".", "\\.")}\\s*\\{([^}]*)\\}`
+      ).exec(sheet)?.[1] ?? "";
+    const swatch = body(".nx-guide__swatch");
+    // The swatch is filled by its colour cells, which paint over anything
+    // the swatch draws beneath them, an inset box-shadow included. An
+    // outline is painted above the element's own children and is not cut
+    // by its overflow, so drawn 1px inside it, it stays over the colours.
+    const edge = /outline:\s*1px solid ([^;]+);/.exec(swatch)?.[1];
+    expect(swatch).toMatch(/outline-offset:\s*-1px;/);
+    expect(swatch).not.toMatch(/box-shadow:/);
+    const nameBorder = /border:\s*1px solid ([^;]+);/.exec(
+      body(".nx-guide__colour-name")
+    )?.[1];
+    // A fixed black at a low alpha all but vanishes on white and is gone on
+    // a dark ground; the guide's line is mixed from the site's ink and
+    // ground for the mode shown, as the colour's name box beneath is edged.
+    expect(edge).toBeDefined();
+    expect(edge).toBe(nameBorder);
+    expect(edge).toContain("--site-color-text");
+    expect(edge).toContain("--site-color-background");
+  });
 });

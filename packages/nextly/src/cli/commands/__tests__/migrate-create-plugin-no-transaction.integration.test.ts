@@ -47,10 +47,8 @@ import { createContext } from "../../program";
 import type { bundleAndRequire as BundleAndRequire } from "../../utils/config-bundler";
 import { createLogger } from "../../utils/logger";
 import { runPluginPhase } from "../migrate";
-import {
-  registerMigrateCreateCommand,
-  runMigrateCreate,
-} from "../migrate-create";
+import { runMigrateCreate } from "../migrate-create";
+import { registerMigrateCreateCommand } from "../migrate-create.command";
 
 /**
  * The CLI's bundler with the test runner's `import()`: esbuild compiles the

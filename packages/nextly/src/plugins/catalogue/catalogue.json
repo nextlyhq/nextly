@@ -7,11 +7,11 @@
       "description": "First-party SEO plugin for Nextly: adds an SEO meta field group to content collections",
       "nextly": {
         "format": 1,
-        "core": ">=0.0.2-alpha.88",
+        "core": ">=0.0.2-alpha.89",
         "databases": ["postgresql", "mysql", "sqlite"],
         "plugin": { "export": "seoPlugin", "call": true },
         "plugins": {
-          "worksWith": { "@nextlyhq/plugin-page-builder": ">=0.0.2-alpha.88" }
+          "worksWith": { "@nextlyhq/plugin-page-builder": ">=0.0.2-alpha.89" }
         },
         "access": {
           "outbound": [
@@ -44,7 +44,25 @@
         ],
         "singles": ["seo-settings"],
         "extends": [{ "every": ["collection", "single"] }],
-        "steps": { "install": true, "uninstall": true }
+        "steps": { "install": true, "uninstall": true },
+        "admin": {
+          "pages": [
+            { "path": "overview", "place": "standalone" },
+            { "path": "pages", "place": "standalone" },
+            { "path": "pages/import", "place": "standalone" },
+            { "path": "pages/inspect", "place": "standalone" },
+            { "path": "problems", "place": "standalone" },
+            { "path": "redirects", "place": "standalone" },
+            { "path": "settings", "place": "standalone" },
+            { "path": "bulk", "place": "standalone" },
+            { "path": "received", "place": "standalone" }
+          ],
+          "main": "overview",
+          "settings": "settings",
+          "setup": "overview",
+          "icon": "Search",
+          "tint": "blue"
+        }
       }
     },
     {
@@ -68,7 +86,12 @@
           "form-submission-resends"
         ],
         "singles": ["form-visitor-words"],
-        "sendsEmail": { "reason": "your forms send email" }
+        "sendsEmail": { "reason": "your forms send email" },
+        "admin": {
+          "pages": [{ "path": "visitor-words", "place": "standalone" }],
+          "icon": "FileText",
+          "tint": "green"
+        }
       }
     },
     {
@@ -77,7 +100,7 @@
       "description": "Visual page builder plugin for Nextly (blocks, drag-and-drop, server-first rendering)",
       "nextly": {
         "format": 1,
-        "core": ">=0.0.2-alpha.88",
+        "core": ">=0.0.2-alpha.89",
         "databases": ["postgresql", "mysql", "sqlite"],
         "plugin": { "export": "pageBuilder", "call": true },
         "access": { "outbound": ["api.fontsource.org", "cdn.jsdelivr.net"] },
@@ -115,7 +138,19 @@
           "page-builder-settings",
           "page-builder-site-code"
         ],
-        "steps": { "install": true, "uninstall": false }
+        "steps": { "install": true, "uninstall": false },
+        "admin": {
+          "pages": [
+            { "path": "overview", "place": "standalone" },
+            { "path": "bindings-to-fix", "place": "standalone" },
+            { "path": "fonts", "place": "standalone" },
+            { "path": "settings", "place": "standalone" }
+          ],
+          "main": "overview",
+          "settings": "settings",
+          "icon": "Layout",
+          "tint": "violet"
+        }
       }
     },
     {
@@ -126,7 +161,8 @@
         "format": 1,
         "core": ">=0.0.2-alpha.65",
         "databases": ["postgresql", "mysql", "sqlite"],
-        "plugin": { "export": "mcpPlugin", "call": true }
+        "plugin": { "export": "mcpPlugin", "call": true },
+        "admin": { "tint": "teal" }
       }
     },
     {
@@ -136,7 +172,7 @@
       "nextly": {
         "format": 1,
         "displayName": "AI",
-        "core": ">=0.0.2-alpha.88",
+        "core": ">=0.0.2-alpha.89",
         "databases": ["postgresql", "mysql", "sqlite"],
         "plugin": { "export": "ai", "call": true },
         "access": {

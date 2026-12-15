@@ -35,7 +35,12 @@ import { NextlyError } from "../../errors";
 import type { DirectAPIConfig, RunAsPrincipal } from "../types/shared";
 
 import type { NextlyContext } from "./context";
-import { checkedCaller, runAsCaller } from "./helpers";
+import {
+  accessOptions,
+  checkedCaller,
+  mergeConfig,
+  runAsCaller,
+} from "./helpers";
 
 /** Who a call is made for, beyond the Direct API's own options. */
 export interface WorkflowCallArgs extends DirectAPIConfig, RunAsPrincipal {
@@ -202,10 +207,17 @@ export function createWorkflowsNamespace(
   async function prepared(args: WorkflowCallArgs) {
     const operations = await import("../../api/workflows");
     const auth = checkedCaller(defaultConfig, args);
+    // The trimmed caller answers the permission checks; the read checks are asked as the user the
+    // call names, whole, as `nextly.find` and `nextly.versions` read for it, so a read hook deciding
+    // on a claim, a name or an email gives one answer through every door.
     const asker =
       auth === null
         ? null
-        : await operations.workflowAskerOf(auth, args.apiKeyId);
+        : await operations.workflowAskerOf(
+            auth,
+            args.apiKeyId,
+            accessOptions(mergeConfig(defaultConfig, args)).user
+          );
     return { operations: operations.workflowOperations, asker };
   }
 

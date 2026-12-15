@@ -14,26 +14,61 @@
  * @module plugins/ai-tasks/registry
  * @experimental
  */
+import { z } from "zod";
+
+import { runWithAccessMemo } from "../../auth/access/request-memo";
 import type { AuthenticatedScope } from "../../auth/authenticated-scope";
-import { AI_MODEL_ROLES, type AITaskRef } from "../../domains/ai/ai-contract";
+import { runDetachedFromRequest } from "../../auth/caller-scope";
+import { createErrorFromSingleResult } from "../../direct-api/namespaces/helpers";
+import {
+  AI_MODEL_ROLES,
+  type AIProviderTaskDeclaration,
+  type AITaskJsonSchema,
+  type AITaskRef,
+} from "../../domains/ai/ai-contract";
 import { recordAITasks } from "../../domains/ai/ai-task-list";
+import { withCurrentLanguages } from "../../domains/i18n/configured-locales";
+import type { SingleEntryService } from "../../domains/singles/services/single-entry-service";
+import type { SingleDocument } from "../../domains/singles/types";
+import { detachedSnapshot } from "../../domains/widgets/detached-snapshot";
 import { NextlyError } from "../../errors/nextly-error";
 import type { PluginDefinition } from "../plugin-context";
 import { resolutionError } from "../resolution-error";
-import type { PluginCollectionService } from "../service-opts";
+import {
+  runAsCalled,
+  type PluginCollectionService,
+  type ServiceOpts,
+} from "../service-opts";
 
 import type {
+  AITaskClaims,
   AITaskContentReader,
   AITaskContext,
+  AITaskReadOptions,
   AITaskDeclaration,
   AITaskPerson,
+  AITaskResultTarget,
 } from "./types";
 
 /** One registered task: its owner, and the declaration as its owner wrote it. */
 export interface RegisteredAITask extends AITaskDeclaration {
   /** The declaring plugin's name: with `name`, the task's identity. */
   readonly owner: string;
+  /**
+   * What the provider is told of the task: described once, when the start
+   * checks it, deep-frozen, and handed to every run of it as it is.
+   */
+  readonly providerDeclaration: AIProviderTaskDeclaration;
 }
+
+/**
+ * The parts of a registered task a run reads: the shapes core checks the run
+ * against, and what the provider is told of the task.
+ */
+export type AITaskRunDeclaration = Pick<
+  RegisteredAITask,
+  "input" | "output" | "providerDeclaration"
+>;
 
 const globalForAITaskRegistry = globalThis as unknown as {
   __nextly_aiTaskRegistry?: ReadonlyMap<string, RegisteredAITask>;
@@ -60,6 +95,16 @@ const qualified = (owner: string, name: string): string =>
   `${owner}\u0000${name}`;
 
 const KNOWN_ROLES: ReadonlySet<string> = new Set(AI_MODEL_ROLES);
+
+/**
+ * Every place a task's result may go, keyed so the compiler holds it to the
+ * declared union: a target added there and not here fails to compile.
+ */
+const RESULT_TARGETS = {
+  suggestion: true,
+  draft: true,
+  caller: true,
+} satisfies Record<AITaskResultTarget, true>;
 
 /** True for a value that can check a model's answer (a zod schema). */
 function isShape(value: unknown): boolean {
@@ -99,6 +144,114 @@ function checkedTask(owner: string, task: AITaskDeclaration): void {
       named
     );
   }
+  checkedForProvider(owner, task);
+}
+
+/**
+ * The rest of what a provider is told of a task, held to its type: a
+ * plain-JavaScript plugin's slip is a start refusal naming the task, not a
+ * run that fails later or a model told something malformed.
+ */
+function checkedForProvider(owner: string, task: AITaskDeclaration): void {
+  const named = { plugin: owner, task: task.name };
+  if (!Number.isInteger(task.version) || task.version < 1) {
+    throw resolutionError(
+      "ai-task-bad-version",
+      `Plugin "${owner}" declares the AI task "${task.name}" with a version that isn't a whole number of 1 or more.`,
+      named
+    );
+  }
+  if (
+    typeof task.instructions !== "string" ||
+    task.instructions.trim() === ""
+  ) {
+    throw resolutionError(
+      "ai-task-no-instructions",
+      `Plugin "${owner}" declares the AI task "${task.name}" with no instructions.`,
+      named
+    );
+  }
+  const reads: unknown = task.reads;
+  if (
+    reads !== undefined &&
+    !(Array.isArray(reads) && reads.every(field => typeof field === "string"))
+  ) {
+    throw resolutionError(
+      "ai-task-bad-reads",
+      `Plugin "${owner}" declares the AI task "${task.name}" with reads that aren't a list of field names.`,
+      named
+    );
+  }
+  if (!Object.hasOwn(RESULT_TARGETS, task.resultGoesTo)) {
+    throw resolutionError(
+      "ai-task-bad-result-target",
+      `Plugin "${owner}" declares the AI task "${task.name}" with a result that goes nowhere a task's may (one of ${Object.keys(RESULT_TARGETS).join(", ")}).`,
+      named
+    );
+  }
+}
+
+/**
+ * What the provider is told of a checked task, described once at the start:
+ * a deep-frozen copy, so a provider that writes to it is refused and nothing
+ * in it is the plugin's own object.
+ *
+ * The shapes go as JSON Schema rather than as the zod schemas themselves. A
+ * zod schema defines its own methods on first use, so freezing one breaks
+ * its parsing, and an unfrozen one handed over would let a provider change
+ * the shape core checks every later run with. The input is described as it
+ * is after parsing, which is what the provider is handed; the output as the
+ * model must write it, before the shape's own transforms. A part JSON Schema
+ * cannot express (a date, a transform's result) is left open, since core
+ * still parses with the real shape. Describing runs plugin code and can
+ * fail (a lazy part that rebuilds itself, two parts sharing an id, a schema
+ * from another zod), so it happens here, where a failure stops the start
+ * naming the task, rather than on every run.
+ *
+ * @throws NextlyError (`PLUGIN_RESOLUTION_ERROR`) for a shape that cannot be
+ *   described, naming the plugin, the task and the shape.
+ */
+function describedTask(
+  owner: string,
+  task: AITaskDeclaration
+): AIProviderTaskDeclaration {
+  const undescribable = (shape: "input" | "output", cause: unknown): never => {
+    throw resolutionError(
+      "ai-task-shape-undescribable",
+      `Plugin "${owner}" declares the AI task "${task.name}" with an ${shape} shape that can't be described as JSON Schema: ${cause instanceof Error ? cause.message : String(cause)}`,
+      { plugin: owner, task: task.name, shape }
+    );
+  };
+  const describe = (
+    shape: "input" | "output",
+    io: "input" | "output"
+  ): AITaskJsonSchema => {
+    try {
+      return z.toJSONSchema(task[shape], { io, unrepresentable: "any" });
+    } catch (error) {
+      return undescribable(shape, error);
+    }
+  };
+  const input = describe("input", "output");
+  const output = describe("output", "input");
+  return detachedSnapshot<AIProviderTaskDeclaration>(
+    {
+      version: task.version,
+      instructions: task.instructions,
+      input,
+      output,
+      reads: [...(task.reads ?? [])],
+      resultGoesTo: task.resultGoesTo,
+      cacheable: task.cacheable === true,
+      abilities: {
+        structuredOutput: task.abilities?.structuredOutput === true,
+        imageInput: task.abilities?.imageInput === true,
+      },
+    },
+    // A JSON Schema is plain data, so this copy cannot fail; were it to, the
+    // task is refused the same way.
+    () => undescribable("input", "the description could not be copied")
+  );
 }
 
 /**
@@ -107,7 +260,9 @@ function checkedTask(owner: string, task: AITaskDeclaration): void {
  *
  * @throws NextlyError (`PLUGIN_RESOLUTION_ERROR`) for a task with no name,
  *   one owner's two tasks of the same name, a task with no input or output
- *   shape, or one with no known role, naming the task and its owner.
+ *   shape, one with no known role, a version, instructions, reads or result
+ *   target that isn't what its type says, or a shape that can't be described
+ *   to a provider, naming the task and its owner.
  */
 export function collectAITasks(
   plugins: readonly PluginDefinition[]
@@ -135,8 +290,9 @@ export function collectAITasks(
         );
       }
       checkedTask(plugin.name, task);
+      const providerDeclaration = describedTask(plugin.name, task);
       taken.add(key);
-      found.push({ ...task, owner: plugin.name });
+      found.push({ ...task, owner: plugin.name, providerDeclaration });
     }
   }
   return found;
@@ -221,6 +377,12 @@ export function forgetAITaskRegistry(): void {
 }
 
 /**
+ * Where a run's reads of a Single go: the Singles service, resolved on the
+ * first Single read, as the plugin services resolve it.
+ */
+export type AITaskSinglesSource = () => Pick<SingleEntryService, "get">;
+
+/**
  * The context a task's `toResult` is handed: reads of content made as
  * `person`, and nothing else, frozen so a task can neither add to it nor
  * reach the service behind it. Every read passes the person and asks to be
@@ -232,16 +394,30 @@ export function forgetAITaskRegistry(): void {
  * wherever no request carries the scope (a Direct API run, a job), and a key
  * narrower than its owner would read what it may not.
  *
+ * `claims` are the verified claims the caller's token carried, and `null`
+ * for a caller whose token carried none. Required for the same reason: a
+ * rule may decide on a claim (`user.plan !== "suspended"`), and a context
+ * built without the caller's would be judged as a caller with none, which
+ * such a rule admits. They travel on the person, as the plugin services
+ * read them (`callerFor`), with the person's identity winning over a claim
+ * of the same name, as `buildUserContext` orders them for a REST read.
+ *
+ * `singles` is where a Single read goes. Optional, so a context that reads
+ * no Single needs none; without it a Single read is refused.
+ *
  * @throws NextlyError (`AUTH_REQUIRED`) with no person: a read with no person
  *   would run as the system.
- * @throws NextlyError (`INTERNAL_ERROR`) when the scope isn't stated.
+ * @throws NextlyError (`INTERNAL_ERROR`) when the scope or the claims aren't
+ *   stated.
  */
 export function createAITaskContext(sources: {
   content: PluginCollectionService;
+  singles?: AITaskSinglesSource;
   person: AITaskPerson;
   scope: AuthenticatedScope | null;
+  claims: AITaskClaims;
 }): AITaskContext {
-  const { content, person, scope } = sources;
+  const { content, singles, person, scope, claims } = sources;
   if (person?.id === undefined || person.id === null || person.id === "") {
     throw NextlyError.authRequired({
       logContext: { reason: "ai-task-context-without-person" },
@@ -254,19 +430,129 @@ export function createAITaskContext(sources: {
       logContext: { reason: "ai-task-context-without-scope" },
     });
   }
+  // The same for the claims: guessing none would let a rule that admits a
+  // caller without a claim admit one whose token carried it.
+  if (claims === undefined) {
+    throw NextlyError.internal({
+      logContext: { reason: "ai-task-context-without-claims" },
+    });
+  }
+  // The claims first and the person over them, so a claim named `id` or
+  // `email` can't change who the read is judged as.
+  const user: AITaskPerson =
+    claims === null ? person : { ...claims, ...person };
   const asPerson =
     scope === null
-      ? ({ as: "user", user: person } as const)
-      : ({ as: "user", user: person, authenticatedScope: scope } as const);
+      ? ({ as: "user", user } as const)
+      : ({ as: "user", user, authenticatedScope: scope } as const);
+  // Each read on its own, outside the request it may be made inside: the
+  // plugin services fall back to a key scope the request pinned when a call
+  // names none, so a session's read would be judged by that key's grants.
+  // The key's own scope, where the caller has one, is named on the read.
+  // Only the read: the code that follows it runs in the request as it was.
+  // The task's options are copied first, while still in the request, so no
+  // getter or proxy of the task's runs in the read's frame.
   const reader: AITaskContentReader = Object.freeze({
-    listEntries: (collection: string, options?: AITaskListOptions) =>
-      content.listEntries(collection, options, asPerson),
-    findEntryById: (collection: string, id: string) =>
-      content.findEntryById(collection, id, asPerson),
-    count: (collection: string, options?: AITaskCountOptions) =>
-      content.count(collection, options, asPerson),
+    listEntries: async (collection: string, options?: AITaskListOptions) => {
+      const copied = copiedOptions(options);
+      return runDetachedFromRequest(() =>
+        content.listEntries(collection, copied, asPerson)
+      );
+    },
+    findEntryById: async (collection: string, id: string) =>
+      runDetachedFromRequest(() =>
+        content.findEntryById(collection, id, asPerson)
+      ),
+    count: async (collection: string, options?: AITaskCountOptions) => {
+      const copied = copiedOptions(options);
+      return runDetachedFromRequest(() =>
+        content.count(collection, copied, asPerson)
+      );
+    },
+    findSingle: async (slug: string, options?: AITaskReadOptions) => {
+      const depth = depthOf(options);
+      return runDetachedFromRequest(() =>
+        readSingleAs(singles, slug, depth, asPerson)
+      );
+    },
   });
   return Object.freeze({ content: reader });
+}
+
+/**
+ * A plain copy of a read's options, made where it is called: whatever a
+ * getter or a proxy in them does runs now, and the read is handed data.
+ *
+ * @throws NextlyError (`INVALID_INPUT`) for options that aren't plain data.
+ */
+function copiedOptions<T>(options: T): T {
+  if (options === undefined) return options;
+  try {
+    return structuredClone(options);
+  } catch {
+    throw NextlyError.invalidInput({
+      message: "A read's options must be plain data.",
+      logContext: { reason: "ai-task-read-options-not-data" },
+    });
+  }
+}
+
+/**
+ * The depth a read's options name, and nothing else of them: a task's options
+ * are not the service's, so whatever else it passes is not read.
+ */
+function depthOf(options: AITaskReadOptions | undefined): number | undefined {
+  const depth = (options as { depth?: unknown } | undefined)?.depth;
+  return typeof depth === "number" ? depth : undefined;
+}
+
+/**
+ * The Single `slug`, read as `asPerson` would be judged by the plugin
+ * services: the caller resolved by the one rule they all use (its roles, its
+ * key scope, its claims), and that scope pinned for the read, so the field
+ * rules underneath judge it as the read itself is judged. Checked, never
+ * trusted, and it writes nothing: a Single with no stored document answers
+ * the default one a first read would create, built and not stored.
+ */
+async function readSingleAs(
+  singles: AITaskSinglesSource | undefined,
+  slug: string,
+  depth: number | undefined,
+  asPerson: ServiceOpts
+): Promise<SingleDocument> {
+  if (singles === undefined) {
+    // Kept as a guard over values in hand: the run's reader always has one,
+    // and a context built without it must not read some other way.
+    throw NextlyError.internal({
+      logContext: { reason: "ai-task-context-without-singles", single: slug },
+    });
+  }
+  return runWithAccessMemo(() =>
+    withCurrentLanguages(() =>
+      runAsCalled(asPerson, async resolved => {
+        const result = await singles().get(slug, {
+          user: resolved.user,
+          overrideAccess: resolved.overrideAccess,
+          authenticatedScope: resolved.authenticatedScope,
+          createIfMissing: false,
+          whenAbsent: "default",
+          // Named only when the task named it, so the read's own default
+          // holds otherwise, as a REST read with no `?depth=` gets it.
+          ...(depth === undefined ? {} : { depth }),
+        });
+        if (!result.success) throw createErrorFromSingleResult(result);
+        if (result.data === undefined) {
+          // A read asked for the default document answers one when none is
+          // stored, so a success with no document is a broken promise from
+          // the read below, not a Single that is missing.
+          throw NextlyError.internal({
+            logContext: { reason: "ai-task-single-no-document", single: slug },
+          });
+        }
+        return result.data;
+      })
+    )
+  );
 }
 
 type AITaskListOptions = Parameters<AITaskContentReader["listEntries"]>[1];

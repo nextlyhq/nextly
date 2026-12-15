@@ -209,6 +209,7 @@ describe("nextly commands", () => {
       const [entry] = document.result.commands;
       expect(entry?.id).toBe("sites.add");
       expect(Object.keys(entry?.input?.properties ?? {}).sort()).toEqual([
+        "env",
         "name",
         "url",
       ]);
