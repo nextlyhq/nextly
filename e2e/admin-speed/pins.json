@@ -2,7 +2,7 @@
   "racy": {},
   "sqlite": {
     "start": {
-      "statements": 145
+      "statements": 134
     },
     "screens": {
       "login": {
@@ -19,7 +19,7 @@
       "signin": {
         "requests": 9,
         "rounds": 6,
-        "statements": 140,
+        "statements": 138,
         "kinds": {
           "GET /admin/api/auth/csrf": 1,
           "POST /admin/api/auth/login": 1,
@@ -37,7 +37,7 @@
       "dashboard": {
         "requests": 7,
         "rounds": 4,
-        "statements": 129,
+        "statements": 127,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/admin-meta/content-menu": 1,
@@ -53,7 +53,7 @@
       "list": {
         "requests": 6,
         "rounds": 4,
-        "statements": 39,
+        "statements": 34,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/admin-meta/content-menu": 1,
@@ -68,7 +68,7 @@
       "edit": {
         "requests": 15,
         "rounds": 6,
-        "statements": 73,
+        "statements": 69,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/admin-meta/content-menu": 1,
@@ -90,7 +90,7 @@
       "mediaGrid": {
         "requests": 6,
         "rounds": 2,
-        "statements": 36,
+        "statements": 31,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/media/folders": 1,
@@ -113,7 +113,7 @@
       "mediaFolder": {
         "requests": 2,
         "rounds": 1,
-        "statements": 8,
+        "statements": 9,
         "kinds": {
           "GET /admin/api/media/folders": 1,
           "GET /admin/api/media": 1
@@ -130,7 +130,7 @@
       "mediaList": {
         "requests": 6,
         "rounds": 3,
-        "statements": 36,
+        "statements": 31,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/media/folders": 1,
@@ -154,7 +154,7 @@
   },
   "postgresql": {
     "start": {
-      "statements": 150
+      "statements": 140
     },
     "screens": {
       "login": {
@@ -171,7 +171,7 @@
       "signin": {
         "requests": 9,
         "rounds": 6,
-        "statements": 137,
+        "statements": 134,
         "kinds": {
           "GET /admin/api/auth/csrf": 1,
           "POST /admin/api/auth/login": 1,
@@ -189,7 +189,7 @@
       "dashboard": {
         "requests": 7,
         "rounds": 3,
-        "statements": 125,
+        "statements": 122,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/admin-meta/content-menu": 1,
@@ -205,7 +205,7 @@
       "list": {
         "requests": 6,
         "rounds": 4,
-        "statements": 37,
+        "statements": 32,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/admin-meta/content-menu": 1,
@@ -220,7 +220,7 @@
       "edit": {
         "requests": 15,
         "rounds": 6,
-        "statements": 72,
+        "statements": 67,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/admin-meta/content-menu": 1,
@@ -242,7 +242,7 @@
       "mediaGrid": {
         "requests": 6,
         "rounds": 2,
-        "statements": 34,
+        "statements": 29,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/media/folders": 1,
@@ -265,7 +265,7 @@
       "mediaFolder": {
         "requests": 2,
         "rounds": 1,
-        "statements": 6,
+        "statements": 7,
         "kinds": {
           "GET /admin/api/media/folders": 1,
           "GET /admin/api/media": 1
@@ -282,7 +282,7 @@
       "mediaList": {
         "requests": 6,
         "rounds": 3,
-        "statements": 34,
+        "statements": 29,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/media/folders": 1,
@@ -306,7 +306,7 @@
   },
   "mysql": {
     "start": {
-      "statements": 164
+      "statements": 154
     },
     "screens": {
       "login": {
@@ -323,7 +323,7 @@
       "signin": {
         "requests": 9,
         "rounds": 5,
-        "statements": 138,
+        "statements": 135,
         "kinds": {
           "GET /admin/api/auth/csrf": 1,
           "POST /admin/api/auth/login": 1,
@@ -341,7 +341,7 @@
       "dashboard": {
         "requests": 7,
         "rounds": 3,
-        "statements": 126,
+        "statements": 123,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/admin-meta/content-menu": 1,
@@ -357,7 +357,7 @@
       "list": {
         "requests": 6,
         "rounds": 4,
-        "statements": 37,
+        "statements": 32,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/admin-meta/content-menu": 1,
@@ -372,7 +372,7 @@
       "edit": {
         "requests": 15,
         "rounds": 6,
-        "statements": 72,
+        "statements": 66,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/admin-meta/content-menu": 1,
@@ -394,7 +394,7 @@
       "mediaGrid": {
         "requests": 6,
         "rounds": 2,
-        "statements": 34,
+        "statements": 29,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/media/folders": 1,
@@ -417,7 +417,7 @@
       "mediaFolder": {
         "requests": 2,
         "rounds": 1,
-        "statements": 6,
+        "statements": 7,
         "kinds": {
           "GET /admin/api/media/folders": 1,
           "GET /admin/api/media": 1
@@ -434,7 +434,7 @@
       "mediaList": {
         "requests": 6,
         "rounds": 3,
-        "statements": 34,
+        "statements": 29,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/media/folders": 1,
