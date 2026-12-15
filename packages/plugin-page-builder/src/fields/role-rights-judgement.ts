@@ -42,6 +42,7 @@ import { asDocument } from "../component-store-source";
 import type { JudgedField, StoredForms } from "./added-undefined-ids";
 import { copiedSourceValues } from "./copied-source";
 import type { CssLibrary, StoreAddress } from "./custom-css-judgement";
+import { detachedCopies, type DetachSource } from "./detached-copies";
 import { upgradedBy } from "./layers-lock-judgement";
 import {
   RIGHT_FOR_KIND,
@@ -69,6 +70,8 @@ export interface RoleRightsJudgeDeps {
   readonly migration?: MigrationSource;
   /** Where saved sections and components are kept. */
   readonly library?: CssLibrary;
+  /** How a placed component is detached, so the blocks it leaves are recognised. */
+  readonly detach?: DetachSource;
 }
 
 /** The saved sections new blocks were placed from, and the components the stored forms placed. */
@@ -103,15 +106,18 @@ function libraryIds(
   return { sections: [...sections], components: [...components] };
 }
 
-/** The stored documents of a library, both forms; one that can't be read vouches for nothing. */
+/** One stored library document, by id, in one form. */
+type LibraryForm = ReadonlyMap<string, BlockDocument>;
+
+/** The stored documents of a library, by form; one that can't be read vouches for nothing. */
 async function libraryDocuments(
   write: PluginFieldWrite,
   store: StoreAddress | undefined,
   ids: readonly string[]
-): Promise<BlockDocument[]> {
+): Promise<LibraryForm[]> {
   if (store === undefined || ids.length === 0) return [];
   const read = ids.slice(0, MAX_LIBRARY_READ);
-  const documents: BlockDocument[] = [];
+  const documents: LibraryForm[] = [];
   for (const form of ["published", "draft"] as const) {
     try {
       const found = await write.readStoredOf({
@@ -120,11 +126,13 @@ async function libraryDocuments(
         field: store.field,
         form,
       });
-      for (const stored of found.values()) {
+      const byId = new Map<string, BlockDocument>();
+      for (const [id, stored] of found) {
         if (stored.kind !== "value") continue;
         const document = asDocument(stored.value);
-        if (document !== null) documents.push(document);
+        if (document !== null) byId.set(id, document);
       }
+      documents.push(byId);
     } catch {
       continue;
     }
@@ -184,19 +192,25 @@ async function kindsOfChange(
   );
   if (!vouchable || args.write === undefined) return perForm;
   const ids = libraryIds(written, baselines);
-  const library = [
-    ...(await libraryDocuments(
-      args.write,
-      deps.library?.patterns,
-      ids.sections
-    )),
-    ...(await libraryDocuments(
-      args.write,
-      deps.library?.components,
-      ids.components
-    )),
-  ].map(upgrade);
-  return library.length === 0 ? perForm : read([...copied, ...library]);
+  const upgradeEach = (form: LibraryForm): LibraryForm =>
+    new Map([...form].map(([id, document]) => [id, upgrade(document)]));
+  const sections = (
+    await libraryDocuments(args.write, deps.library?.patterns, ids.sections)
+  ).map(upgradeEach);
+  const components = (
+    await libraryDocuments(args.write, deps.library?.components, ids.components)
+  ).map(upgradeEach);
+  // A component detached leaves what its stored instance drew, its own
+  // overrides among it, not the definition alone.
+  const detached = components.flatMap(form =>
+    detachedCopies(baselines, form, deps.detach)
+  );
+  const library = [...sections, ...components].flatMap(form => [
+    ...form.values(),
+  ]);
+  return library.length === 0 && detached.length === 0
+    ? perForm
+    : read([...copied, ...library, ...detached]);
 }
 
 /**

@@ -613,7 +613,13 @@ function withRoleRightsJudged(
         definitions: blocks ?? NO_BLOCKS,
         ...(blocks === undefined
           ? {}
-          : { migration: blocks.migrationSource() }),
+          : {
+              migration: blocks.migrationSource(),
+              detach: {
+                nesting: blocks.nestingSource(),
+                blocks: blocks.blockSource(),
+              },
+            }),
         library: { patterns: setup?.patterns, components: setup?.store },
       });
     }

@@ -4,7 +4,7 @@
  *
  * Built from the write's own reader: the user, the API key's scope and
  * `overrideAccess` the write is judged by, and the grants it already
- * resolved. Its `can` asks the one decision a plugin route's
+ * resolved. Nobody signed in is asked by the Public role's grants. Its `can` asks the one decision a plugin route's
  * `ctx.caller.can` and a route's `requiredPermission` ask
  * (`callerMayPerform`), so a validator never judges a caller by rules of
  * its own.
@@ -12,6 +12,8 @@
  * @module shared/lib/field-write-caller
  * @experimental
  */
+import { holdsPermission } from "../../auth/access/actor";
+import { actorForVisitor } from "../../auth/access/resolve-actor";
 import { callerMayPerform } from "../../auth/access/route-gate-adapters";
 import { effectiveCallerScope } from "../../auth/caller-scope";
 import { currentPrincipal } from "../../auth/principal-scope";
@@ -48,6 +50,14 @@ export function fieldWriteCaller(
     kind,
     async can(action: string, resource: string): Promise<boolean> {
       if (kind === "system") return true;
+      // Nobody signed in holds what the Public role grants, read as the
+      // collection and Single gates read it, on the write's transaction.
+      if (kind === "visitor") {
+        const visitor = await actorForVisitor(
+          executor === undefined ? {} : { executor }
+        );
+        return holdsPermission(visitor, action, resource);
+      }
       if (kind !== "user" && kind !== "apiKey") return false;
       const userId = typeof reader.user?.id === "string" ? reader.user.id : "";
       // The roles the write already resolved, so the answer reads no row

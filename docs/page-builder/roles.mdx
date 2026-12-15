@@ -73,3 +73,16 @@ A role made through the API or in code (a plugin's `contributes.roles`, or the D
 but holds none of the six can open a page and change nothing built with the Page Builder on it. Give it the six slugs in
 the table above for the whole builder, or the ones it should have: a client who edits words
 only needs `update-pages` and `edit-page-builder-content`.
+
+## Visitors
+
+A collection can let visitors write, through the Public role. Their writes are judged by
+the permissions Public holds, as a person's are by their role: give Public the six, or the
+ones visitors should have, alongside the collection's own level.
+
+## Not checked yet
+
+Dropping a whole repeater row, or clearing a group, that holds a Page Builder field isn't
+judged yet, so a person can remove a block kind they couldn't edit that way. Layers locks
+are affected the same way. A Page Builder field at the top of a collection, as the pages
+collection has it, is always judged.

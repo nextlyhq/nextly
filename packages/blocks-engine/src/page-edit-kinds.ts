@@ -49,8 +49,10 @@ import {
   isStyleLeaf,
   type StyleLeaf,
   type StyleShape,
+  type UnionShape,
 } from "./style/catalog-types";
 import { CSS_WIDE_KEYWORDS } from "./style/css-value-vocabulary";
+import { styleUnionVariant } from "./style/validate-style-value";
 
 /** The kinds of change, in the order a refusal names them. */
 export const PAGE_EDIT_KINDS = [
@@ -619,11 +621,26 @@ function typesAValue(
     case "object":
       return typedParts(before, after, shape.fields);
     case "union":
-      // Typed only where no alternative reads it as a named value or keyword.
-      return shape.of.every(alternative =>
-        typesAValue(before, after, alternative)
-      );
+      return typedInUnion(before, after, shape);
   }
+}
+
+/**
+ * A value of a property that takes one of several shapes, judged against the
+ * shape validation reads it as: a number typed for a weight is judged by the
+ * weight's number, not let through by a keyword list that refuses it. A value
+ * no shape reads is judged by every one, so it asks rather than passes.
+ */
+function typedInUnion(
+  before: unknown,
+  after: unknown,
+  shape: UnionShape
+): boolean {
+  const index = styleUnionVariant(shape, after);
+  const arm = index === undefined ? undefined : shape.of[index];
+  return arm === undefined
+    ? shape.of.some(alternative => typesAValue(before, after, alternative))
+    : typesAValue(before, after, arm);
 }
 
 /**

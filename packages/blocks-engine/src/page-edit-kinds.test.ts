@@ -409,6 +409,25 @@ describe("pageEditKinds", () => {
     ).toEqual(["content"]);
   });
 
+  it("judges a value against the alternative that reads it, so a typed weight or layer is a custom value", () => {
+    const stored = page([heading("h")]);
+    const style = (value: Record<string, unknown>) =>
+      styled({ base: { base: value } } as BlockNode["styles"]);
+    // A number typed where the site names its weights and layers.
+    expect(kinds(stored, style({ fontWeight: 537 }))).toEqual([
+      "content",
+      "customValues",
+    ]);
+    expect(kinds(stored, style({ position: { zIndex: 7 } }))).toContain(
+      "customValues"
+    );
+    // A keyword the property accepts, or the site's named weight, is not.
+    expect(kinds(stored, style({ fontWeight: "bold" }))).toEqual(["content"]);
+    expect(
+      kinds(stored, style({ fontWeight: { $token: "weight.heavy" } }))
+    ).toEqual(["content"]);
+  });
+
   it("calls a placed component's slot overridden with nothing a structure change", () => {
     const instance = (slots?: Record<string, BlockNode[]>): BlockNode => ({
       id: "i",

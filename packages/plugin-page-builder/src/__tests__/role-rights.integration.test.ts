@@ -494,5 +494,67 @@ describe.each(getConfiguredTestDialects())(
       expect(body).toContain(ROLE_RIGHTS.structure.label);
       expect(await stored(t, id)).toBe(kept);
     });
+
+    /** Grants the Public role, which a write by nobody signed in is judged by, `slugs`. */
+    async function grantPublic(t: TestNextly, slugs: readonly string[]) {
+      const role = (await t.nextly.roles.find({ limit: 100 })).items.find(
+        found => found.slug === "public"
+      );
+      if (role === undefined) throw new Error("no Public role");
+      const permissions = await t.nextly.permissions.find({ limit: 1000 });
+      const ids = slugs.map(slug => {
+        const found = permissions.items.find(item => item.slug === slug);
+        if (found === undefined) throw new Error(`${slug} is not seeded`);
+        return String(found.id);
+      });
+      const held = await t.nextly.roles.getPermissions({ id: String(role.id) });
+      await t.nextly.roles.setPermissions({
+        roleId: String(role.id),
+        permissionIds: [
+          ...new Set([...held.map(found => String(found.id)), ...ids]),
+        ],
+      });
+    }
+
+    /** Save `content` as nobody signed in: "saved", or the refusal. */
+    async function saveAsVisitor(
+      t: TestNextly,
+      id: string,
+      content: Record<string, unknown>
+    ): Promise<string> {
+      try {
+        await t.nextly.update({
+          collection: "pages",
+          id,
+          data: { content, _overwrite: true },
+          overrideAccess: false,
+        } as never);
+      } catch (error) {
+        return JSON.stringify(error);
+      }
+      return "saved";
+    }
+
+    it("judges a write by nobody signed in by the Public role's switches", async () => {
+      const t = await boot();
+      await grantPublic(t, [
+        "read-pages",
+        "update-pages",
+        roleRightSlug("content"),
+      ]);
+      const id = await made(t, page(text("t1")));
+      const kept = await stored(t, id);
+      // Without Change structure, adding a block is refused, naming it.
+      expect(
+        await saveAsVisitor(t, id, page(text("t1"), text("t2", "")))
+      ).toContain(ROLE_RIGHTS.structure.label);
+      expect(await stored(t, id)).toBe(kept);
+      // Granted it, the same write is saved.
+      await grantPublic(t, [roleRightSlug("structure")]);
+      expect(await saveAsVisitor(t, id, page(text("t1"), text("t2", "")))).toBe(
+        "saved"
+      );
+      expect(await stored(t, id)).toContain('"t2"');
+    });
   }
 );
