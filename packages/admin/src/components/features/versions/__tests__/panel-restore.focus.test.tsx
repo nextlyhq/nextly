@@ -19,12 +19,30 @@ const notice: RestoreNotice = {
   undo: () => undefined,
 };
 
+// The restore names the title first, as the restore list counts it; the
+// document never marks the title, wherever it draws it.
+const titleFirst: RestoreNotice = {
+  names: ["title", "excerpt"],
+  message: "2 fields restored from “Launch copy”. Not saved yet.",
+  lead: "2 fields restored",
+  rest: " from “Launch copy”. Not saved yet.",
+  undo: () => undefined,
+};
+
 /** The page: a read-only copy of the field first, then the editor's own. */
-function Page({ editable }: { editable: boolean }): JSX.Element {
+function Page({
+  editable,
+  shown = notice,
+}: {
+  editable: boolean;
+  shown?: RestoreNotice;
+}): JSX.Element {
   const { show, foot } = useRestoreNotice(undefined);
-  useEffect(() => show(notice), [show]);
+  useEffect(() => show(shown), [show, shown]);
   return (
     <>
+      {/* The document's title, drawn unmarked, as the editors draw it. */}
+      {shown.names[0] === "title" ? <input aria-label="Title" /> : null}
       <div data-restored-field="excerpt">
         <input aria-label="Source excerpt" disabled readOnly />
       </div>
@@ -39,6 +57,16 @@ function Page({ editable }: { editable: boolean }): JSX.Element {
 }
 
 describe("focus after a restore beside the document", () => {
+  it("moves to the marked field restored after the title", async () => {
+    act(() => {
+      render(<Page editable shown={titleFirst} />);
+    });
+
+    await waitFor(() =>
+      expect(screen.getByRole("textbox", { name: "Excerpt" })).toHaveFocus()
+    );
+  });
+
   it("passes over a read-only copy of the field to the editor's own", async () => {
     act(() => {
       render(<Page editable />);
