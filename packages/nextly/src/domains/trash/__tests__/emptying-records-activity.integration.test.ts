@@ -232,19 +232,21 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     const rows = await rowsSince(t, before);
     // One row per entry removed: how many, and from which collections.
     expect(byEntry(rows.map(said))).toEqual(
-      byEntry([
-        [first, POSTS, "First post"],
-        [second, POSTS, "Second post"],
-        [note, NOTES, "A note"],
-      ]).map(([entryId, collection, entryTitle]) => ({
-        actorType: "user",
-        userId: ADMIN,
-        action: "delete",
-        collection,
-        entryId,
-        entryTitle,
-        trash: "emptied",
-      }))
+      byEntry(
+        [
+          [first, POSTS, "First post"],
+          [second, POSTS, "Second post"],
+          [note, NOTES, "A note"],
+        ].map(([entryId, collection, entryTitle]) => ({
+          actorType: "user",
+          userId: ADMIN,
+          action: "delete",
+          collection,
+          entryId,
+          entryTitle,
+          trash: "emptied",
+        }))
+      )
     );
     expect(holdsMarker(rows)).toBe(false);
   });
