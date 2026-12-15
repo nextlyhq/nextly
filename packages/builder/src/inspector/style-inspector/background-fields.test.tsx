@@ -238,10 +238,13 @@ describe("a background's size beside its repeat", () => {
   }
 
   function pressed(): string[] {
-    return screen
-      .getAllByRole("radio")
-      .filter(radio => radio.getAttribute("aria-checked") === "true")
-      .map(radio => radio.textContent ?? "");
+    return (
+      screen
+        .getAllByRole("radio")
+        .filter(radio => radio.getAttribute("aria-checked") === "true")
+        // Each choice is an icon, named by its words.
+        .map(radio => radio.getAttribute("aria-label") ?? "")
+    );
   }
 
   it("reads Cover while its repeat is the one Cover writes", () => {

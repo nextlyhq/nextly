@@ -38,6 +38,11 @@ import {
 } from "../shared/lib/database-url";
 
 import { loadDialectTables } from "./dialect-tables";
+import {
+  projectFixManager,
+  sqliteDriverError,
+  sqliteDriverFault,
+} from "./sqlite-driver-build";
 
 /**
  * Supported database adapter types
@@ -263,7 +268,22 @@ export async function createAdapter(
     loadAdapter(type, adapterConfig, url),
     loadDialectTables(type),
   ]);
-  await adapter.connect();
+  try {
+    await adapter.connect();
+  } catch (error) {
+    // A SQLite driver whose compiled file is missing or built for another
+    // Node.js fails here with a list of paths or a loader error. It is said
+    // instead with the command that builds it, for the package manager this
+    // project uses (`sqlite-driver-build`). Any other failure is thrown as it
+    // was.
+    // The project's files are read only once the failure is known to be one.
+    if (type !== "sqlite" || sqliteDriverFault(error) === undefined) {
+      throw error;
+    }
+    throw (
+      sqliteDriverError(error, await projectFixManager(process.cwd())) ?? error
+    );
+  }
   return adapter;
 }
 

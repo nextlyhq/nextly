@@ -53,6 +53,24 @@ const invalid = await nextly.find({ collection: "nonexistent" });
 
 The generator writes a `nextly-types.ts` (or whatever path you set in `typescript.outputFile`) that augments the runtime's `GeneratedTypes` interface via `declare module "nextly"`. See [Configuration → typescript](/docs/configuration/nextly-config) for the config surface.
 
+### Reads that can return a draft
+
+A collection with `status: true` saves a draft whose required fields may still be empty: they are checked when it is published (see [What a draft may hold](/docs/guides/draft-published-status#what-a-draft-may-hold)). So for each such collection the generator writes a second interface beside the entry's, named after it with `Draft` (`PostsDraft` beside `Posts`), in which every field may be `null` or missing, inside groups and repeater rows too. A field group keeps its own interface: the field itself may be empty, but the fields of a field group that is there are checked when it is saved.
+
+A read that can return a draft returns that type: `find` or `findByID` with `status: "draft"` or `status: "all"`, and `findByID` with `draft: true`. Any other read is typed as before, with required fields always present:
+
+```typescript
+const drafts = await nextly.find({ collection: "posts", status: "draft" });
+drafts.items[0]?.title; // string | null | undefined: a draft may not have one yet
+
+const live = await nextly.find({ collection: "posts", status: "published" });
+live.items[0]?.title; // string
+```
+
+A `status` or `draft` held in a variable that may name a draft types its rows as either, and so does an arguments object typed `FindArgs<"posts">` before the call. Both are inferred from the call: if you write the type arguments yourself, give them all (`find<"posts", "published">`), since `find<"posts">` takes no `status`. Import `PostsDraft` from the generated file to name a draft, as you import `Posts` to name an entry. A collection without `status: true`, and a Single, has no draft type: its required fields are checked on every save.
+
+A trusted read (`overrideAccess: true`) that names no `status` returns drafts too, and is still typed as before. Pass `status: "published"` to read only published entries, or `status: "all"` to have the drafts typed as drafts. Related entries a read fills in (`depth`) are typed as their collection's entries, though a trusted read can fill in a draft.
+
 ### Slugs held in a variable
 
 Once the types are generated, `collection` and a Single's `slug` take only the slugs your site declares, so a helper that passes one through types its parameter as `CollectionSlug` or `SingleSlug` rather than `string`:

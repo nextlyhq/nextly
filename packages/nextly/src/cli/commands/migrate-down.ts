@@ -1954,5 +1954,3 @@ export async function migrateDownAction(
     exitWithError(context.logger, error, migrateExitCode(error));
   }
 }
-
-export { registerMigrateDownCommand } from "./migrate-down.command";

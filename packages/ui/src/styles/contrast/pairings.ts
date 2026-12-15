@@ -108,6 +108,12 @@ const BASE_TEXT: Pairing[] = [
     label: "primary on-color",
   },
   {
+    fg: "--nx-primary-foreground",
+    bg: "--nx-primary-hover",
+    kind: "text",
+    label: "primary on-color (hovered fill)",
+  },
+  {
     fg: "--nx-secondary-foreground",
     bg: "--nx-secondary",
     kind: "text",
@@ -731,6 +737,11 @@ export interface Exclusion {
  * exact coverage boundary instead of inferring it from silence.
  */
 export const EXCLUSIONS: Exclusion[] = [
+  {
+    token: "--nx-tint-<name>-fg on --nx-tint-<name>-bg (plugin tiles)",
+    reason:
+      "Asserted, but not from this table: `plugin-tile-tints.test.ts` reads every tint the theme declares and holds each tile's glyph to the graphic minimum in both modes. Listing the tints here as well would be a second copy of the palette that could miss one the theme declares.",
+  },
   {
     token: "--nx-{success,warning,danger,info}-border",
     reason:

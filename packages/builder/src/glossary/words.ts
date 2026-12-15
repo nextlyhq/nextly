@@ -394,6 +394,19 @@ export const HEADER_FOOTER_WORDS = {
   footer: "Footer",
 } as const;
 
+/**
+ * A page's own header and footer, each chosen on its own: the rows in Page
+ * settings and the offer on a header selected on the canvas.
+ */
+export const PAGE_PART_WORDS = {
+  header: "Header",
+  footer: "Footer",
+  siteDefault: "Site default",
+  none: "None",
+  useAnotherHeader: "Use another header on this page",
+  useAnotherFooter: "Use another footer on this page",
+} as const;
+
 /** "Header & footer: Landing", for any but the site default. */
 export function headerAndFooterNamed(name: string): string {
   return `${HEADER_FOOTER_WORDS.headerAndFooter}: ${name}`;

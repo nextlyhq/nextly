@@ -8,6 +8,10 @@
  */
 import {
   approvalsNotAvailable,
+  backgroundRunCancelled,
+  backgroundRunFailed,
+  backgroundRunNotFound,
+  backgroundRunStopped,
   operationDoorNotAvailable,
   operationDoorRefused,
   operationLiveDatabaseRefused,
@@ -62,4 +66,18 @@ export const OPERATION_CASES = {
       "/srv/projects/shop",
       "/srv/projects/blog"
     ),
+  BACKGROUND_RUN_NOT_FOUND: () =>
+    backgroundRunNotFound(
+      ["jobs", "get"],
+      "0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10"
+    ),
+  BACKGROUND_RUN_FAILED: () =>
+    backgroundRunFailed(
+      "0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10",
+      "The storage bucket refused the upload."
+    ),
+  BACKGROUND_RUN_CANCELLED: () =>
+    backgroundRunCancelled("0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10"),
+  BACKGROUND_RUN_STOPPED: () =>
+    backgroundRunStopped("0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10", "paused"),
 } satisfies ErrorCases;
