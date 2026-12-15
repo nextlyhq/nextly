@@ -1666,7 +1666,7 @@ describe("removing one style", () => {
     expect(screen.getByRole("button", { name: /^Old note/ })).toBeTruthy();
   });
 
-  it("is offered while pages are still being counted, without calling the style unused, and keeps the site's refusal on the row", async () => {
+  it("is offered while pages are still being counted, without calling the style unused, and shows why the site kept it", async () => {
     const refusal = "Nothing was removed. Old note is used on 1 document.";
     const { access } = accessOf({
       whole: false,
@@ -1695,7 +1695,10 @@ describe("removing one style", () => {
     });
     expect(access.removeWithReason).toHaveBeenCalledWith(["c-old"]);
     expect(within(details).getByRole("alert").textContent).toBe(refusal);
-    expect(row(/^Old note/)).toBeTruthy();
+    // Its row stays, hidden from the accessibility tree by the open details.
+    expect(
+      screen.getByRole("button", { name: /^Old note/, hidden: true })
+    ).toBeTruthy();
   });
 
   it("is not offered while pages are counted for one a page is known to use", async () => {
