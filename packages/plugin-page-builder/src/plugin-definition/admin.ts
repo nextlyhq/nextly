@@ -50,6 +50,7 @@ import {
   componentStoreOf,
   deleteComponentViews,
   hostStoreOf,
+  storeIsOwn,
 } from "./options";
 import type { Definition } from "./state";
 
@@ -223,17 +224,23 @@ export function adminContributions(def: Definition): PluginAdminContributions {
       // The Components list holds the site's headers and footers too:
       // tabs above it filter it by "Use as" (All, Headers, Footers, Other,
       // each with its count), and the site's default header and footer are
-      // marked "Site default" beside their names. On the component store,
-      // wherever it is, as Delete component is.
-      {
-        id: "nextlyhq-plugin-page-builder.component-use-as-tabs",
-        kind: "block",
-        place: "collection.list",
-        collections: [hostStoreOf(componentStoreOf(opts)) ?? COMPONENTS_SLUG],
-        component: COMPONENT_USE_AS_TABS_COMPONENT,
-        // Under the list's own header, above the list.
-        after: "toolbar",
-      },
+      // marked "Site default" beside their names, on the component store
+      // wherever it is, as Delete component is. The tabs only on the
+      // plugin's own collection, the one that declares "Use as": a host's
+      // own store has no such field to filter by.
+      ...(storeIsOwn(componentStoreOf(opts))
+        ? [
+            {
+              id: "nextlyhq-plugin-page-builder.component-use-as-tabs",
+              kind: "block" as const,
+              place: "collection.list" as const,
+              collections: [COMPONENTS_SLUG],
+              component: COMPONENT_USE_AS_TABS_COMPONENT,
+              // Under the list's own header, above the list.
+              after: "toolbar",
+            },
+          ]
+        : []),
       {
         id: "nextlyhq-plugin-page-builder.site-default-mark",
         kind: "column",

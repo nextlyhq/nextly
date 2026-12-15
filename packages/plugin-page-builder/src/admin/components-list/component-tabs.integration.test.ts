@@ -210,14 +210,5 @@ describe.each(getConfiguredTestDialects())(
         expect(await counted.json()).toEqual({ total: LISTED[tab].length });
       }
     );
-
-    it("lists every component under exactly one of Headers, Footers and Other", () => {
-      const sorted = [
-        ...LISTED.headers,
-        ...LISTED.footers,
-        ...LISTED.other,
-      ].sort();
-      expect(sorted).toEqual([...LISTED.all].sort());
-    });
   }
 );

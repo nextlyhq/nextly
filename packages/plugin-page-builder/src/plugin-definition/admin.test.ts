@@ -182,15 +182,17 @@ describe("the Components list's tabs and Site default mark", () => {
     expect(SITE_DEFAULT_MARK_LABEL).toBe(PAGE_PART_WORDS.siteDefault);
   });
 
-  it("adds both to a host's own component store, by its slug", () => {
-    // A host's rename of the plugin's own store is followed by core, which
-    // serves a contribution's collections under the plugin's renames.
-    for (const contribution of ofComponents(
+  it("marks a host's own component store, by its slug, and adds no tabs to it: it has no Use as", () => {
+    const contributions = ofComponents(
       pageBuilder({ componentReadiness: { collection: "site-blocks" } })
-    )) {
-      expect(
-        "collections" in contribution ? contribution.collections : undefined
-      ).toEqual(["site-blocks"]);
-    }
+    );
+    expect(contributions.map(contribution => contribution.id)).toEqual([
+      "nextlyhq-plugin-page-builder.site-default-mark",
+    ]);
+    expect(
+      "collections" in (contributions[0] ?? {})
+        ? (contributions[0] as { collections?: string[] }).collections
+        : undefined
+    ).toEqual(["site-blocks"]);
   });
 });
