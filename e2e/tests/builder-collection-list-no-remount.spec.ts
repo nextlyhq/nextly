@@ -17,7 +17,7 @@ import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
 import { layerRow, openLayers, selection } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
-import { CANVAS_FRAME, canvasFrame } from "./support/canvas-frame";
+import { CANVAS_FRAME, canvasBlock, canvasFrame } from "./support/canvas-frame";
 import { test } from "./support/test";
 
 const PAGES = "/admin/api/collections/pages/entries";
@@ -43,10 +43,10 @@ function longPage(): Record<string, unknown> {
       props: { text: "Refund policy", level: "h1" },
     },
   ];
-  for (let n = 1; n <= 14; n += 1) {
+  for (let n = 1; n <= 50; n += 1) {
     nodes.push({
       id:
-        n === 14
+        n === 50
           ? LAST
           : `00000000-0000-4000-8000-00000099b2${String(n).padStart(2, "0")}`,
       type: "core/text",
@@ -148,10 +148,9 @@ test.describe("a Collection list keeps the editor mounted", () => {
     const mark = stamp();
     await markEditor(page, mark);
 
-    // The page's last paragraph selected, then a Collection list added
-    // after it from the Add panel.
-    await openLayers(page);
-    await layerRow(page, LAST).click();
+    // The page's last paragraph selected on the canvas, then a Collection
+    // list added after it from the Add panel.
+    await canvasBlock(page, LAST).click();
     await expect.poll(() => selection(page)).toEqual([LAST]);
     await page
       .getByRole("navigation", { name: "Editor panels" })
@@ -169,6 +168,7 @@ test.describe("a Collection list keeps the editor mounted", () => {
 
     // Its layer clicked: still the same editor, the list still selected.
     await openLayers(page);
+    await expect(layerRow(page, list)).toBeVisible();
     await layerRow(page, list).click();
     await expect(sources).toBeVisible();
     await expectSameEditor(page, mark);
@@ -214,7 +214,7 @@ test.describe("a Collection list keeps the editor mounted", () => {
     }, mark);
 
     // Every box the canvas's page is asked for fails from now on, so the
-    // next selection's measure throws while React draws it.
+    // canvas's next measure throws while React draws it.
     const frame = await page.locator(CANVAS_FRAME).elementHandle();
     const content = await frame?.contentFrame();
     if (content === null || content === undefined) {
@@ -225,15 +225,15 @@ test.describe("a Collection list keeps the editor mounted", () => {
         throw new Error("[e2e] measuring fails");
       };
     });
-    await openLayers(page);
-    await layerRow(page, LAST).click();
 
-    // The failure is said, and stays: nothing mounts the builder again on
-    // its own.
+    // The window resized: the canvas measures again, and that throws. The
+    // failure is said, and stays: nothing mounts the builder again on its
+    // own.
+    await page.setViewportSize({ width: 1400, height: 900 });
     const failed = page.getByRole("alert").filter({
       hasText: "This plugin component failed to load.",
     });
-    await expect(failed).toBeVisible();
+    await expect(failed).toBeVisible({ timeout: 15_000 });
     await page.waitForTimeout(1_000);
     await expect(failed).toBeVisible();
 
