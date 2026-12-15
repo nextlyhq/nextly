@@ -292,7 +292,7 @@ describe.skipIf(!MYSQL_URL)(
       const refused = await apply();
 
       expect(refused.success).toBe(false);
-      const message = refused.success ? "" : refused.error.message;
+      const message = refused.success ? "" : (refused.error?.message ?? "");
       expect(message).toContain(`${TABLE}.slug`);
       expect(message).toContain('"tail" and "tail "');
       expect(message).toContain("Nothing has been changed");

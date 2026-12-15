@@ -778,7 +778,8 @@ describe("a string column widened", () => {
           live
         )
       ).toEqual([]);
-      // Still only the set's own: a binary collation of another set converts every value.
+      // Still only the set's own: a binary collation of another set converts every value,
+      // from that set's binary collation too.
       expect(
         read(
           "mysql",
@@ -788,6 +789,23 @@ describe("a string column widened", () => {
           live
         )
       ).toEqual([column("posts", "legacy")]);
+      const latin1Binary = {
+        ...live,
+        collations: {
+          posts: { ...live.collations.posts, legacy: "latin1_bin" },
+        },
+      };
+      for (const exact of ["utf8mb4_0900_bin", "utf8mb4_nopad_bin"]) {
+        expect(
+          read(
+            "mysql",
+            [
+              `ALTER TABLE posts MODIFY COLUMN legacy varchar(255) COLLATE ${exact}`,
+            ],
+            latin1Binary
+          )
+        ).toEqual([column("posts", "legacy")]);
+      }
     });
 
     it("judges what else the restatement changes by the rules a restatement without a collation meets", () => {

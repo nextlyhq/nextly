@@ -286,7 +286,7 @@ export async function createAdapter(
   // A MySQL server names the collation its slug columns compare exactly by
   // (`slugCollationMysql`). Recorded once connected, so an adapter that
   // failed to connect never replaces one whose server has answered.
-  useServerCollation(adapter);
+  if (type === "mysql") useServerCollation(adapter);
   return adapter;
 }
 

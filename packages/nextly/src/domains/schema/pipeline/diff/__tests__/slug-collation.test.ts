@@ -19,10 +19,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { useServerCollation } from "../../../../../lib/system-columns";
-import {
-  receivingColumnDefinition,
-  type LocalizedColumnSpec,
-} from "../../../../i18n/migration/carried-definition";
+import { receivingColumnDefinition } from "../../../../i18n/migration/carried-definition";
+import type { LocalizedColumnSpec } from "../../../../i18n/migration/types";
 
 import { buildInverseOperations } from "../../../migrate-create/down-generator";
 import {
