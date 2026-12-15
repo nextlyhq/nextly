@@ -208,8 +208,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * Relative, so its stretched link fills it. A sheet stored before writes
  * `position: static`, and the link's click area reaches past the card:
  * refused, not served.
+ *
+ * `v16`: a gap set on a container whose blocks are in block flow is the
+ * space above each block after the first (`style/flow-gap` in the engine),
+ * where it reached none of them. A sheet stored before keeps the type's
+ * default gap there, and the published page disagrees with the editor:
+ * refused, not served.
  */
-const ENCODING = "v15";
+const ENCODING = "v16";
 
 /**
  * Whether a stored stamp was written under the current {@link ENCODING}.
