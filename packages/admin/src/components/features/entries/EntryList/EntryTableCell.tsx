@@ -174,9 +174,6 @@ function TextCell({ value }: { value: string }) {
 }
 
 /**
- * Renders a formatted date.
- */
-/**
  * A moment as a list draws it: `text`, the date and time as the admin
  * formats them, kept whole on one line where the column has room, and
  * broken between `date`, its date part, and the time where it hasn't. Each
@@ -204,6 +201,9 @@ export function DateTimeText({
   );
 }
 
+/**
+ * Renders a formatted date.
+ */
 function DateCell({ value }: { value: string }) {
   try {
     const date = new Date(value);
