@@ -303,10 +303,9 @@ export function ColourAddEditor({
         />
       </div>
       {/* The colour with its contrast as one badge inside its box, at its
-          right end: the ratios are in the badge's tooltip, where a table
-          here crowded the narrow form. Its label is plain, with no mode
-          icon: the form sets one value, and the badge judges it in light
-          mode alone. */}
+          right end: the ratios are in the table the badge opens, where a
+          table here crowded the narrow form. Its label is plain, with no
+          mode icon: the form sets one value, for both modes. */}
       <ColourValue
         label="Color"
         pickName="Pick the color"

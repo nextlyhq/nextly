@@ -332,7 +332,7 @@ describe("a new site's Spacing tab", () => {
     // The value drawn on the row; the whole value stays in its name.
     const chip = round?.querySelector(".nx-vars__chip");
     expect(chip?.textContent).toBe("pill");
-    // Radius holds values: no one-click add.
+    // Radius holds values: no add is offered.
     expect(screen.queryByRole("button", { name: ADD })).toBeNull();
   });
 

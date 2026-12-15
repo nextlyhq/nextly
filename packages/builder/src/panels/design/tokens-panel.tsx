@@ -654,7 +654,7 @@ interface RowsHost {
   readonly tokens: SiteTokenSet;
   /**
    * What the rows take from the starter values: which built-ins are listed
-   * only while used, and the empty Radius group's one-click add.
+   * only while used, and the empty Radius group's add.
    */
   readonly starter: StarterViewInputs;
   readonly mode: TokenMode;
