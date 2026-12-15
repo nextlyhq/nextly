@@ -28,6 +28,7 @@
  *
  * @module site-style-changes-route
  */
+import type { SiteTokenSet } from "@nextlyhq/blocks-engine";
 import {
   NextlyError,
   respondMutation,
@@ -67,7 +68,9 @@ import {
   DESIGN_CHANGES_WRITE_CONTEXT,
   droppedSharedStyles,
   droppedVariables,
+  type NamedVariable,
   readStoredSiteStyleVersioned,
+  sharedStylesOverCode,
   refuseDroppedSiteTextUses,
   SITE_STYLE_SLUG,
   siteTokensOverCode,
@@ -78,6 +81,8 @@ import {
 import { textStyleReasons } from "./site-text-uses";
 import { retryOnStale } from "./stale-retry";
 import { sameStoredValue } from "./stored-json";
+import { variablesAsked } from "./token-usage";
+import { sharedStyleReasons, variableReasons } from "./variables-routes";
 
 /** The longest design value key a request may name. */
 const DESIGN_VALUE_KEY_MAX = 8192;
@@ -212,15 +217,50 @@ function refuseNewlyUnresolved(
   const before = new Set(unresolved(liveNow));
   const added = unresolved(liveNext).filter(id => !before.has(id));
   if (added.length > 0) throw undefinedSharedStyleVariablesRefusal(added);
-  refuseDroppedSiteTextUses(
-    droppedVariables(
-      liveNow.tokens,
-      liveNext.tokens,
-      suppliedVariableIds(defaults)
-    ),
-    siteTokensOverCode(defaults, liveNext.tokens)
+  const dropped = droppedVariables(
+    liveNow.tokens,
+    liveNext.tokens,
+    suppliedVariableIds(defaults)
   );
+  const variables = siteTokensOverCode(defaults, liveNext.tokens);
+  refuseDroppedSiteTextUses(dropped, variables);
+  refuseNamedVariablesDropped(defaults, dropped, variables, liveNext);
   refuseFollowedStylesDropped(defaults, liveNow, liveNext);
+}
+
+/**
+ * Refuse a publish that takes away a variable a live variable or shared style
+ * still names through `var()`, as a shadow names its colour: the same reasons
+ * a removal of the variable gives.
+ */
+function refuseNamedVariablesDropped(
+  defaults: SiteStyleData | undefined,
+  dropped: readonly NamedVariable[],
+  variables: SiteTokenSet,
+  liveNext: DesignSections
+): void {
+  if (dropped.length === 0) return;
+  const asked = variablesAsked(
+    dropped.map(variable => variable.id),
+    variables.prefix
+  );
+  const reasons = [
+    ...sharedStyleReasons(
+      dropped,
+      sharedStylesOverCode(defaults, liveNext.classes),
+      asked
+    ),
+    ...variableReasons(dropped, variables, asked),
+  ];
+  if (reasons.length === 0) return;
+  throw NextlyError.validation({
+    errors: reasons.map(reason => ({
+      path: "tokens",
+      code: SHARED_STYLE_IN_USE_CODE,
+      message: reason.message,
+    })),
+    logContext: { variableIds: dropped.map(variable => variable.id) },
+  });
 }
 
 /**

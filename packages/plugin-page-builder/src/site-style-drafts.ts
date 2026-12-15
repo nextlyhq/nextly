@@ -13,11 +13,12 @@
  *
  * One design value is one entry an author edits as a whole: a variable (by
  * its identity), a Default text row, a font face, a shared style (by id), and
- * each other design setting of the variables section (the order in Design,
- * the built-in colors setting). The site's settings (the screen sizes, the
- * CSS variable prefix, the fluid text range and dark mode) are not design
- * values: they are changed in Settings and reach the site at once, as the
- * code's locks over them require. A shared style's lock is not one either:
+ * each other design setting of the variables section, such as the fluid
+ * text range Design's Type tab sets, which waits with the sizes it remakes so
+ * the live site keeps one range. The screen sizes, the CSS variable prefix
+ * and dark mode are not design values: they are changed in Settings and
+ * reach the site at once. A setting the site's code locks never waits: the
+ * Single refuses a write of it. A shared style's lock is not one either:
  * locking holds a style as it is and changes nothing a page draws.
  *
  * Why the values the live site uses are kept, rather than a whole published
@@ -140,7 +141,6 @@ const NOT_DESIGN_TOKEN_KEYS: ReadonlySet<string> = new Set([
   "siteText",
   "prefix",
   "darkMode",
-  "fluidRange",
   // Display-only: they order and filter what the Design panel and the
   // pickers list, and change nothing a page draws.
   "order",
@@ -845,6 +845,11 @@ export function designValueName(
   return named(id, entry);
 }
 
+/** The variables section's own design settings, as Design names them. */
+const TOKEN_SETTING_NAMES: Readonly<Record<string, string>> = {
+  fluidRange: "Fluid text range",
+};
+
 /** How each kind of design value is named, by its identity and an entry. */
 const VALUE_NAMERS: Readonly<
   Record<
@@ -859,7 +864,7 @@ const VALUE_NAMERS: Readonly<
       : id),
   text: id =>
     `${(SITE_TEXT_LABELS as Readonly<Record<string, string>>)[id] ?? id} text`,
-  tokens: id => id,
+  tokens: id => TOKEN_SETTING_NAMES[id] ?? inWords(id),
   font: (id, entry) => {
     const face = entry ?? {};
     const family = typeof face.family === "string" ? face.family : id;

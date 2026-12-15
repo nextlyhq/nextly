@@ -154,7 +154,6 @@ describe("a Design edit waits for Publish", () => {
       tokens: {
         ...(before.tokens as object),
         prefix: "--brand-",
-        fluidRange: { min: 320, max: 1440 },
         darkMode: "media",
         // Display-only: the order the panel lists in, and its built-in colors.
         order: ["brand"],
@@ -522,5 +521,25 @@ describe("who a refusal names, and values put back by a write that does not wait
       Object.keys(withoutSettledChanges(waiting, takenBack).pending)
     ).toEqual(["token:brand"]);
     expect(withoutSettledChanges(waiting, both)).toBe(waiting);
+  });
+});
+
+describe("the fluid text range, changed in Design", () => {
+  it("waits with the sizes it remakes, so the live site keeps one range", () => {
+    const before = sections();
+    const after = sections({
+      tokens: {
+        ...(before.tokens as object),
+        fluidRange: { min: 320, max: 1440 },
+      },
+    });
+    const changes = draftedChanges(NO_DESIGN_CHANGES, { before, after, at });
+    expect(Object.keys(changes.pending)).toEqual(["tokens:fluidRange"]);
+    const live = publishedSections(after, changes).tokens as Record<
+      string,
+      unknown
+    >;
+    expect(live.fluidRange).toBeUndefined();
+    expect(designValueName("tokens:fluidRange", [])).toBe("Fluid text range");
   });
 });

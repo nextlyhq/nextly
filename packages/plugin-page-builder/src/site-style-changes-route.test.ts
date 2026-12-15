@@ -448,3 +448,56 @@ describe("what a publish leaves live must still resolve: text styles and long ke
     expect(response.status).toBe(200);
   });
 });
+
+describe("what a publish leaves live must still resolve: variables naming variables", () => {
+  it("refuses publishing a variable's removal while a live variable still names it", async () => {
+    const colour = {
+      id: "ink",
+      name: "color.ink",
+      kind: "color",
+      values: { light: "#111" },
+    };
+    const shadow = (light: string) => ({
+      id: "lift",
+      name: "shadow.lift",
+      kind: "shadow",
+      values: { light },
+    });
+    const live: DesignSections = {
+      tokens: { tokens: [colour, shadow("0 1px 2px var(--site-ink)")] },
+      fonts: null,
+      classes: null,
+    };
+    // The shadow stops naming the colour, then the colour goes: both wait.
+    const edited: DesignSections = {
+      tokens: { tokens: [shadow("0 1px 2px #000")] },
+      fonts: null,
+      classes: null,
+    };
+    const site = memoryStore({
+      sections: edited,
+      changes: draftedChanges(NO_DESIGN_CHANGES, {
+        before: live,
+        after: edited,
+        by: "ana",
+        at,
+      }),
+      rev: "1",
+    });
+    const onlyRemoval = sent(
+      designChangeList(edited, site.current().changes)
+    ).filter(change => change.key === "token:ink");
+    await expect(
+      publishDesignChanges(
+        post({ changes: onlyRemoval }),
+        setupOf(site.store, "ana")
+      )
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    const both = sent(designChangeList(edited, site.current().changes));
+    await publishDesignChanges(
+      post({ changes: both }),
+      setupOf(site.store, "ana")
+    );
+    expect(site.current().changes.pending).toEqual({});
+  });
+});
