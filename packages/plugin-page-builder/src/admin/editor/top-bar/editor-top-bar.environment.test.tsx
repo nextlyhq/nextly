@@ -44,6 +44,13 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   // No history offered here: the bar draws no History.
   useDocumentViewHistory: () => null,
   DocumentHistoryPanel: () => null,
+  // No share, no publish holds and no rows for the page's menu here: each
+  // has its own component's tests.
+  DocumentSharePreview: ({ children }: { children: React.ReactNode }) =>
+    children,
+  useCanSharePreview: () => false,
+  useDocumentPublishHolds: () => null,
+  useDocumentMenuActions: () => null,
 }));
 vi.mock("@nextlyhq/builder/shell", async importOriginal => ({
   // The real shell draws the bar, back control first; only what the bar's
