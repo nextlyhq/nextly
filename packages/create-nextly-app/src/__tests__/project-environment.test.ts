@@ -9,7 +9,7 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { projectEnvironment } from "../installers/features";
+import { projectEnvironment } from "../installers/project-cli";
 
 let project: string;
 

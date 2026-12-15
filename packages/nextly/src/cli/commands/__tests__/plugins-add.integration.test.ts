@@ -51,6 +51,8 @@ const NOTES = {
     version: "1.0.0",
     type: "module",
     exports: "./index.js",
+    // A Nextly plugin says so; `nextly plugins add` refuses a package that doesn't.
+    keywords: ["nextly-plugin"],
     nextly: {
       plugin: {
         export: "notesPlugin",
@@ -264,6 +266,7 @@ describe("nextly plugins add in sites made from the templates", () => {
             version: "1.0.0",
             type: "module",
             exports: "./index.js",
+            keywords: ["nextly-plugin"],
             nextly: nextlyKey,
           })
         );
