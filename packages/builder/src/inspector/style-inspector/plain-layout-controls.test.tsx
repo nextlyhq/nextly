@@ -181,12 +181,18 @@ function marked(name: string, option: string): string | null {
 }
 
 /** The names of Arrange's rows, in order. */
+/** Each row's name: a style field's label words, or the row's label. */
 function rowNames(): string[] {
   return [
     ...arrange().querySelectorAll<HTMLElement>(
-      ".nx-inspector__field-name, .nx-style-inspector__field-label-text"
+      ":scope .nx-inspector__field > :is(label, .nx-inspector__field-name)"
     ),
-  ].map(each => each.textContent?.trim() ?? "");
+  ].map(
+    each =>
+      (
+        each.querySelector(".nx-style-inspector__field-label-text") ?? each
+      ).textContent?.trim() ?? ""
+  );
 }
 
 function cssLine(): string | null | undefined {

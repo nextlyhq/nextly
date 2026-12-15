@@ -3192,6 +3192,11 @@ describe("an operation's own code going wrong", () => {
       { summary: { action: "Publish", count: -1, unit: "posts" } },
     ],
     ["gives a summary no unit", { summary: { action: "Publish", count: 1 } }],
+    // Publishing destroys nothing, so its plan can't remove anything for good.
+    [
+      "says it removes data for good, of an operation that destroys nothing",
+      { removesForGood: true },
+    ],
   ])(
     "ends a plan that %s with exit 1, and runs nothing",
     async (_what, extra) => {
@@ -3213,8 +3218,11 @@ describe("an operation's own code going wrong", () => {
   );
 
   it("asks the approval rules with the plan's count and whether it removes data for good, as the plan says them", async () => {
-    const ask = async (extra: Record<string, unknown>) => {
-      spiesOf(fixtures.publish).plan?.mockImplementationOnce(() =>
+    const ask = async (
+      extra: Record<string, unknown>,
+      op: "publish" | "purge" = "publish"
+    ) => {
+      spiesOf(fixtures[op]).plan?.mockImplementationOnce(() =>
         Promise.resolve({
           steps: ["Publish"],
           triggers: [],
@@ -3225,7 +3233,7 @@ describe("an operation's own code going wrong", () => {
       const rules = recordingRules(world);
       await list.run(
         {
-          operation: "posts.publish",
+          operation: `posts.${op}`,
           input: { id: "128" },
           door: "local",
           caller: personCaller(world, ALL_PERMISSIONS),
@@ -3240,7 +3248,8 @@ describe("an operation's own code going wrong", () => {
         removesForGood: false,
       })
     ).toEqual([{ items: 40, removesForGood: false }]);
-    expect(await ask({ removesForGood: true })).toEqual([
+    // Only an operation that destroys may say it removes data for good.
+    expect(await ask({ removesForGood: true }, "purge")).toEqual([
       { items: null, removesForGood: true },
     ]);
     // Neither said: no count, and whether it removes data for good is unknown.

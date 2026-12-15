@@ -11,7 +11,7 @@ import { lazyAction } from "../lazy-action";
 
 /** What `nextly add` and `nextly plugins add` do, in their help. */
 const ADD_DESCRIPTION =
-  "Check that a plugin fits, show the plan, then install it, register it in nextly.config.ts, add it to the build and apply its schema";
+  "Check that a plugin fits and show the plan; once approved, apply it as one step, and put every file back if any step fails";
 
 /** Collects a repeated option into a list, in the order given. */
 const collect = (value: string, previous: string[]): string[] => [
@@ -33,7 +33,12 @@ export function defineAddCommand(command: Command): Command {
       .option("--plan", "Show the plan; change nothing", false)
       .option(
         "--json",
-        "Give the plan as one JSON document (with --plan or --dry-run)",
+        "Give the plan, and what was applied, as one JSON document; applying needs --yes",
+        false
+      )
+      .option(
+        "--yes",
+        "Apply the plan without asking; needed with no terminal or with --json",
         false
       )
       // Declared so a run aimed at a site is refused in the command's own

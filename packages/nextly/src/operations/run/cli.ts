@@ -72,6 +72,7 @@ import {
   backgroundRunStopped,
   operationDoorNotAvailable,
   operationDoorRefused,
+  productionDatabaseOnSite,
   operationLiveDatabaseRefused,
   operationOutsideProject,
 } from "../../cli/errors/areas/operations";
@@ -109,6 +110,7 @@ import { databaseEnvOrThrow } from "../../cli/utils/command-prerequisites";
 import { loadConfig } from "../../cli/utils/config-loader";
 import { container } from "../../di/container";
 import { getService } from "../../di/service-access";
+import { mayRefuseOnThisMachine } from "../../domains/agent-access/policy/policy";
 import { RunsRepository } from "../../domains/data/runs/runs-repository";
 import {
   readThisDatabaseEnvironment,
@@ -130,7 +132,11 @@ import {
 import { mayWrite } from "../start-up-checks";
 
 import { SITE_ACTIVITY_LOG } from "./activity";
-import { LOCAL_AND_DEPLOY_APPROVALS } from "./approval";
+import {
+  LOCAL_AND_DEPLOY_APPROVALS,
+  localAndDeployApprovals,
+  type ThisMachineDatabase,
+} from "./approval";
 import { localCaller } from "./local-door";
 import { LOCAL_SITE } from "./local-site";
 import { RUN_EXIT_CODES, type OperationRunOutcome } from "./request";
@@ -545,6 +551,15 @@ async function siteOutcome(
     );
     const line = databaseEnvironmentLine(here, runLineInColor());
     if (line !== undefined) announceStart(line);
+    // What the approval rules weigh of this database and this run: the stamp read from the
+    // database itself (one that couldn't be read is unknown, never taken for none), and this one
+    // run's leave to run on production's database.
+    const database: ThisMachineDatabase = {
+      stamp: here.stampUnreadable ? "unreadable" : here.environment,
+      productionDatabase:
+        command.opts<{ productionDatabase?: boolean }>().productionDatabase ===
+        true,
+    };
     const gate = runGateAnswer();
     const caller = localCaller(adapter, gate, loaded.config);
     const actor: DocumentActor = {
@@ -575,7 +590,9 @@ async function siteOutcome(
         operations: operations.operations,
       };
       const outcome = await operations.run(request, {
-        approval: LOCAL_AND_DEPLOY_APPROVALS,
+        // The approval rules weigh the stamp read from the database itself,
+        // and this one run's leave to run on production's database.
+        approval: localAndDeployApprovals(database),
         site: LOCAL_SITE,
         activity: SITE_ACTIVITY_LOG,
         runs,
@@ -587,8 +604,18 @@ async function siteOutcome(
     };
     // A run that changes nothing, and a run those checks refuse, start plan-only: neither
     // changes anything, and the refused run still reaches the run path, which refuses it the
-    // same way and records it in the Activity log.
-    const planOnly = readOnly || refused !== undefined;
+    // same way and records it in the Activity log. So does a run the database's stamp may refuse,
+    // asked here, before the site starts: a full start would sync the schema and follow up the
+    // workflows on that database before the run path's refusal. Allowed, the run makes its own
+    // writes on the schema as stored.
+    const stampMayRefuse =
+      door === "local" &&
+      mayRefuseOnThisMachine({
+        databaseStamp: database.stamp,
+        productionDatabase: database.productionDatabase,
+        operation,
+      });
+    const planOnly = readOnly || refused !== undefined || stampMayRefuse;
     const asked = await bootedFor(
       operation,
       loaded,
@@ -718,6 +745,17 @@ async function savedSiteOutcome(
       "site",
       RUN_EXIT_CODES.refused,
       operationDoorRefused(operation.command, "site", doors)
+    );
+  }
+  if (
+    command.opts<{ productionDatabase?: boolean }>().productionDatabase === true
+  ) {
+    // Leave for a production-stamped database on this machine does nothing through a site's
+    // door, so it is refused rather than silently ignored, before anything is sent.
+    return endedEarly(
+      "site",
+      RUN_EXIT_CODES.refused,
+      productionDatabaseOnSite(operation.command, name)
     );
   }
   const target: DocumentTarget = {

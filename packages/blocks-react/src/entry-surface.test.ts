@@ -425,7 +425,7 @@ const SOURCE_MODULES: ReadonlyArray<{
     name: "resolver",
     module: resolverModule,
     // Read by `next.ts`'s routes alone, through the instance.
-    internal: ["offeredSitePageDataLimit"],
+    internal: ["offeredSitePageDataLimit", "offeredSiteRenderOptions"],
   },
   {
     name: "sanitize",
@@ -784,6 +784,9 @@ describe("the root entry", () => {
       // Where the page builder offers the site's page data limit, which a
       // route given no `maxQueries` renders under.
       "SITE_PAGE_DATA_LIMIT_SERVICE",
+      // Where the page builder offers the remote hosts and document limits a
+      // route given none of its own draws under.
+      "SITE_RENDER_OPTIONS_SERVICE",
       "SLOTS_ATTRIBUTE",
       "UNPREVIEWABLE_CONTAINER",
       // Added deliberately: binding sources read on a server, carried to the

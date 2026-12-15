@@ -3,7 +3,7 @@
  * "code"`) sees no header & footer tools, which would change nothing it shows:
  *
  * - no header or footer regions on the canvas, for a page whose stored choice
- *   is a set with a header;
+ *   is a header of its own;
  * - no Header & footer group in the Pages panel, and the line saying why, with
  *   the docs;
  * - no "Header & footer" menu in Page settings or on the entry page (the New
@@ -25,6 +25,7 @@ import {
 import { canvasRoot } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { openPageSettings } from "./support/settings-doors";
+import { partComponent } from "./support/site-parts";
 import { test } from "./support/test";
 
 const API = "/admin/api";
@@ -47,50 +48,30 @@ async function idOf(
   return ((await response.json()) as { item: { id: string } }).item.id;
 }
 
-/** A published header component, a set using it, and a page choosing that set. */
+/** A published header component, and a page choosing it as its header. */
 async function seed(
   api: APIRequestContext
-): Promise<{ pageId: string; setId: string }> {
-  const header = await idOf(
-    await api.post(`${API}/collections/components/entries`, {
-      data: {
-        title: `Code site header ${STAMP}`,
-        slug: `code-site-header-${STAMP}`,
-        status: "published",
-        content: {
-          formatVersion: 1,
-          kind: "component",
-          nodes: [
-            {
-              id: "h",
-              type: "core/heading",
-              version: 1,
-              props: { text: "A stored header", level: "h2" },
-            },
-          ],
-        },
+): Promise<{ pageId: string; headerId: string }> {
+  const headerId = await partComponent(api, {
+    title: `Code site header ${STAMP}`,
+    slug: `code-site-header-${STAMP}`,
+    area: "header",
+    nodes: [
+      {
+        id: "h",
+        type: "core/heading",
+        version: 1,
+        props: { text: "A stored header", level: "h2" },
       },
-    }),
-    "creating the header"
-  );
-  const setId = await idOf(
-    await api.post(`${API}/collections/layouts/entries`, {
-      data: {
-        title: `Code site set ${STAMP}`,
-        slug: `code-site-set-${STAMP}`,
-        areas: [{ area: "header", component: header }],
-        status: "published",
-      },
-    }),
-    "creating the set"
-  );
+    ],
+  });
   const pageId = await idOf(
     await api.post(PAGES, {
       data: {
         title: `Code site page ${STAMP}`,
         slug: `code-site-page-${STAMP}`,
         status: "draft",
-        layout: setId,
+        header: headerId,
         content: {
           formatVersion: 1,
           kind: "page",
@@ -107,7 +88,7 @@ async function seed(
     }),
     "creating the page"
   );
-  return { pageId, setId };
+  return { pageId, headerId };
 }
 
 async function openBuilder(page: Page, pageId: string): Promise<void> {
@@ -151,10 +132,10 @@ test.describe("a site that draws its header and footer in code", () => {
     page,
   }) => {
     await gotoAdmin(page, "/");
-    const { pageId, setId } = await seed(page.request);
+    const { pageId, headerId } = await seed(page.request);
     await openBuilder(page, pageId);
 
-    // The canvas: the page's body, and no region of its stored set.
+    // The canvas: the page's body, and no region of its stored header.
     const root = await canvasRoot(page);
     await expect(root.getByText("Page body")).toBeVisible();
     // Each absence below is soft, so a run on a Page Builder site (the
@@ -208,19 +189,19 @@ test.describe("a site that draws its header and footer in code", () => {
     ).toBeVisible();
     expect.soft(await menuShows(page), "the entry page's menu").toBe(false);
 
-    // Nothing stored was changed: the page still chooses its set.
+    // Nothing stored was changed: the page still chooses its header.
     // A draft, so read as stored, whatever its status.
     const read = await page.request.get(`${PAGES}/${pageId}?status=all`);
     expect(read.ok(), `reading the page: ${read.status()}`).toBe(true);
     const stored = (await read.json()) as {
-      item?: { layout?: unknown };
-      layout?: unknown;
+      item?: { header?: unknown };
+      header?: unknown;
     };
-    const layout = stored.item?.layout ?? stored.layout;
+    const header = stored.item?.header ?? stored.header;
     expect(
-      typeof layout === "object" && layout !== null
-        ? (layout as { id?: unknown }).id
-        : layout
-    ).toBe(setId);
+      typeof header === "object" && header !== null
+        ? (header as { id?: unknown }).id
+        : header
+    ).toBe(headerId);
   });
 });
