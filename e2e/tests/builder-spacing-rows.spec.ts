@@ -27,6 +27,7 @@ import {
   PAGE_BUILDER_CARD,
   selection,
 } from "./canvas/editor-driver";
+import { publishDesignChanges } from "./support/design-changes";
 import { gotoAdmin } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
 import { LOCK } from "./support/locks";
@@ -148,6 +149,8 @@ async function storeTokens(page: Page, tokens: unknown): Promise<void> {
   expect(response.ok(), `writing the site style: ${response.status()}`).toBe(
     true
   );
+  // A write of the site's design waits for Publish, as a Design edit does.
+  await publishDesignChanges(page.request);
 }
 
 let before: unknown;
@@ -201,6 +204,7 @@ test.afterAll(async ({ playwright }, testInfo) => {
     await api.patch(SITE_STYLE, {
       data: { tokens: before ?? { tokens: [] }, _overwrite: true },
     });
+    await publishDesignChanges(api);
   } finally {
     await api.dispose();
   }

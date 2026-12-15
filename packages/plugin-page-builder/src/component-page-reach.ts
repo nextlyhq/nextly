@@ -140,6 +140,25 @@ export interface PageReachSources {
   }>;
 }
 
+/**
+ * `sources` with the reads that do not depend on the component asked about
+ * (the published Layouts, the default Layout and the site's own parts) made
+ * once and shared, for counting several components in one request: each
+ * count is still its own, over the same site.
+ */
+export function readOnceEach(sources: PageReachSources): PageReachSources {
+  const once = <T>(read: () => Promise<T>): (() => Promise<T>) => {
+    let answer: Promise<T> | undefined;
+    return () => (answer ??= read());
+  };
+  return {
+    ...sources,
+    publishedLayouts: once(() => sources.publishedLayouts()),
+    defaultLayout: once(() => sources.defaultLayout()),
+    siteParts: once(() => sources.siteParts()),
+  };
+}
+
 /** The pages reached so far, as distinct documents, and whether that is all. */
 interface Reached {
   /** `collection` NUL `id`, so one id in two collections is two pages. */

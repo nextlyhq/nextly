@@ -9,7 +9,9 @@
  */
 import { beforeEach, describe, expect, it } from "vitest";
 
+import { CHROME_BLEED } from "./canvas/geometry-dom";
 import {
+  CANVAS_WELL,
   DEFAULT_PREFERENCES,
   fitsFullShell,
   isLeftPanel,
@@ -145,15 +147,22 @@ describe("the bounds the library is handed", () => {
     ).toBeLessThanOrEqual(MIN_SHELL_WIDTH);
   });
 
-  it("bounds the canvas panel at the editing surface's own floor", () => {
+  it("bounds the canvas panel at the editing surface's floor plus the well round it", () => {
     /*
-     * The page meets the canvas panel's edges, with no gap around it, so the
-     * panel and the surface it holds are one width: the floor a drag stops at
-     * is the floor of the page itself. Asserted against the surface's number
-     * rather than restated, so a gap put back into the panel shows here as
-     * a surface narrower than its floor.
+     * At Fit the page sits in a well as wide as a selection ring stands
+     * outside its block, so a ring at the page's edge is drawn in the well
+     * rather than over the block. The panel holds the surface and the well
+     * on both sides of it, so its floor is the surface's plus the two.
+     * Asserted against the surface's number rather than restated, so a well
+     * dropped from the panel shows here as a surface narrower than its floor.
      */
-    expect(MIN_CANVAS_PANEL_WIDTH).toBe(MIN_CANVAS_WIDTH);
+    expect(MIN_CANVAS_PANEL_WIDTH).toBe(MIN_CANVAS_WIDTH + 2 * CANVAS_WELL);
+  });
+
+  it("makes the well as wide as the chrome reaches past the page", () => {
+    // The ring and its halo, 2px each: what the well is there to hold.
+    expect(CANVAS_WELL).toBe(4);
+    expect(CHROME_BLEED).toBe(CANVAS_WELL);
   });
 });
 
