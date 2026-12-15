@@ -317,18 +317,7 @@ function documentKinds(
   after: BlockDocument | null,
   kinds: Set<PageEditKind>
 ): void {
-  const oldDoc: Record<string, unknown> = before === null ? {} : { ...before };
-  const nextDoc: Record<string, unknown> = after === null ? {} : { ...after };
-  // A new or emptied document: its format and kind come and go with it.
-  const both = before !== null && after !== null;
-  for (const key of new Set([
-    ...Object.keys(oldDoc),
-    ...Object.keys(nextDoc),
-  ])) {
-    if (DOCUMENT_KEYS_JUDGED_APART.has(key)) continue;
-    if (!both && (key === "formatVersion" || key === "kind")) continue;
-    if (!same(oldDoc[key], nextDoc[key])) everyKind(kinds);
-  }
+  if (envelopeChanged(before, after)) everyKind(kinds);
   const old = isPlainRecord(before?.settings) ? before.settings : {};
   const next = isPlainRecord(after?.settings) ? after.settings : {};
   for (const key of new Set([...Object.keys(old), ...Object.keys(next)])) {
@@ -336,6 +325,28 @@ function documentKinds(
       settingKinds(key, old[key], next[key], kinds);
     }
   }
+}
+
+/**
+ * Whether a document key other than its blocks, settings and media list
+ * changed. A new or emptied document's format and kind come and go with it.
+ */
+function envelopeChanged(
+  before: BlockDocument | null,
+  after: BlockDocument | null
+): boolean {
+  const oldDoc: Record<string, unknown> = before === null ? {} : { ...before };
+  const nextDoc: Record<string, unknown> = after === null ? {} : { ...after };
+  const both = before !== null && after !== null;
+  for (const key of new Set([
+    ...Object.keys(oldDoc),
+    ...Object.keys(nextDoc),
+  ])) {
+    if (DOCUMENT_KEYS_JUDGED_APART.has(key)) continue;
+    if (!both && (key === "formatVersion" || key === "kind")) continue;
+    if (!same(oldDoc[key], nextDoc[key])) return true;
+  }
+  return false;
 }
 
 /** What changing one of the page's settings is. */

@@ -55,20 +55,29 @@ function valueAt(
     inWrite = isPlainRecord(inWrite) ? inWrite[step.name] : undefined;
     inStore = isPlainRecord(inStore) ? inStore[step.name] : undefined;
     for (const index of step.rows) {
-      const row = Array.isArray(inWrite)
-        ? (inWrite[index] as unknown)
-        : undefined;
-      const id = isPlainRecord(row) ? row.id : undefined;
-      if (id === undefined || id === null || !Array.isArray(inStore)) {
-        return undefined;
-      }
-      inWrite = row;
-      inStore = (inStore as unknown[]).find(
-        each => isPlainRecord(each) && each.id === id
-      );
+      const found = rowAt(inWrite, inStore, index);
+      if (found === undefined) return undefined;
+      [inWrite, inStore] = found;
     }
   }
   return inStore;
+}
+
+/**
+ * The written row at `index` and the stored row with its id; undefined where
+ * the written row has no id or the stored value is no list.
+ */
+function rowAt(
+  written: unknown,
+  stored: unknown,
+  index: number
+): [unknown, unknown] | undefined {
+  const row = Array.isArray(written) ? (written[index] as unknown) : undefined;
+  const id = isPlainRecord(row) ? row.id : undefined;
+  if (id === undefined || id === null || !Array.isArray(stored)) {
+    return undefined;
+  }
+  return [row, stored.find(each => isPlainRecord(each) && each.id === id)];
 }
 
 /**

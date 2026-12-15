@@ -1191,6 +1191,9 @@ export class PermissionService extends BaseService {
    * ensure matches it; null where there is none. The one identity a caller
    * outside this service asks a permission by.
    */
+  // Reached through the seed service's lazily built instance, which the
+  // dead-code gate cannot trace.
+  // fallow-ignore-next-line unused-class-member
   async permissionIdIn(
     db: unknown,
     action: string,
