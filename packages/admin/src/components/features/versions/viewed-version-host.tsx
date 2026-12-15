@@ -38,6 +38,7 @@ import {
 } from "@admin/components/ui";
 import {
   useBaselineDiff,
+  useBaselineVisit,
   useVersionDiff,
   useVersions,
 } from "@admin/hooks/queries/useVersions";
@@ -259,10 +260,15 @@ function useComparedVersion(
     viewing === null || chosen === viewing.versionNo
       ? PREVIOUS_BASELINE
       : chosen;
+  // The reads stay mounted while the version is closed, so each opening is
+  // named a visit of its own: "the version you last looked at" is asked
+  // afresh, never answered from the previous opening.
+  const visit = useBaselineVisit(enabled && viewing !== null);
   const offered = useOfferedBaselines(
     shown.scope,
     shown.versionNo,
-    enabled && viewing !== null
+    enabled && viewing !== null,
+    visit
   );
   const comparison = useViewedComparison(shown, compare, offered, enabled);
   const changes = useViewedChanges(shown, comparison, enabled);
