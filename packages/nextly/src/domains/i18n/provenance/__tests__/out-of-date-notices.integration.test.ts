@@ -58,7 +58,11 @@ import {
   TRANSLATION_OUT_OF_DATE_NOTICE,
   TRANSLATION_OUT_OF_DATE_OCCURRENCE,
 } from "../../translation-out-of-date-notice";
-import { settlementDeadlinesForTests } from "../out-of-date-notices";
+import {
+  settledForTests,
+  settlementDeadlinesForTests,
+  settlementsRunningForTests,
+} from "../out-of-date-notices";
 
 let current: TestNextly | undefined;
 
@@ -90,6 +94,8 @@ afterEach(async () => {
   refused.update.clear();
   refused.teamOnly.clear();
   refused.stalled.clear();
+  // Nothing a change left running outlives its site.
+  await settledForTests();
   settlementDeadlinesForTests(undefined);
   await current?.destroy();
   current = undefined;
@@ -1375,7 +1381,6 @@ describe.each(getConfiguredTestDialects())(
         refused.stalled.add("sam");
         refused.stalled.add("sky");
 
-        const started = Date.now();
         await save(
           id,
           "en",
@@ -1383,16 +1388,13 @@ describe.each(getConfiguredTestDialects())(
           "pat",
           "notes"
         );
-        const took = Date.now() - started;
 
-        // The two checks that never answer take 2 s between them: the change did not wait.
-        expect(took).toBeLessThan(1_500);
-        await vi.waitFor(
-          async () => expect(await itemsOf("tara")).toHaveLength(1),
-          { timeout: 5_000, interval: 100 }
-        );
-        // Let the settlement behind it end before the site is taken down.
-        await new Promise(resolve => setTimeout(resolve, 2_200));
+        // The change has returned while its settlement, held by the checks that never answer,
+        // is still under way.
+        expect(settlementsRunningForTests()).toBeGreaterThan(0);
+        await settledForTests();
+        expect(await itemsOf("tara")).toHaveLength(1);
+        expect(await itemsOf("sam")).toEqual([]);
       }, 20_000);
     });
 

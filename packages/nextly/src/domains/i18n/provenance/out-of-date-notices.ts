@@ -32,6 +32,7 @@ import { runAsPrincipal } from "../../../auth/principal-scope";
 import type { RequestActor } from "../../../auth/request-actor";
 import { container } from "../../../di/container";
 import { getNextlyLogger } from "../../../observability/logger";
+import { loadNextModule, requireNextApi } from "../../../runtime/next-api";
 import { TRANSLATION_PROVENANCE_TABLE } from "../../../schemas/translation-provenance";
 import { noticeReader } from "../../../services/lib/document-notices";
 import { noticesReadyFor } from "../../../services/lib/notices-ready";
@@ -234,18 +235,55 @@ async function within<T>(
   }
 }
 
+/** The settlements under way, so a test can wait for one the change no longer waits for. */
+const settling = new Set<Promise<void>>();
+
 /**
  * Settle `batch`, waiting at most {@link SETTLEMENT_WAIT_MS}: the change that queued it returns
- * then, and the settlement finishes behind it.
+ * then, and the settlement finishes behind it. Inside a Next.js request it is handed to `after()`,
+ * which keeps a serverless invocation alive for it (`waitUntil`); elsewhere it simply runs on.
  */
 async function settleWaitingAtMost(batch: Batch): Promise<void> {
-  const settling = settleBatch(batch);
-  if ((await within(settling, deadlines.waitMs)) === PAST_DEADLINE) {
-    logFailure(
-      "wait",
-      new Error("settling translators goes on after the change returned")
-    );
+  const settlement = settleBatch(batch).finally(() => {
+    settling.delete(settlement);
+  });
+  settling.add(settlement);
+  if ((await within(settlement, deadlines.waitMs)) === PAST_DEADLINE) {
+    keepAliveAfterResponse(settlement);
+    getNextlyLogger().warn({
+      kind: "translation-notice-slow",
+      message: "Telling translators goes on after the change returned.",
+    });
   }
+}
+
+/**
+ * Hand `work` to Next.js's `after()`, so a serverless host keeps the invocation for it once the
+ * response is sent. Without Next, or outside a request (where `after()` throws), it runs on as it
+ * is: nothing here may fail the change.
+ */
+function keepAliveAfterResponse(work: Promise<void>): void {
+  try {
+    const next = loadNextModule("next/server");
+    if (next === null) return;
+    requireNextApi<(callback: () => Promise<void>) => void>(
+      next,
+      "next/server",
+      "after"
+    )(() => work);
+  } catch {
+    // No request to extend: the settlement runs on in this process.
+  }
+}
+
+/** How many settlements are under way: for a test that a change returned before its own ended. */
+export function settlementsRunningForTests(): number {
+  return settling.size;
+}
+
+/** Once every settlement under way has ended: for a test to wait out what a change left running. */
+export async function settledForTests(): Promise<void> {
+  while (settling.size > 0) await Promise.allSettled([...settling]);
 }
 
 /** Logs a failure of this work, which is never thrown. */
@@ -426,7 +464,8 @@ async function translationOverviewOf(
 function isPublished(locale: string, overview: TranslationOverview): boolean {
   if (!overview.languages.has(locale)) return false;
   const status = overview.languages.get(locale)?.status ?? overview.status;
-  return status === undefined || status === null || status === "published";
+  // A status kept but empty is not published, as `languagesGoingLiveFrom` reads it.
+  return status === undefined || status === "published";
 }
 
 /** The codes of the languages the site has now. */
@@ -687,8 +726,9 @@ async function peopleToTell(
 
 /**
  * The people who made the changes, who are not told of them: a signed-in person, and the owner of
- * an API key, read after the commit. A key whose owner cannot be read excludes nobody, and a change
- * made by no person or key (a plugin's person, the system) excludes nobody either.
+ * an API key, read after the commit. A key is also taken for its owner's user id, which names a key
+ * whose own id was not resolved. Beyond that, a key whose owner cannot be read excludes nobody, and
+ * a change made by no person or key (a plugin's person, the system) excludes nobody either.
  */
 async function changersOf(
   adapter: DrizzleAdapter,
