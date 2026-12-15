@@ -1137,6 +1137,9 @@ async function build(): Promise<InlineRichTextEditor> {
     const anchor = selection.anchor.getNode();
     const block = $isRootNode(anchor) ? null : anchor.getTopLevelElement();
     if (block === null || block.getTextContentSize() === 0) return false;
+    // Not in a list: its items are lines of the one list, which the editor's
+    // own insertion keeps in place; a line of the page's own would split it.
+    if (list.$isListNode(block)) return false;
     const first = block.getFirstDescendant();
     const atStart =
       selection.anchor.offset === 0 &&

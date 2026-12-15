@@ -359,6 +359,41 @@ describe("a paste into a whole passage keeps its structure and drops its looks",
     session.detach();
   });
 
+  it("pastes a heading at a list item's end without moving it before the list", async () => {
+    const item = (text: string) => ({
+      type: "listitem",
+      children: [{ type: "text", text, format: 0 }],
+    });
+    const { session, element } = await attach({
+      root: {
+        type: "root",
+        children: [
+          {
+            type: "list",
+            listType: "bullet",
+            tag: "ul",
+            children: [item("One"), item("Two")],
+          },
+        ],
+      },
+    });
+    session.focus(6);
+    await settle();
+
+    await paste(element, {
+      "text/html": "<h2>Title</h2>",
+      "text/plain": "Title",
+    });
+
+    const lines = outline(session);
+    // The list comes first, its items in order, and nothing is placed
+    // before it.
+    expect(lines[0]).toBe("bullet:");
+    expect(lines[1]).toBe("  - One");
+    expect(lines[2]).toMatch(/^ {2}- Two/);
+    session.detach();
+  });
+
   it("keeps a pasted run inside the line the caret is in", async () => {
     // Words copied from within a line come as inline HTML: they join the
     // author's line rather than starting a paragraph of their own.
