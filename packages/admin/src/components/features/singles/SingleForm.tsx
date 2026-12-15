@@ -584,6 +584,24 @@ function singleResetKey(document: SingleDocumentData, locale: unknown): string {
 }
 
 /**
+ * What a past version's tabs read, while one is on screen: its values, as
+ * the version's own form holds them, and the comparison the editor's host
+ * resolved for it. Nothing while the live document shows.
+ */
+function pastVersionTabInputs(
+  historicalValues: Record<string, unknown> | null,
+  compared: ComparedVersionRead | null
+): {
+  versionValues?: Readonly<Record<string, unknown>>;
+  versionChanges?: ComparedVersionRead["changes"];
+} {
+  return {
+    ...(historicalValues === null ? {} : { versionValues: historicalValues }),
+    ...(compared === null ? {} : { versionChanges: compared.changes }),
+  };
+}
+
+/**
  * The document body: the live editor's fields, or the version the history
  * panel published. The swap itself is the shared host's; this surface owns
  * what the single renders on the live side of it.
@@ -2172,13 +2190,12 @@ export function SingleForm({
                                     localized={schema.localized === true}
                                     viewingPastVersion={viewingVersion !== null}
                                     // A tab shown on a past version reads the
-                                    // version's values, not the live form's.
-                                    versionValues={
-                                      historicalValues ?? undefined
-                                    }
-                                    versionChanges={
-                                      compared?.changes ?? undefined
-                                    }
+                                    // version's values, not the live form's,
+                                    // and counts against its comparison.
+                                    {...pastVersionTabInputs(
+                                      historicalValues,
+                                      compared
+                                    )}
                                   >
                                     <SingleIdentityFields
                                       titleField={titleField}
