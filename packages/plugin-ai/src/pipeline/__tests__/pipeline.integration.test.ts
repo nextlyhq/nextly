@@ -28,7 +28,7 @@ import {
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
 import { trace } from "@opentelemetry/api";
-import { ServiceContainer } from "nextly";
+import { ServiceContainer, type AuthenticatedScope } from "nextly";
 import type { AIUsageEvent } from "nextly/ai-contract";
 import { createDynamicHandlers } from "nextly/runtime";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -731,12 +731,7 @@ describe.each(getConfiguredTestDialects())(
           (
             await run("draft-note", "posts", postId, undefined, {
               user: { id: editorId },
-              actor: {
-                actorType: "apiKey",
-                permissions: narrow,
-                roles: ["posts-reader"],
-              },
-              apiKeyId: String(key.doc.id),
+              ...(await keyScopeOf(site, key.key)),
             })
           ).code
         ).toBeNull();
@@ -771,8 +766,7 @@ describe.each(getConfiguredTestDialects())(
         const from = events.length;
         const failed = await run("describe", "posts", postId, undefined, {
           user: { id: keyOwner },
-          actor: { actorType: "apiKey", permissions, roles: [roleSlug] },
-          apiKeyId: keyId,
+          ...(await keyScopeOf(site, made.key)),
         });
         expect(failed).toMatchObject({
           output: null,
@@ -790,6 +784,54 @@ describe.each(getConfiguredTestDialects())(
               span.attributes["error.type"] === "AI_CALLER_NO_LONGER_STANDS"
           )
         ).toHaveLength(1);
+      },
+      SLOW
+    );
+
+    it(
+      "stops a run whose API key's role is narrowed while the provider answers: no retry is sent, and the run refuses",
+      async () => {
+        const permissions = ["use-ai", "read-posts"];
+        const keyOwner = await personWith(site, "narrowed-owner", permissions);
+        const roleId = await roleIdOf(site, "narrowed-owner");
+        const made = await site.nextly.apiKeys.create({
+          userId: keyOwner,
+          name: "narrowed mid-run",
+          tokenType: "role-based",
+          roleId,
+          expiresIn: "unlimited",
+        });
+        const useAi = (
+          await site.nextly.permissions.find({
+            overrideAccess: true,
+            limit: 1000,
+          })
+        ).items.find(permission => permission.slug === "use-ai");
+        if (useAi === undefined) throw new Error("no permission use-ai");
+        // The key's role loses read-posts while the first try's answer is
+        // on its way, and that answer is a failure worth retrying: the key
+        // still exists, but no longer holds what the run was judged with.
+        models.failNext.during = async () => {
+          await site.nextly.roles.setPermissions({
+            roleId,
+            permissionIds: [String(useAi.id)],
+          });
+        };
+        const before = models.received.length;
+        const from = events.length;
+        const failed = await run("describe", "posts", postId, undefined, {
+          user: { id: keyOwner },
+          ...(await keyScopeOf(site, made.key)),
+        });
+        expect(failed).toMatchObject({
+          output: null,
+          code: "AI_CALLER_NO_LONGER_STANDS",
+        });
+        // The first try only: the retry stopped before anything was sent.
+        expect(models.received.length).toBe(before + 1);
+        expect(eventsOf("describe", from)).toMatchObject([
+          { result: "failed" },
+        ]);
       },
       SLOW
     );
@@ -1057,6 +1099,22 @@ async function roleIdOf(site: TestNextly, slug: string): Promise<string> {
   ).items.find(role => role.slug === slug);
   if (found === undefined) throw new Error(`no role ${slug}`);
   return String(found.id);
+}
+
+/**
+ * The scope and key id a site's own route hands on after checking a raw key,
+ * read from `nextly.access.checkApiKey` as a real route does: core refuses a
+ * key scope built by hand, so a test that built one would test nothing.
+ */
+async function keyScopeOf(
+  site: TestNextly,
+  rawKey: string
+): Promise<{ actor: AuthenticatedScope; apiKeyId: string }> {
+  const checked = await site.nextly.access.checkApiKey({ rawKey });
+  if (!checked.valid || checked.actor === undefined) {
+    throw new Error("the key did not check out");
+  }
+  return { actor: checked.actor, apiKeyId: String(checked.apiKeyId) };
 }
 
 /** A person holding a new role made of exactly the permissions named. */
