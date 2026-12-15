@@ -61,42 +61,13 @@
 
 /*
  * The Style row holding a background image is drawn above, as every media
- * value is: its label across the row, the control the row's width under it
- * with the reset's slot at its end.
+ * value is (`styleRowType`): its label across the row, the control the
+ * row's width under it with the end slot beside it, its reset at the top of
+ * the control rather than the middle of its lines of buttons.
  */
-.nx-style-inspector .nx-inspector__field:has(.nx-background-image) {
-  grid-template-columns: minmax(0, 1fr) 1.5rem;
-}
-
-.nx-style-inspector .nx-inspector__field:has(.nx-background-image) > * {
-  grid-column: 1;
-}
-
 .nx-style-inspector
   .nx-inspector__field:has(.nx-background-image)
-  > :is(
-    label,
-    .nx-inspector__field-name,
-    [data-action="jump"],
-    .nx-inspector__error
-  ) {
-  grid-column: 1 / -1;
-}
-
-.nx-style-inspector
-  .nx-inspector__field:has(.nx-background-image):has(> [data-action="jump"])
-  > :not(label, [data-action="jump"], .nx-inspector__error),
-.nx-style-inspector
-  .nx-inspector__field:has(.nx-background-image)
-  > [data-action="jump"] {
-  grid-row: auto;
-}
-
-.nx-style-inspector
-  .nx-inspector__field:has(.nx-background-image)
-  > [data-action="reset"] {
-  grid-column: 2;
-  grid-row: 2;
+  > .nx-inspector__field-end {
   align-self: start;
 }
 
@@ -139,10 +110,13 @@
 /*
  * Text decoration: its line's icons, then Style… for the line's style,
  * thickness and colour, in a popover laid out as label and control rows.
+ * One line, never wrapped: Style… is the strip's last segment, as More is on
+ * the other icon choices, and the row's label gives way to the two rather
+ * than Style… dropping under the icons.
  */
 .nx-style-inspector__decoration {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 0.375rem;
   min-width: 0;
@@ -1127,29 +1101,6 @@
 }
 
 /*
- * A Style field in a side-by-side row: its label over its field, its reset
- * at the label's end, as every side-by-side cell draws it
- * (`inspector-fields.css`), restated at the weight of a Style row's own
- * rules, which would otherwise put the label beside the field.
- */
-.nx-style-inspector .nx-field-pair > .nx-inspector__field {
-  grid-template-columns: minmax(0, 1fr) 1.5rem;
-  align-content: start;
-}
-
-.nx-style-inspector .nx-field-pair > .nx-inspector__field > * {
-  grid-column: 1 / -1;
-}
-
-/* The label's line is the reset's height, set or not, so the four fields
-   start on one line. */
-.nx-style-inspector .nx-field-pair > .nx-inspector__field > label {
-  grid-column: 1;
-  grid-row: 1;
-  min-block-size: 1.5rem;
-}
-
-/*
  * The number gives up a character of its room before the field overflows:
  * at the panel's narrowest, with a classic scrollbar, a half-width field
  * holds the number, "Auto" in place of a unit, and the variables button
@@ -1161,22 +1112,6 @@
   > input:first-child {
   min-width: calc(3ch + 0.75rem);
   padding-inline: 0.375rem;
-}
-
-.nx-style-inspector
-  .nx-field-pair
-  > .nx-inspector__field
-  > [data-action="reset"] {
-  grid-column: 2;
-  grid-row: 1;
-}
-
-.nx-style-inspector
-  .nx-field-pair
-  > .nx-inspector__field
-  > [data-action="jump"] {
-  grid-column: 1 / -1;
-  grid-row: auto;
 }
 
 /*
@@ -1201,25 +1136,6 @@
   width: auto;
   height: auto;
   clip-path: none;
-}
-
-/*
- * A field whose value comes from another screen size: "From Desktop" goes
- * under its field, where the row beside a label would lay the field over
- * both lines, and over its own label in a cell this narrow.
- */
-.nx-style-inspector
-  .nx-field-pair
-  > .nx-inspector__field:has(> [data-action="jump"])
-  > :not(label, [data-action="reset"]) {
-  grid-row: auto;
-}
-
-.nx-style-inspector
-  .nx-field-pair
-  > .nx-inspector__field:has(> [data-action="jump"])
-  > [data-action="reset"] {
-  grid-row: 1;
 }
 
 /*

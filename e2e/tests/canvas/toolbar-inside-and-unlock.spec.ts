@@ -4,7 +4,7 @@
  *
  * - A block at the very top of a page with no header draws its toolbar inside
  *   its own top-left corner, so the block after it stays uncovered; a tall
- *   Section at the top does the same. Under a Layout header the toolbar sits
+ *   Section at the top does the same. Under a page's header the toolbar sits
  *   above the first block, over the header, and over no page block.
  * - While the author types in a block whose toolbar is inside it, the toolbar
  *   steps aside, and comes back when the pointer moves.
@@ -26,6 +26,7 @@ import {
 
 import { gotoAdmin } from "../support/admin";
 import { canvasFrame, canvasLayer } from "../support/canvas-frame";
+import { partComponent } from "../support/site-parts";
 import { test } from "../support/test";
 
 import {
@@ -119,11 +120,14 @@ function text(id: string, words: string): Record<string, unknown> {
   return { id, type: "core/text", version: 1, props: { text: words } };
 }
 
-/** A draft page holding `nodes`, with no header or footer unless named. */
+/**
+ * A draft page holding `nodes`, with no footer, and no header unless one is
+ * named.
+ */
 async function createPage(
   request: APIRequestContext,
   nodes: readonly unknown[],
-  layout?: string
+  header?: string
 ): Promise<string> {
   const at = stamp();
   return idOf(
@@ -133,66 +137,45 @@ async function createPage(
         slug: `toolbar-${at}`,
         status: "draft",
         content: { formatVersion: 1, kind: "page", nodes },
-        ...(layout === undefined
-          ? { noHeaderFooter: true }
-          : { layout, noHeaderFooter: false }),
+        ...(header === undefined ? { noHeader: true } : { header }),
+        noFooter: true,
       },
     }),
     "creating the page"
   );
 }
 
-/** A published Layout whose header is a published component of one heading. */
-async function layoutWithHeader(request: APIRequestContext): Promise<string> {
+/** A published header component, a band of one heading, and its id. */
+async function headerComponent(request: APIRequestContext): Promise<string> {
   const at = stamp();
-  const header = await idOf(
-    await request.post(`${API}/collections/components/entries`, {
-      data: {
-        title: `Header ${at}`,
-        slug: `toolbar-header-${at}`,
-        content: {
-          formatVersion: 1,
-          kind: "component",
-          // A header as a site draws one: a band with room in it, taller
-          // than the toolbar.
-          nodes: [
-            {
-              id: "band",
-              type: "core/section",
-              version: 1,
-              props: { as: "section", contained: true },
-              styles: {
-                base: {
-                  base: {
-                    padding: {
-                      blockStart: "32px",
-                      blockEnd: "32px",
-                      inlineStart: "24px",
-                      inlineEnd: "24px",
-                    },
-                  },
-                },
+  return partComponent(request, {
+    title: `Header ${at}`,
+    slug: `toolbar-header-${at}`,
+    area: "header",
+    // A header as a site draws one: a band with room in it, taller than the
+    // toolbar.
+    nodes: [
+      {
+        id: "band",
+        type: "core/section",
+        version: 1,
+        props: { as: "section", contained: true },
+        styles: {
+          base: {
+            base: {
+              padding: {
+                blockStart: "32px",
+                blockEnd: "32px",
+                inlineStart: "24px",
+                inlineEnd: "24px",
               },
-              slots: { children: [heading("h", `Site header ${at}`)] },
             },
-          ],
+          },
         },
-        status: "published",
+        slots: { children: [heading("h", `Site header ${at}`)] },
       },
-    }),
-    "creating the header component"
-  );
-  return idOf(
-    await request.post(`${API}/collections/layouts/entries`, {
-      data: {
-        title: `Toolbar layout ${at}`,
-        slug: `toolbar-layout-${at}`,
-        areas: [{ area: "header", component: header }],
-        status: "published",
-      },
-    }),
-    "creating the Layout"
-  );
+    ],
+  });
 }
 
 async function openBuilder(page: Page, id: string, first: string) {
@@ -376,18 +359,18 @@ test.describe("the block toolbar with no room above, and on a locked block", () 
     page,
   }) => {
     await gotoAdmin(page, "/");
-    const layout = await layoutWithHeader(page.request);
+    const header = await headerComponent(page.request);
     const id = await createPage(
       page.request,
       [
         heading(HEADING, "The first block of the page"),
         text(NEXT, "The block after it."),
       ],
-      layout
+      header
     );
     await openBuilder(page, id, HEADING);
-    const header = canvasFrame(page).locator('[data-nx-region="header"]');
-    await expect(header).toBeVisible({ timeout: 30_000 });
+    const region = canvasFrame(page).locator('[data-nx-region="header"]');
+    await expect(region).toBeVisible({ timeout: 30_000 });
     await select(page, HEADING);
 
     const bar = await barOn(page, "above");

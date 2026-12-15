@@ -7,9 +7,10 @@
  * header or footer of their own, so whichever of them ran first in a run
  * replaced the starter every later spec reads, and which one that was changed
  * with the shard and the workers. Taken here, as the run starts, the fill is
- * spent on two throwaway components, Main gets its starter back, and the
- * throwaways go: every spec then meets the starter in Main, whatever ran
- * before it. The spec of the fill itself runs on a site of its own, where
+ * spent on two throwaway components, the site's default header and footer go
+ * back to the starter ones (through Settings' own save, `/site/parts`), and
+ * the throwaways go: every spec then meets the starter as the site's default,
+ * whatever ran before it. The spec of the fill itself runs on a site of its own, where
  * this is not done (`FIRST_FILL_SPECS` in the config).
  *
  * Made through the admin API as the signed-in dev user, as an author's
@@ -22,31 +23,36 @@ import { request, type APIRequestContext } from "@playwright/test";
 const API = "/admin/api";
 const PLUGIN = `${API}/plugins/@nextlyhq/plugin-page-builder`;
 const COMPONENTS = `${API}/collections/components/entries`;
-const LAYOUTS = `${API}/collections/layouts/entries`;
+const SITE_PARTS = `${PLUGIN}/site/parts`;
 
-/** The site default as the builder's choices read answers it. */
-interface Choices {
-  items: { id: string; regions: { area: string; componentId: string }[] }[];
-  meta: { defaultLayout: string | null };
+/** One part of the site's default, as Settings reads it. */
+type SitePart = { kind: "component"; id: string } | { kind: "none" } | null;
+
+/** The site's default header and footer, as Settings reads them. */
+interface SiteParts {
+  item?: { header: SitePart; footer: SitePart };
+  header?: SitePart;
+  footer?: SitePart;
 }
 
-/** The default set's id and its areas, `{ area: componentId }`. */
+/** The site's default parts that name a component, `{ part: componentId }`. */
 async function defaultAreas(
   api: APIRequestContext
-): Promise<{ id: string; areas: Record<string, string> } | undefined> {
-  const answer = await api.get(`${PLUGIN}/layouts/choices`);
+): Promise<Record<string, string>> {
+  const answer = await api.get(SITE_PARTS);
   if (!answer.ok()) {
     throw new Error(
       `[e2e] reading the site default: ${answer.status()} ${await answer.text()}`
     );
   }
-  const { items, meta } = (await answer.json()) as Choices;
-  const set = items.find(item => item.id === meta.defaultLayout);
-  if (set === undefined) return undefined;
-  return {
-    id: set.id,
-    areas: Object.fromEntries(set.regions.map(r => [r.area, r.componentId])),
-  };
+  const body = (await answer.json()) as SiteParts;
+  const read = body.item ?? body;
+  const areas: Record<string, string> = {};
+  for (const part of ["header", "footer"] as const) {
+    const chosen = read[part];
+    if (chosen?.kind === "component") areas[part] = chosen.id;
+  }
+  return areas;
 }
 
 /** Whether two sets of areas name the same component in each area. */
@@ -74,7 +80,7 @@ async function ok(
   }
 }
 
-/** A published throwaway for `area`, which a first publish fills Main with. */
+/** A published throwaway for `area`, which a first publish makes the default. */
 async function publishThrowaway(
   api: APIRequestContext,
   area: string
@@ -123,8 +129,8 @@ async function deleteComponent(
 }
 
 /**
- * Spend the site's first fill and put the starter back in Main, as the
- * module docblock says. Asked once, as the run starts.
+ * Spend the site's first fill and put the starter back as the site's
+ * default, as the module docblock says. Asked once, as the run starts.
  */
 export async function claimFirstFill(
   baseURL: string,
@@ -135,51 +141,50 @@ export async function claimFirstFill(
     const seeded = await defaultAreas(api);
     // Every step is checked, and the first that fails stops the run: a run
     // left half-done would hand its specs a default nobody can predict.
-    if (seeded === undefined || Object.keys(seeded.areas).length === 0) {
+    if (Object.keys(seeded).length === 0) {
       throw new Error(
-        "[e2e] The site has no default header & footer to spend the first fill on."
+        "[e2e] The site has no default header or footer to spend the first fill on."
       );
     }
     const thrown: Record<string, string> = {};
-    for (const area of Object.keys(seeded.areas)) {
+    for (const area of Object.keys(seeded)) {
       thrown[area] = await publishThrowaway(api, area);
     }
-    // Spent: each area of Main now holds its throwaway. A publish that filled
-    // nothing leaves the fill to whichever spec publishes first.
+    // Spent: each default part now names its throwaway. A publish that
+    // filled nothing leaves the fill to whichever spec publishes first.
     const filled = await defaultAreas(api);
-    if (!sameAreas(filled?.areas, thrown)) {
+    if (!sameAreas(filled, thrown)) {
       throw new Error(
-        `[e2e] the first fill did not happen: Main holds ${JSON.stringify(filled?.areas)}`
+        `[e2e] the first fill did not happen: the site's default is ${JSON.stringify(filled)}`
       );
     }
-    // The starter back in Main, as the boot seeded it.
-    await ok(
-      await api.patch(`${LAYOUTS}/${seeded.id}`, {
-        data: {
-          areas: Object.entries(seeded.areas).map(([area, component]) => ({
-            area,
-            component,
-          })),
-          status: "published",
-          _overwrite: true,
-        },
-      }),
-      "putting the starter back in Main"
-    );
-    const after = await defaultAreas(api);
-    if (!sameAreas(after?.areas, seeded.areas)) {
-      throw new Error(
-        `[e2e] Main holds ${JSON.stringify(after?.areas)}, not the starter ${JSON.stringify(seeded.areas)}`
-      );
-    }
-    // The notice the fills left for their publisher, taken, so no later
-    // publish by this user is told about them.
     const csrf = await api.get(`${API}/auth/csrf`);
     await ok(csrf, "reading the CSRF token");
     const { token } = (await csrf.json()) as { token: string };
     // A plugin route checks a cookie-authenticated write's origin, which a
     // browser sends and an API request does not: named as the site's own.
     const headers = { "x-csrf-token": token, origin: new URL(baseURL).origin };
+    // The starter back as the site's default, through Settings' save.
+    await ok(
+      await api.put(SITE_PARTS, {
+        headers,
+        data: Object.fromEntries(
+          Object.entries(seeded).map(([part, id]) => [
+            part,
+            { kind: "component", id },
+          ])
+        ),
+      }),
+      "putting the starter back as the site's default"
+    );
+    const after = await defaultAreas(api);
+    if (!sameAreas(after, seeded)) {
+      throw new Error(
+        `[e2e] the site's default is ${JSON.stringify(after)}, not the starter ${JSON.stringify(seeded)}`
+      );
+    }
+    // The notice the fills left for their publisher, taken, so no later
+    // publish by this user is told about them.
     await ok(
       await api.post(`${PLUGIN}/default-layout/fill-notices`, {
         headers,

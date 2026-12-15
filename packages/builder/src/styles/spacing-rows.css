@@ -174,15 +174,10 @@
 }
 
 /*
- * A Spacer's Height presets: the site's spacing as separate chips that wrap,
- * the chosen one in the shared green. A name longer than the panel's width
- * wraps inside its chip, never cut.
+ * A Spacer's Height presets, a row labelled above (`FieldRow`): the site's
+ * spacing as separate chips that wrap, the chosen one in the shared green. A
+ * name longer than the panel's width wraps inside its chip, never cut.
  */
-.nx-spacer-presets {
-  display: grid;
-  gap: 0.25rem;
-}
-
 .nx-spacer-presets .nx-segment {
   display: flex;
   flex-wrap: wrap;

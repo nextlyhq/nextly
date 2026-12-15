@@ -9,6 +9,7 @@
  */
 import { COMPONENT_DOCUMENT_FIELD } from "@nextlyhq/blocks-react";
 import type {
+  BeforeOperationHandler,
   FieldRewriteRequest,
   FieldRewriteResult,
 } from "@nextlyhq/plugin-sdk";
@@ -26,16 +27,19 @@ import type { ComponentStore } from "../library-route";
 import { storeIsOwn } from "../plugin-definition/options";
 import type { SiteHeaderFooter } from "../site-header-footer";
 
-import { registerDefaultLayoutGuard } from "./default-layout-guard";
 import {
-  emptySeedMark,
-  moveEmptySeedPages,
-  type EmptySeedParts,
-} from "./empty-seed";
+  carriedPartsForSet,
+  carryOverMark,
+  type CarryOverParts,
+} from "./carry-over";
+import { registerDefaultLayoutGuard } from "./default-layout-guard";
+import { emptySeedMark, type EmptySeedParts } from "./empty-seed";
 import { registerEmptySeedWriteHook } from "./empty-seed-write";
-import { ensureDefaultLayout, type EnsureDefaultDeps } from "./ensure-default";
+import type { EnsureDefaultDeps } from "./ensure-default";
 import { fillMarkStore } from "./fill-mark";
 import { registerFirstFillHook } from "./first-fill-hook";
+import { setsPass } from "./sets-pass";
+import { registerSetsRetirement } from "./sets-retirement";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "./settings-single";
 import { starterRecordStore } from "./starter-record";
 import type { StarterParts } from "./starter-seed";
@@ -46,8 +50,11 @@ import type { StarterParts } from "./starter-seed";
  */
 export type DefaultLayoutSetup = Omit<
   EnsureDefaultDeps,
-  "nextly" | "emptySeed"
-> & { readonly emptySeed: EmptySeedParts };
+  "nextly" | "emptySeed" | "carryOver"
+> & {
+  readonly emptySeed: EmptySeedParts;
+  readonly carryOver: CarryOverParts;
+};
 
 /** The parts of the plugin context this wiring reads, named structurally. */
 interface InstallContext {
@@ -61,8 +68,15 @@ interface InstallContext {
       collection: string,
       handler: (context: unknown) => unknown
     ): void;
+    onBeforeOperation(
+      collection: string,
+      handler: BeforeOperationHandler
+    ): void;
   };
-  logger: { warn(message: string, meta?: Record<string, unknown>): void };
+  logger: {
+    warn(message: string, meta?: Record<string, unknown>): void;
+    info(message: string, meta?: Record<string, unknown>): void;
+  };
   db: PluginDatabase;
   dialect: Parameters<typeof layoutRemovalStore>[1];
   services: {
@@ -103,6 +117,14 @@ export function installDefaultLayout(
     pagesSlug: ctx.self.collections[PAGES_SLUG] ?? PAGES_SLUG,
     removals: layoutRemovalStore(ctx.db, ctx.dialect),
     warn: (message, meta) => ctx.logger.warn(message, meta),
+    // The carry-over of the sets to each page's own header and footer, and
+    // whether this process has seen it done, which the sets' retirement asks.
+    carryOver: {
+      mark: carryOverMark(ctx.db, ctx.dialect),
+      retirement: { carried: false },
+      components: ctx.self.collections[COMPONENTS_SLUG] ?? COMPONENTS_SLUG,
+      info: (message, meta) => ctx.logger.info(message, meta),
+    },
     emptySeed: {
       mark: emptySeedMark(ctx.db, ctx.dialect),
       // As the system, through the service bound to this plugin, so each
@@ -121,6 +143,25 @@ export function installDefaultLayout(
       : {}),
   };
   registerDefaultLayoutGuard({ ctx, slugs: setup.slugs, warn: setup.warn });
+  // Once carried over, the sets are no longer offered.
+  registerSetsRetirement({
+    ctx,
+    layouts: setup.slugs.layouts,
+    pages: setup.pagesSlug,
+    retirement: setup.carryOver.retirement,
+    started: async executor =>
+      (await setup.carryOver.mark.readOn(executor)) !== null,
+    partsForSet: async setId => {
+      const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
+      return carriedPartsForSet(
+        {
+          nextly: await getCachedNextly(),
+          slugs: { ...setup.slugs, components: setup.carryOver.components },
+        },
+        setId
+      );
+    },
+  });
   registerLayoutRemovalGuard({
     ctx,
     layouts: setup.slugs.layouts,
@@ -228,11 +269,10 @@ async function seedAtStart(setup: DefaultLayoutSetup): Promise<void> {
   try {
     const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
     const nextly = await getCachedNextly();
-    await ensureDefaultLayout({ ...setup, nextly });
-    await moveEmptySeedPages({ ...setup, nextly });
+    await setsPass({ ...setup, nextly });
   } catch (error) {
     setup.warn(
-      "[page-builder] the default Layout, or the move of pages off the empty seeded set, could not be run at start; the jobs sweep will run it",
+      "[page-builder] the header & footer sets' upkeep and carry-over could not be run at start; the jobs sweep will run it",
       { error: error instanceof Error ? error.message : String(error) }
     );
   }

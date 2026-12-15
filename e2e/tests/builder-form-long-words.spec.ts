@@ -5,7 +5,8 @@
  *   one 80-letter word each wrap inside the form: nothing runs past it, and
  *   the page does not scroll sideways.
  * - In the right panel, a field whose label is one 300-letter word keeps its
- *   row within the panel, the label cut with "…", and the rows are reached
+ *   row within the panel, the label cut with "…", its handle and Remove
+ *   where a short row has them, and the rows are reached
  *   by Tab, their handles moving fields with the arrow keys.
  *
  * @module tests/builder-form-long-words.spec
@@ -145,6 +146,18 @@ test.describe("one long unbroken word in a Form", () => {
     expect(
       await words.evaluate(element => getComputedStyle(element).textOverflow)
     ).toBe("ellipsis");
+    // Its handle and Remove sit exactly where the short row's do: the label
+    // gives way, never the row's controls.
+    for (const control of [/^Move /, /^Remove /]) {
+      const long = await boxOf(
+        rows.first().getByRole("button", { name: control })
+      );
+      const short = await boxOf(
+        rows.nth(1).getByRole("button", { name: control })
+      );
+      expect(Math.abs(long.left - short.left)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(long.right - short.right)).toBeLessThanOrEqual(0.5);
+    }
 
     // Reached by Tab: from the first row's handle to its title, then on.
     const handle = rows.first().getByRole("button", { name: /^Move / });
