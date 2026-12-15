@@ -16,8 +16,6 @@ type Action = { id: string; label: string; disabledReason?: string };
 
 let actions: { actions: Action[]; run: (id: string) => unknown } | null = null;
 let menu: { document: Action[]; danger: Action[] } | null = null;
-/** The page's Details, where the editor offers them; a page's usual case. */
-let details: object | null = { shown: false };
 const run = vi.fn(() => Promise.resolve({ ok: true }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
@@ -25,7 +23,6 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   PIN_TO_DASHBOARD_ACTION: "pin-to-dashboard",
   useDocumentActions: () => actions,
   useDocumentMenuActions: () => menu,
-  useDocumentDetails: () => details,
 }));
 
 const { EditorMoreMenu } = await import("./editor-more-menu");
@@ -55,7 +52,6 @@ const rows = (): string[] =>
 beforeEach(() => {
   actions = null;
   menu = null;
-  details = { shown: false };
   run.mockClear();
 });
 afterEach(cleanup);
@@ -153,12 +149,13 @@ function pageMenu(over: Partial<Record<string, Partial<Action>>> = {}): void {
 const PAGE = { title: "Pricing" };
 
 describe("a page's ⋯ menu", () => {
-  it("lists the entry form's own rows, the destructive ones apart, and no way out to the form", async () => {
+  it("lists the way to the form, then the entry form's own rows, the destructive ones apart", async () => {
     pageMenu();
     render(<EditorMoreMenu onOpenAsForm={vi.fn()} page={PAGE} />);
     await openMenu();
 
     expect(rows()).toEqual([
+      "Open in the content editor",
       "Duplicate",
       "Copy ID",
       "View API response",
@@ -167,21 +164,26 @@ describe("a page's ⋯ menu", () => {
       "Discard draft",
       "Delete page…",
     ]);
-    expect(screen.getAllByRole("separator")).toHaveLength(1);
+    expect(screen.getAllByRole("separator")).toHaveLength(2);
   });
 
-  it("keeps the way to the form first where the editor gives the page no Details", async () => {
+  it("opens the form from its row, and leaves it out where the editor offers no way out", async () => {
     pageMenu();
-    details = null;
     const openAsForm = vi.fn();
-    render(<EditorMoreMenu onOpenAsForm={openAsForm} page={PAGE} />);
+    const { unmount } = render(
+      <EditorMoreMenu onOpenAsForm={openAsForm} page={PAGE} />
+    );
     await openMenu();
-    expect(rows()[0]).toBe("Open in the content editor");
-    expect(rows()).toContain("Delete page…");
     await userEvent.click(
       screen.getByRole("menuitem", { name: "Open in the content editor" })
     );
     expect(openAsForm).toHaveBeenCalledTimes(1);
+    unmount();
+
+    render(<EditorMoreMenu onOpenAsForm={undefined} page={PAGE} />);
+    await openMenu();
+    expect(rows()).not.toContain("Open in the content editor");
+    expect(rows()[0]).toBe("Duplicate");
   });
 
   it.each([

@@ -78,6 +78,13 @@ async function builderOpen(page: Page): Promise<void> {
   await expect(canvas(page)).toBeVisible({ timeout: 60_000 });
 }
 
+async function moreMenu(page: Page): Promise<void> {
+  await page
+    .locator('[data-topbar="end"]')
+    .getByRole("button", { name: "More actions" })
+    .click();
+}
+
 const leaveQuestion = (page: Page) =>
   page.getByRole("alertdialog", { name: "Unsaved Changes" });
 
@@ -86,7 +93,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.describe("where a Single opens", () => {
-  test("the sidebar's Homepage opens the builder, whose ⋯ holds the form's own rows; its form keeps its panel, and Open in builder comes back", async ({
+  test("the sidebar's Homepage opens the builder; Open in the content editor reaches its form and panel, and Open in builder comes back", async ({
     page,
   }) => {
     await seed(page);
@@ -100,20 +107,10 @@ test.describe("where a Single opens", () => {
     await expect(page).toHaveURL(BUILDER_URL);
     await builderOpen(page);
 
-    // The editor's ⋯ holds the form's own rows; its Details hold the fields,
-    // so there is no way out to the form from it.
+    await moreMenu(page);
     await page
-      .locator('[data-topbar="end"]')
-      .getByRole("button", { name: "More actions" })
+      .getByRole("menuitem", { name: "Open in the content editor" })
       .click();
-    await expect(page.getByRole("menuitem").first()).toBeVisible();
-    await expect(
-      page.getByRole("menuitem", { name: "Open in the content editor" })
-    ).toHaveCount(0);
-    await page.keyboard.press("Escape");
-
-    // The form, at its own address, keeps its panel and leads back.
-    await gotoAdmin(page, "/singles/homepage");
     await expect(page).toHaveURL(FORM_URL);
     await expect(page.getByRole("textbox", { name: "Title" })).toBeVisible({
       timeout: 60_000,

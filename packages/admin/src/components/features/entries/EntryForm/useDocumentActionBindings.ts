@@ -365,6 +365,11 @@ export interface DocumentActionBindings {
    * read it; undefined where none does.
    */
   reviewPart: PartReview | undefined;
+  /**
+   * How many times a working draft has been discarded here: the form then
+   * holds the live values, which a view keeping its own copy must read again.
+   */
+  discards: number;
   /** The action that leads, when one does. */
   primary: EditorDocumentAction | undefined;
   /** What each action's control runs, and why it cannot at this instant. */
@@ -736,9 +741,14 @@ export function useDocumentActionBindings({
     () => stored(onUnpublish),
     { closeFirst: true }
   );
+  // How many working drafts this editor has thrown away: a view that keeps
+  // its own copy of the document is drawn afresh over the live values each
+  // time (`useDocumentViewRestore`).
+  const [discards, setDiscards] = useState(0);
   const discardDraftConfirmation = useActionConfirmation(
     async () => {
       await onDiscardWorkingDraft?.();
+      setDiscards(count => count + 1);
       return DONE;
     },
     { closeFirst: false }
@@ -929,6 +939,7 @@ export function useDocumentActionBindings({
   return {
     actions: withContributions.actions,
     reviewPart: reviewPartOf(review),
+    discards,
     primary: withContributions.actions.find(
       action => action.placement === "primary"
     ),

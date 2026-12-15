@@ -178,38 +178,37 @@ test.describe("where a page opens", () => {
 });
 
 test.describe("the builder's ⋯ menu", () => {
-  test("offers no way out to the form: Details holds the page's fields, keeping an unsaved edit", async ({
+  test("Open in the content editor carries an unsaved edit to the form and back, asking nothing", async ({
     page,
   }) => {
-    const title = `Details instead of the form ${RUN}`;
+    const title = `Open in the content editor ${RUN}`;
     const id = await savePage(page.request, title);
     await gotoAdmin(page, `${LIST}/${id}/builder?field=content`);
     await builderOpen(page);
     await deleteSecondHeading(page);
 
-    // The form's own ⋯ rows, and no way out to the form itself.
     await moreMenu(page);
-    await expect(
-      page.getByRole("menuitem", { name: "Delete page…" })
-    ).toBeVisible();
-    await expect(
-      page.getByRole("menuitem", { name: "Open in the content editor" })
-    ).toHaveCount(0);
-    await page.keyboard.press("Escape");
-
-    // Details and back, asking nothing: the edit is still there.
-    const views = page.getByRole("group", { name: "View" });
-    await views.getByRole("button", { name: "Details" }).click();
-    await expect(page).toHaveURL(/[?&]view=details/);
+    await page
+      .getByRole("menuitem", { name: "Open in the content editor" })
+      .click();
+    await expect(page).toHaveURL(formAt(id));
     await expect(leaveQuestion(page)).toHaveCount(0);
-    await views.getByRole("button", { name: "Page" }).click();
+    // The form holds the edit, unsaved.
+    const bar = page.getByTestId("document-bar");
+    await expect(bar.getByText("Unsaved changes")).toBeVisible();
+
+    // And back to the builder by the bar's way in, on its main button's
+    // menu: the edit is still there.
+    await chooseFromMainMenu(page, "Open in builder");
+    await expect(page).toHaveURL(builderAt(id));
+    await expect(leaveQuestion(page)).toHaveCount(0);
     await expect(await block(page, FIRST)).toBeVisible();
     await expect(await block(page, SECOND)).toHaveCount(0);
   });
 
-  // Page settings' door opens the page's Details now, which are the form's
-  // own fields in the editor: by design there is no way out to the form from
-  // there, so the case asserts Details holds the unsaved edit instead.
+  // Page settings' door opens the page's Details now, the form's own fields in
+  // the editor, with no way out to the form there (the editor's ⋯ keeps it),
+  // so the case asserts Details holds the unsaved edit instead.
   test("Page settings' door opens Details, keeping an unsaved edit, with no way out to the form", async ({
     page,
   }) => {

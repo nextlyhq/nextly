@@ -12,8 +12,9 @@
  * changes, Discard draft (where a published version has a draft over it)
  * and "Delete page…", which asks first, naming the page. A row that can't
  * run says why under its name. Unpublish is on Publish's arrow, so it is
- * not here too; and the page's fields are its Details, so there is no way
- * out to the form.
+ * not here too. First comes "Open in the content editor", the way to the
+ * document's form, which still holds what Details doesn't draw yet: the side
+ * panel's sections, review assignments and plugins' panels among them.
  *
  * Elsewhere (a component's own view, a header & footer set's screen), it
  * keeps what it had: "Open in the content editor", which opens the
@@ -27,7 +28,6 @@ import { MESSAGE_WORDS } from "@nextlyhq/builder";
 import {
   PIN_TO_DASHBOARD_ACTION,
   useDocumentActions,
-  useDocumentDetails,
   useDocumentMenuActions,
   type DocumentAction,
   type DocumentMenuActions,
@@ -139,8 +139,8 @@ function ActionRow({
 }
 
 /**
- * A page's ⋯: the entry form's own rows, run through the document's actions;
- * first, where the editor gives the page no Details, the way to its form.
+ * A page's ⋯: the way to the form, then the entry form's own rows, run
+ * through the document's actions.
  */
 function PageMenu({
   title,
@@ -151,9 +151,9 @@ function PageMenu({
 }): React.JSX.Element | null {
   const actions = useDocumentActions();
   const menu = useDocumentMenuActions();
-  // The page's fields are its Details where the editor offers them; only
-  // where it doesn't is the form a place of its own to go to.
-  const formWay = useDocumentDetails() === null ? onOpenAsForm : undefined;
+  // The form, first, while it still holds what the page's Details don't yet
+  // draw: its side panel's sections (review assignments, plugins' panels).
+  const formWay = onOpenAsForm;
   const [asking, setAsking] = React.useState(false);
   // Outside a document editor there are no rows, and only the way to the
   // form may be left.
