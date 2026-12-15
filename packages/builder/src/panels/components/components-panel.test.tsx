@@ -451,6 +451,52 @@ describe("placing a component from the panel", () => {
   });
 });
 
+describe("a component whose root is another component", () => {
+  it("is judged by what the canvas's lookup draws for that root", () => {
+    // Its root is an instance of PROMO: placeable once the lookup the canvas
+    // resolves against holds PROMO, and nothing to place without it.
+    registerText();
+    const wrapper = {
+      id: "wrapper",
+      title: "Wrapped promo",
+      document: {
+        formatVersion: 1,
+        kind: "component",
+        nodes: [
+          {
+            id: "w1",
+            type: COMPONENT_INSTANCE_TYPE,
+            version: 1,
+            props: { componentId: "promo" },
+          },
+        ],
+      } as unknown as ComponentDocument,
+    };
+    const editor = editorSpy(documentOf());
+    const { unmount } = renderPanel({
+      editor,
+      components: [wrapper],
+      componentDefinitions: lookupFor(wrapper),
+    });
+    expect(described(placeButton("Wrapped promo"))).toContain(
+      "Nothing in it can be placed yet."
+    );
+    unmount();
+
+    renderPanel({
+      editor,
+      components: [wrapper],
+      componentDefinitions: lookupFor(PROMO, wrapper),
+    });
+    expect(described(placeButton("Wrapped promo"))).not.toContain(
+      "Nothing in it can be placed yet."
+    );
+    fireEvent.click(placeButton("Wrapped promo"));
+    const op = editor.apply.mock.calls[0]?.[0] as { node: BlockNode };
+    expect(op.node.props).toEqual({ componentId: "wrapper" });
+  });
+});
+
 describe("a component with nothing in it to place", () => {
   /** A published row saved without content, as the route may hand one. */
   const EMPTY = { id: "empty", title: "Empty card", document: null };

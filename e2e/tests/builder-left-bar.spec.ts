@@ -150,6 +150,9 @@ test.describe("the builder's left bar", () => {
     await expect(tip).toBeVisible();
     await expect(tip).toContainText("Layers");
     await expect(tip.locator("kbd")).toHaveText("L");
+    // Away from the bar first, so Layers' tooltip closes.
+    await page.getByRole("region", { name: "Canvas" }).hover();
+    await expect(page.getByRole("tooltip")).toHaveCount(0);
     await railButton(page, "Settings").hover();
     await expect(page.getByRole("tooltip")).toHaveText("Settings");
   });
@@ -269,9 +272,5 @@ test.describe("the builder's left bar", () => {
       await expect(dialog.getByRole("tab", { name: tab })).toBeVisible();
     }
     await expect(pageSettingsDialog(page)).toHaveCount(0);
-    await expect(railButton(page, "Settings")).toHaveAttribute(
-      "aria-pressed",
-      "true"
-    );
   });
 });

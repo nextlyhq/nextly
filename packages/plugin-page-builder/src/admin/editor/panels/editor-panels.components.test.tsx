@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 
 /**
- * What the editor hands the Components panel: the very read Add's
- * "Your components" group is handed, the drag, the place a "+" chose, and
- * "Edit component" only where the author may update components.
+ * What the editor hands the Components panel: the very read Add counts its
+ * search's matches in, the drag, the place a "+" chose, "Edit component"
+ * only where the author may update components, and the search Add's "Open
+ * Components" sends it.
  *
  * The panels are replaced with recorders, because what is under test is the
  * props this file passes; what the panel does with them is the builder's

@@ -363,7 +363,11 @@ export function InsertPanel({
       shouldFilter={false}
       // The saved sections' list is reached by the words that summon it.
       label={tab === "sections" ? VERB_WORDS.addSavedSection : "Insert a block"}
-      onKeyDown={paletteKeys(setMoved, alt.onPaletteKeyDown)}
+      onKeyDown={paletteKeys(
+        setMoved,
+        alt.onPaletteKeyDown,
+        componentsOnEnter(groups.length, offerInputs, catalog, query)
+      )}
     >
       <PanelSearch
         query={query}
@@ -859,15 +863,11 @@ function ComponentsMatchLine({
   query: string;
   onOpenComponents: InsertPanelProps["onOpenComponents"];
 }): React.JSX.Element {
-  const searched = query.trim();
-  const count =
-    searched === ""
-      ? 0
-      : componentRows(components ?? [], catalog, query).length;
+  const count = componentMatches(components, catalog, query);
   const onOpen =
     onOpenComponents === undefined
       ? undefined
-      : () => onOpenComponents(searched);
+      : () => onOpenComponents(query.trim());
   return (
     <p
       role="status"
@@ -905,6 +905,40 @@ function ComponentsMatchLine({
       )}
     </p>
   );
+}
+
+/**
+ * How many of the site's components a search matches: the rows the
+ * Components panel lists for the same search, so its link opens on them.
+ */
+function componentMatches(
+  components: InsertPanelProps["components"],
+  catalog: readonly InsertEntry[],
+  query: string
+): number {
+  if (query.trim() === "") return 0;
+  return componentRows(components ?? [], catalog, query).length;
+}
+
+/**
+ * What Enter in the search does when it matches no tile but matches
+ * components: opens Components on the search, as the line's link does, so
+ * an author who typed a component's name and pressed Enter, as Add once
+ * placed it, is taken to it. Nothing when a tile matches (Enter takes the
+ * tile), or nothing could open Components.
+ */
+function componentsOnEnter(
+  tiles: number,
+  {
+    components,
+    onOpenComponents,
+  }: Pick<InsertPanelProps, "components" | "onOpenComponents">,
+  catalog: readonly InsertEntry[],
+  query: string
+): (() => void) | undefined {
+  if (tiles > 0 || onOpenComponents === undefined) return undefined;
+  if (componentMatches(components, catalog, query) === 0) return undefined;
+  return () => onOpenComponents(query.trim());
 }
 
 /** What the list says when it shows nothing: the tab is empty, or the query matched nothing. */
@@ -1014,14 +1048,20 @@ function offersAt(
 /**
  * The palette's own key handling: a key that moves the highlight marks the
  * panel as moved by the keyboard, and Enter notes whether Alt was held for
- * the add it starts.
+ * the add it starts, or, where no tile matches and components do, opens
+ * Components on the search.
  */
 function paletteKeys(
   setMoved: (moved: "keyboard") => void,
-  noteAlt: (event: React.KeyboardEvent) => void
+  noteAlt: (event: React.KeyboardEvent) => void,
+  openComponents: (() => void) | undefined
 ): (event: React.KeyboardEvent) => void {
   return event => {
     if (movesTheHighlight(event)) setMoved("keyboard");
     noteAlt(event);
+    if (event.key === "Enter" && openComponents !== undefined) {
+      event.preventDefault();
+      openComponents();
+    }
   };
 }

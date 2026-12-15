@@ -611,10 +611,11 @@ test.describe("the Components panel", () => {
       // From Components, after the heading selected again.
       await selectHeading(page);
       await openComponents(page);
+      // Still open on the search Add sent, so narrowed to this one.
+      await searchBox(page).fill(fromPanel);
       if (way === "click") {
         await row(page, fromPanel).click();
       } else {
-        await searchBox(page).fill(fromPanel);
         await searchBox(page).press("ArrowDown");
         await expect(row(page, fromPanel)).toBeFocused();
         await page.keyboard.press("Enter");

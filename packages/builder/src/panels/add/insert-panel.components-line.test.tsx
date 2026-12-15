@@ -293,6 +293,45 @@ describe("a search in Add that matches components", () => {
     expect(ed.apply).not.toHaveBeenCalled();
   });
 
+  it("opens Components on Enter in the search when only components match", () => {
+    // Add once placed a component on Enter; with no tile to take, Enter now
+    // goes where the component is.
+    registerText();
+    const onOpenComponents = vi.fn();
+    const ed = editor();
+    render(
+      <InsertPanel
+        editor={ed}
+        components={COMPONENTS}
+        componentDefinitions={LOOKUP}
+        onOpenComponents={onOpenComponents}
+      />
+    );
+    fireEvent.change(search(), { target: { value: "promo" } });
+    fireEvent.keyDown(search(), { key: "Enter" });
+    expect(onOpenComponents).toHaveBeenCalledWith("promo");
+    expect(ed.apply).not.toHaveBeenCalled();
+  });
+
+  it("adds the first tile on Enter while a block matches, components or not", () => {
+    registerText();
+    const onOpenComponents = vi.fn();
+    const ed = editor();
+    render(
+      <InsertPanel
+        editor={ed}
+        components={COMPONENTS}
+        componentDefinitions={LOOKUP}
+        onOpenComponents={onOpenComponents}
+      />
+    );
+    // "head" matches the Heading block and two header components.
+    fireEvent.change(search(), { target: { value: "head" } });
+    fireEvent.keyDown(search(), { key: "Enter" });
+    expect(onOpenComponents).not.toHaveBeenCalled();
+    expect(ed.apply).toHaveBeenCalledTimes(1);
+  });
+
   it("counts without a link where the host offers no Components panel", () => {
     registerText();
     render(

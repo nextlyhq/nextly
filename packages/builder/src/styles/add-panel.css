@@ -406,13 +406,6 @@
 }
 
 /*
- * The retry inside a notice: a link-shaped control in the sentence that
- * explains it, rather than a button beside it, because the sentence is short
- * and the action is its last clause. In the text colour, not the accent: the
- * accent is a fill a brand may set too light to read as small text, and the
- * underline already says it can be pressed.
- */
-/*
  * The line a search shows when it matches components: one line under the
  * search, with "Open Components" drawn as the link it reads as, like the
  * notes' Try again.
@@ -421,6 +414,13 @@
   padding-block: 0.25rem;
 }
 
+/*
+ * The retry inside a notice: a link-shaped control in the sentence that
+ * explains it, rather than a button beside it, because the sentence is short
+ * and the action is its last clause. In the text colour, not the accent: the
+ * accent is a fill a brand may set too light to read as small text, and the
+ * underline already says it can be pressed.
+ */
 .nx-insert-panel__retry,
 .nx-insert-panel__link {
   padding: 0;
@@ -856,7 +856,6 @@
  * carries "Edit", and its name and sentence are what tell two components of
  * one site apart.
  */
-/* No background: the shell's panel region is the one surface panels sit on. */
 /*
  * The Components panel's tabs fill the height under its heading, and the
  * open one holds the search and the list, as Add's do.
@@ -868,6 +867,7 @@
   min-height: 0;
 }
 
+/* No background: the shell's panel region is the one surface panels sit on. */
 .nx-components-panel {
   display: flex;
   flex-direction: column;
