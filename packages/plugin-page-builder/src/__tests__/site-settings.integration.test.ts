@@ -469,9 +469,14 @@ describe.each(getConfiguredTestDialects())(
           },
         });
 
-        const saved = await call("POST", plugin("site", "breakpoints"), cookie, {
-          breakpoints: TABLET,
-        });
+        const saved = await call(
+          "POST",
+          plugin("site", "breakpoints"),
+          cookie,
+          {
+            breakpoints: TABLET,
+          }
+        );
         expect(saved.status).toBe(200);
         expect(await settings()).toMatchObject({
           breakpoints: TABLET,
@@ -516,7 +521,9 @@ describe.each(getConfiguredTestDialects())(
           { breakpoints: TABLET, dryRun: true },
           { breakpoints: TABLET },
         ]) {
-          refused(await call("POST", plugin("site", "breakpoints"), cookie, body));
+          refused(
+            await call("POST", plugin("site", "breakpoints"), cookie, body)
+          );
         }
         refused(
           await call(
@@ -530,7 +537,9 @@ describe.each(getConfiguredTestDialects())(
           { prefix: "--acme-", dryRun: true },
           { prefix: "--acme-" },
         ]) {
-          refused(await call("POST", plugin("site", "css-prefix"), cookie, body));
+          refused(
+            await call("POST", plugin("site", "css-prefix"), cookie, body)
+          );
         }
         // The Single's own write, as Design or any API caller makes it.
         refused(

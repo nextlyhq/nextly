@@ -2,7 +2,7 @@
 
 /**
  * The Page Builder overview, the page its rail item opens: what needs fixing,
- * the four libraries pages are built from, and where the builder is used.
+ * the three libraries pages are built from, and where the builder is used.
  *
  * Top to bottom:
  * - the missing fields, while there are any, as a warning that leads to the
@@ -10,7 +10,8 @@
  *   its number is the report's own count for the reader, read through the
  *   same request the dashboard card makes;
  * - the libraries the reader may read, grouped by family: "Linked" for the
- *   components, the header & footer and the collection templates, which
+ *   components (headers and footers among them) and the collection
+ *   templates, which
  *   change everywhere they are used, and "Copies" for the saved sections,
  *   each group explained in one line; each library with its count and, for
  *   a reader who may create there, a New that opens its create page;
@@ -44,7 +45,6 @@ import {
   LayoutDashboard,
   LayoutTemplate,
   List,
-  PanelRight,
   Plus,
   type LucideIcon,
 } from "lucide-react";
@@ -95,13 +95,6 @@ const LIBRARY_WORDS: Readonly<
     icon: Component,
     family: "linked",
   },
-  layouts: {
-    name: "Header & footer",
-    about: "The header and footer around your pages.",
-    create: "New header & footer",
-    icon: PanelRight,
-    family: "linked",
-  },
   templates: {
     name: "Collection templates",
     about:
@@ -115,7 +108,6 @@ const LIBRARY_WORDS: Readonly<
 /** The order the linked libraries are listed in, then the copies. */
 const FAMILY_ORDER: readonly LibraryKind[] = [
   "components",
-  "layouts",
   "templates",
   "patterns",
 ];

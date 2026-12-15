@@ -51,16 +51,14 @@ function atRuleBody(prelude: string): string {
 }
 
 describe("a colour's notes", () => {
-  it("keep a line for each note before it says anything", () => {
-    expect(ruleBody(".nx-style-inspector__colour-notes")).toContain(
-      "min-block-size: var(--nx-colour-note-line)"
+  it("take no room while they say nothing: no empty band under a colour", () => {
+    expect(ruleBody(".nx-style-inspector__colour-notes")).not.toContain(
+      "min-block-size"
     );
-    expect(
-      ruleBody('.nx-style-inspector__colour-notes[data-reserve="2"]')
-    ).toContain("min-block-size: calc(2 * var(--nx-colour-note-line))");
+    expect(FLAT).not.toContain("data-reserve");
   });
 
-  it("are one line each, so the room kept is the room they take", () => {
+  it("are one line each", () => {
     const note = ruleBody(".nx-style-inspector__colour-notes > *");
     expect(note).toContain("white-space: nowrap");
     expect(note).toContain("text-overflow: ellipsis");
@@ -112,23 +110,28 @@ describe("a shortcut's choices under its label", () => {
   const ROW =
     ".nx-style-inspector .nx-inspector__field.nx-inspector__field--choices";
 
-  it("is a row labelled above, with no wrap that depends on the width", () => {
-    const row = ruleBody(ROW);
-    expect(row).toContain("grid-template-columns: minmax(0, 1fr) 1.5rem");
-    expect(row).not.toContain("flex-wrap");
-    expect(row).not.toContain("display: flex");
+  it("is laid out by the shared row labelled above, with no grid of its own", () => {
+    // The row says it is labelled above (`data-row`, from `FieldRow`); a
+    // grid of its own would be a second answer to the shared row's question.
+    expect(() => ruleBody(ROW)).toThrow();
+    expect(() => ruleBody(`${ROW} > .nx-inspector__field-name`)).toThrow();
+    expect(() => ruleBody(`${ROW} > .nx-segment`)).toThrow();
+    const above = ruleBody('.nx-inspector__field[data-row="above"]');
+    expect(above).toContain(
+      "grid-template-columns: minmax(0, 1fr) var(--nx-field-end-slot)"
+    );
+    expect(above).not.toContain("flex-wrap");
   });
 
-  it("puts the label on its own line across the row", () => {
-    const label = ruleBody(`${ROW} > .nx-inspector__field-name`);
-    expect(label).toContain("grid-column: 1 / -1");
-    expect(label).toContain("grid-row: 1");
-  });
-
-  it("puts the choices under it, ending where a reset's slot begins", () => {
-    const choices = ruleBody(`${ROW} > .nx-segment`);
-    expect(choices).toContain("grid-column: 1");
-    expect(choices).toContain("grid-row: 2");
+  it("puts the label on its own line across the row, the choices under it", () => {
+    expect(
+      ruleBody(
+        '.nx-inspector__field[data-row="above"] > label, .nx-inspector__field[data-row="above"] > .nx-inspector__field-name'
+      )
+    ).toContain("grid-column: 1 / -1");
+    expect(ruleBody('.nx-inspector__field[data-row="above"] > *')).toContain(
+      "grid-column: 1"
+    );
   });
 
   it("keeps four whole words in the row at the panel's narrowest", () => {

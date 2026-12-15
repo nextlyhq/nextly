@@ -31,13 +31,17 @@ import {
   SETTINGS_PAGE_COMPONENT,
 } from "../builder-view";
 import { COMPONENTS_SLUG } from "../collections/components";
-import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PATTERNS_SLUG } from "../collections/patterns";
 import { TEMPLATES_SLUG } from "../collections/templates";
 import { MANAGE_SITE_PERMISSION } from "../site-settings";
 import { SITE_STYLE_SLUG } from "../site-style-storage";
 
-import { OVERVIEW_PAGE_HREF, OVERVIEW_ROUTE_PATH } from "./contract";
+import {
+  OVERVIEW_PAGE_HREF,
+  OVERVIEW_ROUTE_PATH,
+  SETTINGS_PAGE_HREF,
+  SETTINGS_PAGE_PATH,
+} from "./contract";
 
 /**
  * The rail anchor the form builder places Forms after, and the order it takes
@@ -65,15 +69,6 @@ const FONTS_PAGE_PATH = "/fonts";
 
 /** The Fonts page's address from the admin's root, which its item opens. */
 const FONTS_PAGE_HREF = `/admin/plugins/nextlyhq-plugin-page-builder${FONTS_PAGE_PATH}`;
-
-/** The Settings page's address segment, after the plugin's own. */
-const SETTINGS_PAGE_PATH = "/settings";
-
-/**
- * The Settings page's address from the admin's root: its menu item, and
- * where the plugins screen's "Settings" goes.
- */
-const SETTINGS_PAGE_HREF = `/admin/plugins/nextlyhq-plugin-page-builder${SETTINGS_PAGE_PATH}`;
 
 /**
  * The plugin's placement in the admin: standalone, after Forms, opening the
@@ -156,6 +151,8 @@ function libraryItem(
  * The panel's items: the libraries, then the site's Settings and fonts,
  * then the site-wide report of bindings that no longer fit.
  *
+ * Components holds the site's headers and footers too, under its tabs.
+ *
  * Components names the plugin's own collection whether or not a host keeps
  * its component definitions in a store of its own: the item opens that
  * collection, so its count is that collection's too.
@@ -169,9 +166,9 @@ function libraryItem(
 export const PAGE_BUILDER_MENU: PluginMenuItem[] = [
   libraryItem("Components", COMPONENTS_SLUG, "Component"),
   libraryItem("Sections", PATTERNS_SLUG, "LayoutTemplate"),
-  // A frame beside the content: the framed page with a header row is the
-  // admin's icon for a Single.
-  libraryItem("Header & footer", LAYOUTS_SLUG, "PanelRight"),
+  // No item of their own for headers and footers: each is a component,
+  // listed in Components under its Headers and Footers tabs, so a second
+  // list would hold the same things twice.
   // The designs collections' entries are drawn with, and where each
   // collection's entries are served.
   libraryItem("Collection templates", TEMPLATES_SLUG, "LayoutDashboard"),

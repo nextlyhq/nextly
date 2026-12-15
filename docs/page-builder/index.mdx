@@ -135,8 +135,9 @@ builder opens.
 
 The Page Builder has its own item in the admin's rail, right after **Forms** (after
 **Media** on a site without the form builder). Its panel lists the libraries pages are
-built from, each with how many you can see: **Sections**, **Components**, **Header & footer** and
-**Collection templates**. Under **Checks**, **Missing fields** shows a badge while any
+built from, each with how many you can see: **Sections**, **Components** and **Collection
+templates**. Headers and footers are components, so they are listed in **Components**. Under
+**Checks**, **Missing fields** shows a badge while any
 connected field needs fixing.
 
 Clicking the item opens the **Page Builder** overview
@@ -182,9 +183,11 @@ anything it is drawn from, refreshes it.
 ```tsx
 // src/app/(frontend)/[...slug]/page.tsx
 import { createPublicBlocksPage } from "@nextlyhq/blocks-react/next";
+import { loadSiteStyle, SITE_STYLE_SLUG } from "@nextlyhq/plugin-page-builder";
 import { getNextly } from "nextly";
 import type {
   NextlyContentReader,
+  NextlySingleReader,
   PublicSiteSettingsSource,
 } from "nextly/runtime";
 
@@ -197,11 +200,14 @@ const instance = () => getNextly({ config: nextlyConfig });
 // Annotated rather than inferred: without a contextual type these `args`
 // parameters are implicitly `any`, which fails `next build` under strict mode.
 const reader: NextlyContentReader &
+  NextlySingleReader &
   PublicSiteSettingsSource & {
     media: Pick<NextlyInstance["media"], "findByID">;
   } = {
   find: async args => (await instance()).find(args),
   findByID: async args => (await instance()).findByID(args),
+  // The site style is a single, read through this.
+  findSingle: async args => (await instance()).findSingle(args),
   // The site's name, address, logo and time zone a page shows, read from this
   // instance. Omit it and the page shows the settings of the process's
   // registered instance, and the route warns once.
@@ -217,15 +223,13 @@ const route = createPublicBlocksPage({
   collections: ["pages"],
   field: "content",
   nextly: reader,
-  styleContext: {
-    breakpoints: {
-      viewport: [
-        { id: "base", label: "Base" },
-        { id: "tablet", label: "Tablet", maxWidth: 1024 },
-        { id: "mobile", label: "Mobile", maxWidth: 640 },
-      ],
-      container: [],
-    },
+  // The site style the editor saved, over pageBuilder({ siteStyle }): its
+  // screen sizes, tokens and styles. The route reads the page builder's
+  // remotePatterns, limits and maxQueries itself, so it states none of them.
+  siteStyles: {
+    read: () => loadSiteStyle({ nextly: reader }),
+    // Named so that saving the site style refreshes cached pages.
+    singles: [SITE_STYLE_SLUG],
   },
 });
 
@@ -243,9 +247,11 @@ export default route.ContentPage;
 ```
 
 <Callout>
-  The breakpoints are optional. A site that states none, here or in the editor,
-  is drawn at the built-in Tablet (1024px) and Mobile (640px) sizes, on the
-  canvas and on published pages alike. A set you state replaces them whole.
+  The breakpoints are optional. A site that states none, in
+  `pageBuilder({ siteStyle })` or in the editor, is drawn at the built-in Tablet
+  (1024px) and Mobile (640px) sizes, on the canvas and on published pages alike.
+  A set you state replaces them whole. Every option the route reads for you:
+  [pageBuilder() options](/docs/page-builder/options).
 </Callout>
 
 The route draws the blocks your site registered, the core set and every block a plugin adds,
@@ -295,7 +301,7 @@ const route = createPublicBlocksPage({
   collections: ["pages"],
   field: "content",
   nextly: reader,
-  // Your route's other options stay as they are, its `styleContext` among them.
+  // Your route's other options stay as they are, its `siteStyles` among them.
   imageCopies: pageBuilderImageCopies(reader),
 });
 ```
@@ -440,9 +446,9 @@ ones: **Tablet** at 1024px and **Mobile** at 640px. The canvas and the published
 same set, so a Menu left at its default shows "☰" on phones from the start. They are never
 stored: the screen size editor lists them, and changing one saves your own set, which then
 replaces them whole. A site always keeps at least one screen size, since removing them all
-would bring the built-in ones back. A host stating its own set in code states it in
-`pageBuilder({ siteStyle })` as well as in its route's `styleContext`, so the editor draws
-the same sizes the route publishes.
+would bring the built-in ones back. A host stating its own set in code states it once, in
+`pageBuilder({ siteStyle })`: the editor draws those sizes, and a route reading the site
+style through `loadSiteStyle()` publishes them.
 
 In the editor, the device buttons choose which breakpoint you are styling. The base
 breakpoint is named **Desktop**. The width the canvas lays the page out at is shown beside
@@ -479,12 +485,13 @@ published page would never show them. Styles a page already held there still sav
   files, such as a `globals.css` that styles `h2` or `body`, do not reach the canvas, and
   boxes size as `border-box`, which most site resets set.
 - **Saved breakpoints reach a page only when its route reads them.** Breakpoints you save
-  in the editor are stored in the plugin's `site-style` single. The route above compiles
-  against the breakpoints it declares in `styleContext` and never reads that single, so a
-  breakpoint added in the editor styles the canvas but not the published page. To serve
-  what the editor saved, pass `siteStyles` to `createBlocksPage`, with `loadSiteStyle` and
-  `SITE_STYLE_SLUG` from `@nextlyhq/plugin-page-builder`, and give the reader
-  `findSingle`, adding `NextlySingleReader` from `nextly/runtime` to its type:
+  in the editor are stored in the plugin's `site-style` single. A route without
+  `siteStyles` never reads that single, so a breakpoint added in the editor styles the
+  canvas but not the published page. To serve what the editor saved, pass `siteStyles` to
+  `createBlocksPage`, with `loadSiteStyle` and `SITE_STYLE_SLUG` from
+  `@nextlyhq/plugin-page-builder`, and give the reader `findSingle`, adding
+  `NextlySingleReader` from `nextly/runtime` to its type. `loadSiteStyle` starts from
+  `pageBuilder({ siteStyle })`, so the route states no breakpoints of its own:
 
 ```tsx
 // src/app/(frontend)/[...slug]/page.tsx, serving the breakpoints the editor saved
@@ -527,19 +534,9 @@ const { ContentPage, generateMetadata } = createBlocksPage({
     // Named so that saving the site style refreshes cached pages.
     singles: [SITE_STYLE_SLUG],
   },
-  // Used until breakpoints are saved in the editor: a new site has none
-  // stored. Optional: with none stated anywhere, the built-in Tablet and
-  // Mobile sizes apply.
-  styleContext: {
-    breakpoints: {
-      viewport: [
-        { id: "base", label: "Base" },
-        { id: "tablet", label: "Tablet", maxWidth: 1024 },
-        { id: "mobile", label: "Mobile", maxWidth: 640 },
-      ],
-      container: [],
-    },
-  },
+  // No styleContext: until breakpoints are saved in the editor, the page uses
+  // the ones in pageBuilder({ siteStyle }), or the built-in Tablet and Mobile
+  // sizes where the code states none.
 });
 
 export { generateMetadata };

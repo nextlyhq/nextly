@@ -78,9 +78,11 @@ export default defineConfig({
 A plain value keeps working as it always has: it is a starting value the admin can
 change. `{ value, locked: false }` means the same.
 
-Hand the same `siteStyle` object to `loadSiteStyle({ defaults })` in your page route, as
-you do for the values themselves, so the published pages use the code's value for every
-setting you lock.
+Your published pages keep every setting you lock with nothing more to write:
+`loadSiteStyle()` in your page route reads `siteStyle`, locks included, from
+`pageBuilder()`. A route that still hands it `loadSiteStyle({ defaults })` keeps working;
+hand it the same object. Every option and its default:
+[pageBuilder() options](/docs/page-builder/options).
 
 ## Header and footer drawn in code
 
