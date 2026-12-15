@@ -19,6 +19,11 @@ const seen = vi.hoisted(() => ({
   document: undefined as Record<string, unknown> | undefined,
   /** Each time the side panel's SEO line was told something. */
   statusLine: [] as unknown[],
+  /**
+   * The page's levels the route answered, where a test has it answer before
+   * the version itself is read.
+   */
+  levels: undefined as Record<string, unknown> | undefined,
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
@@ -39,7 +44,7 @@ vi.mock("../SeoPanel", () => ({
   },
 }));
 vi.mock("../use-seo-tab-context", () => ({
-  useSeoTabContext: () => ({ context: undefined, status: "ready" }),
+  useSeoTabContext: () => ({ context: seen.levels, status: "ready" }),
 }));
 vi.mock("../share-images", () => ({
   useShareImages: (document: Record<string, unknown>) => {
@@ -66,7 +71,26 @@ afterEach(() => {
   seen.panel = undefined;
   seen.document = undefined;
   seen.statusLine = [];
+  seen.levels = undefined;
 });
+
+/** The page's levels, as the route answers them. */
+const LEVELS = {
+  levels: {
+    page: {},
+    code: {},
+    template: {},
+    pattern: {},
+    content: { title: { value: "Live title", field: "title" } },
+    site: { title: "Site", productionAddresses: ["https://example.com"] },
+    address: "/posts/e1",
+  },
+  site: { name: "Site", origin: "https://example.com" },
+  served: "/posts/e1",
+  typeLabel: "Post",
+  fieldLabels: { title: "Title" },
+  fields: [],
+};
 
 const context = { userId: "u1", collection: "posts", entryId: "e1" } as never;
 const entry = { id: "e1", seo: { metaTitle: "Live title" } };
@@ -116,6 +140,34 @@ describe("the SEO tab on a past version", () => {
     pastVersionTab({ failed: true });
 
     expect(seen.panel?.status).toBe("failed");
+  });
+
+  it.each([
+    ["still being read", { loading: true }, "loading"],
+    ["could not be read", { failed: true }, "failed"],
+  ])(
+    "shows nothing judged from a version %s, though the page's levels are in",
+    (_case, over, status) => {
+      // The levels answered first, for the empty values the version stands
+      // on until it is read.
+      seen.levels = LEVELS;
+      pastVersionTab(over);
+
+      expect(seen.panel?.status).toBe(status);
+      expect(seen.panel?.answers).toBeUndefined();
+      expect(seen.panel?.problems).toEqual([]);
+      expect(seen.panel?.context).toBeUndefined();
+      expect(seen.panel?.receivedHref).toBeUndefined();
+    }
+  );
+
+  it("shows the version's answers once it is read", () => {
+    seen.levels = LEVELS;
+    pastVersionTab();
+
+    expect(seen.panel?.status).toBe("ready");
+    expect(seen.panel?.answers).toBeDefined();
+    expect(seen.panel?.context).toBe(LEVELS);
   });
 
   it("shows a version stored before the group existed as empty, not the live entry's", () => {

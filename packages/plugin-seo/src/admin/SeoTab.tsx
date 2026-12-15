@@ -285,11 +285,17 @@ function PastVersionSeoTab({
   );
   const { target, documentKey } = useTabDocument(context, entry);
   // Scoped to the version: another version's levels are let go as it opens.
-  const { context: levels, status } = useSeoTabContext(
+  const { context: readLevels, status } = useSeoTabContext(
     target,
     document,
     pastVersion.values
   );
+  // Until the version itself is read, its values are empty, and levels read
+  // for them say nothing about what it held: nothing judged from them (the
+  // previews, where each value comes from, the problems) is shown, even
+  // where the levels answered first.
+  const versionRead = !pastVersion.loading && !pastVersion.failed;
+  const levels = versionRead ? readLevels : undefined;
   const values: SeoPanelValues = useMemo(() => {
     const seo = document[SEO_GROUP];
     return isRecord(seo) ? seo : {};
@@ -333,11 +339,11 @@ function PastVersionSeoTab({
       answers={answers}
       problems={problems}
       values={values}
-      chosenImage={images.chosenImage}
+      chosenImage={versionRead ? images.chosenImage : undefined}
       writable={false}
       onSet={() => {}}
       documentKey={documentKey}
-      shownImageFile={images.contentImage}
+      shownImageFile={versionRead ? images.contentImage : undefined}
       onGoToField={contentOpener(elsewhere)}
       receivedHref={receivedHrefOf(target.id, levels)}
     />
