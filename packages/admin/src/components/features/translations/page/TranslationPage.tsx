@@ -24,7 +24,7 @@ import {
 import { FormProvider } from "react-hook-form";
 
 import { sourceValueAt } from "@admin/components/features/entries/container-text";
-import { entryTitleValue } from "@admin/components/features/entries/entry-title";
+import { entryDisplayTitle } from "@admin/components/features/entries/entry-title";
 import { HISTORY_REASON } from "@admin/components/features/entries/EntryForm/document-actions";
 import { DocumentLockBanner } from "@admin/components/features/entries/EntryForm/DocumentLockBanner";
 import { UnsavedChangesGuard } from "@admin/components/features/entries/EntryForm/UnsavedChangesGuard";
@@ -322,10 +322,8 @@ function titleOf(
     ])
   );
   const named = { ...sharedRead({ live, written }), ...inDefault };
-  return (
-    entryTitleValue(named, schema.useAsTitle) ??
-    `Entry ${document.id.substring(0, 8)}...`
-  );
+  // "Untitled" for an entry saved before it was titled, as its editor says.
+  return entryDisplayTitle(named, schema.useAsTitle);
 }
 
 /**
