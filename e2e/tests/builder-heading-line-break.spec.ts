@@ -109,9 +109,10 @@ test.describe("a heading broken with Shift+Enter", () => {
     await page.keyboard.type("PARTNER.");
     await page.keyboard.press("Enter");
     await expect(heading).not.toHaveAttribute("contenteditable");
-    // Drawn as a line break, the words on two lines.
-    await expect(heading.locator("br")).toHaveCount(1);
-    await expect(heading).toHaveText("YOUR WORKINGPARTNER.");
+    // Drawn as a line break, the words on two lines, and nothing else.
+    await expect
+      .poll(() => heading.evaluate(node => node.innerHTML))
+      .toBe("YOUR WORKING<br>PARTNER.");
     await pressSave(page);
     await expect
       .poll(() => storedLines(page, id), { timeout: 30_000 })
@@ -129,6 +130,8 @@ test.describe("a heading broken with Shift+Enter", () => {
       .getByRole("textbox", { name: "Text", exact: true });
     await expect(box).toBeVisible();
     await box.click();
+    // The field's editor arrives on focus: the keys go to it once it has.
+    await expect(box).toHaveAttribute("contenteditable", "true");
     await box.press("End");
     await box.press("Shift+Enter");
     await box.pressSequentially("PARTNER.");
@@ -138,9 +141,9 @@ test.describe("a heading broken with Shift+Enter", () => {
     await expect(box).not.toBeFocused();
     await expect(box.locator("br")).toHaveCount(1);
     await expect(box).toHaveText("YOUR WORKINGPARTNER.");
-    const drawn = canvasBlock(page, HEADING);
-    await expect(drawn.locator("br")).toHaveCount(1);
-    await expect(drawn).toHaveText("YOUR WORKINGPARTNER.");
+    await expect
+      .poll(() => canvasBlock(page, HEADING).evaluate(node => node.innerHTML))
+      .toBe("YOUR WORKING<br>PARTNER.");
     await pressSave(page);
     await expect
       .poll(() => storedLines(page, id), { timeout: 30_000 })

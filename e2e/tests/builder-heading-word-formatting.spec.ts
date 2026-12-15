@@ -73,9 +73,13 @@ async function storedText(page: Page, id: string): Promise<unknown> {
     .text;
 }
 
-/** Select the last `count` characters before the caret's line end. */
-async function selectLast(page: Page, count: number): Promise<void> {
+/**
+ * Select `count` characters that end `skip` characters before the line's
+ * end: the last `count` characters when `skip` is 0.
+ */
+async function selectLast(page: Page, count: number, skip = 0): Promise<void> {
   await page.keyboard.press("End");
+  for (let i = 0; i < skip; i++) await page.keyboard.press("ArrowLeft");
   for (let i = 0; i < count; i++) await page.keyboard.press("Shift+ArrowLeft");
 }
 
@@ -103,8 +107,11 @@ test.describe("words in a heading", () => {
       await expect(bar.getByRole("button", { name })).toBeVisible();
     }
 
+    // Bold on one word and italic on the next, from the bar's keys and its
+    // buttons, as a Text's words take them.
+    await selectLast(page, "Business".length, " Growth".length);
     await page.keyboard.press("ControlOrMeta+b");
-    await expect(heading.locator("strong")).toHaveText("Business Growth");
+    await expect(heading.locator("strong")).toHaveText("Business");
 
     await selectLast(page, "Growth".length);
     await bar.getByRole("button", { name: "Italic" }).click();
@@ -141,7 +148,7 @@ test.describe("words in a heading", () => {
     await expect(published).toHaveCount(1);
     await expect(published).toHaveText("Ready for Business Growth");
     await expect(published.locator("a")).toHaveAttribute("href", ADDRESS);
-    await expect(published.locator("strong").first()).toContainText("Business");
+    await expect(published.locator("strong")).toHaveText("Business");
     await expect(published.locator("em")).toHaveText("Growth");
   });
 

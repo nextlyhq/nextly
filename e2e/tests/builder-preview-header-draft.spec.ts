@@ -24,6 +24,7 @@ import {
 import { block, canvasRoot, clickBlock } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
+import { replaceWords } from "./support/rich-field";
 import { storedWords } from "./support/stored-page";
 import { test } from "./support/test";
 
@@ -224,7 +225,7 @@ async function changeBrandAndLink(
   const text = page.getByRole("complementary").getByRole("textbox", {
     name: "Text",
   });
-  await text.fill(brand);
+  await replaceWords(text, brand);
   await text.press("Tab");
   await expect(await block(page, "brand")).toContainText(brand);
   await clickBlock(page, "shop");

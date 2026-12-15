@@ -99,6 +99,8 @@ test("a Heading's text follows typing before blur, and one Undo takes the edit b
     .getByTestId("inspector")
     .getByRole("textbox", { name: "Text", exact: true });
   await field.click();
+  // The field's editor arrives on focus: the keys go to it once it has.
+  await expect(field).toHaveAttribute("contenteditable", "true");
   await field.press("End");
   const heading = await block(page, HEADING);
   // Read part way through as well, so a field that wrote only once at the
