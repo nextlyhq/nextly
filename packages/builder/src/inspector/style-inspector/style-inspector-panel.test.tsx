@@ -1536,12 +1536,13 @@ describe("controls", () => {
     // engine answers with the catalog's first arm when nothing is stored.
     mount({ border: { radius: true } });
 
-    // A toggle on the property's own row, its forms named in plain words.
+    // A toggle on the property's own row, its forms icons named in plain
+    // words.
     const forms = screen.getByRole("radiogroup", { name: "Border radius" });
     expect(
       within(forms)
         .getAllByRole("radio")
-        .map(radio => radio.textContent)
+        .map(radio => radio.getAttribute("aria-label"))
     ).toEqual(["All", "Corners"]);
     expect(
       within(forms)

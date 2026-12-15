@@ -319,8 +319,19 @@ export type ProtocolVersionPublicData = {
   asked: number | null;
 };
 
+/**
+ * Which failure kept Nextly from starting, carried by a `SERVICE_UNAVAILABLE`
+ * outside production only, so the admin can say Nextly could not start rather
+ * than that it cannot reach the server, and show the error's message, which
+ * names the fix. A production response carries none.
+ */
+export type StartFailurePublicData = {
+  startFailure: "sqlite-driver-not-built" | "sqlite-driver-other-build";
+};
+
 export type PublicData =
   | ValidationPublicData
+  | StartFailurePublicData
   | JobActionRefusalPublicData
   | UnknownNamePublicData
   | StoppedSavePublicData
