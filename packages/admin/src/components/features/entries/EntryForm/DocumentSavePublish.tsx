@@ -44,12 +44,15 @@ import { useKeyboardShortcuts } from "@admin/hooks/useKeyboardShortcuts";
 import { cn } from "@admin/lib/utils";
 import type { Release, ReleaseDocumentRef } from "@admin/types/releases";
 
+import { isReviewStepActionId } from "./document-actions";
 import {
   ActionOptionsMenu,
   COMPACT_MENU_CLASS,
+  CompactLeadingAction,
   compactRows,
   DOCUMENT_OPTIONS_LABEL,
   PUBLISH_OPTIONS_LABEL,
+  type Bound,
 } from "./DocumentActionBar";
 import {
   useDocumentActionsContext,
@@ -64,6 +67,7 @@ import {
   type LifeStage,
 } from "./panels/pill-state";
 import { useHostedRecoveryOffer } from "./RecoveryOfferContext";
+import { ReviewStageMark } from "./ReviewStageMark";
 import {
   LAST_VISIT_NOTICE,
   NOTHING_TO_SAVE,
@@ -245,17 +249,21 @@ function HostedSaveAndPublish({
     { name: "document-nothing-to-save" }
   );
 
-  const { options, danger } = compactRows(
+  // Save is drawn beside the leading action, so it is no row of the arrow;
+  // the steps beside it (Request changes…) are, as the pair draws no second
+  // button for them.
+  const { primary, options, danger } = compactRows(
     hosted.actions,
     bindingsThroughRun(hosted),
-    {
-      withToolbar: false,
-    }
+    { withSave: false }
   );
+  // Where the review decides what leads (its step, or a Publish it holds),
+  // that is drawn in Publish's place, as the header draws it.
+  const reviewLead = reviewLeadOf(primary);
   // An arrow only where it has a row to hold: one that opens empty reads
   // as broken.
   const hasRows = options.length + danger.length > 0;
-  const saveLeads = !withPublish;
+  const saveLeads = !withPublish && reviewLead === undefined;
   const saveArrow =
     canSave && saveLeads && hasRows ? (
       <ActionOptionsMenu
@@ -277,6 +285,11 @@ function HostedSaveAndPublish({
         className="flex shrink-0 items-center gap-1.5"
         data-testid="document-save-publish"
       >
+        {/* Where the page stands in its review, first, before what moves it on. */}
+        <ReviewStageMark
+          part={hosted.reviewPart}
+          live={lifecycle.status === "published"}
+        />
         {offer !== null && hosted.dirty ? (
           // Changes from the last visit, after an edit since: Save stores
           // the edit, and the offer to put them back is here.
@@ -319,37 +332,16 @@ function HostedSaveAndPublish({
           )}
           {saveArrow}
         </div>
-        {publish === null ? null : (
-          <div className="flex items-center" data-publish-split="">
-            <WithTooltip
-              tooltip={
-                publishActs(publish) && publishHeld !== undefined
-                  ? publishHeld
-                  : tooltipOf(publish)
-              }
-            >
-              <PublishButton
-                view={publish}
-                onPress={() => {
-                  void hosted.publishLatest?.();
-                }}
-                reason={publishHeld}
-                joined={hasRows}
-              />
-            </WithTooltip>
-            {hasRows ? (
-              <ActionOptionsMenu
-                options={options}
-                dangerOptions={danger}
-                optionsLabel={PUBLISH_OPTIONS_LABEL}
-                menuClassName={COMPACT_MENU_CLASS}
-                triggerClassName={
-                  publishQuiet(publish) ? ARROW_QUIET : undefined
-                }
-              />
-            ) : null}
-          </div>
-        )}
+        <PublishPlace
+          reviewLead={reviewLead}
+          publish={publish}
+          held={publishHeld}
+          onPublish={() => {
+            void hosted.publishLatest?.();
+          }}
+          options={options}
+          danger={danger}
+        />
         <PairLiveRegions
           save={save}
           publish={publish}
@@ -358,6 +350,80 @@ function HostedSaveAndPublish({
         />
       </div>
     </FailureNotice>
+  );
+}
+
+/**
+ * The leading action where the review decides it: its step that leads
+ * (Submit for review, Approve), or a Publish the workflow holds. Undefined
+ * where Publish leads as it does without a workflow.
+ */
+function reviewLeadOf(primary: Bound | undefined): Bound | undefined {
+  if (primary === undefined) return undefined;
+  const { id, hold } = primary.action;
+  return isReviewStepActionId(id) || (id === "publish" && hold !== undefined)
+    ? primary
+    : undefined;
+}
+
+/**
+ * What stands in Publish's place: the review's leading action where it
+ * decides one, otherwise Publish saying the page's state, each with the
+ * other ways to publish on its arrow; nothing where neither is offered.
+ */
+function PublishPlace({
+  reviewLead,
+  publish,
+  held,
+  onPublish,
+  options,
+  danger,
+}: {
+  reviewLead: Bound | undefined;
+  publish: PublishButtonView | null;
+  /** Why Publish can't run now, where it can't. */
+  held: string | undefined;
+  onPublish: () => void;
+  options: Bound[];
+  danger: Bound[];
+}): JSX.Element | null {
+  if (reviewLead !== undefined) {
+    return (
+      <CompactLeadingAction
+        primary={reviewLead}
+        options={options}
+        danger={danger}
+      />
+    );
+  }
+  if (publish === null) return null;
+  // An arrow only where it has a row to hold: one that opens empty reads
+  // as broken.
+  const hasRows = options.length + danger.length > 0;
+  return (
+    <div className="flex items-center" data-publish-split="">
+      <WithTooltip
+        tooltip={
+          publishActs(publish) && held !== undefined ? held : tooltipOf(publish)
+        }
+      >
+        <PublishButton
+          view={publish}
+          onPress={onPublish}
+          reason={held}
+          joined={hasRows}
+        />
+      </WithTooltip>
+      {hasRows ? (
+        <ActionOptionsMenu
+          options={options}
+          dangerOptions={danger}
+          optionsLabel={PUBLISH_OPTIONS_LABEL}
+          menuClassName={COMPACT_MENU_CLASS}
+          triggerClassName={publishQuiet(publish) ? ARROW_QUIET : undefined}
+        />
+      ) : null}
+    </div>
   );
 }
 

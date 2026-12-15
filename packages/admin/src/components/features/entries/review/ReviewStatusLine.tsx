@@ -130,9 +130,10 @@ export function ReviewStatusLine({
  * The stage's words on the line, and what follows them. A part left in a removed stage names it
  * and the stage it is treated as, as the design words it: "Stage “Fact check” no longer exists ·
  * treated as Drafting". Otherwise the stage ("Changes in review" on a live page), then whom it
- * waits for, until its stage allows publishing and what is left is the publish itself.
+ * waits for, until its stage allows publishing and what is left is the publish itself. Also the
+ * words of the compact stage mark a full-window editor draws instead of this line.
  */
-function stageLineWords(
+export function stageLineWords(
   part: PartReview & { stage: string },
   live: boolean
 ): { stage: string; after: string | null } {

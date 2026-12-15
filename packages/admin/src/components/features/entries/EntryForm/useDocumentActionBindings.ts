@@ -29,6 +29,7 @@ import { REVIEW_REREADING } from "@admin/hooks/queries/useReviewState";
 import type { RestoreOutcome } from "@admin/hooks/useAutosaveRecovery";
 import { useCan } from "@admin/hooks/useCan";
 import { useLocalization } from "@admin/hooks/useLocalization";
+import type { PartReview } from "@admin/types/workflows";
 
 import {
   documentActions,
@@ -152,6 +153,11 @@ export interface DocumentReviewBinding {
   state: ReviewActionState;
   /** Takes the named step, asking first where it needs a comment. */
   takeStep: (step: string) => Promise<DocumentActionOutcome>;
+  /**
+   * The part on screen, where it stands in a stage: what a surface drawing
+   * the actions without the form's status line shows as the review stage.
+   */
+  part?: PartReview;
 }
 
 /** What deciding the actions reads. */
@@ -350,6 +356,11 @@ export interface ActionConfirmation {
 export interface DocumentActionBindings {
   /** Every action, in the order and placement the model gives it. */
   actions: EditorDocumentAction[];
+  /**
+   * The part on screen where a workflow holds it in a stage, as the review
+   * read it; undefined where none does.
+   */
+  reviewPart: PartReview | undefined;
   /** The action that leads, when one does. */
   primary: EditorDocumentAction | undefined;
   /** What each action's control runs, and why it cannot at this instant. */
@@ -913,6 +924,7 @@ export function useDocumentActionBindings({
 
   return {
     actions: withContributions.actions,
+    reviewPart: reviewPartOf(review),
     primary: withContributions.actions.find(
       action => action.placement === "primary"
     ),
@@ -973,6 +985,13 @@ export function useDocumentActionBindings({
       refusalFor,
     }),
   };
+}
+
+/** The part on screen the review binding carries, where there is one. */
+function reviewPartOf(
+  review: DocumentReviewBinding | undefined
+): PartReview | undefined {
+  return review === undefined ? undefined : review.part;
 }
 
 /**

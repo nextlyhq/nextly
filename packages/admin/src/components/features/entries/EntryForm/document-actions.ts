@@ -162,6 +162,7 @@ export interface DocumentActionState {
   isDirty: boolean;
   /** Whether the document can be duplicated — an edit-mode affordance. */
   canDuplicate: boolean;
+
   /**
    * Whether the server refuses every write to this document whoever asks: its
    * collection or Single was removed from code. Then only what reads is
@@ -682,6 +683,14 @@ const REVIEW_STEP_ACTION_PREFIX = "review-step:";
 /** The action id of the workflow step `name`. */
 export function reviewStepActionId(name: string): string {
   return `${REVIEW_STEP_ACTION_PREFIX}${name}`;
+}
+
+/**
+ * Whether an action id is a workflow step's, so a surface that draws its own
+ * Publish can put the step that leads in Publish's place.
+ */
+export function isReviewStepActionId(id: string): boolean {
+  return id.startsWith(REVIEW_STEP_ACTION_PREFIX);
 }
 
 /**

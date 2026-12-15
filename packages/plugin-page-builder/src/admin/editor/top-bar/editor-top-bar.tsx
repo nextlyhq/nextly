@@ -11,11 +11,11 @@
 import type { PageCheck, PageFacts } from "@nextlyhq/builder";
 import {
   BreakpointSwitcher,
-  PageChecksChip,
   useDocumentView,
   useLatestCallback,
   useLatestOptionalCallback,
   type EditorDocumentView,
+  type PageChecksChip,
 } from "@nextlyhq/builder/shell";
 import {
   DocumentLanguages,
@@ -41,6 +41,7 @@ import { EditorMoreMenu } from "./editor-more-menu";
 import { SearchButton } from "./editor-search";
 import { HistoryButtons } from "./history-buttons";
 import { HistoryToggle } from "./history-toggle";
+import { PageChecksControl } from "./page-checks-control";
 import { PageTitleSwitcher } from "./page-title-switcher";
 import { PreviewButton, type VisitorPreview } from "./preview-button";
 import { ViewOnlyMark } from "./view-only-mark";
@@ -261,6 +262,13 @@ export function useEditorTopBar(
         <SetBarEnd regionBar={regionBar} openAsForm={openAsForm} />
       ) : (
         <PageBarEnd
+          // The page's own ⋯, on a page: read from the page, not from what is
+          // edited, so a header edited in place keeps it.
+          page={
+            pageEditor.document.kind === "page"
+              ? { title: title ?? "" }
+              : undefined
+          }
           onSearch={onSearch}
           visitor={visitor}
           editor={edited}
@@ -279,6 +287,8 @@ export function useEditorTopBar(
     [
       readOnly,
       isSet,
+      pageEditor,
+      title,
       regionBar,
       regionPreview,
       openAsForm,
@@ -504,6 +514,7 @@ function SaveAndPublish({
 
 /** The end of a page's bar: search, Preview, the checks, Save and Publish and ⋯. */
 const PageBarEnd = React.memo(function PageBarEnd({
+  page,
   onSearch,
   visitor,
   editor,
@@ -518,6 +529,8 @@ const PageBarEnd = React.memo(function PageBarEnd({
   openAsForm,
   readOnly,
 }: {
+  /** The page being edited, where the document is one, for its own ⋯. */
+  page: { title: string } | undefined;
   onSearch: () => void;
   visitor: VisitorPreview;
   editor: EditorDocumentView;
@@ -542,11 +555,11 @@ const PageBarEnd = React.memo(function PageBarEnd({
           blocks, the page, other pages and commands, also on ⌘K. */}
       {edits ? <SearchButton onOpen={onSearch} /> : null}
       <PreviewButton visitor={visitor} region={regionPreview} />
-      {/* Beside Publish, on a page: how many of the draft's checks need
-          attention, opening the list. Never a reason to hold Save or
-          Publish back, which read nothing of it. */}
+      {/* Beside Publish, on a page: how many of the draft's checks hold
+          publishing back and how many are suggestions, opening the list.
+          Holds are what Publish itself refuses; the control holds nothing. */}
       {edits && editor.document.kind === "page" ? (
-        <PageChecksChip
+        <PageChecksControl
           editor={editor}
           canvas={canvas}
           // The builder's checks and other plugins', in their own groups.
@@ -566,10 +579,9 @@ const PageBarEnd = React.memo(function PageBarEnd({
           the window would otherwise leave reachable only from the
           keyboard. */}
       <SaveAndPublish regionBar={regionBar} />
-      {/* After them, as the entry page's own ⋯ follows its Publish: the
-          form and the pin, which a page that opens here would otherwise
-          leave out of reach. */}
-      <EditorMoreMenu onOpenAsForm={openAsForm} />
+      {/* After them, as the entry page's own ⋯ follows its Publish: on a
+          page, the entry form's own rows; elsewhere the form and the pin. */}
+      <EditorMoreMenu onOpenAsForm={openAsForm} page={page} />
     </>
   );
 });
