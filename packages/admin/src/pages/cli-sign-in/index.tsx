@@ -20,10 +20,7 @@ import {
   describeBrowserSignIn,
 } from "@admin/services/cliSignInApi";
 
-import {
-  CliSignInDecision,
-  type CliSignInPageState,
-} from "./cli-sign-in-details";
+import { CliSignInDecision, type CliSignInPageState } from "./details";
 
 interface CliSignInPageProps {
   searchParams?: Record<string, string | string[] | undefined>;
