@@ -274,3 +274,52 @@ describe("the Code tab's CSS box", () => {
     expect(setCss).toHaveBeenCalledWith(null);
   });
 });
+
+describe("the boxes, kept drawn while the page changes under them", () => {
+  function tab(value?: { head?: string; body?: string }, css?: string) {
+    return (
+      <PageCodeTab
+        value={value}
+        set={set}
+        css={{ value: css, set: setCss }}
+        writable
+      />
+    );
+  }
+
+  it("follow a change made elsewhere, such as Undo, while they hold no draft", () => {
+    const { rerender } = render(tab({ head: "<meta a>" }, "a{}"));
+    rerender(tab({ head: "<meta b>" }, "b{}"));
+
+    expect(head()).toHaveProperty("value", "<meta b>");
+    expect(screen.getByRole("textbox", { name: "CSS" })).toHaveProperty(
+      "value",
+      "b{}"
+    );
+  });
+
+  it("keep a draft of code when only the CSS changes elsewhere, and the CSS box follows", () => {
+    const { rerender } = render(tab({ head: "<meta a>" }, "a{}"));
+    fireEvent.change(head(), { target: { value: "<meta draft>" } });
+    rerender(tab({ head: "<meta a>" }, "b{}"));
+
+    expect(head()).toHaveProperty("value", "<meta draft>");
+    expect(screen.getByRole("textbox", { name: "CSS" })).toHaveProperty(
+      "value",
+      "b{}"
+    );
+  });
+
+  it("keep a draft in a box whose own value changes elsewhere", () => {
+    const { rerender } = render(tab({ head: "<meta a>" }, "a{}"));
+    fireEvent.change(screen.getByRole("textbox", { name: "CSS" }), {
+      target: { value: "draft{}" },
+    });
+    rerender(tab({ head: "<meta a>" }, "b{}"));
+
+    expect(screen.getByRole("textbox", { name: "CSS" })).toHaveProperty(
+      "value",
+      "draft{}"
+    );
+  });
+});
