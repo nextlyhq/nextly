@@ -1,8 +1,12 @@
 /**
- * A MySQL `slug` column compares byte for byte (`utf8mb4_bin`), as PostgreSQL
- * and SQLite compare text, so two addresses that differ only in accent marks
- * or case are two addresses. MySQL's default collation (`utf8mb4_0900_ai_ci`)
- * ignores both, and its unique index refused `cafe` beside `café`.
+ * A MySQL `slug` column compares exactly (`utf8mb4_0900_bin`, binary and NO
+ * PAD), as PostgreSQL and SQLite compare text, so two addresses that differ
+ * only in accent marks, case or a trailing space are two addresses. MySQL's
+ * default collation (`utf8mb4_0900_ai_ci`) ignores accents and case, and its
+ * unique index refused `cafe` beside `café`; `utf8mb4_bin` ignores trailing
+ * spaces, and its unique index refuses `tail ` beside `tail`. A server that
+ * names its exact collation otherwise (MariaDB's `utf8mb4_nopad_bin`) has the
+ * slug declared with that name, everywhere a slug column is written.
  *
  * What separates a correct pipeline from a plausible broken one: the desired
  * table states the collation on MySQL alone; the diff moves a live slug that
@@ -12,7 +16,11 @@
  * snapshot predates collations gets the change in its first migration file,
  * with a DOWN that puts the table's default back.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { useServerCollation } from "../../../../../lib/system-columns";
+import { receivingColumnDefinition } from "../../../../i18n/migration/carried-definition";
+import type { LocalizedColumnSpec } from "../../../../i18n/migration/types";
 
 import { buildInverseOperations } from "../../../migrate-create/down-generator";
 import {
@@ -34,9 +42,23 @@ const desired = (dialect: "mysql" | "postgresql" | "sqlite") =>
     builtBy: "codeFirst",
   });
 
+/** A MySQL server's adapter, reporting `exactCollation` (or nothing, before it connects). */
+const serverReporting = (
+  exactCollation: { name: string; padsTrailingSpaces: boolean } | undefined
+) => ({
+  getCapabilities: () => ({
+    dialect: "mysql",
+    ...(exactCollation === undefined ? {} : { exactCollation }),
+  }),
+});
+
 describe("the slug column's collation", () => {
-  it("is stated byte for byte on MySQL, and nowhere else", () => {
-    expect(slugOf(desired("mysql"))?.collation).toBe("utf8mb4_bin");
+  afterEach(() => {
+    useServerCollation(serverReporting(undefined));
+  });
+
+  it("is stated exactly, without padding, on MySQL, and nowhere else", () => {
+    expect(slugOf(desired("mysql"))?.collation).toBe("utf8mb4_0900_bin");
     expect(slugOf(desired("postgresql"))?.collation).toBeUndefined();
     expect(slugOf(desired("sqlite"))?.collation).toBeUndefined();
     // No other column states one: only the address must compare exactly.
@@ -51,7 +73,7 @@ describe("the slug column's collation", () => {
       "mysql",
       { builtBy: "codeFirst" }
     );
-    expect(slugOf(table)?.collation).toBe("utf8mb4_bin");
+    expect(slugOf(table)?.collation).toBe("utf8mb4_0900_bin");
   });
 
   it("moves a live slug that compares otherwise, and nothing else", () => {
@@ -73,9 +95,33 @@ describe("the slug column's collation", () => {
         tableName: "dc_pages",
         columnName: "slug",
         fromCollation: "utf8mb4_0900_ai_ci",
-        toCollation: "utf8mb4_bin",
+        toCollation: "utf8mb4_0900_bin",
       }),
     ]);
+  });
+
+  it("moves a live slug an earlier release made utf8mb4_bin, which pads trailing spaces", () => {
+    const want = desired("mysql");
+    const live: TableSpec = {
+      ...want,
+      columns: want.columns.map(column =>
+        column.name === "slug"
+          ? { ...column, collation: "utf8mb4_bin" }
+          : column
+      ),
+    };
+    const ops = diffSnapshots({ tables: [live] }, { tables: [want] });
+    expect(ops).toEqual([
+      expect.objectContaining({
+        type: "change_column_collation",
+        columnName: "slug",
+        fromCollation: "utf8mb4_bin",
+        toCollation: "utf8mb4_0900_bin",
+      }),
+    ]);
+    expect(generateSQL(ops[0], "mysql")).toBe(
+      "ALTER TABLE `dc_pages` MODIFY COLUMN `slug` varchar(255) COLLATE utf8mb4_0900_bin NOT NULL"
+    );
   });
 
   it("plans nothing once the live slug compares exactly, or where a side states none", () => {
@@ -84,7 +130,7 @@ describe("the slug column's collation", () => {
       ...want,
       columns: want.columns.map(column =>
         column.name === "slug"
-          ? { ...column, collation: "utf8mb4_bin" }
+          ? { ...column, collation: "utf8mb4_0900_bin" }
           : column
       ),
     };
@@ -116,7 +162,7 @@ describe("the slug column's collation", () => {
       { tables: [want] }
     );
     expect(generateSQL(op, "mysql")).toBe(
-      "ALTER TABLE `dc_pages` MODIFY COLUMN `slug` varchar(255) COLLATE utf8mb4_bin NOT NULL"
+      "ALTER TABLE `dc_pages` MODIFY COLUMN `slug` varchar(255) COLLATE utf8mb4_0900_bin NOT NULL"
     );
   });
 
@@ -147,7 +193,7 @@ describe("the slug column's collation", () => {
     ]);
     const [collation] = ops;
     expect(generateSQL(collation, "mysql")).toBe(
-      "ALTER TABLE `dc_pages` MODIFY COLUMN `slug` varchar(191) COLLATE utf8mb4_bin"
+      "ALTER TABLE `dc_pages` MODIFY COLUMN `slug` varchar(191) COLLATE utf8mb4_0900_bin"
     );
   });
 
@@ -157,7 +203,7 @@ describe("the slug column's collation", () => {
       ...want,
       columns: want.columns.map(column =>
         column.name === "slug"
-          ? { ...column, type: "varchar(191)", collation: "utf8mb4_bin" }
+          ? { ...column, type: "varchar(191)", collation: "utf8mb4_0900_bin" }
           : column
       ),
     };
@@ -165,13 +211,13 @@ describe("the slug column's collation", () => {
     const change = ops.find(op => op.type === "change_column_type");
     expect(change).toBeDefined();
     expect(change && generateSQL(change, "mysql")).toContain(
-      "varchar(255) COLLATE utf8mb4_bin"
+      "varchar(255) COLLATE utf8mb4_0900_bin"
     );
 
     // And its DOWN returns the column to the collation it had.
     const [down] = buildInverseOperations(ops, { tables: [narrower] });
     expect(generateSQL(down, "mysql")).toContain(
-      "varchar(191) COLLATE utf8mb4_bin"
+      "varchar(191) COLLATE utf8mb4_0900_bin"
     );
   });
 
@@ -181,7 +227,7 @@ describe("the slug column's collation", () => {
       { tables: [desired("mysql")] }
     );
     expect(generateSQL(create, "mysql")).toContain(
-      "`slug` varchar(255) COLLATE utf8mb4_bin NOT NULL"
+      "`slug` varchar(255) COLLATE utf8mb4_0900_bin NOT NULL"
     );
     const [pgCreate] = diffSnapshots(
       { tables: [] },
@@ -195,8 +241,97 @@ describe("the slug column's collation", () => {
       isSingle: false,
     }).find(column => column.name === "slug");
     expect(slug && renderSystemColumnSql(slug, name => `\`${name}\``)).toBe(
-      "`slug` varchar(255) COLLATE utf8mb4_bin NOT NULL"
+      "`slug` varchar(255) COLLATE utf8mb4_0900_bin NOT NULL"
     );
+  });
+
+  it("follows the server's own name for it: MariaDB's, in every place a slug column is written", () => {
+    useServerCollation(
+      serverReporting({ name: "utf8mb4_nopad_bin", padsTrailingSpaces: false })
+    );
+    const want = desired("mysql");
+    expect(slugOf(want)?.collation).toBe("utf8mb4_nopad_bin");
+    const [create] = diffSnapshots({ tables: [] }, { tables: [want] });
+    expect(generateSQL(create, "mysql")).toContain(
+      "`slug` varchar(255) COLLATE utf8mb4_nopad_bin NOT NULL"
+    );
+    const slug = getSystemColumnDescriptors("mysql", {
+      hasTitleField: false,
+      hasSlugField: false,
+      hasStatus: false,
+      isSingle: false,
+    }).find(column => column.name === "slug");
+    expect(slug?.collation).toBe("utf8mb4_nopad_bin");
+    const translated: LocalizedColumnSpec = { name: "slug", kind: "text" };
+    expect(receivingColumnDefinition(translated, "mysql")).toContain(
+      "COLLATE utf8mb4_nopad_bin"
+    );
+    // A slug the server already compares by its own name is left alone.
+    const live: TableSpec = {
+      ...want,
+      columns: want.columns.map(column =>
+        column.name === "slug"
+          ? { ...column, collation: "utf8mb4_nopad_bin" }
+          : column
+      ),
+    };
+    expect(diffSnapshots({ tables: [live] }, { tables: [want] })).toEqual([]);
+  });
+
+  it("reads MySQL's and MariaDB's exact NO PAD collations of one set as one, and a padding one as another", () => {
+    // A MariaDB column (or a file snapshot) against MySQL's name: one
+    // comparison under two names, so no move and no drift either way.
+    const want = desired("mysql");
+    const withSlug = (collation: string): TableSpec => ({
+      ...want,
+      columns: want.columns.map(column =>
+        column.name === "slug" ? { ...column, collation } : column
+      ),
+    });
+    expect(
+      diffSnapshots(
+        { tables: [withSlug("utf8mb4_nopad_bin")] },
+        { tables: [want] }
+      )
+    ).toEqual([]);
+    expect(
+      diffSnapshots(
+        { tables: [want] },
+        { tables: [withSlug("utf8mb4_nopad_bin")] }
+      )
+    ).toEqual([]);
+    // Not across sets, and not with the one that pads.
+    expect(
+      diffSnapshots(
+        { tables: [withSlug("latin1_nopad_bin")] },
+        { tables: [want] }
+      ).map(op => op.type)
+    ).toEqual(["change_column_collation"]);
+    expect(
+      diffSnapshots(
+        { tables: [withSlug("utf8mb4_bin")] },
+        { tables: [withSlug("utf8mb4_nopad_bin")] }
+      ).map(op => op.type)
+    ).toEqual(["change_column_collation"]);
+  });
+
+  it("is MySQL's own name before the server has answered, and after one of another dialect", () => {
+    useServerCollation(serverReporting(undefined));
+    expect(slugOf(desired("mysql"))?.collation).toBe("utf8mb4_0900_bin");
+    useServerCollation({
+      getCapabilities: () => ({
+        dialect: "postgresql",
+        exactCollation: { name: "C", padsTrailingSpaces: false },
+      }),
+    });
+    expect(slugOf(desired("mysql"))?.collation).toBe("utf8mb4_0900_bin");
+  });
+
+  it("is utf8mb4_bin on a server with nothing better, as that server reports", () => {
+    useServerCollation(
+      serverReporting({ name: "utf8mb4_bin", padsTrailingSpaces: true })
+    );
+    expect(slugOf(desired("mysql"))?.collation).toBe("utf8mb4_bin");
   });
 
   it("leaves a record-only snapshot as it found the collations, so the next file still moves the slug", () => {
@@ -235,12 +370,51 @@ describe("the slug column's collation", () => {
         type: "change_column_collation",
         columnName: "slug",
         fromCollation: "",
-        toCollation: "utf8mb4_bin",
+        toCollation: "utf8mb4_0900_bin",
       }),
     ]);
     const [down] = buildInverseOperations(ops, { tables: [old] });
     expect(generateSQL(down, "mysql")).toBe(
       "ALTER TABLE `dc_pages` MODIFY COLUMN `slug` varchar(255) NOT NULL"
     );
+  });
+
+  it("reaches an installation whose snapshot recorded utf8mb4_bin once, with a DOWN back to it", () => {
+    const want = desired("mysql");
+    // What an earlier release's migrate:create recorded for the slug.
+    const recorded: TableSpec = {
+      ...want,
+      columns: want.columns.map(column =>
+        column.name === "slug"
+          ? { ...column, collation: "utf8mb4_bin" }
+          : column
+      ),
+    };
+    const ops = diffSnapshots(
+      withUnrecordedCollations({ tables: [recorded] }, { tables: [want] }),
+      { tables: [want] }
+    );
+    expect(ops).toEqual([
+      expect.objectContaining({
+        type: "change_column_collation",
+        columnName: "slug",
+        fromCollation: "utf8mb4_bin",
+        toCollation: "utf8mb4_0900_bin",
+      }),
+    ]);
+    expect(generateSQL(ops[0], "mysql")).toBe(
+      "ALTER TABLE `dc_pages` MODIFY COLUMN `slug` varchar(255) COLLATE utf8mb4_0900_bin NOT NULL"
+    );
+    const [down] = buildInverseOperations(ops, { tables: [recorded] });
+    expect(generateSQL(down, "mysql")).toBe(
+      "ALTER TABLE `dc_pages` MODIFY COLUMN `slug` varchar(255) COLLATE utf8mb4_bin NOT NULL"
+    );
+    // The file's snapshot records the new collation, so the next file plans nothing.
+    expect(
+      diffSnapshots(
+        withUnrecordedCollations({ tables: [want] }, { tables: [want] }),
+        { tables: [want] }
+      )
+    ).toEqual([]);
   });
 });
