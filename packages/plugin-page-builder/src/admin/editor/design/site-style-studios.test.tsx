@@ -20,7 +20,7 @@ const can = vi.hoisted(() => ({ update: true }));
 // "Publish design changes" reads the site style on its own, through a query
 // these studios are drawn without; its own tests draw it.
 vi.mock("./publish-design-changes", () => ({
-  PublishDesignChanges: () => null,
+  PublishDesignChangesInHeader: () => null,
 }));
 vi.mock("@nextlyhq/plugin-sdk/client", () => ({
   useCan: (permission: string) =>

@@ -28,7 +28,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 // "Publish design changes" reads the site style on its own, through a query
 // these studios are drawn without; its own tests draw it.
 vi.mock("./publish-design-changes", () => ({
-  PublishDesignChanges: () => null,
+  PublishDesignChangesInHeader: () => null,
 }));
 vi.mock("@nextlyhq/plugin-sdk/client", () => ({
   useCan: (permission: string) => permission === "update-site-style",

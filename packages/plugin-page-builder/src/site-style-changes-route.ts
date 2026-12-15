@@ -32,10 +32,14 @@ import {
   respondMutation,
   type PluginRoutePermissionScope,
 } from "@nextlyhq/plugin-sdk";
-import { z } from "zod";
+import { z } from "nextly/zod";
 
 import { withVersionFrom } from "./document-version";
-import { invalidRequest, jsonBody } from "./shared-styles-routes";
+import {
+  invalidRequest,
+  jsonBody,
+  type SharedStyleDirectApi,
+} from "./shared-styles-routes";
 import type { SiteStyleData } from "./site-style";
 import {
   DESIGN_CHANGES_DISCARD_ROUTE_PATH,
@@ -50,7 +54,6 @@ import {
   discardedChanges,
   publishedChanges,
   publishedSections,
-  readDesignChanges,
   stillWaiting,
   type DesignChangeConflict,
   type DesignSections,
@@ -58,6 +61,7 @@ import {
 } from "./site-style-drafts";
 import {
   DESIGN_CHANGES_WRITE_CONTEXT,
+  readStoredSiteStyleVersioned,
   SITE_STYLE_SLUG,
   undefinedSharedStyleVariables,
   undefinedSharedStyleVariablesRefusal,
@@ -246,21 +250,7 @@ export async function discardDesignChanges(
   return retryOnStale(
     () => setup.store.read(),
     async read => {
-      const now = designValues(read.sections);
-      const conflicts: DesignChangeConflict[] = [];
-      for (const change of listed) {
-        const waiting = read.changes.pending[change.key];
-        if (waiting === undefined) continue;
-        const current = now.has(change.key)
-          ? { had: true, value: now.get(change.key) }
-          : { had: false };
-        if (!sameDesignSide(current, change.after)) {
-          conflicts.push({
-            key: change.key,
-            ...(waiting.by === undefined ? {} : { by: waiting.by }),
-          });
-        }
-      }
+      const conflicts = discardConflicts(read, listed);
       if (conflicts.length > 0) {
         throw await changedSinceRefusal(
           conflicts,
@@ -302,17 +292,36 @@ export async function discardDesignChanges(
   );
 }
 
-/** The slice of the Direct API the store reads and writes the Single through. */
-export interface DesignChangesDirectApi {
-  findSingle(args: { slug: string; overrideAccess: boolean }): Promise<unknown>;
-  updateSingle(args: {
-    slug: string;
-    data: Record<string, unknown>;
-    overrideAccess: boolean;
-    context: Record<string, unknown>;
-    user?: { id: string };
-  }): Promise<unknown>;
+/**
+ * The listed changes still waiting whose value someone changed since the
+ * list was shown, each naming who did.
+ */
+function discardConflicts(
+  read: DesignChangesRead,
+  listed: DesignChangesDiscardRequest["changes"]
+): DesignChangeConflict[] {
+  const now = designValues(read.sections);
+  return listed.flatMap(change => {
+    const waiting = read.changes.pending[change.key];
+    if (waiting === undefined) return [];
+    const current = now.has(change.key)
+      ? { had: true, value: now.get(change.key) }
+      : { had: false };
+    if (sameDesignSide(current, change.after)) return [];
+    return [
+      {
+        key: change.key,
+        ...(waiting.by === undefined ? {} : { by: waiting.by }),
+      },
+    ];
+  });
 }
+
+/**
+ * The slice of the Direct API the store reads and writes the Single through:
+ * the one the shared styles' store uses.
+ */
+export type DesignChangesDirectApi = SharedStyleDirectApi;
 
 /**
  * The RESOLVED site-style Single, read past its own read permission (the
@@ -326,21 +335,14 @@ export function designChangesStore(
 ): DesignChangesStore {
   return {
     read: async () => {
-      const doc = await nextly.findSingle({ slug, overrideAccess: true });
-      const record =
-        doc !== null && typeof doc === "object"
-          ? (doc as Record<string, unknown>)
-          : {};
-      const rev = record._rev;
-      return {
-        sections: {
-          tokens: record.tokens ?? null,
-          fonts: record.fonts ?? null,
-          classes: record.classes ?? null,
-        },
-        changes: readDesignChanges(record[DESIGN_CHANGES_FIELD]),
-        rev: typeof rev === "string" ? rev : undefined,
-      };
+      // The storage's own read, so the sections and what waits are read as
+      // every other reader reads them, SQLite's text included.
+      const { stored, rev, changes } = await readStoredSiteStyleVersioned({
+        nextly,
+        slug,
+        overrideAccess: true,
+      });
+      return { sections: stored, changes, rev };
     },
     write: async (data, from) => {
       await nextly.updateSingle({

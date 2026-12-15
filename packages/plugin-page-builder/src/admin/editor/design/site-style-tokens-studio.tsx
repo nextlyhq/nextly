@@ -72,12 +72,8 @@ import {
   type CleanUpResult,
 } from "../../variables-client";
 
-import {
-  useDesignBrowse,
-  useDesignChangesSlot,
-  useDesignHeaderSlot,
-} from "./design-panel";
-import { PublishDesignChanges } from "./publish-design-changes";
+import { useDesignBrowse, useDesignHeaderSlot } from "./design-panel";
+import { PublishDesignChangesInHeader } from "./publish-design-changes";
 import { usedOnPage, type PageDocument } from "./used-on-page";
 
 /**
@@ -188,7 +184,6 @@ export function TokensStudio({
   // refuse.
   const mayChange = useCan("update-site-style");
   const headerSlot = useDesignHeaderSlot();
-  const changesSlot = useDesignChangesSlot();
   /*
    * What the CANVAS resolves, which is what the studio has to show and edit.
    *
@@ -274,9 +269,7 @@ export function TokensStudio({
     <VariablesStudio.Provider value={studio}>
       <InHeaderSlot slot={headerSlot}>{header.controls}</InHeaderSlot>
       {/* "Publish design changes", under the title, whichever tab is open. */}
-      <InHeaderSlot slot={changesSlot}>
-        <PublishDesignChanges defaults={code} />
-      </InHeaderSlot>
+      <PublishDesignChangesInHeader defaults={code} />
       {/* The import preview and "What wasn't exported": dialogs over the
           editor, so they take no room above the tab. An export or import says
           what it did in a toast. */}

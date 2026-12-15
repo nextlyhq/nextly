@@ -125,7 +125,7 @@ const NOT_DESIGN_TOKEN_KEYS: ReadonlySet<string> = new Set([
  * Whether `key` names a design value: one of the kinds below, and for the
  * variables section's own keys, a design setting rather than a site setting.
  */
-export function isDesignValueKey(key: string): boolean {
+function isDesignValueKey(key: string): boolean {
   const split = key.indexOf(":");
   if (split <= 0 || split === key.length - 1) return false;
   const kind = key.slice(0, split);
@@ -189,44 +189,50 @@ function styleValue(entry: Record<string, unknown>): Record<string, unknown> {
 export function designValues(sections: DesignSections): Map<string, unknown> {
   const values = new Map<string, unknown>();
   const add = (key: string, value: unknown) => {
-    if (!values.has(key)) values.set(key, value);
+    if (!values.has(key) && value !== undefined) values.set(key, value);
   };
   const tokens = sectionValue(sections.tokens);
-  if (isPlainRecord(tokens)) {
-    if (Array.isArray(tokens.tokens)) {
-      for (const entry of tokens.tokens) {
-        const id = variableKey(entry);
-        if (id !== undefined) add(`token:${id}`, entry);
-      }
-    }
-    if (isPlainRecord(tokens.siteText)) {
-      for (const [row, value] of Object.entries(tokens.siteText)) {
-        if (value !== undefined) add(`text:${row}`, value);
-      }
-    }
-    for (const [key, value] of Object.entries(tokens)) {
-      if (!NOT_DESIGN_TOKEN_KEYS.has(key) && value !== undefined) {
-        add(`tokens:${key}`, value);
-      }
-    }
-  }
-  const fonts = sectionValue(sections.fonts);
-  if (Array.isArray(fonts)) {
-    for (const entry of fonts) {
-      const id = faceKey(entry);
-      if (id !== undefined) add(`font:${id}`, entry);
-    }
-  }
-  const classes = sectionValue(sections.classes);
-  if (Array.isArray(classes)) {
-    for (const entry of classes) {
-      const id = styleKey(entry);
-      if (id !== undefined && isPlainRecord(entry)) {
-        add(`style:${id}`, styleValue(entry));
-      }
-    }
-  }
+  if (isPlainRecord(tokens)) addTokenValues(tokens, add);
+  addListed(sectionValue(sections.fonts), "font", faceKey, entry => entry, add);
+  addListed(
+    sectionValue(sections.classes),
+    "style",
+    styleKey,
+    entry => (isPlainRecord(entry) ? styleValue(entry) : undefined),
+    add
+  );
   return values;
+}
+
+/** Adds the design values of a variables section: its entries, rows and settings. */
+function addTokenValues(
+  tokens: Record<string, unknown>,
+  add: (key: string, value: unknown) => void
+): void {
+  addListed(tokens.tokens, "token", variableKey, entry => entry, add);
+  if (isPlainRecord(tokens.siteText)) {
+    for (const [row, value] of Object.entries(tokens.siteText)) {
+      add(`text:${row}`, value);
+    }
+  }
+  for (const [key, value] of Object.entries(tokens)) {
+    if (!NOT_DESIGN_TOKEN_KEYS.has(key)) add(`tokens:${key}`, value);
+  }
+}
+
+/** Adds each entry of a list that has an identity, as `<kind>:<identity>`. */
+function addListed(
+  list: unknown,
+  kind: string,
+  keyOf: (entry: unknown) => string | undefined,
+  valueOf: (entry: unknown) => unknown,
+  add: (key: string, value: unknown) => void
+): void {
+  if (!Array.isArray(list)) return;
+  for (const entry of list) {
+    const id = keyOf(entry);
+    if (id !== undefined) add(`${kind}:${id}`, valueOf(entry));
+  }
 }
 
 /** Whether two readings of one value say the same: both absent, or equal. */
@@ -249,7 +255,7 @@ function valueAt(
 }
 
 /** The design values two readings hold differently, by key. */
-export function changedDesignKeys(
+function changedDesignKeys(
   before: DesignSections,
   after: DesignSections
 ): string[] {
@@ -353,33 +359,53 @@ function liveValueOf(change: PendingDesignChange): ValueOrNone {
 export function readDesignChanges(raw: unknown): StoredDesignChanges {
   const held = readStoredJson(raw);
   if (!isPlainRecord(held)) return NO_DESIGN_CHANGES;
-  const pending: Record<string, PendingDesignChange> = {};
-  if (isPlainRecord(held.pending)) {
-    for (const [key, entry] of Object.entries(held.pending)) {
-      // A key naming no design value is never put back: a site setting
-      // reaches the site at once, whatever a stored field says.
-      if (!isDesignValueKey(key)) continue;
-      if (!isPlainRecord(entry) || typeof entry.had !== "boolean") continue;
-      if (typeof entry.at !== "string") continue;
-      pending[key] = {
-        had: entry.had,
-        ...(entry.had ? { before: entry.before } : {}),
-        ...(typeof entry.by === "string" ? { by: entry.by } : {}),
-        at: entry.at,
-      };
-    }
+  return {
+    pending: readEntries(held.pending, pendingChangeOf),
+    published: readEntries(held.published, publishedValueOf),
+  };
+}
+
+/** A stored record of entries by design value, each read by `read`. */
+function readEntries<T>(
+  raw: unknown,
+  read: (entry: Record<string, unknown>) => T | undefined
+): Record<string, T> {
+  const entries: Record<string, T> = {};
+  if (!isPlainRecord(raw)) return entries;
+  for (const [key, entry] of Object.entries(raw)) {
+    // A key naming no design value is never read: a site setting reaches the
+    // site at once, whatever a stored field says.
+    if (!isDesignValueKey(key) || !isPlainRecord(entry)) continue;
+    const value = read(entry);
+    if (value !== undefined) entries[key] = value;
   }
-  const published: Record<string, PublishedDesignValue> = {};
-  if (isPlainRecord(held.published)) {
-    for (const [key, entry] of Object.entries(held.published)) {
-      if (!isPlainRecord(entry) || typeof entry.at !== "string") continue;
-      published[key] = {
-        ...(typeof entry.by === "string" ? { by: entry.by } : {}),
-        at: entry.at,
-      };
-    }
+  return entries;
+}
+
+/** One stored waiting change, or `undefined` where it is not readable. */
+function pendingChangeOf(
+  entry: Record<string, unknown>
+): PendingDesignChange | undefined {
+  if (typeof entry.had !== "boolean" || typeof entry.at !== "string") {
+    return undefined;
   }
-  return { pending, published };
+  return {
+    had: entry.had,
+    ...(entry.had ? { before: entry.before } : {}),
+    ...(typeof entry.by === "string" ? { by: entry.by } : {}),
+    at: entry.at,
+  };
+}
+
+/** Who last published one value, or `undefined` where it is not readable. */
+function publishedValueOf(
+  entry: Record<string, unknown>
+): PublishedDesignValue | undefined {
+  if (typeof entry.at !== "string") return undefined;
+  return {
+    ...(typeof entry.by === "string" ? { by: entry.by } : {}),
+    at: entry.at,
+  };
 }
 
 /**
@@ -391,27 +417,24 @@ export function designChangesIssues(raw: unknown): string[] {
   const held = readStoredJson(raw);
   if (held === null || held === undefined) return [];
   if (!isPlainRecord(held)) return ["Design changes must be an object."];
-  const issues: string[] = [];
-  for (const part of ["pending", "published"] as const) {
-    const entries = held[part];
-    if (entries === undefined) continue;
-    if (!isPlainRecord(entries)) {
-      issues.push(`Design changes' ${part} must be an object.`);
-      continue;
-    }
-    for (const [key, entry] of Object.entries(entries)) {
-      if (!isDesignValueKey(key)) {
-        issues.push(`"${key}" is not a design value.`);
-      } else if (
-        !isPlainRecord(entry) ||
-        typeof entry.at !== "string" ||
-        (part === "pending" && typeof entry.had !== "boolean")
-      ) {
-        issues.push(`The design change of "${key}" is not readable.`);
-      }
-    }
+  return (["pending", "published"] as const).flatMap(part =>
+    partIssues(part, held[part])
+  );
+}
+
+/** Why one part of the stored field is not one this module writes. */
+function partIssues(part: "pending" | "published", entries: unknown): string[] {
+  if (entries === undefined) return [];
+  if (!isPlainRecord(entries)) {
+    return [`Design changes' ${part} must be an object.`];
   }
-  return issues;
+  const read = part === "pending" ? pendingChangeOf : publishedValueOf;
+  return Object.entries(entries).flatMap(([key, entry]) => {
+    if (!isDesignValueKey(key)) return [`"${key}" is not a design value.`];
+    return isPlainRecord(entry) && read(entry) !== undefined
+      ? []
+      : [`The design change of "${key}" is not readable.`];
+  });
 }
 
 /**
@@ -708,24 +731,38 @@ export function designValueName(
   const kind = key.slice(0, split);
   const id = key.slice(split + 1);
   const entry = values.find(isPlainRecord);
-  if (kind === "token") {
-    const role = FONT_ROLE_NAMES[id];
-    if (role !== undefined) return role;
-    return entry !== undefined && typeof entry.name === "string"
+  const named = VALUE_NAMERS[kind] ?? styleName;
+  return named(id, entry);
+}
+
+/** How each kind of design value is named, by its identity and an entry. */
+const VALUE_NAMERS: Readonly<
+  Record<
+    string,
+    (id: string, entry: Record<string, unknown> | undefined) => string
+  >
+> = {
+  token: (id, entry) =>
+    FONT_ROLE_NAMES[id] ??
+    (entry !== undefined && typeof entry.name === "string"
       ? tokenDisplayLabel(entry as unknown as SiteToken)
-      : id;
-  }
-  if (kind === "text") {
-    const label = (SITE_TEXT_LABELS as Readonly<Record<string, string>>)[id];
-    return `${label ?? id} text`;
-  }
-  if (kind === "tokens") return SETTING_NAMES[id] ?? id;
-  if (kind === "font") {
+      : id),
+  text: id =>
+    `${(SITE_TEXT_LABELS as Readonly<Record<string, string>>)[id] ?? id} text`,
+  tokens: id => SETTING_NAMES[id] ?? id,
+  font: (id, entry) => {
     const face = entry ?? {};
-    const weight = plain(face.weight ?? "normal");
+    const family = typeof face.family === "string" ? face.family : id;
     const style = face.style === "italic" ? " italic" : "";
-    return `${typeof face.family === "string" ? face.family : id} ${weight}${style} font file`;
-  }
+    return `${family} ${plain(face.weight ?? "normal")}${style} font file`;
+  },
+};
+
+/** A shared style's name: its label, else its slug, else its id. */
+function styleName(
+  id: string,
+  entry: Record<string, unknown> | undefined
+): string {
   const label = entry?.label;
   if (typeof label === "string" && label.trim() !== "") return label;
   const slug = entry?.slug;

@@ -24,6 +24,7 @@
 import { Button, Popover, PopoverContent, PopoverTrigger } from "@nextlyhq/ui";
 import { ArrowRight } from "lucide-react";
 import * as React from "react";
+import { createPortal } from "react-dom";
 
 import type { SiteStyleData } from "../../../site-style";
 
@@ -32,6 +33,7 @@ import {
   type DesignChangeItem,
   type DesignChanges,
 } from "./design-changes";
+import { useDesignChangesSlot } from "./design-panel";
 
 /** The words this control says, in one place for its tests. */
 export const DESIGN_CHANGES_WORDS = {
@@ -53,8 +55,23 @@ export const DESIGN_CHANGES_WORDS = {
   working: "Working…",
 } as const;
 
+/**
+ * The control, drawn into the Design panel's row for it under the title,
+ * once the panel's header has one.
+ */
+export function PublishDesignChangesInHeader({
+  defaults,
+}: {
+  defaults: SiteStyleData | undefined;
+}): React.JSX.Element | null {
+  const slot = useDesignChangesSlot();
+  return slot === null
+    ? null
+    : createPortal(<PublishDesignChanges defaults={defaults} />, slot);
+}
+
 /** The control, reading the editor's site style, over the code's tier. */
-export function PublishDesignChanges({
+function PublishDesignChanges({
   defaults,
 }: {
   defaults: SiteStyleData | undefined;
