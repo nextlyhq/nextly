@@ -10,7 +10,7 @@ import {
   validateStyleValues,
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
-import { Toaster } from "@nextlyhq/ui";
+import { Toaster, toast } from "@nextlyhq/ui";
 import {
   act,
   cleanup,
@@ -30,6 +30,18 @@ import {
   type TokensPanelProps,
 } from "./tokens-panel";
 import { DESIGN_TAB_GROUPS, type VariableGroup } from "./tokens-studio";
+
+/**
+ * A press outside, down to the click that ends it. A Radix popover closes on
+ * that click, not on the pointerdown that starts the press, so a pointerdown
+ * alone leaves it open. Run inside an async `act`: the close lands on a
+ * microtask after the click.
+ */
+function pressOutside(target: Element = document.body): void {
+  fireEvent.pointerDown(target, { button: 0 });
+  fireEvent.pointerUp(target, { button: 0 });
+  fireEvent.click(target, { button: 0 });
+}
 
 /**
  * An element's accessible name, as a screen reader hears it: from its content
@@ -68,7 +80,14 @@ function Hosted(props: HostedProps): React.JSX.Element {
   );
 }
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  // Sonner keeps its toasts in a store of its own module, which outlives the
+  // Toaster each test mounts, and a Toaster that mounts is handed every toast
+  // still active in it (sonner 2.0.8). Dismissed here, a toast one test leaves
+  // on screen does not show again in the next test's Toaster.
+  toast.dismiss();
+});
 
 beforeAll(() => {
   const element = window.Element.prototype as unknown as Record<
@@ -1617,7 +1636,7 @@ describe("a new variable's code name follows its name", () => {
     name.focus();
     fireEvent.change(name, { target: { value: "Section gap" } });
     // Away from the editor, with the name still in its field.
-    fireEvent.pointerDown(document.body);
+    await act(async () => pressOutside());
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     const saved = onChange.mock.calls.at(-1)?.[0] as SiteTokenSet;
     const added = saved.tokens.find(token => token.label === "Section gap");

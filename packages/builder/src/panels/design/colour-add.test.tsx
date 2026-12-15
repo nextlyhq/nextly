@@ -12,6 +12,7 @@
  */
 import type { SiteTokenSet } from "@nextlyhq/blocks-engine";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -26,6 +27,18 @@ import { heightClass, variantOf } from "../../shared/button-pair.fixture";
 
 import { colourGroups } from "./colour-groups";
 import { TokensPanel } from "./tokens-panel";
+
+/**
+ * A press outside, down to the click that ends it. A Radix popover closes on
+ * that click, not on the pointerdown that starts the press, so a pointerdown
+ * alone leaves it open. Run inside an async `act`: the close lands on a
+ * microtask after the click.
+ */
+function pressOutside(target: Element = document.body): void {
+  fireEvent.pointerDown(target, { button: 0 });
+  fireEvent.pointerUp(target, { button: 0 });
+  fireEvent.click(target, { button: 0 });
+}
 
 afterEach(cleanup);
 
@@ -222,7 +235,7 @@ describe.each(ENTRY_POINTS)("%s", (_where, button, filed, listedIn) => {
           key: "Escape",
         }),
     ],
-    ["a click outside", () => fireEvent.pointerDown(document.body)],
+    ["a click outside", () => pressOutside()],
   ] as const)("adds nothing on %s", async (_how, close) => {
     const onChange = vi.fn();
     render(<Host onChange={onChange} />);
@@ -230,7 +243,7 @@ describe.each(ENTRY_POINTS)("%s", (_where, button, filed, listedIn) => {
     fireEvent.change(within(form).getByLabelText("Name"), {
       target: { value: "Accent" },
     });
-    close(form);
+    await act(async () => close(form));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(onChange).not.toHaveBeenCalled();
     expect(listed()).toEqual(["Brand", "Text", "Background"]);

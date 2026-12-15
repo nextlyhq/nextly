@@ -26,6 +26,18 @@ import { useEditorState, type EditorState } from "../store/editor-state";
 
 import { BlockPopoverContent, BlockPopupSteps } from "./block-popover";
 
+/**
+ * A press outside, down to the click that ends it. A Radix popover closes on
+ * that click, not on the pointerdown that starts the press, so a pointerdown
+ * alone leaves it open. Run inside an async `act`: the close lands on a
+ * microtask after the click.
+ */
+function pressOutside(target: Element = document.body): void {
+  fireEvent.pointerDown(target, { button: 0 });
+  fireEvent.pointerUp(target, { button: 0 });
+  fireEvent.click(target, { button: 0 });
+}
+
 beforeAll(() => {
   (window as unknown as Record<string, unknown>).ResizeObserver =
     class ResizeObserver {
@@ -162,7 +174,7 @@ const pressEscape = (on: Element): void => {
 };
 
 const closeWays: ReadonlyArray<[string, () => void]> = [
-  ["a click outside", () => fireEvent.pointerDown(document.body)],
+  ["a click outside", () => pressOutside()],
   ["Escape", () => pressEscape(field())],
   [
     "the close button",
@@ -185,7 +197,7 @@ describe("a popup that edits a block", () => {
       // Typing finished by leaving it, as the popup closing does: Escape
       // goes in a second press, once the typing is the field's own.
       if (way === "Escape") fireEvent.keyDown(field(), { key: "Enter" });
-      act(() => close());
+      await act(async () => close());
       expect(isOpen()).toBe(false);
       expect(padding(current())).toBe("96");
     }
@@ -198,7 +210,7 @@ describe("a popup that edits a block", () => {
       await openPopup();
       fireEvent.click(screen.getByRole("button", { name: "Preset 80" }));
       expect(padding(current())).toBe("80");
-      act(() => close());
+      await act(async () => close());
       expect(isOpen()).toBe(false);
       expect(padding(current())).toBe("80");
     }
@@ -211,9 +223,7 @@ describe("a popup that edits a block", () => {
     typeIn(field(), "96");
     fireEvent.keyDown(field(), { key: "Enter" });
     typeIn(field(), "120");
-    act(() => {
-      fireEvent.pointerDown(document.body);
-    });
+    await act(async () => pressOutside());
     expect(padding(current())).toBe("120");
     act(() => {
       void current().undo();
@@ -242,9 +252,7 @@ describe("a popup that edits a block", () => {
     typeIn(field(), "96");
     fireEvent.keyDown(field(), { key: "Enter" });
     typeIn(field(), "120");
-    act(() => {
-      fireEvent.pointerDown(document.body);
-    });
+    await act(async () => pressOutside());
     expect(padding(current())).toBe("120");
     act(() => {
       void current().undo();
@@ -284,9 +292,7 @@ describe("a popup that edits a block", () => {
     pressEscape(field());
     expect(isOpen()).toBe(true);
     expect(field().value).toBe("64");
-    act(() => {
-      fireEvent.pointerDown(document.body);
-    });
+    await act(async () => pressOutside());
     expect(padding(current())).toBe("64");
     expect(current().canUndo).toBe(false);
   });

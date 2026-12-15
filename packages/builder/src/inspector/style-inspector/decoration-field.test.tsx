@@ -25,6 +25,18 @@ import {
 import { InheritedValue } from "./inherited-value";
 import { SectionHeld } from "./section-held";
 
+/**
+ * A press outside, down to the click that ends it. A Radix popover closes on
+ * that click, not on the pointerdown that starts the press, so a pointerdown
+ * alone leaves it open. Run inside an async `act`: the close lands on a
+ * microtask after the click.
+ */
+function pressOutside(target: Element = document.body): void {
+  fireEvent.pointerDown(target, { button: 0 });
+  fireEvent.pointerUp(target, { button: 0 });
+  fireEvent.click(target, { button: 0 });
+}
+
 beforeAll(() => {
   // Radix's select and popover measure and scroll, which jsdom does not do.
   const element = Element.prototype as unknown as Record<string, unknown>;
@@ -477,9 +489,7 @@ describe("its popover, which keeps what is typed however it closes", () => {
     const thickness = screen.getByRole("textbox", { name: "Thickness" });
     act(() => thickness.focus());
     fireEvent.input(thickness, { target: { value: "3px" } });
-    act(() => {
-      fireEvent.pointerDown(document.body);
-    });
+    await act(async () => pressOutside());
     expect(screen.queryByRole("textbox", { name: "Thickness" })).toBeNull();
     expect(onCommit).toHaveBeenLastCalledWith("underline 3px");
   });

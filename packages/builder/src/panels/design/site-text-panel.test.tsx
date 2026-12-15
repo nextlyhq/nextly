@@ -27,6 +27,18 @@ import { FontChoicesContext } from "./font-family-field";
 import { labelNotInName } from "../../shared/label-in-name.fixture";
 import { TokensPanel, type TokensPanelProps } from "./tokens-panel";
 
+/**
+ * A press outside, down to the click that ends it. A Radix popover closes on
+ * that click, not on the pointerdown that starts the press, so a pointerdown
+ * alone leaves it open. Run inside an async `act`: the close lands on a
+ * microtask after the click.
+ */
+function pressOutside(target: Element = document.body): void {
+  fireEvent.pointerDown(target, { button: 0 });
+  fireEvent.pointerUp(target, { button: 0 });
+  fireEvent.click(target, { button: 0 });
+}
+
 type HostedProps = Omit<TokensPanelProps, "currentTokens" | "onChange"> &
   Partial<Pick<TokensPanelProps, "onChange">>;
 
@@ -335,7 +347,7 @@ describe("a row's popup", () => {
     colour.focus();
     fireEvent.change(colour, { target: { value: "#0044cc" } });
     // Closed from outside, with no Enter and no Tab first.
-    fireEvent.pointerDown(document.body);
+    await act(async () => pressOutside());
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     const last = onChange.mock.lastCall?.[0] as SiteTokenSet | undefined;
     expect(last?.siteText?.link).toEqual({ color: "#0044cc" });
