@@ -233,7 +233,7 @@ function WordStyleRow({
             <span className="nx-vars__name" title={style.name}>
               {style.name}
             </span>
-            <span className="nx-vars__chip" title={summary}>
+            <span className="nx-word-styles__summary" title={summary}>
               {summary}
             </span>
           </button>
