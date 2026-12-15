@@ -76,9 +76,11 @@ export interface BreakpointManagerProps {
   blocked?: string;
   /**
    * A short word shown beside a breakpoint, by its id: what the host has just
-   * done to it ("put back"), said for as long as the host passes it.
+   * done to it ("put back"), said for as long as the host passes it. A word
+   * is drawn as a quiet tag; a host's own element (a "Changed here" mark) is
+   * drawn as given.
    */
-  tags?: ReadonlyMap<string, string>;
+  tags?: ReadonlyMap<string, React.ReactNode>;
   /**
    * Counted up by the host to open the editor, as Edit breakpoints does: a
    * step that ends with editing as the way on opens it in one click.
@@ -111,7 +113,7 @@ function DeviceRow({
 }: {
   device: ReturnType<typeof deviceOptions>[number];
   /** What the host says of it just now ("put back"), when anything. */
-  tag: string | undefined;
+  tag: React.ReactNode;
 }): React.JSX.Element {
   const Glyph = tierIcon(
     device.id === BASE_BREAKPOINT ? undefined : device.preview
@@ -130,10 +132,12 @@ function DeviceRow({
           {deviceName(device).slice(device.label.length)}
         </span>
       </span>
-      {tag === undefined ? null : (
+      {typeof tag === "string" ? (
         <span className="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
           {tag}
         </span>
+      ) : (
+        tag
       )}
     </li>
   );
