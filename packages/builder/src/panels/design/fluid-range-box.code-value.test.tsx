@@ -33,7 +33,10 @@ beforeAll(() => {
     };
 });
 
-const CHANGED: SiteTokenSet = { tokens: [], fluidRange: { min: 400, max: 1200 } };
+const CHANGED: SiteTokenSet = {
+  tokens: [],
+  fluidRange: { min: 400, max: 1200 },
+};
 
 function box(): HTMLElement {
   return screen.getByRole("region", { name: FLUID_WORDS.range });

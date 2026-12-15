@@ -47,6 +47,16 @@ export const DATABASE_CASES = {
         code: "ECONNREFUSED",
       })
     ),
+  // As the SQLite adapter throws it at connect when another connection holds the file: the
+  // driver's own code and message, with the adapter's kind for a busy database.
+  DATABASE_FILE_BUSY: () =>
+    connectionFailure(
+      "sqlite",
+      Object.assign(new Error("database is locked"), {
+        code: "SQLITE_BUSY",
+        kind: "timeout",
+      })
+    ),
   // The factory's own wording when the adapter's package cannot be imported.
   DATABASE_ADAPTER_MISSING: () =>
     connectionFailure(

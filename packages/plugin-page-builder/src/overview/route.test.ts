@@ -169,6 +169,23 @@ describe("the overview's libraries", () => {
     ]);
   });
 
+  it("lists no header & footer library: headers and footers are components", async () => {
+    // A caller who may read and create everything, the sets' collection too.
+    const answer = await readOverview(
+      contextFor(() => true),
+      {},
+      readsOf(COUNTS, [])
+    );
+    expect(answer.libraries.map(library => library.kind)).toEqual([
+      "patterns",
+      "components",
+      "templates",
+    ]);
+    expect(answer.libraries.map(library => library.collection)).not.toContain(
+      "layouts"
+    );
+  });
+
   it("names a renamed library by the slug the site registered", async () => {
     const asked: string[] = [];
     const answer = await readOverview(
@@ -199,7 +216,6 @@ describe("the overview's libraries", () => {
       readsOf({}, [])
     );
     expect(answer.libraries.map(library => library.count)).toEqual([
-      null,
       null,
       null,
       null,
@@ -307,8 +323,6 @@ describe("the overview's own reads", () => {
     for (const [args] of count.mock.calls) {
       expect(args).toMatchObject({ status: "all", overrideAccess: false });
     }
-    expect(answer.libraries.map(library => library.count)).toEqual([
-      4, 4, 4, 4,
-    ]);
+    expect(answer.libraries.map(library => library.count)).toEqual([4, 4, 4]);
   });
 });

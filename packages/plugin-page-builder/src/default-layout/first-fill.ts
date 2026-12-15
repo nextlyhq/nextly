@@ -19,6 +19,11 @@
  * - the seeded set holds no unpublished change: an author editing the set has
  *   their own choice in progress, which the next publish of it decides.
  *
+ * Once the sets are carried over there is no default set: the site's own
+ * default header (or footer) is what the fill takes, while it is not chosen
+ * or is the starter's component, untouched, and it is written through the
+ * settings' one marked write.
+ *
  * "Untouched" is the starter record's own rule (`untouchedStarterArea`), the
  * one the editor's "Starter header · edit or replace" tag asks, so the two
  * cannot disagree about which starter is still the seed's.
@@ -46,6 +51,8 @@
  *
  * @module default-layout/first-fill
  */
+import { sitePartDefaults } from "@nextlyhq/blocks-engine";
+
 import { withVersionFrom } from "../document-version";
 import { areaRowsOf, withArea, type AreaRow } from "../layout-area-rows";
 import { retryOnStale } from "../stale-retry";
@@ -54,13 +61,16 @@ import type { FillMarkStore } from "./fill-mark";
 import type { StarterArea } from "./seed-names";
 import {
   untouchedStarterArea,
+  type StarterComponents,
   type StarterRecordStore,
 } from "./starter-record";
 import {
   readLayoutSettings,
   relationId,
+  writeSitePartDefault,
   type DefaultLayoutDirectApi,
   type DefaultLayoutSlugs,
+  type LayoutSettings,
 } from "./store";
 
 /** What a fill needs from the installed plugin. */
@@ -102,11 +112,16 @@ export async function fillDefaultOnFirstPublish(
 ): Promise<boolean> {
   const { area } = published;
   if ((await deps.marks.read())[area] !== undefined) return false;
-  const seed = await seededDefault(deps);
-  if (seed === null) return false;
   const record = await deps.starter.read();
   const starter = record === null || record === "made" ? null : record;
   if (starter !== null && isStarter(starter, published.id)) return false;
+  const seed = await seededDefault(deps);
+  if (seed === null) {
+    // No default set: once the sets are carried over, the site's default
+    // header and footer are the default, and the fill takes the starter's
+    // place there by the same conditions.
+    return fillPartDefault(deps, published, starter);
+  }
   // Judged before the claim, so a publish the default is not waiting for
   // leaves the area free for the one it is.
   const first = await readSeed(deps, seed);
@@ -155,6 +170,77 @@ export async function fillDefaultOnFirstPublish(
     .announce(area, published.id, published.by)
     .catch(() => undefined);
   return true;
+}
+
+/**
+ * Fill the site's default for `published.area` with `published.id`, where
+ * the site has no default set: while the site's default for that part is not
+ * chosen, or is the starter's own component, untouched. A default the author
+ * chose, None among them, is theirs. The mark is claimed first and released
+ * on any failure, as for a set's fill; the settings write is made from the
+ * read it was judged on, so a choice landing meanwhile refuses it.
+ */
+async function fillPartDefault(
+  deps: FirstFillDeps,
+  published: PublishedAs,
+  starter: StarterComponents | null
+): Promise<boolean> {
+  const { area } = published;
+  const settings = await readLayoutSettings(deps.nextly, deps.slugs);
+  if (settings.defaultLayout !== null) return false;
+  if (!(await partIsOpen(deps, settings, area, starter))) return false;
+  if (!(await deps.marks.claim(area, published.id))) return false;
+  let filled: boolean;
+  try {
+    // From the settings as read: a write refused as stale (the other part's
+    // fill landing at once) is judged and made again on what is stored then.
+    filled = await retryOnStale(
+      async () => readLayoutSettings(deps.nextly, deps.slugs),
+      async read => {
+        if (
+          read.defaultLayout !== null ||
+          !(await partIsOpen(deps, read, area, starter))
+        ) {
+          return false;
+        }
+        await writeSitePartDefault(deps.nextly, deps.slugs, read, area, {
+          kind: "component",
+          id: published.id,
+        });
+        return true;
+      },
+      { read: settings }
+    );
+  } catch (error) {
+    await deps.marks.release(area, published.id).catch(() => undefined);
+    throw error;
+  }
+  if (!filled) {
+    await deps.marks.release(area, published.id);
+    return false;
+  }
+  await deps.marks
+    .announce(area, published.id, published.by)
+    .catch(() => undefined);
+  return true;
+}
+
+/**
+ * Whether the site's default for `area` is the fill's to take: not chosen,
+ * or the starter's own component with its seeded content.
+ */
+async function partIsOpen(
+  deps: FirstFillDeps,
+  settings: LayoutSettings,
+  area: StarterArea,
+  starter: StarterComponents | null
+): Promise<boolean> {
+  const chosen = sitePartDefaults(settings.parts, null)[area];
+  if (chosen === null) return true;
+  if (chosen.kind === "none" || starter === null) return false;
+  if (starter[area].id !== chosen.id) return false;
+  const content = await publishedContentOf(deps, chosen.id);
+  return untouchedStarterArea(starter, chosen.id, content) === area;
 }
 
 /** The seeded set's id while it is the default, or null. */

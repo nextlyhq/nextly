@@ -28,6 +28,7 @@ import {
 import { gotoAdmin } from "./support/admin";
 import { canvasFrame } from "./support/canvas-frame";
 import { uploadImage } from "./support/media-upload";
+import { partComponent } from "./support/site-parts";
 import { test } from "./support/test";
 
 const API = "/admin/api";
@@ -92,46 +93,27 @@ function section(id: string, title: string, mediaId?: string) {
 }
 
 /**
- * A page drawn inside a published header & footer set whose header shows a
- * logo, with an image block in its second section.
+ * A page drawn under its own published header, which shows a logo, and no
+ * footer, with an image block in its second section.
  */
 async function seed(api: APIRequestContext): Promise<Seeded> {
   if (seeded !== undefined) return seeded;
   const logo = await uploadImage(api, `card-logo-${STAMP}`);
   const picture = await uploadImage(api, `card-picture-${STAMP}`);
-  const header = await idOf(
-    await api.post(`${API}/collections/components/entries`, {
-      data: {
-        title: `Card header ${STAMP}`,
-        slug: `card-header-${STAMP}`,
-        content: {
-          formatVersion: 1,
-          kind: "component",
-          nodes: [image("logo", logo.id, "Site logo")],
-        },
-        status: "published",
-      },
-    }),
-    "creating the header"
-  );
-  const layout = await idOf(
-    await api.post(`${API}/collections/layouts/entries`, {
-      data: {
-        title: `Card set ${STAMP}`,
-        slug: `card-set-${STAMP}`,
-        areas: [{ area: "header", component: header }],
-        status: "published",
-      },
-    }),
-    "creating the header & footer"
-  );
+  const header = await partComponent(api, {
+    title: `Card header ${STAMP}`,
+    slug: `card-header-${STAMP}`,
+    area: "header",
+    nodes: [image("logo", logo.id, "Site logo")],
+  });
   const sections = SECTION_TITLES.map((_, i) => `s${i + 1}`);
   const pageId = await idOf(
     await api.post(`${API}/collections/pages/entries`, {
       data: {
         title: `Card page ${STAMP}`,
         slug: `card-page-${STAMP}`,
-        layout,
+        header,
+        noFooter: true,
         content: {
           formatVersion: 1,
           kind: "page",
@@ -393,7 +375,7 @@ test("a new post saves its draft and opens the builder", async ({ page }) => {
   expect([stored.title, stored.status]).toEqual([name, "draft"]);
 });
 
-test("a new post saved with no title stays untitled, and Publish refuses it, naming the title", async ({
+test("a new post saved with no title stays untitled with no address, Publish refuses it, and its first title makes its address", async ({
   page,
 }) => {
   const action = await newPostWithTheCard(page);
@@ -412,18 +394,18 @@ test("a new post saved with no title stays untitled, and Publish refuses it, nam
     page.getByRole("button", { name: "Untitled: switch page" })
   ).toBeVisible();
 
-  // Stored with its title empty; only the address was generated.
+  // Stored with its title empty, and with no address until a title makes one.
   const id = /\/posts\/([^/?#]+)\/builder/.exec(page.url())?.[1];
   const read = await page.request.get(
     `${API}/collections/posts/entries/${id}?status=all`
   );
   expect(read.ok(), `reading the post: ${read.status()}`).toBe(true);
   const body = (await read.json()) as {
-    item?: { title?: string | null; slug?: string; status?: string };
-  } & { title?: string | null; slug?: string; status?: string };
+    item?: { title?: string | null; slug?: string | null; status?: string };
+  } & { title?: string | null; slug?: string | null; status?: string };
   const stored = body.item ?? body;
   expect([stored.title ?? "", stored.status]).toEqual(["", "draft"]);
-  expect(stored.slug ?? "").not.toBe("");
+  expect(stored.slug ?? null).toBeNull();
 
   // The list calls it "Untitled" too.
   await gotoAdmin(page, "/collections/posts");
@@ -441,10 +423,13 @@ test("a new post saved with no title stays untitled, and Publish refuses it, nam
     { data: { status: "published", _overwrite: true } }
   );
   expect(publish.status(), "publishing an untitled post").toBe(400);
-  // The refusal names the title as the field that is missing.
-  expect(JSON.stringify(await publish.json())).toMatch(
+  // The refusal names the title, and only the title: the address is made
+  // from it.
+  const refusal = JSON.stringify(await publish.json());
+  expect(refusal).toMatch(
     /"path":"title","code":"REQUIRED"|"code":"REQUIRED"[^}]*"path":"title"/
   );
+  expect(refusal).not.toMatch(/"path":"slug"/);
   const after = await page.request.get(
     `${API}/collections/posts/entries/${id}?status=all`
   );
@@ -452,4 +437,32 @@ test("a new post saved with no title stays untitled, and Publish refuses it, nam
     item?: { status?: string };
   } & { status?: string };
   expect((kept.item ?? kept).status).toBe("draft");
+
+  // Titled on its form, its address follows the title, and the save stores
+  // the address that title makes.
+  await gotoAdmin(page, `/collections/posts/${id}`);
+  await page
+    .getByRole("textbox", { name: "Title", exact: true })
+    .fill(`Titled ${STAMP}`);
+  const address = `titled-${STAMP.toLowerCase()}`;
+  // The address beside the title shows the one the title makes.
+  await expect(page.getByRole("main")).toContainText(address, {
+    timeout: 30_000,
+  });
+  await page.getByRole("button", { name: "More ways to publish" }).click();
+  await page.getByRole("menuitem", { name: "Save draft" }).click();
+  await expect
+    .poll(
+      async () => {
+        const saved = await page.request.get(
+          `${API}/collections/posts/entries/${id}?status=all`
+        );
+        const body = (await saved.json()) as {
+          item?: { slug?: string | null };
+        } & { slug?: string | null };
+        return (body.item ?? body).slug ?? null;
+      },
+      { timeout: 30_000 }
+    )
+    .toBe(address);
 });

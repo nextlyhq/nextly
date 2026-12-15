@@ -83,7 +83,8 @@ describe("the composition stores reach a running site", () => {
     // exist on one that did. Core resolves both; asserted there.
     expect(entry("Sections")?.collection).toBe(PATTERNS_SLUG);
     expect(entry("Components")?.collection).toBe(COMPONENTS_SLUG);
-    expect(entry("Header & footer")?.collection).toBe(LAYOUTS_SLUG);
+    // Headers and footers are components: no entry of their own.
+    expect(menu.some(item => item.collection === LAYOUTS_SLUG)).toBe(false);
 
     // The control, and the reason the three above are not simply "every entry
     // names a collection": Pages deliberately names none, so it keeps the
@@ -320,7 +321,6 @@ describe("exactly one navigation source claims each store", () => {
   it.each([
     ["patterns", PATTERNS_SLUG, patternsCollection],
     ["components", COMPONENTS_SLUG, componentsCollection],
-    ["layouts", LAYOUTS_SLUG, layoutsCollection],
   ])(
     "%s is offered by the plugin menu and by nothing else",
     (_l, slug, build) => {
@@ -393,12 +393,11 @@ describe("exactly one navigation source claims Pages", () => {
 
     // The control. Without it an empty menu — or one this test could not read
     // — satisfies the assertion above while saying nothing. In the menu's
-    // order since the one Settings screen (#5939): Components, Sections,
-    // Header & footer and Collection templates, then the pages.
+    // order: Components (headers and footers among them), Sections and
+    // Collection templates, then the pages.
     expect(menu.map(item => item.collection)).toEqual([
       COMPONENTS_SLUG,
       PATTERNS_SLUG,
-      LAYOUTS_SLUG,
       TEMPLATES_SLUG,
       // Settings, the bindings report and the Fonts page, pages rather
       // than collections.

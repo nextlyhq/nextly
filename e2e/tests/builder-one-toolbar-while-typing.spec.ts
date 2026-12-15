@@ -12,8 +12,9 @@
  *
  * Driven through the playground's homepage Single, whose `layout` field is a
  * page builder document, and, for the header, through a header component
- * made the site's default and a page of its own, seeded through the admin
- * API; the site's previous default is put back afterwards. Black box like the
+ * made the site's default header and a page of its own, seeded through the
+ * admin API; the site's previous default header and footer are put back
+ * afterwards. Black box like the
  * rest of `e2e/`: no product code is imported.
  *
  * @module tests/builder-one-toolbar-while-typing.spec
@@ -24,13 +25,20 @@ import { canvasRoot, clickBlock } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { CANVAS_FRAME, canvasFrame, canvasLayer } from "./support/canvas-frame";
 import { LOCK } from "./support/locks";
+import {
+  component,
+  NONE,
+  partComponent,
+  readSiteParts,
+  setSiteParts,
+  type SiteParts,
+} from "./support/site-parts";
 import { test } from "./support/test";
 
 const HOMEPAGE = "/admin/api/singles/homepage";
 const OPEN_BUILDER_ACTION = /^Open in builder$/;
 
 const API = "/admin/api";
-const PLUGIN = `${API}/plugins/@nextlyhq/plugin-page-builder`;
 const STAMP = `${Date.now().toString(36)}${Math.round(Math.random() * 1e4)}`;
 /** The header Text's words, unique to this run. */
 const HEADER_WORDS = `Harbor paragraph ${STAMP}`;
@@ -116,72 +124,34 @@ async function idOf(
   return ((await response.json()) as { item: { id: string } }).item.id;
 }
 
-/** Make the Layout `id` the site's default. */
-async function makeDefault(page: Page, id: string): Promise<void> {
-  const csrf = (await (await page.request.get(`${API}/auth/csrf`)).json()) as {
-    token: string;
-  };
-  const made = await page.request.post(`${PLUGIN}/layouts/${id}/make-default`, {
-    headers: { "x-csrf-token": csrf.token, origin: new URL(page.url()).origin },
-    data: {},
-  });
-  expect(made.ok(), `make-default: ${made.status()} ${await made.text()}`).toBe(
-    true
-  );
-}
-
 /**
- * A header holding a Text and a Button, made the site's default, and a page
- * to open under it. Answers the page's id.
+ * A header holding a Text and a Button, made the site's default header with
+ * no footer, and a page to open under it. Answers the page's id.
  */
 async function seedHeader(page: Page): Promise<string> {
   await gotoAdmin(page, "/");
   const api = page.request;
-  const choices = (await (
-    await api.get(`${PLUGIN}/layouts/choices`)
-  ).json()) as { meta: { defaultLayout: string | null } };
-  previousDefault = choices.meta.defaultLayout;
-  const header = await idOf(
-    await api.post(`${API}/collections/components/entries`, {
-      data: {
-        title: "one-toolbar-header",
-        slug: `one-toolbar-header-${STAMP}`,
-        area: "header",
-        content: {
-          formatVersion: 1,
-          kind: "component",
-          nodes: [
-            {
-              id: "tagline",
-              type: "core/text",
-              version: 1,
-              props: { text: HEADER_WORDS },
-            },
-            {
-              id: "shop",
-              type: "core/button",
-              version: 1,
-              props: { label: "Shop", href: "/shop" },
-            },
-          ],
-        },
-        status: "published",
+  previousDefault = await readSiteParts(api);
+  const header = await partComponent(api, {
+    title: "one-toolbar-header",
+    slug: `one-toolbar-header-${STAMP}`,
+    area: "header",
+    nodes: [
+      {
+        id: "tagline",
+        type: "core/text",
+        version: 1,
+        props: { text: HEADER_WORDS },
       },
-    }),
-    "creating the header"
-  );
-  const set = await idOf(
-    await api.post(`${API}/collections/layouts/entries`, {
-      data: {
-        title: `One toolbar ${STAMP}`,
-        slug: `one-toolbar-${STAMP}`,
-        areas: [{ area: "header", component: header }],
-        status: "published",
+      {
+        id: "shop",
+        type: "core/button",
+        version: 1,
+        props: { label: "Shop", href: "/shop" },
       },
-    }),
-    "creating the set"
-  );
-  await makeDefault(page, set);
+    ],
+  });
+  await setSiteParts(page, { header: component(header), footer: NONE });
   return idOf(
     await api.post(`${API}/collections/pages/entries`, {
       data: {
@@ -342,15 +312,15 @@ test.describe.configure({
   lock: [LOCK.homepage, LOCK.siteDefaultLayout],
 });
 
-/** The site's default Layout before the header test, put back after it. */
-let previousDefault: string | null | undefined;
+/** The site's default header and footer before the header test, put back after it. */
+let previousDefault: SiteParts | undefined;
 
 test.afterAll(async ({ browser }) => {
-  if (previousDefault == null) return;
+  if (previousDefault === undefined) return;
   const page = await browser.newPage();
   try {
     await gotoAdmin(page, "/");
-    await makeDefault(page, previousDefault);
+    await setSiteParts(page, previousDefault);
   } finally {
     await page.close();
   }

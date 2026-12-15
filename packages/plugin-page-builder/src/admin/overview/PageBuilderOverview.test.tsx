@@ -17,7 +17,10 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { BINDINGS_TO_FIX_PAGE_HREF } from "../../bindings-report/contract";
-import type { PageBuilderOverview as Overview } from "../../overview/contract";
+import {
+  LIBRARY_KINDS,
+  type PageBuilderOverview as Overview,
+} from "../../overview/contract";
 
 let overview: Overview | undefined;
 let bindings = 0;
@@ -90,7 +93,6 @@ afterEach(() => {
 const LIBRARIES: Overview["libraries"] = [
   { kind: "patterns", collection: "patterns", count: 12, mayCreate: true },
   { kind: "components", collection: "components", count: 8, mayCreate: false },
-  { kind: "layouts", collection: "layouts", count: 3, mayCreate: true },
   {
     kind: "templates",
     collection: "site-templates",
@@ -177,36 +179,29 @@ describe("the overview's libraries", () => {
         .getAttribute("href")
     ).toBe("/admin/collections/site-templates/create");
 
-    const counts = ["patterns", "components", "layouts", "templates"].map(
+    const counts = ["patterns", "components", "templates"].map(
       kind =>
         within(screen.getByTestId(`overview-library-${kind}`)).getByTestId(
           "overview-library-count"
         ).textContent
     );
-    expect(counts).toEqual(["12", "8", "3", "5"]);
+    expect(counts).toEqual(["12", "8", "5"]);
   });
 
   it("names each library once, and says what it is in one line", () => {
     show({ libraries: LIBRARIES, usedIn: USES }, 0);
-    const said = ["layouts", "patterns", "components", "templates"].map(
-      kind => {
-        const card = screen.getByTestId(`overview-library-${kind}`);
-        // The card's first link is its name, its one paragraph says what
-        // the library is, and its last link makes a new one.
-        const links = within(card).getAllByRole("link");
-        return [
-          links[0]?.textContent,
-          card.querySelector("p")?.textContent,
-          links.at(-1)?.textContent,
-        ];
-      }
-    );
+    const said = ["patterns", "components", "templates"].map(kind => {
+      const card = screen.getByTestId(`overview-library-${kind}`);
+      // The card's first link is its name, its one paragraph says what
+      // the library is, and its last link makes a new one.
+      const links = within(card).getAllByRole("link");
+      return [
+        links[0]?.textContent,
+        card.querySelector("p")?.textContent,
+        links.at(-1)?.textContent,
+      ];
+    });
     expect(said).toEqual([
-      [
-        "Header & footer",
-        "The header and footer around your pages.",
-        "New header & footer",
-      ],
       [
         "Sections",
         "Ready-made parts of a page. Add one, then change it freely.",
@@ -235,7 +230,6 @@ describe("the overview's libraries", () => {
         .filter(id => id !== "overview-library-count");
     expect(cardsIn(linked)).toEqual([
       "overview-library-components",
-      "overview-library-layouts",
       "overview-library-templates",
     ]);
     expect(cardsIn(copies)).toEqual(["overview-library-patterns"]);
@@ -273,6 +267,25 @@ describe("the overview's libraries", () => {
     expect(
       within(components).getByTestId("overview-library-count").textContent
     ).toBe("8");
+  });
+
+  it("draws no header & footer card: headers and footers are components", () => {
+    // Every library the overview can be answered with, each readable.
+    show(
+      {
+        libraries: LIBRARY_KINDS.map(kind => ({
+          kind,
+          collection: kind,
+          count: 1,
+          mayCreate: true,
+        })),
+        usedIn: USES,
+      },
+      0
+    );
+    expect(screen.queryByTestId("overview-library-layouts")).toBeNull();
+    expect(screen.queryByText(/header & footer/i)).toBeNull();
+    expect(screen.queryByText(/layouts/i)).toBeNull();
   });
 
   it("draws only the libraries the route answers", () => {

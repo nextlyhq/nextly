@@ -17,6 +17,7 @@
 
 import {
   findNode,
+  getBlock,
   isOneParagraphProp,
   isRichTextValue,
   toOneParagraph,
@@ -29,6 +30,7 @@ import {
 import { propPatch } from "../inspector/inspector";
 import type { BuilderOp } from "../op-vocabulary";
 
+import { inlinePropKindAt } from "./inline-prop-kind";
 import { inlinePropsOfKind } from "./inline-target";
 
 /** One passage a canvas may let an author edit in place. */
@@ -256,4 +258,37 @@ export function richInlineTextOp(
   const node = findNode(document.nodes, nodeId);
   if (node === undefined) return null;
   return { kind: "update", id: nodeId, patch: propPatch(node, prop, written) };
+}
+
+/**
+ * The blocks a whole passage keeps and a one-paragraph value cannot: a
+ * heading, a list and a quote. A paste bringing any of them into a Text is
+ * what makes the block a Rich text, so they are kept.
+ */
+const WHOLE_PASSAGE_BLOCKS: ReadonlySet<string> = new Set([
+  "heading",
+  "list",
+  "quote",
+]);
+
+/**
+ * Whether a passage holds a heading, a list or a quote at its top: what a
+ * paste into a one-paragraph value would lose to its words.
+ */
+export function holdsWholePassageBlocks(value: unknown): boolean {
+  return (
+    isRichTextValue(value) &&
+    value.root.children.some(block => WHOLE_PASSAGE_BLOCKS.has(block.type))
+  );
+}
+
+/**
+ * The name of the first whole passage a block type declares (a Rich text's
+ * content), or `undefined` when it declares none.
+ */
+export function wholePassageProp(type: string): string | undefined {
+  const props = getBlock(type)?.props;
+  return Object.keys(props ?? {}).find(
+    prop => inlinePropKindAt(props, prop) === "rich"
+  );
 }

@@ -145,8 +145,8 @@
       "compiled": 4
     },
     "docs/guides/draft-published-status.mdx": {
-      "samples": 4,
-      "compiled": 3
+      "samples": 5,
+      "compiled": 4
     },
     "docs/guides/email.mdx": {
       "samples": 14,
@@ -208,6 +208,10 @@
       "samples": 1,
       "compiled": 1
     },
+    "docs/page-builder/design-panel.mdx": {
+      "samples": 1,
+      "compiled": 0
+    },
     "docs/page-builder/editor.mdx": {
       "samples": 5,
       "compiled": 2
@@ -235,6 +239,10 @@
     "docs/page-builder/named-queries.mdx": {
       "samples": 3,
       "compiled": 3
+    },
+    "docs/page-builder/options.mdx": {
+      "samples": 2,
+      "compiled": 2
     },
     "docs/page-builder/placement.mdx": {
       "samples": 1,
@@ -688,6 +696,9 @@
     "docs/page-builder/named-queries.mdx": {
       "reader-file #1 error TS2307: Cannot find module './app/named-queries' or its corresponding type declarations.": 1,
       "reader-file #2 error TS2307: Cannot find module '../../nextly.config' or its corresponding type declarations.": 1
+    },
+    "docs/page-builder/options.mdx": {
+      "reader-file #1 error TS2307: Cannot find module '../../../../nextly.config' or its corresponding type declarations.": 1
     },
     "docs/page-builder/site-code.mdx": {
       "reader-file #1 error TS2882: Cannot find module or type declarations for side-effect import of '@/nextly/cached-read'.": 1

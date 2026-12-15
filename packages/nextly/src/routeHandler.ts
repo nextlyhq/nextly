@@ -95,6 +95,7 @@ import { listJobsRoute } from "./api/jobs-list-route";
 import { runJobsRoute } from "./api/jobs-run-route";
 import { withLanguageCodeDeprecation } from "./api/language-code-deprecation";
 import { changeLanguages, getLanguages } from "./api/languages";
+import { getMyPreferences, patchMyPreferences } from "./api/me-preferences";
 import {
   getNoticeCount,
   getNoticeKinds,
@@ -501,6 +502,8 @@ export const DIRECT_DISPATCH_SERVICES: ReadonlySet<string> = new Set<string>([
   "scheduledWork",
   "activityLogRead",
   "rolesScreen",
+  // The signed-in person's own preferences (`/api/me/preferences`).
+  "mePreferences",
   // Deleted entries; its handler authenticates, the service decides access.
   "trash",
   // The Email hub's Activity reads (`/api/email-deliveries`).
@@ -2108,6 +2111,16 @@ async function serveServiceRequest(
     return method === "setClosedToSuperAdmin"
       ? setClosedToSuperAdmin(req)
       : getRolesScreen(req);
+  }
+
+  // ==================== MY PREFERENCES DIRECT DISPATCH ====================
+  // The handler signs the person in and refuses an API key itself, and the
+  // change reads its own bounded body, so it intercepts before `req.text()`
+  // and before the `/me` routes' gate, as the roles screen does.
+  if (service === "mePreferences") {
+    return method === "patchMyPreferences"
+      ? patchMyPreferences(req)
+      : getMyPreferences(req);
   }
 
   // ==================== AUTHENTICATION & AUTHORIZATION ====================

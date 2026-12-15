@@ -37,6 +37,17 @@ import {
 } from "@nextlyhq/plugin-sdk/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { LAYOUTS_SLUG } from "../collections/layouts";
+import { PAGES_SLUG } from "../collections/pages";
+import {
+  carryOverMark,
+  holdSetsCarryOverForTestHarness,
+  isCarriedRecord,
+  SETS_CARRY_OVER_CONTEXT_KEY,
+} from "../default-layout/carry-over";
+import { CARRY_OVER_UNFINISHED } from "../default-layout/sets-pass";
+import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
+import { readLayoutSettings } from "../default-layout/store";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
 import { readSiteOption } from "../site-option-read";
@@ -77,6 +88,7 @@ const NOT_CHECKED = "template addresses set in the admin were not checked";
 /** What the probe plugin hands the test: the plugin database. */
 interface Probe {
   db?: PluginDatabase;
+  dialect?: Parameters<typeof carryOverMark>[1];
 }
 
 function probePlugin(probe: Probe): PluginDefinition {
@@ -87,6 +99,7 @@ function probePlugin(probe: Probe): PluginDefinition {
     dependsOn: { [PAGE_BUILDER_PLUGIN_NAME]: "*" },
     init(ctx) {
       probe.db = ctx.db;
+      probe.dialect = ctx.dialect;
     },
   });
 }
@@ -118,15 +131,18 @@ describe.each(getConfiguredTestDialects())(
       await database?.drop();
       database = undefined;
       warnings = [];
+      holdSetsCarryOverForTestHarness(true);
       vi.unstubAllEnvs();
     });
 
     async function startOn(
       on: SiteDatabase,
+      carryOver: "held" | "released" = "held",
       options: Parameters<typeof pageBuilder>[0] = {}
     ): Promise<TestNextly> {
       await current?.destroy();
       current = undefined;
+      holdSetsCarryOverForTestHarness(carryOver === "held");
       current = await createTestNextly({
         adapter: await adapterOn(on),
         logger,
@@ -157,6 +173,13 @@ describe.each(getConfiguredTestDialects())(
     function siteOption(name: string): Promise<string | null> {
       if (probe.db === undefined) throw new Error("the probe did not boot");
       return readSiteOption(probe.db, name);
+    }
+
+    function mark() {
+      if (probe.db === undefined || probe.dialect === undefined) {
+        throw new Error("the probe did not boot");
+      }
+      return carryOverMark(probe.db, probe.dialect);
     }
 
     /** A site whose templates table lacks the column template alternates added. */
@@ -215,7 +238,7 @@ describe.each(getConfiguredTestDialects())(
 
     it("still refuses an address given in code that cannot be served while the templates are behind", async () => {
       const on = await siteBehindOnTemplates();
-      const refused = await startOn(on, {
+      const refused = await startOn(on, "held", {
         templates: { addresses: { ghosts: "/ghosts" } },
       }).then(
         () => undefined,
@@ -229,6 +252,63 @@ describe.each(getConfiguredTestDialects())(
       expect(String(context?.message)).toMatch(
         /There is no collection "ghosts"/
       );
+    });
+
+    it("starts without a page column the carry-over reads, keeps the sets, and carries them over at the next start", async () => {
+      database = await siteDatabase(dialect, "start_before_pages");
+      const t = await startOn(database, "held");
+      const settings = await readLayoutSettings(t.nextly, {
+        layouts: LAYOUTS_SLUG,
+        settings: PAGE_BUILDER_SETTINGS_SLUG,
+      });
+      if (settings.defaultLayout === null) {
+        throw new Error("the start seeded no default set");
+      }
+      // A page on the site's default set, as an upgrading site has them.
+      await t.nextly.create({
+        collection: PAGES_SLUG,
+        data: {
+          title: "Home",
+          slug: "home",
+          content: { formatVersion: 1, kind: "page", nodes: [] },
+          layout: settings.defaultLayout,
+          status: "published",
+        },
+        overrideAccess: true,
+        context: { [SETS_CARRY_OVER_CONTEXT_KEY]: true },
+      });
+      await current?.destroy();
+      current = undefined;
+
+      // The pages table as a site from before pages chose their own header.
+      await renameColumn(database, "dc_pages", "header", "header_later");
+      warnings = [];
+      await startOn(database, "released");
+      expect(
+        warnings.some(
+          line =>
+            line.startsWith(CARRY_OVER_UNFINISHED) && line.includes("header")
+        )
+      ).toBe(true);
+      expect(isCarriedRecord(await mark().read())).toBe(false);
+      const sets = await current!.nextly.find({
+        collection: LAYOUTS_SLUG,
+        status: "all",
+        depth: 0,
+        overrideAccess: true,
+        context: { [SETS_CARRY_OVER_CONTEXT_KEY]: true },
+      });
+      expect(sets.items.length).toBeGreaterThan(0);
+      await current?.destroy();
+      current = undefined;
+
+      await renameColumn(database, "dc_pages", "header_later", "header");
+      warnings = [];
+      await startOn(database, "released");
+      expect(
+        warnings.some(line => line.startsWith(CARRY_OVER_UNFINISHED))
+      ).toBe(false);
+      expect(isCarriedRecord(await mark().read())).toBe(true);
     });
   }
 );
