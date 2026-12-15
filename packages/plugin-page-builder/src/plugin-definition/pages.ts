@@ -583,7 +583,7 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
       const behind = notMigratedIn(error);
       if (behind === null) throw error;
       ctx.logger.warn(
-        `[page-builder] the template addresses set in the admin were not checked at this start: ${behind.message} In development, run \`nextly db:sync\` (a development start also adds it once this start finishes); elsewhere run \`nextly migrate\`. Pages and entries keep the addresses they hold, and the check runs again at the next start.`
+        `[page-builder] the template addresses set in the admin were not checked at this start, because the database is behind the code: ${behind.message} In development, \`nextly db:sync\` adds what is missing, and a development start adds it itself once this start finishes; in production, \`nextly migrate\` does. The addresses given in code were checked; pages and entries keep the addresses they hold, and the stored ones are checked at the next start.`
       );
       return null;
     }

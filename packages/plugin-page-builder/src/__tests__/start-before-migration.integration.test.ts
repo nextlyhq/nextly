@@ -22,7 +22,11 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
-import { definePlugin, type PluginDefinition } from "@nextlyhq/plugin-sdk";
+import {
+  definePlugin,
+  NextlyError,
+  type PluginDefinition,
+} from "@nextlyhq/plugin-sdk";
 import type { PluginDatabase } from "@nextlyhq/plugin-sdk/schema";
 import {
   createTestNextly,
@@ -56,6 +60,30 @@ import {
 
 /** The start passes' mark in the plugin's options table (`start-pass`). */
 const START_PASS_OPTION = "address-claims-settled";
+
+/**
+ * Each start's call of the start-up passes, watched rather than inferred: the
+ * passes run in the background, and on a database that is behind a run of
+ * them could fail before it writes anything, so what they leave cannot tell
+ * a skipped run from one that ran and failed.
+ */
+const passesStarted = vi.hoisted(() => ({ count: 0 }));
+vi.mock("../address-claims/start-pass", async importOriginal => {
+  const original =
+    await importOriginal<typeof import("../address-claims/start-pass")>();
+  return {
+    ...original,
+    runAddressStartup: (
+      ...args: Parameters<typeof original.runAddressStartup>
+    ) => {
+      passesStarted.count += 1;
+      return original.runAddressStartup(...args);
+    },
+  };
+});
+
+/** The warning a start gives when it could not read the stored addresses. */
+const NOT_CHECKED = "template addresses set in the admin were not checked";
 
 /** What the probe plugin hands the test: the plugin database. */
 interface Probe {
@@ -109,7 +137,8 @@ describe.each(getConfiguredTestDialects())(
 
     async function startOn(
       on: SiteDatabase,
-      carryOver: "held" | "released" = "held"
+      carryOver: "held" | "released" = "held",
+      options: Parameters<typeof pageBuilder>[0] = {}
     ): Promise<TestNextly> {
       await current?.destroy();
       current = undefined;
@@ -117,7 +146,7 @@ describe.each(getConfiguredTestDialects())(
       current = await createTestNextly({
         adapter: await adapterOn(on),
         logger,
-        plugins: [pageBuilder(), probePlugin(probe)],
+        plugins: [pageBuilder(options), probePlugin(probe)],
       });
       return current;
     }
@@ -153,66 +182,75 @@ describe.each(getConfiguredTestDialects())(
       return carryOverMark(probe.db, probe.dialect);
     }
 
-    /** Remove the start passes' mark, so the next start owes them a run. */
-    async function forgetStartPasses(): Promise<void> {
-      if (probe.db === undefined) throw new Error("the probe did not boot");
-      const { siteOptions } = await import("../schema/tables");
-      const { eq } = await import("@nextlyhq/plugin-sdk/db");
-      await probe.db
-        .delete(siteOptions)
-        .where(eq(probe.db.table(siteOptions).name, START_PASS_OPTION));
-    }
-
-    it("starts without a template column the release added, says which, and checks the template addresses at the next start", async () => {
-      database = await siteDatabase(dialect, "start_before_templates");
-      await startOn(database);
-      // The start passes ran once: the mark the next start would skip by.
+    /** A site whose templates table lacks the column template alternates added. */
+    async function siteBehindOnTemplates(): Promise<SiteDatabase> {
+      const on = await siteDatabase(dialect, "start_before_templates");
+      database = on;
+      await startOn(on);
+      // Its first start's passes finished, so none is still reading when
+      // the column goes.
       await vi.waitFor(
         async () => expect(await siteOption(START_PASS_OPTION)).not.toBeNull(),
         { timeout: 15_000 }
       );
-      await forgetStartPasses();
       await current?.destroy();
       current = undefined;
-
-      // The templates table as a site from before named template alternates.
       await renameColumn(
-        database,
+        on,
         "dc_templates",
         "alternate_of",
         "alternate_of_later"
       );
+      return on;
+    }
+
+    it("starts without a template column the release added, says which, and checks the template addresses at the next start", async () => {
+      const on = await siteBehindOnTemplates();
       warnings = [];
-      await startOn(database);
-      const skipped = warnings.filter(line =>
-        line.includes("template addresses set in the admin were not checked")
-      );
+      passesStarted.count = 0;
+      await startOn(on);
+      const skipped = warnings.filter(line => line.includes(NOT_CHECKED));
       expect(skipped).toHaveLength(1);
-      expect(skipped[0]).toContain("alternateOf");
+      expect(skipped[0]).toContain('the field "alternateOf"');
       expect(skipped[0]).toContain("nextly db:sync");
-      // The passes that read the same templates wait for the next start.
-      expect(await siteOption(START_PASS_OPTION)).toBeNull();
+      // The passes, which read the same templates, wait for the next start.
+      expect(passesStarted.count).toBe(0);
       await current?.destroy();
       current = undefined;
 
       // The column added, as the development start's apply or a migration
-      // adds it: the next start checks, and runs the passes.
+      // adds it: the next start checks, and runs the passes to the end.
       await renameColumn(
-        database,
+        on,
         "dc_templates",
         "alternate_of_later",
         "alternate_of"
       );
       warnings = [];
-      await startOn(database);
-      expect(
-        warnings.filter(line =>
-          line.includes("template addresses set in the admin were not checked")
-        )
-      ).toEqual([]);
+      await startOn(on);
+      expect(warnings.filter(line => line.includes(NOT_CHECKED))).toEqual([]);
+      expect(passesStarted.count).toBe(1);
       await vi.waitFor(
         async () => expect(await siteOption(START_PASS_OPTION)).not.toBeNull(),
         { timeout: 15_000 }
+      );
+    });
+
+    it("still refuses an address given in code that cannot be served while the templates are behind", async () => {
+      const on = await siteBehindOnTemplates();
+      const refused = await startOn(on, "held", {
+        templates: { addresses: { ghosts: "/ghosts" } },
+      }).then(
+        () => undefined,
+        (error: unknown) => error
+      );
+      expect(NextlyError.is(refused)).toBe(true);
+      const context = (refused as NextlyError).logContext as
+        | { reason?: unknown; message?: unknown }
+        | undefined;
+      expect(context?.reason).toBe("plugin-onready-failed");
+      expect(String(context?.message)).toMatch(
+        /There is no collection "ghosts"/
       );
     });
 
