@@ -18,7 +18,7 @@ import {
   superAdminUser,
   userWhoMay,
 } from "../../../__tests__/fixtures/permission-holders";
-import { defineCollection, text } from "../../../config";
+import { checkbox, defineCollection, text } from "../../../config";
 import type { CollectionEntryService } from "../../../services/collections/collection-entry-service";
 import type { CollectionsHandler } from "../../../services/collections-handler";
 import {
@@ -171,6 +171,48 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
             ({ data }: { data?: Record<string, unknown> }) =>
               data?.body === "name me" && !data.title
                 ? { ...data, title: "Spring launch" }
+                : data,
+          ],
+        },
+      }),
+      // Drafts, with an address field whose rule reads a sibling, and a hook
+      // that titles an untitled entry.
+      defineCollection({
+        slug: "lockable",
+        status: true,
+        fields: [
+          text({
+            name: "slug",
+            required: true,
+            unique: true,
+            access: {
+              update: ({ data }) => data?.lockAddress !== true,
+            },
+          }),
+          checkbox({ name: "lockAddress" }),
+          text({ name: "body" }),
+        ],
+        hooks: {
+          beforeChange: [
+            ({ data }: { data?: Record<string, unknown> }) =>
+              data?.body === "name me" && !data.title
+                ? { ...data, title: "Spring launch" }
+                : data,
+          ],
+        },
+      }),
+      // Drafts, storing addresses as paths, with a hook that titles an
+      // untitled entry "Admin", an address reserved for the site.
+      defineCollection({
+        slug: "nested",
+        status: true,
+        db: { slugPaths: true },
+        fields: [text({ name: "body" })],
+        hooks: {
+          beforeChange: [
+            ({ data }: { data?: Record<string, unknown> }) =>
+              data?.body === "name me" && !data.title
+                ? { ...data, title: "Admin" }
                 : data,
           ],
         },
@@ -509,6 +551,51 @@ describe.each(getConfiguredTestDialects())(
         title: "Spring launch",
         slug: "spring-launch",
       });
+    });
+
+    it("asks a field rule about a made address with the rest of the save beside it", async () => {
+      const t = await boot(dialect);
+      const handler = t.getService("collectionsHandler") as CollectionsHandler;
+      const editor = {
+        id: await superAdminUser(t, "editor"),
+        roles: ["super-admin"],
+      };
+      const id = await createdId(t, "lockable", { title: "", body: "x" });
+      const saved = await handler.updateEntry(
+        {
+          collectionName: "lockable",
+          entryId: id,
+          overrideAccess: false,
+          user: editor,
+        },
+        { body: "name me", lockAddress: true, _overwrite: true }
+      );
+      expect(saved.success, JSON.stringify(saved)).toBe(true);
+      expect(await storedRow(t, "dc_lockable", id)).toEqual({
+        title: "Spring launch",
+        slug: null,
+      });
+    });
+
+    it("refuses a made address the collection cannot store, in a caller's transaction", async () => {
+      const t = await boot(dialect);
+      const entries = (
+        t.getService("collectionsHandler") as CollectionsHandler
+      ).getEntryService() as CollectionEntryService;
+      const caller = {
+        collectionName: "nested",
+        user: { id: await superAdminUser(t, "writer") },
+      };
+      const id = await createdId(t, "nested", { title: "", body: "x" });
+      const updated = await t.adapter.transaction(tx =>
+        entries.updateEntryInTransaction(
+          tx,
+          { ...caller, entryId: id },
+          { body: "name me", _overwrite: true }
+        )
+      );
+      expect(updated.success).toBe(false);
+      expect((await storedRow(t, "dc_nested", id)).slug).toBeNull();
     });
 
     it("keeps an address a person typed, even one shaped like a generated one", async () => {

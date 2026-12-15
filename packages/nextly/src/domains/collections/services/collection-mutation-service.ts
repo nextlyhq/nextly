@@ -9922,7 +9922,7 @@ export class CollectionMutationService extends BaseService {
      * hooks), whether they admit this writer the address made here, asked
      * through the same field-access path as a value the save sent.
      */
-    admits?: (slug: string) => Promise<boolean>;
+    admits?: (slug: string, data: Record<string, unknown>) => Promise<boolean>;
   }): Promise<boolean> {
     const source = addressSourceOnSave({
       keepsStatus: this.keepsStatus(
@@ -9933,12 +9933,16 @@ export class CollectionMutationService extends BaseService {
       publishing: args.data.status === "published",
     });
     if (source === undefined) return false;
-    const slug = await this.deriveSlug(
-      source,
-      args.isSlugTaken,
-      args.collectionName
+    // Stored by the collection's own rule, as a sent address is: a path the
+    // collection cannot store (one reserved for the site) is refused here.
+    const slug = this.slugAsStored(
+      args.collectionName,
+      await this.deriveSlug(source, args.isSlugTaken, args.collectionName),
+      true
     );
-    if (args.admits !== undefined && !(await args.admits(slug))) return false;
+    if (args.admits !== undefined && !(await args.admits(slug, args.data))) {
+      return false;
+    }
     if (args.judge !== undefined) {
       // Only the address is judged, with the whole save beside it, so a
       // validator reading a sibling (the title) sees what the save holds.
@@ -9960,13 +9964,17 @@ export class CollectionMutationService extends BaseService {
    */
   private async slugAdmitted(
     slug: string,
+    /** The save as it stands, so a rule reading a sibling reads what it holds. */
+    data: Record<string, unknown>,
     args: Omit<
       Parameters<CollectionMutationService["keepDeniedFieldsAtStored"]>[0],
       "data"
     >
   ): Promise<boolean> {
     if (args.params.overrideAccess === true) return true;
-    const probe: Record<string, unknown> = { slug };
+    // A copy of the whole save with the address in it, so the rules judge it
+    // as they judge a sent one, and the save itself is not touched.
+    const probe: Record<string, unknown> = { ...detachData(data), slug };
     await this.keepDeniedFieldsAtStored({ ...args, data: probe });
     return probe.slug === slug;
   }
@@ -19943,8 +19951,8 @@ export class CollectionMutationService extends BaseService {
           collection,
           collectionName: params.collectionName,
           isSlugTaken,
-          admits: slug =>
-            this.slugAdmitted(slug, {
+          admits: (slug, data) =>
+            this.slugAdmitted(slug, data, {
               storedId: String(existingEntry.id),
               collectionName: params.collectionName,
               stored: storedForAccess,
@@ -28060,8 +28068,8 @@ export class CollectionMutationService extends BaseService {
           collection,
           collectionName: params.collectionName,
           isSlugTaken,
-          admits: slug =>
-            this.slugAdmitted(slug, {
+          admits: (slug, data) =>
+            this.slugAdmitted(slug, data, {
               storedId: String(existingEntry.id),
               collectionName: params.collectionName,
               stored: storedForAccess,
