@@ -854,6 +854,8 @@ export function useInlineText(
    */
   const session = useRef<{
     finished?: (outcome: InlineEditOutcome) => void;
+    /** Asked to take the caret on when an arrow key reaches an edge. */
+    edge?: InlineEdgeCrossing | undefined;
     opened: string | null;
     /*
      * The words a Menu link's label showed as it opened, which may be its
@@ -871,8 +873,7 @@ export function useInlineText(
   session.current.finished = onFinished;
   // Read at the key press, so a host passing a new function each render
   // does not re-open the edit.
-  const edgeRef = useRef(onEdge);
-  edgeRef.current = onEdge;
+  session.current.edge = onEdge;
 
   /** Take the element back, whatever else happens. */
   const release = useCallback(() => {
@@ -1128,7 +1129,7 @@ export function useInlineText(
     // An arrow key at the start or end of the words takes the caret on to
     // the text before or after them, as in the passages.
     const onArrowKey = (event: KeyboardEvent) => {
-      crossedAtEdge(event, element, edgeRef.current);
+      crossedAtEdge(event, element, session.current.edge);
     };
     const onKeyDown = (event: KeyboardEvent) => {
       // Escape keeps what was typed and ends the edit, as Enter does on a

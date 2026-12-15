@@ -63,7 +63,7 @@ import {
   holdsWholePassageBlocks,
   richInlineTargets,
   richTextChanged,
-  withWholePassage,
+  wholePassageProp,
 } from "./inline-rich-text";
 import { namedTarget } from "./inline-target";
 import {
@@ -382,32 +382,32 @@ function turnsIntoWholePassage(
  * Turn the block into a Rich text holding `words`, a paste's headings and
  * lists with the words around them, as ONE undo step: the editor's own turn,
  * judged as "Turn into" judges it, its new block given the passage as typed
- * rather than its words alone. The page it left, or `null` when it did not.
+ * rather than its words alone. The page it left and the passage's name, or
+ * `null` when it did not.
  */
 function turnHolding(
   editor: EditorState,
   nodeId: string,
   words: unknown
-): BlockDocument | null {
-  const out: { written: BlockDocument | null } = { written: null };
+): { readonly written: BlockDocument; readonly prop: string } | null {
+  const prop = wholePassageProp(PASTED_BLOCKS_TURN_INTO);
+  if (prop === undefined) return null;
+  let written: BlockDocument | null = null;
   runTurnInto(
     {
       document: editor.document,
       apply: op => {
-        const node =
-          op.kind === "turnInto" ? withWholePassage(op.node, words) : null;
-        out.written =
-          op.kind === "turnInto" && node !== null
-            ? editor.apply({ ...op, node })
-            : null;
-        return out.written;
+        if (op.kind !== "turnInto") return null;
+        const node = { ...op.node, props: { ...op.node.props, [prop]: words } };
+        written = editor.apply({ ...op, node });
+        return written;
       },
     },
     nodeId,
     PASTED_BLOCKS_TURN_INTO,
     () => {}
   );
-  return out.written;
+  return written === null ? null : { written, prop };
 }
 
 /**
@@ -572,8 +572,15 @@ interface PasteTurnHost {
   readonly editor: () => EditorState;
   /** The passage as typed, or `null` once the edit is not this one. */
   readonly typed: () => TypedPassage | null;
-  /** The block turned, holding the passage, into the page `written`. */
-  readonly turned: (written: BlockDocument, caret: number | undefined) => void;
+  /**
+   * The block turned into the page `written`, holding the passage as its
+   * `prop`, with the caret where the paste left it.
+   */
+  readonly turned: (
+    written: BlockDocument,
+    prop: string,
+    caret: number | undefined
+  ) => void;
   /** The turn could not be made: the edit is finished as leaving it is. */
   readonly refused: () => void;
 }
@@ -623,11 +630,11 @@ function pastedBlocksTaker(
     const typed = host.typed();
     if (typed === null) return;
     const editor = host.editor();
-    const written = passageMovedOn(editor, typed.editing, typed.opened)
+    const turned = passageMovedOn(editor, typed.editing, typed.opened)
       ? null
       : turnHolding(editor, typed.editing.nodeId, typed.words);
-    if (written === null) host.refused();
-    else host.turned(written, typed.caret);
+    if (turned === null) host.refused();
+    else host.turned(turned.written, turned.prop, typed.caret);
   };
   return whole => {
     if (taking) return true;
@@ -639,31 +646,6 @@ function pastedBlocksTaker(
     queueMicrotask(turn);
     return true;
   };
-}
-
-/**
- * Open a block a paste turned into a Rich text again, once the page holds
- * it, with the caret where the paste left it: the author goes on typing.
- */
-function useReopenTurned(
-  reopen: { current: { nodeId: string; caret: number | undefined } | null },
-  editing: InlineRichTextEditing | null,
-  page: BlockDocument,
-  begin: UseInlineRichTextResult["begin"]
-): void {
-  useEffect(() => {
-    const again = reopen.current;
-    if (again === null || editing !== null) return;
-    reopen.current = null;
-    begin(
-      again.nodeId,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      again.caret
-    );
-  }, [reopen, page, editing, begin]);
 }
 
 /**
@@ -732,15 +714,7 @@ export function useInlineRichText(
    */
   const latest = useRef({ finished: onFinished, load, canvasDocument, onEdge });
   latest.current = { finished: onFinished, load, canvasDocument, onEdge };
-  /*
-   * The passage to open again once the page draws it: a Text a paste of
-   * headings or lists turned into a Rich text, with the caret where the
-   * paste left it.
-   */
-  const reopen = useRef<{
-    nodeId: string;
-    caret: number | undefined;
-  } | null>(null);
+
   /*
    * A passage carried across a frame's page replacement: its words as typed
    * and the baselines it opened with, for the next attach to take up, so the
@@ -1017,8 +991,6 @@ export function useInlineRichText(
     cancel();
   }, [editor.selectedId, editing, cancel]);
 
-  useReopenTurned(reopen, editing, editor.document, begin);
-
   /*
    * Hand the subtree over, and take it back on the way out.
    *
@@ -1084,10 +1056,13 @@ export function useInlineRichText(
       editing,
       editor: () => editorRef.current,
       typed: () => passageTyped(mounted.current, element),
-      turned: (written, caret) => {
+      turned: (written, prop, caret) => {
         letGo();
         report({ status: "written", document: written });
-        reopen.current = { nodeId: editing.nodeId, caret };
+        // Opened again on its passage, with the caret after the paste: the
+        // author goes on typing. The page draws the new block first.
+        handed.current = { element: null, point: null, caret };
+        setEditing({ nodeId: editing.nodeId, prop });
       },
       refused: () => {
         commit();

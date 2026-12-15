@@ -283,18 +283,12 @@ export function holdsWholePassageBlocks(value: unknown): boolean {
 }
 
 /**
- * `node` with `value` as its first whole passage (a Rich text's content), or
- * `null` when its type declares none: what a Text turned into a Rich text by
- * a paste holds, the pasted headings and lists with the words around them.
+ * The name of the first whole passage a block type declares (a Rich text's
+ * content), or `undefined` when it declares none.
  */
-export function withWholePassage(
-  node: BlockNode,
-  value: unknown
-): BlockNode | null {
-  const props = getBlock(node.type)?.props;
-  const name = Object.keys(props ?? {}).find(
+export function wholePassageProp(type: string): string | undefined {
+  const props = getBlock(type)?.props;
+  return Object.keys(props ?? {}).find(
     prop => inlinePropKindAt(props, prop) === "rich"
   );
-  if (name === undefined) return null;
-  return { ...node, props: { ...node.props, [name]: value } };
 }
