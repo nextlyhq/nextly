@@ -313,9 +313,9 @@ test.describe("the Components panel", () => {
     await openBuilder(page, id);
     await openComponents(page);
 
-    await expect(
-      page.getByText("This site has no components yet.")
-    ).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText("No components yet.")).toBeVisible({
+      timeout: 30_000,
+    });
     await expect(page.locator("[data-component-row-place]")).toHaveCount(0);
   });
 

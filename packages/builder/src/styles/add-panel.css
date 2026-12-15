@@ -1019,19 +1019,11 @@
   line-clamp: 2;
 }
 
-/* The heading's family beside its name, and its one line under it. */
+/* The heading's family beside its name; its line is the panels' own. */
 .nx-components-panel__title {
   display: flex;
   align-items: center;
   gap: 0.375rem;
-}
-
-.nx-components-panel__family {
-  margin: 0;
-  padding: 0 0.75rem 0.375rem;
-  font-size: 0.75rem;
-  line-height: 1.4;
-  color: var(--nx-muted-foreground);
 }
 
 /* A row's mark at its end, after its name and words. */
@@ -1104,10 +1096,6 @@
   height: 2.75rem;
   border-radius: 0.375rem;
   background: var(--nx-muted);
-}
-
-.nx-components-panel [data-empty="none"] p + p {
-  margin-top: 0.5rem;
 }
 
 /*

@@ -17,7 +17,10 @@ import {
   render,
   screen,
 } from "@testing-library/react";
+import * as React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { BUILT_IN_BREAKPOINTS } from "@nextlyhq/blocks-engine";
 
 import type { BreakpointSet } from "../styles/breakpoints";
 import { BreakpointSwitcher } from "./breakpoint-switcher";
@@ -82,19 +85,22 @@ describe("choosing a device", () => {
     mount();
     expect(
       screen.getByRole("radio", {
-        name: "Desktop · 992px and wider",
+        name: "Desktop · 992px and wider · previewed at 1280px",
       })
     ).toBeDefined();
   });
 
-  it("describes each device in its accessible name and tooltip as every surface does: its name and the widths it styles", async () => {
+  it("describes each device in its accessible name and tooltip: its name, the widths it styles and the width it is previewed at", async () => {
     // A breakpoint at 991 reads 991 in both: the width an author styles at is
-    // the width the control says, not a rounded one.
+    // the width the control says, not a rounded one. The preview is a sample
+    // inside that range, named after it.
     mount();
     const tablet = screen.getByRole("radio", {
-      name: "Tablet · up to 991px",
+      name: "Tablet · up to 991px · previewed at 820px",
     });
-    expect(await tooltipOf(tablet)).toBe("Tablet · up to 991px");
+    expect(await tooltipOf(tablet)).toBe(
+      "Tablet · up to 991px · previewed at 820px"
+    );
     // A real tooltip, not the browser's slow one on top of it.
     expect(tablet.hasAttribute("title")).toBe(false);
   });
@@ -120,7 +126,7 @@ describe("which device is shown as being styled", () => {
 
   it("shows the chosen device's exact preview width beside the buttons, unrounded", () => {
     mount({ selected: "tablet" });
-    expect(activeWidth()?.textContent).toBe("991px");
+    expect(activeWidth()?.textContent).toBe("820px");
   });
 
   it("shows Desktop's width as the width it is previewed at", () => {
@@ -263,7 +269,7 @@ describe("a stored set the compiler has to reconcile", () => {
     expect(options()).toHaveLength(2);
     expect(
       screen.getByRole("radio", {
-        name: "Beta · up to 991px",
+        name: "Beta · up to 991px · previewed at 820px",
       })
     ).toBeDefined();
   });
@@ -280,7 +286,7 @@ describe("a stored set the compiler has to reconcile", () => {
     });
     expect(
       screen.getByRole("radio", {
-        name: "Tablet · up to 991px",
+        name: "Tablet · up to 991px · previewed at 820px",
       })
     ).toBeDefined();
     expect(screen.queryByRole("radio", { name: /Draft/ })).toBeNull();
@@ -344,8 +350,8 @@ describe("how many devices are buttons", () => {
   it("shows two buttons and no menu for two breakpoints", () => {
     mount({ breakpoints: devicesFor(2) });
     expect(names(options())).toEqual([
-      "Desktop · 1200px and wider",
-      "Laptop · up to 1199px",
+      "Desktop · 1200px and wider · previewed at 1280px",
+      "Laptop · up to 1199px · previewed at 1199px",
     ]);
     expect(moreDevices()).toBeNull();
   });
@@ -359,12 +365,12 @@ describe("how many devices are buttons", () => {
   it("puts the fourth breakpoint in a menu, the base and the two widest staying buttons", () => {
     mount({ breakpoints: devicesFor(4) });
     expect(names(options())).toEqual([
-      "Desktop · 1200px and wider",
-      "Laptop · up to 1199px",
-      "Tablet · up to 991px",
+      "Desktop · 1200px and wider · previewed at 1280px",
+      "Laptop · up to 1199px · previewed at 1199px",
+      "Tablet · up to 991px · previewed at 820px",
     ]);
     expect(openMore().map(item => item.textContent)).toEqual([
-      "Phone L · up to 767px",
+      "Phone L · up to 767px · previewed at 767px",
     ]);
   });
 
@@ -372,18 +378,18 @@ describe("how many devices are buttons", () => {
     mount({ breakpoints: devicesFor(7) });
     expect(options()).toHaveLength(3);
     expect(openMore().map(item => item.textContent)).toEqual([
-      "Phone L · up to 767px",
-      "Phone · up to 575px",
-      "Phone S · up to 375px",
-      "Watch · up to 280px",
+      "Phone L · up to 767px · previewed at 767px",
+      "Phone · up to 575px · previewed at 390px",
+      "Phone S · up to 375px · previewed at 375px",
+      "Watch · up to 280px · previewed at 280px",
     ]);
   });
 
   it("names each device in the menu as its button would be named", () => {
     mount({ breakpoints: devicesFor(5) });
     expect(names(openMore())).toEqual([
-      "Phone L · up to 767px",
-      "Phone · up to 575px",
+      "Phone L · up to 767px · previewed at 767px",
+      "Phone · up to 575px · previewed at 390px",
     ]);
   });
 
@@ -400,7 +406,7 @@ describe("a device chosen from the menu", () => {
   it("emits the breakpoint's id", () => {
     const { onSelect } = mount({ breakpoints: devicesFor(7) });
     const phone = openMore().find(
-      item => item.textContent === "Phone · up to 575px"
+      item => item.textContent === "Phone · up to 575px · previewed at 390px"
     );
     if (phone === undefined) throw new Error("no Phone item");
     fireEvent.click(phone);
@@ -411,19 +417,19 @@ describe("a device chosen from the menu", () => {
     mount({ breakpoints: devicesFor(7), selected: "phone" });
     const trigger = moreDevices();
     expect(trigger?.getAttribute("aria-label")).toBe(
-      "More devices, styling Phone · up to 575px"
+      "More devices, styling Phone · up to 575px · previewed at 390px"
     );
     expect(trigger?.getAttribute("data-styling")).toBe("");
-    expect(activeWidth()?.textContent).toBe("575px");
+    expect(activeWidth()?.textContent).toBe("390px");
   });
 
   it("leaves no button checked, and the buttons where they were", () => {
     mount({ breakpoints: devicesFor(7), selected: "phone" });
     expect(checked()).toEqual([]);
     expect(names(options())).toEqual([
-      "Desktop · 1200px and wider",
-      "Laptop · up to 1199px",
-      "Tablet · up to 991px",
+      "Desktop · 1200px and wider · previewed at 1280px",
+      "Laptop · up to 1199px · previewed at 1199px",
+      "Tablet · up to 991px · previewed at 820px",
     ]);
   });
 
@@ -440,7 +446,7 @@ describe("a device chosen from the menu", () => {
       item => item.getAttribute("aria-checked") === "true"
     );
     expect(marked.map(item => item.textContent)).toEqual([
-      "Phone S · up to 375px",
+      "Phone S · up to 375px · previewed at 375px",
     ]);
   });
 
@@ -481,7 +487,9 @@ describe("the menu's button while a device in it is styled", () => {
     mount({ breakpoints: devicesFor(7), selected: "phone" });
     const trigger = moreDevices();
     if (trigger === null) throw new Error("no More devices button");
-    expect(await tooltipOf(trigger)).toBe("Phone · up to 575px");
+    expect(await tooltipOf(trigger)).toBe(
+      "Phone · up to 575px · previewed at 390px"
+    );
   });
 });
 
@@ -594,5 +602,70 @@ describe("a previewed width on a site with no viewport breakpoints", () => {
   it("offers the Desktop width to type over", () => {
     mount({ breakpoints: none(), previewWidth: null, onPreviewWidth: vi.fn() });
     expect(activeWidth()?.textContent).toBe("1280px");
+  });
+});
+
+describe("the built-in screen sizes", () => {
+  const builtIn = { breakpoints: BUILT_IN_BREAKPOINTS } as const;
+
+  it("previews Desktop at 1280, Tablet at 820 and Mobile at 390, beside the buttons", () => {
+    const shown = (selected: string): string | null | undefined => {
+      cleanup();
+      mount({ ...builtIn, selected });
+      return activeWidth()?.textContent;
+    };
+    expect(shown("base")).toBe("1280px");
+    expect(shown("tablet")).toBe("820px");
+    expect(shown("mobile")).toBe("390px");
+  });
+
+  it("names each device's preview width and the widths it styles, in its tooltip", async () => {
+    // The screen sizes stay where the layout switches (up to 1024 and 640);
+    // the preview width is a sample inside them.
+    mount(builtIn);
+    expect(names(options())).toEqual([
+      "Desktop · 1025px and wider · previewed at 1280px",
+      "Tablet · up to 1024px · previewed at 820px",
+      "Mobile · up to 640px · previewed at 390px",
+    ]);
+    expect(
+      await tooltipOf(screen.getByRole("radio", { name: /^Mobile/ }))
+    ).toBe("Mobile · up to 640px · previewed at 390px");
+  });
+
+  it("goes back to the device's preview width after a typed width and Reset", () => {
+    // As the editor holds it: a typed width in place of the device's own,
+    // `null` for the device's own.
+    function Harness(): React.JSX.Element {
+      const [previewed, setPreviewed] = React.useState<number | null>(null);
+      return (
+        <TooltipProvider delayDuration={0}>
+          <BreakpointSwitcher
+            breakpoints={BUILT_IN_BREAKPOINTS}
+            selected="mobile"
+            onSelect={vi.fn()}
+            status="ready"
+            previewWidth={previewed}
+            onPreviewWidth={setPreviewed}
+          />
+        </TooltipProvider>
+      );
+    }
+    render(<Harness />);
+    expect(activeWidth()?.textContent).toBe("390px");
+
+    fireEvent.click(screen.getByRole("button", { name: /^Preview width/ }));
+    const field = screen.getByRole("spinbutton", { name: "Preview width" });
+    fireEvent.change(field, { target: { value: "600" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(activeWidth()?.textContent).toBe("600px");
+    // Still Mobile: a typed width previews, it never changes the device.
+    expect(checked().map(option => option.getAttribute("aria-label"))).toEqual([
+      expect.stringMatching(/^Mobile/),
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(activeWidth()?.textContent).toBe("390px");
+    expect(screen.queryByRole("button", { name: "Reset" })).toBeNull();
   });
 });
