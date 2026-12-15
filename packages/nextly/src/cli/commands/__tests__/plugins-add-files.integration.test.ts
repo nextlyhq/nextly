@@ -274,6 +274,8 @@ describe("nextly plugins add adds a plugin's env vars and project files", () => 
               { path: "app/acme/sitemap/route.ts", sha256: sha(SITEMAP_ROUTE) },
               { path: "src/proxy.ts", sha256: sha(PROXY) },
             ],
+            // The access approved, which the access step records beside the files.
+            access: expect.objectContaining({ version: "1.0.0" }),
           },
         },
       });
