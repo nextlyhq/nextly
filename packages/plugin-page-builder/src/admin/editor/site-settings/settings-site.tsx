@@ -59,7 +59,7 @@ import {
 } from "react";
 
 import type { SiteSettingsRead } from "../../../library-contract";
-import { SiteFontsTab } from "../../fonts/fonts-tab";
+import type { SiteFontsTab as SiteFontsTabPart } from "../../fonts/fonts-tab";
 import { lazyPart } from "../../lazy-part";
 import { GeneralTab } from "../../settings/general-tab";
 import {
@@ -94,6 +94,16 @@ import {
  */
 const SiteCodeSection: typeof SiteCodeSectionPart = lazyPart(() =>
   import("./site-code-settings").then(m => m.SiteCodeSection)
+);
+
+/**
+ * The site's fonts, fetched when the Fonts tab is first drawn rather than with
+ * Settings: the fonts screen brings the font catalogue, the upload form and
+ * their checks, which someone who never opens Fonts has no use for. The
+ * Design panel fetches the same screen the same way.
+ */
+const SiteFontsTab: typeof SiteFontsTabPart = lazyPart(() =>
+  import("../../fonts/fonts-tab").then(m => m.SiteFontsTab)
 );
 
 /** The site's settings read, as Page settings asks for it. */
