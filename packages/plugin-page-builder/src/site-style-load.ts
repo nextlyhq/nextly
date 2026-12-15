@@ -6,6 +6,10 @@
  * server-only entry the published render loads through; browser entries
  * reach `site-style-storage` directly.
  *
+ * Design changes still waiting to be published are left out: a published
+ * page draws the design as it was last published. A render the route grants
+ * drafts (the builder's Preview) asks for them with `draft: true`.
+ *
  * The defaults a host hands it are its own config, which names none of the
  * looks its blocks supply (a Section's Hero, an Image's Circle). The canvas
  * adds those to its class library, so this load adds the same set, from the
@@ -29,6 +33,7 @@ import {
 } from "./site-style";
 import {
   type loadSiteStyle as loadStoredSiteStyle,
+  readPublishedSiteStyle,
   readStoredSiteStyle,
   resolvedSiteStyleOf,
 } from "./site-style-storage";
@@ -71,6 +76,14 @@ export async function loadSiteStyle(
      */
     defaults?: SiteStyleOptions;
     readonly blocks?: Pick<BlockRegistryReader, "all">;
+    /**
+     * Whether the design changes still waiting to be published are drawn:
+     * for a render a route says may draw drafts, as a route helper tells its
+     * `siteStyles` provider (`read: ({ drafts }) => loadSiteStyle({ …,
+     * draft: drafts })`). Absent or false: the design as published, which is
+     * what a visitor gets.
+     */
+    readonly draft?: boolean;
   }
 ): Promise<SiteStyleData> {
   // Read as the server, whoever the page is drawn for: this returns only the
@@ -79,11 +92,15 @@ export async function loadSiteStyle(
   // the Single's read permission guards (its version list, a version, a diff
   // or the autosave) is read here. The trust stays inside this loader; a
   // caller has no option to change it.
-  const stored = await readStoredSiteStyle({
-    nextly: args.nextly,
-    overrideAccess: true,
-    ...(args.slug === undefined ? {} : { slug: args.slug }),
-  });
+  const slug = args.slug === undefined ? {} : { slug: args.slug };
+  const stored =
+    args.draft === true
+      ? await readStoredSiteStyle({
+          nextly: args.nextly,
+          overrideAccess: true,
+          ...slug,
+        })
+      : await readPublishedSiteStyle({ nextly: args.nextly, ...slug });
   // The looks are taken after the read, not before it: a host's reader may
   // start the site on its first read, and the site's plugins register their
   // blocks as it starts.

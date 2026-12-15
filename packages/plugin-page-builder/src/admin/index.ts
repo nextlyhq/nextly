@@ -69,6 +69,7 @@ import type {
 } from "./DeleteComponentAction";
 import type { SetBuilderView as SetBuilderViewPart } from "./editor/header-footer/set-builder-view";
 import type { PageBuilderView as PageBuilderViewPart } from "./editor/PageBuilderView";
+import type { DesignChangesOffer as DesignChangesOfferPart } from "./editor/top-bar/design-changes-offer";
 import { registerEntryDesignColumn } from "./entry-design-column";
 import type { EntryDesignSection as EntryDesignSectionPart } from "./EntryDesignSection";
 import type { FontsPage as FontsPagePart } from "./fonts/FontsPage";
@@ -120,6 +121,15 @@ const BindingsToFixPage: typeof BindingsToFixPagePart = lazyPart(() =>
 // so a publish waits for its code, and is refused if that never arrives.
 const BlocksField: typeof BlocksFieldPart = lazyPart(
   () => withEditorStylesheet(import("./BlocksField")).then(m => m.BlocksField),
+  { holdsActions: PUBLISHING_ACTIONS }
+);
+// Offers the design changes waiting before a page's Publish, from the form
+// and from the page editor alike, so a publish waits for its code too.
+const DesignChangesOffer: typeof DesignChangesOfferPart = lazyPart(
+  () =>
+    withEditorStylesheet(import("./editor/top-bar/design-changes-offer")).then(
+      m => m.DesignChangesOffer
+    ),
   { holdsActions: PUBLISHING_ACTIONS }
 );
 const ComponentListTools: typeof ComponentListToolsPart = lazyPart(() =>
@@ -350,6 +360,9 @@ registerComponents(COMPONENTS);
 // document with a blocks field, drawn or not. Light: its section is fetched
 // when first drawn.
 registerFieldTypeCompanion(BLOCKS_TYPE, PublishOfferCompanion);
+// The design changes waiting, offered before a publish of any document with a
+// blocks field, once, whichever view of it is open.
+registerFieldTypeCompanion(BLOCKS_TYPE, DesignChangesOffer);
 // "Export" on the Components, Patterns and Layouts lists.
 registerExportActions();
 // "Delete component…" on the component store's list is registered by the
