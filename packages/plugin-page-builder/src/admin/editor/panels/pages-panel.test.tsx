@@ -576,6 +576,8 @@ describe("the list", () => {
     expect(param(reads.at(-1), "collection")).toBe("pages");
     expect(screen.getByRole("button", { name: "Home" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Blog post" })).toBeTruthy();
+    // The count is the first answer's, whatever a later page counts.
+    expect(screen.getByRole("button", { name: "Pages, 2" })).toBeTruthy();
     // The last answer named no further page.
     expect(
       screen.queryByRole("button", { name: "Show more pages" })
@@ -731,6 +733,104 @@ describe("each group's own count", () => {
     // The search matched no post: no Posts group under it.
     expect(screen.queryByRole("region", { name: "Posts" })).toBeNull();
     expect(groupHeadings()).toEqual(["Pages, 1", "Collection templates, 1"]);
+  });
+});
+
+describe("a group's own reads", () => {
+  /** The first answer: Home, and Pages going on from cursor-1. */
+  const firstAnswer = () =>
+    listing([item("a", "Home")], "cursor-1", [
+      {
+        slug: "pages",
+        label: "Page",
+        pluralLabel: "Pages",
+        primary: true,
+        total: 2,
+        hasNext: true,
+      },
+    ]);
+
+  it("abandons a group's read when the search changes, and shows nothing it answers late", async () => {
+    const late = deferred<unknown>();
+    answer = async read =>
+      param(read, "collection") === "pages" ? late.promise : firstAnswer();
+    render(<Harness />);
+    await screen.findByRole("button", { name: "Home" });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Show more pages" })
+    );
+    const groupRead = reads.at(-1);
+    expect(param(groupRead, "collection")).toBe("pages");
+
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "Search pages" }),
+      "h"
+    );
+    await waitFor(() => expect(groupRead?.signal.aborted).toBe(true));
+    await screen.findByRole("button", { name: "Home" });
+    late.resolve(listing([item("b", "Late")]));
+    await new Promise(settle => setTimeout(settle, 20));
+    expect(screen.queryByRole("button", { name: "Late" })).toBeNull();
+  });
+
+  it("says when a group's next rows could not be read, and Retry reads them again", async () => {
+    let fail = true;
+    answer = async read => {
+      if (param(read, "collection") !== "pages") return firstAnswer();
+      if (fail) throw new Error("offline");
+      return listing([item("b", "Pricing")]);
+    };
+    render(<Harness />);
+    await screen.findByRole("button", { name: "Home" });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Show more pages" })
+    );
+    await screen.findByText("Couldn’t load the pages.");
+    // Home stays: only the group's next rows failed.
+    expect(screen.getByRole("button", { name: "Home" })).toBeTruthy();
+
+    fail = false;
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await screen.findByRole("button", { name: "Pricing" });
+    expect(param(reads.at(-1), "before")).toBe("cursor-1");
+    expect(screen.queryByText("Couldn’t load the pages.")).toBeNull();
+  });
+
+  it("drops a group's read started while the list reads again", async () => {
+    // "Show more" pressed while the list reads again after a rename: its
+    // rows are from the old answer's cursor and never join the new list.
+    const late = deferred<unknown>();
+    const again = deferred<unknown>();
+    let listReads = 0;
+    answer = async read => {
+      if (param(read, "collection") === "pages") return late.promise;
+      listReads += 1;
+      return listReads === 1 ? firstAnswer() : again.promise;
+    };
+    render(<Harness />);
+    await screen.findByRole("button", { name: "Home" });
+    client.renamePage.mockResolvedValue(item("a", "Home page"));
+    await choose("Home", "Rename");
+    const field = screen.getByRole("textbox", { name: "Page title" });
+    await userEvent.clear(field);
+    await userEvent.type(field, "Home page{Enter}");
+    // The list's read again is on its way, and Show more is pressed.
+    await waitFor(() => expect(listReads).toBe(2));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Show more pages" })
+    );
+    const groupRead = reads.at(-1);
+    expect(param(groupRead, "collection")).toBe("pages");
+
+    again.resolve(firstAnswer());
+    await screen.findByRole("button", { name: "Home" });
+    late.resolve(listing([item("z", "Stale row")]));
+    await new Promise(settle => setTimeout(settle, 20));
+    expect(screen.queryByRole("button", { name: "Stale row" })).toBeNull();
+    // The new list's own Show more is still there to press.
+    expect(
+      screen.getByRole("button", { name: "Show more pages" })
+    ).toBeTruthy();
   });
 });
 

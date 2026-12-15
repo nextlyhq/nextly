@@ -439,6 +439,10 @@ function usePagesList(query: string): PagesList {
     string | undefined
   >(undefined);
   const reading = React.useRef(new Set<AbortController>());
+  // Which first answer the groups on screen came from, counted: a group's
+  // read started under an earlier one (a "Show more" pressed while the list
+  // reads again after a rename) is dropped, since its cursor is that answer's.
+  const shownAnswer = React.useRef(0);
   const abandon = React.useCallback(() => {
     for (const controller of reading.current) controller.abort();
     reading.current.clear();
@@ -479,35 +483,35 @@ function usePagesList(query: string): PagesList {
   const readGroup = React.useCallback(
     (collection: string, before: string | undefined) => {
       setGroup(collection, group => ({ ...group, state: "loading" }));
+      const under = shownAnswer.current;
       const { signal, answer } = ask({
         collection,
         ...(before === undefined ? {} : { before }),
       });
+      const stale = () => signal.aborted || shownAnswer.current !== under;
       const failed = () =>
         setGroup(collection, group => ({ ...group, state: "failed" }));
       answer
         .then(body => {
-          if (signal.aborted) return;
+          if (stale()) return;
           if (!isListAnswer(body)) {
             failed();
             return;
           }
-          const own = body.meta.collections.find(
-            entry => entry.slug === collection
-          );
+          // The count stays the first answer's: a later page counts every
+          // row behind its cursor, the ones withheld from this author too.
           setGroup(collection, group => ({
             ...group,
             items: [
               ...group.items,
               ...body.items.filter(item => item.collection === collection),
             ],
-            total: own?.total ?? group.total,
             next: body.meta.hasNext ? body.meta.nextBefore : undefined,
             state: "ready",
           }));
         })
         .catch(() => {
-          if (!signal.aborted) failed();
+          if (!stale()) failed();
         });
     },
     [ask, setGroup]
@@ -536,6 +540,7 @@ function usePagesList(query: string): PagesList {
             return;
           }
           const read = groupsOfAnswer(body);
+          shownAnswer.current += 1;
           setGroups(read);
           setState("ready");
           // The plugin's own Pages, named whatever the search: kept from the

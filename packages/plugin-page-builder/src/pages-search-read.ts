@@ -110,9 +110,11 @@ interface CollectionHits {
    */
   readonly total: number;
   /**
-   * Present where core refused this caller the collection, or its read
-   * failed: it is left out of the answer's collections, so a caller is
-   * never told of, or counted, a collection they may not read.
+   * Present where core refused this caller the collection, its read failed,
+   * or it was never asked (the search cannot match it, or no page asked for
+   * by reference is in it): it is left out of the answer's collections, so
+   * a caller is never told of, or counted, a collection core has not said
+   * they may read.
    */
   readonly withheld?: true;
 }
@@ -122,7 +124,7 @@ function noHits(start: number): CollectionHits {
   return { hits: [], reached: start, more: false, total: 0 };
 }
 
-/** A collection left out of the answer: refused to this caller, or unread. */
+/** A collection left out of the answer's collections: refused, or unread. */
 function withheldHits(start: number): CollectionHits {
   return { ...noHits(start), withheld: true };
 }
@@ -403,7 +405,8 @@ async function readCollection(
   start: number
 ): Promise<CollectionHits> {
   const where = whereFor(source, request);
-  if (where === NO_MATCH) return noHits(start);
+  // Core is not asked, so whether this caller may read it is not known.
+  if (where === NO_MATCH) return withheldHits(start);
   const first = await readRows(source, request, reads, where, start);
   if (first === REFUSED) return withheldHits(start);
   if (first === undefined) return noHits(start);

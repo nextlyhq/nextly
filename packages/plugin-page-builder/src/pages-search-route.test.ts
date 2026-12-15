@@ -1800,6 +1800,33 @@ describe("each page collection's own count", () => {
     expect(answer.meta.total).toBe(1);
   });
 
+  it("neither names nor counts a collection core was never asked about", async () => {
+    // A search cannot match a collection with no title field, and a read by
+    // reference skips every collection none of its pages is in: core never
+    // says whether this caller may read either, so neither is named.
+    const { reads, find } = readsOver(
+      [
+        record("pages"),
+        record("untitled", { fields: [{ name: "content", type: "blocks" }] }),
+      ],
+      async () => rows([{ id: "p1", title: "About" }])
+    );
+
+    const searched = await readPagesSearch(request({ search: "ab" }), reads);
+    expect(readCollections(find)).toEqual(["pages"]);
+    expect(searched.meta.collections?.map(entry => entry.slug)).toEqual([
+      "pages",
+    ]);
+
+    const named = await readPagesSearch(
+      request({ refs: [{ collection: "untitled", id: "u1" }] }),
+      reads
+    );
+    expect(named.meta.collections?.map(entry => entry.slug)).toEqual([
+      "untitled",
+    ]);
+  });
+
   it("neither names nor counts a collection whose read failed", async () => {
     const { reads } = readsOver(
       [record("pages"), record("posts")],
