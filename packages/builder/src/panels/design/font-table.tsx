@@ -15,6 +15,7 @@ import { DataTableView, type NextlyColumn } from "@nextlyhq/plugin-sdk/admin";
 import * as React from "react";
 
 import { FONT_JOB_WORDS } from "../../glossary/editor-words";
+import { USAGE_COUNT_WORDS } from "../../glossary/words";
 import { listedWords } from "../../styles/shared-style-library";
 
 import {
@@ -32,6 +33,7 @@ import {
 } from "./font-uses-view";
 import { KeepOrRemove, Refusal, useRefusableWrite } from "./panel-actions";
 import { usePanelFont } from "./panel-fonts";
+import { variableStatus } from "./variable-usage";
 
 /** What a row's Used says of a font nothing is known to use. */
 const NOT_USED = "Not used";
@@ -251,7 +253,21 @@ function FontDetails({ family }: { family: SiteFamily }): React.JSX.Element {
   );
 }
 
-/** What a row's Used says: its jobs, then its places, or "Not used". */
+/**
+ * What Used says of a font no job uses and no counted place is known to:
+ * "Not used" only where that is known, because no variable names the font or
+ * every page has been counted. While its variables' count is missing (not
+ * read yet, or its read failed) or partial, a page not counted may use it, so
+ * it says what the variables' own rows say ("Not counted yet"): a font that
+ * reads as unused is one an author takes as safe to remove.
+ */
+function noUseWords(here: FamilyUsesHere): string {
+  if (here.uses.counted.length === 0) return NOT_USED;
+  if (here.reach === undefined) return USAGE_COUNT_WORDS.notCountedYet;
+  return here.reach.complete ? NOT_USED : variableStatus(here.reach);
+}
+
+/** What a row's Used says: its jobs, then its places, or how far it is used. */
 function UsedCell({
   here,
   onOpenTokens,
@@ -261,7 +277,7 @@ function UsedCell({
 }): React.JSX.Element {
   const jobs = jobsOf(here);
   const places = placesUsed(here.reach);
-  if (jobs.length === 0 && places === undefined) return <>{NOT_USED}</>;
+  if (jobs.length === 0 && places === undefined) return <>{noUseWords(here)}</>;
   return (
     <span className="nx-font-table__used">
       {jobs.join(", ")}

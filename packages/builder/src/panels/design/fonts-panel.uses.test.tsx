@@ -248,6 +248,39 @@ describe("where a font is used", () => {
     );
     expect(usedCell("Inter").textContent).toBe("Not used");
   });
+
+  it("says Not used only once every page is counted, never while its count is partial or missing", async () => {
+    // Counted in part, no place found yet: pages not counted may use it.
+    const partial = { ...reach(0), complete: false };
+    panel({
+      usage: access({ "font.display": partial, "font.quote": partial }),
+    });
+    await waitFor(() =>
+      expect(usedCell("Lora").textContent).toBe("Not counted yet")
+    );
+    cleanup();
+
+    // A count that fails says nothing either way.
+    panel({
+      usage: {
+        ...access({}),
+        usage: async () => {
+          throw new Error("The count could not be read");
+        },
+      },
+    });
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(usedCell("Lora").textContent).toBe("Not counted yet");
+    cleanup();
+
+    // Every page counted and none uses it: now it is not used.
+    panel({
+      usage: access({ "font.display": reach(0), "font.quote": reach(0) }),
+    });
+    await waitFor(() => expect(usedCell("Lora").textContent).toBe("Not used"));
+  });
 });
 
 describe("removing a font in use", () => {
