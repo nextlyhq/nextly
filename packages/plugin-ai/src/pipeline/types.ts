@@ -84,14 +84,13 @@ export interface ModelAnswer {
 }
 
 /**
- * The model's answer as the pipeline hands it on: read as JSON where it is
- * JSON, and whether core's check of the task's output shape passed it. An
- * unchecked answer (a run with no check to call) is only ever handed back to
- * the caller, for core to check at the end: never written or kept.
+ * An answer as the cache and the result step are handed it: one core's own
+ * check of the task's output shape passed, as the value core made of it.
+ * The cache's own lookup answers with one too, which is checked again
+ * before it is used.
  */
 export interface HandedAnswer {
   readonly answer: unknown;
-  readonly checked: boolean;
 }
 
 /**
@@ -164,7 +163,7 @@ export interface PipelineSteps {
     span: Span
   ): Promise<ModelAnswer>;
   /** Core's check of the answer against the task's output shape. */
-  check(run: PipelineRun, answer: ModelAnswer): Promise<AnswerCheck>;
+  check(run: PipelineRun, answer: unknown): Promise<AnswerCheck>;
   /** Keeps an answer that passed core's check, for a later run of the same input. */
   cacheKeep(
     run: PipelineRun,

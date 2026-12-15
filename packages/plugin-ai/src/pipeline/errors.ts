@@ -10,6 +10,7 @@ import type { AIModelRole } from "nextly/ai-contract";
 export const AI_RUN_CODES = [
   "AI_TASK_NOT_DESCRIBED",
   "AI_TARGET_NOT_AN_ENTRY",
+  "AI_TARGET_NOT_FOUND",
   "AI_RUN_HAS_NO_READER",
   "AI_CALLER_NOT_RECHECKABLE",
   "AI_CALLER_NO_LONGER_STANDS",
@@ -25,12 +26,14 @@ type AIRunCode = (typeof AI_RUN_CODES)[number];
 
 /**
  * The status each code answers with over HTTP: 400 when the run asks what
- * its task can't do, 401 when its caller no longer stands, 502 when the provider failed, 504 when it took too long, 503 when the site can't do what
+ * its task can't do, 401 when its caller no longer stands, 404 when what it
+ * names isn't there for its caller, 502 when the provider failed, 504 when it took too long, 503 when the site can't do what
  * the task asks yet.
  */
 const STATUS: Record<AIRunCode, number> = {
   AI_TASK_NOT_DESCRIBED: 503,
   AI_TARGET_NOT_AN_ENTRY: 400,
+  AI_TARGET_NOT_FOUND: 404,
   AI_RUN_HAS_NO_READER: 400,
   AI_CALLER_NOT_RECHECKABLE: 503,
   AI_CALLER_NO_LONGER_STANDS: 401,
@@ -137,16 +140,30 @@ export function taskNotDescribed(task: string): NextlyError {
 }
 
 /**
- * The task reads an entry's fields, and the run names a collection without
- * an entry in it.
+ * The task reads an entry's fields, and the run names no one entry or
+ * Single: a whole collection (`collection`), or nothing at all (null).
  */
 export function targetNotAnEntry(
   task: string,
-  collection: string
+  collection: string | null
 ): NextlyError {
+  const named = collection === null ? "none" : `"${collection}" without one`;
   return aiRunError(
     "AI_TARGET_NOT_AN_ENTRY",
-    `The AI task "${task}" reads the fields of one entry, and this run names "${collection}" without one, so there was nothing to read. Run it on one entry, or on a Single. Nothing was sent to a model.`,
+    `The AI task "${task}" reads the fields of one entry, and this run names ${named}, so there was nothing to read. Run it on one entry, or on a Single. Nothing was sent to a model.`,
+    { task, collection }
+  );
+}
+
+/**
+ * What the run names isn't there for its caller: a collection or Single the
+ * site doesn't have (or whose record couldn't be read), or an entry that is
+ * gone or that the caller may not read, which core answers alike.
+ */
+export function targetNotFound(task: string, collection: string): NextlyError {
+  return aiRunError(
+    "AI_TARGET_NOT_FOUND",
+    `The AI task "${task}" can't run: what this run names in "${collection}" isn't there, or isn't one its caller may read. Nothing was read or sent to a model.`,
     { task, collection }
   );
 }

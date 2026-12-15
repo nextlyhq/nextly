@@ -9,14 +9,25 @@ import {
 } from "./never-send";
 import { createNeverSendStore } from "./never-send-store";
 
-/** What the site says of one collection, as its registry records it. */
+/**
+ * What the site's registry says of a collection or Single a run or the
+ * never-send list names.
+ */
 export interface CollectionFacts {
-  /** Whether the site has the collection at all. */
-  readonly exists: boolean;
+  /**
+   * What the slug names: a collection, a Single, or nothing the site has. A
+   * registry that can't tell (its read failed) answers as if nothing,
+   * refusing the run rather than sending without its protections.
+   */
+  readonly kind: "collection" | "single" | "none";
   /** Its top-level field names, lowered; null where the site doesn't list them. */
   readonly fieldNames: ReadonlySet<string> | null;
-  /** The dotted paths of its password-typed fields, at any depth. */
-  readonly passwordFields: ReadonlySet<string>;
+  /**
+   * The dotted paths of its fields held back by their type (password and
+   * email fields), at any depth, and of components whose fields can't be
+   * read here, held back whole.
+   */
+  readonly heldBackPaths: ReadonlySet<string>;
   /** Whether it holds what visitors sent through forms: nothing of it is sent. */
   readonly holdsSubmissions: boolean;
 }
@@ -47,25 +58,65 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** The dotted paths of the password-typed fields in `fields`, at any depth. */
-function passwordPaths(
+/** The field types whose every value is held back, whatever the field's name. */
+const HELD_BACK_TYPES: ReadonlySet<string> = new Set(["password", "email"]);
+
+/** The field types that hold a component's fields: one component, or one of several. */
+const COMPONENT_TYPES: ReadonlySet<string> = new Set([
+  "component",
+  "fieldGroup",
+]);
+
+/**
+ * The dotted paths, under `above`, of the fields in `fields` held back by
+ * their type, at any depth: inside groups and repeaters, and inside the
+ * components a component field names, read from the components the site
+ * declares in code. A component field whose components can't all be read
+ * here (one made in the admin) is held back whole, since what is in it
+ * can't be judged.
+ */
+function heldBackPathsOf(
   fields: unknown,
+  components: (slug: string) => unknown,
   above: readonly string[] = []
 ): string[] {
   if (!Array.isArray(fields)) return [];
   return fields.flatMap((field: unknown) => {
     if (!isRecord(field) || typeof field["name"] !== "string") return [];
     const at = [...above, field["name"]];
-    if (field["type"] === "password") return [at.join(".")];
-    const inner = [field["fields"], ...blockFields(field["blocks"])];
-    return inner.flatMap(each => passwordPaths(each, at));
+    const type = field["type"];
+    if (typeof type === "string" && HELD_BACK_TYPES.has(type)) {
+      return [at.join(".")];
+    }
+    if (typeof type === "string" && COMPONENT_TYPES.has(type)) {
+      const named = field["component"];
+      const several = field["components"];
+      const slugs =
+        typeof named === "string"
+          ? [named]
+          : Array.isArray(several)
+            ? several.filter((slug): slug is string => typeof slug === "string")
+            : [];
+      const declared = slugs.map(components);
+      if (slugs.length === 0 || declared.some(each => !isRecord(each))) {
+        return [at.join(".")];
+      }
+      return declared.flatMap(each =>
+        heldBackPathsOf(isRecord(each) ? each["fields"] : [], components, at)
+      );
+    }
+    return heldBackPathsOf(field["fields"], components, at);
   });
 }
 
-/** The field lists of a blocks field's blocks. */
-function blockFields(blocks: unknown): unknown[] {
-  return Array.isArray(blocks)
-    ? blocks.map((block: unknown) => (isRecord(block) ? block["fields"] : []))
+/** Each field's name, of a registry's field list. */
+function namesOf(fields: unknown): string[] {
+  return Array.isArray(fields)
+    ? fields.flatMap((field: unknown) =>
+        isRecord(field) && typeof field["name"] === "string"
+          ? [field["name"]]
+          : []
+      )
     : [];
 }
 
@@ -95,52 +146,60 @@ export function siteOf(ctx: PluginContext): PipelineSite {
       return isRecord(entry) ? entry : null;
     },
     neverSend: () => store.read(),
-    collectionFacts: async collection => {
-      if (collection === USERS_COLLECTION) {
+    collectionFacts: async slug => {
+      // The components the site declares in code, by slug: what a component
+      // field's fields are judged by.
+      const declared: readonly unknown[] = ctx.config.fieldGroups ?? [];
+      const components = (component: string) =>
+        declared.find(each => isRecord(each) && each["slug"] === component);
+      if (slug === USERS_COLLECTION) {
         return {
-          exists: true,
+          kind: "collection",
           fieldNames: null,
-          passwordFields: new Set(["password"]),
+          heldBackPaths: new Set(["password", "email"]),
           holdsSubmissions: false,
         };
       }
-      // Read as the system: what the site records of the collection, not
-      // its content.
+      // Read as the system: what the site records, not its content. Core
+      // answers a registry read that fails as it answers a slug it doesn't
+      // have, so either is "none" here, and a run naming it is refused.
       const record: unknown = await ctx.services.collections
-        .getCollection(collection, {})
+        .getCollection(slug, {})
         .catch((error: unknown) => {
-          // Only a collection the site doesn't have is answered as such; a
-          // registry that can't be read refuses the run rather than sending
-          // as if nothing were held back.
           if (NextlyError.is(error) && error.code === "NOT_FOUND") return null;
           throw error;
         });
-      if (!isRecord(record)) {
+      if (isRecord(record)) {
+        const fields: unknown = record["fields"];
+        const names = namesOf(fields);
+        const source = record["source"];
         return {
-          exists: false,
-          fieldNames: new Set(),
-          passwordFields: new Set(),
-          holdsSubmissions: holdsSubmissions(collection, null, []),
+          kind: "collection",
+          fieldNames: new Set(names.map(name => name.toLowerCase())),
+          heldBackPaths: new Set(heldBackPathsOf(fields, components)),
+          holdsSubmissions: holdsSubmissions(
+            slug,
+            typeof source === "string" ? source : null,
+            names
+          ),
         };
       }
-      const fields: unknown = record["fields"];
-      const names = Array.isArray(fields)
-        ? fields.flatMap((field: unknown) =>
-            isRecord(field) && typeof field["name"] === "string"
-              ? [field["name"]]
-              : []
-          )
-        : [];
-      const source = record["source"];
+      const listed = await ctx.services.singles.list({ slugAllowlist: [slug] });
+      const single = listed.data.find(each => each.slug === slug);
+      if (single === undefined) {
+        return {
+          kind: "none",
+          fieldNames: new Set(),
+          heldBackPaths: new Set(),
+          holdsSubmissions: holdsSubmissions(slug, null, []),
+        };
+      }
+      const names = namesOf(single.fields);
       return {
-        exists: true,
+        kind: "single",
         fieldNames: new Set(names.map(name => name.toLowerCase())),
-        passwordFields: new Set(passwordPaths(fields)),
-        holdsSubmissions: holdsSubmissions(
-          collection,
-          typeof source === "string" ? source : null,
-          names
-        ),
+        heldBackPaths: new Set(heldBackPathsOf(single.fields, components)),
+        holdsSubmissions: false,
       };
     },
   };

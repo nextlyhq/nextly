@@ -26,8 +26,8 @@ export interface NeverSendStore {
 }
 
 /**
- * Refuses an entry naming a collection, or a top-level field of it, the site
- * doesn't have. A field inside a group, a component or a block is checked by
+ * Refuses an entry naming a collection or Single, or a top-level field of
+ * it, the site doesn't have. A field inside a group, a component or a block is checked by
  * its top-level field only, which is where the site lists fields; a
  * collection whose fields the site doesn't list (people's accounts) is
  * checked by name alone.
@@ -38,16 +38,16 @@ async function checkExists(
 ): Promise<void> {
   // Matched whatever its case, as a run matches it: slugs are lower case.
   const facts = await collectionFacts(entry.collection.toLowerCase());
-  if (!facts.exists) {
+  if (facts.kind === "none") {
     throw NextlyError.invalidInput({
-      message: `The site has no collection "${entry.collection}", so nothing in it can be held back. Check the collection's name.`,
+      message: `The site has no collection or Single "${entry.collection}", so nothing in it can be held back. Check its name.`,
       logContext: { reason: "ai-never-send-collection-unknown" },
     });
   }
   const top = entry.field.split(".")[0]?.toLowerCase() ?? "";
   if (facts.fieldNames !== null && !facts.fieldNames.has(top)) {
     throw NextlyError.invalidInput({
-      message: `The collection "${entry.collection}" has no field "${entry.field.split(".")[0] ?? ""}", so nothing would be held back. Check the field's name.`,
+      message: `"${entry.collection}" has no field "${entry.field.split(".")[0] ?? ""}", so nothing would be held back. Check the field's name.`,
       logContext: { reason: "ai-never-send-field-unknown" },
     });
   }

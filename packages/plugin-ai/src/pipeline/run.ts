@@ -7,7 +7,13 @@ import {
 } from "nextly/ai-contract";
 
 import { endRunSpan, startRunSpan } from "./spans";
-import type { PipelineRun, PipelineSteps, RunEnd, RunRecord } from "./types";
+import type {
+  ModelAnswer,
+  PipelineRun,
+  PipelineSteps,
+  RunEnd,
+  RunRecord,
+} from "./types";
 
 /**
  * The usage core is handed, with how many fields the run left out of its
@@ -38,13 +44,14 @@ function codeOf(error: unknown): string {
  * 5. the cache, which may answer at no cost;
  * 6. the request, in its instruction and data parts;
  * 7. the call, with a time limit and at most two retries;
- * 8. core's check of the answer against the task's shape, then keeping it
- *    for a later run when it passed;
+ * 8. core's check of the answer against the task's shape, a cached answer
+ *    as a fresh one, then keeping a fresh one that passed for a later run;
  * 9. the result, handed where the task says;
  * 10. the record, however the run ended.
  *
- * An answer core's check refuses reaches neither the cache nor the result:
- * it goes back with what it cost, and core fails the run.
+ * Only an answer core's check passed reaches the cache or the result. One it
+ * refuses goes back with what it cost, and core fails the run; with no check
+ * to call, the answer goes back as it came, for core to check at the end.
  *
  * Each step is a function in `steps`, so a step filled in later takes the
  * same place. A run refused before it was gathered is recorded as refused; one
@@ -112,40 +119,40 @@ export async function runPipeline(
     leftOutFields = data.leftOut.length;
     const prepared = { siteInstructions, data };
 
+    // The answer, from the cache or from the model. Either goes through
+    // core's own check before anything is done with it.
     const cached = await steps.cacheLook(run, prepared);
-    if (cached !== undefined) {
-      const output = await steps.result(run, cached);
-      await record("cached", null);
-      return { output, usage: withLeftOut(usage, leftOutFields) };
+    let fresh: ModelAnswer | undefined;
+    if (cached === undefined) {
+      const request = steps.request(run, prepared);
+      fresh = await steps.call(run, request, span);
+      usage = fresh.usage;
+      provider = fresh.answeredBy.provider;
     }
-
-    const request = steps.request(run, prepared);
-    const answer = await steps.call(run, request, span);
-    usage = answer.usage;
-    provider = answer.answeredBy.provider;
-    const verdict = await steps.check(run, answer);
-    // What passed is handed on as the value core made of it, which core
-    // then recognises and doesn't check again.
-    const handed =
-      verdict.verdict === "passed"
-        ? { answer: verdict.output, checked: true }
-        : { answer: answer.answer, checked: false };
+    const raw = fresh === undefined ? cached?.answer : fresh.answer;
+    const ended: RunEnd = fresh === undefined ? "cached" : "answered";
+    const verdict = await steps.check(run, raw);
     if (verdict.verdict === "refused") {
       // Nothing is written or kept. The answer goes back with what it cost,
       // and core's own check of the output fails the run there, its cost on
       // the run's usage event.
       await record("failed", "AI_ANSWER_UNUSABLE");
-      return {
-        output: answer.answer,
-        usage: withLeftOut(usage, leftOutFields),
-      };
+      return { output: raw, usage: withLeftOut(usage, leftOutFields) };
     }
-    // Only an answer core's check passed is kept for a later run.
-    if (verdict.verdict === "passed") {
-      await steps.cacheKeep(run, prepared, handed, answer);
+    if (verdict.verdict === "unavailable") {
+      // With no check to call, the answer reaches neither the cache nor the
+      // result: it goes back as it came, for core to check at the end.
+      await record(ended, null);
+      return { output: raw, usage: withLeftOut(usage, leftOutFields) };
+    }
+    // What passed is handed on as the value core made of it, which core
+    // then recognises and doesn't check again.
+    const handed = { answer: verdict.output };
+    if (fresh !== undefined) {
+      await steps.cacheKeep(run, prepared, handed, fresh);
     }
     const output = await steps.result(run, handed);
-    await record("answered", null);
+    await record(ended, null);
     return { output, usage: withLeftOut(usage, leftOutFields) };
   } catch (error) {
     if (!recorded) {

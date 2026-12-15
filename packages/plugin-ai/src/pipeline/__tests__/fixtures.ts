@@ -192,15 +192,15 @@ export function requestFor(
 
 /**
  * A site holding `entries` by `collection/id` (a Single by its slug), the
- * never-send list given (or
- * a list that can't be read), and what it records of each collection: by
- * default, a collection it has, with no password fields, holding no
- * submissions.
+ * never-send list given (or a list that can't be read), and what its
+ * registry says of each collection or Single: by default, a collection it
+ * has, with nothing held back by type, holding no submissions. A registry
+ * answer given as an error is thrown, as a registry that can't be read is.
  */
 export function siteWith(
   entries: Record<string, Record<string, unknown>>,
   neverSend: readonly NeverSendField[] | Error = [],
-  facts: Record<string, Partial<CollectionFacts>> = {}
+  facts: Record<string, Partial<CollectionFacts> | Error> = {}
 ): PipelineSite & { reads: string[] } {
   const reads: string[] = [];
   return {
@@ -215,14 +215,17 @@ export function siteWith(
       neverSend instanceof Error
         ? Promise.reject(neverSend)
         : Promise.resolve(neverSend),
-    collectionFacts: collection =>
-      Promise.resolve({
-        exists: true,
+    collectionFacts: collection => {
+      const given = facts[collection];
+      if (given instanceof Error) return Promise.reject(given);
+      return Promise.resolve({
+        kind: "collection",
         fieldNames: null,
-        passwordFields: new Set<string>(),
+        heldBackPaths: new Set<string>(),
         holdsSubmissions: false,
-        ...facts[collection],
-      }),
+        ...given,
+      });
+    },
   };
 }
 

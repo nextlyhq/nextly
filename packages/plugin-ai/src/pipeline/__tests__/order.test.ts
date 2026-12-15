@@ -36,7 +36,6 @@ const RUN: PipelineRun = {
 
 const HANDED: HandedAnswer = {
   answer: { alt: "A red bicycle." },
-  checked: true,
 };
 
 /** Every step as a stub noting its name; `overrides` changes what one does. */
@@ -124,7 +123,7 @@ describe("the order a run takes its steps in", () => {
     ]);
   });
 
-  it("answers from the cache without building a request or calling the model", async () => {
+  it("answers from the cache, checked as a fresh answer is, without building a request or calling the model", async () => {
     const { steps, taken, records } = recording({
       cacheLook: () => Promise.resolve(HANDED),
     });
@@ -136,6 +135,7 @@ describe("the order a run takes its steps in", () => {
       "instructions",
       "data",
       "cacheLook",
+      "check",
       "result",
       "usage",
     ]);

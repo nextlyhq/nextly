@@ -24,6 +24,11 @@ function runError(code: string, publicMessage: string): NextlyError {
 }
 
 export const AI_CASES = {
+  AI_TARGET_NOT_FOUND: () =>
+    runError(
+      "AI_TARGET_NOT_FOUND",
+      `The AI task "${TASK}" can't run: what this run names in "pages" isn't there, or isn't one its caller may read. Nothing was read or sent to a model.`
+    ),
   AI_CALLER_NOT_RECHECKABLE: () =>
     runError(
       "AI_CALLER_NOT_RECHECKABLE",

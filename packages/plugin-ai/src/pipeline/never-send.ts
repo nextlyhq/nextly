@@ -64,8 +64,8 @@ export function holdsSubmissions(
  * Words that mark a password, a key, a token or what signs someone in. A
  * name is split into its words (camelCase, snake_case, kebab-case and
  * digits), and any one of them, or its plural, holds the field back:
- * `stripeKey`, `passwordHash` and `sessionId` are held back, `keywords`,
- * `monkey` and `title` are not. Deliberately wide: a field wrongly held back
+ * `stripeKey`, `passwordHash`, `sessionId` and `recoveryCodes` are held back,
+ * `keywords`, `monkey`, `author`, `recover` and `title` are not. Deliberately wide: a field wrongly held back
  * costs a task some context, one wrongly sent can't be taken back.
  */
 const SECRET_WORDS: ReadonlySet<string> = new Set([
@@ -88,7 +88,13 @@ const SECRET_WORDS: ReadonlySet<string> = new Set([
   "cookie",
   "signature",
   "auth",
+  "authorization",
   "bearer",
+  "jwt",
+  "passcode",
+  "privkey",
+  "mfa",
+  "recovery",
 ]);
 
 /**
@@ -97,7 +103,7 @@ const SECRET_WORDS: ReadonlySet<string> = new Set([
  * everything but letters and digits removed.
  */
 const SECRET_COMPOUND =
-  /pass(word|wd|phrase)|secret|token|apikey|accesskey|privatekey|credential/;
+  /pass(word|wd|phrase|code)|secret|token|apikey|accesskey|accesscode|privatekey|privkey|credential|authorization/;
 
 /** A name's words, lowered: `contactEmail` is `contact`, `email`. */
 function wordsOf(name: string): string[] {
@@ -145,22 +151,25 @@ function isEmailName(name: string): boolean {
 export interface CollectionRules {
   /** The owner's never-send paths for this collection, lowered and dotted. */
   readonly listed: ReadonlySet<string>;
-  /** The paths of the collection's password-typed fields, lowered and dotted. */
-  readonly passwordFields: ReadonlySet<string>;
+  /**
+   * The paths, lowered and dotted, of fields held back by their type
+   * (password, email) or because what is in them can't be judged.
+   */
+  readonly heldBackPaths: ReadonlySet<string>;
   /** Whether the collection holds form submissions: nothing of it is sent. */
   readonly holdsSubmissions: boolean;
 }
 
 /**
  * The rules for `collection` from the owner's list and what the site says
- * of the collection: its password fields, and whether it holds what visitors
- * sent through forms.
+ * of the collection: the fields held back by their type, and whether it
+ * holds what visitors sent through forms.
  */
 export function rulesFor(
   collection: string,
   neverSend: readonly NeverSendField[],
   facts: {
-    readonly passwordFields: ReadonlySet<string>;
+    readonly heldBackPaths: ReadonlySet<string>;
     readonly holdsSubmissions: boolean;
   }
 ): CollectionRules {
@@ -171,8 +180,8 @@ export function rulesFor(
         .filter(each => each.collection.toLowerCase() === lowered)
         .map(each => each.field.toLowerCase())
     ),
-    passwordFields: new Set(
-      [...facts.passwordFields].map(path => path.toLowerCase())
+    heldBackPaths: new Set(
+      [...facts.heldBackPaths].map(path => path.toLowerCase())
     ),
     holdsSubmissions: facts.holdsSubmissions,
   };
@@ -180,8 +189,8 @@ export function rulesFor(
 
 /**
  * Whether a field at `path` (its names from the top, with no list indexes)
- * is one the site never sends: a secret or email-like name, a password
- * field, or one on the owner's list.
+ * is one the site never sends: a secret or email-like name, a field held
+ * back by its type, or one on the owner's list.
  */
 function heldBack(path: readonly string[], rules: CollectionRules): boolean {
   const name = path.at(-1) ?? "";
@@ -189,16 +198,17 @@ function heldBack(path: readonly string[], rules: CollectionRules): boolean {
   return (
     isSecretName(name) ||
     isEmailName(name) ||
-    rules.passwordFields.has(dotted) ||
+    rules.heldBackPaths.has(dotted) ||
     rules.listed.has(dotted)
   );
 }
 
 /**
  * Which of a task's declared fields may be sent, and which the site never
- * sends. Decided by name before the entry is read, so a field left out is
- * never even read into the run; a collection of form submissions sends
- * nothing at all.
+ * sends, decided by name and path before the entry is read. The entry is
+ * read whole, as its caller may read it, and a field left out here goes no
+ * further than that read; a collection of form submissions sends nothing at
+ * all, and isn't read when nothing of it may be sent.
  */
 export function declaredFieldsToSend(
   reads: readonly string[],
@@ -219,12 +229,57 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null;
 }
 
+/** An email address, written alone. */
+const EMAIL_ADDRESS = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * Whether a value is an email address, or a list of nothing but email
+ * addresses (chips of them): held back whatever the field's name, since an
+ * address says who someone is wherever it is kept.
+ */
+function isEmailValue(value: unknown): boolean {
+  if (typeof value === "string") return EMAIL_ADDRESS.test(value.trim());
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every(
+      (item: unknown) =>
+        typeof item === "string" && EMAIL_ADDRESS.test(item.trim())
+    )
+  );
+}
+
+/**
+ * Whether a value is plain data a request can carry: text, a number, a
+ * boolean, null, a date, a list or a plain object. Anything else (a class
+ * instance, a map, a function) says nothing a model should be sent as it
+ * is, and is left out rather than guessed at.
+ */
+function isPlainData(value: unknown): boolean {
+  return (
+    value === null ||
+    ["string", "number", "boolean"].includes(typeof value) ||
+    value instanceof Date ||
+    Array.isArray(value) ||
+    isPlainObject(value)
+  );
+}
+
+/** Whether a value at `path` is left out, by its path or by what it is. */
+function leftOutAt(
+  path: readonly string[],
+  value: unknown,
+  rules: CollectionRules
+): boolean {
+  return heldBack(path, rules) || isEmailValue(value) || !isPlainData(value);
+}
+
 /**
  * `value` with every part the site never sends left out, at any depth, and
  * where each was (`entry.profile.contactEmail`); `path` holds the names
  * above it. A list's items are walked under the list's own name, so a rule
- * for a field of a repeater or of a block holds for every item. A date goes
- * as its ISO text, as JSON writes it, not as an empty object.
+ * for a field of a repeater holds for every item. A date goes as its ISO
+ * text, as JSON writes it, not as an empty object.
  */
 export function withoutHeldBack(
   value: unknown,
@@ -235,10 +290,15 @@ export function withoutHeldBack(
   if (value instanceof Date) return { value: value.toISOString(), leftOut: [] };
   if (Array.isArray(value)) {
     const leftOut: string[] = [];
-    const items = value.map((item: unknown, index) => {
+    const items: unknown[] = [];
+    value.forEach((item: unknown, index) => {
+      if (isEmailValue(item) || !isPlainData(item)) {
+        leftOut.push(`${shown}.${index}`);
+        return;
+      }
       const walked = withoutHeldBack(item, path, rules, `${shown}.${index}`);
+      items.push(walked.value);
       leftOut.push(...walked.leftOut);
-      return walked.value;
     });
     return { value: items, leftOut };
   }
@@ -247,7 +307,7 @@ export function withoutHeldBack(
   const leftOut: string[] = [];
   for (const [key, inner] of Object.entries(value)) {
     const at = [...path, key];
-    if (heldBack(at, rules)) {
+    if (leftOutAt(at, inner, rules)) {
       leftOut.push(`${shown}.${key}`);
       continue;
     }
@@ -256,4 +316,23 @@ export function withoutHeldBack(
     leftOut.push(...walked.leftOut);
   }
   return { value: kept, leftOut };
+}
+
+/**
+ * The value of one declared top-level field, as `withoutHeldBack` walks a
+ * field inside one: left out whole when it is an email address or not plain
+ * data.
+ */
+export function fieldToSend(
+  field: string,
+  value: unknown,
+  rules: CollectionRules
+): { value: unknown; leftOut: string[]; sent: boolean } {
+  if (leftOutAt([field], value, rules)) {
+    return { value: undefined, leftOut: [`entry.${field}`], sent: false };
+  }
+  return {
+    ...withoutHeldBack(value, [field], rules, `entry.${field}`),
+    sent: true,
+  };
 }

@@ -7,6 +7,7 @@
  * noted by where it was, never by its value, and counted on the usage core
  * gets. A never-send list that can't be read refuses the run.
  */
+import { NextlyError } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it } from "vitest";
 
 import { createNeverSendStore } from "../never-send-store";
@@ -83,20 +84,34 @@ describe("names that mark a secret, matched by word", () => {
     "bearer",
     "clientSecret",
     "refreshtoken",
+    "authorization",
+    "jwt",
+    "passcode",
+    "privkey",
+    "mfaSecretBackup",
+    "mfa",
+    "recoveryCodes",
+    "accessCode",
   ])("holds back %s", async name => {
     const { data } = await gathered("posts", [name], { [name]: "s3cret" });
     expect(data.leftOut).toEqual([`entry.${name}`]);
     expect(JSON.stringify(data.content)).not.toContain("s3cret");
   });
 
-  it.each(["title", "keywords", "monkey", "description", "author", "passport"])(
-    "sends %s",
-    async name => {
-      const { data } = await gathered("posts", [name], { [name]: "kept" });
-      expect(data.leftOut).toEqual([]);
-      expect(data.content.entry?.fields).toEqual({ [name]: "kept" });
-    }
-  );
+  it.each([
+    "title",
+    "keywords",
+    "monkey",
+    "description",
+    "author",
+    "passport",
+    "recover",
+    "accessible",
+  ])("sends %s", async name => {
+    const { data } = await gathered("posts", [name], { [name]: "kept" });
+    expect(data.leftOut).toEqual([]);
+    expect(data.content.entry?.fields).toEqual({ [name]: "kept" });
+  });
 });
 
 describe("email-like names, at any depth", () => {
@@ -173,7 +188,7 @@ describe("the owner's never-send list", () => {
       { doorCode: "1234", settings: { lockNumber: "4321", theme: "dark" } },
       {
         facts: {
-          passwordFields: new Set(["doorCode", "settings.lockNumber"]),
+          heldBackPaths: new Set(["doorCode", "settings.lockNumber"]),
         },
       }
     );
@@ -324,7 +339,7 @@ describe("a run about no one entry", () => {
     const site = siteWith(
       { "site-settings": { title: "Ride on", body: "Every day." } },
       [],
-      { "site-settings": { exists: false } }
+      { "site-settings": { kind: "single" } }
     );
     await pipelineRunner(runtimeOver(fetch), { site, tracer: noTracer }).run({
       ...requestFor(altTextTask()),
@@ -388,5 +403,151 @@ describe("the count of fields left out", () => {
     expect(outcome.usage).toMatchObject({ fieldsLeftOut: 3 });
     expect(JSON.stringify(outcome.usage)).not.toContain("password");
     expect(JSON.stringify(fetch.bodies)).not.toContain("hunter2-password");
+  });
+});
+
+describe("fields held back by their type, and email addresses by their value", () => {
+  it("holds back an email-typed field whatever its name, and lists of email addresses or one alone", async () => {
+    const { data } = await gathered(
+      "posts",
+      ["replyTo", "watchers", "contactInfo", "tags", "title"],
+      {
+        replyTo: "reply@example.com",
+        watchers: ["a@example.com", "b@example.org"],
+        contactInfo: "c@example.net",
+        tags: ["bikes", "spring"],
+        title: "Spring",
+      },
+      { facts: { heldBackPaths: new Set(["replyto"]) } }
+    );
+    expect(data.content.entry?.fields).toEqual({
+      tags: ["bikes", "spring"],
+      title: "Spring",
+    });
+    expect([...data.leftOut].sort()).toEqual(
+      ["entry.contactInfo", "entry.replyTo", "entry.watchers"].sort()
+    );
+  });
+});
+
+describe("values that aren't plain data", () => {
+  it("leaves out class instances and maps, counted, and sends dates as text", async () => {
+    class Point {
+      constructor(
+        readonly x: number,
+        readonly y: number
+      ) {}
+    }
+    const { data } = await gathered(
+      "posts",
+      ["where", "lookup", "when", "title"],
+      {
+        where: new Point(1, 2),
+        lookup: new Map([["k", "v"]]),
+        when: new Date("2026-12-15T10:00:00.000Z"),
+        title: "Spring",
+      },
+      { input: { hint: "kept", extra: new Map() } }
+    );
+    expect(data.content).toEqual({
+      input: { hint: "kept" },
+      entry: {
+        collection: "posts",
+        id: "e1",
+        fields: { when: "2026-12-15T10:00:00.000Z", title: "Spring" },
+      },
+    });
+    expect([...data.leftOut].sort()).toEqual(
+      ["entry.lookup", "entry.where", "input.extra"].sort()
+    );
+  });
+});
+
+describe("what the site's registry says of the target", () => {
+  /** A run of a task reading `title` on `target`, with `facts` for `posts`. */
+  async function runOn(
+    target: { collection: string; id?: string } | null,
+    facts: Partial<CollectionFacts> | Error,
+    entries: Record<string, Record<string, unknown>> = {
+      "posts/p1": { title: "Spring" },
+    }
+  ) {
+    const fetch = transport(() =>
+      Promise.resolve(completion('{"alt":"A red bicycle."}'))
+    );
+    const site = siteWith(entries, [], {
+      [target?.collection ?? "posts"]: facts,
+    });
+    const outcome = await pipelineRunner(runtimeOver(fetch), {
+      site,
+      tracer: noTracer,
+    })
+      .run({ ...requestFor(altTextTask({ reads: ["title"] })), target })
+      .then(
+        output => ({ output, error: undefined }),
+        (error: unknown) => ({ output: undefined, error })
+      );
+    return { ...outcome, site, fetch };
+  }
+
+  it("refuses an entry of a collection the registry says the site doesn't have, reading and sending nothing", async () => {
+    const { error, site, fetch } = await runOn(
+      { collection: "posts", id: "p1" },
+      { kind: "none" }
+    );
+    expect(error).toMatchObject({ code: "AI_TARGET_NOT_FOUND" });
+    expect(site.reads).toEqual([]);
+    expect(fetch.bodies).toHaveLength(0);
+  });
+
+  it("refuses the run when the registry can't be read, never reading it as nothing held back", async () => {
+    const unreadable = new Error("the registry can't be read");
+    const { error, fetch } = await runOn(
+      { collection: "posts", id: "p1" },
+      unreadable
+    );
+    expect(error).toBe(unreadable);
+    expect(fetch.bodies).toHaveLength(0);
+  });
+
+  it("refuses a Single the registry doesn't have", async () => {
+    const { error, site } = await runOn(
+      { collection: "settings" },
+      { kind: "none" }
+    );
+    expect(error).toMatchObject({ code: "AI_TARGET_NOT_FOUND" });
+    expect(site.reads).toEqual([]);
+  });
+
+  it("refuses an entry that isn't there, or that the caller can't see, rather than sending nothing for it", async () => {
+    const { error, fetch } = await runOn(
+      { collection: "posts", id: "gone" },
+      {}
+    );
+    expect(error).toMatchObject({ code: "AI_TARGET_NOT_FOUND" });
+    expect(fetch.bodies).toHaveLength(0);
+  });
+
+  it("refuses an entry its caller may not read, which core answers as missing", async () => {
+    const fetch = transport(() =>
+      Promise.resolve(completion('{"alt":"A red bicycle."}'))
+    );
+    const site = {
+      ...siteWith({}),
+      readTarget: () => Promise.reject(NextlyError.notFound()),
+    };
+    const refused = await rejection(
+      pipelineRunner(runtimeOver(fetch), { site, tracer: noTracer }).run(
+        requestFor(altTextTask({ reads: ["title"] }))
+      )
+    );
+    expect(refused).toMatchObject({ code: "AI_TARGET_NOT_FOUND" });
+    expect(fetch.bodies).toHaveLength(0);
+  });
+
+  it("refuses a task that reads fields on a run with no target at all", async () => {
+    const { error, fetch } = await runOn(null, {});
+    expect(error).toMatchObject({ code: "AI_TARGET_NOT_AN_ENTRY" });
+    expect(fetch.bodies).toHaveLength(0);
   });
 });

@@ -52,11 +52,20 @@ export const AI_CODES = defineCodes({
   },
   AI_TARGET_NOT_AN_ENTRY: {
     cause:
-      "An AI task that reads the fields of one entry was run on a whole collection, naming no entry, so there was nothing to read and nothing was sent to a model.",
+      "An AI task that reads the fields of one entry was run on a whole collection, or with no target at all, naming no entry or Single, so there was nothing to read and nothing was sent to a model.",
     from: from(
       "AI_TARGET_NOT_AN_ENTRY",
-      "The task declares the fields it reads, and the AI package reads them from the one entry, or the Single, a run names. A run that names a collection without an entry gives it none to read.",
+      "The task declares the fields it reads, and the AI package reads them from the one entry, or the Single, a run names. A run that names a collection without an entry, or names nothing, gives it none to read.",
       "Run the task on one entry: name the entry's id with its collection, or name a Single."
+    ),
+  },
+  AI_TARGET_NOT_FOUND: {
+    cause:
+      "The entry or Single an AI task's run names isn't one the site has, or one the run's caller may read, so nothing was read or sent to a model.",
+    from: from(
+      "AI_TARGET_NOT_FOUND",
+      "The AI package reads what a run names only as its caller, and only from a collection or Single the site's registry knows. The entry is gone, the caller may not read it (which Nextly answers the same way, as REST does), or the registry didn't know the name or couldn't be read, so the run doesn't go on as if nothing were held back.",
+      "Check the collection or Single and the entry's id, and that the person or API key the run is for may read it, then run the task again."
     ),
   },
   AI_RUN_HAS_NO_READER: {

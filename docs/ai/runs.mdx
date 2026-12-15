@@ -30,22 +30,24 @@ The instruction part also gives the shape the answer must have, as Nextly descri
 
 ## What is never sent
 
-A run sends the run's own input and, when it is about one entry, only the fields of that entry its task declares. The entry is read as the run's caller, judged as their own read of it would be (their API key's narrower scope and their sign-in's claims included), with its relationships as the related entries' ids, never the related entries themselves. Whatever a task declares, these are never sent, from the entry or from the input, at any depth (inside groups, repeaters, components and blocks too):
+A run sends the run's own input and, when it is about one entry, only the fields of that entry its task declares. The entry is read as the run's caller, judged as their own read of it would be (their API key's narrower scope and their sign-in's claims included), with its relationships as the related entries' ids, never the related entries themselves. Whatever a task declares, these are never sent, from the entry or from the input, at any depth (inside groups, repeaters, components and JSON fields too):
 
-- passwords, keys and tokens: a field of the password type, and any field whose name has a word such as password, pwd, pass, secret, token, key, API key, credential, OTP, PIN, hash, salt, session, cookie, signature, auth or bearer in it (`stripeKey`, `passwordHash` and `sessionId` are held back; `keywords` and `monkey` are not);
-- email addresses: any field named as one (`email`, `e_mail`, `e-mail`, `contactEmail`);
+- passwords, keys and tokens: a field of the password type, and any field whose name has a word such as password, pwd, pass, passcode, secret, token, JWT, key, API key, credential, OTP, PIN, MFA, recovery, hash, salt, session, cookie, signature, auth, authorization or bearer in it (`stripeKey`, `passwordHash`, `sessionId` and `recoveryCodes` are held back; `keywords`, `monkey`, `author` and `recover` are not);
+- email addresses: any field of the email type, any field named as one (`email`, `e_mail`, `e-mail`, `contactEmail`), and any value that is an email address or a list of them;
+- a component field whose component can't be judged (one made in the admin, whose fields aren't readable here) is held back whole;
+- anything that isn't plain data (a class instance or a map, say) is left out rather than sent as it is; a date goes as its ISO text;
 - form submissions: everything from the form builder's submissions collection, under whatever slug your site gave it, or from any collection whose slug has `submission` in it, and the run's input with it;
-- every field on the site's **never-send list**, by name or by its dotted path (`profile.phone`), whatever its case.
+- every field on the site's **never-send list**, of a collection or a Single, by name or by its dotted path (`profile.phone`), whatever its case.
 
-A field left out is not even read where it can be avoided, and the run's usage event (`nextly.ai.onUsage`) says how many fields were left out, as `fieldsLeftOut`, never which ones or their values. If the never-send list can't be read, the run is refused rather than sent as if the list were empty.
+A field left out goes no further than the read of the entry, and when every field a task declares is held back the entry isn't read at all. The run's usage event (`nextly.ai.onUsage`) says how many fields were left out, as `fieldsLeftOut`, never which ones or their values. If the never-send list can't be read, the run is refused rather than sent as if the list were empty.
 
-Someone with "Manage AI settings" sets the never-send list with `PUT /never-send` under `/admin/api/plugins/@nextlyhq/plugin-ai`. A collection, or a top-level field, the site doesn't have is refused, so a misspelt entry can't look as if it held something back. Each save is in the activity log, with how many fields the list holds:
+Someone with "Manage AI settings" sets the never-send list with `PUT /never-send` under `/admin/api/plugins/@nextlyhq/plugin-ai`. A collection or Single, or a top-level field, the site doesn't have is refused, so a misspelt entry can't look as if it held something back. Each save is in the activity log, with how many fields the list holds:
 
 ```json
 { "fields": [{ "collection": "patients", "field": "profile.diagnosis" }] }
 ```
 
-A task that reads fields runs on one entry or on a Single: a run on a collection with no entry named is refused with [`AI_TARGET_NOT_AN_ENTRY`](/docs/cli/errors/ai-target-not-an-entry), and a run as trusted server code, which names no one to read as, with [`AI_RUN_HAS_NO_READER`](/docs/cli/errors/ai-run-has-no-reader), both before anything is read or sent. Nextly's reader doesn't read people's accounts yet, so a task can't read fields of the `users` collection.
+A task that reads fields runs on one entry or on a Single: a run on a collection with no entry named, or with no target at all, is refused with [`AI_TARGET_NOT_AN_ENTRY`](/docs/cli/errors/ai-target-not-an-entry); one whose entry is gone or not readable by its caller, or whose collection or Single the site's registry doesn't know or can't answer for, with [`AI_TARGET_NOT_FOUND`](/docs/cli/errors/ai-target-not-found); and a run as trusted server code, which names no one to read as, with [`AI_RUN_HAS_NO_READER`](/docs/cli/errors/ai-run-has-no-reader), each before anything is sent. Nextly's reader doesn't read people's accounts yet, so a task can't read fields of the `users` collection.
 
 ## Time limits and retries
 
@@ -61,6 +63,7 @@ A run that fails writes nothing, and ends with a plain message naming the provid
 | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | [`AI_TASK_NOT_DESCRIBED`](/docs/cli/errors/ai-task-not-described)               | Nextly gave the run no description of its task: `nextly` is older than the package            |
 | [`AI_TARGET_NOT_AN_ENTRY`](/docs/cli/errors/ai-target-not-an-entry)             | the task reads an entry's fields, and the run names a collection without an entry             |
+| [`AI_TARGET_NOT_FOUND`](/docs/cli/errors/ai-target-not-found)                   | the entry or Single named isn't there for the run's caller                                    |
 | [`AI_RUN_HAS_NO_READER`](/docs/cli/errors/ai-run-has-no-reader)                 | the task reads content, and the run was started as trusted server code                        |
 | [`AI_CALLER_NO_LONGER_STANDS`](/docs/cli/errors/ai-caller-no-longer-stands)     | whoever the run is for no longer stands (a revoked key, a closed account) before a model call |
 | [`AI_CALLER_NOT_RECHECKABLE`](/docs/cli/errors/ai-caller-not-recheckable)       | `nextly` is too old to say whether the run's caller still stands                              |

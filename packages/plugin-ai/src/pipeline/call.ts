@@ -207,6 +207,9 @@ async function oneTry(
     () => controller.abort(new DOMException(TIMED_OUT, "TimeoutError")),
     limitMs
   );
+  // How the try ended, settled once and then given to its span once,
+  // whatever path settles it.
+  let ended: { answered: Answered } | { failure: Failure } | undefined;
   try {
     const result = await generateText({
       model: target.source.languageModel(target.model),
@@ -217,33 +220,41 @@ async function oneTry(
       abortSignal: controller.signal,
       ...structuredOutput(request),
     });
-    endCallSpan(callSpan, "answered");
-    return {
+    ended = {
       answered: {
         answer:
           request.shape === undefined ? answerOf(result.text) : result.output,
         usage: result.usage,
       },
     };
+    return ended;
   } catch (error) {
     // A structured answer the SDK couldn't read as JSON is still an answer,
     // and what it cost is known: it goes back as text for core's check to
     // refuse, with its usage, rather than as a provider failure.
     if (NoObjectGeneratedError.isInstance(error)) {
-      endCallSpan(callSpan, "answered");
-      return {
+      ended = {
         answered: {
           answer: answerOf(error.text ?? ""),
           usage: error.usage ?? {},
         },
       };
+      return ended;
     }
     const failure = failureOf(error, controller.signal.aborted);
-    endCallSpan(callSpan, failure?.outcome ?? "failed");
     if (failure === undefined) throw error;
-    return { failure };
+    ended = { failure };
+    return ended;
   } finally {
     clearTimeout(timer);
+    endCallSpan(
+      callSpan,
+      ended === undefined
+        ? "failed"
+        : "answered" in ended
+          ? "answered"
+          : ended.failure.outcome
+    );
   }
 }
 

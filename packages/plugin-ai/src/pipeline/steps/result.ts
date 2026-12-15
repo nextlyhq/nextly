@@ -30,11 +30,10 @@ export function checkResultTarget(task: PipelineTask): void {
 /**
  * The result step: hands the answer where the task says. The answer it sees
  * has passed core's own check of the task's output shape
- * (`request.checkAnswer`); an answer the check refuses never reaches it. The
- * one exception is a run with no check to call (a task core holds no
- * declaration for), whose answer goes back to the caller only, for core to
- * check at the end, and is never written. A suggestion or a draft would be
- * written here, as the person, and never published. Nothing is written yet.
+ * (`request.checkAnswer`), fresh or from the cache, as the value core made
+ * of it; an answer the check refuses, or one with no check to call, never
+ * reaches it. A suggestion or a draft would be written here, as the person,
+ * and never published. Nothing is written yet.
  */
 export function handResult(
   _run: PipelineRun,

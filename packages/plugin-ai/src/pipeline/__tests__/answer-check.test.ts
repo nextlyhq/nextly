@@ -29,13 +29,17 @@ const TASK = altTextTask();
 async function runWith(
   answered: string,
   checkAnswer: ((output: unknown) => Promise<{ value: unknown }>) | undefined,
-  onKeep: (handed: unknown) => void = () => undefined
+  onKeep: (handed: unknown) => void = () => undefined,
+  cachedAnswer?: unknown
 ) {
   const fetch = transport(() => Promise.resolve(completion(answered)));
   const reached: string[] = [];
   const records: RunRecord[] = [];
   const checked: unknown[] = [];
   const steps: Partial<PipelineSteps> = {
+    ...(cachedAnswer === undefined
+      ? {}
+      : { cacheLook: () => Promise.resolve({ answer: cachedAnswer }) }),
     cacheKeep: (_run, _prepared, handed) => {
       reached.push("cacheKeep");
       onKeep(handed);
@@ -120,19 +124,34 @@ describe("core's check of the answer", () => {
     );
     expect(checked).toEqual([{ alt: "A red bicycle." }]);
     expect(reached).toEqual(["cacheKeep", "result"]);
-    expect(kept).toEqual([{ answer: value, checked: true }]);
+    expect(kept).toEqual([{ answer: value }]);
     // The very value core handed out, which it then reuses at the end.
     expect(outcome.output).toBe(value);
     expect(records).toMatchObject([{ result: "answered" }]);
   });
 
-  it("with no check to call, keeps nothing and hands a caller's answer back for core to check", async () => {
+  it("with no check to call, the answer reaches neither the cache nor the result, and goes back for core to check", async () => {
     const { outcome, reached } = await runWith(
       '{"caption":"A red bicycle."}',
       undefined
     );
-    expect(reached).toEqual(["result"]);
+    expect(reached).toEqual([]);
     expect(outcome.output).toEqual({ caption: "A red bicycle." });
+  });
+
+  it("checks a cached answer as it checks a fresh one: refused, it reaches no result, and no model is asked", async () => {
+    const { outcome, reached, checked, fetch } = await runWith(
+      '{"alt":"unused"}',
+      () => Promise.reject(refusal()),
+      () => undefined,
+      { caption: "A cached answer of another shape." }
+    );
+    expect(checked).toEqual([{ caption: "A cached answer of another shape." }]);
+    expect(reached).toEqual([]);
+    expect(outcome.output).toEqual({
+      caption: "A cached answer of another shape.",
+    });
+    expect(fetch.bodies).toHaveLength(0);
   });
 
   it("failing some other way (the run already ended): the run fails as that error says", async () => {
