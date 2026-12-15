@@ -34,6 +34,8 @@ export function useFormRestore<T extends FieldValues>(
         getValues: () => form.getValues(),
         setValue: (name, value, options) =>
           form.setValue(name as Path<T>, value as T[Path<T>], options),
+        watch: listener =>
+          form.subscribe({ formState: { values: true }, callback: listener }),
       }),
     [form]
   );

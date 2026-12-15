@@ -26,6 +26,12 @@ export interface RestorableForm {
     value: unknown,
     options?: { shouldDirty?: boolean }
   ) => void;
+  /**
+   * Tells `listener` of every change to the form's values, an edit included;
+   * returns the unsubscribe. A form that offers none is heard only through
+   * the restore's own changes.
+   */
+  watch?: (listener: () => void) => () => void;
 }
 
 /** One restore, which can be undone. */
@@ -74,7 +80,8 @@ export interface EditorRestore {
   markOf?: (name: string) => string | undefined;
   /**
    * Called whenever what is restored changes: a restore, its Undo, a save or
-   * a reset. An edit is the form's own to tell. Returns the unsubscribe.
+   * a reset, and an edit where the form tells of one (`watch`), so a field
+   * edited off its restored value is heard. Returns the unsubscribe.
    */
   subscribe?: (listener: () => void) => () => void;
 }
@@ -186,8 +193,11 @@ export function createEditorRestore(form: RestorableForm): EditorRestore {
 
     subscribe(listener) {
       listeners.add(listener);
+      // An edit can take a field off its restored value: heard from the form.
+      const offForm = form.watch?.(listener);
       return () => {
         listeners.delete(listener);
+        offForm?.();
       };
     },
 
