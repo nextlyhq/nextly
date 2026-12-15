@@ -261,9 +261,19 @@ test("an author marks a few words of a heading, drawn relative to the text aroun
     .getByRole("heading", { level: 2 })
     .locator(".nx-w-accent");
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto(`/${slug}`);
+  // Pages read the site's design through a cache, and Next serves the
+  // previous render once after a write expires its tags, so the page is
+  // read again within a bound.
+  await expect
+    .poll(
+      async () => {
+        await page.goto(`/${slug}`);
+        return drawn(published);
+      },
+      { timeout: 30_000 }
+    )
+    .toMatchObject({ ratio: 1.12, color: TEAL_RGB });
   const desktop = await drawn(published);
-  expect(desktop).toMatchObject({ ratio: 1.12, color: TEAL_RGB });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
   const phone = await drawn(published);
