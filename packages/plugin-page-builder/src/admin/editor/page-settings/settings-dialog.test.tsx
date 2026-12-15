@@ -111,6 +111,14 @@ vi.mock("../site-settings/settings-homepage", () => ({
 }));
 // Settings' General tab reads its own routes; it is tested on its own.
 vi.mock("../../settings/general-tab", () => ({ GeneralTab: () => null }));
+// Settings' Fonts tab reads the site's style; it is tested on its own.
+vi.mock("../../fonts/fonts-tab", () => ({ SiteFontsTab: () => null }));
+// Nobody here may change the site's design, so its Fonts tab stays out of
+// these tests: who sees which tab is tested with the tabs themselves.
+vi.mock("@nextlyhq/plugin-sdk/client", async importOriginal => ({
+  ...(await importOriginal<typeof import("@nextlyhq/plugin-sdk/client")>()),
+  useCan: () => false,
+}));
 
 /** The site's homepage, as every surface reads it. */
 let homeRead: unknown = { state: "ready", mode: "pages", page: null };

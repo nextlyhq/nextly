@@ -704,8 +704,48 @@ describe("each group's own count", () => {
     expect(screen.getByRole("button", { name: "Pages, 25" })).toBeTruthy();
   });
 
-  it("shows an empty collection's group with a count of 0 and its link, and leaves it out of a search that matched none of it", async () => {
-    // Posts named with none of its entries, with no search and with one.
+  it("leaves out another collection with no entries, and keeps the site's Pages however empty", async () => {
+    // Posts with no entries at all, and Pages with none either.
+    answer = async () =>
+      listing([], undefined, [
+        {
+          slug: "pages",
+          label: "Page",
+          pluralLabel: "Pages",
+          primary: true,
+          total: 0,
+          hasNext: false,
+        },
+        {
+          slug: "posts",
+          label: "Post",
+          pluralLabel: "Posts",
+          total: 0,
+          hasNext: false,
+        },
+      ]);
+    newPage.opened.length = 0;
+    render(<Harness />);
+    await screen.findByText("No pages yet.");
+    // Only groups with something in them, as the agreed design draws them;
+    // Pages stays, with New page above it.
+    expect(groupHeadings()).toEqual(["Pages, 0", "Collection templates, 1"]);
+    expect(screen.queryByRole("region", { name: "Posts" })).toBeNull();
+    expect(screen.queryByRole("link")).toBeNull();
+    // The empty group teaches its first step with the same New page.
+    const empty = document.querySelector<HTMLElement>('[data-empty="pages"]');
+    expect(empty).not.toBeNull();
+    await userEvent.click(
+      within(empty as HTMLElement).getByRole("button", { name: "New page" })
+    );
+    expect(newPage.opened).toEqual(["pages"]);
+    expect(screen.getAllByRole("button", { name: "New page" })).toHaveLength(2);
+  });
+
+  it("leaves out a collection whose entries this author may not open", async () => {
+    // The search counts only the posts this author may open: here none of
+    // them, so Posts is named with a count of 0 and draws no group. (A
+    // collection core refuses outright is not named at all.)
     answer = async () =>
       listing([item("a", "Home")], undefined, [
         ...collectionsOf([item("a", "Home")], false),
@@ -719,10 +759,30 @@ describe("each group's own count", () => {
       ]);
     render(<Harness />);
     await screen.findByRole("button", { name: "Home" });
-    expect(screen.getByRole("button", { name: "Posts, 0" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Posts" })).toBeNull();
     expect(
-      screen.getByRole("link", { name: "Make new posts in Content" })
-    ).toBeTruthy();
+      screen.queryByRole("link", { name: "Make new posts in Content" })
+    ).toBeNull();
+    expect(groupHeadings()).toEqual(["Pages, 1", "Collection templates, 1"]);
+  });
+
+  it("leaves out a collection a search matched none of", async () => {
+    answer = async read =>
+      param(read, "q") === null
+        ? listing([item("a", "Home"), post("p", "Blog post")])
+        : listing([item("a", "Home")], undefined, [
+            ...collectionsOf([item("a", "Home")], false),
+            {
+              slug: "posts",
+              label: "Post",
+              pluralLabel: "Posts",
+              total: 0,
+              hasNext: false,
+            },
+          ]);
+    render(<Harness />);
+    await screen.findByRole("button", { name: "Blog post" });
+    expect(screen.getByRole("button", { name: "Posts, 1" })).toBeTruthy();
 
     await userEvent.type(
       screen.getByRole("textbox", { name: "Search pages" }),
@@ -730,7 +790,6 @@ describe("each group's own count", () => {
     );
     await waitFor(() => expect(param(reads.at(-1), "q")).toBe("ho"));
     await screen.findByRole("button", { name: "Home" });
-    // The search matched no post: no Posts group under it.
     expect(screen.queryByRole("region", { name: "Posts" })).toBeNull();
     expect(groupHeadings()).toEqual(["Pages, 1", "Collection templates, 1"]);
   });

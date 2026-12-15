@@ -15,29 +15,55 @@
  *
  * ## A list of rows, not a listbox
  *
- * Add is a grid of tiles in a listbox. A component row also carries "Edit",
- * and a button cannot sit inside a listbox: its owned elements are options and
- * groups only, so the button would be invalid there and unreachable from the
- * arrow keys that move a listbox's highlight. Each row is therefore two
- * buttons in a list, reached with Tab. The arrow keys move between rows as a
- * shortcut, and Enter in the search places the first match, as it does in Add.
+ * Add is a grid of tiles in a listbox. A component row also carries its ⋯
+ * menu, and a button cannot sit inside a listbox: its owned elements are
+ * options and groups only, so the button would be invalid there and
+ * unreachable from the arrow keys that move a listbox's highlight. Each row is
+ * therefore two buttons in a list, reached with Tab. The arrow keys move
+ * between rows as a shortcut, and Enter in the search places the first match,
+ * as it does in Add.
  *
- * ## What "Edit" opens
+ * ## The ⋯ menu
  *
- * The host's, because it knows the component's own view and whether this
- * author may update components. Absent, no row offers a way to change a
- * component, and placing one is all the panel does.
+ * Edit, Rename, Duplicate, Where it's used and Delete, each the host's,
+ * because it knows the component's own view, the store, and what this author
+ * may do. An item the host does not give is not offered, and a row given none
+ * has no menu, so placing one is all the panel does.
+ *
+ * A component is deleted only while nothing uses it. Where the host knows on
+ * how many pages a component is used (`pagesUsing`, the count the component
+ * lists show), a used one's Delete says so and opens where it is used
+ * instead. The count is a hint: the host's delete checks again, and refuses a
+ * used component whatever this panel offered.
  *
  * @module components-panel
  */
 
 import type { ComponentLookup, NestingSource } from "@nextlyhq/blocks-engine";
-import { Input, Tabs, TabsContent, TabsList, TabsTrigger } from "@nextlyhq/ui";
-import { CornerDownRight, PencilLine } from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  Input,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "@nextlyhq/ui";
+import { CornerDownRight, Ellipsis } from "lucide-react";
 import * as React from "react";
 
 import { EDITOR_WORDS } from "../../glossary/editor-words";
-import { COMPONENT_TAB_WORDS, REUSE_FAMILY_WORDS } from "../../glossary/words";
+import {
+  PANEL_EMPTY_WORDS,
+  PANEL_HELP_WORDS,
+} from "../../glossary/panel-help-words";
+import {
+  COMPONENT_MENU_WORDS,
+  COMPONENT_TAB_WORDS,
+  pagesWords,
+} from "../../glossary/words";
 import { BlockIconMark, ReuseMark } from "../../shared/block-icon";
 import type { EditorState } from "../../store/editor-state";
 import {
@@ -62,6 +88,43 @@ import {
   type ComponentInsertEntry,
   type SavedComponent,
 } from "../add/inserter";
+import {
+  firstStepOf,
+  PanelEmpty,
+  PanelHead,
+  type FirstStepHost,
+} from "../panel-help";
+
+/**
+ * How many pages use a component, as the component lists count them: the
+ * pages placing it, directly or inside another component, and the pages
+ * drawing it as their header or footer.
+ */
+export interface ComponentPageUse {
+  readonly count: number;
+  /** False when the count is a floor ("at least"). */
+  readonly complete: boolean;
+}
+
+/**
+ * What a component row's ⋯ menu offers beside Edit, each the host's, called
+ * with the row's component id. An item whose callback is absent is not
+ * offered.
+ */
+export interface ComponentRowActions {
+  readonly onRename?: (componentId: string) => void;
+  readonly onDuplicate?: (componentId: string) => void;
+  /** Opens the list of the pages that use it. */
+  readonly onWhereUsed?: (componentId: string) => void;
+  /** Deletes it, where nothing uses it; the host checks that again. */
+  readonly onDelete?: (componentId: string) => void;
+  /**
+   * How many pages use each component, where the host knows; `undefined`
+   * while it does not. A hint for the menu and the row: the host's delete
+   * decides.
+   */
+  readonly pagesUsing?: (componentId: string) => ComponentPageUse | undefined;
+}
 
 export interface ComponentsPanelProps {
   /** The editor whose document this places into, as Add is given it. */
@@ -104,10 +167,18 @@ export interface ComponentsPanelProps {
    * not update components, and then no row offers it.
    */
   onEditComponent?: (componentId: string) => void;
+  /** The rest of each row's ⋯ menu, as the host offers it. */
+  componentActions?: ComponentRowActions;
   /**
    * Whether this author may make a component, so the empty panel can say how.
    */
   mayCreate?: boolean;
+  /**
+   * What the empty panel's button needs: the block verbs, so it can turn the
+   * selection into a component, and a way to open Layers to choose a block
+   * while none that may be one is selected. Without it, no button.
+   */
+  firstStep?: FirstStepHost;
   /**
    * The search the panel opens on: what a search in Add matched, when its
    * line sent the author here. Read as the panel mounts; typing replaces it.
@@ -288,7 +359,7 @@ export function ComponentsPanel({
   onInsert,
   onEditComponent,
   mayCreate = false,
-  ...opening
+  ...given
 }: ComponentsPanelProps): React.JSX.Element {
   const { catalog, rest, announcement, offers, blockSource, insert } =
     useInsertOffers({
@@ -307,7 +378,7 @@ export function ComponentsPanel({
     [components, catalog]
   );
   const { query, setQuery, tab, setTab, counts, searchRef } = usePanelView(
-    opening,
+    given,
     components,
     catalog,
     unplaceable
@@ -318,20 +389,23 @@ export function ComponentsPanel({
 
   // The heading, the placement line and the notes are drawn with Add's own
   // classes, so the two panels on one rail read as one design. The heading
-  // says the family once, and the line under it what that means.
+  // says the family once, the line under it what that means in a few words,
+  // and its ⓘ the rest.
   const header = (
-    <>
-      <h2 className="nx-insert-panel__title nx-components-panel__title">
-        {EDITOR_WORDS.components}
-        {/* The line under it says the family, so the heading's name stays. */}
-        <span aria-hidden="true" className="flex">
-          <ReuseMark family="linked" />
-        </span>
-      </h2>
-      <p className="nx-components-panel__family">
-        {REUSE_FAMILY_WORDS.componentsLine}
-      </p>
-    </>
+    <PanelHead
+      className="nx-insert-panel__title nx-components-panel__title"
+      help={PANEL_HELP_WORDS.components}
+      title={
+        <>
+          {EDITOR_WORDS.components}
+          {/* Each row says the family to a screen reader, so the heading's
+              name stays. */}
+          <span aria-hidden="true" className="flex">
+            <ReuseMark family="linked" />
+          </span>
+        </>
+      }
+    />
   );
   const firstPlace = rest;
   if (firstPlace === undefined) {
@@ -373,10 +447,7 @@ export function ComponentsPanel({
         onQuery={setQuery}
         inputRef={searchRef}
         onFirst={() => move(null, 1)}
-        onPlaceFirst={() => {
-          const first = entries[0];
-          if (first !== undefined) place(first);
-        }}
+        onPlaceFirst={() => placeFirst(entries, place)}
       />
       <p className="nx-insert-panel__placement" aria-live="polite">
         <CornerDownRight aria-hidden="true" size={14} />
@@ -390,29 +461,26 @@ export function ComponentsPanel({
         query={query}
         tab={tab}
         matches={entries.length}
-        empty={<EmptyComponents withheld={withheld} mayCreate={mayCreate} />}
+        empty={
+          <EmptyComponents
+            withheld={withheld}
+            mayCreate={mayCreate}
+            firstStep={given.firstStep}
+          />
+        }
       >
-        <ul
-          ref={listRef}
-          className="nx-components-panel__list"
-          aria-label={EDITOR_WORDS.components}
-        >
-          {entries.map((entry, index) => (
-            <ComponentRow
-              key={entry.id}
-              entry={entry}
-              offer={offers.get(entry.id)}
-              document={editor.document}
-              firstMatch={query.trim() !== "" && index === 0}
-              onPlace={() => place(entry)}
-              onDrag={event => drag(event, entry)}
-              onMove={move}
-              {...(onEditComponent === undefined
-                ? {}
-                : { onEdit: () => onEditComponent(entry.componentId) })}
-            />
-          ))}
-        </ul>
+        <ComponentRows
+          listRef={listRef}
+          entries={entries}
+          offers={offers}
+          document={editor.document}
+          searching={query.trim() !== ""}
+          onPlace={place}
+          onDrag={drag}
+          onMove={move}
+          onEdit={onEditComponent}
+          actions={given.componentActions}
+        />
       </PanelBody>
     </>
   );
@@ -440,6 +508,67 @@ export function ComponentsPanel({
         ))}
       </Tabs>
     </div>
+  );
+}
+
+/** Places the first row the search leaves, if it leaves any: Enter in the search. */
+function placeFirst(
+  entries: readonly ComponentInsertEntry[],
+  place: (entry: ComponentInsertEntry) => void
+): void {
+  const first = entries[0];
+  if (first !== undefined) place(first);
+}
+
+/** The rows of the open tab, as a list. */
+function ComponentRows({
+  listRef,
+  entries,
+  offers,
+  document,
+  searching,
+  onPlace,
+  onDrag,
+  onMove,
+  onEdit,
+  actions,
+}: {
+  listRef: React.Ref<HTMLUListElement>;
+  entries: readonly ComponentInsertEntry[];
+  offers: ReadonlyMap<string, EntryOffer>;
+  document: EditorState["document"];
+  /** Whether a search is typed, so Enter places the first row. */
+  searching: boolean;
+  onPlace: (entry: ComponentInsertEntry) => void;
+  onDrag: (
+    event: React.PointerEvent<HTMLElement>,
+    entry: ComponentInsertEntry
+  ) => void;
+  onMove: (from: HTMLElement, step: 1 | -1) => void;
+  onEdit: ((componentId: string) => void) | undefined;
+  actions: ComponentRowActions | undefined;
+}): React.JSX.Element {
+  return (
+    <ul
+      ref={listRef}
+      className="nx-components-panel__list"
+      aria-label={EDITOR_WORDS.components}
+    >
+      {entries.map((entry, index) => (
+        <ComponentRow
+          key={entry.id}
+          entry={entry}
+          offer={offers.get(entry.id)}
+          document={document}
+          firstMatch={searching && index === 0}
+          onPlace={() => onPlace(entry)}
+          onDrag={event => onDrag(event, entry)}
+          onMove={onMove}
+          onEdit={onEdit}
+          actions={actions}
+        />
+      ))}
+    </ul>
   );
 }
 
@@ -556,6 +685,7 @@ function ComponentRow({
   onDrag,
   onMove,
   onEdit,
+  actions,
 }: {
   entry: ComponentInsertEntry;
   offer: EntryOffer | undefined;
@@ -565,16 +695,28 @@ function ComponentRow({
   onPlace: () => void;
   onDrag: (event: React.PointerEvent<HTMLElement>) => void;
   onMove: (from: HTMLElement, step: 1 | -1) => void;
-  onEdit?: () => void;
+  /** Opens the component in its own view, where the host offers it. */
+  onEdit: ((componentId: string) => void) | undefined;
+  /** The rest of the ⋯ menu, where the host offers it. */
+  actions: ComponentRowActions | undefined;
 }): React.JSX.Element {
   const id = React.useId();
+  // How many pages use it, where the host knows: the menu and the row say
+  // the same number.
+  const use = actions?.pagesUsing?.(entry.componentId);
+  const menu = rowMenu(entry, onEdit, actions, use);
   // Every entry the catalogue holds has an offer; one without is a component
   // with nothing to place.
   const placeable = offer !== undefined;
   const words = rowWords(
     id,
     placeable ? tileAside(offer, document) : NOTHING_TO_PLACE,
-    entry
+    // The pages the host counts, as the component lists count them, stand
+    // in for the library's own count; a floor is left unsaid, as the
+    // library leaves one out.
+    use === undefined
+      ? entry
+      : { ...entry, usedOn: use.complete ? use.count : undefined }
   );
   // Each line it draws under its name, then its family, in that order.
   const described = [...words.map(word => word.id), `${id}-family`].join(" ");
@@ -621,18 +763,149 @@ function ComponentRow({
           <ReuseMark family="linked" id={`${id}-family`} />
         </span>
       </button>
-      {onEdit === undefined ? null : (
+      {menu.length === 0 ? null : <RowMenu name={entry.label} items={menu} />}
+    </li>
+  );
+}
+
+/** One item of a row's ⋯ menu. */
+interface RowMenuItem {
+  readonly key: string;
+  readonly label: string;
+  readonly onSelect: () => void;
+  /** Drawn muted: an item that can't do what its word says, and explains. */
+  readonly muted?: boolean;
+}
+
+/**
+ * A row's ⋯ menu items, in the agreed order, each only where the host gives
+ * it. Delete, for a component the host knows is used, says on how many pages
+ * and opens where it is used rather than deleting.
+ */
+function rowMenu(
+  entry: ComponentInsertEntry,
+  onEdit: ((componentId: string) => void) | undefined,
+  actions: ComponentRowActions | undefined,
+  use: ComponentPageUse | undefined
+): RowMenuItem[] {
+  const id = entry.componentId;
+  const counted =
+    use === undefined ? null : pagesWords(use.count, use.complete);
+  const used = use !== undefined && use.count > 0;
+  const items: (RowMenuItem | null)[] = [
+    onEdit === undefined
+      ? null
+      : {
+          key: "edit",
+          label: COMPONENT_MENU_WORDS.edit,
+          onSelect: () => onEdit(id),
+        },
+    actions?.onRename === undefined
+      ? null
+      : {
+          key: "rename",
+          label: COMPONENT_MENU_WORDS.rename,
+          onSelect: () => actions.onRename?.(id),
+        },
+    actions?.onDuplicate === undefined
+      ? null
+      : {
+          key: "duplicate",
+          label: COMPONENT_MENU_WORDS.duplicate,
+          onSelect: () => actions.onDuplicate?.(id),
+        },
+    actions?.onWhereUsed === undefined
+      ? null
+      : {
+          key: "where-used",
+          label: whereUsedLabel(use, counted),
+          onSelect: () => actions.onWhereUsed?.(id),
+        },
+    deleteItem(id, actions, used ? counted : null),
+  ];
+  return items.filter((item): item is RowMenuItem => item !== null);
+}
+
+/**
+ * Where it's used, with how many pages where they were counted: "Not used"
+ * where every page was counted and none uses it, as the components list's
+ * Used on column says; "Where it's used (2 pages)"; or the plain words while
+ * nothing was counted.
+ */
+function whereUsedLabel(
+  use: ComponentPageUse | undefined,
+  counted: string | null
+): string {
+  if (use !== undefined && use.complete && use.count === 0) {
+    return COMPONENT_MENU_WORDS.notUsed;
+  }
+  return counted === null
+    ? COMPONENT_MENU_WORDS.whereUsed
+    : `${COMPONENT_MENU_WORDS.whereUsed} (${counted})`;
+}
+
+/**
+ * Delete: for a used component, "Delete · used on 2 pages", opening where it
+ * is used; otherwise the host's delete, which checks again.
+ */
+function deleteItem(
+  id: string,
+  actions: ComponentRowActions | undefined,
+  usedOn: string | null
+): RowMenuItem | null {
+  if (actions?.onDelete === undefined) return null;
+  if (usedOn === null) {
+    return {
+      key: "delete",
+      label: COMPONENT_MENU_WORDS.delete,
+      onSelect: () => actions.onDelete?.(id),
+    };
+  }
+  const whereUsed = actions.onWhereUsed;
+  return {
+    key: "delete",
+    label: `${COMPONENT_MENU_WORDS.delete} · used on ${usedOn}`,
+    muted: true,
+    // Where nothing lists the pages, the host's delete says where it is used.
+    onSelect: () => (whereUsed ?? actions.onDelete)?.(id),
+  };
+}
+
+/** The ⋯ button at a row's end and the menu it opens. */
+function RowMenu({
+  name,
+  items,
+}: {
+  name: string;
+  items: readonly RowMenuItem[];
+}): React.JSX.Element {
+  return (
+    // Not modal: a modal menu marks the editor around it aria-hidden while
+    // its controls stay focusable (axe: aria-hidden-focus).
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
         <button
           type="button"
           className="nx-components-panel__edit"
-          aria-label={`Edit ${entry.label}`}
-          title="Edit component"
-          onClick={onEdit}
+          aria-label={COMPONENT_MENU_WORDS.more(name)}
         >
-          <PencilLine aria-hidden="true" size={14} />
+          <Ellipsis aria-hidden="true" size={14} />
         </button>
-      )}
-    </li>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {items.map(item => (
+          <DropdownMenuItem
+            key={item.key}
+            onSelect={item.onSelect}
+            className={
+              item.muted === true ? "text-muted-foreground" : undefined
+            }
+          >
+            {item.label}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -667,15 +940,19 @@ function rowWords(
 }
 
 /**
- * The panel with nothing to offer: that the site has no components, or that
- * none of them can go in the component being edited, and how to make one.
+ * The panel with nothing to offer: that none of the site's components can go
+ * in the component being edited, or that the site has none yet, with how the
+ * first is made and a button that does the first step, for an author who may
+ * make one.
  */
 function EmptyComponents({
   withheld,
   mayCreate,
+  firstStep,
 }: {
   withheld: number;
   mayCreate: boolean;
+  firstStep: FirstStepHost | undefined;
 }): React.JSX.Element {
   if (withheld > 0) {
     return (
@@ -684,20 +961,17 @@ function EmptyComponents({
       </p>
     );
   }
+  const words = PANEL_EMPTY_WORDS.components;
   return (
-    <div className="nx-insert-panel__note" data-empty="none">
-      <p>This site has no components yet.</p>
-      <p>
-        A component is a group of blocks made once and placed on many pages. A
-        change to it reaches every page that places it.
-      </p>
-      {mayCreate ? (
-        <p>
-          {/* The menu item's own name, so the author can find it. */}
-          To make one, select blocks on the page and choose Turn into component
-          in the block’s menu.
-        </p>
-      ) : null}
-    </div>
+    <PanelEmpty
+      kind="none"
+      title={words.title}
+      {...(mayCreate
+        ? {
+            line: words.line,
+            action: firstStepOf(firstStep, "turn-into-component"),
+          }
+        : {})}
+    />
   );
 }

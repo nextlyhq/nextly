@@ -44,6 +44,7 @@ import {
   type RowsState,
 } from "../address-claims/start-pass";
 import { addressWaitingRoute } from "../address-claims/waiting-report-route";
+import { codedErrorIn } from "../coded-error";
 import { mayBeTemplated } from "../collection-reach";
 import { ADDRESS_CLAIMS_SLUG } from "../collections/address-claims";
 import { PAGES_SLUG } from "../collections/pages";
@@ -133,6 +134,14 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
   state.pageClaimsInit += 1;
   state.pageClaimsBackfilled = false;
   const claimsInit = state.pageClaimsInit;
+  // Settled when this initialization's passes are told to stop, so a pass
+  // still waiting for the boot to finish stops waiting: a teardown during a
+  // failed boot's rollback waits for the passes, and the boot never finishes.
+  let stopStart!: () => void;
+  const startStopped = new Promise<null>(resolve => {
+    stopStart = () => resolve(null);
+  });
+  state.stopAddressStart = stopStart;
   // On the save's own connection, so naming a refusal takes no second
   // connection from the pool while the save holds one.
   const readPage = async (
@@ -231,6 +240,10 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
   });
   const pageClaimsBackfill = async () => {
     const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
+    // The booted instance, or null where the passes were stopped first: an
+    // unfinished pass, which the next start runs again.
+    const nextly = await Promise.race([getCachedNextly(), startStopped]);
+    if (nextly === null) return false;
     const complete = await backfillPageClaims({
       pages: pagesSlug,
       claims: claimsStore,
@@ -238,7 +251,7 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
       ...(opts.pagePreviewPath === undefined
         ? {}
         : { pathTemplate: opts.pagePreviewPath }),
-      nextly: (await getCachedNextly()) as unknown as PagesReader,
+      nextly: nextly as unknown as PagesReader,
       // With no row lock: the pass holds the page's claims lock, which a
       // save of the page takes before it commits, while a share lock
       // here would wait for a save holding the row that is itself
@@ -809,6 +822,29 @@ export async function startAddressClaims(
   }
 }
 
+/**
+ * Stop the start-up passes over the address store and wait for them to end,
+ * as the plugin is torn down: at a shutdown, a reload, and a command that
+ * booted the site to run a hook (`nextly migrate`'s `onMigrate`), which
+ * closes the database as soon as the teardown returns. The passes run in the
+ * background, and a pass left running would read through the closed
+ * connection and say it could not.
+ *
+ * Moving the initialization on stops the pages' pass at its next page, as a
+ * reload's own start does (the pass asks whether it still belongs to the
+ * running site before each one), and a pass still waiting for the boot to
+ * finish stops waiting: a teardown can be a failed boot's rollback, which
+ * waits for this while the boot waits for the rollback. No mark is written
+ * for a start that stopped part way, so the next start runs the passes
+ * again. The passes never reject.
+ */
+export async function stopAddressClaims(state: DefinitionState): Promise<void> {
+  state.pageClaimsInit += 1;
+  state.stopAddressStart?.();
+  const running = state.addressStartup;
+  if (running !== null) await running;
+}
+
 /** The routes pages and documents contribute, by name. */
 export function routesForPages(
   def: Definition,
@@ -873,19 +909,7 @@ export function routesForPages(
   };
 }
 
-/**
- * The "not migrated" error in `error` or its causes, or null. Read
- * structurally (`NextlyError.isCode`), as an error crossing a package
- * boundary is another module's instance.
- */
+/** The "not migrated" error in `error` or its causes, or null. */
 function notMigratedIn(error: unknown): NextlyError | null {
-  let current: unknown = error;
-  for (let depth = 0; depth < 8 && current !== undefined; depth += 1) {
-    if (NextlyError.isCode(current, "ENTITY_NOT_MIGRATED")) return current;
-    current =
-      current instanceof Error
-        ? (current as Error & { cause?: unknown }).cause
-        : undefined;
-  }
-  return null;
+  return codedErrorIn(error, "ENTITY_NOT_MIGRATED");
 }

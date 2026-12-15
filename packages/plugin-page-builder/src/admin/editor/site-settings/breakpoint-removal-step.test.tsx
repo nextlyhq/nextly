@@ -99,6 +99,13 @@ vi.mock("./waiting-design-changes", async importOriginal => {
 
 // Settings' General tab reads its own routes; it is tested on its own.
 vi.mock("../../settings/general-tab", () => ({ GeneralTab: () => null }));
+// Settings' Fonts tab reads the site's style, and nobody here may change
+// the site's design: who sees which tab is tested with the tabs themselves.
+vi.mock("../../fonts/fonts-tab", () => ({ SiteFontsTab: () => null }));
+vi.mock("@nextlyhq/plugin-sdk/client", async importOriginal => ({
+  ...(await importOriginal<typeof import("@nextlyhq/plugin-sdk/client")>()),
+  useCan: () => false,
+}));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   // Each section of the Site tab reads its own route, so each is answered

@@ -13,7 +13,14 @@
  * @module components-panel.test
  */
 import { ShortcutProvider } from "@nextlyhq/ui";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import type * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -33,6 +40,11 @@ import { EditorRail } from "../../shell/editor-rail";
 import type { EditorState } from "../../store/editor-state";
 import { InsertPanel } from "../add/insert-panel";
 import { EMPTY_SELECTION } from "../../canvas/selection";
+import type {
+  ToolbarAction,
+  ToolbarActionId,
+} from "../../canvas/toolbar-actions";
+import type { SharedBlockVerbs } from "../../shell/keyboard-actions-options";
 import type { LeftPanel } from "../../shell-state";
 
 beforeAll(() => {
@@ -134,6 +146,22 @@ function editorSpy(
   };
 }
 
+/**
+ * The shared block verbs, offering each named one as enabled or not, with
+ * `run` observed: what the toolbar and Layers' menu are handed.
+ */
+function verbsOffering(
+  offered: readonly (readonly [ToolbarActionId, boolean])[],
+  run: (id: ToolbarActionId) => void
+): SharedBlockVerbs {
+  const actions: ToolbarAction[] = offered.map(([id, enabled]) => ({
+    id,
+    label: id === "turn-into-component" ? "Turn into component…" : id,
+    enabled,
+  }));
+  return { actions, withLocks: () => actions, run };
+}
+
 const PROMO = component("promo", "Promo card", "acme/text", "A card.");
 const BAND = component("band", "CTA band");
 
@@ -232,10 +260,10 @@ describe("the Components panel's list", () => {
 
     const heading = screen.getByRole("heading", { name: "Components" });
     expect(heading.querySelector(".nx-reuse-mark")?.textContent).toBe("Linked");
+    // One short line under it, and the rest behind its ⓘ.
+    expect(screen.getByText("Change one, every page follows.")).toBeTruthy();
     expect(
-      screen.getByText(
-        "Linked: change one, and every page that uses it changes."
-      )
+      screen.getByRole("button", { name: "About Components" })
     ).toBeTruthy();
     const rows = [...document.querySelectorAll("[data-component-row-place]")];
     expect(
@@ -272,9 +300,56 @@ describe("the Components panel's list", () => {
       mayCreate: true,
     });
 
-    expect(screen.getByText("This site has no components yet.")).toBeTruthy();
-    expect(screen.getByText(/choose Turn into component/)).toBeTruthy();
+    expect(screen.getByText("No components yet.")).toBeTruthy();
+    expect(
+      screen.getByText("Select a block, then ⋯ › Turn into component.")
+    ).toBeTruthy();
     expect(rowNames()).toEqual([]);
+  });
+
+  it("turns the selection into a component from the empty panel, while the selection may be", () => {
+    registerText();
+    const run = vi.fn();
+    const openLayers = vi.fn();
+    renderPanel({
+      editor: editorSpy(documentOf([node("a", "acme/text")]), "a"),
+      components: [],
+      componentDefinitions: new Map(),
+      mayCreate: true,
+      firstStep: {
+        verbs: verbsOffering([["turn-into-component", true]], run),
+        openLayers,
+      },
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Turn into component…" })
+    );
+    expect(run).toHaveBeenCalledWith("turn-into-component");
+    expect(openLayers).not.toHaveBeenCalled();
+  });
+
+  it("opens Layers from the empty panel while no block that may be one is selected", () => {
+    registerText();
+    const run = vi.fn();
+    const openLayers = vi.fn();
+    renderPanel({
+      editor: editorSpy(documentOf([node("a", "acme/text")])),
+      components: [],
+      componentDefinitions: new Map(),
+      mayCreate: true,
+      firstStep: {
+        verbs: verbsOffering([["turn-into-component", false]], run),
+        openLayers,
+      },
+    });
+
+    expect(
+      screen.queryByRole("button", { name: "Turn into component…" })
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open Layers" }));
+    expect(openLayers).toHaveBeenCalledTimes(1);
+    expect(run).not.toHaveBeenCalled();
   });
 
   it("does not tell an author who may not make one how to", () => {
@@ -283,10 +358,12 @@ describe("the Components panel's list", () => {
       editor: editorSpy(documentOf()),
       components: [],
       componentDefinitions: new Map(),
+      firstStep: { openLayers: vi.fn() },
     });
 
-    expect(screen.getByText("This site has no components yet.")).toBeTruthy();
+    expect(screen.getByText("No components yet.")).toBeTruthy();
     expect(screen.queryByText(/Turn into component/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open Layers" })).toBeNull();
   });
 
   it("says none can go inside the component being edited, not that the site has none", () => {
@@ -301,7 +378,7 @@ describe("the Components panel's list", () => {
     expect(
       screen.getByText("No other component can be placed inside this one.")
     ).toBeTruthy();
-    expect(screen.queryByText("This site has no components yet.")).toBeNull();
+    expect(screen.queryByText("No components yet.")).toBeNull();
   });
 
   it("draws placeholders while the read is on its way, and claims nothing", () => {
@@ -317,7 +394,7 @@ describe("the Components panel's list", () => {
     expect(
       container.querySelectorAll(".nx-components-panel__placeholder")
     ).toHaveLength(3);
-    expect(screen.queryByText("This site has no components yet.")).toBeNull();
+    expect(screen.queryByText("No components yet.")).toBeNull();
   });
 
   it("says a read that failed could not be loaded, with the retry, and not that there are none", () => {
@@ -333,7 +410,7 @@ describe("the Components panel's list", () => {
     expect(
       screen.getByText(/The site’s components could not be loaded/)
     ).toBeTruthy();
-    expect(screen.queryByText("This site has no components yet.")).toBeNull();
+    expect(screen.queryByText("No components yet.")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(retry).toHaveBeenCalledTimes(1);
   });
@@ -513,12 +590,12 @@ describe("a component with nothing in it to place", () => {
     const row = placeButton("Empty card");
     expect(row.closest("li")?.getAttribute("data-refused")).toBe("true");
     expect(described(row)).toBe("Nothing in it can be placed yet. | Linked");
-    expect(screen.queryByText("This site has no components yet.")).toBeNull();
+    expect(screen.queryByText("No components yet.")).toBeNull();
     fireEvent.click(row);
     expect(editor.apply).not.toHaveBeenCalled();
   });
 
-  it("can still be opened, to be filled", () => {
+  it("can still be opened, to be filled", async () => {
     registerText();
     const onEditComponent = vi.fn();
     renderPanel({
@@ -528,7 +605,11 @@ describe("a component with nothing in it to place", () => {
       onEditComponent,
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Edit Empty card" }));
+    fireEvent.click(
+      within(await openMenu("Empty card")).getByRole("menuitem", {
+        name: "Edit",
+      })
+    );
     expect(onEditComponent).toHaveBeenCalledWith("empty");
     expect(rowNames()).toEqual(["Empty card", "Promo card"]);
   });
@@ -599,25 +680,140 @@ describe("dragging a component onto the canvas", () => {
   });
 });
 
-describe("Edit, on each row", () => {
-  it("is offered where the host opens a component, and opens the row's", () => {
+/** Open a row's ⋯ menu, as a keyboard does, and answer the menu. */
+async function openMenu(title: string): Promise<HTMLElement> {
+  fireEvent.keyDown(
+    screen.getByRole("button", { name: `More actions for ${title}` }),
+    { key: "Enter" }
+  );
+  return screen.findByRole("menu");
+}
+
+/** Choose an item from a row's ⋯ menu, and wait for the menu to close. */
+async function choose(title: string, item: string | RegExp): Promise<void> {
+  const menu = await openMenu(title);
+  fireEvent.click(within(menu).getByRole("menuitem", { name: item }));
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+}
+
+/** The words of each item in the open menu, in order. */
+function itemsOf(menu: HTMLElement): string[] {
+  return within(menu)
+    .getAllByRole("menuitem")
+    .map(item => item.textContent ?? "");
+}
+
+describe("the ⋯ menu on each row", () => {
+  const actions = () => ({
+    onRename: vi.fn(),
+    onDuplicate: vi.fn(),
+    onWhereUsed: vi.fn(),
+    onDelete: vi.fn(),
+  });
+
+  it("holds Edit, Rename, Duplicate, Where it's used and Delete, each calling the host for its row", async () => {
     registerText();
     const onEditComponent = vi.fn();
+    const componentActions = actions();
     const editor = editorSpy(documentOf());
-    renderPanel({ editor, onEditComponent });
+    renderPanel({ editor, onEditComponent, componentActions });
 
-    fireEvent.click(screen.getByRole("button", { name: "Edit Promo card" }));
+    const menu = await openMenu("Promo card");
 
+    expect(itemsOf(menu)).toEqual([
+      "Edit",
+      "Rename",
+      "Duplicate",
+      "Where it's used",
+      "Delete",
+    ]);
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Rename" }));
+    expect(componentActions.onRename).toHaveBeenCalledWith("promo");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await choose("Promo card", "Edit");
     expect(onEditComponent).toHaveBeenCalledWith("promo");
-    // Opening is not placing.
+    await choose("CTA band", "Duplicate");
+    expect(componentActions.onDuplicate).toHaveBeenCalledWith("band");
+    // Opening a menu and choosing from it is not placing.
     expect(editor.apply).not.toHaveBeenCalled();
   });
 
-  it("is not offered at all to an author the host offers no edit to", () => {
+  it("says on how many pages a used component is used, and its Delete opens that list and deletes nothing", async () => {
     registerText();
-    renderPanel({ editor: editorSpy(documentOf()) });
+    const componentActions = {
+      ...actions(),
+      pagesUsing: (id: string) =>
+        id === "promo" ? { count: 2, complete: true } : undefined,
+    };
+    renderPanel({ editor: editorSpy(documentOf()), componentActions });
 
-    expect(screen.queryByRole("button", { name: /^Edit / })).toBeNull();
+    const menu = await openMenu("Promo card");
+
+    expect(itemsOf(menu)).toEqual([
+      "Rename",
+      "Duplicate",
+      "Where it's used (2 pages)",
+      "Delete · used on 2 pages",
+    ]);
+    fireEvent.click(
+      within(menu).getByRole("menuitem", { name: /^Delete · used on 2 pages/ })
+    );
+    expect(componentActions.onWhereUsed).toHaveBeenCalledWith("promo");
+    expect(componentActions.onDelete).not.toHaveBeenCalled();
+    // The row says it too, as the component lists do.
+    expect(described(placeButton("Promo card"))).toContain("Used on 2 pages");
+  });
+
+  it("deletes a component known to be unused", async () => {
+    registerText();
+    const componentActions = {
+      ...actions(),
+      pagesUsing: () => ({ count: 0, complete: true }),
+    };
+    renderPanel({ editor: editorSpy(documentOf()), componentActions });
+
+    const menu = await openMenu("CTA band");
+    // Where it's used says there is nothing to show, as the list's column does.
+    expect(itemsOf(menu)).toEqual([
+      "Rename",
+      "Duplicate",
+      "Not used",
+      "Delete",
+    ]);
+    // And so does the row, rather than "Used on 0 pages".
+    expect(described(placeButton("CTA band"))).toContain("Not used");
+    expect(described(placeButton("CTA band"))).not.toContain("Used on 0");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Delete" }));
+
+    expect(componentActions.onDelete).toHaveBeenCalledWith("band");
+    expect(componentActions.onWhereUsed).not.toHaveBeenCalled();
+  });
+
+  it("says at least how many where the count is a floor", async () => {
+    registerText();
+    const componentActions = {
+      ...actions(),
+      pagesUsing: () => ({ count: 500, complete: false }),
+    };
+    renderPanel({ editor: editorSpy(documentOf()), componentActions });
+
+    const menu = await openMenu("Promo card");
+
+    expect(itemsOf(menu)).toContain("Delete · used on at least 500 pages");
+    expect(itemsOf(menu)).toContain("Where it's used (at least 500 pages)");
+  });
+
+  it("offers only what the host gives, and no menu where it gives nothing", async () => {
+    registerText();
+    const onEditComponent = vi.fn();
+    renderPanel({ editor: editorSpy(documentOf()), onEditComponent });
+
+    expect(itemsOf(await openMenu("Promo card"))).toEqual(["Edit"]);
+    cleanup();
+    renderPanel({ editor: editorSpy(documentOf()) });
+    expect(
+      screen.queryByRole("button", { name: /^More actions for / })
+    ).toBeNull();
     // Placing is still offered.
     expect(placeButton("Promo card")).toBeTruthy();
   });

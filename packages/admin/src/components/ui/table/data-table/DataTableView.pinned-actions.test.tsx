@@ -41,8 +41,6 @@ describe("a row's actions at the table's right edge", () => {
 
   it("pins nothing on a table without row actions", () => {
     render(<DataTableView columns={columns} rows={rows} />);
-    expect(
-      screen.getByRole("table").querySelector("[data-pinned]")
-    ).toBeNull();
+    expect(screen.getByRole("table").querySelector("[data-pinned]")).toBeNull();
   });
 });

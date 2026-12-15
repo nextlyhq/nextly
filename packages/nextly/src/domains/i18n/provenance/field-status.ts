@@ -165,6 +165,16 @@ function readByItsTextsSql(alias: Alias): SQL {
   )`;
 }
 
+/**
+ * Whether the record under `alias` says its value is out of date: its source's value moved since it
+ * was made, and it is not a container its texts' own records speak for. The one record-level
+ * answer every out-of-date reader asks, a language's, a draft's and the writers'.
+ */
+function recordOutOfDateSql(alias: Alias): SQL {
+  return sql`${sourceValueComparedSql(alias, "differs")}
+    AND NOT ${readByItsTextsSql(alias)}`;
+}
+
 /** The rows of one document's language in one part, the live one unless asked, under `alias`. */
 function partRowsOfSql(
   alias: Alias,
@@ -269,8 +279,7 @@ export function languageOutOfDateSql(args: {
   return sql`(EXISTS (
     SELECT 1 FROM ${PROVENANCE} ${TARGET}
     WHERE ${partRowsOfSql(TARGET, scope, entryId, locale)}
-    AND ${sourceValueComparedSql(TARGET, "differs")}
-    AND NOT ${readByItsTextsSql(TARGET)}
+    AND ${recordOutOfDateSql(TARGET)}
   ) OR (${args.byStamp} AND (NOT EXISTS (
     SELECT 1 FROM ${PROVENANCE} ${RECORDED}
     WHERE ${partRowsOfSql(RECORDED, scope, entryId, locale)}
@@ -297,8 +306,7 @@ export function draftOutOfDateSql(args: {
   return sql`EXISTS (
     SELECT 1 FROM ${PROVENANCE} ${DRAFT}
     WHERE ${partRowsOfSql(DRAFT, args.scope, args.entryId, args.locale, "draft")}
-    AND ${sourceValueComparedSql(DRAFT, "differs")}
-    AND NOT ${readByItsTextsSql(DRAFT)}
+    AND ${recordOutOfDateSql(DRAFT)}
   )`;
 }
 
@@ -419,4 +427,64 @@ function fieldStatusOf(row: Record<string, unknown>): FieldProvenance {
   if (Number(row.differs) === 1) return { ...status, outOfDate: true };
   if (Number(row.matches) === 1) return { ...status, outOfDate: false };
   return status;
+}
+
+/** One live record out of date, with who wrote the value it describes. */
+export interface OutOfDateRecord {
+  /** The language the value is in. */
+  locale: string;
+  /** The field, or the text inside one, the value is of. */
+  fieldPath: string;
+  /** The language the value was made from. */
+  sourceLocale: string | null;
+  /** The kind and id of who wrote the value, where one was known. */
+  actorKind: string | null;
+  actorId: string | null;
+}
+
+/**
+ * The live records of one document that are out of date, by {@link recordOutOfDateSql}, the answer
+ * every out-of-date reader gives, each with who wrote its value: who made a translation its source
+ * has since moved away from. One read; none for a document with nothing out of date.
+ *
+ * @experimental Until per-field provenance is complete.
+ */
+export async function outOfDateRecordsOf(
+  db: ProvenanceSelectDb,
+  dialect: SupportedDialect,
+  document: {
+    scopeKind: ProvenanceScopeKind;
+    scopeSlug: string;
+    entryId: string;
+  }
+): Promise<OutOfDateRecord[]> {
+  const { nextlyTranslationProvenance: table } =
+    translationProvenanceTables(dialect);
+  // The outer row, addressed by the table's own name, as the per-field read addresses it.
+  const rows = await db
+    .select({
+      locale: table.locale,
+      fieldPath: table.fieldPath,
+      sourceLocale: table.sourceLocale,
+      actorKind: table.actorKind,
+      actorId: table.actorId,
+    })
+    .from(table as never)
+    .where(
+      and(
+        eq(table.scopeKind as never, document.scopeKind),
+        eq(table.scopeSlug as never, document.scopeSlug),
+        eq(table.entryId as never, document.entryId),
+        eq(table.partState as never, "live"),
+        recordOutOfDateSql(PROVENANCE)
+      )
+    );
+  return rows.map(row => ({
+    locale: String(row.locale),
+    fieldPath: String(row.fieldPath),
+    sourceLocale:
+      typeof row.sourceLocale === "string" ? row.sourceLocale : null,
+    actorKind: typeof row.actorKind === "string" ? row.actorKind : null,
+    actorId: typeof row.actorId === "string" ? row.actorId : null,
+  }));
 }

@@ -11,6 +11,7 @@ import { areaComponentRoute } from "../area-component-route";
 import { COMPONENTS_SLUG } from "../collections/components";
 import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PAGES_SLUG } from "../collections/pages";
+import { carryOverNoticeRoute } from "../default-layout/carry-over-notice-route";
 import { createInAreaRoute } from "../default-layout/create-in-area-route";
 import { fillNoticesRoute } from "../default-layout/fill-notice-route";
 import { makeDefaultRoute } from "../default-layout/make-default-route";
@@ -106,6 +107,7 @@ export function routesForLayouts(def: Definition): {
   readonly layoutChoices: PluginRoute;
   readonly layoutCounts: PluginRoute;
   readonly fillNotices: PluginRoute;
+  readonly carryOverNotice: PluginRoute;
   readonly layoutWrites: PluginRoute[];
   readonly layoutArea: PluginRoute[];
   readonly setAreaChoices: PluginRoute;
@@ -138,6 +140,9 @@ export function routesForLayouts(def: Definition): {
     // The publisher of the first header or footer, told once that it now
     // fills the default: asked by the screen they published from.
     fillNotices: fillNoticesRoute(),
+    // Why the header & footer conversion has not finished, told only to
+    // those who may manage the site, from the plugin's own options table.
+    carryOverNotice: carryOverNoticeRoute(),
     // A set's rename and copy from the builder's Pages panel, each gated by
     // the set write it makes and written as the caller.
     layoutWrites: layoutWriteRoutes(componentStoreOf(opts)).map(route =>

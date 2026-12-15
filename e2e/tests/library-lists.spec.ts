@@ -116,7 +116,9 @@ test("the Components list: Used on, no Slug or API until turned on, New ▾, the
     "New footer",
   ]);
   await page.getByRole("menuitem", { name: "New header" }).click();
-  await expect(page).toHaveURL(/\/collections\/components\/create\?use-as=header$/);
+  await expect(page).toHaveURL(
+    /\/collections\/components\/create\?use-as=header$/
+  );
   await expect(page.getByRole("combobox", { name: "Use as" })).toHaveText(
     "Header"
   );
@@ -135,9 +137,9 @@ test("the Sections list says what a section is, with no Used on or Reuse, and Ne
     )
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "New section" })).toBeVisible();
-  await expect(
-    page.getByRole("columnheader", { name: "Used on" })
-  ).toHaveCount(0);
+  await expect(page.getByRole("columnheader", { name: "Used on" })).toHaveCount(
+    0
+  );
   await expect(page.getByRole("columnheader", { name: "Reuse" })).toHaveCount(
     0
   );
@@ -153,7 +155,9 @@ test("the Collection templates list offers New collection template, in sentence 
   await expect(
     page.getByRole("button", { name: "New collection template" })
   ).toBeVisible();
-  await expect(trail(page).getByRole("link", { name: "Page Builder" })).toBeVisible();
+  await expect(
+    trail(page).getByRole("link", { name: "Page Builder" })
+  ).toBeVisible();
 });
 
 test("the plugin's own pages start their trail where its lists do", async ({
