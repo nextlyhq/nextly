@@ -442,7 +442,7 @@ describe("the stored field and how a change reads", () => {
           },
         }
       )
-    ).toEqual([{ part: "padding", from: "16px", to: "24px" }]);
+    ).toEqual([{ part: "Padding", from: "16px", to: "24px" }]);
   });
 
   it("says an added value was not set and a removed one is removed", () => {

@@ -129,7 +129,7 @@ describe("the page's Publish with design changes waiting", () => {
     const row = (key: string) =>
       document.querySelector(`[data-design-change="${key}"]`)?.textContent;
     expect(row("token:brand")).toBe("Brand color#2563EB#1D4ED8");
-    expect(row("text:h1")).toBe("Heading 1 textfontSize48px56px");
+    expect(row("text:h1")).toBe("Heading 1 textFont size48px56px");
     fireEvent.click(
       screen.getByRole("button", { name: DESIGN_CHANGES_OFFER_WORDS.without })
     );

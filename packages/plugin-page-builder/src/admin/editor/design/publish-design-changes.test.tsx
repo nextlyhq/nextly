@@ -132,7 +132,7 @@ describe("Publish design changes", () => {
     expect(row("token:font.heading")).toBe(
       "Headings fontInterBebas NeueDiscard"
     );
-    expect(row("text:h1")).toBe("Heading 1 textfontSize48px56pxDiscard");
+    expect(row("text:h1")).toBe("Heading 1 textFont size48px56pxDiscard");
     expect(screen.getByText(DESIGN_CHANGES_WORDS.hint)).toBeTruthy();
   });
 

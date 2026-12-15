@@ -11,7 +11,7 @@
  * Design save still held for the author's pause is written.
  *
  * "Publish without them" leads: design changes reach every page, so they go
- * live only when asked for, never on Enter. "Publish design changes too"
+ * live only when asked for, never on Enter. "Publish them too"
  * publishes them first, as listed; where someone changed one since, nothing
  * is published, the page included, and the refusal says who. Cancel or Esc
  * calls the publish off.
@@ -54,7 +54,7 @@ export const DESIGN_CHANGES_OFFER_WORDS = {
     "These site-wide design changes aren't published. Until they are, visitors see every page with the published design.",
   cancel: "Cancel",
   without: "Publish without them",
-  with: "Publish design changes too",
+  with: "Publish them too",
 } as const;
 
 /** The author's answer. */

@@ -1037,5 +1037,8 @@
 }
 /* The page's Publish, offering the design changes waiting. */
 .nx-pb-design-changes__offer.nx-pb-design-changes__offer {
-  max-width: 32rem;
+  max-width: 34rem;
+}
+.nx-pb-design-changes__offer .nx-pb-design-changes__footer {
+  flex-wrap: nowrap;
 }

@@ -905,13 +905,19 @@ function leaves(value: unknown, path = "", out = new Map<string, string>()) {
   return out;
 }
 
+/** A stored property's name as words: "fontSize" reads "Font size". */
+function inWords(name: string): string {
+  const words = name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 /** The words the leaves of a value are named by, where a path alone is unclear. */
 function leafName(path: string): string {
   const parts = path
     .split(".")
     .filter(part => part !== "values" && part !== "styles" && part !== "base");
   if (parts.length === 0) return "";
-  const last = parts[parts.length - 1] ?? "";
+  const last = inWords(parts[parts.length - 1] ?? "");
   const rest = parts.slice(0, -1);
   return rest.length === 0 ? last : `${last} (${rest.join(", ")})`;
 }
