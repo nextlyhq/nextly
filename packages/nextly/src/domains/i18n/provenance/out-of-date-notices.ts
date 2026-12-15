@@ -122,7 +122,11 @@ export async function settleTranslationNoticesAfterCommit(
   await afterCommit(adapter, async () => {
     pending.confirmed = true;
     if (batch.settled) {
-      await settleBatch({ changes: [pending], closed: true, settled: false });
+      await settleWaitingAtMost({
+        changes: [pending],
+        closed: true,
+        settled: false,
+      });
     }
   });
   if (joined === undefined) await settleOnceCommitted(adapter, batch);
@@ -172,7 +176,76 @@ async function settleOnceCommitted(
 ): Promise<void> {
   batch.closed = true;
   if (batch.changes.length === 0) return;
-  await afterCommit(adapter, () => settleBatch(batch));
+  await afterCommit(adapter, () => settleWaitingAtMost(batch));
+}
+
+/**
+ * How long one translator's access check may take before they are skipped and logged. A rule that
+ * waits on something that never answers would otherwise hold the settlement, and every translator
+ * after them, for good. Longer than the 2 s a rule may take to answer at boot: there a slow rule
+ * holds the boot, while here the change no longer waits ({@link SETTLEMENT_WAIT_MS}), and a person
+ * skipped because a real rule was slow under load hears nothing until the source changes again.
+ */
+const PERSON_CHECK_MS = 10_000;
+
+/**
+ * How long a change waits for its whole settlement, however many documents it settles, before it
+ * returns: past this the settlement, marking read included, goes on behind it, its failures still
+ * logged, and since every check in it is bounded, it ends.
+ */
+const SETTLEMENT_WAIT_MS = 5_000;
+
+const deadlines = { personMs: PERSON_CHECK_MS, waitMs: SETTLEMENT_WAIT_MS };
+
+/**
+ * For a test of a check that never answers: shorter deadlines, so it need not wait out the
+ * product's; called with nothing, the product's again.
+ *
+ * @experimental
+ */
+export function settlementDeadlinesForTests(
+  set: { personMs: number; waitMs: number } | undefined
+): void {
+  deadlines.personMs = set?.personMs ?? PERSON_CHECK_MS;
+  deadlines.waitMs = set?.waitMs ?? SETTLEMENT_WAIT_MS;
+}
+
+const PAST_DEADLINE = Symbol("past-deadline");
+
+/**
+ * `work`'s answer, or {@link PAST_DEADLINE} once `ms` has passed first. The work is not stopped,
+ * only no longer waited for: a rejection it gives later is marked handled here, so it never ends
+ * the process, and the timer never holds the process open.
+ */
+async function within<T>(
+  work: Promise<T>,
+  ms: number
+): Promise<T | typeof PAST_DEADLINE> {
+  work.catch(() => undefined);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const past = new Promise<typeof PAST_DEADLINE>(resolve => {
+    timer = setTimeout(() => resolve(PAST_DEADLINE), ms);
+    timer.unref?.();
+  });
+  try {
+    return await Promise.race([work, past]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Settle `batch`, waiting at most {@link SETTLEMENT_WAIT_MS}: the change that queued it returns
+ * then, and the settlement finishes behind it.
+ */
+async function settleWaitingAtMost(batch: Batch): Promise<void> {
+  const settling = settleBatch(batch);
+  if ((await within(settling, deadlines.waitMs)) === PAST_DEADLINE) {
+    logFailure(
+      "wait",
+      new Error("settling translators goes on after the change returned")
+    );
+  }
 }
 
 /** Logs a failure of this work, which is never thrown. */
@@ -302,11 +375,14 @@ async function settleDocument(
   }
 }
 
-/** Each language's state as the translation overview gives it: its status, and whether it is behind. */
-type TranslationOverview = ReadonlyMap<
-  string,
-  { status?: unknown; stale?: unknown }
->;
+/**
+ * The document as the translation overview gives it: each language's state (its own status, where
+ * it keeps one, and whether it is behind), and the document's own status, where it keeps one.
+ */
+interface TranslationOverview {
+  languages: ReadonlyMap<string, { status?: unknown; stale?: unknown }>;
+  status: unknown;
+}
 
 /**
  * The document's translation overview, as the translation pages read it, as the site itself: the
@@ -325,26 +401,32 @@ async function translationOverviewOf(
     { everyLanguage: true }
   );
   const languages = read?._translations;
-  if (typeof languages !== "object" || languages === null) return new Map();
-  return new Map(
-    Object.entries(languages as Record<string, unknown>).flatMap(
-      ([code, state]) =>
-        typeof state === "object" && state !== null
-          ? [[code, state as { status?: unknown; stale?: unknown }]]
-          : []
-    )
-  );
+  if (typeof languages !== "object" || languages === null) {
+    return { languages: new Map(), status: undefined };
+  }
+  return {
+    languages: new Map(
+      Object.entries(languages as Record<string, unknown>).flatMap(
+        ([code, state]) =>
+          typeof state === "object" && state !== null
+            ? [[code, state as { status?: unknown; stale?: unknown }]]
+            : []
+      )
+    ),
+    status: read?.status,
+  };
 }
 
 /**
- * Whether a change put its language live for readers: published, or saved where the document has
- * no draft and published states (each save is its publish). A save of a document never published
- * also writes live values, but they are a draft to everyone: it tells nobody.
+ * Whether a change put its language live for readers: published, by the language's own status
+ * where it keeps one, else by the document's where the document publishes as one, or saved where
+ * there are no draft and published states at all (each save is its publish). A save of a document
+ * never published also writes live values, but they are a draft to everyone: it tells nobody.
  */
 function isPublished(locale: string, overview: TranslationOverview): boolean {
-  if (!overview.has(locale)) return false;
-  const status = overview.get(locale)?.status;
-  return status === undefined || status === "published";
+  if (!overview.languages.has(locale)) return false;
+  const status = overview.languages.get(locale)?.status ?? overview.status;
+  return status === undefined || status === null || status === "published";
 }
 
 /** The codes of the languages the site has now. */
@@ -524,7 +606,8 @@ function translatedDocument(document: SourceDocument): TranslatedDocument {
 
 /**
  * Whether the person `userId` may still update `locale` of the document: their account active,
- * and the update gate letting them, as their own save in that language would be judged.
+ * and the update gate letting them, as their own save in that language would be judged. A check
+ * with no answer by {@link PERSON_CHECK_MS} counts as no: the person is skipped, and logged.
  */
 async function mayStillTranslate(
   userId: string,
@@ -533,7 +616,18 @@ async function mayStillTranslate(
 ): Promise<boolean> {
   const user = await noticeReader(userId);
   if (user === null) return false;
-  return mayUpdateIn(translatedDocument(document), { user }, locale);
+  const answer = await within(
+    mayUpdateIn(translatedDocument(document), { user }, locale),
+    deadlines.personMs
+  );
+  if (answer === PAST_DEADLINE) {
+    logFailure(
+      "check-person",
+      new Error(`no answer in time on whether ${userId} may update ${locale}`)
+    );
+    return false;
+  }
+  return answer;
 }
 
 /** One person to tell of one language: what their item announces, and the change it names. */
@@ -605,7 +699,10 @@ async function changersOf(
   for (const actor of actors) {
     if (actor.id === undefined) continue;
     if (actor.type === "user") people.add(actor.id);
-    if (actor.type === "apiKey") keys.add(actor.id);
+    if (actor.type !== "apiKey") continue;
+    keys.add(actor.id);
+    // A key whose id was not resolved is named by its owner's user id instead.
+    people.add(actor.id);
   }
   for (const owner of await keyOwnersOf(adapter, keys)) people.add(owner);
   return people;
@@ -730,16 +827,15 @@ async function tellOne(
 /**
  * Mark read, for everyone, the item of each of the site's languages the translation overview no
  * longer calls out of date. The overview is read only where such an item is still unread, and read
- * afresh, after `asOf`: every item recorded by then, this settlement's own and one a concurrent
- * change recorded, is judged against a state at least as new as it, so neither a language caught up
- * meanwhile keeps an unread item nor a language left behind meanwhile loses one. An item recorded
- * after `asOf` is left to the settlement of the change that recorded it.
+ * afresh, after the unread items were: each is judged against a state at least as new as it, so
+ * neither a language caught up meanwhile keeps an unread item nor a language left behind meanwhile
+ * loses one. An item written again while the overview was read is about a later state, and is left
+ * to the settlement of the change that wrote it ({@link NoticesService.markReadForSubjects}).
  */
 async function markCaughtUp(
   notices: NoticesService,
   change: TranslationChange
 ): Promise<void> {
-  const asOf = new Date();
   const locales = siteLanguages();
   await notices.markReadForSubjects({
     kind: TRANSLATION_OUT_OF_DATE_NOTICE,
@@ -747,7 +843,6 @@ async function markCaughtUp(
       translationSubjectId(change.document, locale)
     ),
     occurrence: TRANSLATION_OUT_OF_DATE_OCCURRENCE,
-    recordedBy: asOf,
     over: async unread => {
       const languages = await translationOverviewOf(
         change.document,
@@ -758,8 +853,8 @@ async function markCaughtUp(
           const locale = translationSubjectOf(subjectId)?.locale;
           return (
             locale !== undefined &&
-            languages.has(locale) &&
-            languages.get(locale)?.stale !== true
+            languages.languages.has(locale) &&
+            languages.languages.get(locale)?.stale !== true
           );
         })
       );

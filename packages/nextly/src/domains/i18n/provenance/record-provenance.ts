@@ -54,6 +54,8 @@ import {
   languageCounterInVersion,
   storedVersionOf,
 } from "../../versions/stale-version";
+import { appLocalization } from "../configured-locales";
+import { languagesGoingLiveFrom } from "../languages-going-live";
 import { documentTexts } from "../pipeline/document-texts";
 import {
   isTextPath,
@@ -1420,6 +1422,57 @@ export async function settleAfterCommit(change: {
     await settleTranslationNoticesAfterCommit(change);
   } catch (error) {
     logSettleFailure("queue", error);
+  }
+}
+
+/**
+ * Settles each language a publish put live ({@link settleAfterCommit}), by the one rule of what
+ * goes live (`languagesGoingLiveFrom`): where each language keeps its own status, the languages
+ * whose status was not published (or every one, where the main row was not); where the document
+ * keeps one status for every language, every language when that status moves to published, and
+ * none when it was published already. A language that did not go live is not settled, so a
+ * status-only save that puts nothing new live tells nobody. Guarded as {@link settleAfterCommit}
+ * is: it never fails the publish.
+ */
+export async function settleLanguagesPutLive(args: {
+  document: Pick<ProvenanceWrite, "scopeKind" | "scopeSlug" | "entryId">;
+  changedBy?: RequestActor;
+  /** Whether the write publishes: false for a takedown, a held edit or a save naming no status. */
+  publishes: boolean;
+  /** Who keeps the status: each language its own, or the document one for all. */
+  ownsStatus: "language" | "document";
+  /** The main row's status before the write. */
+  priorMainStatus: unknown;
+  /** Each language's status before the write, where each language keeps its own. */
+  priorStatuses?: ReadonlyMap<string, string | null>;
+  /** The languages the write moves, where it moves fewer than all of them. */
+  only?: readonly string[];
+}): Promise<void> {
+  if (!args.publishes) return;
+  try {
+    const localization = appLocalization();
+    const configured = (localization?.locales ?? []).map(l => l.code);
+    const priorMain =
+      typeof args.priorMainStatus === "string" ? args.priorMainStatus : null;
+    const statuses =
+      args.ownsStatus === "language"
+        ? (args.priorStatuses ?? new Map<string, string | null>())
+        : new Map(configured.map(code => [code, priorMain]));
+    const live = languagesGoingLiveFrom({
+      statuses,
+      configured,
+      defaultLocale: localization?.defaultLocale,
+      mainPublished: priorMain === "published",
+    }).filter(locale => args.only === undefined || args.only.includes(locale));
+    for (const locale of live) {
+      await settleAfterCommit({
+        document: args.document,
+        locale,
+        changedBy: args.changedBy,
+      });
+    }
+  } catch (error) {
+    logSettleFailure("put-live", error);
   }
 }
 

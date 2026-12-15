@@ -664,9 +664,11 @@ export class NoticesService {
    * once (every language of a document brought up to date), read in one
    * select. `over`, when given, is asked with the subjects that have an unread
    * item, and answers those whose item is over: the area's question is asked
-   * only where there is something to mark. `recordedBy` leaves alone an item
-   * reported after the area read the state it judged: that item is about a
-   * later one.
+   * only where there is something to mark. Each item is marked only while it
+   * is as it was read, its write time unchanged, as {@link resolveIfUnchanged}
+   * closes alerts: one written again while `over` was asked is about a later
+   * state, and is left to the settlement that wrote it. No clock is compared,
+   * so a process whose clock runs ahead leaves nothing unread.
    *
    * Subjects are matched exactly, as {@link openAlerts} matches them, so two
    * that differ only in case are never taken for each other.
@@ -678,7 +680,6 @@ export class NoticesService {
     kind: ActivityNoticeKind<TData>;
     subjectIds: readonly string[];
     occurrence: string;
-    recordedBy?: Date;
     over?: (subjectIds: readonly string[]) => Promise<ReadonlySet<string>>;
   }): Promise<number> {
     // The type allows only an activity kind; a value cast past it is refused.
@@ -696,17 +697,14 @@ export class NoticesService {
       return 0;
     }
     const wanted = new Set(input.subjectIds);
-    const recordedBy: VersionsWhereCondition[] =
-      input.recordedBy === undefined
-        ? []
-        : [{ column: "updatedAt", op: "<=", value: input.recordedBy }];
     const unread = (
       await this.deps.db.select<{
         id: string;
         subjectId: string;
         occurrence: string;
+        updatedAt: Date | null;
       }>(NOTICES_TABLE, {
-        columns: ["id", "subjectId", "occurrence"],
+        columns: ["id", "subjectId", "occurrence", "updatedAt"],
         where: {
           and: [
             { column: "kind", op: "=", value: input.kind.key },
@@ -714,7 +712,6 @@ export class NoticesService {
             { column: "subjectId", op: "IN", value: [...wanted] },
             { column: "occurrence", op: "=", value: input.occurrence },
             { column: "readAt", op: "IS NULL" },
-            ...recordedBy,
           ],
         },
       })
@@ -726,11 +723,43 @@ export class NoticesService {
       input.over === undefined
         ? wanted
         : await input.over([...new Set(unread.map(row => row.subjectId))]);
-    return this.updateByIds(
-      unread.filter(row => over.has(row.subjectId)).map(row => row.id),
-      { readAt: new Date() },
-      [{ column: "readAt", op: "IS NULL" }, ...recordedBy]
+    return this.markReadIfUnchanged(
+      unread.filter(row => over.has(row.subjectId))
     );
+  }
+
+  /**
+   * Mark these unread items read where each is still as it was read, its write
+   * time unchanged: two parameters a row, so each statement stays inside
+   * SQLite's limit.
+   */
+  private async markReadIfUnchanged(
+    items: ReadonlyArray<{ id: string; updatedAt: Date | null }>
+  ): Promise<number> {
+    let marked = 0;
+    const perStatement = ID_CHUNK / 2;
+    for (let at = 0; at < items.length; at += perStatement) {
+      marked += await this.deps.db.updateCount(
+        NOTICES_TABLE,
+        { readAt: new Date() },
+        {
+          and: [
+            { column: "readAt", op: "IS NULL" },
+            {
+              or: items.slice(at, at + perStatement).map(row => ({
+                and: [
+                  { column: "id", op: "=", value: row.id },
+                  row.updatedAt === null
+                    ? { column: "updatedAt", op: "IS NULL" }
+                    : { column: "updatedAt", op: "=", value: row.updatedAt },
+                ],
+              })),
+            },
+          ],
+        }
+      );
+    }
+    return marked;
   }
 
   /**

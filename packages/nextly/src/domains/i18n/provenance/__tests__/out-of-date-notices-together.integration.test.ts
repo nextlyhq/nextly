@@ -44,6 +44,35 @@ const reads = vi.hoisted(() => ({
   given: null as OutOfDateRecord[] | null,
 }));
 
+/**
+ * A registration with the adapter's after-commit queue a case holds back, to run when it says: the
+ * next `holdNext` registrations are kept here instead, so a case decides when the change they wait
+ * for commits. Every other registration goes to the adapter as it is.
+ */
+const gate = vi.hoisted(() => ({
+  holdNext: 0,
+  held: [] as Array<() => unknown>,
+}));
+
+vi.mock("../../../../shared/lib/run-adapter-transaction", async original => {
+  const real =
+    await original<
+      typeof import("../../../../shared/lib/run-adapter-transaction")
+    >();
+  return {
+    ...real,
+    afterCommit: (
+      adapter: Parameters<typeof real.afterCommit>[0],
+      effect: () => unknown
+    ) => {
+      if (gate.holdNext === 0) return real.afterCommit(adapter, effect);
+      gate.holdNext -= 1;
+      gate.held.push(effect);
+      return Promise.resolve();
+    },
+  };
+});
+
 vi.mock("../field-status", async original => {
   const real = await original<typeof import("../field-status")>();
   return {
@@ -73,6 +102,8 @@ vi.mock("../../pipeline/document-access", async original => {
 let current: TestNextly | undefined;
 
 afterEach(async () => {
+  gate.holdNext = 0;
+  gate.held.length = 0;
   reads.records = 0;
   reads.overviews = 0;
   reads.given = null;
@@ -124,6 +155,8 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
         slug: "articles",
         localized: true,
         status: true,
+        // Edits of a published entry are held as pending edits until it is published again.
+        versions: { drafts: true },
         fields: [
           text({ name: "title", localized: true }),
           text({ name: "body", localized: true }),
@@ -135,6 +168,7 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
         slug: "notice",
         localized: true,
         status: true,
+        versions: { drafts: true },
         fields: [
           text({ name: "tagline", localized: true }),
           text({ name: "body", localized: true }),
@@ -212,6 +246,32 @@ async function publishNotice(): Promise<void> {
     data: { _overwrite: true },
   });
   if (!result.success) throw new Error(`publish refused: ${result.message}`);
+}
+
+/** A field of the article as readers read it in `locale`: its live value, no pending edit. */
+async function liveArticle(
+  id: string,
+  locale: string,
+  field: string
+): Promise<unknown> {
+  const read = await handler().getEntry({
+    collectionName: "articles",
+    entryId: id,
+    locale,
+    overrideAccess: true,
+    fallbackLocale: false,
+  });
+  return (read.data as Record<string, unknown> | undefined)?.[field];
+}
+
+/** A field of the notice Single as readers read it in `locale`: its live value, no pending edit. */
+async function liveNotice(locale: string, field: string): Promise<unknown> {
+  const read = await singles().get("notice", {
+    overrideAccess: true,
+    locale,
+    fallbackLocale: false,
+  });
+  return (read.data as Record<string, unknown> | undefined)?.[field];
 }
 
 /** Everyone who holds a translation item, once each. */
@@ -439,19 +499,23 @@ describe.each(getConfiguredTestDialects())(
 
       it("settles a change that joined in time but committed after the gathering settled, once it commits", async () => {
         await page();
-        let later: Promise<void> | undefined;
+        let frenchCommits: (() => unknown) | undefined;
         await settleTogether(async () => {
           await settle("en");
-          // Started by the change and not waited for: its transaction joins the gathering, then
-          // commits only after the gathering has settled.
-          later = app().adapter.transaction(async () => {
-            await settle("fr");
-            await new Promise(resolve => setTimeout(resolve, 50));
-          });
-          await new Promise(resolve => setTimeout(resolve, 5));
+          // The French joins the gathering now, and its commit is held back past the pass.
+          gate.holdNext = 1;
+          await settle("fr");
+          frenchCommits = gate.held.pop();
         });
-        await later;
+        // The gathering's pass has run, with only the English committed.
+        expect(await told()).toEqual(["tara"]);
+        expect(reads.records).toBe(1);
+
+        await frenchCommits?.();
+
+        // The French, committed now, is settled on its own pass.
         expect(await told()).toEqual(["finn", "tara"]);
+        expect(reads.records).toBe(2);
       });
 
       it("names the changed language that is news to a translator, not one they were told of before", async () => {
@@ -488,20 +552,32 @@ describe.each(getConfiguredTestDialects())(
         expect(await sourcesTold()).toEqual(["fr"]);
       });
 
-      it("settles a change made after the gathering ended on its own", async () => {
+      it("settles a change made after the gathering closed on its own, not with the gathering", async () => {
         await page();
+        let startFrench: (() => void) | undefined;
+        const frenchStarts = new Promise<void>(resolve => {
+          startFrench = resolve;
+        });
         let later: Promise<void> | undefined;
         await settleTogether(async () => {
           await settle("en");
-          // Started by the change and not waited for: it settles after the gathering has.
+          // Started by the change and not waited for: it makes its change only once told to.
           later = (async () => {
-            await new Promise(resolve => setTimeout(resolve, 20));
+            await frenchStarts;
             await settle("fr");
           })();
+          // The gathering's own pass is held back, so it is still pending when the French comes.
+          gate.holdNext = 1;
         });
+        const gatheringPass = gate.held.pop();
+
+        startFrench?.();
         await later;
+
+        // The French did not join the closed gathering: it was settled on its own, at once.
+        expect(await told()).toEqual(["finn"]);
+        await gatheringPass?.();
         expect(await told()).toEqual(["finn", "tara"]);
-        expect(reads.records).toBe(2);
       });
     });
 
@@ -592,9 +668,25 @@ describe.each(getConfiguredTestDialects())(
           { title: "About us, again", body: "We make better things." },
           "pat"
         );
+        // Held, not live: every language still reads as published before.
+        expect(await liveArticle(id, "en", "body")).toBe("We make things.");
+        for (const locale of Object.keys(TRANSLATORS)) {
+          expect(await liveArticle(id, locale, "body")).not.toBe(
+            `body in ${locale}`
+          );
+        }
 
         const counted = await readsOf(() => publishArticle(id));
 
+        // Promoted: live now.
+        expect(await liveArticle(id, "en", "body")).toBe(
+          "We make better things."
+        );
+        for (const locale of Object.keys(TRANSLATORS)) {
+          expect(await liveArticle(id, locale, "body")).toBe(
+            `body in ${locale}`
+          );
+        }
         expect(await told()).toEqual(Object.values(TRANSLATORS).sort());
         expectOnePass(counted);
       });
@@ -622,9 +714,21 @@ describe.each(getConfiguredTestDialects())(
           { tagline: "Hello there", body: "Welcome again." },
           "pat"
         );
+        // Held, not live: every language still reads as published before.
+        expect(await liveNotice("en", "body")).toBe("Welcome.");
+        for (const locale of Object.keys(TRANSLATORS)) {
+          expect(await liveNotice(locale, "body")).not.toBe(
+            `body in ${locale}`
+          );
+        }
 
         const counted = await readsOf(() => publishNotice());
 
+        // Promoted: live now.
+        expect(await liveNotice("en", "body")).toBe("Welcome again.");
+        for (const locale of Object.keys(TRANSLATORS)) {
+          expect(await liveNotice(locale, "body")).toBe(`body in ${locale}`);
+        }
         expect(await told()).toEqual(Object.values(TRANSLATORS).sort());
         expectOnePass(counted);
       });

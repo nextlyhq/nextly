@@ -253,7 +253,7 @@ import {
 import {
   discardDraftProvenance,
   ownRevisionOf,
-  settleAfterCommit,
+  settleLanguagesPutLive,
   settleTranslationsTogether,
 } from "../../i18n/provenance/record-provenance";
 import {
@@ -748,29 +748,43 @@ export class SingleMutationService extends BaseService {
   private readonly versionCapture = new VersionCaptureService();
 
   /**
-   * Settle the translation items of every language a write to every language
-   * publishes, once it commits: a language put live may leave others made from
-   * it behind. A takedown, or a write held as a draft, puts nothing live.
+   * Settle the translation items of each language a save puts live, once it
+   * commits: a language put live may leave others made from it behind. Where
+   * each language keeps its own status, a save to every language puts live
+   * those it moves to published; where the Single keeps its values per language
+   * but publishes as one document, a save that publishes it puts every
+   * language live. A takedown, a save held as a draft, or one re-publishing
+   * what was live already puts nothing live.
    */
   private async settleEveryLanguagePublished(args: {
-    sweep: boolean;
-    status: string | undefined;
+    meta: DynamicSingleRecord;
+    held: boolean;
+    everyLanguage: boolean;
+    languageStatus: string | undefined;
+    mainStatus: unknown;
+    priorMainStatus: unknown;
+    priorStatuses: ReadonlyMap<string, string | null>;
     slug: string;
     documentId: string;
     savedBy: RequestActor;
   }): Promise<void> {
-    if (!args.sweep || args.status !== "published") return;
-    for (const locale of this.localization?.locales.map(l => l.code) ?? []) {
-      await settleAfterCommit({
-        document: {
-          scopeKind: "single",
-          scopeSlug: args.slug,
-          entryId: args.documentId,
-        },
-        locale,
-        changedBy: args.savedBy,
-      });
-    }
+    const perLanguage = publishesPerLanguage(args.meta);
+    await settleLanguagesPutLive({
+      document: {
+        scopeKind: "single",
+        scopeSlug: args.slug,
+        entryId: args.documentId,
+      },
+      changedBy: args.savedBy,
+      publishes:
+        !args.held &&
+        (perLanguage
+          ? args.everyLanguage && args.languageStatus === "published"
+          : storesPerLanguage(args.meta) && args.mainStatus === "published"),
+      ownsStatus: perLanguage ? "language" : "document",
+      priorMainStatus: args.priorMainStatus,
+      priorStatuses: args.priorStatuses,
+    });
   }
 
   /** The site's languages as they are now: the source may be the language registry. */
@@ -5860,12 +5874,17 @@ export class SingleMutationService extends BaseService {
               }
             );
           }
-          // Each language a publish of every language puts live may leave
-          // others behind, even where no text moved with it: its translators
-          // hear of it once this commits.
+          // Each language this save puts live may leave others behind, even
+          // where no text moved with it: its translators hear of it once this
+          // commits.
           await this.settleEveryLanguagePublished({
-            sweep: sweepAllLocales && !holdEdit,
-            status: companionStatus,
+            meta: singleMeta,
+            held: holdEdit,
+            everyLanguage: sweepAllLocales,
+            languageStatus: companionStatus,
+            mainStatus: mainStatusWritten,
+            priorMainStatus: preRowMainStatus,
+            priorStatuses,
             slug,
             documentId: String(existingDoc.id),
             savedBy,

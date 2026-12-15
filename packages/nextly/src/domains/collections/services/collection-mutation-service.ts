@@ -344,7 +344,10 @@ import {
 } from "../../i18n/localization-source";
 import { COMPANION_DEFAULT_STATUS } from "../../i18n/migration/generate-up";
 import { reachesLocalizedFieldGroup } from "../../i18n/per-language-fields";
-import { publishesPerLanguage } from "../../i18n/per-language-storage";
+import {
+  publishesPerLanguage,
+  storesPerLanguage,
+} from "../../i18n/per-language-storage";
 import type { SuggestionAcceptance } from "../../i18n/pipeline/acceptance";
 import {
   forgetDocumentSuggestions,
@@ -368,6 +371,7 @@ import {
   recordUnrecordedBehind,
   recordWrittenValues,
   settleAfterCommit,
+  settleLanguagesPutLive,
   settleTranslationsTogether,
   translationProvenancePresent,
 } from "../../i18n/provenance/record-provenance";
@@ -13550,24 +13554,16 @@ export class CollectionMutationService extends BaseService {
               });
             }
           }
-          // Each language put live may leave others behind, even where no text
-          // moved with it (a document published only now): its translators
-          // hear of it once this commits, as a save that writes text does.
-          if (publishes) {
-            for (const locale of params.parts === undefined
-              ? (this.localization?.locales.map(l => l.code) ?? [])
-              : [...params.parts.locales]) {
-              await settleAfterCommit({
-                document: {
-                  scopeKind: "collection",
-                  scopeSlug: params.collectionName,
-                  entryId: params.entryId,
-                },
-                locale,
-                changedBy: actorForWrite(params.actor, params.user),
-              });
-            }
-          }
+          // Each language this publish puts live may leave others behind, even where no
+          // text moved with it (a document published only now): its translators hear of it
+          // once this commits. A language already live is not one it put live.
+          await this.settleAllLocalesPutLive(params, {
+            publishes,
+            perLanguage: companionPublishable,
+            companion,
+            lockedRow,
+            priorCompanionStatuses,
+          });
           // Every language's version, after the moves above: what a caller
           // of a publish or takedown of every language holds next.
           allLocalesVersion = await documentVersionOn(tx, {
@@ -15368,6 +15364,75 @@ export class CollectionMutationService extends BaseService {
           : [],
       blockers,
     };
+  }
+
+  /**
+   * Settle the translation items of each language a publish or takedown of every language put
+   * live, once it commits (`settleLanguagesPutLive`): by each language's own status where each
+   * keeps one, else by the entry's.
+   */
+  private async settleAllLocalesPutLive(
+    params: AllLocalesLifecycleParams,
+    state: {
+      publishes: boolean;
+      perLanguage: boolean;
+      companion: unknown;
+      lockedRow: Record<string, unknown>;
+      priorCompanionStatuses: ReadonlyMap<string, string | null>;
+    }
+  ): Promise<void> {
+    await settleLanguagesPutLive({
+      document: {
+        scopeKind: "collection",
+        scopeSlug: params.collectionName,
+        entryId: params.entryId,
+      },
+      changedBy: actorForWrite(params.actor, params.user),
+      publishes: state.publishes,
+      ownsStatus:
+        Boolean(state.companion) && state.perLanguage ? "language" : "document",
+      priorMainStatus: state.lockedRow.status,
+      priorStatuses: state.priorCompanionStatuses,
+      only: params.parts === undefined ? undefined : [...params.parts.locales],
+    });
+  }
+
+  /**
+   * Settle the translation items of every language of an entry kept per language but published
+   * as one document, once a save that publishes it commits: every language goes live with it,
+   * text or none. A save held as a draft, a takedown, or one naming no status puts nothing live,
+   * and one re-publishing what was live already puts nothing new live.
+   */
+  private async settleDocumentPutLive(
+    params: {
+      collectionName: string;
+      entryId: string;
+      actor?: RequestActor;
+      user?: Parameters<typeof actorForWrite>[1];
+    },
+    state: {
+      collection: { localized?: unknown; status?: unknown } | null | undefined;
+      held: boolean;
+      status: unknown;
+      lockedRow: unknown;
+    }
+  ): Promise<void> {
+    await settleLanguagesPutLive({
+      document: {
+        scopeKind: "collection",
+        scopeSlug: params.collectionName,
+        entryId: params.entryId,
+      },
+      changedBy: actorForWrite(params.actor, params.user),
+      publishes:
+        storesPerLanguage(state.collection) &&
+        !publishesPerLanguage(state.collection) &&
+        !state.held &&
+        state.status === "published",
+      ownsStatus: "document",
+      priorMainStatus: (state.lockedRow as { status?: unknown } | undefined)
+        ?.status,
+    });
   }
 
   /**
@@ -21449,6 +21514,15 @@ export class CollectionMutationService extends BaseService {
               savedBy: actorForWrite(params.actor, params.user),
             });
           }
+          // An entry whose values are kept per language but which publishes as one document, by
+          // a save naming its status: every language goes live with it, text or none, and its
+          // translators are told once this commits.
+          await this.settleDocumentPutLive(params, {
+            collection,
+            held: storeAsWorkingDraft,
+            status: intendedStatus,
+            lockedRow: preUpdateRow,
+          });
 
           // Component field data to its comp_{slug} tables and the
           // many-to-many junction rows, inside the transaction so a failure in

@@ -85,6 +85,9 @@ describe.each(getConfiguredTestDialects())(
         data: { title: "About us", status: "draft" },
       })) as unknown as { item: { id: string } };
       const id = created.item.id;
+      // Settled during setup too (the create writes live-stored values): only the publish's own
+      // settling counts.
+      const before = failures.asked;
 
       const published = await handler.updateEntry(
         {
@@ -98,7 +101,7 @@ describe.each(getConfiguredTestDialects())(
       );
 
       expect(published.success).toBe(true);
-      expect(failures.asked).toBeGreaterThan(0);
+      expect(failures.asked).toBeGreaterThan(before);
       const read = await handler.getEntry({
         collectionName: "articles",
         entryId: id,
@@ -121,6 +124,7 @@ describe.each(getConfiguredTestDialects())(
         { overrideAccess: true, locale: "en", user: { id: "pat" } }
       );
       expect(saved.success).toBe(true);
+      const before = failures.asked;
 
       const published = await singles.publishAllLocales("notice", {
         overrideAccess: true,
@@ -129,7 +133,7 @@ describe.each(getConfiguredTestDialects())(
       });
 
       expect(published.success).toBe(true);
-      expect(failures.asked).toBeGreaterThan(0);
+      expect(failures.asked).toBeGreaterThan(before);
       const read = await singles.get("notice", {
         overrideAccess: true,
         locale: "en",

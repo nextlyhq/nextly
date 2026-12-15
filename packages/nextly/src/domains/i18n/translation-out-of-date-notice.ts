@@ -160,8 +160,8 @@ async function withoutGoneSingles<T extends { refs: { own: HeadingRef } }>(
  * The items among `notices` whose document `userId` may read now in the item's own language, the
  * one they translate, each with both languages named and the document's title: as they read it in
  * the changed language where they may read that too, else as they read it in their own. None for
- * an account that is gone or deactivated. Detached from any request: the question is the
- * reader's, whoever's request shows the item.
+ * an account that is gone or deactivated, and none for a language the site no longer has.
+ * Detached from any request: the question is the reader's, whoever's request shows the item.
  */
 async function readableTranslationNotices(
   userId: string,
@@ -169,8 +169,14 @@ async function readableTranslationNotices(
 ): Promise<Map<string, TranslationNoticeData>> {
   const user = await noticeReader(userId);
   if (user === null) return new Map();
+  // A language the site no longer has names nothing: its code reads as the default language, so
+  // the item would show, and link to, a document in another language than the one it asks for.
+  const languages = new Set(
+    (appLocalization()?.locales ?? []).map(locale => locale.code)
+  );
   const named = await withoutGoneSingles(
     notices.flatMap(notice => {
+      if (!languages.has(notice.data.locale)) return [];
       const refs = headingRefsOf(notice);
       return refs === null ? [] : [{ notice, refs }];
     })

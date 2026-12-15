@@ -54,6 +54,11 @@ import type {
 } from "../../../notices/notices-service";
 import { person } from "../../../workflows/__tests__/helpers/step-harness";
 import { keepCurrent, sourceChange } from "../../pipeline/source-review";
+import {
+  TRANSLATION_OUT_OF_DATE_NOTICE,
+  TRANSLATION_OUT_OF_DATE_OCCURRENCE,
+} from "../../translation-out-of-date-notice";
+import { settlementDeadlinesForTests } from "../out-of-date-notices";
 
 let current: TestNextly | undefined;
 
@@ -65,6 +70,8 @@ const refused = {
   read: new Map<string, readonly string[]>(),
   update: new Map<string, readonly string[]>(),
   teamOnly: new Map<string, string>(),
+  /** People whose update rule never answers. */
+  stalled: new Set<string>(),
 };
 
 /** Whether a rule lets `userId` act in `locale`: refused only a language named for them. */
@@ -82,6 +89,8 @@ afterEach(async () => {
   refused.read.clear();
   refused.update.clear();
   refused.teamOnly.clear();
+  refused.stalled.clear();
+  settlementDeadlinesForTests(undefined);
   await current?.destroy();
   current = undefined;
 });
@@ -149,6 +158,10 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
         access: {
           read: ({ user, locale }) => allowedIn(refused.read, user?.id, locale),
           update: ({ user, locale }) => {
+            // A rule waiting on something that never answers.
+            if (user !== null && refused.stalled.has(user.id)) {
+              return new Promise<boolean>(() => undefined);
+            }
             if (!allowedIn(refused.update, user?.id, locale)) return false;
             const team =
               user === null ? undefined : refused.teamOnly.get(user.id);
@@ -294,9 +307,11 @@ async function dailySummaryOf(userId: string): Promise<string[]> {
     }))
   );
   const after = new Date(new Date(String(job.runAt)).getTime() + 60_000);
-  await runJobNow(app().adapter, registry, String(job.id), {
+  const ran = await runJobNow(app().adapter, registry, String(job.id), {
     now: () => after,
   });
+  // The job ran to its end: a summary that sends nothing has judged, not been skipped.
+  expect(ran.done, `${userId}'s summary job`).toBe(1);
   return sent;
 }
 
@@ -1327,6 +1342,109 @@ describe.each(getConfiguredTestDialects())(
       expect((await onlyItemOf("tara")).title).toBe(
         "“About us, again” needs Urdu updated after the English change"
       );
+    });
+    describe("never waits on a check that does not answer", () => {
+      it("skips a translator whose update rule never answers, and still tells the others", async () => {
+        settlementDeadlinesForTests({ personMs: 200, waitMs: 5_000 });
+        await boot(dialect);
+        await person(app(), "sam", EDITS);
+        await person(app(), "tara", EDITS);
+        await person(app(), "pat", EDITS);
+        const id = await note();
+        await save(id, "ur", { title: "Hamare notes" }, "sam", "notes");
+        await save(id, "fr", { title: "Nos notes" }, "tara", "notes");
+        refused.stalled.add("sam");
+
+        await save(id, "en", { title: "Our notes" }, "pat", "notes");
+
+        expect(await itemsOf("sam")).toEqual([]);
+        expect(await itemsOf("tara")).toHaveLength(1);
+      }, 15_000);
+
+      it("returns from the change before a long settlement ends, which still tells the others", async () => {
+        settlementDeadlinesForTests({ personMs: 1_000, waitMs: 200 });
+        await boot(dialect);
+        await person(app(), "sam", EDITS);
+        await person(app(), "sky", EDITS);
+        await person(app(), "tara", EDITS);
+        await person(app(), "pat", EDITS);
+        const id = await note();
+        await save(id, "ur", { title: "Hamare notes" }, "sam", "notes");
+        await save(id, "ur", { body: "Hum" }, "sky", "notes");
+        await save(id, "fr", { title: "Nos notes" }, "tara", "notes");
+        refused.stalled.add("sam");
+        refused.stalled.add("sky");
+
+        const started = Date.now();
+        await save(
+          id,
+          "en",
+          { title: "Our notes", body: "We meet on Tuesdays." },
+          "pat",
+          "notes"
+        );
+        const took = Date.now() - started;
+
+        // The two checks that never answer take 2 s between them: the change did not wait.
+        expect(took).toBeLessThan(1_500);
+        await vi.waitFor(
+          async () => expect(await itemsOf("tara")).toHaveLength(1),
+          { timeout: 5_000, interval: 100 }
+        );
+        // Let the settlement behind it end before the site is taken down.
+        await new Promise(resolve => setTimeout(resolve, 2_200));
+      }, 20_000);
+    });
+
+    it("tells nobody of a change made with a key whose id is its owner's", async () => {
+      await boot(dialect);
+      await person(app(), "tara", EDITS);
+      await person(app(), "pat", EDITS);
+      const id = await aboutUs();
+      await save(id, "ur", { title: "Hamare bare mein" }, "tara");
+      await save(id, "fr", { title: "À propos" }, "pat");
+
+      // A key whose own id was not resolved is named by its owner's user id.
+      const result = await handler().updateEntry(
+        {
+          collectionName: "pages",
+          entryId: id,
+          overrideAccess: true,
+          locale: "en",
+          user: { id: "pat" },
+          actor: { type: "apiKey", id: "pat" },
+        },
+        { title: "About us, again", _overwrite: true }
+      );
+      expect(result.success).toBe(true);
+
+      expect(await itemsOf("pat")).toEqual([]);
+      expect(await itemsOf("tara")).toHaveLength(1);
+    });
+
+    it("names nothing in an item for a language the site no longer has, which can still be read and done", async () => {
+      await boot(dialect);
+      await person(app(), "tara", EDITS);
+      const id = await aboutUs();
+      // An item for German, which the site has since removed.
+      await notices().record({
+        kind: TRANSLATION_OUT_OF_DATE_NOTICE,
+        userId: "tara",
+        subjectId: `de:collection:pages:${id}`,
+        occurrence: TRANSLATION_OUT_OF_DATE_OCCURRENCE,
+        data: { locale: "de", source: "en", behind: "kept" },
+      });
+
+      const item = await onlyItemOf("tara");
+      expect(item.title).not.toContain("About us");
+      expect(item.subject?.link ?? null).toBeNull();
+      // Not said to be deleted: the document is there.
+      expect(item.subject?.gone ?? false).toBe(false);
+
+      await notices().markRead({ userId: "tara", ids: [item.id] });
+      expect((await onlyItemOf("tara")).readAt).not.toBeNull();
+      await notices().markDone({ userId: "tara", ids: [item.id] });
+      expect(await itemsOf("tara")).toEqual([]);
     });
   }
 );
