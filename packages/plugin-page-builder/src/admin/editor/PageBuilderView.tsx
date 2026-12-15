@@ -7,7 +7,13 @@
  *
  * The admin holds everything around it — the document, its form, its lock, the
  * recovery offer, the leave guard and saving — so this binds the editor to the
- * field through the form's own `control` and draws nothing else. "Open as
+ * field through the form's own `control` and draws nothing else.
+ *
+ * Someone who may read the document but not change it opens it here too
+ * (`opensForReaders`), and gets the same editor marked "View only", with no
+ * tool that edits and every edit refused (`readOnlyBecause`). A colleague's
+ * claim is read-only only for now, so it draws the read-only page in the
+ * editor's place until the lock is back. "Open as
  * form" goes through the view's `exit`, back to the document's edit form,
  * which keeps the same form mounted. The exit arrow does too, except on a
  * document that opens in the builder, where it goes back to where it was
@@ -31,6 +37,7 @@ import { PageBuilderCard } from "../PageBuilderCard";
 import { useRestingPageRender } from "../use-resting-page-render";
 
 import { BlocksEditor } from "./BlocksEditor";
+import type { EditorReadOnly } from "./editor-read-only";
 import { openAtFromSearch } from "./mount/builder-address";
 import { rememberBuilderReturn } from "./mount/builder-return";
 import { BuilderStartup } from "./mount/builder-startup";
@@ -55,7 +62,12 @@ type BoundProps = Pick<
   address: string;
   /** Where the editor's history waits while the read-only page is drawn. */
   keeper?: EditorKeeper;
+  /** Why the page may only be looked at, for as long as the view is open. */
+  readOnly?: EditorReadOnly | undefined;
 };
+
+/** A read-only editor's hand-over to the form: nothing, as nothing changed. */
+const NO_COMMIT = (): void => {};
 
 /** The editor, bound to the field the view opened for. */
 function BoundEditor({
@@ -68,6 +80,7 @@ function BoundEditor({
   fieldLocation,
   fieldPathIn,
   keeper,
+  readOnly,
 }: BoundProps) {
   const { field } = useController({ name, control });
   // Inside a repeater's row, every hand-over to the form first asks where the
@@ -111,8 +124,11 @@ function BoundEditor({
         // What the field accepts, so the editor offers nothing its save
         // refuses.
         allow={blocksOptionsOf(declaration).allow}
-        onCommit={commit}
+        // Never a write into the form from a page that may only be looked
+        // at, whatever the editor hands over as it closes.
+        onCommit={readOnly === undefined ? commit : NO_COMMIT}
         onClose={exit}
+        readOnly={readOnly}
         back={back}
         name={name}
         control={control}
@@ -183,6 +199,7 @@ export function PageBuilderView({
   fieldLocation,
   fieldPathIn,
   readOnly,
+  readOnlyBecause,
 }: DocumentViewProps): React.JSX.Element | null {
   // The admin names the field for a view offered on a field type, and asks the
   // author first where the document has several; without one there is nothing
@@ -202,10 +219,11 @@ export function PageBuilderView({
   const address = fieldAddress ?? name;
   const leave = useLeaveToField(exit, address);
   const back = useBackToList();
+  const waiting = waitsOut(readOnly, readOnlyBecause);
   // The editor's history, kept while the lock is lost and the read-only page
   // is drawn in its place, for the editor that opens again once it is back.
-  const keeper = useEditorKeeper(readOnly, address);
-  const surface = useSettledSurface(readOnly);
+  const keeper = useEditorKeeper(waiting, address);
+  const surface = useSettledSurface(waiting);
   if (
     field === undefined ||
     name === undefined ||
@@ -232,7 +250,7 @@ export function PageBuilderView({
     />
   ) : (
     <BoundEditor
-      key={address}
+      key={editorKey(address, readOnlyBecause)}
       control={control}
       exit={leave}
       back={back}
@@ -241,9 +259,47 @@ export function PageBuilderView({
       address={address}
       fieldLocation={fieldLocation}
       fieldPathIn={fieldPathIn}
-      keeper={keeper}
+      {...editorMode(readOnlyBecause, keeper)}
     />
   );
+}
+
+/**
+ * Whether the view is read-only only for now: a colleague's claim or a lost
+ * connection, which the read-only page waits out. Read-only for as long as
+ * the view is open (`readOnlyBecause`) draws the editor itself, view-only.
+ */
+function waitsOut(
+  readOnly: boolean,
+  readOnlyBecause: EditorReadOnly | undefined
+): boolean {
+  return readOnly && readOnlyBecause === undefined;
+}
+
+/**
+ * The editor's key: the field's address, and whether it edits. An editor
+ * whose person may no longer change the page hands its work to the form and
+ * opens view-only, and one whose person now may opens afresh to edit.
+ */
+function editorKey(
+  address: string,
+  readOnlyBecause: EditorReadOnly | undefined
+): string {
+  return `${address}:${readOnlyBecause ?? "edits"}`;
+}
+
+/**
+ * How the editor is opened: view-only for as long as the view is open, with
+ * no history kept for later; else editing, with its history kept while a
+ * colleague's claim draws the read-only page in its place.
+ */
+function editorMode(
+  readOnlyBecause: EditorReadOnly | undefined,
+  keeper: EditorKeeper
+): Pick<BoundProps, "keeper" | "readOnly"> {
+  return readOnlyBecause === undefined
+    ? { keeper }
+    : { readOnly: readOnlyBecause };
 }
 
 /**

@@ -75,9 +75,11 @@ vi.mock("../page-checks/page-read-meter", () => ({
 function view(
   kind: "page" | "component" | "template",
   edited: "page" | "component" | "template" = kind,
-  regionBar: unknown = undefined
+  regionBar: unknown = undefined,
+  readOnly: EditorView["readOnly"] = undefined
 ): EditorView {
   return {
+    readOnly,
     editor: { document: { kind: edited } },
     page: { document: { kind } },
     requestPanel: () => {},
@@ -125,13 +127,15 @@ function Bar({
   kind = "page",
   edited,
   regionBar,
+  readOnly,
 }: {
   kind?: "page" | "component" | "template";
   edited?: "page" | "component" | "template";
   regionBar?: unknown;
+  readOnly?: EditorView["readOnly"];
 }): React.JSX.Element {
   const { topBar, topBarCenter, topBarEnd } = useEditorTopBar(
-    view(kind, edited, regionBar),
+    view(kind, edited, regionBar, readOnly),
     PAGE
   );
   return (
@@ -153,6 +157,19 @@ function column(id: string): string[] {
     element instanceof HTMLElement && element.dataset.mark !== undefined
       ? element.dataset.mark
       : "switch"
+  );
+}
+
+/** The column's marks with the "View only" mark, where it is drawn. */
+function columnWithViewOnly(id: string): string[] {
+  return Array.from(
+    screen
+      .getByTestId(id)
+      .querySelectorAll("[data-mark], [data-testid=builder-view-only]")
+  ).map(element =>
+    element instanceof HTMLElement && element.dataset.mark !== undefined
+      ? element.dataset.mark
+      : "view-only"
   );
 }
 
@@ -268,5 +285,63 @@ describe("Page | Details in the page editor's bar", () => {
     );
     fireEvent.click(button);
     expect(show).not.toHaveBeenCalled();
+  });
+});
+
+describe("the bar of a page the person may only look at", () => {
+  it("marks it View only after the status, and leaves out undo, redo and the fix chips", () => {
+    details.current = { shown: false, show };
+    render(<Bar readOnly="access" />);
+
+    const start = columnWithViewOnly("start");
+    expect(
+      start.slice(start.indexOf("status"), start.indexOf("status") + 2)
+    ).toEqual(["status", "view-only"]);
+    expect(start).not.toContain("undo-redo");
+    expect(start).not.toContain("bindings");
+    // Kept: the way to look around, in both views.
+    expect(start).toEqual(
+      expect.arrayContaining(["title", "status", "languages"])
+    );
+    expect(column("start")).toContain("switch");
+  });
+
+  it("keeps Preview, Save and Publish as the admin offers them, and ⋯, with no Search or checks", () => {
+    render(<Bar readOnly="access" />);
+    expect(column("end")).toEqual(["preview", "save-and-publish", "more"]);
+  });
+
+  it("says why by its cause: the person's access", () => {
+    render(<Bar readOnly="access" />);
+    const mark = screen.getByTestId("builder-view-only");
+    expect(mark.textContent).toContain("View only");
+    expect(mark.getAttribute("title")).toBe(
+      "Your access lets you view this page, but not change it. If you need to change it, ask an admin."
+    );
+    // Read with the words, not only on hover.
+    expect(mark.textContent).toContain(mark.getAttribute("title"));
+  });
+
+  it("says why by its cause: the page's removal from code", () => {
+    render(<Bar readOnly="removed-from-code" />);
+    expect(screen.getByTestId("builder-view-only").getAttribute("title")).toBe(
+      "This page's collection or Single was removed from the site's code, so it can't be changed."
+    );
+  });
+
+  it("draws no mark and keeps every tool for someone who may edit", () => {
+    // CONTROL: the same bar, editable.
+    render(<Bar />);
+    expect(screen.queryByTestId("builder-view-only")).toBeNull();
+    expect(column("start")).toEqual(
+      expect.arrayContaining(["undo-redo", "bindings"])
+    );
+    expect(column("end")).toEqual([
+      "search",
+      "preview",
+      "checks",
+      "save-and-publish",
+      "more",
+    ]);
   });
 });

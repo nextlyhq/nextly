@@ -19,8 +19,10 @@
  * 3. Else the form.
  *
  * Then the form, whatever those say, for a reader who may not update the
- * document (a view edits it). A view that is not published, because its plugin
- * is off or gone, leaves the form too.
+ * document, unless the view the rule names draws a document read-only for
+ * them (`opensForReaders`), where they see the screen everyone else does. A
+ * reader is offered no other way in. A view that is not published, because
+ * its plugin is off or gone, leaves the form too.
  *
  * A document asked for in a language other than the default opens its
  * translation page instead, where that language is written. Where it is not
@@ -360,18 +362,26 @@ function viewAddress(
 }
 
 /**
+ * Who a view is asked for: `"editing"`, someone who may update the document
+ * (a view edits it); or `"reading"`, anyone, where only a view that draws a
+ * document read-only for a reader (`opensForReaders`) is then opened.
+ */
+type ViewPurpose = "editing" | "reading";
+
+/**
  * The collection or Single, when a document of it may be opened in a view at
- * all: one that is known, for a reader who may update it (a view edits it),
- * asked for in the default language (a view edits that one). The one
- * statement of those conditions, which where a document opens, its other ways
- * in and the list's create dialog all read.
+ * all: one that is known, for a reader who may update it (a view edits it)
+ * unless the view is asked for `"reading"`, asked for in the default language
+ * (a view edits that one). The one statement of those conditions, which where
+ * a document opens, its other ways in and the list's create dialog all read.
  */
 function viewableCollection(
   collection: OpenableCollection | undefined,
-  request: OpenRequest
+  request: OpenRequest,
+  purpose: ViewPurpose = "editing"
 ): OpenableCollection | undefined {
   return collection === undefined ||
-    !request.canUpdate ||
+    (!request.canUpdate && purpose === "editing") ||
     otherLanguage(request)
     ? undefined
     : collection;
@@ -395,9 +405,10 @@ interface ViewableDocument {
 function viewableDocument(
   document: OpenedDocument,
   collection: OpenableCollection | undefined,
-  request: OpenRequest
+  request: OpenRequest,
+  purpose: ViewPurpose = "editing"
 ): ViewableDocument | undefined {
-  const viewable = viewableCollection(collection, request);
+  const viewable = viewableCollection(collection, request, purpose);
   if (viewable === undefined) return undefined;
   if (document.kind === "single") {
     return {
@@ -425,14 +436,29 @@ export function documentAddress(
   request: OpenRequest,
   views: readonly RegisteredDocumentView[]
 ): string {
-  const viewable = viewableDocument(document, collection, request);
+  // Read for anyone; whether a reader may have the view is judged on the
+  // view the rule names, below.
+  const viewable = viewableDocument(document, collection, request, "reading");
   const destination =
     viewable === undefined
       ? {}
       : ruleDestination(viewable.document, viewable.collection, views);
-  return viewable === undefined || destination.view === undefined
+  return viewable === undefined ||
+    destination.view === undefined ||
+    !opensFor(request, viewAt(views, viewable.document, destination.view))
     ? formAddress(document, collection, request)
     : viewAddress(viewable.document, destination);
+}
+
+/**
+ * Whether `view` opens for the person asking: anyone who may update the
+ * document, or a reader where the view draws a document read-only for them.
+ */
+function opensFor(
+  request: OpenRequest,
+  view: RegisteredDocumentView | undefined
+): boolean {
+  return request.canUpdate || view?.opensForReaders === true;
 }
 
 /**
@@ -522,8 +548,8 @@ function asWayIn({ label, address, opens }: WayIn): WayIn {
  * The views `document` may be opened in, as the form offers them (beside
  * History): each published view applying to it, worded by the view, at the
  * address the rule above gives a view. None for a reader who may not update
- * the document or in a language other than the default, as those open as the
- * form.
+ * the document, who is offered no way in beside where it opens, or in a
+ * language other than the default, which opens as the form.
  */
 export function viewsToOpenIn(
   document: OpenedDocument,

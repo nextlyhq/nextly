@@ -838,6 +838,19 @@ function fieldViewProps(
   };
 }
 
+/**
+ * Why the view is read-only for as long as it is open, where it is: a
+ * reader's view draws the document for reading rather than waiting for edits
+ * to come back, as it waits out a colleague's claim.
+ */
+function lastingReadOnly(
+  lock: Pick<DocumentLockSurface, "readOnlyBecause">
+): Pick<DocumentViewProps, "readOnlyBecause"> {
+  return lock.readOnlyBecause === undefined
+    ? {}
+    : { readOnlyBecause: lock.readOnlyBecause };
+}
+
 export function DocumentViewBody({
   view,
   target,
@@ -903,6 +916,7 @@ export function DocumentViewBody({
     ...target,
     control: form.control,
     readOnly: lock.readOnly,
+    ...lastingReadOnly(lock),
     exit,
     ...(editing.kind === "field" ? fieldViewProps(editing, pathIn) : {}),
   };

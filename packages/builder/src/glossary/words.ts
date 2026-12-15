@@ -773,6 +773,13 @@ export const MESSAGE_WORDS = {
     "Couldn't list the collections. Type the collection's name from its admin address, like “posts” in /admin/collections/posts, or reload the page to try again.",
   // A component's slot, where each copy adds its own blocks.
   slotWhereEachPageAdds: "Space where each page adds its own blocks",
+  // The mark in the editor's top bar for someone who may look at the page
+  // but not change it, and why, by cause.
+  viewOnly: "View only",
+  viewOnlyForAccess:
+    "Your access lets you view this page, but not change it. If you need to change it, ask an admin.",
+  viewOnlyRemovedFromCode:
+    "This page's collection or Single was removed from the site's code, so it can't be changed.",
 } as const;
 
 /**

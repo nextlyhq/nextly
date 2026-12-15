@@ -82,6 +82,32 @@
   flex-shrink: 0;
 }
 
+/*
+ * "View only", on a page the person may only look at: a quiet outlined chip
+ * in the bar's own ink, so it reads as the page's state and not as a control
+ * or a warning.
+ */
+.nx-pb-view-only {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 1.5rem;
+  padding-inline: 0.5rem;
+  border: 1px solid var(--nx-builder-border, var(--nx-border));
+  border-radius: 9999px;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
+  font-weight: 500;
+  color: var(--nx-builder-text-muted, var(--nx-muted-foreground));
+  cursor: default;
+}
+
+.nx-pb-view-only__icon {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+
 /* A square button holding only its icon. */
 .nx-pb-top-bar__icon-button {
   width: var(--nx-builder-control-height);
