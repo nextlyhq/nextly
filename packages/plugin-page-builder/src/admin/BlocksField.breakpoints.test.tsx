@@ -59,6 +59,8 @@ let storedDevice: string | null = null;
 const deviceRequests: Array<string | null> = [];
 /** Whether the shell draws its Settings dialog open. */
 let settingsOpen = false;
+/** Which door opened Settings, as the shell reports it. */
+let settingsOpenedBy: "rail" | "request" = "request";
 /** What the Site tab's read answers with; nothing until a case sets it. */
 let siteSettingsRead: Record<string, unknown> | undefined;
 /** What the stored site style's read answers with for the test in hand. */
@@ -138,6 +140,7 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => {
         open: boolean;
         onOpenChange: (open: boolean) => void;
         returnFocus: () => HTMLElement | null;
+        openedBy: "rail" | "request";
       }) => React.ReactNode;
     }): React.JSX.Element => {
       /*
@@ -173,6 +176,7 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => {
             open: settingsOpen,
             onOpenChange: () => {},
             returnFocus: () => null,
+            openedBy: settingsOpenedBy,
           })}
           {children}
         </div>
@@ -252,10 +256,8 @@ vi.mock("./site-style-read", () => ({
   }),
 }));
 
-// Site settings' Homepage reads its own routes; it is tested on its own.
-vi.mock("./editor/site-settings/settings-homepage", () => ({
-  HomepageSetting: () => null,
-}));
+// Settings' General tab reads its own routes; it is tested on its own.
+vi.mock("./settings/general-tab", () => ({ GeneralTab: () => null }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   // Where the page opens and the pin's id, which the top bar reads; no
@@ -437,6 +439,7 @@ beforeEach(() => {
   deviceRequests.length = 0;
   storedRead = answered(undefined);
   settingsOpen = false;
+  settingsOpenedBy = "request";
   siteSettingsRead = undefined;
 });
 
@@ -540,12 +543,37 @@ describe("where the breakpoints are edited", () => {
     ).toBeNull();
   });
 
-  it("edits them in Site settings, opened from Page settings", async () => {
+  it("edits them in Settings, opened from the left bar's gear", async () => {
     /*
      * The control on the case above: the marker is found where the editor
      * does mount the manager, so its absence there is not a marker that
      * cannot be found.
      */
+    const { screen } = await import("@testing-library/react");
+    settingsOpen = true;
+    settingsOpenedBy = "rail";
+    siteSettingsRead = {
+      mayManageSite: true,
+      mayChooseDefaultLayout: false,
+      defaultLayout: null,
+      breakpoints: null,
+      layouts: [],
+    };
+    openEditor();
+
+    await userEvent.click(screen.getByRole("tab", { name: "Screen sizes" }));
+
+    expect(managers()).toHaveLength(1);
+    expect(
+      screen
+        .getByRole("dialog", { name: "Settings" })
+        .contains(managers()[0] ?? null)
+    ).toBe(true);
+  });
+});
+
+describe("the doors into Settings", () => {
+  it("opens the site's Settings from the gear, and Page settings from the editor's own requests", async () => {
     const { screen } = await import("@testing-library/react");
     settingsOpen = true;
     siteSettingsRead = {
@@ -555,19 +583,18 @@ describe("where the breakpoints are edited", () => {
       breakpoints: null,
       layouts: [],
     };
+    settingsOpenedBy = "rail";
     openEditor();
-    expect(managers()).toHaveLength(0);
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "Site settings" })
-    );
-
-    expect(managers()).toHaveLength(1);
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeTruthy();
     expect(
-      screen
-        .getByRole("dialog", { name: "Site settings" })
-        .contains(managers()[0] ?? null)
-    ).toBe(true);
+      screen.getByRole("tab", { name: "General" }).getAttribute("aria-selected")
+    ).toBe("true");
+    cleanup();
+
+    settingsOpenedBy = "request";
+    openEditor();
+    expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: /^Page settings/ })).toBeTruthy();
   });
 });
 

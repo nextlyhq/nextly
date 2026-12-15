@@ -8,7 +8,7 @@
  * - Variables: Design, on the variables tab the author last used (Colors,
  *   Type or Spacing), or Colors where they last used another part of it.
  * - Shared styles: Design's Styles tab, the shared styles in view.
- * - Screen sizes: Page settings, with Site settings over it, on "Edit
+ * - Screen sizes: the site's Settings on its Screen sizes tab, on "Edit
  *   screen sizes". Offered only to an author who may change the site's
  *   settings, in an editor that draws Settings.
  * - Collection templates: the Pages panel, the group unfolded and its
@@ -98,7 +98,7 @@ function focusSharedStyles(): void {
   );
 }
 
-/** Focuses "Edit screen sizes" in Site settings once it may be pressed. */
+/** Focuses "Edit screen sizes" in Settings once it may be pressed. */
 function focusEditScreenSizes(): void {
   whenDrawn(
     () =>
@@ -119,7 +119,7 @@ function focusEditScreenSizes(): void {
 export function useGoToPlaces(
   view: GoToView,
   /**
-   * Page settings with Site settings over it, where allowed; `undefined`
+   * The site's Settings on Screen sizes, where allowed; `undefined`
    * where the editor draws no Settings (a header & footer set's own screen),
    * which offers no Screen sizes.
    */
@@ -128,7 +128,7 @@ export function useGoToPlaces(
   const { availablePanels, requestPanel, openVariables } = view;
   const { revealTemplates } = view.pages;
   const searching = view.search.open;
-  // The same reads Page settings and the Pages panel make, so they share
+  // The same reads Settings and the Pages panel make, so they share
   // their answers, made only while the search is open.
   const site = usePluginRoute<SiteSettingsRead>({
     plugin: PAGE_BUILDER_PLUGIN_NAME,

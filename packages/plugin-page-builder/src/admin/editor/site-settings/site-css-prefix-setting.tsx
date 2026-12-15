@@ -231,9 +231,10 @@ export function SiteCssPrefixSetting({
             Change prefix
           </Button>
           {changed && !busy ? (
+            // Outline at the main button's size, as every Cancel beside one.
             <Button
               type="button"
-              variant="ghost"
+              variant="outline"
               size="sm"
               onClick={() => {
                 setDraft(null);
