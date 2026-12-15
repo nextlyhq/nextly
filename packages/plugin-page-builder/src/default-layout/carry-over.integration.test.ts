@@ -484,11 +484,23 @@ describe.each(getConfiguredTestDialects())(
 
     it("answers not found for the sets' collection to everyone, and keeps the page's set fields out of reads and writes", async () => {
       const before = await siteBeforeTheUpgrade();
-      const reader = await personWith(before.t, ["read-layouts"]);
+      const reader = await personWith(before.t, [
+        "read-layouts",
+        "read-components",
+      ]);
       expect(await collectionStatus(before.t, reader)).toBe(200);
       const t = await startOn(database!, "released");
 
       expect(await collectionStatus(t, reader)).toBe(404);
+      // The list a page's Header row offers is not a set's, and still answers.
+      expect(
+        await pluginGetStatus(
+          t,
+          reader,
+          ["layouts", "area-components"],
+          "area=header"
+        )
+      ).toBe(200);
       await expect(
         t.nextly.find({
           collection: LAYOUTS_SLUG,
@@ -723,6 +735,28 @@ describe.each(getConfiguredTestDialects())(
           `site parts: ${response.status} ${await response.text()}`
         );
       }
+      return response.status;
+    }
+
+    /** GET one of the plugin's routes as `userId`: the answer's status. */
+    async function pluginGetStatus(
+      t: TestNextly,
+      userId: string,
+      sub: string[],
+      query: string
+    ): Promise<number> {
+      const cookie = await sessionOf(t, userId);
+      const response = await createDynamicHandlers().GET(
+        new Request(
+          `${ORIGIN}/api/plugins/${PAGE_BUILDER_PLUGIN_NAME}/${sub.join("/")}?${query}`,
+          { headers: { cookie } }
+        ),
+        {
+          params: Promise.resolve({
+            params: ["plugins", ...PAGE_BUILDER_PLUGIN_NAME.split("/"), ...sub],
+          }),
+        }
+      );
       return response.status;
     }
 

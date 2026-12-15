@@ -145,10 +145,14 @@ export function routesForLayouts(def: Definition): {
     ),
     // The components marked for an area, and the write putting one in a
     // set's area: the builder's "Use a component" menu on the starter.
+    // The list of components marked for an area stays: the page's Header
+    // and Footer rows list from it. Only the write into a set's area goes.
     layoutArea: layoutAreaRoutes(
       componentStoreOf(opts),
       () => opts.limits ?? DEFAULT_LIMITS
-    ).map(route => whileSetsOffered(def, route)),
+    ).map(route =>
+      route.method === "GET" ? route : whileSetsOffered(def, route)
+    ),
     // Every published component a set's header or footer may name, the
     // ones marked for the area first: the set view's pickers in the builder.
     setAreaChoices: whileSetsOffered(
