@@ -70,6 +70,14 @@ const lockfiles = ${JSON.stringify(LOCKFILES)};
 // it first, pnpm after exec. Run for real where a test names the CLI to run.
 const nextlyAt =
   args[0] === "nextly" ? 1 : args[0] === "exec" && args[1] === "nextly" ? 2 : -1;
+// Files a test has the project's nextly commands leave behind, as opening
+// a SQLite database does.
+if (nextlyAt > 0 && process.env.FAKE_NEXTLY_WRITES) {
+  for (const file of JSON.parse(process.env.FAKE_NEXTLY_WRITES)) {
+    mkdirSync(path.dirname(path.join(process.cwd(), file)), { recursive: true });
+    writeFileSync(path.join(process.cwd(), file), "local state\\n");
+  }
+}
 if (nextlyAt > 0 && process.env.FAKE_NEXTLY_BIN) {
   const ran = spawnSync(
     process.execPath,

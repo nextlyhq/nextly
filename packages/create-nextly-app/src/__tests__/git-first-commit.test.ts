@@ -147,6 +147,32 @@ describe("a new project's first commit", () => {
     expect(said()).not.toContain(PASSWORD);
   });
 
+  it("on SQLite: the local database and its journal files stay out of the commit", async () => {
+    // A feature's nextly plugins add opens the SQLite database, which
+    // creates the file, as the first dev start does.
+    vi.stubEnv(
+      "FAKE_NEXTLY_WRITES",
+      JSON.stringify([
+        "data/nextly.db",
+        "data/nextly.db-wal",
+        "data/nextly.db-shm",
+      ])
+    );
+    const code = await runCli(
+      [...BLANK, "--db", "sqlite", "--features", "seo"],
+      { cwd: work }
+    );
+    expect(code, said()).toBe(0);
+    const project = path.join(work, "my-app");
+
+    expect(existsSync(path.join(project, "data", "nextly.db"))).toBe(true);
+    const committed = git(["ls-files"], project).split("\n");
+    expect(committed.filter(file => file.startsWith("data/"))).toEqual([]);
+    expect(
+      git(["status", "--porcelain", "--untracked-files=all"], project)
+    ).toBe("");
+  });
+
   it("inside a repository: neither a repository nor a commit", async () => {
     git(["init"], work);
     await writeFile(path.join(work, "README.md"), "outer\n");
