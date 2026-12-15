@@ -28,13 +28,18 @@
 }
 
 /* The site's background for its mode is set on the card itself; this is
-   what shows where the site has none. */
+   what shows where the site has none. The card's shadow is its own inline
+   box-shadow, so its edge is an outline drawn just inside it, in the panel's
+   border colour for light and dark: a white card on a white site, before any
+   shadow is set, still shows where it ends, as the variable swatches do. */
 .nx-shadow__card {
   width: 100%;
   max-width: 5rem;
   height: 2.5rem;
   border-radius: var(--radius-sm);
   background: var(--nx-card);
+  outline: 1px solid var(--nx-border);
+  outline-offset: -1px;
 }
 
 .nx-shadow__mode {
