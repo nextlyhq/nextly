@@ -84,9 +84,24 @@ describe("the editor's Settings door", () => {
     act(() => request?.askSite());
     rerender(<Host open openedBy="request" />);
     expect(shown()).toBe("page closed | site on screenSizes");
-    expect(request?.siteAsked()).toBe(false);
+    expect(request?.siteAsked()).toBeUndefined();
     rerender(<Host open={false} openedBy="request" />);
     rerender(<Host open openedBy="request" />);
     expect(shown()).toBe("page open | -");
+  });
+
+  it("opens the site's Settings on the tab asked for, as Manage fonts asks for Fonts", () => {
+    const { rerender } = render(<Host open={false} openedBy="request" />);
+    act(() => request?.askSite("fonts"));
+    rerender(<Host open openedBy="request" />);
+    expect(shown()).toBe("page closed | site on fonts");
+    expect(request?.siteAsked()).toBeUndefined();
+    // Asked while Page settings is open, it moves there too.
+    rerender(<Host open={false} openedBy="request" />);
+    rerender(<Host open openedBy="request" />);
+    expect(shown()).toBe("page open | -");
+    act(() => request?.askSite("fonts"));
+    rerender(<Host open openedBy="request" />);
+    expect(shown()).toBe("page closed | site on fonts");
   });
 });

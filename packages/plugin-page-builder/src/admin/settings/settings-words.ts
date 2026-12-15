@@ -22,6 +22,7 @@ export const SETTINGS_NOT_YOURS =
 /** The tabs, in their order. */
 export const SETTINGS_TABS = {
   general: "General",
+  fonts: "Fonts",
   screenSizes: "Screen sizes",
   code: "Code",
 } as const;

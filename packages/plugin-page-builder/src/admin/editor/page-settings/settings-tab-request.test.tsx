@@ -27,12 +27,25 @@ describe("the settings tab request", () => {
     const { result } = renderHook(() =>
       useSettingsTabRequestState(openSettings)
     );
-    expect(result.current.takeSite()).toBe(false);
+    expect(result.current.takeSite()).toBeUndefined();
     act(() => result.current.askSite());
     expect(openSettings).toHaveBeenCalledTimes(1);
-    expect(result.current.takeSite()).toBe(true);
+    // Asked with no tab, it is Screen sizes: the command search's ask.
+    expect(result.current.takeSite()).toBe("screenSizes");
     // Opened again some other way, Page settings comes up alone.
-    expect(result.current.takeSite()).toBe(false);
+    expect(result.current.takeSite()).toBeUndefined();
+  });
+
+  it("hands the site's Settings the tab asked for, such as Fonts", () => {
+    const openSettings = vi.fn();
+    const { result } = renderHook(() =>
+      useSettingsTabRequestState(openSettings)
+    );
+    act(() => result.current.askSite("fonts"));
+    expect(openSettings).toHaveBeenCalledTimes(1);
+    expect(result.current.siteAsked()).toBe("fonts");
+    expect(result.current.takeSite()).toBe("fonts");
+    expect(result.current.siteAsked()).toBeUndefined();
   });
 
   it("counts each close of Page settings", () => {

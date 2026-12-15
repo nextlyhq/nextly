@@ -2,8 +2,8 @@
 
 /**
  * Which Settings the shell's one dialog is: the site's Settings for the left
- * bar's gear and for an ask for it (the command search's "Screen sizes", on
- * that tab); Page settings for the editor's own requests (the right panel's
+ * bar's gear and for an ask for it, on the tab asked for (the command
+ * search's "Screen sizes", a font picker's "Manage fonts…"); Page settings for the editor's own requests (the right panel's
  * "All page settings…", a Pages row's "Settings", a page check's fix) and
  * for a field "Show me" reveals.
  *
@@ -38,7 +38,8 @@ function doorFor(
   request: SettingsTabRequest | null
 ): Door {
   if (request?.pageAsked() === true) return "page";
-  if (request?.siteAsked() === true) return "screenSizes";
+  const site = request?.siteAsked();
+  if (site !== undefined) return site;
   return openedBy === "rail" ? "general" : "page";
 }
 
@@ -48,8 +49,8 @@ function askedWhileOpen(
   request: SettingsTabRequest | null
 ): Door | null {
   if (door !== "page" && request?.pageAsked() === true) return "page";
-  if (door === "page" && request?.siteAsked() === true) return "screenSizes";
-  return null;
+  const site = door === "page" ? request?.siteAsked() : undefined;
+  return site ?? null;
 }
 
 export function SettingsDoor({

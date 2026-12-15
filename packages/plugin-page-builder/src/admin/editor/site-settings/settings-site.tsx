@@ -17,6 +17,7 @@ import type { BreakpointSet } from "@nextlyhq/blocks-engine";
 import { SCREEN_SIZE_WORDS } from "@nextlyhq/builder";
 import { BASE_DEVICE_LABEL, BreakpointManager } from "@nextlyhq/builder/shell";
 import type { usePluginRoute } from "@nextlyhq/plugin-sdk/admin";
+import { useCan } from "@nextlyhq/plugin-sdk/client";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -47,6 +48,7 @@ import {
 } from "react";
 
 import type { SiteSettingsRead } from "../../../library-contract";
+import { SiteFontsTab } from "../../fonts/fonts-tab";
 import { lazyPart } from "../../lazy-part";
 import { GeneralTab } from "../../settings/general-tab";
 import {
@@ -329,7 +331,10 @@ export function SiteSettingsTabs({
   /** Closes the screen, where it can be closed (the builder's dialog). */
   onClose: () => void;
 }): JSX.Element | null {
-  const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const [asked, setTab] = useState<SettingsTab>(initialTab);
+  // Fonts is shown by the right to change the site's design, which every
+  // font write asks; the other tabs by the right to manage the site.
+  const mayChangeDesign = useCan("update-site-style");
   // Without the tabs (a read that failed, or answered "not yours") nothing
   // is drafted or saving any more: a tab gone mid-save can no longer say so.
   const showsTabs = site.data?.mayManageSite === true;
@@ -366,11 +371,19 @@ export function SiteSettingsTabs({
     );
   }
   const read = site.data;
-  // Someone who may not change the site's settings is told so, rather than
-  // meeting a gear that does nothing.
-  if (!read.mayManageSite) {
+  const shown = settingsTabsShown({
+    manageSite: read.mayManageSite,
+    changeDesign: mayChangeDesign,
+  });
+  // Someone who may change none of them is told so, rather than meeting a
+  // gear that does nothing.
+  const first = shown[0];
+  if (first === undefined) {
     return <p className="nx-pb-setting__note">{SETTINGS_NOT_YOURS}</p>;
   }
+  // The tab asked for where it is shown, else the first one shown: a link
+  // to a tab this person may not see lands on one they may.
+  const tab = shown.includes(asked) ? asked : first;
   const manager: SettingsBreakpoints = {
     // Read with the site permission, as their write is, so a role that may
     // manage them sees them without Design's read.
@@ -392,43 +405,55 @@ export function SiteSettingsTabs({
       className="nx-pb-settings-tabs"
     >
       <TabsList className="nx-pb-settings-tabs__list">
-        {SETTINGS_TAB_ORDER.map(id => (
+        {shown.map(id => (
           <TabsTrigger key={id} value={id}>
             {SETTINGS_TABS[id]}
           </TabsTrigger>
         ))}
       </TabsList>
-      <TabsContent value="general" forceMount hidden={tab !== "general"}>
-        <GeneralTab
-          onEditingChange={guard.setEditingGeneral}
-          onSavingChange={guard.setSavingGeneral}
-        />
-      </TabsContent>
-      <TabsContent
-        value="screenSizes"
-        forceMount
-        hidden={tab !== "screenSizes"}
-      >
-        <ScreenSizesTab
-          read={read}
-          reread={site.refetch}
-          breakpoints={manager}
-          onEditingBreakpoints={guard.setEditing}
-          onSavingBreakpoints={guard.setSaving}
-          onClose={onClose}
-        />
-      </TabsContent>
-      <TabsContent value="code" forceMount hidden={tab !== "code"}>
-        <CodeTab
-          read={read}
-          reread={site.refetch}
-          refreshStyle={breakpoints.refresh}
-          code={{
-            onEditingChange: guard.setEditingCode,
-            onSavingChange: guard.setSavingCode,
-          }}
-        />
-      </TabsContent>
+      {/* A tab this person may not see is not drawn at all. */}
+      {shown.includes("general") ? (
+        <TabsContent value="general" forceMount hidden={tab !== "general"}>
+          <GeneralTab
+            onEditingChange={guard.setEditingGeneral}
+            onSavingChange={guard.setSavingGeneral}
+          />
+        </TabsContent>
+      ) : null}
+      {shown.includes("fonts") ? (
+        <TabsContent value="fonts" forceMount hidden={tab !== "fonts"}>
+          <SiteFontsTab />
+        </TabsContent>
+      ) : null}
+      {shown.includes("screenSizes") ? (
+        <TabsContent
+          value="screenSizes"
+          forceMount
+          hidden={tab !== "screenSizes"}
+        >
+          <ScreenSizesTab
+            read={read}
+            reread={site.refetch}
+            breakpoints={manager}
+            onEditingBreakpoints={guard.setEditing}
+            onSavingBreakpoints={guard.setSaving}
+            onClose={onClose}
+          />
+        </TabsContent>
+      ) : null}
+      {shown.includes("code") ? (
+        <TabsContent value="code" forceMount hidden={tab !== "code"}>
+          <CodeTab
+            read={read}
+            reread={site.refetch}
+            refreshStyle={breakpoints.refresh}
+            code={{
+              onEditingChange: guard.setEditingCode,
+              onSavingChange: guard.setSavingCode,
+            }}
+          />
+        </TabsContent>
+      ) : null}
     </Tabs>
   );
 }
@@ -436,9 +461,28 @@ export function SiteSettingsTabs({
 /** The tabs, in the order the screen shows them. */
 const SETTINGS_TAB_ORDER: readonly SettingsTab[] = [
   "general",
+  "fonts",
   "screenSizes",
   "code",
 ];
+
+/**
+ * The tabs this person may see, in the screen's order: Fonts by the right to
+ * change the site's design, the others by the right to manage the site. The
+ * one place a tab's gate is decided; each write still asks its own
+ * permission on the server, so this is what is drawn, not what is allowed.
+ *
+ * @param may - The two rights the tabs are shown by
+ * @returns The tabs shown, none for someone with neither
+ */
+export function settingsTabsShown(may: {
+  manageSite: boolean;
+  changeDesign: boolean;
+}): SettingsTab[] {
+  return SETTINGS_TAB_ORDER.filter(id =>
+    id === "fonts" ? may.changeDesign : may.manageSite
+  );
+}
 
 /** Screen sizes: the site's breakpoints, saved with the editor's own Save. */
 function ScreenSizesTab({

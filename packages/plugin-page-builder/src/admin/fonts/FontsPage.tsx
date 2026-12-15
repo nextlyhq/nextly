@@ -16,20 +16,11 @@
  *
  * @module admin/fonts/FontsPage
  */
-import { usePluginClientConfig } from "@nextlyhq/plugin-sdk/admin";
-import { useId, useMemo, type JSX } from "react";
+import { useId, type JSX } from "react";
 
-import { readSiteStyleRecord } from "../../site-style-record";
-import { SiteFontsScreen } from "../editor/design/site-style-fonts";
-import {
-  offerableFaces,
-  offerableTokens,
-  renderedTokens,
-  TokensStudio,
-} from "../editor/design/site-style-studios";
-import { PLUGIN_SOURCE } from "../editor/mount/stored-document";
 import { PageBuilderBreadcrumb } from "../page-breadcrumb";
-import { useSiteStyle } from "../site-style-client";
+
+import { SiteFontsTab } from "./fonts-tab";
 
 /** The page's name, its heading and its breadcrumb's last step. */
 const FONTS_PAGE_NAME = "Fonts";
@@ -41,17 +32,6 @@ const FONTS_PAGE_NAME = "Fonts";
  */
 export function FontsPage(): JSX.Element {
   const heading = useId();
-  const config = usePluginClientConfig(PLUGIN_SOURCE);
-  // The host's code-stated tier, under the stored one, as the editor reads
-  // it: the faces the site's code supplies are listed and cannot be removed.
-  const configSiteStyle = useMemo(
-    () => readSiteStyleRecord(config?.siteStyle),
-    [config]
-  );
-  const read = useSiteStyle(configSiteStyle);
-  // The text styles Site text rows follow, so a font one draws is guarded
-  // here as in the builder.
-  const classes = read.siteStyle?.classes;
   return (
     <div className="min-h-[calc(100vh-4rem)] w-full max-w-full px-4 py-6 @sm/content:px-6 @sm/content:py-8 @2xl/content:px-8">
       <PageBuilderBreadcrumb page={FONTS_PAGE_NAME} />
@@ -64,26 +44,7 @@ export function FontsPage(): JSX.Element {
           from Design → Text, “Manage fonts…”.
         </p>
       </div>
-      {/* The builder's own tokens, so the screen draws as it does there. */}
-      <div className="nx-builder-tokens nx-fonts-page">
-        <TokensStudio
-          merged={offerableTokens(read.siteStyle, read.pending, read.error)}
-          supplied={configSiteStyle.tokens}
-          pending={read.pending}
-          {...(classes === undefined ? {} : { classes })}
-        >
-          <SiteFontsScreen
-            labelledBy={heading}
-            faces={offerableFaces(read.siteStyle, read.pending, read.error)}
-            codeFaces={configSiteStyle.fonts}
-            tokens={renderedTokens(read.siteStyle, read.pending, read.error)}
-            absence={read.error !== null ? "failed" : "pending"}
-            storedFaces={read.stored?.fonts}
-            storedPending={read.pending}
-            unreadableFonts={read.unreadableFonts}
-          />
-        </TokensStudio>
-      </div>
+      <SiteFontsTab labelledBy={heading} />
     </div>
   );
 }

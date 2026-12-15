@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * The Settings screen's tabs, drawn alike by the admin's Settings page and the
- * builder's dialog: General, Screen sizes and Code, in that order, each with
+ * builder's dialog: General, Fonts, Screen sizes and Code, in that order, each with
  * one way to save; Screen sizes with the breakpoint editor's own Save; Code
  * with the site's code, and the CSS variable prefix inside a closed
  * "For developers" part.
@@ -63,6 +63,20 @@ vi.mock("./site-code-settings", () => ({
   SiteCodeSection: (): JSX.Element => <section aria-label="Site code" />,
 }));
 
+// Whether this person may change the site's design, which the Fonts tab is
+// shown by; the other tabs follow the site settings read's own answer.
+let mayChangeDesign = true;
+vi.mock("@nextlyhq/plugin-sdk/client", () => ({
+  useCan: (action: string) =>
+    action === "update-site-style" ? mayChangeDesign : false,
+}));
+
+// The Fonts tab reads the site's fonts through its own client and is tested
+// on its own (`fonts-tab.test`); here it says only that it is drawn.
+vi.mock("../../fonts/fonts-tab", () => ({
+  SiteFontsTab: (): JSX.Element => <section aria-label="Site fonts" />,
+}));
+
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   usePluginRoute: () => ({
     data: read,
@@ -113,6 +127,7 @@ function Tabs(): JSX.Element {
 }
 
 beforeEach(() => {
+  mayChangeDesign = true;
   generalEditing = false;
   generalSaving = false;
   read = READ;
@@ -120,11 +135,12 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("the Settings screen's tabs", () => {
-  it("offers General, Screen sizes and Code, opening on General", () => {
+  it("offers General, Fonts, Screen sizes and Code, opening on General", () => {
     render(<Tabs />);
     const tabs = within(screen.getByRole("tablist")).getAllByRole("tab");
     expect(tabs.map(tab => tab.textContent)).toEqual([
       "General",
+      "Fonts",
       "Screen sizes",
       "Code",
     ]);
@@ -133,6 +149,51 @@ describe("the Settings screen's tabs", () => {
       "true"
     );
     expect(screen.getByText("General's choices")).toBeTruthy();
+  });
+
+  it("keeps the site's fonts on their own tab", async () => {
+    render(<Tabs />);
+    expect(screen.queryByRole("region", { name: "Site fonts" })).toBeNull();
+    await userEvent.click(screen.getByRole("tab", { name: "Fonts" }));
+    expect(screen.getByRole("region", { name: "Site fonts" })).toBeTruthy();
+  });
+
+  it("shows someone who may change only the design just Fonts, open on it", () => {
+    read = { ...READ, mayManageSite: false, breakpoints: null };
+    render(<Tabs />);
+    const tabs = within(screen.getByRole("tablist")).getAllByRole("tab");
+    expect(tabs.map(tab => tab.textContent)).toEqual(["Fonts"]);
+    expect(screen.getByRole("tab", { name: "Fonts" })).toHaveProperty(
+      "ariaSelected",
+      "true"
+    );
+    expect(screen.getByRole("region", { name: "Site fonts" })).toBeTruthy();
+    expect(screen.queryByText("General's choices")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Site code" })).toBeNull();
+  });
+
+  it("shows someone who may manage the site but not its design every tab but Fonts", () => {
+    mayChangeDesign = false;
+    render(<Tabs />);
+    const tabs = within(screen.getByRole("tablist")).getAllByRole("tab");
+    expect(tabs.map(tab => tab.textContent)).toEqual([
+      "General",
+      "Screen sizes",
+      "Code",
+    ]);
+    expect(screen.queryByRole("region", { name: "Site fonts" })).toBeNull();
+  });
+
+  it("tells someone who may change neither that the settings aren't theirs", () => {
+    mayChangeDesign = false;
+    read = { ...READ, mayManageSite: false, breakpoints: null };
+    render(<Tabs />);
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(
+      screen.getByText(
+        "Only people who manage the site can change its settings."
+      )
+    ).toBeTruthy();
   });
 
   it("keeps the screen sizes on their own tab, saved with the editor's own Save", async () => {
@@ -216,8 +277,9 @@ describe("Settings in the builder", () => {
       );
     }
     const { rerender } = render(<Host />);
-    // The permission goes away while General saves: the tabs give way to
+    // The permissions go away while General saves: the tabs give way to
     // the line saying so, and their save can no longer say it ended.
+    mayChangeDesign = false;
     read = { ...READ, mayManageSite: false };
     rerender(<Host />);
     expect(
@@ -227,6 +289,66 @@ describe("Settings in the builder", () => {
     ).toBeTruthy();
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+  });
+
+  it("closes again once General is gone mid-save, though Fonts stays", async () => {
+    generalSaving = true;
+    const onOpenChange = vi.fn();
+    function Host(): JSX.Element {
+      const site = usePluginRoute<SiteSettingsRead>({
+        plugin: "@nextlyhq/plugin-page-builder",
+        path: "/site/settings",
+      });
+      return (
+        <SiteSettingsDialog
+          open
+          onOpenChange={onOpenChange}
+          site={site}
+          breakpoints={breakpoints}
+        />
+      );
+    }
+    const { rerender } = render(<Host />);
+    // The site permission goes; the design one stays, so Fonts is left.
+    read = { ...READ, mayManageSite: false, breakpoints: null };
+    rerender(<Host />);
+    expect(
+      within(screen.getByRole("tablist"))
+        .getAllByRole("tab")
+        .map(tab => tab.textContent)
+    ).toEqual(["Fonts"]);
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+  });
+
+  it("opens on Fonts when asked, and on the first tab shown when the one asked for isn't", () => {
+    function Host({ tab }: { tab: "fonts" | "screenSizes" }): JSX.Element {
+      const site = usePluginRoute<SiteSettingsRead>({
+        plugin: "@nextlyhq/plugin-page-builder",
+        path: "/site/settings",
+      });
+      return (
+        <SiteSettingsDialog
+          open
+          onOpenChange={() => {}}
+          site={site}
+          breakpoints={breakpoints}
+          initialTab={tab}
+        />
+      );
+    }
+    const { unmount } = render(<Host tab="fonts" />);
+    expect(screen.getByRole("tab", { name: "Fonts" })).toHaveProperty(
+      "ariaSelected",
+      "true"
+    );
+    unmount();
+    read = { ...READ, mayManageSite: false, breakpoints: null };
+    render(<Host tab="screenSizes" />);
+    expect(screen.getByRole("tab", { name: "Fonts" })).toHaveProperty(
+      "ariaSelected",
+      "true"
+    );
   });
 
   it("opens on the tab it is asked for", () => {
