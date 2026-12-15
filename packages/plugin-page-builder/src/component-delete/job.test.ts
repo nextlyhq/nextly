@@ -45,6 +45,12 @@ function site(options: {
   partPages?: string[];
   /** Run once, between the check and the move to the delete: a save landing. */
   onCheck?: (runs: Map<string, DeletionRun>) => void;
+  /** Run before each move of a run: a save landing just before it. */
+  onAdvance?: (runs: Map<string, DeletionRun>, to: StoredPhase) => void;
+  /** The pages it reaches, as the host counts them. */
+  reach?: number;
+  /** The walk in slices, each the hosts it finds; the last is complete. */
+  slices?: HostAddress[][];
 }) {
   const runs = new Map<string, DeletionRun>();
   let exists = true;
@@ -69,8 +75,17 @@ function site(options: {
         runs.set(componentId, run);
         return { opened: true, run };
       },
-      plan: async () => {
+      plan: async ({ after }) => {
         options.onCheck?.(runs);
+        if (options.slices !== undefined) {
+          const at = after === null ? 0 : Number(after);
+          const last = at >= options.slices.length - 1;
+          return {
+            report: report(options.slices[at]),
+            complete: last,
+            next: last ? null : String(at + 1),
+          };
+        }
         return { report: report(options.holders), complete: true, next: null };
       },
       rewrite,
@@ -82,6 +97,7 @@ function site(options: {
     runs: {
       runFor: async componentId => runs.get(componentId) ?? null,
       advance: async (runId, from, to, cursor) => {
+        options.onAdvance?.(runs, to);
         const run = [...runs.values()].find(each => each.id === runId);
         if (run?.phase !== from) return false;
         set(run, { phase: to, cursor });
@@ -127,6 +143,14 @@ function site(options: {
     now: () => new Date(0),
     pagesCollection: "pages",
     partPages: async () => ({ ids: options.partPages ?? [], complete: true }),
+    ...(options.reach === undefined
+      ? {}
+      : {
+          pageReach: async () => ({
+            documents: options.reach ?? 0,
+            complete: true,
+          }),
+        }),
   };
   return { deps, runs, rewrite, deleted };
 }
@@ -207,6 +231,37 @@ describe("Delete component", () => {
     expect(first.item.status).toBe("preflight");
     expect(deleted).toEqual([]);
     expect((await toTheEnd(deps)).item.status).toBe("done");
+  });
+
+  it("checks again when a save holding the component lands after the check, before the delete", async () => {
+    let saves = 1;
+    const { deps, deleted } = site({
+      onAdvance: (runs, to) => {
+        const run = runs.get("card");
+        if (to !== "deleting" || saves === 0 || run === undefined) return;
+        saves -= 1;
+        // A save landing while the run is checked: it sends the run back.
+        runs.set("card", { ...run, phase: "converting", cursor: "requeued:x" });
+      },
+    });
+
+    const first = await stepComponentDelete(deps);
+
+    expect(first.item.status).toBe("preflight");
+    expect(deleted).toEqual([]);
+    expect((await toTheEnd(deps)).item.status).toBe("done");
+  });
+
+  it("says on how many pages a use found by a step reaches", async () => {
+    // Found on the second slice, past where a dry run counts the pages.
+    const { deps } = site({ slices: [[], [page("1")]], reach: 3 });
+
+    const answer = await toTheEnd(deps);
+
+    expect(answer.item).toMatchObject({
+      status: "used",
+      pages: { count: 3, complete: true },
+    });
   });
 
   it("checks again, rather than converting, a run left mid-conversion by an earlier version", async () => {

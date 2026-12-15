@@ -863,7 +863,8 @@ describe("renaming a component", () => {
 
   const versions = (rev: string | null): ComponentActionReads => ({
     ...readsOver(),
-    version: () => Promise.resolve(rev),
+    current: () =>
+      Promise.resolve(rev === null ? null : { version: rev, title: "Promo" }),
   });
 
   it("sets the title on its live copy and every draft, from the version read, as the caller", async () => {
@@ -883,6 +884,8 @@ describe("renaming a component", () => {
       field: "title",
       expectedVersion: "rev-1",
       set: { value: "Promo header" },
+      // The history says from what, to what; core names who.
+      reason: 'Renamed from "Promo" to "Promo header".',
     });
     expect(rewriteField.mock.calls[0]?.[1]).toMatchObject({
       as: "user",

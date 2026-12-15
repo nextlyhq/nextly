@@ -167,10 +167,13 @@ export interface ComponentActionReads {
   /** A pattern's row as the caller may read it, or `null`. */
   pattern(id: string, ctx: CompositionRouteContext): Promise<unknown>;
   /**
-   * The version a component is stored at, as the caller may read it, or
-   * `null`: what a rename is applied from.
+   * The version a component is stored at and its title, as the caller may
+   * read it, or `null`: what a rename is applied from.
    */
-  version?(id: string, ctx: CompositionRouteContext): Promise<string | null>;
+  current?(
+    id: string,
+    ctx: CompositionRouteContext
+  ): Promise<{ readonly version: string; readonly title: string } | null>;
 }
 
 /** One component read: its title and definition, or nothing. */
@@ -425,8 +428,13 @@ export async function duplicateComponent(
 // Rename
 // ---------------------------------------------------------------------------
 
-/** What a component's history says of a rename. */
-const RENAMED_REASON = "Renamed in the page builder.";
+/**
+ * What a component's history says of a rename: from what, to what. Core's
+ * history event names who made it and the field.
+ */
+function renamedReason(from: string, to: string): string {
+  return `Renamed from "${from}" to "${to}".`;
+}
 
 /** Rename a component, as the module docblock describes. */
 export async function renameComponent(
@@ -449,8 +457,8 @@ export async function renameComponent(
   const reads = setup.reads ?? directReads(setup, ctx);
   // Read as the caller first: a component they may not read answers as
   // missing, and the rewrite is applied only from the version read.
-  const version = (await reads.version?.(id, ctx)) ?? null;
-  if (version === null) {
+  const current = (await reads.current?.(id, ctx)) ?? null;
+  if (current === null) {
     throw NextlyError.notFound({
       logContext: { reason: "rename-component-missing" },
     });
@@ -461,9 +469,9 @@ export async function renameComponent(
       collection: store.collection,
       id,
       field: "title",
-      expectedVersion: version,
+      expectedVersion: current.version,
       set: { value: body.title },
-      reason: RENAMED_REASON,
+      reason: renamedReason(current.title, body.title),
     },
     asServiceCaller(ctx)
   );
@@ -780,18 +788,21 @@ function directReads(
           })
         )
       ),
-    version: async (id, caller) =>
-      documentVersionOf(
-        await readOrNull(async () =>
-          requireNextly().findByID({
-            collection: store.collection,
-            id,
-            ...(await readingAsUser(caller)),
-            status: "all",
-            depth: 0,
-          })
-        )
-      ) ?? null,
+    current: async (id, caller) => {
+      const row = await readOrNull(async () =>
+        requireNextly().findByID({
+          collection: store.collection,
+          id,
+          ...(await readingAsUser(caller)),
+          status: "all",
+          depth: 0,
+        })
+      );
+      const version = documentVersionOf(row);
+      if (version === undefined) return null;
+      const title = (row as { title?: unknown }).title;
+      return { version, title: typeof title === "string" ? title : "" };
+    },
     pattern: (id, caller) =>
       readOrNull(async () =>
         requireNextly().findByID({

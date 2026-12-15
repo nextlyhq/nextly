@@ -70,6 +70,7 @@ import {
   DELETE_BUSY_REASON,
   type ComponentDeleteResult,
   type DocumentList,
+  type PageReach,
 } from "./contract";
 import { namedDocuments } from "./hosts";
 import { judge, type JudgeDeps, type Judged } from "./judge";
@@ -305,6 +306,7 @@ async function check(
       mayDelete: true,
       run: null,
       ...found(judged),
+      ...(await pagesWhereMissing(deps, judged.pages)),
     });
   }
   if (!judged.plan.complete) {
@@ -359,6 +361,7 @@ async function deleteIt(
         mayDelete: true,
         run: null,
         plan: { complete: true, next: null, using: chosen },
+        ...(await pagesWhereMissing(deps, undefined)),
       });
     }
     try {
@@ -400,6 +403,20 @@ async function pagesChoosingIt(
     read.ids.map(id => documentKeyOf({ kind: "collection", slug: pages, id }))
   );
   return read.complete ? list : { ...list, unreadable: list.unreadable + 1 };
+}
+
+/**
+ * The page count a refusal says, where the slice that stopped it was not the
+ * first (which counts them) and the host counts them.
+ */
+async function pagesWhereMissing(
+  deps: ComponentDeleteDeps,
+  pages: PageReach | undefined
+): Promise<{ pages?: PageReach }> {
+  if (pages !== undefined) return { pages };
+  if (deps.pageReach === undefined) return {};
+  const reach = await deps.pageReach();
+  return { pages: { count: reach.documents, complete: reach.complete } };
 }
 
 /**

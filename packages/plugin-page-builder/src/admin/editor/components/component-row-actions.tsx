@@ -35,9 +35,8 @@ import { duplicatePath } from "../../../component-actions-contract";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../../../library-contract";
 import { DeleteComponentDialog } from "../../DeleteComponentDialog";
 import { useComponentsUsedOn } from "../../library-lists/used-on-client";
+import { RenameComponentDialog } from "../../RenameComponentDialog";
 import { refusalMessage } from "../../save-pattern-client";
-
-import { RenameComponentDialog } from "./rename-component-dialog";
 
 /** The menu's actions, as the panel takes them. */
 type RowActions = NonNullable<ComponentsPanelProps["componentActions"]>;

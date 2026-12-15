@@ -908,6 +908,10 @@ describe.each(getConfiguredTestDialects())(
         expect.objectContaining({ slug: "pages", title: "Pricing" }),
       ]);
       expect(started.item.status, JSON.stringify(started.body)).toBe("used");
+      // Core's REST delete names the page too.
+      const rest = await restDelete(cookie, cardId);
+      expect(rest.status).toBe(409);
+      expect(rest.message).toContain('"Pricing"');
       expect(await exists(t, cardId)).toBe(true);
       // CONTROL: a footer switched off is no use.
       const done = await deleteToTheEnd(cookie, spare);
@@ -1019,6 +1023,12 @@ describe.each(getConfiguredTestDialects())(
       const { t, anAuthor } = await boot();
       const cardId = await card(t);
       const reader = await anAuthor("reader", ["read-components"]);
+      // May update components but not publish them: a rename changes what
+      // visitors see, so it needs both, as core's field rewrite judges it.
+      const editor = await anAuthor("editor", [
+        "read-components",
+        "update-components",
+      ]);
 
       const plan = await dryRun(reader, cardId);
       const started = await call(reader, cardId, "POST", {});
@@ -1619,6 +1629,12 @@ describe.each(getConfiguredTestDialects())(
         overrideAccess: true,
       });
       const reader = await anAuthor("reader", ["read-components"]);
+      // May update components but not publish them: a rename changes what
+      // visitors see, so it needs both, as core's field rewrite judges it.
+      const editor = await anAuthor("editor", [
+        "read-components",
+        "update-components",
+      ]);
 
       const renamed = await postTo(cookie, ["components", cardId, "rename"], {
         title: "Site header",
@@ -1626,6 +1642,11 @@ describe.each(getConfiguredTestDialects())(
       const refused = await postTo(reader, ["components", cardId, "rename"], {
         title: "Nope",
       });
+      const unpublishable = await postTo(
+        editor,
+        ["components", cardId, "rename"],
+        { title: "Nope either" }
+      );
 
       expect(renamed.status, JSON.stringify(renamed.body)).toBe(200);
       const live = (await t.nextly.findByID({
@@ -1649,8 +1670,38 @@ describe.each(getConfiguredTestDialects())(
         description: "A newer description",
         _isWorkingDraft: true,
       });
-      // Without the right to change components, nothing is renamed.
+      // The component's history says who renamed it, from what, to what.
+      const { items } = await t.nextly.contentEvents.list({
+        subject: { kind: "collection", slug: COMPONENTS_SLUG, id: cardId },
+      } as never);
+      expect(
+        (items as unknown as Record<string, unknown>[]).filter(
+          event => event.kind === "field-rewritten"
+        )
+      ).toEqual([
+        expect.objectContaining({
+          actorKind: "person",
+          note: 'Renamed from "Promo" to "Site header".',
+          payload: expect.objectContaining({ field: "title" }),
+        }),
+      ]);
+      // Without the right to change components, nothing is renamed; nor
+      // without the right to publish them.
       expect(refused.status).toBe(403);
+      expect(unpublishable.status, JSON.stringify(unpublishable.body)).toBe(
+        403
+      );
+      expect(
+        (
+          (await t.nextly.findByID({
+            collection: COMPONENTS_SLUG,
+            id: cardId,
+            overrideAccess: true,
+            status: "all",
+            depth: 0,
+          })) as unknown as Record<string, unknown>
+        ).title
+      ).toBe("Site header");
     });
 
     it("refuses a cursor sent with a step of the delete", async () => {

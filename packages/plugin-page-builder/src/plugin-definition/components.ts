@@ -27,7 +27,10 @@ import {
   storedUseCheck,
   storeLifecycle,
 } from "../component-delete/guards";
-import { componentDeleteRoutes } from "../component-delete/route";
+import {
+  componentDeleteRoutes,
+  pagesChoosingPart,
+} from "../component-delete/route";
 import {
   componentFactsRoute,
   componentStoreShape,
@@ -548,6 +551,21 @@ export function installComponentRemoval(
         componentDeleteRewriteService(requireRewriteInstall)
       ),
       lifecycle,
+      // A delete made any other way names the pages that chose the
+      // component as their own header or footer, as Delete component does.
+      partPages: {
+        collection: ctx.self.collections[PAGES_SLUG] ?? PAGES_SLUG,
+        choosing: async id => {
+          // Imported at call time, as the page-reach count does, so the
+          // entry stays free of the runtime graph.
+          const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
+          return pagesChoosingPart(
+            await getCachedNextly(),
+            ctx.self.collections[PAGES_SLUG] ?? PAGES_SLUG,
+            id
+          );
+        },
+      },
     });
   }
   state.rewriteInstall = rewriteInstallFor(

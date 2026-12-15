@@ -216,7 +216,10 @@ describe("the component store's lifecycle, as the guard reads it", () => {
  * unused component points at Delete component.
  */
 describe("a component's own delete made any other way", () => {
-  function deleteGuard(found: "used" | "unused") {
+  function deleteGuard(
+    found: "used" | "unused",
+    partPages: readonly string[] = []
+  ) {
     const handlers = new Map<string, (context: unknown) => unknown>();
     registerComponentGuards({
       ctx: {
@@ -235,6 +238,10 @@ describe("a component's own delete made any other way", () => {
             }
           : { kind: "unused" as const },
       lifecycle: async () => true,
+      partPages: {
+        collection: "pages",
+        choosing: async () => ({ ids: partPages, complete: true }),
+      },
     });
     return handlers.get("beforeDelete");
   }
@@ -246,6 +253,19 @@ describe("a component's own delete made any other way", () => {
   it("names the documents that use it", async () => {
     await expect(
       deleteGuard("used")?.({
+        data: { id: "card" },
+        user: { id: "u1" },
+        req: { nextly: read },
+      })
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      publicMessage: expect.stringContaining('"Home"'),
+    });
+  });
+
+  it("names a page that chose it as its own header", async () => {
+    await expect(
+      deleteGuard("unused", ["1"])?.({
         data: { id: "card" },
         user: { id: "u1" },
         req: { nextly: read },

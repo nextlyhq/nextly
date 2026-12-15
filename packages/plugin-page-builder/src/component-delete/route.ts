@@ -108,7 +108,7 @@ export interface ComponentDeleteRouteSetup {
  * part. A page that switched the part off (`noHeader`, `noFooter`) draws no
  * component there, whatever its field still names.
  */
-async function pagesChoosingPart(
+export async function pagesChoosingPart(
   nextly: Parameters<typeof readPageLayoutRows>[0],
   pagesCollection: string,
   componentId: string

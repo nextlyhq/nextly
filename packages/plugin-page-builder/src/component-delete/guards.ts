@@ -57,6 +57,7 @@ import { unpublishes } from "../unpublish-write";
 
 import { namedDocuments, type NamingDeps } from "./hosts";
 import { COMPONENT_DELETE_CONTEXT_KEY } from "./job";
+import type { PartPages } from "./judge";
 import {
   deleteRefusal,
   DELETE_THROUGH_THE_ACTION,
@@ -130,6 +131,17 @@ export interface ComponentGuardArgs {
    * and no save unpublishes a component.
    */
   readonly lifecycle: (inATransaction: boolean) => Promise<boolean>;
+  /**
+   * The pages that chose a component as their own header or footer, which a
+   * delete's refusal names too; absent where the host keeps no pages of the
+   * Page Builder's. An unpublish is not judged by them: such a page falls
+   * back to the site's default while the component is unpublished.
+   */
+  readonly partPages?: {
+    /** The pages collection their ids are in. */
+    readonly collection: string;
+    readonly choosing: (componentId: string) => Promise<PartPages>;
+  };
 }
 
 /**
@@ -230,7 +242,29 @@ async function admitDelete(
   if (found?.kind === "used") {
     throw refusal(deleteRefusal(found), "delete-used");
   }
+  const chosen = id === null ? null : await partPagesOf(args, hook, id);
+  if (chosen !== null) throw refusal(deleteRefusal(chosen), "delete-used");
   throw refusal(DELETE_THROUGH_THE_ACTION, "not-the-delete-action");
+}
+
+/**
+ * The pages that chose the component as their own header or footer, named
+ * for the person; `null` where none did, or where the host keeps no pages.
+ * A read that stopped early says "at least".
+ */
+async function partPagesOf(
+  args: ComponentGuardArgs,
+  hook: GuardHookContext,
+  id: string
+): Promise<Uses | null> {
+  const parts = args.partPages;
+  if (parts === undefined) return null;
+  const read = await parts.choosing(id);
+  if (read.ids.length === 0) return null;
+  const keys = read.ids.map(page =>
+    documentKeyOf({ kind: "collection", slug: parts.collection, id: page })
+  );
+  return { ...(await namesFor(hook, keys)), whole: read.complete };
 }
 
 /** Where a component is used, as a refusal names it. */

@@ -9,7 +9,10 @@
  * The dialog stays open while the rename is on its way, and says a refusal in
  * the route's own words beside the field.
  *
- * @module admin/editor/components/rename-component-dialog
+ * Drawn with the admin's own dialog, as Delete component's is, so it sits
+ * beside it rather than among the editor's chrome.
+ *
+ * @module admin/RenameComponentDialog
  */
 import { writePluginRoute } from "@nextlyhq/plugin-sdk/admin";
 import {
@@ -33,9 +36,10 @@ import {
   MAX_COMPONENT_TITLE,
   renamePath,
   type RenameRequest,
-} from "../../../component-actions-contract";
-import { PAGE_BUILDER_PLUGIN_NAME } from "../../../library-contract";
-import { refusalMessage } from "../../save-pattern-client";
+} from "../component-actions-contract";
+import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
+
+import { refusalMessage } from "./save-pattern-client";
 
 /** Said when a rename is refused without words of its own. */
 const RENAME_FAILED = "The component could not be renamed. Try again.";

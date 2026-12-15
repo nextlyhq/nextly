@@ -7,6 +7,7 @@
  */
 import { readPluginRoute, usePluginRoute } from "@nextlyhq/plugin-sdk/admin";
 import { useQueries, useQuery } from "@tanstack/react-query";
+import { useMemo } from "react";
 
 import { PAGE_BUILDER_PLUGIN_NAME } from "../../library-contract";
 import {
@@ -66,12 +67,17 @@ export function useComponentsUsedOn(
   ids: readonly string[]
 ): ReadonlyMap<string, ComponentUsedOn> {
   const answers = useQueries({ queries: ids.map(usedOnQuery) });
-  const counted = new Map<string, ComponentUsedOn>();
-  answers.forEach((answer, index) => {
-    const id = ids[index];
-    if (id !== undefined && answer.data != null) counted.set(id, answer.data);
+  const pairs = ids.flatMap((id, index) => {
+    const data = answers[index]?.data;
+    return data == null ? [] : [[id, data] as const];
   });
-  return counted;
+  // One map for as long as the answers stay the same, built from their
+  // spelling, so what is built from it is not built again on every render.
+  const key = JSON.stringify(pairs);
+  return useMemo(
+    () => new Map(JSON.parse(key) as [string, ComponentUsedOn][]),
+    [key]
+  );
 }
 
 /** How many entries each collection template draws, read as the list opens. */
