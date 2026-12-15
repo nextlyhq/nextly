@@ -26,6 +26,8 @@ export function sameSiteToken(a: SiteToken, b: SiteToken): boolean {
     // Display-only, as the label is: moving a supplied colour to another
     // group is a change the site keeps.
     a.group === b.group &&
+    // So is saying what a supplied spacing value is for.
+    a.purpose === b.purpose &&
     a.kind === b.kind &&
     a.description === b.description &&
     a.values.light === b.values.light &&

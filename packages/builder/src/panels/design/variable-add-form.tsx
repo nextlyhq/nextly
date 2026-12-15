@@ -26,6 +26,7 @@ import {
   type AddFormHost,
 } from "./add-popover";
 import type { AddsHost } from "./adds-host";
+import { PurposeForToken } from "./purpose-field";
 import type { NewVariable } from "./tokens-studio";
 import {
   addedVariable,
@@ -200,6 +201,16 @@ export function VariableAddForm({
           />
         </ValueBeingMade.Provider>
       </div>
+      {/* Outside the value's fields, so choosing it answers nothing said
+          about the value. Kept on the draft, which the add writes whole. */}
+      <PurposeForToken
+        tokens={draft.tokens}
+        at={draft.at}
+        name={name}
+        isNew
+        readOnly={false}
+        onChange={tokens => setDraft(was => ({ ...was, tokens }))}
+      />
     </AddForm>
   );
 }

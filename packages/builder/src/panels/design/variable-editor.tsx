@@ -39,6 +39,7 @@ import {
 import { NO_COLOUR, colourFieldState, isColour } from "./colour-field-state";
 import { ColourLargeSwatch, useLightDraft } from "./colour-large-swatch";
 import type { FluidHook } from "./fluid-popover";
+import { PurposeForToken } from "./purpose-field";
 import { useRecentColours } from "./recent-colours";
 import { siteTextUseWords } from "./site-text-rows";
 import {
@@ -223,6 +224,14 @@ export function VariableEditor({
           refused={refused}
         />
       )}
+      <PurposeForToken
+        tokens={tokens}
+        at={row.at}
+        name={name}
+        isNew={isNew}
+        readOnly={readOnly}
+        onChange={onChange}
+      />
       <EditorDetails
         entry={entry}
         token={token}
