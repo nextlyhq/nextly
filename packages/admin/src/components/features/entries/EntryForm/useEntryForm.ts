@@ -22,7 +22,6 @@ import {
   useState,
 } from "react";
 import { useForm, type UseFormReturn } from "react-hook-form";
-import { z } from "zod";
 
 import { copiedValuesFor } from "@admin/components/features/entries/copied-values";
 import type { EditorRestore } from "@admin/components/features/versions/editor-restore";
@@ -41,7 +40,10 @@ import {
 } from "@admin/hooks/useDocumentAutosave";
 import { collectionSingularLabel } from "@admin/lib/collection-label";
 import { versionOf } from "@admin/lib/document-version";
-import { generateClientSchema } from "@admin/lib/field-validation";
+import {
+  generateClientSchema,
+  permissiveDocumentSchema,
+} from "@admin/lib/field-validation";
 import { getDefaultValues } from "@admin/lib/form/default-values";
 import {
   holdsPlaceholders,
@@ -972,7 +974,7 @@ export function useEntryForm({
     } catch (error) {
       console.error("Failed to generate schema:", error);
       // Fallback to permissive schema
-      const permissive = z.record(z.string(), z.unknown());
+      const permissive = permissiveDocumentSchema();
       return [permissive, permissive];
     }
   }, [fields, mode]);
