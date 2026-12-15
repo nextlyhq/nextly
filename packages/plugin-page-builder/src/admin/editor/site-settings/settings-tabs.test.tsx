@@ -73,9 +73,31 @@ vi.mock("@nextlyhq/plugin-sdk/client", () => ({
 
 // The Fonts tab reads the site's fonts through its own client and is tested
 // on its own (`fonts-tab.test`); here it says only that it is drawn.
-vi.mock("../../fonts/fonts-tab", () => ({
-  SiteFontsTab: (): JSX.Element => <section aria-label="Site fonts" />,
-}));
+// The Fonts tab is tested on its own. Here it is a region, and in one test it
+// opens a menu, to show where Settings draws what its tabs open.
+let fontsTabOpensMenu = false;
+vi.mock("../../fonts/fonts-tab", async () => {
+  const {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+  } = await import("@nextlyhq/ui");
+  return {
+    SiteFontsTab: (): JSX.Element => (
+      <section aria-label="Site fonts">
+        {fontsTabOpensMenu ? (
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger>Add font</DropdownMenuTrigger>
+            <DropdownMenuContent>
+              <DropdownMenuItem>Upload a font file</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
+      </section>
+    ),
+  };
+});
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   usePluginRoute: () => ({
@@ -127,6 +149,7 @@ function Tabs(): JSX.Element {
 }
 
 beforeEach(() => {
+  fontsTabOpensMenu = false;
   mayChangeDesign = true;
   generalEditing = false;
   generalSaving = false;
@@ -440,6 +463,37 @@ describe("Settings in the builder", () => {
     }
     render(<Host />);
     expect(screen.queryByRole("region", { name: "Only for you" })).toBeNull();
+  });
+
+  it("draws a menu a tab opens on a layer of its own beside the dialog, so it is not behind it", async () => {
+    fontsTabOpensMenu = true;
+    function Host(): JSX.Element {
+      const site = usePluginRoute<SiteSettingsRead>({
+        plugin: "@nextlyhq/plugin-page-builder",
+        path: "/site/settings",
+      });
+      return (
+        <SiteSettingsDialog
+          open
+          onOpenChange={() => {}}
+          site={site}
+          breakpoints={breakpoints}
+          initialTab="fonts"
+        />
+      );
+    }
+    render(<Host />);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Add font" })
+    );
+    const item = await screen.findByRole("menuitem", {
+      name: "Upload a font file",
+    });
+    const layer = document.querySelector("[data-settings-overlays]");
+    expect(layer).not.toBeNull();
+    expect(layer?.contains(item)).toBe(true);
+    // Beside the dialog, not inside it: the layer's own place is above it.
+    expect(screen.getByRole("dialog").contains(layer)).toBe(false);
   });
 
   it("opens on the tab it is asked for", () => {

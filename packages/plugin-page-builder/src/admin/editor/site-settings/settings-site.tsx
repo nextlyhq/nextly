@@ -43,10 +43,12 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  PortalProvider,
   Tabs,
   TabsContent,
   TabsList,
   TabsTrigger,
+  usePortalContainer,
 } from "@nextlyhq/ui";
 import { AlertCircle } from "lucide-react";
 import {
@@ -57,6 +59,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 
 import type { SiteSettingsRead } from "../../../library-contract";
 import type { SiteFontsTab as SiteFontsTabPart } from "../../fonts/fonts-tab";
@@ -169,6 +172,40 @@ export interface SiteSettingsDialogProps {
 }
 
 /**
+ * Where menus, tooltips and dialogs opened inside Settings are drawn: a layer
+ * just above the dialog, beside it where the dialog itself is drawn. Menus and
+ * tooltips sit on a layer below dialogs, so drawn beside the dialog as usual
+ * they would open behind it, out of reach (the Fonts tab's "Add font" menu and
+ * a font row's actions among them). Drawn only while Settings is open, and
+ * absent on the server, where nothing is drawn into it.
+ *
+ * An open dialog hides from assistive technology everything beside it, which
+ * would hide this layer and every menu in it from a screen reader; the
+ * attribute the dialog's hiding skips by name keeps the layer readable.
+ */
+function useRaisedOverlays(open: boolean): {
+  host: ReactNode;
+  container: HTMLElement | null;
+} {
+  const outer = usePortalContainer();
+  // State, not a ref: the provider has to draw again once the layer exists.
+  const [container, setContainer] = useState<HTMLDivElement | null>(null);
+  const host =
+    open && typeof document !== "undefined"
+      ? createPortal(
+          <div
+            ref={setContainer}
+            className="nx-pb-site-settings__overlays"
+            data-settings-overlays=""
+            data-radix-aria-hidden-exclude=""
+          />,
+          outer ?? document.body
+        )
+      : null;
+  return { host, container: open ? container : null };
+}
+
+/**
  * Settings in the builder: the same tabs the admin's Settings page draws,
  * in a dialog the left bar's gear opens, so the two cannot disagree.
  */
@@ -182,8 +219,10 @@ export function SiteSettingsDialog({
   preferences,
 }: SiteSettingsDialogProps): JSX.Element {
   const leave = useLeaveGuard(onOpenChange, open);
+  const overlays = useRaisedOverlays(open);
   return (
     <>
+      {overlays.host}
       <Dialog
         open={open}
         onOpenChange={next =>
@@ -212,18 +251,20 @@ export function SiteSettingsDialog({
               {SETTINGS_INTRO}
             </DialogDescription>
           </DialogHeader>
-          <div className="nx-pb-site-settings__body">
-            <SiteSettingsTabs
-              site={site}
-              breakpoints={breakpoints}
-              initialTab={initialTab}
-              guard={leave}
-              onClose={() => leave.request({ kind: "close" })}
-            />
-            {preferences === undefined ? null : (
-              <EditorPreferences>{preferences}</EditorPreferences>
-            )}
-          </div>
+          <PortalProvider container={overlays.container}>
+            <div className="nx-pb-site-settings__body">
+              <SiteSettingsTabs
+                site={site}
+                breakpoints={breakpoints}
+                initialTab={initialTab}
+                guard={leave}
+                onClose={() => leave.request({ kind: "close" })}
+              />
+              {preferences === undefined ? null : (
+                <EditorPreferences>{preferences}</EditorPreferences>
+              )}
+            </div>
+          </PortalProvider>
         </DialogContent>
       </Dialog>
       <AlertDialog
