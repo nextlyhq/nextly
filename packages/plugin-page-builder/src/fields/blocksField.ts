@@ -23,7 +23,7 @@ import {
   type BlockRegistryReader,
   type BreakpointSet,
   type IssueCode,
-  type SlotDefaultSource,
+  type PageEditDefinitions,
 } from "@nextlyhq/blocks-engine";
 import type {
   PluginFieldInstance,
@@ -595,8 +595,8 @@ export function blocksFieldType(
  * The field type with the caller's Page Builder switches judged too, on any
  * write of a value, whatever the other rules answered, so one round names
  * every problem (`role-rights-judgement`). A field built with no block
- * registry judges against none, which reads every prop as words: the other
- * rules refuse to judge such a document anyway.
+ * registry judges against none, so every prop change asks every switch: the
+ * other rules refuse to judge such a document anyway.
  */
 function withRoleRightsJudged(
   composition: (() => CompositionSetup | undefined) | undefined,
@@ -610,7 +610,7 @@ function withRoleRightsJudged(
     (value, args, label, stored) => {
       const setup = composition?.();
       return roleRightIssues(value, args, label, stored, {
-        definitions: blocks?.blockSource() ?? NO_BLOCKS,
+        definitions: blocks ?? NO_BLOCKS,
         ...(blocks === undefined
           ? {}
           : { migration: blocks.migrationSource() }),
@@ -657,8 +657,8 @@ function judgedOnTop(
   };
 }
 
-/** No blocks: every prop reads as what a block says. */
-const NO_BLOCKS: SlotDefaultSource = { get: () => undefined };
+/** No blocks: every prop is one no block declares, so every change asks every switch. */
+const NO_BLOCKS: PageEditDefinitions = { get: () => undefined };
 
 /**
  * The field type with no site breakpoints attached.

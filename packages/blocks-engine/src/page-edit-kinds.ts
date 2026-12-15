@@ -34,6 +34,10 @@
  * @module page-edit-kinds
  * @experimental
  */
+import {
+  insertionPropSets,
+  type PlacedBlockDefinition,
+} from "./block-insertion";
 import type { BlockDocument, BlockNode } from "./document";
 import { COMPONENT_INSTANCE_TYPE } from "./document";
 import { isTokenRef } from "./document-styles";
@@ -43,7 +47,6 @@ import { getStyleProperty } from "./style/catalog";
 import type { StyleGroup } from "./style/catalog-types";
 import { shapeLeaves } from "./style/catalog-types";
 import { CSS_WIDE_KEYWORDS } from "./style/css-value-vocabulary";
-import type { SlotDefaultSource } from "./tree-slot-defaults";
 
 /** The kinds of change, in the order a refusal names them. */
 export const PAGE_EDIT_KINDS = [
@@ -57,10 +60,18 @@ export const PAGE_EDIT_KINDS = [
 /** One kind of change a write can make to a page. */
 export type PageEditKind = (typeof PAGE_EDIT_KINDS)[number];
 
+/**
+ * The site's blocks as reading a write needs them: which tab each prop is on,
+ * and what a block starts as when it is placed.
+ */
+export interface PageEditDefinitions {
+  get(type: string): PlacedBlockDefinition | undefined;
+}
+
 /** What reading a write needs beyond the documents. */
 export interface PageEditKindsOptions {
   /** The site's blocks, whose prop declarations say which tab a prop is on. */
-  readonly definitions: SlotDefaultSource;
+  readonly definitions: PageEditDefinitions;
   /**
    * Documents whose blocks a new block may copy without its design counting
    * as a change: the saved sections it was placed from, the entry a create
@@ -118,15 +129,31 @@ export function pageEditKinds(
   stored: readonly BlockDocument[],
   options: PageEditKindsOptions
 ): Set<PageEditKind> {
-  const baselines = stored.length === 0 ? [null] : stored;
-  const copies = copyIndex([...stored, ...(options.vouched ?? [])]);
   let least: Set<PageEditKind> | undefined;
-  for (const baseline of baselines) {
-    const found = kindsAgainst(written, baseline, copies, options.definitions);
+  for (const found of pageEditKindsPerForm(written, stored, options)) {
     if (least === undefined || found.size < least.size) least = found;
-    if (least.size === 0) break;
   }
   return least ?? new Set();
+}
+
+/**
+ * The kinds of change `written` makes to each of the `stored` forms, in
+ * their order: one set per form, or one against an empty document where
+ * there is none. A caller allowed the changes to any one form may make the
+ * write, as it may publish over either.
+ *
+ * @experimental
+ */
+export function pageEditKindsPerForm(
+  written: BlockDocument | null,
+  stored: readonly BlockDocument[],
+  options: PageEditKindsOptions
+): Set<PageEditKind>[] {
+  const baselines = stored.length === 0 ? [null] : stored;
+  const copies = copyIndex([...stored, ...(options.vouched ?? [])]);
+  return baselines.map(baseline =>
+    kindsAgainst(written, baseline, copies, options.definitions)
+  );
 }
 
 /** Where a node sits: its parent, slot and position among its siblings. */
@@ -195,7 +222,7 @@ function kindsAgainst(
   written: BlockDocument | null,
   baseline: BlockDocument | null,
   copies: ReadonlySet<string>,
-  definitions: SlotDefaultSource
+  definitions: PageEditDefinitions
 ): Set<PageEditKind> {
   const kinds = new Set<PageEditKind>();
   const before = placements(baseline?.nodes ?? []);
@@ -278,7 +305,7 @@ function settingKinds(
 function nodeKinds(
   before: BlockNode | undefined,
   after: BlockNode,
-  definitions: SlotDefaultSource,
+  definitions: PageEditDefinitions,
   kinds: Set<PageEditKind>
 ): void {
   const old: Record<string, unknown> =
@@ -292,10 +319,16 @@ function nodeKinds(
     else if (kind !== "own") kinds.add(kind);
     else if (key === "styles") styleKinds(old[key], next[key], kinds);
     else if (key === "visibility") visibilityKinds(old[key], next[key], kinds);
-    // A new block's props are its starting words and settings: placing it
-    // is the change, judged as structure above.
-    else if (before !== undefined) {
-      propKinds(after, old[key], next[key], definitions, kinds);
+    // A new block's props are judged against where the block starts: its
+    // declared defaults, which placing it brings and asks nothing more of.
+    else {
+      propKinds(
+        after,
+        before === undefined ? startingProps(after, definitions) : old[key],
+        next[key],
+        definitions,
+        kinds
+      );
     }
   }
 }
@@ -321,7 +354,7 @@ function propKinds(
   node: BlockNode,
   before: unknown,
   after: unknown,
-  definitions: SlotDefaultSource,
+  definitions: PageEditDefinitions,
   kinds: Set<PageEditKind>
 ): void {
   const old = isPlainRecord(before) ? before : {};
@@ -335,12 +368,53 @@ function propKinds(
       continue;
     }
     const schema = schemas[prop];
-    kinds.add(
-      schema?.group === "style" && schema.role !== "content"
-        ? "layout"
-        : "content"
-    );
+    // A prop its block does not declare is a change nothing here recognises.
+    if (schema === undefined) everyKind(kinds);
+    else {
+      kinds.add(
+        schema.group === "style" && schema.role !== "content"
+          ? "layout"
+          : "content"
+      );
+    }
   }
+}
+
+/**
+ * The props a new block starts with, as far as each of the props it holds
+ * goes: its value where it is one the block is placed with (its defaults and
+ * example, or one of its insert presets, as the Add panel places it), or left
+ * empty for the author to fill. A placed component starts placing nothing of
+ * its own. What a new block holds beyond them is a change of its own.
+ */
+function startingProps(
+  node: BlockNode,
+  definitions: PageEditDefinitions
+): Record<string, unknown> {
+  const start: Record<string, unknown> = {};
+  if (!isPlainRecord(node.props)) return start;
+  if (node.type === COMPONENT_INSTANCE_TYPE) {
+    if ("componentId" in node.props) start.componentId = node.props.componentId;
+    return start;
+  }
+  const definition = definitions.get(node.type);
+  const placed = definition === undefined ? [] : insertionPropSets(definition);
+  for (const [prop, value] of Object.entries(node.props)) {
+    const offered = placed.some(set => same(set[prop], value));
+    if (isEmptyProp(value) || offered) start[prop] = value;
+  }
+  return start;
+}
+
+/** Whether a prop holds nothing an author put there. */
+function isEmptyProp(value: unknown): boolean {
+  return (
+    value === undefined ||
+    value === null ||
+    value === "" ||
+    (Array.isArray(value) && value.length === 0) ||
+    (isPlainRecord(value) && Object.keys(value).length === 0)
+  );
 }
 
 /** Every value set under one node's styles, keyed by state, breakpoint and property. */

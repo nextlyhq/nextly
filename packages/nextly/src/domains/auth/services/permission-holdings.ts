@@ -9,6 +9,7 @@
  * @module domains/auth/services/permission-holdings
  */
 import type { PermissionHolding } from "../../../plugins/contributions";
+import { extractFieldGroupReferences } from "../../field-groups/storage/field-group-field-type";
 
 /** A permission by its identity: the holding a creation grant reads. */
 export interface HeldPermission {
@@ -34,25 +35,37 @@ export interface EntityFields {
 }
 
 /**
+ * What a field-type holding is resolved against: every collection and Single
+ * with its stored fields, and the field groups their fields may hold by
+ * reference, by slug.
+ */
+export interface EntitySchemas {
+  entities: readonly EntityFields[];
+  fieldGroups: ReadonlyMap<string, unknown>;
+}
+
+/**
  * The permissions `holdings` name, each spelled out: one named by action and
  * resource as it is, and one naming a field type as that action on every
- * entity whose fields, at any depth, hold one of that type. The entities are
- * read once, and only where a holding names a field type.
+ * entity whose fields, at any depth and through any field group they hold,
+ * hold one of that type. The schemas are read once, and only where a holding
+ * names a field type.
  */
 export async function heldPermissionsOf(
   holdings: readonly PermissionHolding[],
-  entities: () => Promise<readonly EntityFields[]>
+  schemas: () => Promise<EntitySchemas>
 ): Promise<HeldPermission[]> {
   const held: HeldPermission[] = [];
-  let read: readonly EntityFields[] | undefined;
+  let read: EntitySchemas | undefined;
   for (const holding of holdings) {
     if ("resource" in holding) {
       held.push({ action: holding.action, resource: holding.resource });
       continue;
     }
-    read ??= await entities();
-    for (const entity of read) {
-      if (hasFieldOfType(entity.fields, holding.fieldType)) {
+    read ??= await schemas();
+    const groups = read.fieldGroups;
+    for (const entity of read.entities) {
+      if (hasFieldOfType(entity.fields, holding.fieldType, groups, new Set())) {
         held.push({ action: holding.action, resource: entity.slug });
       }
     }
@@ -60,24 +73,48 @@ export async function heldPermissionsOf(
   return held;
 }
 
-/**
- * Whether stored fields hold one of `type` anywhere: at the top, or inside a
- * group, a row, a repeater, a collapsible or a tab. Stored fields may arrive
- * as JSON text (SQLite) or as parsed values; text that does not parse holds
- * none.
- */
-function hasFieldOfType(fields: unknown, type: string): boolean {
-  let value = fields;
-  if (typeof value === "string") {
-    try {
-      value = JSON.parse(value) as unknown;
-    } catch {
-      return false;
-    }
+/** Stored fields as values: JSON text (SQLite) parsed, text that does not parse holding none. */
+function parsed(fields: unknown): unknown {
+  if (typeof fields !== "string") return fields;
+  try {
+    return JSON.parse(fields) as unknown;
+  } catch {
+    return undefined;
   }
-  if (Array.isArray(value)) return value.some(f => hasFieldOfType(f, type));
+}
+
+/**
+ * Whether stored fields hold one of `type` anywhere: at the top, inside a
+ * group, a row, a repeater, a collapsible or a tab, or inside a field group a
+ * field references, followed once each so a group that holds itself ends.
+ */
+function hasFieldOfType(
+  fields: unknown,
+  type: string,
+  groups: ReadonlyMap<string, unknown>,
+  seen: Set<string>
+): boolean {
+  const value = parsed(fields);
+  if (Array.isArray(value)) {
+    return value.some(f => hasFieldOfType(f, type, groups, seen));
+  }
   if (typeof value !== "object" || value === null) return false;
   const field = value as Record<string, unknown>;
   if (field.type === type) return true;
-  return hasFieldOfType(field.fields, type) || hasFieldOfType(field.tabs, type);
+  if (
+    hasFieldOfType(field.fields, type, groups, seen) ||
+    hasFieldOfType(field.tabs, type, groups, seen)
+  ) {
+    return true;
+  }
+  const { single, many } = extractFieldGroupReferences(field);
+  for (const slug of [
+    ...(single === undefined ? [] : [single]),
+    ...(many ?? []),
+  ]) {
+    if (seen.has(slug)) continue;
+    seen.add(slug);
+    if (hasFieldOfType(groups.get(slug), type, groups, seen)) return true;
+  }
+  return false;
 }

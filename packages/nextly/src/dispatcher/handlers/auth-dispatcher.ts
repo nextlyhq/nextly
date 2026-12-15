@@ -27,6 +27,7 @@ import {
   withSessionCacheHeaders,
 } from "../../api/response-shapes";
 import { currentRequestCaller } from "../../auth/caller-scope";
+import type { NextlyServiceConfig } from "../../di/register";
 import { getService } from "../../di/service-access";
 import type { SecurityActor } from "../../domains/auth/services/api-key-service";
 import { withTurnsOnWith } from "../../domains/auth/services/permission-turns-on-with";
@@ -321,13 +322,22 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
       // With the permissions each one turns on with, so the role editor can
       // give a role made the usual way what an upgrade gave existing ones.
       const items = await withTurnsOnWith(result.data, {
-        plugins: getHandlerConfig()?.plugins,
-        entities: async () => [
-          ...(await getService(
-            "collectionRegistryService"
-          ).getAllCollectionsForRead()),
-          ...(await getService("singleRegistryService").getAllSinglesForRead()),
-        ],
+        plugins: registeredPlugins(),
+        schemas: async () => ({
+          entities: [
+            ...(await getService(
+              "collectionRegistryService"
+            ).getAllCollectionsForRead()),
+            ...(await getService(
+              "singleRegistryService"
+            ).getAllSinglesForRead()),
+          ],
+          fieldGroups: new Map(
+            (
+              await getService("fieldGroupRegistryService").getAllComponents()
+            ).map(record => [String(record.slug), record.fields])
+          ),
+        }),
       });
       return respondList(items, toPaginationMeta(result.meta));
     },
@@ -741,4 +751,17 @@ export function dispatchRbac(
   const handler = RBAC_METHODS[method];
   if (!handler) throw new Error(`Unknown method: ${method}`);
   return handler.execute(services, params, body);
+}
+
+/**
+ * The plugins as registered, whose permission declarations name holders: the
+ * registered service config's, or the route's booted config where services
+ * hold none.
+ */
+function registeredPlugins(): NextlyServiceConfig["plugins"] {
+  try {
+    return getService("config").plugins ?? getHandlerConfig()?.plugins;
+  } catch {
+    return getHandlerConfig()?.plugins;
+  }
 }

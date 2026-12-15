@@ -14,6 +14,7 @@ const definitions: SlotDefaultSource = {
     type === "test/heading"
       ? {
           version: 1,
+          defaultProps: { level: 2, size: "m" },
           props: {
             text: { type: "text", role: "content" },
             level: { type: "select" },
@@ -146,9 +147,48 @@ describe("pageEditKinds", () => {
     expect(
       kinds(
         page([]),
-        page([heading("n", { styles: padding({ blockStart: "13px" }) })])
+        page([
+          heading("n", {
+            props: { level: 2, size: "m" },
+            styles: padding({ blockStart: "13px" }),
+          }),
+        ])
       )
     ).toEqual(["customValues", "layout", "structure"]);
+  });
+
+  it("asks only structure of a new block at its defaults, and the switch for each prop it starts beyond them", () => {
+    const placed = (props: Record<string, unknown>) =>
+      kinds(page([]), page([heading("n", { props })]));
+    // Its defaults, and words left empty for the author to type.
+    expect(placed({ text: "", level: 2, size: "m" })).toEqual(["structure"]);
+    // Words of its own are words; a Style-tab setting off its default is layout.
+    expect(placed({ text: "Typed", level: 2, size: "m" })).toEqual([
+      "content",
+      "structure",
+    ]);
+    expect(placed({ text: "", level: 2, size: "xl" })).toEqual([
+      "layout",
+      "structure",
+    ]);
+  });
+
+  it("asks every kind of a prop the block does not declare, on a new block or a stored one", () => {
+    const every = ["code", "content", "customValues", "layout", "structure"];
+    expect(
+      kinds(page([]), page([heading("n", { props: { level: 2, odd: 1 } })]))
+    ).toEqual(every);
+    const stored = page([heading("h")]);
+    expect(
+      kinds(
+        stored,
+        page([
+          heading("h", {
+            props: { text: "Hello", level: 2, size: "m", odd: 1 },
+          }),
+        ])
+      )
+    ).toEqual(every);
   });
 
   it("calls picking a named spacing step a words change, and typing one a layout change with a custom value", () => {

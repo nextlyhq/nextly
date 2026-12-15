@@ -27,13 +27,13 @@
 import {
   COMPONENT_INSTANCE_TYPE,
   isPlainRecord,
-  pageEditKinds,
+  pageEditKindsPerForm,
   walkNodes,
   type BlockDocument,
   type BlockNode,
   type MigrationSource,
+  type PageEditDefinitions,
   type PageEditKind,
-  type SlotDefaultSource,
 } from "@nextlyhq/blocks-engine";
 import type { PluginFieldIssue, PluginFieldWrite } from "@nextlyhq/plugin-sdk";
 
@@ -56,8 +56,11 @@ const MAX_LIBRARY_READ = 20;
 
 /** What judging the switches needs beyond the write. */
 export interface RoleRightsJudgeDeps {
-  /** The site's blocks, whose prop declarations say which tab a prop is on. */
-  readonly definitions: SlotDefaultSource;
+  /**
+   * The site's blocks: which tab each prop is on, and what a block starts as
+   * when it is placed.
+   */
+  readonly definitions: PageEditDefinitions;
   /** Upgrades stored blocks to their current version before comparing. */
   readonly migration?: MigrationSource;
   /** Where saved sections and components are kept. */
@@ -134,16 +137,17 @@ function rightsFor(kinds: ReadonlySet<PageEditKind>): RoleRightName[] {
 }
 
 /**
- * The kinds of change a write makes, read against the stored forms, the entry
- * a create copies, and, where blocks it placed would otherwise count as more
- * than placing, the library they came from.
+ * The kinds of change a write makes to each stored form it changes (a draft
+ * save changes the draft; a publish, either), read against those forms, the
+ * entry a create copies, and, where blocks it placed would otherwise count as
+ * more than placing, the library they came from.
  */
 async function kindsOfChange(
   value: unknown,
   args: JudgedField,
   stored: () => Promise<StoredForms>,
   deps: RoleRightsJudgeDeps
-): Promise<Set<PageEditKind>> {
+): Promise<Set<PageEditKind>[]> {
   const emptied = value === null || value === undefined || value === "";
   const upgrade = upgradedBy(deps.migration);
   // Both sides upgraded to the blocks' current versions, so a block stored,
@@ -153,24 +157,25 @@ async function kindsOfChange(
   const forms = await stored();
   const baselines = forms.readable ? forms.forms.map(upgrade) : [];
   // Emptying a page that can't be read is a removal of whatever it held.
-  if (written === null && !forms.readable) return new Set(["structure"]);
+  if (written === null && !forms.readable) return [new Set(["structure"])];
   const copied = (await copiedSourceValues(args))
     .map(asDocument)
     .filter((doc): doc is BlockDocument => doc !== null)
     .map(upgrade);
   const read = (vouched: readonly BlockDocument[]) =>
-    pageEditKinds(written, baselines, {
+    pageEditKindsPerForm(written, baselines, {
       definitions: deps.definitions,
       vouched,
     });
-  const kinds = read(copied);
+  const perForm = read(copied);
   // The library only vouches for blocks the write adds, which a write with no
   // structure change has none of; and a write that only places asks nothing
   // the library could take away.
-  const placedOnly = [...kinds].every(kind => kind === "structure");
-  if (!kinds.has("structure") || placedOnly || args.write === undefined) {
-    return kinds;
-  }
+  const vouchable = perForm.some(
+    kinds =>
+      kinds.has("structure") && [...kinds].some(kind => kind !== "structure")
+  );
+  if (!vouchable || args.write === undefined) return perForm;
   const ids = libraryIds(written, baselines);
   const library = [
     ...(await libraryDocuments(
@@ -184,7 +189,7 @@ async function kindsOfChange(
       ids.components
     )),
   ].map(upgrade);
-  return library.length === 0 ? kinds : read([...copied, ...library]);
+  return library.length === 0 ? perForm : read([...copied, ...library]);
 }
 
 /**
@@ -204,8 +209,11 @@ export async function roleRightIssues(
   // Trusted server code passes, as the write's own access lets it: core
   // names it `system` wherever the write is made with `overrideAccess`.
   if (caller?.kind === "system") return [];
-  const needed = rightsFor(await kindsOfChange(value, args, stored, deps));
-  if (needed.length === 0) return [];
+  const perForm = (await kindsOfChange(value, args, stored, deps)).map(
+    rightsFor
+  );
+  // Nothing a switch covers, against some form the write changes.
+  if (perForm.some(needed => needed.length === 0)) return [];
   // A write that names no caller cannot be told apart from a person's, so a
   // change a permission covers is refused rather than let through.
   if (caller === undefined) {
@@ -217,12 +225,29 @@ export async function roleRightIssues(
       },
     ];
   }
-  const missing: RoleRightName[] = [];
-  for (const right of needed) {
+  // Each switch asked once, however many forms need it.
+  const held = new Map<RoleRightName, boolean>();
+  const holds = async (right: RoleRightName) => {
+    const known = held.get(right);
+    if (known !== undefined) return known;
     const { action, resource } = ROLE_RIGHTS[right];
-    if (!(await caller.can(action, resource))) missing.push(right);
+    const answer = await caller.can(action, resource);
+    held.set(right, answer);
+    return answer;
+  };
+  // The write is allowed where the caller holds every switch the change to
+  // one form needs, as they may publish over either; refused naming the
+  // fewest switches missing.
+  let missing: RoleRightName[] | undefined;
+  for (const needed of perForm) {
+    const lacking: RoleRightName[] = [];
+    for (const right of needed) if (!(await holds(right))) lacking.push(right);
+    if (lacking.length === 0) return [];
+    if (missing === undefined || lacking.length < missing.length) {
+      missing = lacking;
+    }
   }
-  return missing.length === 0
+  return missing === undefined || missing.length === 0
     ? []
     : [
         {

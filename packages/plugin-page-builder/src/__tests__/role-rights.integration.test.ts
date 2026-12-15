@@ -438,6 +438,34 @@ describe.each(getConfiguredTestDialects())(
       expect(await stored(t, id)).not.toContain('"t2"');
     });
 
+    it("lists each switch as turned on by updating or creating pages, the collection its field is on", async () => {
+      const t = await boot();
+      // The site's owner, who reads the permission list the role editor does.
+      const owners = (await t.nextly.users.find({
+        where: { email: { equals: "owner@example.com" } },
+      } as never)) as unknown as { items: { id: string }[] };
+      const cookie = await sessionOf(t, String(owners.items[0]?.id));
+      const params = ["permissions"];
+      const response = await createDynamicHandlers().GET(
+        new Request(`${ORIGIN}/api/permissions?limit=1000`, {
+          headers: { cookie: `${cookie}; nextly_csrf=${CSRF}`, origin: ORIGIN },
+        }),
+        { params: Promise.resolve({ params }) }
+      );
+      const body = (await response.json()) as {
+        items: { slug: string; turnsOnWith?: string[] }[];
+      };
+      expect(response.status).toBe(200);
+      for (const right of ALL_RIGHTS) {
+        const listed = body.items.find(
+          item => item.slug === roleRightSlug(right)
+        );
+        expect(listed?.turnsOnWith, right).toEqual(
+          expect.arrayContaining(["update-pages", "create-pages"])
+        );
+      }
+    });
+
     it("refuses adding a block through the REST route, naming the switch, with the page unchanged", async () => {
       const t = await boot();
       const who = await holding(t, ...EDIT_PAGES, ...allBut("structure"));
