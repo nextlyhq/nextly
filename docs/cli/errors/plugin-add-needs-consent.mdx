@@ -1,0 +1,25 @@
+---
+title: PLUGIN_ADD_NEEDS_CONSENT
+description: "`nextly plugins add` refused a plugin that may reach the database directly or decide who is signed in: `nextly.config.ts` does not list it, and only you add that line. Nothing was changed."
+---
+
+## Cause
+
+`nextly plugins add` refused a plugin that may reach the database directly or decide who is signed in: `nextly.config.ts` does not list it, and only you add that line. Nothing was changed.
+
+Two kinds of access reach beyond a plugin's own data: direct database access (`capabilities.db.rawSql`, the live database handle, which reaches every table) and deciding who is signed in (`capabilities.auth.login`, or a `determineUser` auth hook). A site starts a plugin that asks for either only when `nextly.config.ts` lists it, under `db.rawSqlPlugins` or `auth.loginPlugins`. That line is your approval, made in your own code where it is reviewed with the rest of your change, so `nextly plugins add` never writes it, with or without `--yes`. The plan shows the line, and the run is refused before anything is installed, with exit code 2.
+
+## Fix
+
+- Read what the plugin may access in the plan (`nextly plugins add <name> --plan`), and review the plugin.
+- Add the line the message gives to `nextly.config.ts` yourself. It keeps every plugin you list already.
+- Run the add again. With the line in place, the plan is applied in full: the install, the types, the database and the health check.
+
+## Example
+
+```text
+✗ @acme/reports was not added: it asks to reach the database directly, which only your nextly.config.ts can grant.
+  Why:  Nextly never grants that itself, with or without `--yes`: the line naming the plugin goes in your own config, where it is reviewed with your code. Nothing was installed or changed.
+  Next: Review the plugin, add this line to nextly.config.ts yourself: `db: { rawSqlPlugins: ["@acme/reports"] }`, then run the add again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-add-needs-consent  (PLUGIN_ADD_NEEDS_CONSENT)
+```

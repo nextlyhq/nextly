@@ -190,6 +190,27 @@ export const FIXTURE_REGISTRY: Readonly<Record<string, unknown>> = {
       nextly: declaration(),
     },
   ]),
+  // Asking for access only the app's own config grants: one each.
+  "@acme/raw-reports": registryEntry("@acme/raw-reports", [
+    pluginVersion(
+      "@acme/raw-reports",
+      "1.0.0",
+      declaration({
+        plugin: { export: "rawReportsPlugin" },
+        access: { rawSql: true },
+      })
+    ),
+  ]),
+  "@acme/sign-in": registryEntry("@acme/sign-in", [
+    pluginVersion(
+      "@acme/sign-in",
+      "1.0.0",
+      declaration({
+        plugin: { export: "signInPlugin" },
+        access: { login: true },
+      })
+    ),
+  ]),
   // Already added at 1.0.0 in the fixture site, with a newer version out.
   "@acme/existing": registryEntry("@acme/existing", [
     pluginVersion("@acme/existing", "1.0.0", declaration()),

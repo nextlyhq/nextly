@@ -10,7 +10,10 @@
  * migrations and a backup first, the install step the plugin runs on the
  * database, the commands and agent tools it adds, what it may access, and the
  * step in the build that applies it. Every section is laid out from the
- * declaration as data; nothing in it runs the plugin's code.
+ * declaration as data; nothing in it runs the plugin's code. Beside what it
+ * may access, the plan names each line the person adds to `nextly.config.ts`
+ * before the plugin may reach the database directly or decide who is signed
+ * in: the command never adds those, and does not apply a plan that needs one.
  *
  * @experimental The plan document's shape may change before plugin installs
  *   are stable; a change a reader would misread is a new version of
@@ -35,12 +38,23 @@ import type {
 } from "../../../plugins/declaration/fits-site";
 import {
   PLUGIN_DATABASE_KINDS,
-  type PluginContentTarget,
   type PluginDatabaseKind,
   type PluginPackageDeclaration,
 } from "../../../plugins/declaration/format";
 import type { PluginPackageDeclarationReading } from "../../../plugins/declaration/read";
+import {
+  NO_PLUGIN_CONSENT,
+  type PluginConsent,
+} from "../../../plugins/plugin-consent";
 
+import {
+  accessWords,
+  allOf,
+  CONSENT_KINDS,
+  consentLines,
+  consentNeeded,
+  targetText,
+} from "./access";
 import {
   EXAMPLE_ENV_FILE,
   SECRET_DEPLOY_NOTE,
@@ -159,8 +173,9 @@ const BUILD = z.object({
 /**
  * The steps of the apply, in the order it takes them: the install, the
  * declaration checked against the installed plugin, the config, the env vars,
- * the project files, the build step, the types, the config loaded with the
- * plugin in it, the database, and the health check.
+ * the project files, the record of the access approved, the build step, the
+ * types, the config loaded with the plugin in it, the database, and the
+ * health check.
  */
 export const PLUGIN_ADD_APPLY_STEPS = [
   "install",
@@ -168,6 +183,7 @@ export const PLUGIN_ADD_APPLY_STEPS = [
   "config",
   "env",
   "files",
+  "access",
   "build",
   "types",
   "load",
@@ -279,6 +295,13 @@ export const PLUGIN_ADD_PLAN_SCHEMA = z.object({
   agentTools: z.array(z.string()),
   /** What it may access, one plain phrase each. */
   access: z.array(z.string()),
+  /**
+   * Each line the person adds to `nextly.config.ts` before the plugin may
+   * reach the database directly (`rawSql`) or decide who is signed in
+   * (`login`): the app lists no such access for it yet. Nextly never adds
+   * one, and a plan that needs one is not applied.
+   */
+  consent: z.array(z.object({ kind: z.enum(CONSENT_KINDS), line: z.string() })),
   build: BUILD,
   /** Which of the backup, the files and the env vars Nextly does itself, and which the person does. */
   byNextly: BY_NEXTLY,
@@ -310,56 +333,8 @@ const DATABASE_NAMES: Readonly<Record<PluginDatabaseKind, string>> = {
   sqlite: "SQLite",
 };
 
-/** `"a"`, `"a and b"`, `"a, b and c"`. */
-export function allOf(values: readonly string[]): string {
-  if (values.length <= 1) return values.join("");
-  return `${values.slice(0, -1).join(", ")} and ${values[values.length - 1]}`;
-}
-
-/** A content target in words: a slug as it is, or "every collection and single, except …". */
-function targetText(target: PluginContentTarget): string {
-  if (typeof target === "string") return target;
-  const kinds = target.every.map(kind =>
-    kind === "collection" ? "collection" : "single"
-  );
-  const except =
-    target.except === undefined || target.except.length === 0
-      ? ""
-      : `, except ${allOf(target.except)}`;
-  return `every ${allOf(kinds)}${except}`;
-}
-
-/**
- * What the declaration says the plugin may access, one plain phrase each: the
- * content it reads and writes, the public addresses it adds, the hosts it
- * calls, the secrets it keeps, and whether it reaches the database directly or
- * decides who is signed in.
- */
-export function accessPhrases(
-  access: PluginPackageDeclaration["access"]
-): string[] {
-  if (access === undefined) return ["declares no access beyond its own data"];
-  const phrases = [
-    ...(access.content?.reads?.length
-      ? [`reads ${allOf(access.content.reads.map(targetText))}`]
-      : []),
-    ...(access.content?.writes?.length
-      ? [`writes ${allOf(access.content.writes.map(targetText))}`]
-      : []),
-    ...(access.publicAddresses?.length
-      ? [`adds ${allOf(access.publicAddresses)}`]
-      : []),
-    ...(access.outbound?.length ? [`calls ${allOf(access.outbound)}`] : []),
-    ...(access.secrets?.length
-      ? [`keeps secrets: ${allOf(access.secrets)}`]
-      : []),
-    ...(access.rawSql === true ? ["reaches the database directly"] : []),
-    ...(access.login === true ? ["decides who is signed in"] : []),
-  ];
-  return phrases.length === 0
-    ? ["declares no access beyond its own data"]
-    : phrases;
-}
+// Kept importable from here, where the apply's steps read it.
+export { allOf };
 
 /**
  * The lines of `before` and `after` as a diff: each line `+ ` added or `- `
@@ -421,6 +396,11 @@ export interface PluginAddPlanInput {
   env: readonly PlannedEnvVar[];
   /** Each project file the declaration names, as the project stands now. */
   files: readonly PlannedFile[];
+  /**
+   * What the app lists plugins for in `nextly.config.ts`, as it stands now:
+   * none where left out.
+   */
+  consent?: PluginConsent;
   build: PluginAddPlanBuild;
   alreadyAdded: string | undefined;
   newerVersion: string | undefined;
@@ -470,6 +450,23 @@ function envOf(planned: readonly PlannedEnvVar[]): PluginAddPlan["env"] {
   }));
 }
 
+/**
+ * The consent section: each kind of access the declaration asks for that the
+ * app does not list the plugin for yet, with the line to add. The package's
+ * name stands for the plugin's, the name a plugin is published and listed
+ * under; a plugin named otherwise meets the same refusal from the config's
+ * loader once it is installed, naming its own name, and is put back.
+ */
+function consentOf(
+  declaration: PluginPackageDeclaration | undefined,
+  name: string,
+  consent: PluginConsent
+): PluginAddPlan["consent"] {
+  const kinds = consentNeeded(declaration, name, consent);
+  const lines = consentLines(kinds, name, consent);
+  return kinds.map((kind, at) => ({ kind, line: lines[at] }));
+}
+
 /** What the plugin adds and runs, read from its declaration: none of it for a package without one. */
 function declaredOf(
   declaration: PluginPackageDeclaration | undefined
@@ -485,7 +482,7 @@ function declaredOf(
     },
     commands: declaration?.commands ?? [],
     agentTools: declaration?.agentTools ?? [],
-    access: declaration === undefined ? [] : accessPhrases(declaration.access),
+    access: accessWords(declaration),
   };
 }
 
@@ -529,6 +526,11 @@ export function pluginAddPlan(
     env: envOf(input.env),
     files: input.files.map(file => ({ ...file, byHand: [...file.byHand] })),
     ...declaredOf(declaration),
+    consent: consentOf(
+      declaration,
+      input.package,
+      input.consent ?? NO_PLUGIN_CONSENT
+    ),
     build: input.build,
     byNextly: { ...BY_NEXTLY_TODAY },
     notes: [...input.notes],
@@ -817,6 +819,7 @@ export function pluginAddPlanText(plan: PluginAddPlan): string[] {
     ...(plan.access.length > 0
       ? [planLine(" ", "access", plan.access.join("; "))]
       : []),
+    ...consentPlanLines(plan.consent),
     buildLine(plan.build),
     ...plan.notes,
     ...(plan.applyCommand === null
@@ -826,6 +829,35 @@ export function pluginAddPlanText(plan: PluginAddPlan): string[] {
   ];
 }
 
+/**
+ * The consent section's lines: each line the person adds to
+ * `nextly.config.ts`, then that Nextly never adds it and applies the plan
+ * once it is there.
+ */
+function consentPlanLines(consent: PluginAddPlan["consent"]): string[] {
+  if (consent.length === 0) return [];
+  return [
+    ...consent.map(each =>
+      planLine("!", "your line", `add to nextly.config.ts: ${each.line}`)
+    ),
+    consent.length === 1
+      ? "      Nextly never adds this line itself. Add it, then run the add again."
+      : "      Nextly never adds these lines itself. Add them, then run the add again.",
+  ];
+}
+
+/**
+ * The question that approves the plan, access included: for an Official
+ * plugin, "Apply this plan?"; for a Labs or Community plugin the question
+ * names its tier, then what it may access again, beside "Apply".
+ */
+export function pluginAddApprovalQuestion(plan: PluginAddPlan): string {
+  if (plan.tier === "official") return "Apply this plan?";
+  // The tier by its first word, as its label in the plan's heading starts.
+  const tier = plan.tierLabel.split(" · ")[0];
+  return `Apply this plan? This ${tier} plugin ${plan.access.join("; ")}.`;
+}
+
 /** Each step of the apply by the word its line starts with. */
 const STEP_LABELS: Readonly<Record<PluginAddApplyStep, string>> = {
   install: "install",
@@ -833,6 +865,7 @@ const STEP_LABELS: Readonly<Record<PluginAddApplyStep, string>> = {
   config: "config",
   env: "env",
   files: "files",
+  access: "access",
   build: "build",
   types: "types",
   load: "load",

@@ -1759,6 +1759,13 @@ exports[`each code, as a command ends with it > PLUGIN_ADD_NEEDS_APPROVAL 1`] = 
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-add-needs-approval  (PLUGIN_ADD_NEEDS_APPROVAL)"
 `;
 
+exports[`each code, as a command ends with it > PLUGIN_ADD_NEEDS_CONSENT 1`] = `
+"✗ @acme/reports was not added: it asks to reach the database directly, which only your nextly.config.ts can grant.
+  Why:  Nextly never grants that itself, with or without \`--yes\`: the line naming the plugin goes in your own config, where it is reviewed with your code. Nothing was installed or changed.
+  Next: Review the plugin, add this line to nextly.config.ts yourself: \`db: { rawSqlPlugins: ["@acme/reports"] }\`, then run the add again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-add-needs-consent  (PLUGIN_ADD_NEEDS_CONSENT)"
+`;
+
 exports[`each code, as a command ends with it > PLUGIN_ADD_ON_SITE 1`] = `
 "✗ A plugin can't be added on the site "production".
   Why:  Plugins are added in code: the package, the configuration and the build change together, and a site gets them when it is deployed. Nothing was changed.

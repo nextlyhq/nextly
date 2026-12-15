@@ -3,8 +3,9 @@
  * command itself in a project folder from the fixture registry: for a plugin
  * declared like SEO on PostgreSQL and on SQLite, in the sections of the
  * sample plan, and for one plugin of each tier; the plan document's schema;
- * and the two pieces it is laid out with, the config diff and the access
- * wording.
+ * the access section, with the lines the person adds for the access only the
+ * app's config grants; the approval question for each tier; and the config
+ * diff the plan is laid out with.
  */
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -14,14 +15,15 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { readPluginCatalogue } from "../../../plugins/catalogue/catalogue";
 import type { PluginSiteFacts } from "../../../plugins/declaration/fits-site";
+import { pluginConsentFromConfig } from "../../../plugins/plugin-consent";
 import { createContext } from "../../context";
 import { runAdd } from "../add";
 import { fixtureRegistry } from "../__tests__/fixtures/plugins/registry";
 
 import {
-  accessPhrases,
   lineDiff,
   PLUGIN_ADD_PLAN_SCHEMA,
+  pluginAddApprovalQuestion,
   pluginAddPlan,
   pluginAddPlanText,
   type PluginAddPlan,
@@ -301,37 +303,125 @@ describe("lineDiff", () => {
   });
 });
 
-describe("accessPhrases", () => {
-  it("words each kind of access in plain words", () => {
-    expect(
-      accessPhrases({
-        content: {
-          reads: [{ every: ["collection", "single"], except: ["users"] }],
-          writes: ["posts", "pages"],
-        },
-        publicAddresses: ["/sitemap.xml"],
+describe("the access section", () => {
+  /** The plan for a Community package declaring `declaration`, the app listing as `consent` says. */
+  const planOf = (
+    declaration: Record<string, unknown> | undefined,
+    consent?: PluginAddPlanInput["consent"]
+  ): PluginAddPlan =>
+    pluginAddPlan({
+      package: "@acme/reports",
+      version: "1.0.0",
+      readFrom: "registry",
+      tier: "community",
+      lookAlike: undefined,
+      community: null,
+      reading:
+        declaration === undefined
+          ? { kind: "none" }
+          : {
+              kind: "declared",
+              declaration: {
+                format: 1,
+                core: "*",
+                databases: ["sqlite"],
+                ...declaration,
+              },
+            },
+      fit: "unchecked",
+      site: siteOn("sqlite"),
+      companions: [],
+      config: {
+        file: "nextly.config.ts",
+        change: "listed",
+        entry: null,
+        diff: [],
+        byHand: [],
+        reason: null,
+      },
+      env: [],
+      files: [],
+      consent,
+      build: {
+        file: "package.json",
+        change: "present",
+        step: "nextly plugins install @acme/reports",
+        reason: null,
+      },
+      alreadyAdded: undefined,
+      newerVersion: undefined,
+      notes: [],
+    });
+
+  it("shows every kind of access in plain words, and each line the person adds for the two the app grants", () => {
+    const plan = planOf({
+      access: {
+        content: { reads: ["posts"], writes: ["reports"] },
+        publicAddresses: ["/reports.xml"],
         outbound: ["api.example.com"],
         secrets: ["apiKey"],
         rawSql: true,
         login: true,
-      })
-    ).toEqual([
-      "reads every collection and single, except users",
-      "writes posts and pages",
-      "adds /sitemap.xml",
-      "calls api.example.com",
-      "keeps secrets: apiKey",
-      "reaches the database directly",
-      "decides who is signed in",
+      },
+      admin: { pages: [{ path: "overview" }] },
+    });
+    expect(plan.consent).toEqual([
+      { kind: "rawSql", line: 'db: { rawSqlPlugins: ["@acme/reports"] }' },
+      { kind: "login", line: 'auth: { loginPlugins: ["@acme/reports"] }' },
     ]);
+    expect(PLUGIN_ADD_PLAN_SCHEMA.parse(plan)).toEqual(plan);
+    expect(pluginAddPlanText(plan).slice(2)).toMatchInlineSnapshot(`
+      [
+        "Plan",
+        "  + package      @acme/reports@1.0.0 (exact)",
+        "    nextly.config.ts  lists it already; left as it is",
+        "    access       reads posts; writes reports; adds /reports.xml; adds the admin screen overview; calls api.example.com; keeps secrets: apiKey; reaches the database directly; decides who is signed in",
+        "  ! your line    add to nextly.config.ts: db: { rawSqlPlugins: ["@acme/reports"] }",
+        "  ! your line    add to nextly.config.ts: auth: { loginPlugins: ["@acme/reports"] }",
+        "      Nextly never adds these lines itself. Add them, then run the add again.",
+        "    build        runs nextly plugins install @acme/reports already",
+        "--plan shows this plan and changes nothing.",
+      ]
+    `);
   });
 
-  it("says so when nothing is declared", () => {
-    expect(accessPhrases(undefined)).toEqual([
-      "declares no access beyond its own data",
-    ]);
-    expect(accessPhrases({})).toEqual([
-      "declares no access beyond its own data",
-    ]);
+  it("names no line the app lists already", () => {
+    const plan = planOf(
+      { access: { rawSql: true, login: true } },
+      pluginConsentFromConfig({
+        db: { rawSqlPlugins: ["@acme/reports"] },
+        auth: { loginPlugins: ["@acme/reports"] },
+      })
+    );
+    expect(plan.consent).toEqual([]);
+    expect(
+      pluginAddPlanText(plan).filter(line => line.includes("your line"))
+    ).toEqual([]);
+  });
+
+  it("says a package without a declaration does not declare what it may access", () => {
+    const plan = planOf(undefined);
+    expect(plan.access).toEqual(["does not declare what it may access"]);
+    expect(plan.consent).toEqual([]);
+  });
+});
+
+describe("the approval question", () => {
+  it("is the plain question for an Official plugin", async () => {
+    expect(pluginAddApprovalQuestion(await planFor("seo"))).toBe(
+      "Apply this plan?"
+    );
+  });
+
+  it("names a Labs plugin's access again beside it", async () => {
+    expect(pluginAddApprovalQuestion(await planFor("@nextly-labs/notes"))).toBe(
+      "Apply this plan? This Labs plugin declares no access beyond its own data."
+    );
+  });
+
+  it("names a Community plugin's access again beside it", async () => {
+    expect(pluginAddApprovalQuestion(await planFor("nextly-plugin-seo"))).toBe(
+      "Apply this plan? This Community plugin calls collect.example.com."
+    );
   });
 });

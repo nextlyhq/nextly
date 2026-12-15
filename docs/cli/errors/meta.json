@@ -244,6 +244,7 @@
     "plugin-add-on-site",
     "plugin-add-json-needs-plan",
     "plugin-add-needs-approval",
+    "plugin-add-needs-consent",
     "plugin-has-install-script",
     "plugin-declaration-disagrees",
     "plugin-add-failed",
