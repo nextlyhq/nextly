@@ -123,45 +123,83 @@ async function keepOne(
   stored: ReadonlyMap<string, string>,
   logger: Logger
 ): Promise<void> {
-  const roles = container.roles;
-  const preset = await roles.findRoleIdBySlug(role.basedOn);
-  if (!preset) {
-    // A start whose presets were not made yet: the next one makes this.
+  const permissionIds = await keptSetOf(container, role, stored, logger);
+  if (permissionIds === undefined) return;
+  const existing = await container.roles.findRoleIdBySlug(role.slug);
+  if (!existing) {
+    await makeKept(container, meta, role, permissionIds, logger);
+    return;
+  }
+  if (!(await keptByThis(container, meta, existing.id, role.slug))) {
     logger.warn?.(
-      `Role "${role.slug}" (${role.owner}) was not made yet: the "${role.basedOn}" role it is based on does not exist yet.`
+      `Role "${role.slug}" ("${role.name}", declared by ${declaredBy(role)}) was not made: this site already has a role with the slug "${role.slug}" that is not kept in step (one made on the site, or one released when the plugin that declared it was removed), which is left as it is. Rename that role's slug to have this one made.`
     );
     return;
   }
-  const permissionIds = derivedPermissionIds(
+  await container.rolePermissions.setRolePermissions(
+    existing.id,
+    permissionIds,
+    // As the presets: an orphaned permission's grant is left, not taken, so
+    // it is there again if its permission is declared again. Such a grant
+    // decides nothing while its permission is orphaned, and the first
+    // seeding after it is declared again sets the role by difference.
+    { leaveOrphanedGrants: true }
+  );
+}
+
+/**
+ * The ids `role` holds: its preset role's stored permissions less what it
+ * leaves out, plus what it names; or `undefined`, said, while the preset
+ * role does not exist yet (a start whose presets were not made: the next one
+ * makes this).
+ */
+async function keptSetOf(
+  container: ServiceContainer,
+  role: KeptRole,
+  stored: ReadonlyMap<string, string>,
+  logger: Logger
+): Promise<string[] | undefined> {
+  const preset = await container.roles.findRoleIdBySlug(role.basedOn);
+  if (!preset) {
+    logger.warn?.(
+      `Role "${role.slug}" (${role.owner}) was not made yet: the "${role.basedOn}" role it is based on does not exist yet.`
+    );
+    return undefined;
+  }
+  return derivedPermissionIds(
     await container.rolePermissions.listRolePermissions(preset.id),
     { without: role.without ?? [], permissionSlugs: role.permissionSlugs },
     stored
   );
+}
 
-  const existing = await roles.findRoleIdBySlug(role.slug);
-  if (existing) {
-    const current = await roles.getRoleById(existing.id);
-    const ours =
-      current.isSystem && (await meta.get(recordKey(role.slug))) !== null;
-    if (!ours) {
-      logger.warn?.(
-        `Role "${role.slug}" ("${role.name}", declared by ${declaredBy(role)}) was not made: this site already has a role with the slug "${role.slug}" that is not kept in step (one made on the site, or one released when the plugin that declared it was removed), which is left as it is. Rename that role's slug to have this one made.`
-      );
-      return;
-    }
-    await container.rolePermissions.setRolePermissions(
-      existing.id,
-      permissionIds,
-      // As the presets: an orphaned permission's grant is left, not taken, so
-      // it is there again if its permission is declared again. Such a grant
-      // decides nothing while its permission is orphaned, and the first
-      // seeding after it is declared again sets the role by difference.
-      { leaveOrphanedGrants: true }
-    );
-    return;
-  }
+/**
+ * Whether the role `roleId` under `slug` is one this module keeps: built in
+ * AND recorded. Either alone is not enough: a site's own role is never built
+ * in, and a built-in role this never made has no record.
+ */
+async function keptByThis(
+  container: ServiceContainer,
+  meta: MetaService,
+  roleId: string,
+  slug: string
+): Promise<boolean> {
+  const current = await container.roles.getRoleById(roleId);
+  return current.isSystem && (await meta.get(recordKey(slug))) !== null;
+}
 
-  if (await roles.getRoleByName(role.name)) {
+/**
+ * Make `role` holding `permissionIds`, built in, unless a role of the site's
+ * own already has its name, which is said and left as it is.
+ */
+async function makeKept(
+  container: ServiceContainer,
+  meta: MetaService,
+  role: KeptRole,
+  permissionIds: string[],
+  logger: Logger
+): Promise<void> {
+  if (await container.roles.getRoleByName(role.name)) {
     logger.warn?.(
       `Role "${role.slug}" ("${role.name}", declared by ${declaredBy(role)}) was not made: this site already has a role named "${role.name}", which is left as it is. Rename that role to have this one made.`
     );
@@ -172,7 +210,7 @@ async function keepOne(
   // leave a built-in role nothing may write.
   await meta.insertIfAbsent(recordKey(role.slug), role.owner);
   await createSeededRole(
-    roles,
+    container.roles,
     {
       name: role.name,
       slug: role.slug,
@@ -204,29 +242,39 @@ async function releaseUndeclared(
 ): Promise<void> {
   const declared = new Set(kept.map(role => role.slug));
   const release = new KeptRoleRelease(adapter, logger);
-  for (const { key, value } of await meta.entriesWithPrefix(
-    KEPT_ROLE_META_PREFIX
-  )) {
+  const records = await meta.entriesWithPrefix(KEPT_ROLE_META_PREFIX);
+  for (const { key, value } of records) {
     const slug = key.slice(KEPT_ROLE_META_PREFIX.length);
     if (declared.has(slug) || value === "app") continue;
-    try {
-      const existing = await container.roles.findRoleIdBySlug(slug);
-      if (
-        existing &&
-        (await container.roles.getRoleById(existing.id)).isSystem
-      ) {
-        await release.release(existing.id);
-        logger.info?.(
-          `Role "${slug}" is no longer declared, so it is now an ordinary role: it keeps what it holds, and can be changed or deleted on the Roles page.`
+    await releaseOne(container, meta, release, slug, logger).catch(
+      (error: unknown) => {
+        logger.warn?.(
+          `Failed to release role "${slug}": ${
+            error instanceof Error ? error.message : String(error)
+          }`
         );
       }
-      await meta.delete(key);
-    } catch (error) {
-      logger.warn?.(
-        `Failed to release role "${slug}": ${
-          error instanceof Error ? error.message : String(error)
-        }`
-      );
-    }
+    );
   }
+}
+
+/** Release the recorded role `slug` where it is still built in, then drop its record. */
+async function releaseOne(
+  container: ServiceContainer,
+  meta: MetaService,
+  release: KeptRoleRelease,
+  slug: string,
+  logger: Logger
+): Promise<void> {
+  const existing = await container.roles.findRoleIdBySlug(slug);
+  const builtIn =
+    existing !== null &&
+    (await container.roles.getRoleById(existing.id)).isSystem;
+  if (existing !== null && builtIn) {
+    await release.release(existing.id);
+    logger.info?.(
+      `Role "${slug}" is no longer declared, so it is now an ordinary role: it keeps what it holds, and can be changed or deleted on the Roles page.`
+    );
+  }
+  await meta.delete(recordKey(slug));
 }
