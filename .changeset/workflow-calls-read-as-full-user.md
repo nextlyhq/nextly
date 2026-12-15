@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-A checked `nextly.workflows` call (its review state, a step, an assignment, a move over several documents, and what waits) and a plugin's `ctx.services.workflows` call now judge whether their caller may read each document as the whole user the call names, claims, name and email included, so a read hook gives them the same answer `nextly.find` gives that user.
+A checked `nextly.workflows` call (its review state, a step, an assignment, a move over several documents, and what waits) and a plugin's `ctx.services.workflows` call now judge whether their caller may read each document as the whole user the call names, claims, name and email included, so a read hook gives them the same answer `nextly.find` gives that user. For a Direct API workflow call, the user a read hook or field rule is handed now carries the call's own roles, claims, name and email, as with `nextly.find`; on a call made for an API key that means the call's user's roles rather than the key's role list, while the access check still judges the key by its own scope.
