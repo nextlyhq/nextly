@@ -622,6 +622,9 @@ export const pageBuilder = (
         layouts.layoutChoices,
         layouts.layoutCounts,
         layouts.fillNotices,
+        // Why the header & footer conversion has not finished, for the
+        // admin's notice to those who may manage the site.
+        layouts.carryOverNotice,
         ...layouts.layoutWrites,
         ...layouts.layoutArea,
         layouts.setAreaChoices,

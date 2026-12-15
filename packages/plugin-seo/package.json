@@ -144,7 +144,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@nextlyhq/plugin-sdk": "workspace:*",
+    "@nextlyhq/plugin-sdk": "workspace:^",
     "zod": "^4.6.7"
   },
   "peerDependencies": {

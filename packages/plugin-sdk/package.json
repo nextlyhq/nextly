@@ -95,7 +95,7 @@
   },
   "dependencies": {
     "@nextlyhq/blocks-engine": "workspace:*",
-    "@nextlyhq/ui": "workspace:*"
+    "@nextlyhq/ui": "workspace:^"
   },
   "peerDependencies": {
     "@nextlyhq/admin": "workspace:*",
