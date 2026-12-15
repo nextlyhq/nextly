@@ -156,7 +156,7 @@ export function withoutRetiredPageFields(
   for (const part of ["header", "footer"] as const) {
     if (choosesPart(part, data, stored)) continue;
     const none = PAGE_PART_NONE_FIELDS[part];
-    if (data.noHeaderFooter === true) {
+    if (legacyOf(data, stored).switchedOff) {
       next[none] = true;
     } else if (fromSet !== undefined && fromSet !== null) {
       // The part the named set draws, as the carry-over would store it.
@@ -165,6 +165,21 @@ export function withoutRetiredPageFields(
     }
   }
   return next;
+}
+
+/**
+ * The set and the switch a page holds once a write lands: each as the write
+ * sends it, else as the copy written to holds it.
+ */
+function legacyOf(
+  data: Readonly<Record<string, unknown>>,
+  stored: Readonly<Record<string, unknown>> | undefined
+): { readonly setId: string | null; readonly switchedOff: boolean } {
+  const layout = Object.hasOwn(data, "layout") ? data.layout : stored?.layout;
+  const off = Object.hasOwn(data, "noHeaderFooter")
+    ? data.noHeaderFooter
+    : stored?.noHeaderFooter;
+  return { setId: layoutRelationId(layout), switchedOff: off === true };
 }
 
 /** Whether a value names a component. */
@@ -259,8 +274,16 @@ export function registerSetsRetirement(args: {
         hook.executor === undefined
           ? await workingCopyOf(hook, pages)
           : hook.originalData;
-      const setId = layoutRelationId(sent.layout);
-      const naming = setId !== null && sent.noHeaderFooter !== true;
+      // The set and the switch as the page holds them once the write lands:
+      // the write's own where it sends them, else the copy's.
+      const legacy = legacyOf(
+        sent,
+        typeof stored === "object" && stored !== null
+          ? (stored as Record<string, unknown>)
+          : undefined
+      );
+      const setId = legacy.setId;
+      const naming = setId !== null && !legacy.switchedOff;
       // Inside a caller's transaction the sets can't be read on their own
       // connection, so a write naming one there is refused rather than
       // stored without its parts.

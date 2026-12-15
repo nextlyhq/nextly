@@ -196,6 +196,16 @@ describe("withoutRetiredPageFields", () => {
     });
   });
 
+  it("keeps the meaning of a switch the copy holds when a write sends only a set", () => {
+    expect(
+      withoutRetiredPageFields(
+        { layout: "set-promo" },
+        { noHeaderFooter: true },
+        null
+      )
+    ).toStrictEqual({ ...CLEARED, noHeader: true, noFooter: true });
+  });
+
   it("clears a switch that is off without choosing anything", () => {
     expect(
       withoutRetiredPageFields({ noHeaderFooter: false, layout: null })

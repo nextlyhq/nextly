@@ -605,6 +605,27 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
+    it("keeps the set a page still holds when a write only turns the old switch off, while the carry-over runs", async () => {
+      const before = await siteBeforeTheUpgrade();
+      // The carry-over has started (its record says so) and not reached the
+      // page, which still stores Promo.
+      await mark().write(SETS_RETIRING);
+      await before.t.nextly.update({
+        collection: PAGES_SLUG,
+        id: before.pages.blackFriday,
+        data: { noHeaderFooter: false, status: "published", _overwrite: true },
+        overrideAccess: true,
+      });
+
+      expect(await stored(before.t, before.pages.blackFriday)).toMatchObject({
+        layout: null,
+        header: before.ids.promoHeader,
+        noHeader: false,
+        footer: null,
+        noFooter: false,
+      });
+    });
+
     it("leaves the sets in place and every page drawn as before when a start's carry-over fails part way, says so, and finishes on the next start", async () => {
       const before = await siteBeforeTheUpgrade();
       const drawnBefore = await everyPageDrawn(before.t);
