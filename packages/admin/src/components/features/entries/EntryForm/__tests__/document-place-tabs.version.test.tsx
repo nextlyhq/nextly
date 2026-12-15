@@ -60,6 +60,11 @@ const meta = vi.hoisted(() => ({
    * over it, so what the badges say is computed, not mocked in.
    */
   diff: { current: null as unknown },
+  /**
+   * Whether the last read of the comparison failed: the answer read before
+   * it stays in hand, as a failed refetch leaves it.
+   */
+  diffFailed: false,
   user: { id: "11111111-1111-4111-8111-111111111111" } as { id: string } | null,
   changes: null as VersionChanges | null,
   /**
@@ -153,7 +158,7 @@ vi.mock("@admin/hooks/queries/useVersions", async importOriginal => ({
   ...(await importOriginal<object>()),
   useVersionDiff: () => ({
     data: meta.diff.current ?? undefined,
-    isError: false,
+    isError: meta.diffFailed,
     refetch: () => {},
   }),
   useBaselineDiff: () => ({
@@ -389,6 +394,7 @@ beforeEach(() => {
   meta.changes = null;
   meta.readable = [];
   meta.diff.current = null;
+  meta.diffFailed = false;
   viewed.current = null;
   drawn.seo = undefined;
   drawn.extras = undefined;
@@ -524,6 +530,19 @@ describe("the place tabs on a past version of a document", () => {
     expect(screen.getByRole("tab", { name: "Content" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "SEO" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Extras" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("tablist").querySelectorAll("[data-tab-badge]")
+    ).toHaveLength(0);
+  });
+
+  it("shows no count while the comparison failed, though an earlier answer is still in hand", () => {
+    // A refetch that failed leaves the answer read before it in the cache:
+    // the changes are there, but the page says it could not read them.
+    meta.diffFailed = true;
+    renderOnVersion();
+
+    expect(screen.getByRole("tab", { name: "Content" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "SEO" })).toBeInTheDocument();
     expect(
       screen.getByRole("tablist").querySelectorAll("[data-tab-badge]")
     ).toHaveLength(0);

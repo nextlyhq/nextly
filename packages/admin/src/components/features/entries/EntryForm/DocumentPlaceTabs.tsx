@@ -268,7 +268,14 @@ function usePastVersionTabCounts(
   // count is named for a tab that is on screen.
   const tabs = tabsFittingDocument(delivered, fieldNames);
 
-  if (versionChanges === undefined || versionChanges.changes === null) {
+  // Counted only from an answer the page stands behind: a failed refetch
+  // keeps the earlier answer in hand while the page says it could not read
+  // the changes, and a count beside that would contradict it.
+  if (
+    versionChanges === undefined ||
+    versionChanges.changes === null ||
+    versionChanges.state.kind !== "ready"
+  ) {
     return {
       counts: Object.fromEntries(tabs.map(tab => [tab.id, null])),
       contentCount: null,
