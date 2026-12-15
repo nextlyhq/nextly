@@ -315,8 +315,13 @@ export interface PluginMenuItemFields {
   icon?: string;
   /** Sort order within the plugin's items; lower = higher. Default 100. */
   order?: number;
-  /** Hide the item unless the current user holds this permission (client-gated, D36). */
-  requiredPermission?: PermissionSlug;
+  /**
+   * Hide the item unless the current user holds this permission, or any one
+   * of them where a list is given (client-gated, D36). An empty list or an
+   * empty text stops the start: leave the field out for an item everyone may
+   * see.
+   */
+  requiredPermission?: PermissionSlug | readonly PermissionSlug[];
   /**
    * @experimental The place this item is drawn in (`PluginNavSection`),
    * chosen per item. Defers to the plugin's own `placement` when omitted. A
@@ -345,8 +350,12 @@ export interface PluginAdminPage {
   path: string;
   /** Component rendered for this page. */
   component: ComponentPath;
-  /** Required permission to view the page (route-level RBAC, D36). */
-  requiredPermission?: PermissionSlug;
+  /**
+   * Required permission to view the page (route-level RBAC, D36): one, or a
+   * list of which any one opens it. An empty list or an empty text stops the
+   * start: leave the field out for a page every signed-in user may open.
+   */
+  requiredPermission?: PermissionSlug | readonly PermissionSlug[];
   /**
    * @experimental Which sidebar section is selected while this page is open.
    * When omitted, the page takes the place of a menu item linking to it, and

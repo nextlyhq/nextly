@@ -64,7 +64,8 @@ export interface PluginMenuItemMeta {
   to: string;
   icon?: string;
   order?: number;
-  requiredPermission?: string;
+  /** One permission, or a list of which any one is enough. */
+  requiredPermission?: string | string[];
   /**
    * The place this item is listed in, resolved by the server from the site's
    * override, the item's own `section` and its plugin's placement; listed
@@ -110,7 +111,8 @@ export interface PluginPanelGroupMeta {
 export interface PluginPageMeta {
   path: string;
   component: string;
-  requiredPermission?: string;
+  /** One permission, or a list of which any one is enough. */
+  requiredPermission?: string | string[];
   /**
    * The place this page belongs to, resolved by the server (a menu item
    * linking to it, then its own `section`, then its plugin's placement): the
