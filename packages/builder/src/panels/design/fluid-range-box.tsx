@@ -1,5 +1,5 @@
 /**
- * The Text tab's "Screen sizes for fluid text": the two page widths every
+ * The Text tab's "Fluid text range": the two page widths every
  * fluid size grows between, "Starts growing at" (about a phone) and "Stops
  * growing at" (about a laptop), a bar from phone to laptop marking both, the
  * line that says fluid spacing grows between them too, and an example made
@@ -95,7 +95,7 @@ function fluidExampleOf(
 export const FLUID_RANGE_FOLD = "fluid-range";
 
 /**
- * "Screen sizes for fluid text", in the Text tab. Given a fold, its heading
+ * "Fluid text range", in the Text tab. Given a fold, its heading
  * folds it, and while folded it shows the two widths ("360 → 1280px").
  */
 export function FluidRangeBox({
@@ -123,7 +123,7 @@ export function FluidRangeBox({
       <div className="nx-vars__group-head">
         <SectionHeading
           id={id}
-          heading={FLUID_WORDS.screenSizes}
+          heading={FLUID_WORDS.range}
           count={2}
           fold={fold}
           summary={`${String(range.min)} → ${String(range.max)}px`}

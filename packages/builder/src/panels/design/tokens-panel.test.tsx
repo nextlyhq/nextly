@@ -139,7 +139,7 @@ describe("the rows", () => {
     // Site text leads the type groups, in a view of every group.
     expect(headings).toEqual([
       "Default text",
-      "Screen sizes for fluid text",
+      "Fluid text range",
       "Colors",
       "Type scale",
       "Spacing",
@@ -1744,7 +1744,7 @@ describe("a Design tab's view of the variables", () => {
     // "How text works" stays on the header, in the summary's place.
     expect(screen.getByRole("link", { name: "How text works" })).toBeTruthy();
     const range = screen.getByRole("button", {
-      name: "Screen sizes for fluid text, 2",
+      name: "Fluid text range, 2",
     });
     expect(range.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByLabelText("Starts growing at")).toBeNull();
