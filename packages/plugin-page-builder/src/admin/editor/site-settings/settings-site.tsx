@@ -14,7 +14,12 @@
  * @module admin/editor/site-settings/settings-site
  */
 import type { BreakpointSet } from "@nextlyhq/blocks-engine";
-import { CODE_VALUE_WORDS, SCREEN_SIZE_WORDS } from "@nextlyhq/builder";
+import {
+  CODE_VALUE_WORDS,
+  describeScreenSize,
+  SCREEN_SIZE_WORDS,
+  screenSizeUpTo,
+} from "@nextlyhq/builder";
 import {
   BASE_DEVICE_LABEL,
   BreakpointManager,
@@ -627,9 +632,13 @@ function changedHereTags(
 
 /** The code's screen sizes in one line: "Tablet · up to 1024px, Mobile · up to 640px". */
 function screenSizesSaid(set: BreakpointSet): string {
+  // In the one wording every surface describes a screen size with.
   return [...set.viewport, ...set.container]
-    .filter(def => def.maxWidth !== undefined)
-    .map(def => `${def.label} · up to ${String(def.maxWidth)}px`)
+    .flatMap(def =>
+      def.maxWidth === undefined
+        ? []
+        : [describeScreenSize(def.label, screenSizeUpTo(def.maxWidth))]
+    )
     .join(", ");
 }
 

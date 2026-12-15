@@ -145,7 +145,7 @@ const LOCKED_SETTING_WORDS: Readonly<Record<SiteSettingKey, string>> = {
   prefix:
     "The CSS variable prefix is set by your developer in the site's code, so it can't be changed here.",
   fluidRange:
-    "The screen sizes for fluid text are set by your developer in the site's code, so they can't be changed here.",
+    "The fluid text range is set by your developer in the site's code, so it can't be changed here.",
   darkMode:
     "Dark mode is set by your developer in the site's code, so it can't be changed here.",
 };

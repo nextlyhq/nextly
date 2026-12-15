@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 /**
- * "Screen sizes for fluid text" where the site's code sets the range: a
+ * "Fluid text range" where the site's code sets the range: a
  * range changed here says "Changed here", the code's range and "Use the code
  * value", which puts the code's range back; a range the code locks is shown
  * read-only with "Set by your developer".
@@ -17,6 +17,8 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+
+import { FLUID_WORDS } from "../../glossary/editor-words";
 
 import { FluidRangeBox, type FluidRangeFromCode } from "./fluid-range-box";
 
@@ -34,7 +36,7 @@ beforeAll(() => {
 const CHANGED: SiteTokenSet = { tokens: [], fluidRange: { min: 400, max: 1200 } };
 
 function box(): HTMLElement {
-  return screen.getByRole("region", { name: "Screen sizes for fluid text" });
+  return screen.getByRole("region", { name: FLUID_WORDS.range });
 }
 
 function draw(
