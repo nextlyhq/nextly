@@ -46,6 +46,7 @@ import { PATTERNS_SLUG } from "../collections/patterns";
 import { TEMPLATES_SLUG } from "../collections/templates";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
 import { ROLE_RIGHTS } from "../fields/role-rights";
+import { PAGE_BUILDER_MENU, PAGE_BUILDER_PAGES } from "../overview/admin-panel";
 import { pageBuilder } from "../plugin";
 import { SITE_CODE_SLUG } from "../site-code/storage";
 import { STARTER_DESIGN_VALUES } from "../site-style-starter";
@@ -478,6 +479,37 @@ describe.each(getConfiguredTestDialects())(
           expect(remove).toContain('"code":"FORBIDDEN"');
           expect(await stored(id)).toContain("Before");
         }
+      });
+
+      it("holds, of what the panel's items and pages ask, reading the libraries and editing pages, and nothing Settings or Fonts is for", async () => {
+        const services = new ServiceContainer(t.adapter);
+        const role = await services.roles.findRoleIdBySlug(slug);
+        const held = (
+          await services.rolePermissions.listRolePermissions(String(role!.id))
+        ).map(({ action, resource }) => `${action}-${resource}`);
+        const asked = [
+          ...PAGE_BUILDER_MENU.flatMap(item => [
+            ...(item.collection === undefined
+              ? []
+              : [`read-${item.collection}`]),
+            ...[item.requiredPermission ?? []].flat(),
+          ]),
+          ...PAGE_BUILDER_PAGES.flatMap(page =>
+            [page.requiredPermission ?? []].flat()
+          ),
+        ];
+        // What the role holds. What that shows and opens is the admin's
+        // answer, asked of its own menu and guard for these four in its
+        // plugin-pages-by-role.test.tsx, and of the whole admin in the
+        // browser by page-builder-settings.spec.ts.
+        expect(
+          [...new Set(asked)].filter(permission => held.includes(permission))
+        ).toEqual([
+          `read-${COMPONENTS_SLUG}`,
+          `read-${PATTERNS_SLUG}`,
+          `read-${TEMPLATES_SLUG}`,
+          `update-${PAGES_SLUG}`,
+        ]);
       });
 
       it("is refused a Design change", async () => {
