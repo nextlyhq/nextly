@@ -23,10 +23,12 @@ import type { ApprovalLongRuns, ApprovalRunEnd } from "./approval-requests";
 import {
   itemResultOf,
   itemRunnerFor,
+  standingEnd,
   stoppedEnd,
   wentOn,
   type ApprovedRunDeps,
 } from "./run-approved";
+import type { ApprovalItemResult, ApprovalRequestRow } from "./types";
 
 /** The run kind's name, as its runs are recorded. */
 const APPROVAL_RUN_KIND = "approvals.run";
@@ -83,7 +85,8 @@ export function approvalRunKind(
       }
       const { next } = position;
       const results = (request.result ?? []).slice(0, next);
-      if (request.result?.[next]?.status === "running") {
+      const saved = request.result?.[next];
+      if (saved?.status === "running") {
         // Started by a step that never saved how it ended: never again.
         return finish({
           state: "failed",
@@ -91,10 +94,19 @@ export function approvalRunKind(
           errorCode: "APPROVAL_RUN_INTERRUPTED",
         });
       }
+      if (saved !== undefined) {
+        // Ran by a step whose position was never recorded: its outcome stands,
+        // and the run goes on from it rather than running the item again.
+        return afterItem(request, [...results, saved], next, finish);
+      }
       const item = request.items[next];
       if (item === undefined) {
         return finish({ state: "ran", result: results, errorCode: null });
       }
+      // The caller still stands, before each item: a pass revoked or its
+      // sign-in signed out between steps ends the request, as before the first.
+      const fallen = await standingEnd(deps, request, results);
+      if (fallen !== null) return finish(fallen);
       const runner = await itemRunnerFor(deps, request);
       if (next === 0) {
         const stale = await runner.check();
@@ -113,19 +125,38 @@ export function approvalRunKind(
       }
       const outcome = await runner.run(item);
       const done = [...results, itemResultOf(item, outcome)];
-      if (!wentOn(outcome)) return finish(stoppedEnd(done));
-      if (next + 1 >= request.items.length) {
-        return finish({ state: "ran", result: done, errorCode: null });
+      if (wentOn(outcome) && next + 1 < request.items.length) {
+        const fresh = await requests.get(request.id);
+        if (fresh !== null) await requests.saveResults(fresh, done);
       }
-      const fresh = await requests.get(request.id);
-      if (fresh !== null) await requests.saveResults(fresh, done);
-      return {
-        position: { next: next + 1 },
-        stage: "running",
-        counts: countsOf(next + 1, request.items.length),
-      };
+      return afterItem(request, done, next, finish);
     },
   });
+}
+
+/**
+ * The step after item `next` ended with the last of `done`: the request ends
+ * where the item stopped it or was the plan's last, and otherwise the run
+ * goes on to the next item.
+ */
+function afterItem(
+  request: Pick<ApprovalRequestRow, "items">,
+  done: readonly ApprovalItemResult[],
+  next: number,
+  finish: (end: ApprovalRunEnd) => Promise<RunStepOutcome<ApprovalRunPosition>>
+):
+  | Promise<RunStepOutcome<ApprovalRunPosition>>
+  | RunStepOutcome<ApprovalRunPosition> {
+  const last = done.at(-1);
+  if (last !== undefined && !wentOn(last)) return finish(stoppedEnd(done));
+  if (next + 1 >= request.items.length) {
+    return finish({ state: "ran", result: done, errorCode: null });
+  }
+  return {
+    position: { next: next + 1 },
+    stage: "running",
+    counts: countsOf(next + 1, request.items.length),
+  };
 }
 
 /**
@@ -140,6 +171,7 @@ export function approvalLongRuns(
       input: ApprovalRunInput;
       waitForApproval: boolean;
     }): Promise<{ id: string }>;
+    get(id: string): Promise<{ state: string } | null>;
     resume(id: string): Promise<unknown>;
     cancel(id: string): Promise<unknown>;
   }
@@ -154,6 +186,10 @@ export function approvalLongRuns(
       return run.id;
     },
     async release(runId) {
+      // Only a run still waiting for approval moves, so a release taken again,
+      // after one a failure left part-way, lets the run go once.
+      const run = await runs().get(runId);
+      if (run?.state !== "waiting_for_approval") return;
       await runs().resume(runId);
     },
     async cancel(runId) {

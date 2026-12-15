@@ -43,6 +43,7 @@ export function approvalRequestsOn(
   adapter: DrizzleAdapter,
   runs?: () => {
     start: OperationRunRecord["start"];
+    get: OperationRunRecord["get"];
     resume: OperationRunRecord["resume"];
     cancel: OperationRunRecord["cancel"];
   }

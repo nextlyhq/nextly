@@ -143,9 +143,35 @@ export function itemResultOf(
   };
 }
 
-/** Whether an item's run went on: it ran, or started its background run. */
-export function wentOn(outcome: OperationRunOutcome): boolean {
+/**
+ * Whether an item's run went on: it ran, or started its background run. Asked
+ * of a run's outcome and of the result a request kept of one, which carries
+ * the same status.
+ */
+export function wentOn(outcome: { readonly status: string }): boolean {
   return outcome.status === "done" || outcome.status === "started";
+}
+
+/**
+ * How a request ends because its caller no longer stands, keeping `result`,
+ * the items that ran before; null while the caller stands, or reached its
+ * natural end. Asked before an inline run and before each item of a long one,
+ * since a pass can be revoked between a long plan's steps.
+ *
+ * @experimental
+ */
+export async function standingEnd(
+  deps: Pick<ApprovedRunDeps, "credentials" | "now">,
+  request: Pick<ApprovalRequestRow, "credentialId">,
+  result: readonly ApprovalItemResult[]
+): Promise<ApprovalRunEnd | null> {
+  const standing = await callerStanding(
+    deps.credentials,
+    request.credentialId,
+    (deps.now ?? Date.now)()
+  );
+  if (STANDINGS_THAT_RUN.includes(standing)) return null;
+  return { state: "failed", result, errorCode: STANDING_CODES[standing] };
 }
 
 /**
@@ -235,6 +261,16 @@ export async function itemRunnerFor(
   };
 }
 
+/** Let a long plan's data run go on, and answer the request as it stands. */
+async function releaseLongRun(
+  deps: ApprovedRunDeps,
+  id: string,
+  runId: string
+): Promise<ApprovalRequestRow | null> {
+  await deps.longRuns?.().release(runId);
+  return deps.requests.get(id);
+}
+
 /** Run every item in order, stopping at the first that does not go on. */
 async function runInline(
   deps: ApprovedRunDeps,
@@ -265,27 +301,18 @@ export async function runApproved(
   id: string
 ): Promise<ApprovalRequestRow | null> {
   const request = await deps.requests.get(id);
-  if (request === null || request.state !== "approved") return request;
-  const now = (deps.now ?? Date.now)();
-  const standing = await callerStanding(
-    deps.credentials,
-    request.credentialId,
-    now
-  );
-  if (!STANDINGS_THAT_RUN.includes(standing)) {
-    return deps.requests.finish(id, {
-      state: "failed",
-      result: [],
-      errorCode: STANDING_CODES[standing],
-    });
+  if (request === null) return null;
+  // A long plan's request a runner claimed but whose data run a failure left
+  // waiting: let it go again (a run already let go is left as it is).
+  if (request.state === "running" && request.runId !== null) {
+    return releaseLongRun(deps, request.id, request.runId);
   }
+  if (request.state !== "approved") return request;
+  const fallen = await standingEnd(deps, request, []);
+  if (fallen !== null) return deps.requests.finish(id, fallen);
   if (request.runId !== null) {
-    const longRuns = deps.longRuns?.();
-    if (longRuns === undefined || !(await deps.requests.claim(id))) {
-      return deps.requests.get(id);
-    }
-    await longRuns.release(request.runId);
-    return deps.requests.get(id);
+    if (!(await deps.requests.claim(id))) return deps.requests.get(id);
+    return releaseLongRun(deps, request.id, request.runId);
   }
   if (!(await deps.requests.claim(id))) return deps.requests.get(id);
   let end: ApprovalRunEnd;

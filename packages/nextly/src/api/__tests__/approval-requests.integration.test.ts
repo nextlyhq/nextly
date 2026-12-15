@@ -688,5 +688,136 @@ for (const dialect of getConfiguredTestDialects()) {
       expect(star.run).toHaveBeenCalledTimes(count);
       for (const postId of posts) expect(await stateOf(postId)).toBe("starred");
     });
+
+    /** A long plan held for `who`'s sign-in and approved, and its data run let go. */
+    async function approvedLongPlan(who: string): Promise<{
+      id: string;
+      runId: string;
+      posts: string[];
+    }> {
+      const posts = await Promise.all(
+        Array.from({ length: INLINE_PLAN_ITEMS + 1 }, (_, n) =>
+          post(`${who} ${n}`)
+        )
+      );
+      const request = await requests.hold({
+        caller: {
+          kind: "cli-sign-in",
+          credentialId: ids[who],
+          familyId: ids[who],
+          personId: "ada",
+          agentName: null,
+          machine: null,
+        },
+        door: "site",
+        environment: "production",
+        items: await Promise.all(posts.map(postId => itemFor(postId))),
+      });
+      await approve(request.id);
+      return { id: request.id, runId: request.runId as string, posts };
+    }
+
+    /** One step of request `id`'s data run, taken from `next`, as the jobs runner takes it. */
+    function stepAt(runId: string, id: string, next: number) {
+      return approvalRunKind(() => Promise.resolve(deps)).step({
+        runId,
+        runnerId: `runner-${Math.random()}`,
+        input: { requestId: id },
+        position: { next },
+        step: next,
+        stepDeadline: new Date(Date.now() + 60_000),
+        now: new Date(),
+      });
+    }
+
+    it("goes on from an item's saved outcome when the step that ran it is taken again, and never runs it twice", async () => {
+      await signIn("ada", "ada-replay");
+      const { id, runId, posts } = await approvedLongPlan("ada-replay");
+      expect((await runApproved(deps, id))?.state).toBe("running");
+
+      const first = await stepAt(runId, id, 0);
+      expect(first.position).toEqual({ next: 1 });
+      // The runner stopped before it recorded that position: the step is
+      // taken again from the same one, and finds the item's outcome saved.
+      const again = await stepAt(runId, id, 0);
+
+      expect(again.position).toEqual({ next: 1 });
+      expect(again.finished).toBeUndefined();
+      expect(star.run).toHaveBeenCalledTimes(1);
+      expect(await stateOf(posts[0])).toBe("starred");
+      expect((await requests.get(id))?.result?.[0]?.status).toBe("done");
+    });
+
+    it("fails a long plan before its next item when its sign-in signs out between steps", async () => {
+      await signIn("ada", "ada-between");
+      const { id, runId, posts } = await approvedLongPlan("ada-between");
+      expect((await runApproved(deps, id))?.state).toBe("running");
+      await stepAt(runId, id, 0);
+
+      await credentials.revoke(
+        { credentialId: ids["ada-between"], userId: "ada" },
+        "revoked"
+      );
+      const stopped = await stepAt(runId, id, 1);
+
+      expect(stopped.finished).toBeDefined();
+      const ended = await requests.get(id);
+      expect(ended?.state).toBe("failed");
+      expect(ended?.errorCode).toBe("APPROVAL_CALLER_SIGNED_OUT");
+      expect(ended?.result).toHaveLength(1);
+      expect(star.run).toHaveBeenCalledTimes(1);
+      expect(await stateOf(posts[1])).toBe("draft");
+    });
+
+    it("lets a long plan's data run go when its run is asked again after letting it go failed part-way", async () => {
+      await signIn("ada", "ada-release");
+      const { id, runId } = await approvedLongPlan("ada-release");
+      const failing: ApprovedRunDeps = {
+        ...deps,
+        longRuns: () => ({
+          ...approvalLongRuns(() => dataRuns),
+          release: () => Promise.reject(new Error("the process stopped")),
+        }),
+      };
+
+      await expect(runApproved(failing, id)).rejects.toThrow(
+        "the process stopped"
+      );
+      expect((await requests.get(id))?.state).toBe("running");
+      expect((await dataRuns.get(runId))?.state).toBe("waiting_for_approval");
+
+      expect((await runApproved(deps, id))?.state).toBe("running");
+      expect((await dataRuns.get(runId))?.state).toBe("queued");
+      // Asked once more, the run it already let go is left as it is.
+      expect((await runApproved(deps, id))?.state).toBe("running");
+      expect((await dataRuns.get(runId))?.state).toBe("queued");
+    });
+
+    it("holds the same operations in another order as a request of its own", async () => {
+      const [a, b] = await Promise.all([post("Order A"), post("Order B")]);
+      const [itemA, itemB] = await Promise.all([itemFor(a), itemFor(b)]);
+      const caller = {
+        kind: "cli-sign-in" as const,
+        credentialId: ids.ada,
+        familyId: ids.ada,
+        personId: "ada",
+        agentName: null,
+        machine: null,
+      };
+      const hold = (items: ApprovalItem[]) =>
+        requests.hold({
+          caller,
+          door: "site",
+          environment: "production",
+          items,
+        });
+
+      const ab = await hold([itemA, itemB]);
+      const ba = await hold([itemB, itemA]);
+      const abAgain = await hold([itemA, itemB]);
+
+      expect(ba.id).not.toBe(ab.id);
+      expect(abAgain.id).toBe(ab.id);
+    });
   });
 }

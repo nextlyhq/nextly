@@ -126,14 +126,18 @@ export interface ApprovalRunEnd {
   readonly errorCode: string | null;
 }
 
-/** The dedupe key of a plan held for a caller: the person, the credential and the fingerprints. */
+/**
+ * The dedupe key of a plan held for a caller: the person, the credential and
+ * the fingerprints in the plan's order, since the items run in that order and
+ * stop at the first that does not go on: `[A, B]` and `[B, A]` are two plans.
+ */
 function dedupeKeyOf(caller: ApprovalCaller, items: readonly ApprovalItem[]) {
   return createHash("sha256")
     .update(
       JSON.stringify([
         caller.personId,
         caller.credentialId,
-        items.map(item => item.fingerprint).sort(),
+        items.map(item => item.fingerprint),
       ])
     )
     .digest("hex");
