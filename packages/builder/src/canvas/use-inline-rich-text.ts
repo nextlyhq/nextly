@@ -55,7 +55,9 @@ import {
   type FormatBlockAction,
   type FormatSelection,
   type FormatSession,
+  type FormatStyleProperty,
   type FormatTurnInto,
+  type FormatWordStyles,
 } from "./format-bar-state";
 import { formatTurnInto } from "./format-turn-into";
 import {
@@ -310,6 +312,8 @@ interface EditorSession {
   block?(kind: FormatBlockAction): void;
   /** Every word format off the selected words, where the editor has it. */
   clearFormatting?(): void;
+  /** The selected words' own colours, where the editor sets them. */
+  readonly setStyle?: FormatSession["setStyle"];
 }
 
 /**
@@ -334,6 +338,8 @@ interface AttachOptions {
   };
   /** A whole passage's selection, told as it moves and changes. */
   readonly onSelection?: (state: FormatSelection) => void;
+  /** How the words' own colours are stored, drawn and pasted. */
+  readonly styles?: FormatWordStyles;
 }
 
 /** The bar's verbs on a session, when the editor offers all of them. */
@@ -358,6 +364,12 @@ function formatVerbs(session: EditorSession): FormatSession | null {
     ...(session.clearFormatting === undefined
       ? {}
       : { clearFormatting: () => session.clearFormatting?.() }),
+    ...(session.setStyle === undefined
+      ? {}
+      : {
+          setStyle: (property: FormatStyleProperty, value: string | null) =>
+            session.setStyle?.(property, value),
+        }),
   };
 }
 
@@ -392,16 +404,16 @@ function attachPassage(
   value: unknown,
   takeBlocks: ((value: unknown) => boolean) | undefined
 ): Attachment {
+  const styles = formatBar.wordForms();
+  const coloured: AttachOptions = styles === undefined ? {} : { styles };
   if (target.oneParagraph !== true) {
-    return live.attach(element, value, WHOLE_PASSAGE);
+    return live.attach(element, value, { ...WHOLE_PASSAGE, ...coloured });
   }
-  return live.attach(
-    element,
-    value,
+  const mode =
     takeBlocks === undefined
       ? ONE_PARAGRAPH
-      : { paragraph: { ...ONE_PARAGRAPH_MODE, takeBlocks } }
-  );
+      : { paragraph: { ...ONE_PARAGRAPH_MODE, takeBlocks } };
+  return live.attach(element, value, { ...mode, ...coloured });
 }
 
 /** The block a Text becomes when a paste brings it headings or lists. */

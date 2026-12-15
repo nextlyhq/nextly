@@ -2,7 +2,8 @@
  * Pointing what a value names, of variables carried from another site, at
  * this site: each `$token` at the identity the variable takes here, and each
  * `var()` of its custom property at the property it is written under here,
- * under this site's prefix.
+ * under this site's prefix. Words name a variable by its identity too
+ * (`site-colour`), and follow it the same way.
  *
  * The one implementation for every import that carries variables: a design
  * token file, and a page, pattern, component or Layout transfer file. Both
@@ -10,9 +11,22 @@
  *
  * @module token-remap
  */
+import {
+  isRichTextNode,
+  isRichTextValue,
+  type RichTextValue,
+} from "../rich-text";
+
 import { customPropertyReferences } from "./css-value-check";
 import { tokenCustomProperty } from "./declarations";
 import { onlySiteProperties } from "./document-token-usage";
+import {
+  readDeclaration,
+  siteColourId,
+  siteColourReference,
+  splitDeclarations,
+  takesSiteColour,
+} from "./site-colour";
 
 /**
  * The custom properties CSS text (a page's or a block's custom CSS) reads
@@ -132,4 +146,78 @@ function pointedIn(text: string, table: ReadonlyMap<string, string>): string {
     from = reference.end;
   }
   return from === 0 ? text : out + text.slice(from);
+}
+
+/**
+ * Stored values (a node's props, a placement's or a variant's) with every site
+ * colour their words take pointed at the identity the variable has here. Only
+ * rich text is read, as the usage count reads it (`document-token-usage`): a
+ * plain string that spells a reference is words an author typed.
+ *
+ * Only identities are pointed. A reference names no custom property, so the
+ * two sites' prefixes have no part in it.
+ *
+ * Copied with a stack of its own rather than by recursion: nothing bounds how
+ * deep a passage in a file nests.
+ */
+export function remapWordColours<T>(
+  values: T,
+  remap: Pick<TokenRemap, "ids">
+): T {
+  if (remap.ids.size === 0) return values;
+  const whole: Record<string, unknown> = { values };
+  const open: Record<string, unknown>[] = [whole];
+  while (open.length > 0) {
+    const holder = open.pop() as Record<string, unknown>;
+    for (const [key, value] of Object.entries(holder)) {
+      if (value === null || typeof value !== "object") continue;
+      if (isRichTextValue(value)) {
+        holder[key] = passagePointed(value, remap.ids);
+        continue;
+      }
+      holder[key] = Array.isArray(value) ? [...value] : { ...value };
+      open.push(holder[key] as Record<string, unknown>);
+    }
+  }
+  return whole.values as T;
+}
+
+/** A passage with the colours of its words pointed. */
+function passagePointed(
+  passage: RichTextValue,
+  ids: ReadonlyMap<string, string>
+): RichTextValue {
+  const root = { ...passage.root };
+  const open: { children?: unknown }[] = [root];
+  while (open.length > 0) {
+    const holder = open.pop() as { children?: unknown };
+    if (!Array.isArray(holder.children)) continue;
+    holder.children = holder.children.map((child: unknown) => {
+      if (!isRichTextNode(child)) return child;
+      const copy = { ...child };
+      if (typeof copy.style === "string") {
+        copy.style = stylePointed(copy.style, ids);
+      }
+      open.push(copy);
+      return copy;
+    });
+  }
+  return { ...passage, root };
+}
+
+/** A run's style with each site colour pointed, every other character kept. */
+function stylePointed(style: string, ids: ReadonlyMap<string, string>): string {
+  return splitDeclarations(style)
+    .map(text => {
+      const declaration = readDeclaration(text);
+      if (declaration === undefined) return text;
+      if (!takesSiteColour(declaration.property)) return text;
+      const from = siteColourId(declaration.value);
+      const to = from === undefined ? undefined : ids.get(from);
+      const written = to === undefined ? undefined : siteColourReference(to);
+      return written === undefined
+        ? text
+        : text.replace(declaration.value, () => written);
+    })
+    .join(";");
 }

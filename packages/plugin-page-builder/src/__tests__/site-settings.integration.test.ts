@@ -213,6 +213,95 @@ describe.each(getConfiguredTestDialects())(
       expect(await storedBreakpoints(t)).toBeNull();
     });
 
+    describe("custom colors for words", () => {
+      const site = plugin("site", "settings");
+      const setting = plugin("site", "settings", "word-colours");
+      /** What Settings is told is saved. */
+      const saved = async (cookie: string) =>
+        (await call("GET", setting, cookie)).body;
+      /** What the editor is told its author may do. */
+      const may = async (cookie: string) =>
+        (await call("GET", plugin("capability"), cookie)).body
+          .mayUseCustomWordColours;
+
+      it("are off until turned on, and then for authors whose role may use custom values", async () => {
+        const t = await boot();
+        const manager = await holding(
+          t,
+          "manage-page-builder-site",
+          "use-page-builder-custom-values"
+        );
+        const author = await holding(t, "use-page-builder-custom-values");
+        const writer = await holding(t, "edit-page-builder-content");
+        expect(await saved(manager)).toEqual({ customWordColours: false });
+        expect(await may(manager)).toBe(false);
+        expect(await may(author)).toBe(false);
+
+        // Turned on twice: saying what already stands is no failure.
+        for (let time = 0; time < 2; time += 1) {
+          const answer = await call("PUT", setting, manager, {
+            customWordColours: true,
+          });
+          expect(answer.status).toBe(200);
+          expect(answer.body.item).toEqual({ customWordColours: true });
+        }
+        expect(await saved(manager)).toEqual({ customWordColours: true });
+        expect(await may(manager)).toBe(true);
+        expect(await may(author)).toBe(true);
+        expect(await may(writer)).toBe(false);
+
+        const off = await call("PUT", setting, manager, {
+          customWordColours: false,
+        });
+        expect(off.status).toBe(200);
+        expect(await may(author)).toBe(false);
+      });
+
+      it("are read and changed in Settings only by those who may manage the site", async () => {
+        const t = await boot();
+        const manager = await holding(t, "manage-page-builder-site");
+        const designer = await holding(
+          t,
+          "read-site-style",
+          "update-site-style"
+        );
+        const read = await call("GET", setting, designer);
+        expect(read.status).toBe(403);
+        expect(read.body).not.toHaveProperty("customWordColours");
+        const refused = await call("PUT", setting, designer, {
+          customWordColours: true,
+        });
+        expect(refused.status).toBe(403);
+        expect(await saved(manager)).toEqual({ customWordColours: false });
+      });
+
+      it("take only on or off", async () => {
+        const t = await boot();
+        const manager = await holding(t, "manage-page-builder-site");
+        for (const body of [
+          {},
+          { customWordColours: "true" },
+          { customWordColours: true, prefix: "--brand-" },
+        ]) {
+          const refused = await call("PUT", setting, manager, body);
+          expect(refused.status).toBe(400);
+        }
+        expect(await saved(manager)).toEqual({ customWordColours: false });
+      });
+
+      it("are no part of what the site's settings tell anyone", async () => {
+        const t = await boot();
+        const manager = await holding(t, "manage-page-builder-site");
+        const author = await holding(t);
+        await call("PUT", setting, manager, { customWordColours: true });
+        for (const cookie of [manager, author]) {
+          const answer = await call("GET", site, cookie);
+          expect(answer.status).toBe(200);
+          expect(JSON.stringify(answer.body)).not.toMatch(/word-?colours/i);
+        }
+      });
+    });
+
     async function storedTokens(t: TestNextly): Promise<unknown> {
       const doc = (await t.nextly.findSingle({
         slug: SITE_STYLE_SLUG,

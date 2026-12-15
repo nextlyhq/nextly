@@ -101,6 +101,51 @@ const pageUsing = (identity?: string) => ({
   ],
 });
 
+/** Words taking the site colour `identity`, or the text's own colour. */
+const wordsIn = (identity?: string) => ({
+  root: {
+    type: "root",
+    children: [
+      {
+        type: "paragraph",
+        children: [
+          {
+            type: "text",
+            text: "Words",
+            format: 0,
+            style:
+              identity === undefined ? "" : `color: site-color(${identity});`,
+          },
+        ],
+      },
+    ],
+  },
+});
+
+/** A passage whose words, and whose binding's fallback, take these colours. */
+const passageOf = (words?: string, fallback?: string) => ({
+  id: "words",
+  type: "core/rich-text",
+  version: 1,
+  props: { content: wordsIn(words) },
+  ...(fallback === undefined
+    ? {}
+    : {
+        bindings: { content: { $bind: "intro", fallback: wordsIn(fallback) } },
+      }),
+});
+
+/** A collection with a passage of its own, which a block's can be bound to. */
+const ARTICLES = "articles";
+const articles = {
+  slug: ARTICLES,
+  fields: [
+    { name: "title", type: "text" },
+    { name: "intro", type: "richText" },
+    { name: "content", type: BLOCKS_TYPE },
+  ],
+};
+
 /** A page whose one box's shadow names `property` through `var()`. */
 const pageWithShadow = (property: string) => ({
   formatVersion: DOCUMENT_FORMAT_VERSION,
@@ -1288,6 +1333,127 @@ describe.each(getConfiguredTestDialects())(
         "Still used on Home. Remove it from that page first."
       );
       expect(await storedIds(t)).toContain("t-spare");
+    });
+
+    it("refuses removing a colour only words use, wherever the words are, on every path and past a lost index row", async () => {
+      const { t, tick } = await boot([articles]);
+      const used = [
+        variable("t-words", "Words"),
+        variable("t-fallback", "Fallback"),
+        variable("t-variant", "Variant"),
+      ];
+      await t.nextly.updateSingle({
+        slug: SITE_STYLE_SLUG,
+        data: {
+          tokens: { tokens: [...used, spare] },
+          // Without the one shared style, which names a variable left out here.
+          classes: [],
+          _overwrite: true,
+        },
+        overrideAccess: true,
+      });
+      const pageOf = (...colours: Parameters<typeof passageOf>) => ({
+        formatVersion: DOCUMENT_FORMAT_VERSION,
+        kind: "page",
+        nodes: [passageOf(...colours)],
+      });
+      const componentOf = (colour?: string) => ({
+        formatVersion: DOCUMENT_FORMAT_VERSION,
+        kind: "component",
+        nodes: [passageOf()],
+        exposed: [
+          {
+            id: "title",
+            label: "Title",
+            nodeId: "words",
+            propPath: "content",
+            type: "richText",
+          },
+        ],
+        variants: {
+          loud: { label: "Loud", overrides: { title: wordsIn(colour) } },
+        },
+      });
+      const made = async (
+        collection: string,
+        title: string,
+        content: unknown
+      ): Promise<string> => {
+        const created = await t.nextly.create({
+          collection,
+          data: {
+            title,
+            ...(collection === ARTICLES ? {} : { slug: title.toLowerCase() }),
+            content,
+          },
+          overrideAccess: true,
+        });
+        return String(created.item.id);
+      };
+      const home = await made(
+        ARTICLES,
+        "Home",
+        pageOf("t-words", "t-fallback")
+      );
+      const promo = await made("components", "Promo", componentOf("t-variant"));
+      await tick();
+      const designer = await holding(
+        t,
+        ...DESIGN,
+        `read-${ARTICLES}`,
+        "read-components"
+      );
+      const remove = (id: string) =>
+        call("POST", route("remove"), designer, { ids: [id] });
+
+      for (const { id, label } of used) {
+        const refused = await remove(id);
+        expect(refused.status, label).toBe(400);
+        expect(JSON.stringify(refused.body)).toContain(
+          `${label} is used on 1 document.`
+        );
+        // A whole-section save leaving it out, as the panel or an undo makes.
+        const section = await call("PATCH", SINGLE, designer, {
+          tokens: {
+            tokens: [...used.filter(entry => entry.id !== id), spare],
+          },
+          _overwrite: true,
+        });
+        expect(section.status, label).toBe(400);
+        expect(JSON.stringify(section.body)).toContain('"code":"IN_USE"');
+      }
+
+      // The index loses its rows: the stored documents alone now say so.
+      for (const { id } of used) {
+        await t.adapter.delete(TOKEN_ROWS, {
+          and: [{ column: "tokenId", op: "=", value: id }],
+        });
+      }
+      for (const { id, label } of used) {
+        const refused = await remove(id);
+        expect(refused.status, label).toBe(400);
+        expect(JSON.stringify(refused.body)).toContain(
+          `Still used on ${id === "t-variant" ? "Promo" : "Home"}.`
+        );
+      }
+      const ids = used.map(entry => entry.id);
+      expect(await storedIds(t)).toEqual([...ids, "t-spare"]);
+
+      // CONTROL: the same words in the text's own colour let all three go.
+      for (const [collection, id, content] of [
+        [ARTICLES, home, pageOf()],
+        ["components", promo, componentOf()],
+      ] as const) {
+        await t.nextly.update({
+          collection,
+          id,
+          data: { content, _overwrite: true },
+          overrideAccess: true,
+        });
+      }
+      const gone = await call("POST", route("remove"), designer, { ids });
+      expect(gone.status).toBe(200);
+      expect(await storedIds(t)).toEqual(["t-spare"]);
     });
 
     /**

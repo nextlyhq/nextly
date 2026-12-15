@@ -332,7 +332,7 @@ function turning(heading: Partial<TurnIntoOffer> = {}) {
       name: "Heading",
       label: "Turn into Heading",
       enabled: true,
-      note: "Only bold, italic and links are kept",
+      note: "Only bold, italic, links and colors are kept",
       ...heading,
     },
   ];
@@ -365,7 +365,7 @@ describe("Turn into, in the bar", () => {
     );
     expect(items).toEqual([
       "Rich text",
-      "HeadingOnly bold, italic and links are kept",
+      "HeadingOnly bold, italic, links and colors are kept",
     ]);
     expect(choices.mock.calls[0]?.[0]).toBe(TYPED);
     expect(choices.mock.calls[0]?.[1]).toBe("t1");
@@ -446,7 +446,7 @@ describe("the notice a paste leaves", () => {
     act(() => formatBar.setDropped(true));
     const notice = screen.getByRole("status");
     expect(notice.textContent).toContain(
-      "Text keeps words, bold, italic and links. Use Rich text for headings and lists"
+      "Text keeps words, bold, italic, links and site colors; use Rich text for headings and lists"
     );
     expect(
       screen.queryByRole("button", { name: "Turn into Rich text" })
@@ -455,6 +455,22 @@ describe("the notice a paste leaves", () => {
       screen.getByRole("button", { name: FORMAT_BAR_WORDS.dismiss })
     );
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("says the colors picked in the editor stay while the site allows custom ones", () => {
+    serve();
+    drawBar();
+    act(() => {
+      formatBar.setDropped(true);
+      formatBar.setCustomColours(true);
+    });
+    expect(screen.getByRole("status").textContent).toContain(
+      "Text keeps words, bold, italic, links and colors picked in the editor; use Rich text for headings and lists"
+    );
+    act(() => formatBar.setCustomColours(false));
+    expect(screen.getByRole("status").textContent).toContain(
+      "links and site colors;"
+    );
   });
 
   it("offers Turn into Rich text once the host can, and turns the block", () => {

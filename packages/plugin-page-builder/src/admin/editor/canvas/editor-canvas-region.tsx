@@ -13,7 +13,6 @@ import {
   AccordionAddQuestion,
   LightTextHint,
   BlockContextMenu,
-  BlockToolbar,
   Canvas,
   type CanvasEditingRegion,
   canvasEditingOf,
@@ -47,6 +46,7 @@ import {
   typedValueOf,
 } from "../templates/template-preview-strip";
 
+import { CanvasBlockToolbar } from "./canvas-block-toolbar";
 import { CanvasFirstAddChoosers } from "./canvas-first-add-choosers";
 import { CanvasFormStates } from "./canvas-form-states";
 import { CanvasImageStates } from "./canvas-image-states";
@@ -515,7 +515,7 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
                   sit over the canvas the author is aiming at, naming a block
                   that is in the middle of moving.
                 */}
-                <BlockToolbar editor={editor} hidden={dragging} />
+                <CanvasBlockToolbar editor={editor} hidden={dragging} />
                 {/*
                   Suppressed for the same reason and by the same signal. The
                   bands report a layout that is mid-change during a drag, so

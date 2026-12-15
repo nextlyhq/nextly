@@ -1183,7 +1183,9 @@ starts a new line in it. Paste a passage with headings, lists or a quote and the
 becomes a **Rich text** holding them (see
 [Pasting from a document or a web page](/docs/page-builder/how-text-works#pasting-from-a-document-or-a-web-page)).
 Paste several paragraphs and they become its lines, with the note "Text keeps words,
-bold, italic and links. Use Rich text for headings and lists".
+bold, italic, links and site colors; use Rich text for headings and lists". While your
+site allows custom colors for words, the note says "colors picked in the editor" instead
+of "site colors".
 
 The Text's field in the inspector edits the same words, and the canvas shows them as you
 type. A Text bound to a field takes a text field's words as one plain paragraph; a
@@ -1205,6 +1207,7 @@ field in Nextly. Double-click it, or select it and press <kbd>Enter</kbd>. Selec
 words draws the same bar, with more on it:
 
 - **B**, **I** and **Link**, as for a Text.
+- **Text color** and **Highlight**, also on a Text's and a Heading's bar: see [Giving words a color](/docs/page-builder/how-text-works#giving-words-a-color).
 - **H2** and **H3** make the line a heading, **Bullets** and **Numbers** make it a list,
   and **Quote** a quotation. Press the same button again and the line is a paragraph
   again. The button for the line the caret is in shows as pressed.
@@ -1224,10 +1227,11 @@ block (or open **More actions** on its bar) and choose **Turn into Text**, **Tur
 Rich text** or **Turn into Heading**. The bar over selected words has the same choices
 under **Turn into**, and the paste note above offers **Turn into Rich text**.
 
-- The words always stay. A Text keeps its bold, italic and links as a Rich text or a
-  Heading, and a Heading keeps its own as a Text or a Rich text.
+- The words always stay. A Text keeps its bold, italic, links and colors as a Rich text or
+  a Heading, and a Heading keeps its own as a Text or a Rich text.
 - A Heading holds what a Text holds, so a Rich text turned into one keeps its bold,
-  italic and links, and says "Only bold, italic and links are kept" when it had more.
+  italic, links and colors, and says "Only bold, italic, links and colors are kept" when it had
+  more.
 - A Rich text can become a Text or a Heading only while it is one paragraph or one
   heading of words and links. Otherwise the choice is dimmed with the reason; delete the
   extra paragraphs or the buttons first. A heading's level is kept.

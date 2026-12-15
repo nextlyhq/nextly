@@ -39,6 +39,7 @@ import {
   siteCssService,
   sitesCss,
 } from "./custom-css";
+import { customWordColoursRoutes } from "./custom-word-colours";
 import {
   installDefaultLayout,
   seedDefaultLayoutAtStart,
@@ -641,6 +642,7 @@ export const pageBuilder = (
         layouts.createInArea,
         pages.pageCollection,
         breakpoints.siteSettings,
+        ...customWordColoursRoutes(),
         // Settings' General tab: the site's default header and footer.
         // Refused where the site's own code draws its header and footer.
         ...sitePartsRoutes(

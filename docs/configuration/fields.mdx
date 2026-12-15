@@ -208,6 +208,24 @@ button keeps the colours picked for it.
 | Table                     | `nextly-rich-text-table`, `nextly-rich-text-table-row`, `nextly-rich-text-table-cell`              |
 | Header cell               | `nextly-rich-text-table-header-cell`, beside `nextly-rich-text-table-cell`                         |
 
+Words given one of your site's colors in the page builder are written with the color's CSS
+variable, for example `color: var(--site-color-primary)`, so the page showing the HTML must
+load your site's colors. Without them, those words take the color of the text around them.
+
+The HTML always uses the default prefix, `--site-`. If your site has
+[changed its CSS variable prefix](/docs/page-builder/design-panel#the-css-variable-prefix),
+give the names in the HTML a value in your own stylesheet, one line for each color your words
+use. For the prefix `--brand-`:
+
+```css
+:root,
+[data-nx-theme] {
+  --site-color-primary: var(--brand-color-primary);
+}
+```
+
+The second selector keeps the colors right where `data-nx-theme` sets light or dark mode.
+
 The class list is the contract: a class Nextly writes is named here, and a new element adds its
 own rather than reusing one.
 

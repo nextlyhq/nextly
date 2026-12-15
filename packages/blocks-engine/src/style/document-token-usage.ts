@@ -20,6 +20,10 @@
  * by the custom property they name, since the identity behind one depends on
  * the site's prefix, which a stored value does not carry.
  *
+ * Words name a variable too: a run of rich text stores a site colour as
+ * `site-color(<id>)` in its own inline style (`site-colour`). A document's
+ * passages are read for those, so a colour only words use counts as used.
+ *
  * @module document-token-usage
  */
 import { isTokenRef } from "../document-styles";
@@ -31,6 +35,8 @@ import { contentWidthTokenOf } from "./content-width";
 import { customPropertiesReferenced } from "./css-value-check";
 import { MAX_TOKEN_NAME_LENGTH, MAX_TOKEN_PREFIX_LENGTH } from "./declarations";
 import { paddingPresetTokensOf } from "./padding-preset";
+import { siteColourIdsIn } from "./site-colour";
+import { wordStylesIn } from "./word-styles-in";
 
 /** Whether a value is a record a walk may descend into. */
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -104,9 +110,9 @@ export function styleEnvelopeProperties(
 /** What a stored document says about the variables it uses. */
 export interface TokenUsage {
   /**
-   * The variable identities the document's `$token` references name, sorted,
-   * without repeats: what a write naming a variable the site lacks is judged
-   * by (`token-reference-judgement`).
+   * The variable identities the document's `$token` references and its words'
+   * site colours name, sorted, without repeats: what a write naming a variable
+   * the site lacks is judged by (`token-reference-judgement`).
    */
   ids: string[];
   /**
@@ -123,11 +129,12 @@ export interface TokenUsage {
    */
   complete: boolean;
   /**
-   * How many blocks use each variable through `$token`, by identity: a block
-   * counts once however many of its values name it. A variable used only by the
-   * document's own `settings.styles` is in `ids` and absent here, since no
-   * block uses it. A Map, so an identity such as `__proto__` is a key like
-   * any other.
+   * How many blocks use each variable by its identity, in a `$token` or as a
+   * colour of their words: a block counts once however many of its values name
+   * it. A variable used only by the document's own `settings.styles`, or only
+   * by the words a component's variant sets, is in `ids` and absent here,
+   * since no block uses it. A Map, so an identity such as `__proto__` is a key
+   * like any other.
    */
   blocks: ReadonlyMap<string, number>;
 }
@@ -203,9 +210,42 @@ function addEach(into: Set<string>, from: Iterable<string>): void {
 }
 
 /**
- * The variables one node names through `$token`: in its styles, and as its
- * own content width or its padding preset, props the compiler writes from,
- * so a variable it names is used as one in the styles is.
+ * The site colours the words in stored values take, wherever a passage sits in
+ * them.
+ *
+ * What an import points at this site (`remapWordColours`) is exactly this.
+ */
+function wordVariablesIn(values: unknown): Set<string> {
+  const found = new Set<string>();
+  for (const style of wordStylesIn(values))
+    addEach(found, siteColourIdsIn(style));
+  return found;
+}
+
+/**
+ * The site colours a node's own words take: in its props, and in what a
+ * binding falls back to when it has nothing to draw.
+ */
+export function nodeWordVariables(node: unknown): Set<string> {
+  if (!isPlainRecord(node)) return new Set();
+  return wordVariablesIn([node.props, node.bindings]);
+}
+
+/**
+ * The site colours a component's variants give words: each sets values on the
+ * blocks the component exposes, which are no block's own.
+ */
+export function variantWordVariables(document: unknown): Set<string> {
+  return isPlainRecord(document)
+    ? wordVariablesIn(document.variants)
+    : new Set();
+}
+
+/**
+ * The variables one node names by identity: in its styles, as its own content
+ * width or its padding preset, props the compiler writes from, and as the
+ * colours of its words, so a variable any of those names is used as one in
+ * the styles is.
  */
 function nodeVariables(node: unknown, styles: unknown): Set<string> {
   const found = styleVariablesIn(styles);
@@ -213,6 +253,7 @@ function nodeVariables(node: unknown, styles: unknown): Set<string> {
   if (ownWidth !== undefined && namesAVariable(ownWidth)) found.add(ownWidth);
   // And the pair a Section's padding preset pads from, written the same way.
   for (const token of paddingPresetTokensOf(node)) found.add(token);
+  addEach(found, nodeWordVariables(node));
   return found;
 }
 
@@ -246,6 +287,7 @@ export function documentTokenUsage(
     }
   }
   const ids = new Set(blocks.keys());
+  addEach(ids, variantWordVariables(document));
   // The document's own styles, which the compiler emits as well.
   const settings = isPlainRecord(document.settings)
     ? document.settings.styles

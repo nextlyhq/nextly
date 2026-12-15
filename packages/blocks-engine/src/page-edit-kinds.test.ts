@@ -372,6 +372,102 @@ describe("pageEditKinds", () => {
     expect(kinds(stored, sized("123px"))).toEqual(["customValues", "layout"]);
   });
 
+  describe("a color of their own on words", () => {
+    const run = (words: string, style = "") => ({
+      type: "text",
+      text: words,
+      style,
+    });
+    /** A heading whose words are these runs. */
+    const words = (id: string, ...runs: ReturnType<typeof run>[]) =>
+      heading(id, {
+        props: {
+          text: {
+            root: {
+              type: "root",
+              children: [{ type: "paragraph", children: runs }],
+            },
+          },
+          level: 2,
+          size: "m",
+        },
+      });
+    const plain = page([words("h", run("Grow your business"))]);
+    const colored = (style: string) =>
+      page([words("h", run("Grow "), run("your business", style))]);
+
+    it("is a words change for one of the site's colors, and a custom value too for any other", () => {
+      expect(kinds(plain, colored("color: site-color(color.brand);"))).toEqual([
+        "content",
+      ]);
+      for (const style of [
+        "color: #ff0000;",
+        "background-color: #ff0000;",
+        "color: site-color(color.brand);background-color: red;",
+      ]) {
+        expect(kinds(plain, colored(style)), style).toEqual([
+          "content",
+          "customValues",
+        ]);
+      }
+    });
+
+    it("is no custom value for a keyword, or for a style that is no color", () => {
+      expect(kinds(plain, colored("color: inherit;"))).toEqual(["content"]);
+      expect(kinds(plain, colored("font-size: 20px;"))).toEqual(["content"]);
+    });
+
+    it("asks nothing more while the page keeps it, wherever its words go", () => {
+      const red = "color: #ff0000;";
+      const stored = colored(red);
+      // Typed into, split into a block of its own, and taken off.
+      expect(
+        kinds(stored, page([words("h", run("Grow "), run("all of it", red))]))
+      ).toEqual(["content"]);
+      expect(
+        kinds(
+          stored,
+          page([
+            words("h", run("Grow ")),
+            words("i", run("your business", red)),
+          ])
+        )
+      ).toEqual(["content", "structure"]);
+      expect(kinds(stored, plain)).toEqual(["content"]);
+      // Another color, and the same one as a highlight, are new to the page.
+      expect(kinds(stored, colored("color: #00ff00;"))).toContain(
+        "customValues"
+      );
+      expect(kinds(stored, colored("background-color: #ff0000;"))).toContain(
+        "customValues"
+      );
+    });
+
+    it("is one on a placed component's words and on what a binding falls back to", () => {
+      const red = words("h", run("Sale", "color: #ff0000;")).props?.text;
+      const instance = (title: unknown): BlockNode => ({
+        id: "c",
+        type: COMPONENT_INSTANCE_TYPE,
+        version: 1,
+        props: { componentId: "card", overrides: { title } },
+      });
+      expect(kinds(page([instance("Sale")]), page([instance(red)]))).toEqual([
+        "content",
+        "customValues",
+      ]);
+      const bound = (fallback: unknown) =>
+        page([
+          heading("h", {
+            bindings: { text: { path: "title", fallback } },
+          } as unknown as Partial<BlockNode>),
+        ]);
+      expect(kinds(bound("Sale"), bound(red))).toEqual([
+        "customValues",
+        "structure",
+      ]);
+    });
+  });
+
   it("asks every kind of a change to a component's variants, exposed properties or slots", () => {
     const every = ["code", "content", "customValues", "layout", "structure"];
     const component = (variants: unknown): BlockDocument =>

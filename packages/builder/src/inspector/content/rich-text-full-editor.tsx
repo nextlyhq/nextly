@@ -8,9 +8,14 @@
  *
  * The passage is attached to the admin's one rich-text editor, the one the
  * canvas and every rich-text field use, and its toolbar offers exactly what
- * the canvas's floating bar offers a Rich text: "B", "I", "Link", "H2", "H3",
- * bullets, numbers and quote, with the bar's words and faces. Nothing here can
- * make a passage the canvas could not then edit.
+ * the canvas's floating bar offers a Rich text: "B", "I", "Link", the site's
+ * colours for the words and behind them, "H2", "H3", bullets, numbers and
+ * quote, with the bar's words and faces. Nothing here can make a passage the
+ * canvas could not then edit.
+ *
+ * The dialog is outside the canvas page, which is the only place the site's
+ * own sheet is, so the page here carries the site's colours itself
+ * (`useWordColourForms`): words are drawn in the colours they will have.
  *
  * ## Done keeps, Cancel discards
  *
@@ -35,20 +40,31 @@ import {
 } from "@nextlyhq/ui";
 import * as React from "react";
 
+import { isElement } from "../../canvas/dom-kind";
 import {
   BLOCK_BUTTON_FACES,
   blockIsOn,
   CLEAR_BUTTON_FACE,
   FORMAT_BAR_WORDS,
   linkTo,
+  WORD_COLOUR_BUTTONS,
+  wordColourIsOn,
 } from "../../canvas/format-actions";
 import {
   isBlockAction,
+  isWordColourAction,
   RICH_TEXT_FORMAT_ACTIONS,
   type FormatAction,
   type FormatSelection,
+  type WordColourAction,
 } from "../../canvas/format-bar-state";
 import { richTextChanged } from "../../canvas/inline-rich-text";
+import {
+  useCustomWordColours,
+  useOffersWordColours,
+  useWordColourForms,
+  WordColourChoices,
+} from "../../canvas/word-colours";
 import { useModalKeyboardHold } from "../../shell/modal-keyboard-hold";
 import { BUILDER_TOKENS_CLASS } from "../../shell-state";
 
@@ -59,7 +75,7 @@ import { refusalWords, type PropRefusal } from "./prop-refusal";
 export const FULL_EDITOR_WORDS = {
   line: "Edit on the canvas. Select text for bold, links, headings and lists.",
   open: "Open the full editor",
-  description: "Bold, italic, links, headings, lists and quotes.",
+  description: "Bold, italic, links, colors, headings, lists and quotes.",
   done: "Done",
   cancel: "Cancel",
   unsaved: "Press Done to keep your changes, or Cancel to discard them.",
@@ -143,10 +159,15 @@ export function RichTextFullEditor({
   const [reason, setReason] = React.useState<PropRefusal | undefined>(
     undefined
   );
-  // The passage and the services it opened with, read once by the effect
-  // that attaches it: a later stored value does not re-open the editor over
-  // the words being typed.
-  const opened = React.useRef({ value, services });
+  const colours = useWordColourForms(null);
+  // The passage, the services and the colours' forms it opened with, read once
+  // by the effect that attaches it: a later stored value does not re-open the
+  // editor over the words being typed.
+  const opened = React.useRef({
+    value,
+    services,
+    styles: colours.forms,
+  });
   useModalKeyboardHold("rich-text-full-editor", true);
 
   /** Let the editor go, writing nothing. */
@@ -217,7 +238,7 @@ export function RichTextFullEditor({
   // The passage is handed to the shared editor once the page is drawn, and
   // taken back however the dialog goes.
   React.useEffect(() => {
-    const { value: passage, services: host } = opened.current;
+    const { value: passage, services: host, styles } = opened.current;
     const load = host?.loadRichTextEditor;
     const element = page;
     if (load === undefined || element === null) return;
@@ -227,12 +248,13 @@ export function RichTextFullEditor({
         if (gone) return;
         const attachment = editor.attach(element, passage, {
           onSelection: setSelection,
+          ...(styles === undefined ? {} : { styles }),
         });
         if (attachment.status === "refused") {
           setNote(attachment.reason);
           return;
         }
-        const session = attachment.session;
+        const session: Attached = attachment.session;
         live.current = { session, baseline: session.read() };
         // Held while open, so a Save finishes it as Done does, and is handed
         // the document the write produced to store, as every open passage's
@@ -261,7 +283,12 @@ export function RichTextFullEditor({
     >
       <DialogContent
         className={`${BUILDER_TOKENS_CLASS} nx-rich-text-editor`}
-        onEscapeKeyDown={dismiss}
+        onEscapeKeyDown={event => {
+          // Heard here first, before the address or the open choices hear it:
+          // theirs to close, and the dialog stays.
+          if (inToolbarForm(event.target)) event.preventDefault();
+          else dismiss(event);
+        }}
         onInteractOutside={dismiss}
         onCloseAutoFocus={event => {
           const target = returnFocus();
@@ -278,6 +305,7 @@ export function RichTextFullEditor({
         <div
           ref={setPage}
           className="nx-rich-text-editor__page"
+          style={colours.properties}
           role="textbox"
           aria-multiline="true"
           aria-label={label}
@@ -298,6 +326,13 @@ export function RichTextFullEditor({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Whether `target` is in the toolbar's open address or colour choices. */
+function inToolbarForm(target: EventTarget | null): boolean {
+  return (
+    isElement(target) && target.closest(".nx-rich-text-editor__link") !== null
   );
 }
 
@@ -324,6 +359,8 @@ function movedTo(key: string, at: number, count: number): number | undefined {
 /**
  * The full editor's toolbar: the canvas bar's Rich text buttons, said on as
  * the bar says them, pressing the same verbs. One tab stop, arrows between.
+ * The colours are offered as the bar offers them: where the editor can set one
+ * and the site has some.
  */
 function FullEditorToolbar({
   session,
@@ -333,12 +370,23 @@ function FullEditorToolbar({
   selection: FormatSelection | null;
 }): React.JSX.Element {
   const [linking, setLinking] = React.useState(false);
+  const [colouring, setColouring] = React.useState<WordColourAction | null>(
+    null
+  );
+  const offersColours = useOffersWordColours();
+  const custom = useCustomWordColours();
+  const actions = FULL_EDITOR_ACTIONS.filter(
+    action =>
+      !isWordColourAction(action) ||
+      (offersColours && session?.setStyle !== undefined)
+  );
   // The one button Tab reaches; the arrows move it.
   const [stop, setStop] = React.useState(0);
   const disabled = session === null;
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
-    if (linking) return;
-    const to = movedTo(event.key, stop, FULL_EDITOR_ACTIONS.length);
+    // The address and the open choices take their own keys.
+    if (linking || colouring !== null) return;
+    const to = movedTo(event.key, stop, actions.length);
     if (to === undefined) return;
     event.preventDefault();
     setStop(to);
@@ -354,7 +402,7 @@ function FullEditorToolbar({
       className="nx-rich-text-editor__toolbar"
       onKeyDown={onKeyDown}
     >
-      {FULL_EDITOR_ACTIONS.map((action, index) => (
+      {actions.map((action, index) => (
         <ToolbarButton
           key={action}
           action={action}
@@ -363,7 +411,15 @@ function FullEditorToolbar({
           disabled={disabled}
           tabbable={index === stop}
           onFocus={() => setStop(index)}
-          onLink={() => setLinking(true)}
+          onLink={() => {
+            setColouring(null);
+            setLinking(true);
+          }}
+          colouring={colouring}
+          onColour={colour => {
+            setLinking(false);
+            setColouring(colour);
+          }}
         />
       ))}
       {linking && session !== null ? (
@@ -372,6 +428,27 @@ function FullEditorToolbar({
           current={selection?.link ?? null}
           close={() => {
             setLinking(false);
+            session.focus();
+          }}
+        />
+      ) : null}
+      {colouring !== null && session !== null ? (
+        <WordColourChoices
+          // Its own list for each, opened on what the words hold of it.
+          key={colouring}
+          action={colouring}
+          custom={custom}
+          held={selection?.styles?.[WORD_COLOUR_BUTTONS[colouring].property]}
+          blockId={null}
+          className="nx-rich-text-editor__link"
+          onChoose={value => {
+            const { property } = WORD_COLOUR_BUTTONS[colouring];
+            session.setStyle?.(property, value);
+            setColouring(null);
+            session.focus();
+          }}
+          onClose={() => {
+            setColouring(null);
             session.focus();
           }}
         />
@@ -389,6 +466,8 @@ function ToolbarButton({
   tabbable,
   onFocus,
   onLink,
+  colouring,
+  onColour,
 }: {
   action: FormatAction;
   session: Attached | null;
@@ -397,6 +476,9 @@ function ToolbarButton({
   tabbable: boolean;
   onFocus: () => void;
   onLink: () => void;
+  /** Which colour's choices are open, if either's. */
+  colouring: WordColourAction | null;
+  onColour: (colour: WordColourAction) => void;
 }): React.JSX.Element | null {
   const common = {
     type: "button" as const,
@@ -432,6 +514,20 @@ function ToolbarButton({
         onClick={onLink}
       >
         {FORMAT_BAR_WORDS.link}
+      </button>
+    );
+  }
+  if (isWordColourAction(action)) {
+    const { face, name } = WORD_COLOUR_BUTTONS[action];
+    return (
+      <button
+        {...common}
+        aria-label={name}
+        aria-pressed={wordColourIsOn(selection, action)}
+        aria-expanded={colouring === action}
+        onClick={() => onColour(action)}
+      >
+        {face}
       </button>
     );
   }

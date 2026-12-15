@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   cssTextProperties,
   remapTokenReferences,
+  remapWordColours,
   type TokenRemap,
 } from "./token-remap";
 
@@ -184,6 +185,95 @@ describe("cssTextProperties", () => {
   it("names nothing in text with no var()", () => {
     expect(cssTextProperties("selector { --site-color-brand: red }").size).toBe(
       0
+    );
+  });
+});
+
+describe("remapWordColours", () => {
+  const passage = (...children: unknown[]) => ({
+    root: { type: "root", children: [{ type: "paragraph", children }] },
+  });
+  const run = (style: string) => ({ type: "text", text: "word", style });
+
+  it("points a text colour and a highlight at the id here, and keeps the rest of the style as written", () => {
+    expect(
+      remapWordColours(
+        {
+          text: passage(
+            run(
+              "font-size: 16px;  color:site-color(color.brand) ; background-color: site-color(color.brand);"
+            ),
+            run("color: site-color(space.m)"),
+            run("color: red")
+          ),
+        },
+        acme
+      )
+    ).toEqual({
+      text: passage(
+        run(
+          "font-size: 16px;  color:site-color(color.brand-2) ; background-color: site-color(color.brand-2);"
+        ),
+        run("color: site-color(space.m)"),
+        run("color: red")
+      ),
+    });
+  });
+
+  it("reads words inside a link and a passage deeper in the values, and no plain string", () => {
+    const at = (id: string) => ({
+      items: [
+        {
+          body: passage({
+            type: "link",
+            url: "/",
+            children: [run(`color: site-color(${id})`)],
+          }),
+        },
+      ],
+      label: "color: site-color(color.brand)",
+      style: "color: site-color(color.brand)",
+    });
+    expect(remapWordColours(at("color.brand"), acme)).toEqual(
+      at("color.brand-2")
+    );
+  });
+
+  it("points each colour once, never along a chain of renames", () => {
+    expect(
+      remapWordColours(
+        [passage(run("color: site-color(a); background-color: site-color(b)"))],
+        {
+          ids: new Map([
+            ["a", "b"],
+            ["b", "c"],
+          ]),
+        }
+      )
+    ).toEqual([
+      passage(run("color: site-color(b); background-color: site-color(c)")),
+    ]);
+  });
+
+  it("changes nothing it was given", () => {
+    const given = { text: passage(run("color: site-color(color.brand)")) };
+    const before = structuredClone(given);
+    remapWordColours(given, acme);
+    expect(given).toEqual(before);
+  });
+
+  it("points words nested deeper than a call stack holds", () => {
+    let node: Record<string, unknown> = run("color: site-color(color.brand)");
+    for (let depth = 0; depth < 50_000; depth += 1) {
+      node = { type: "link", children: [node] };
+    }
+    let found: unknown = remapWordColours({ text: passage(node) }, acme).text
+      .root.children[0]?.children[0];
+    for (let depth = 0; depth < 50_000; depth += 1) {
+      found = (found as { children: unknown[] }).children[0];
+    }
+    expect((found as { style: string }).style).toBe(
+      "color: site-color(color.brand-2)"
     );
   });
 });
