@@ -6,9 +6,11 @@
  * ({@link translationSubjectId}): its link opens the document in that language, and its identity
  * is one item per person, document and language, which a later change replaces. It keeps the
  * language codes and a digest of the source values the language is behind, and nothing of the
- * document: the document and the languages are named when the item is shown, the document by its
- * title in the changed language as the reader may read it then ({@link readableHeadings}). A person who may no longer
- * read it is told nothing that names it, and a document deleted since is said to be gone.
+ * document: the document and the languages are named when the item is shown ({@link readableHeadings}).
+ * Whether the reader may see it at all is judged in the item's own language, the one they
+ * translate: the document is named by its title in the changed language where they may also read
+ * that, else by its title in theirs. A person who may no longer read it in their language is told
+ * nothing that names it, and a document deleted since is said to be gone.
  *
  * Recorded and marked read by the translation records (`provenance/out-of-date-notices`), once
  * the change that moved the source, or brought the language up to date, has committed.
@@ -89,8 +91,9 @@ const translationNoticeData = z.object({
    */
   announced: z.record(z.string(), z.string().nullable()).optional(),
   /**
-   * The document's title in the changed language as the reader may read it, filled in when the
-   * item is shown to them; never stored, so no title outlives what they may read.
+   * The document's title as the reader may read it, in the changed language where they may, else
+   * in the item's own language; filled in when the item is shown to them, never stored, so no title
+   * outlives what they may read.
    */
   document: z.string().optional(),
   /** The two languages by the names the site gives them, filled in when the item is shown. */
@@ -109,22 +112,26 @@ function languageName(code: string): string {
 }
 
 /**
- * Each item's document, read in the language whose change the item reports, as the heading read
- * keys it: the item names the document by the title that changed ("About us" needs Urdu updated),
- * as the agreed Inbox row does. None for a subject naming no document.
+ * Each item's document, as the heading read keys it, read in its own language (the one the reader
+ * translates, where they must be able to read it) and in the changed one (whose title the agreed
+ * Inbox row names: "About us" needs Urdu updated). None for a subject naming no document.
  */
-function headingRefOf(
+function headingRefsOf(
   notice: NoticeToJudge<TranslationNoticeData>
-): HeadingRef | null {
+): { own: HeadingRef; changed: HeadingRef } | null {
   const subject = translationSubjectOf(notice.subjectId);
   if (subject === null) return null;
   const document = documentOf(subject.documentSubjectId);
   if (document === null) return null;
-  return {
+  const inLanguage = (locale: string): HeadingRef => ({
     kind: document.kind,
     slug: document.slug,
     entryId: document.entryId,
-    locale: notice.data.source,
+    locale,
+  });
+  return {
+    own: inLanguage(subject.locale),
+    changed: inLanguage(notice.data.source),
   };
 }
 
@@ -133,25 +140,28 @@ function headingRefOf(
  * ({@link liveSingleId}): reading a Single's heading would make its document again, and showing an
  * item must never write content.
  */
-async function withoutGoneSingles<T extends { ref: HeadingRef }>(
+async function withoutGoneSingles<T extends { refs: { own: HeadingRef } }>(
   named: readonly T[]
 ): Promise<T[]> {
   const live = new Map<string, string | null>();
-  for (const { ref } of named) {
+  for (const { refs } of named) {
+    const ref = refs.own;
     if (ref.kind === "single" && !live.has(ref.slug)) {
       live.set(ref.slug, await liveSingleId(ref.slug));
     }
   }
   return named.filter(
-    ({ ref }) => ref.kind !== "single" || live.get(ref.slug) === ref.entryId
+    ({ refs: { own } }) =>
+      own.kind !== "single" || live.get(own.slug) === own.entryId
   );
 }
 
 /**
- * The items among `notices` whose document `userId` may read now in the language whose change the
- * item reports, each with the document's title as they read it there and both languages named. None for an account
- * that is gone or deactivated. Detached from any request: the question is the reader's, whoever's
- * request shows the item.
+ * The items among `notices` whose document `userId` may read now in the item's own language, the
+ * one they translate, each with both languages named and the document's title: as they read it in
+ * the changed language where they may read that too, else as they read it in their own. None for
+ * an account that is gone or deactivated. Detached from any request: the question is the
+ * reader's, whoever's request shows the item.
  */
 async function readableTranslationNotices(
   userId: string,
@@ -161,24 +171,25 @@ async function readableTranslationNotices(
   if (user === null) return new Map();
   const named = await withoutGoneSingles(
     notices.flatMap(notice => {
-      const ref = headingRefOf(notice);
-      return ref === null ? [] : [{ notice, ref }];
+      const refs = headingRefsOf(notice);
+      return refs === null ? [] : [{ notice, refs }];
     })
   );
   const headings = await runDetachedFromRequest(() =>
     readableHeadings(
-      named.map(each => each.ref),
+      named.flatMap(({ refs }) => [refs.own, refs.changed]),
       { user },
       bootedHeadingRegistries()
     )
   );
   const shown = new Map<string, TranslationNoticeData>();
-  for (const { notice, ref } of named) {
-    const heading = headings.get(headingKey(ref));
-    if (heading === undefined) continue;
+  for (const { notice, refs } of named) {
+    const own = headings.get(headingKey(refs.own));
+    if (own === undefined) continue;
+    const changed = headings.get(headingKey(refs.changed));
     shown.set(notice.id, {
       ...notice.data,
-      document: heading.title,
+      document: (changed ?? own).title,
       language: languageName(notice.data.locale),
       sourceLanguage: languageName(notice.data.source),
     });

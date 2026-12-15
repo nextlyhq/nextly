@@ -367,6 +367,7 @@ import {
   recordUnrecordedBehind,
   recordWrittenValues,
   settleAfterCommit,
+  settleTranslationsTogether,
   translationProvenancePresent,
 } from "../../i18n/provenance/record-provenance";
 import {
@@ -15126,8 +15127,12 @@ export class CollectionMutationService extends BaseService {
   async publishAllLocales(
     params: AllLocalesLifecycleParams
   ): Promise<CollectionServiceResult> {
-    return this.inWriteTries(tries =>
-      this.setLifecycleAllLocales(PUBLISH_ALL_LOCALES, params, tries)
+    // Every language it puts live, and each held draft it promotes, is settled in one pass for
+    // the translators once it commits, rather than one pass per language.
+    return settleTranslationsTogether(() =>
+      this.inWriteTries(tries =>
+        this.setLifecycleAllLocales(PUBLISH_ALL_LOCALES, params, tries)
+      )
     );
   }
 
@@ -18814,9 +18819,13 @@ export class CollectionMutationService extends BaseService {
         body,
         locale: rawParams.locale,
       },
+      // A save to every language settles every language it puts live in one pass for the
+      // translators once it commits, rather than one pass per language.
       () =>
-        this.inWriteTries(tries =>
-          this.updateEntryInParts(rawParams, body, depth, tries)
+        settleTranslationsTogether(() =>
+          this.inWriteTries(tries =>
+            this.updateEntryInParts(rawParams, body, depth, tries)
+          )
         )
     );
   }

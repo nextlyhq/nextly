@@ -42,14 +42,46 @@ import {
 import type { CollectionsHandler } from "../../../../services/collections-handler";
 import type { SingleEntryService } from "../../../../services/singles/single-entry-service";
 import { invalidatePermissionCache } from "../../../../services/lib/permissions";
-import type { NoticesService } from "../../../notices/notices-service";
+import type { EmailService } from "../../../email/services/email-service";
+import { JobRegistry } from "../../../jobs/job-registry";
+import { runJobNow } from "../../../jobs/jobs-runner";
+import { JOBS_TABLE } from "../../../jobs/jobs-table";
+import { createNoticeSummaryEmailJob } from "../../../notices/notice-summary-email";
+import { NOTICE_SUMMARY_EMAIL_JOB } from "../../../notices/notice-summary-queue";
+import type {
+  NoticesDb,
+  NoticesService,
+} from "../../../notices/notices-service";
 import { person } from "../../../workflows/__tests__/helpers/step-harness";
 import { keepCurrent, sourceChange } from "../../pipeline/source-review";
 
 let current: TestNextly | undefined;
 
+/**
+ * What the `notes` collection's rules refuse, set by each case: the languages a person may not
+ * read or update, and the one team whose notes alone a person may update (a rule's row filter).
+ */
+const refused = {
+  read: new Map<string, readonly string[]>(),
+  update: new Map<string, readonly string[]>(),
+  teamOnly: new Map<string, string>(),
+};
+
+/** Whether a rule lets `userId` act in `locale`: refused only a language named for them. */
+function allowedIn(
+  languages: ReadonlyMap<string, readonly string[]>,
+  userId: string | undefined,
+  locale: string | undefined
+): boolean {
+  if (userId === undefined || locale === undefined) return true;
+  return !(languages.get(userId) ?? []).includes(locale);
+}
+
 afterEach(async () => {
   vi.useRealTimers();
+  refused.read.clear();
+  refused.update.clear();
+  refused.teamOnly.clear();
   await current?.destroy();
   current = undefined;
 });
@@ -73,6 +105,8 @@ const EDITS: ReadonlyArray<[string, string]> = [
   ["update", "notice"],
   ["read", "guides"],
   ["update", "guides"],
+  ["read", "notes"],
+  ["update", "notes"],
 ];
 
 async function boot(dialect: TestDialect): Promise<TestNextly> {
@@ -105,6 +139,27 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
         fields: [
           text({ name: "title", localized: true }),
           text({ name: "body", localized: true }),
+        ],
+      }),
+      // Read and updated by language, and updated by row, as its rules say for each person.
+      defineCollection({
+        slug: "notes",
+        localized: true,
+        admin: { useAsTitle: "title" },
+        access: {
+          read: ({ user, locale }) => allowedIn(refused.read, user?.id, locale),
+          update: ({ user, locale }) => {
+            if (!allowedIn(refused.update, user?.id, locale)) return false;
+            const team =
+              user === null ? undefined : refused.teamOnly.get(user.id);
+            return team === undefined ? true : { team: { equals: team } };
+          },
+        },
+        fields: [
+          text({ name: "title", localized: true }),
+          text({ name: "body", localized: true }),
+          // What a rule's filter is matched against, in the language it judges.
+          text({ name: "team" }),
         ],
       }),
       // Texts inside rows kept in one order in every language.
@@ -164,6 +219,85 @@ async function save(
   if (!result.success) {
     throw new Error(`save refused: ${result.statusCode} ${result.message}`);
   }
+}
+
+/** A note titled `title`, of `team`, written in English. */
+async function note(title = "Team notes", team = "open"): Promise<string> {
+  const created = (await app().nextly.create({
+    collection: "notes",
+    locale: "en",
+    data: { title, body: "We meet on Mondays.", team },
+  })) as unknown as { item: { id: string } };
+  return created.item.id;
+}
+
+/** A note's title as its translator's item names it, in the words the Inbox shows. */
+const noteTitle = (document: string, language = "Urdu") =>
+  `“${document}” needs ${language} updated after the English change`;
+
+/** An API key of `ownerId`'s, as the keys table stores one. */
+async function keyOf(ownerId: string): Promise<string> {
+  const id = crypto.randomUUID();
+  const now = new Date();
+  await app().adapter.insert("api_keys", {
+    id,
+    name: `${ownerId}'s key`,
+    keyHash: `hash-${id}`,
+    keyPrefix: id.slice(0, 16),
+    tokenType: "full-access",
+    userId: ownerId,
+    isActive: true,
+    createdAt: now,
+    updatedAt: now,
+  });
+  return id;
+}
+
+/**
+ * The daily summary queued for `userId`, run once its day is over, through a sender that keeps
+ * what it would send: the emails it sent, none where it sent nothing.
+ */
+async function dailySummaryOf(userId: string): Promise<string[]> {
+  const jobs = await app().adapter.select<{
+    id: unknown;
+    input: unknown;
+    runAt: unknown;
+  }>(JOBS_TABLE, {
+    columns: ["id", "input", "runAt"],
+    where: {
+      and: [{ column: "slug", op: "=", value: NOTICE_SUMMARY_EMAIL_JOB }],
+    },
+  });
+  const job = jobs.find(row => {
+    const input: unknown =
+      typeof row.input === "string" ? JSON.parse(row.input) : row.input;
+    return (
+      typeof input === "object" &&
+      input !== null &&
+      (input as { userId?: unknown }).userId === userId
+    );
+  });
+  if (job === undefined) throw new Error(`no summary queued for ${userId}`);
+  const sent: string[] = [];
+  const email: Pick<EmailService, "isConfigured" | "send"> = {
+    isConfigured: async () => true,
+    send: async message => {
+      sent.push(`${message.subject}\n${message.plainText ?? ""}`);
+      return { success: true };
+    },
+  };
+  const registry = new JobRegistry();
+  registry.register(
+    createNoticeSummaryEmailJob(() => ({
+      db: app().adapter as unknown as NoticesDb,
+      email,
+    }))
+  );
+  const after = new Date(new Date(String(job.runAt)).getTime() + 60_000);
+  await runJobNow(app().adapter, registry, String(job.id), {
+    now: () => after,
+  });
+  return sent;
 }
 
 /** "About us", written in English. */
@@ -972,6 +1106,227 @@ describe.each(getConfiguredTestDialects())(
       expect(more).toEqual([]);
       expect(withheld.title).not.toContain("About us");
       expect(withheld.subject?.link ?? null).toBeNull();
+    });
+    describe("asks each translator's own access", () => {
+      it("tells a translator only of the languages they may still update", async () => {
+        await boot(dialect);
+        await person(app(), "farah", EDITS);
+        await person(app(), "pat", EDITS);
+        const id = await note();
+        await save(id, "ur", { title: "Hamare notes" }, "farah", "notes");
+        await save(id, "fr", { title: "Nos notes" }, "farah", "notes");
+        // French is hers to edit, Urdu no longer.
+        refused.update.set("farah", ["ur"]);
+
+        await save(id, "en", { title: "Our notes" }, "pat", "notes");
+
+        expect(await stored()).toEqual([
+          expect.objectContaining({
+            userId: "farah",
+            subjectId: `fr:collection:notes:${id}`,
+          }),
+        ]);
+      });
+
+      it("tells nobody of a note the update rule refuses them, and still of another", async () => {
+        await boot(dialect);
+        await person(app(), "rhea", EDITS);
+        await person(app(), "pat", EDITS);
+        const refusedNote = await note("Refused notes", "closed");
+        const openNote = await note("Open notes", "open");
+        await save(
+          refusedNote,
+          "ur",
+          { title: "Mana", team: "closed" },
+          "rhea",
+          "notes"
+        );
+        await save(
+          openNote,
+          "ur",
+          { title: "Khula", team: "open" },
+          "rhea",
+          "notes"
+        );
+        // Her rule's filter lets her update the open team's notes alone.
+        refused.teamOnly.set("rhea", "open");
+
+        await save(
+          refusedNote,
+          "en",
+          { title: "Refused, again" },
+          "pat",
+          "notes"
+        );
+        await save(openNote, "en", { title: "Open, again" }, "pat", "notes");
+
+        expect(await stored()).toEqual([
+          expect.objectContaining({
+            userId: "rhea",
+            subjectId: `ur:collection:notes:${openNote}`,
+          }),
+        ]);
+      });
+
+      it("tells a deactivated account nothing, and an active one beside it", async () => {
+        await boot(dialect);
+        await person(app(), "dana", EDITS, { active: false });
+        await person(app(), "tara", EDITS);
+        await person(app(), "pat", EDITS);
+        const id = await aboutUs();
+        await save(id, "ur", { title: "Hamare bare mein" }, "dana");
+        await save(id, "fr", { title: "À propos" }, "tara");
+
+        await save(id, "en", { title: "About us, again" }, "pat");
+
+        expect(await stored()).toEqual([
+          expect.objectContaining({
+            userId: "tara",
+            subjectId: `fr:collection:pages:${id}`,
+          }),
+        ]);
+      });
+
+      it("leaves out of the daily summary an item its reader may no longer read", async () => {
+        await boot(dialect);
+        await person(app(), "uzma", EDITS);
+        await person(app(), "finn", EDITS);
+        await person(app(), "pat", EDITS);
+        const id = await note();
+        await save(id, "ur", { title: "Hamare notes" }, "uzma", "notes");
+        await save(id, "fr", { title: "Nos notes" }, "finn", "notes");
+        await save(id, "en", { title: "Our notes" }, "pat", "notes");
+        expect(await itemsOf("uzma")).toHaveLength(1);
+        // Told, then no longer let read the note in any language.
+        refused.read.set("uzma", ["en", "ur", "fr"]);
+
+        expect(await dailySummaryOf("uzma")).toEqual([]);
+        // The summary itself goes: Finn, who may read the note, is told of it.
+        const [finns, ...more] = await dailySummaryOf("finn");
+        expect(more).toEqual([]);
+        expect(finns).toContain(noteTitle("Our notes", "French"));
+      });
+    });
+
+    describe("names the document as its translator may read it", () => {
+      it("names it in their own language, with its link, to someone who may read only that", async () => {
+        await boot(dialect);
+        await person(app(), "uzma", EDITS);
+        await person(app(), "pat", EDITS);
+        const id = await note();
+        await save(
+          id,
+          "ur",
+          { title: "Hamare notes", body: "Hum" },
+          "uzma",
+          "notes"
+        );
+        refused.read.set("uzma", ["en", "fr"]);
+
+        await save(id, "en", { body: "We meet on Tuesdays." }, "pat", "notes");
+
+        const item = await onlyItemOf("uzma");
+        expect(item.title).toBe(noteTitle("Hamare notes"));
+        expect(item.subject?.link).toBe(
+          `/admin/collections/notes/${id}?locale=ur`
+        );
+      });
+
+      it("names it by the changed language's title to someone who may read both", async () => {
+        await boot(dialect);
+        await person(app(), "tara", EDITS);
+        await person(app(), "pat", EDITS);
+        const id = await note();
+        // The Urdu has a title of its own, which the item does not use.
+        await save(
+          id,
+          "ur",
+          { title: "Hamare notes", body: "Hum" },
+          "tara",
+          "notes"
+        );
+
+        await save(
+          id,
+          "en",
+          { title: "Our notes", body: "We meet on Tuesdays." },
+          "pat",
+          "notes"
+        );
+
+        expect((await onlyItemOf("tara")).title).toBe(noteTitle("Our notes"));
+      });
+
+      // Their own read of the language shows what the language's fallback fills in, here the
+      // default language's title: the same read the rule let them make.
+      it("names it as their own language's read shows it to someone who may read only that, where it has no title", async () => {
+        await boot(dialect);
+        await person(app(), "uzma", EDITS);
+        await person(app(), "pat", EDITS);
+        const id = await note();
+        await save(id, "ur", { body: "Hum" }, "uzma", "notes");
+        refused.read.set("uzma", ["en", "fr"]);
+
+        await save(id, "en", { body: "We meet on Tuesdays." }, "pat", "notes");
+
+        const item = await onlyItemOf("uzma");
+        expect(item.title).toBe(noteTitle("Team notes"));
+        expect(item.subject?.link).toBe(
+          `/admin/collections/notes/${id}?locale=ur`
+        );
+      });
+
+      it("names it to nobody who may read it in neither language", async () => {
+        await boot(dialect);
+        await person(app(), "uzma", EDITS);
+        await person(app(), "pat", EDITS);
+        const id = await note();
+        await save(
+          id,
+          "ur",
+          { title: "Hamare notes", body: "Hum" },
+          "uzma",
+          "notes"
+        );
+        await save(id, "en", { body: "We meet on Tuesdays." }, "pat", "notes");
+        expect(await itemsOf("uzma")).toHaveLength(1);
+        // Still let read French, but neither the language changed nor her own.
+        refused.read.set("uzma", ["en", "ur"]);
+
+        const [withheld, ...more] = await itemsOf("uzma");
+        expect(more).toEqual([]);
+        expect(withheld.title).not.toContain("notes");
+        expect(withheld.subject?.link ?? null).toBeNull();
+      });
+    });
+
+    it("tells nobody of a change made with their own API key", async () => {
+      await boot(dialect);
+      await person(app(), "tara", EDITS);
+      await person(app(), "pat", EDITS);
+      const id = await aboutUs();
+      await save(id, "ur", { title: "Hamare bare mein" }, "tara");
+      // Pat translated the French, then publishes the English with a key Pat made.
+      await save(id, "fr", { title: "À propos" }, "pat");
+      const key = await keyOf("pat");
+
+      const result = await handler().updateEntry(
+        {
+          collectionName: "pages",
+          entryId: id,
+          overrideAccess: true,
+          locale: "en",
+          user: { id: "pat" },
+          actor: { type: "apiKey", id: key },
+        },
+        { title: "About us, again", _overwrite: true }
+      );
+      expect(result.success).toBe(true);
+
+      expect(await itemsOf("pat")).toEqual([]);
+      expect((await onlyItemOf("tara")).title).toBe(
+        "“About us, again” needs Urdu updated after the English change"
+      );
     });
   }
 );

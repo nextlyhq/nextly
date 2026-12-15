@@ -254,6 +254,7 @@ import {
   discardDraftProvenance,
   ownRevisionOf,
   settleAfterCommit,
+  settleTranslationsTogether,
 } from "../../i18n/provenance/record-provenance";
 import {
   assertSourcesEligible,
@@ -746,7 +747,6 @@ export class SingleMutationService extends BaseService {
    */
   private readonly versionCapture = new VersionCaptureService();
 
-  /** The site's languages as they are now: the source may be the language registry. */
   /**
    * Settle the translation items of every language a write to every language
    * publishes, once it commits: a language put live may leave others made from
@@ -773,6 +773,7 @@ export class SingleMutationService extends BaseService {
     }
   }
 
+  /** The site's languages as they are now: the source may be the language registry. */
   private get localization(): SanitizedLocalizationConfig | undefined {
     return localizationNow(this.localizationSource);
   }
@@ -2801,9 +2802,13 @@ export class SingleMutationService extends BaseService {
       slug,
       this.logger
     );
-    return withWriteParts(
-      { shared: this.movesSharedPart(meta, data, rawOptions.locale) },
-      () => this.updateInParts(slug, data, rawOptions)
+    // A save to every language settles every language it puts live in one pass for the
+    // translators once it commits, rather than one pass per language.
+    return settleTranslationsTogether(() =>
+      withWriteParts(
+        { shared: this.movesSharedPart(meta, data, rawOptions.locale) },
+        () => this.updateInParts(slug, data, rawOptions)
+      )
     );
   }
 

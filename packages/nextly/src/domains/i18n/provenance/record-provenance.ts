@@ -26,6 +26,7 @@ import type {
 import { walkNodes, type BlockNode } from "@nextlyhq/blocks-engine";
 
 import type { RequestActor } from "../../../auth/request-actor";
+import { getNextlyLogger } from "../../../observability/logger";
 import {
   SOURCE_FINGERPRINT_MOVED,
   TRANSLATION_PROVENANCE_FIELD_PATH_LENGTH,
@@ -1387,9 +1388,23 @@ export async function recordWrittenValues(
   }
 }
 
+/** Logs a failure to queue the translation items' settlement, which never reaches the change. */
+function logSettleFailure(stage: string, error: unknown): void {
+  getNextlyLogger().error({
+    kind: "translation-notice-failed",
+    stage,
+    message: error instanceof Error ? error.message : String(error),
+  });
+}
+
 /**
  * Settles the document's translation items once the change has committed. Loaded when first
  * asked: the access questions it asks reach the collection services, which import this module.
+ *
+ * Never fails the change it reports: it runs inside the change's transaction, so loading the
+ * module, finding the adapter and queueing the work are all caught and logged here, and none of
+ * them sends a statement of its own, which on PostgreSQL would leave the transaction aborted even
+ * once caught.
  */
 export async function settleAfterCommit(change: {
   document: Pick<ProvenanceWrite, "scopeKind" | "scopeSlug" | "entryId">;
@@ -1398,10 +1413,32 @@ export async function settleAfterCommit(change: {
   /** A review that changed no value: it only marks read what it brought up to date. */
   reviewOnly?: boolean;
 }): Promise<void> {
-  const { settleTranslationNoticesAfterCommit } = await import(
-    "./out-of-date-notices"
-  );
-  await settleTranslationNoticesAfterCommit(change);
+  try {
+    const { settleTranslationNoticesAfterCommit } = await import(
+      "./out-of-date-notices"
+    );
+    await settleTranslationNoticesAfterCommit(change);
+  } catch (error) {
+    logSettleFailure("queue", error);
+  }
+}
+
+/**
+ * Runs `work`, a change of several languages of one document, so that every language it settles
+ * ({@link settleAfterCommit}) is settled in one pass once it commits, rather than one pass per
+ * language. Whatever this fails at itself is logged, and `work` then runs as it would alone:
+ * `work` runs once, and its own outcome reaches the caller unchanged.
+ */
+export async function settleTranslationsTogether<T>(
+  work: () => Promise<T>
+): Promise<T> {
+  let together: (<R>(run: () => Promise<R>) => Promise<R>) | undefined;
+  try {
+    ({ settleTogether: together } = await import("./out-of-date-notices"));
+  } catch (error) {
+    logSettleFailure("together", error);
+  }
+  return together === undefined ? work() : together(work);
 }
 
 /**
