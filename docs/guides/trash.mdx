@@ -48,6 +48,11 @@ Emptying removes trashed entries for good: all of them, those of one collection,
 
 A daily job also removes each entry 30 days after it was trashed.
 
+Both are recorded in the activity log, in the same transaction as the removal, so an entry never leaves the trash unrecorded:
+
+- **An emptying** records each entry it removed as a delete by whoever emptied it: a person, or an API key as the key. Each row names the entry's collection and id, keeps the entry's label as its title, and is marked `trash: "emptied"`, which tells it apart from the delete that moved the entry into the trash. It keeps none of the entry's values. An emptying that is refused, or that finds nothing to remove, records nothing.
+- **The daily job** records one System row for each batch it removes, under System runs: how many entries, counted by collection. A pass that removes nothing records nothing.
+
 ## Who may do what
 
 Each collection has two permissions beside `delete`:
