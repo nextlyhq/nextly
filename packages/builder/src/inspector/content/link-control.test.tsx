@@ -46,6 +46,7 @@ import type { EditorState } from "../../store/editor-state";
 import { InspectorPanel } from "../inspector-panel";
 import { labelNotInName } from "../../shared/label-in-name.fixture";
 import { commitLinkChanges } from "./link-control";
+import { pressOutside } from "../../shared/press-outside.fixture";
 
 beforeAll(() => {
   const element = window.Element.prototype as unknown as Record<
@@ -563,9 +564,7 @@ describe("the link's popup, which keeps what is typed however it closes", () => 
     const editor = mount("acme/heading", {}, undefined);
     await openAndSettle();
     typeAddress("https://example.com/about");
-    act(() => {
-      fireEvent.pointerDown(document.body);
-    });
+    await act(async () => pressOutside());
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(written(editor)).toEqual({ href: "https://example.com/about" });
   });
@@ -574,9 +573,7 @@ describe("the link's popup, which keeps what is typed however it closes", () => 
     const editor = mount("acme/heading", {}, undefined);
     await openAndSettle();
     typeAddress("example.com");
-    act(() => {
-      fireEvent.pointerDown(document.body);
-    });
+    await act(async () => pressOutside());
     expect(written(editor)).toEqual({ href: "https://example.com" });
   });
 
@@ -585,9 +582,8 @@ describe("the link's popup, which keeps what is typed however it closes", () => 
     // popup and leaving it must not rewrite it as "https://example.com".
     const editor = mount("acme/heading", { href: "example.com" }, undefined);
     await openAndSettle();
-    act(() => {
-      fireEvent.pointerDown(document.body);
-    });
+    await act(async () => pressOutside());
+    expect(screen.queryByRole("combobox")).toBeNull();
     expect(editor.apply).not.toHaveBeenCalled();
   });
 
@@ -601,9 +597,7 @@ describe("the link's popup, which keeps what is typed however it closes", () => 
     );
     await openAndSettle();
     typeAddress("pricing");
-    act(() => {
-      fireEvent.pointerDown(document.body);
-    });
+    await act(async () => pressOutside());
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(editor.apply).not.toHaveBeenCalled();
   });

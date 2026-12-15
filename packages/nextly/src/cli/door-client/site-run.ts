@@ -13,7 +13,11 @@
  *    renewed when due (`credentialFor`), else "not signed in", naming
  *    `nextly login <name>`;
  * 5. who the door takes that credential to be (`GET {api}/command/caller`),
- *    for the run's target line, `● LIVE <host> · as <person>`.
+ *    and the site's environment, held state and schema version from the same
+ *    answer, for the run's target line, `● STAGING <host> · as <person>`
+ *    (`HELD` after the environment while the site is held). A site that
+ *    answers without them (an older Nextly) still runs, and the line says
+ *    `● LIVE <host> · as <person>`, naming no environment it was not told.
  *
  * Only then is the operation sent. Every call names the protocol version, and
  * goes through the command line's one way to call a site (`callSite`). No
@@ -26,6 +30,7 @@
 import { z } from "zod";
 
 import type { DiscoveryDocument } from "../../api/command-door/discovery/document";
+import { SITE_ENVIRONMENTS } from "../../domains/environments/environments";
 import { RISK_LEVELS } from "../../operations/definition";
 import { getCoreVersion } from "../../plugins/core-version";
 import { DATA_RUN_STATES } from "../../schemas/data-runs/types";
@@ -38,6 +43,7 @@ import {
   type SiteFetch,
 } from "../commands/login-site";
 import {
+  SITES_FILE,
   siteCallFailed,
   siteNotSignedIn,
   siteOperationNotOffered,
@@ -51,6 +57,7 @@ import {
   type StoredSignIn,
 } from "../keychain";
 import { settingsFolder } from "../local-settings";
+import { targetLine, type ShownSiteState } from "../render/environment-mark";
 import { agentIn } from "../render/terminal";
 import { savedSiteNamed, type SavedSite } from "../saved-sites";
 
@@ -113,7 +120,13 @@ export function realSiteDoorDeps(projectFolder: string): SiteDoorDeps {
   };
 }
 
-/** Who the door takes a run's credential to be. */
+/**
+ * Who the door takes a run's credential to be, and what the site says of
+ * itself. The site's three are optional, so an older site's answer still
+ * reads, and each is read on its own: a value this command line does not
+ * know (an environment a newer site adds) is taken as not said, rather than
+ * refusing the whole answer.
+ */
 const CallerSchema = z.object({
   person: z.object({
     id: z.string().max(200),
@@ -121,6 +134,9 @@ const CallerSchema = z.object({
   }),
   credential: z.string().max(32),
   agent: z.string().max(200).nullable(),
+  environment: z.enum(SITE_ENVIRONMENTS).optional().catch(undefined),
+  held: z.boolean().optional().catch(undefined),
+  schemaVersion: z.string().max(200).nullable().optional().catch(undefined),
 });
 
 /**
@@ -136,9 +152,21 @@ export interface SiteCaller {
 }
 
 /**
+ * What a site says of itself in the caller answer: its environment, whether
+ * it is held, and its schema version, each null where it did not say (a site
+ * on an older Nextly says none of them). Never filled in from anything else,
+ * the saved site's expected environment least of all.
+ *
+ * @experimental
+ */
+export interface SiteReport extends ShownSiteState {
+  readonly schemaVersion: string | null;
+}
+
+/**
  * A saved site, ready to take a run: what it is, what it offers, the
- * credential the run sends and who that credential acts as. The token is
- * kept here only to send.
+ * credential the run sends, who that credential acts as, and what the site
+ * says of itself. The token is kept here only to send.
  *
  * @experimental
  */
@@ -146,6 +174,7 @@ export interface ReachedSite {
   readonly saved: SavedSite;
   readonly discovery: DiscoveryDocument;
   readonly caller: SiteCaller;
+  readonly report: SiteReport;
   readonly token: string;
 }
 
@@ -315,12 +344,15 @@ function doorRefusal(saved: SavedSite, answer: SiteAnswer): CliError {
   });
 }
 
-/** Who the door takes `token` to be, or null where it takes the token for no one (401). */
+/**
+ * Who the door takes `token` to be, and what the site says of itself, or null where it takes the
+ * token for no one (401).
+ */
 async function callerOrRefused(
   saved: SavedSite,
   token: string,
   deps: SiteDoorDeps
-): Promise<SiteCaller | null> {
+): Promise<{ caller: SiteCaller; report: SiteReport } | null> {
   const answer = await callSite(deps.fetch, saved.url, "/command/caller", {
     method: "GET",
     bearer: token,
@@ -338,10 +370,20 @@ async function callerOrRefused(
       message: "It did not say who the sign-in acts for.",
     });
   }
-  const agent = parsed.data.agent;
+  const { agent, environment, held, schemaVersion } = parsed.data;
   return {
-    person: terminalText(parsed.data.person.name),
-    agent: agent === null ? null : terminalText(agent),
+    caller: {
+      person: terminalText(parsed.data.person.name),
+      agent: agent === null ? null : terminalText(agent),
+    },
+    report: {
+      environment: environment ?? null,
+      held: held ?? null,
+      schemaVersion:
+        schemaVersion === undefined || schemaVersion === null
+          ? null
+          : terminalText(schemaVersion),
+    },
   };
 }
 
@@ -372,29 +414,63 @@ export async function reachSite(
   }
   const credential = await credentialFor(saved, deps);
   let token = credential.token;
-  let caller = await callerOrRefused(saved, token, deps);
+  let answered = await callerOrRefused(saved, token, deps);
   // A kept pass the site no longer takes (revoked since it was kept) is replaced once.
-  if (caller === null && credential.replacePass !== undefined) {
+  if (answered === null && credential.replacePass !== undefined) {
     token = await credential.replacePass();
-    caller = await callerOrRefused(saved, token, deps);
+    answered = await callerOrRefused(saved, token, deps);
   }
-  if (caller === null) throw siteNotSignedIn(saved.name, saved.url, true);
-  return { saved, discovery, caller, token };
+  if (answered === null) throw siteNotSignedIn(saved.name, saved.url, true);
+  const { caller, report } = answered;
+  return { saved, discovery, caller, report, token };
 }
 
 /**
- * The run's target line: `● LIVE <host> · as <person>`, or
- * `● LIVE <host> · <agent>, for <person>` with an agent pass.
+ * The run's target line: `● STAGING <host> · as <person>`, or
+ * `● STAGING <host> · <agent>, for <person>` with an agent pass, `HELD`
+ * after the environment while the site is held, and `LIVE` in its place for
+ * a site that does not say its environment. The environment's words in their
+ * colour where `color` is on; the site's own text (its host, the names) is
+ * never coloured.
  *
  * @experimental
  */
-export function liveLine(site: Pick<ReachedSite, "saved" | "caller">): string {
+export function liveLine(
+  site: Pick<ReachedSite, "saved" | "caller" | "report">,
+  color = false
+): string {
   const host = new URL(site.saved.url).host;
   const who =
     site.caller.agent === null
       ? `as ${site.caller.person}`
       : `${site.caller.agent}, for ${site.caller.person}`;
-  return `● LIVE ${host} · ${who}`;
+  return targetLine(`${host} · ${who}`, site.report, {
+    color,
+    unknown: "LIVE",
+  });
+}
+
+/**
+ * What a run on `site` says where the site's environment is not the one the
+ * project saved it with: both, that the site's own is the one used, and how
+ * to update the saved entry. Nothing where they agree, or where either is
+ * not known.
+ *
+ * @experimental
+ */
+export function savedEnvironmentNotice(
+  site: Pick<ReachedSite, "saved" | "report">
+): string[] {
+  const saved = site.saved.env;
+  const reported = site.report.environment;
+  if (saved === undefined || reported === null || saved === reported) {
+    return [];
+  }
+  const { name, url } = site.saved;
+  return [
+    `  The site says it is ${reported}; ${SITES_FILE} saves "${name}" as ${saved}. The site's own environment is the one used.`,
+    `  To save what the site says: nextly sites remove ${name} && nextly sites add ${name} ${url} --env ${reported}`,
+  ];
 }
 
 /**

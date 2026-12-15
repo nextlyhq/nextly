@@ -798,6 +798,13 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
   },
   {
     block: "core/icon",
+    setting: "decorative",
+    tab: "content",
+    section: "Icon",
+    label: "Decorative",
+  },
+  {
+    block: "core/icon",
     setting: "label",
     tab: "content",
     section: "Icon",

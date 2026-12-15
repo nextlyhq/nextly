@@ -25,7 +25,8 @@
  *    failed-authentication wait.
  * 6. The credential's and the person's calls: 429 with `Retry-After`.
  * 7. Only then the door's own paths: `POST /command`, and
- *    `GET /command/caller`, which names who the token acts for (`./caller`);
+ *    `GET /command/caller`, which names who the token acts for and the
+ *    site's environment, held state and schema version (`./caller`);
  *    any other path under it is 404 and any other verb 405, so an
  *    unauthenticated caller learns nothing of the door's shape. A body
  *    declared larger than the door's limit is 413 before it is read.
@@ -72,7 +73,11 @@ import {
   type CommandDoorAuthenticators,
   type CommandDoorCaller,
 } from "./authenticate";
-import { callerAnswer, isCallerPath } from "./caller";
+import {
+  callerAnswer,
+  isCallerPath,
+  type CommandDoorSiteStateDeps,
+} from "./caller";
 import {
   COMMAND_DOOR_LIMITS,
   DISCOVERY_PATH,
@@ -87,6 +92,7 @@ import {
   type CommandDoorAccess,
   type CommandDoorRunDeps,
 } from "./run";
+import type { CommandDoorSiteReads } from "./site-state";
 
 /** An authentication that found no caller. */
 type RefusedAuthentication = Extract<CommandDoorAuthentication, { ok: false }>;
@@ -97,7 +103,8 @@ const DOOR_METHOD = "POST";
 /** What the door reads, counts and runs through, from the running site. */
 export interface CommandDoorDeps
   extends CommandDoorAuthenticators,
-    CommandDoorRunDeps {
+    CommandDoorRunDeps,
+    CommandDoorSiteStateDeps {
   meta: Pick<MetaService, "getEntry">;
   limits: CommandDoorLimits;
   /** Whether the site's configuration allows phone sign-in, for the discovery document. */
@@ -356,6 +363,22 @@ export function createCommandDoor(
 }
 
 /**
+ * The running site's reads for the caller answer (`./site-state`), loaded
+ * only when a caller asks who they are: the environment service and the held
+ * gate reach much of the start. A load that fails is a read that fails, which
+ * the answer leaves out.
+ */
+function lazySiteReads(): CommandDoorSiteReads {
+  const reads = async () => (await import("./site-state")).commandDoorSiteReads;
+  return {
+    environment: async () => (await reads()).environment(),
+    held: async () => (await reads()).held(),
+    schemaVersion: async () => (await reads()).schemaVersion(),
+    warn: (message, context) => getService("logger").warn(message, context),
+  };
+}
+
+/**
  * The running site's dependencies, built per request so a rotated secret or
  * a reloaded configuration applies at once. Starts the site first: a call to
  * the door presents no session, so nothing else starts it on a cold handler.
@@ -379,17 +402,10 @@ async function liveDeps(): Promise<CommandDoorDeps> {
     operations: async () => (await import("./site-actor")).siteOperationList(),
     actorFor: async caller =>
       (await import("./site-actor")).siteActorFor(adapter)(caller),
+    siteState: lazySiteReads(),
     // The run record the jobs runner and the command line share, so a run started here is the
     // one `nextly jobs` follows.
     runs: () => getService("dataRuns"),
-    // Decided once per database, and the same answer at every later ask;
-    // loaded once a call reaches an operation, like the operation list.
-    siteEnvironment: async () => {
-      const { currentSiteEnvironment } = await import(
-        "../../domains/environments/current"
-      );
-      return (await currentSiteEnvironment()).environment;
-    },
   };
 }
 

@@ -75,6 +75,7 @@ import {
 import type { AIAccessLevel } from "../../domains/ai/ai-contract";
 import { forgetAILock, recordAILock } from "../../domains/ai/ai-switch";
 import { AI_ACCESS_META_KEY } from "../../domains/command-door/ai-access-level";
+import type { SiteEnvironment } from "../../domains/environments/environments";
 import { createCommandDoorLimits } from "../../domains/limits/command-door-limits";
 import { createMemoryLimitStore } from "../../domains/limits/memory-limit-store";
 import { MetaService } from "../../domains/meta/services/meta-service";
@@ -104,6 +105,7 @@ import {
 import { consoleLogger } from "../../shared/types";
 import { siteActorFor } from "../command-door/site-actor";
 import { createCommandDoor } from "../command-door/route";
+import { commandDoorSiteReads } from "../command-door/site-state";
 
 const SITE = "http://localhost";
 const SECRET = process.env.NEXTLY_SECRET ?? "";
@@ -218,7 +220,7 @@ for (const dialect of getConfiguredTestDialects()) {
     let credentials: CliCredentialService;
     let postId: string;
     /** The site's environment as the door reads it for each call. */
-    let environment: () => Promise<"staging" | "production"> = () =>
+    let environment: () => Promise<SiteEnvironment> = () =>
       Promise.resolve("production");
     const tokens: Record<"ada" | "ed" | "pass" | "key", string> = {
       ada: "",
@@ -350,9 +352,14 @@ for (const dialect of getConfiguredTestDialects()) {
           phoneSignInAllowed: () => true,
           operations: () => Promise.resolve(list),
           actorFor: siteActorFor(t.adapter),
+          // The site's own reads, but for its environment, which each test
+          // sets: the approval policy reads it on every run.
+          siteState: {
+            ...commandDoorSiteReads,
+            environment: () => environment(),
+          },
           // The site's own run record, as the live door is handed it.
           runs: () => t.getService("dataRuns"),
-          siteEnvironment: () => environment(),
         })
       );
       whoIs = async token => {
@@ -658,20 +665,30 @@ for (const dialect of getConfiguredTestDialects()) {
     });
 
     it("names who a sign-in, an agent pass and a key act for, from the site's own people", async () => {
+      // The site's own environment read, as the live door makes it.
+      environment = () => commandDoorSiteReads.environment();
       await storeLevel("read-only");
       const before = (await runRows()).length;
+      // The site's own part of the answer, which `command-door-caller-site` holds to its readers.
+      const site = {
+        environment: await commandDoorSiteReads.environment(),
+        held: await commandDoorSiteReads.held(),
+        schemaVersion: await commandDoorSiteReads.schemaVersion(),
+      };
       expect(await whoIs(tokens.ada)).toEqual({
         status: 200,
         body: {
           person: { id: "ada", name: "Ada" },
           credential: "cli-sign-in",
           agent: null,
+          ...site,
         },
       });
       expect((await whoIs(tokens.pass)).body).toEqual({
         person: { id: "ada", name: "Ada" },
         credential: "agent-pass",
         agent: "Build agent",
+        ...site,
       });
       expect((await whoIs(tokens.key)).body).toMatchObject({
         person: { id: "ada", name: "Ada's API key" },

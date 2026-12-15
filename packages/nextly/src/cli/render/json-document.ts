@@ -3,7 +3,7 @@
  *
  * Every command's document has the same envelope: the result's shape and its version, the command
  * and Nextly's version, the operation, whether the run succeeded and its exit code, where it ran
- * and as whom, its result, its plan, approval, background job and page where it has them, and its
+ * and as whom, the environment of the site it worked on and whether that site is held, its result, its plan, approval, background job and page where it has them, and its
  * errors and warnings in the CLI's error shape. Every key is always present, an absent fact null,
  * so a reader never has to tell a missing key from a renamed one. A field is never removed or
  * given a new meaning without a new version of the result's shape.
@@ -11,6 +11,7 @@
  * @module cli/render/json-document
  * @experimental
  */
+import type { SiteEnvironment } from "../../domains/environments/environments";
 import type {
   Door,
   OperationDefinition,
@@ -140,6 +141,10 @@ export interface RunOutcome<Result> {
   warnings?: readonly unknown[];
   target?: DocumentTarget;
   actor?: DocumentActor;
+  /** The environment of the site the run worked on, where the run knows it. */
+  environment?: SiteEnvironment | null;
+  /** Whether that site is held, where the run knows it. */
+  held?: boolean | null;
   plan?: DocumentPlan;
   approval?: DocumentApproval;
   job?: DocumentJob;
@@ -160,6 +165,17 @@ export interface JsonDocument<Result> {
   exitCode: number;
   target: DocumentTarget | null;
   actor: DocumentActor | null;
+  /**
+   * The environment of the site the run worked on: on a saved site, the one the site says it is
+   * in; on this machine, the one its database is stamped with. Null where the run can't know it: an
+   * older site that does not say, an unstamped database, or work that reaches no site.
+   */
+  environment: SiteEnvironment | null;
+  /**
+   * Whether that site is held: as the site says, or on this machine as the site would be by the
+   * rule it starts with. Null where the run can't know it.
+   */
+  held: boolean | null;
   result: Result | null;
   plan: DocumentPlan | null;
   approval: DocumentApproval | null;
@@ -208,6 +224,8 @@ export function documentOf<Result>(args: {
     exitCode: outcome.exitCode,
     target: outcome.target ?? null,
     actor: outcome.actor ?? null,
+    environment: outcome.environment ?? null,
+    held: outcome.held ?? null,
     result: outcome.result,
     plan: outcome.plan ?? null,
     approval: outcome.approval ?? null,

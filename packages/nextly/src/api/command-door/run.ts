@@ -63,6 +63,7 @@ import type {
 import { respondAccepted, respondAction } from "../response-shapes";
 
 import type { CommandDoorCaller } from "./authenticate";
+import type { CommandDoorSiteReads } from "./site-state";
 
 /** The one door this route runs operations through. */
 const DOOR = "site";
@@ -108,13 +109,18 @@ export interface CommandDoorRunDeps {
    * recorded on it, and the jobs operations read and steer it.
    */
   runs: () => OperationRunRecord;
-  /**
-   * The site's environment, as the site decided it for this database, asked
-   * once per call that reaches an operation. A read that fails counts as an
-   * environment that could not be read, which the approval policy treats as
-   * production.
-   */
-  siteEnvironment: () => Promise<PolicyEnvironment>;
+}
+
+/**
+ * The read of the site's environment a run is asked about: the one the
+ * caller answer makes (`./site-state`), asked once per call that reaches an
+ * operation. A read that fails counts as an environment that could not be
+ * read, which the approval policy treats as production.
+ *
+ * @experimental
+ */
+export interface CommandDoorEnvironmentRead {
+  readonly siteState: Pick<CommandDoorSiteReads, "environment">;
 }
 
 /**
@@ -175,10 +181,10 @@ function commandDoorApprovals(
 
 /** The site's environment for this call, or `unknown` where it can't be read. */
 async function environmentOf(
-  deps: CommandDoorRunDeps
+  deps: CommandDoorEnvironmentRead
 ): Promise<PolicyEnvironment> {
   try {
-    return await deps.siteEnvironment();
+    return await deps.siteState.environment();
   } catch {
     return "unknown";
   }
@@ -302,7 +308,7 @@ export async function runAtCommandDoor(
   req: Request,
   caller: CommandDoorCaller,
   access: CommandDoorAccess,
-  deps: CommandDoorRunDeps
+  deps: CommandDoorRunDeps & CommandDoorEnvironmentRead
 ): Promise<Response> {
   const call = await callOf(req);
   const list = await deps.operations();
