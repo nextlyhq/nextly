@@ -430,8 +430,10 @@ test("a new post saved with no title stays untitled, and Publish refuses it, nam
   const row = page
     .getByRole("row")
     .filter({ has: page.locator(`a[href*="/collections/posts/${id}"]`) });
-  await expect(row.first()).toContainText("Untitled", { timeout: 30_000 });
-  await expect(row.first()).not.toContainText(String(stored.slug));
+  // Its title cell says "Untitled"; the address shows only in its own column.
+  await expect(
+    row.first().getByRole("cell", { name: "Untitled", exact: true })
+  ).toBeVisible({ timeout: 30_000 });
 
   // Publishing it is refused, naming the title, and it stays a draft.
   const publish = await page.request.patch(
@@ -439,7 +441,10 @@ test("a new post saved with no title stays untitled, and Publish refuses it, nam
     { data: { status: "published", _overwrite: true } }
   );
   expect(publish.status(), "publishing an untitled post").toBe(400);
-  expect(JSON.stringify(await publish.json())).toContain('"title"');
+  // The refusal names the title as the field that is missing.
+  expect(JSON.stringify(await publish.json())).toMatch(
+    /"path":"title","code":"REQUIRED"|"code":"REQUIRED"[^}]*"path":"title"/
+  );
   const after = await page.request.get(
     `${API}/collections/posts/entries/${id}?status=all`
   );

@@ -11,8 +11,11 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 
+import { superAdminUser } from "../../../__tests__/fixtures/permission-holders";
 import { defineCollection, text } from "../../../config";
 import { NextlyError } from "../../../errors/nextly-error";
+import type { CollectionEntryService } from "../../../services/collections/collection-entry-service";
+import type { CollectionsHandler } from "../../../services/collections-handler";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -37,6 +40,13 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
         slug: "articles",
         status: true,
         fields: [text({ name: "body" }), text({ name: "name" })],
+      }),
+      // Drafts, with a title the collection declares unique: every untitled
+      // draft would hold the same empty title.
+      defineCollection({
+        slug: "codes",
+        status: true,
+        fields: [text({ name: "title", unique: true })],
       }),
       // No drafts: every save is held to `required`, as before.
       defineCollection({
@@ -99,7 +109,7 @@ describe.each(getConfiguredTestDialects())(
             overrideAccess: true,
           })
         ).item as { id: string; title?: unknown; slug?: unknown };
-        expect(draft.title ?? "").toBe("");
+        expect(draft.title).toBe("");
         expect(draft.slug).toMatch(GENERATED_SLUG);
 
         const read = (await t.nextly.findByID({
@@ -108,11 +118,11 @@ describe.each(getConfiguredTestDialects())(
           overrideAccess: true,
         })) as Record<string, unknown>;
         expect(read.status).toBe("draft");
-        expect(read.title ?? "").toBe("");
+        expect(read.title).toBe("");
         expect(read.slug).toBe(draft.slug);
 
         const row = await storedRow(t, "dc_articles", draft.id);
-        expect(row.title ?? "").toBe("");
+        expect(row.title).toBe("");
         expect(row.slug).toBe(draft.slug);
 
         // Publishing it is refused, naming the title.
@@ -132,7 +142,7 @@ describe.each(getConfiguredTestDialects())(
           overrideAccess: true,
         })) as Record<string, unknown>;
         expect(stillDraft.status).toBe("draft");
-        expect(stillDraft.title ?? "").toBe("");
+        expect(stillDraft.title).toBe("");
 
         // Titled, it publishes, and keeps the address it was given.
         await t.nextly.update({
@@ -170,6 +180,55 @@ describe.each(getConfiguredTestDialects())(
         overrideAccess: true,
       })) as { items: unknown[] };
       expect(items).toHaveLength(0);
+    });
+
+    it("stores the title empty on a create in a caller's transaction too", async () => {
+      const t = await boot(dialect);
+      const entries = (
+        t.getService("collectionsHandler") as CollectionsHandler
+      ).getEntryService() as CollectionEntryService;
+      const caller = {
+        collectionName: "articles",
+        user: { id: await superAdminUser(t, "writer") },
+      };
+      const created = await t.adapter.transaction(tx =>
+        entries.createEntriesInTransaction(tx, caller, [{ body: "Notes" }])
+      );
+      expect(created, JSON.stringify(created.errors)).toMatchObject({
+        successful: 1,
+        failed: 0,
+      });
+      const row = await storedRow(t, "dc_articles", created.ids[0]);
+      expect(row.title).toBe("");
+      expect(row.slug).toMatch(GENERATED_SLUG);
+    });
+
+    it("titles untitled drafts by their addresses where the title is unique, so two can be saved", async () => {
+      const t = await boot(dialect);
+      for (let made = 0; made < 2; made += 1) {
+        const draft = (
+          await t.nextly.create({
+            collection: "codes",
+            data: { title: "" },
+            overrideAccess: true,
+          })
+        ).item as { title?: unknown; slug?: unknown };
+        expect(draft.slug).toMatch(GENERATED_SLUG);
+        expect(draft.title).toBe(draft.slug);
+      }
+    });
+
+    it("titles an entry of a collection without drafts by its address, as before", async () => {
+      const t = await boot(dialect);
+      const note = (
+        await t.nextly.create({
+          collection: "notes",
+          data: { body: "Notes" },
+          overrideAccess: true,
+        })
+      ).item as { title?: unknown; slug?: unknown };
+      expect(note.slug).toMatch(GENERATED_SLUG);
+      expect(note.title).toBe(note.slug);
     });
 
     it("derives the address from the entry's name when its title is empty", async () => {
