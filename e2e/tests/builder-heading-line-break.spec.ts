@@ -139,8 +139,11 @@ test.describe("a heading broken with Shift+Enter", () => {
     // Enter ends the edit, and adds no line.
     await box.press("Enter");
     await expect(box).not.toBeFocused();
-    await expect(box.locator("br")).toHaveCount(1);
-    await expect(box).toHaveText("YOUR WORKINGPARTNER.");
+    // Finished, the field goes back to its plain preview, which reads the
+    // break as a space, as it does for a Text's passage: the canvas and the
+    // stored value below are where the break must still be.
+    await expect(box).not.toHaveAttribute("contenteditable", "true");
+    await expect(box).toHaveText("YOUR WORKING PARTNER.");
     await expect
       .poll(() => canvasBlock(page, HEADING).evaluate(node => node.innerHTML))
       .toBe("YOUR WORKING<br>PARTNER.");
